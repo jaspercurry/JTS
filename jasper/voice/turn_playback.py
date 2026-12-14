@@ -62,7 +62,7 @@ async def _flush_for_interrupt(turn: LiveTurn, tts: TtsPlayout) -> bool:
     if dropped:
         log_event(logger, "barge.dropped_pending_audio", chunks=dropped)
     if not isinstance(turn, Interruptible):
-        # Gate is the `Interruptible` seam, not `owns_interruption` directly
+        # Gate is the `Interruptible` seam, not `continuous_input` directly
         # — their exclusivity per catalog provider is pinned by
         # tests/test_voice_barge_in_contract.py. See ADR-0294.
         return confirmed

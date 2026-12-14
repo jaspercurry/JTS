@@ -17,13 +17,15 @@ from jasper.active_speaker.crossover_v2.take_reading import (
 )
 
 from ._common import (
-    ARTIFACT_BY_VIEW, _ROUND_DIR_HELP, _ROUND_DIR_METAVAR, _write, add_set_argument, answer, resolve_set_take,
+    ARTIFACT_BY_VIEW, _ROUND_DIR_HELP, _ROUND_DIR_METAVAR, _write, add_set_argument, answer, captures_first,
+    resolve_set_take,
     resolved_out,
 )
 
 
 def _run(args: argparse.Namespace, report: Callable[[TakeRead], dict[str, Any]], line: str) -> int:
     round_dir = Path(args.round_dir)
+    captures_first(round_dir)
     take_subject, take_id, role, _ = resolve_set_take(round_dir, args.set, args.take, args.role)
     written_report = report(read_take(round_dir, take_id=take_id, role=role))
     spec = ARTIFACT_BY_VIEW[args.command]
@@ -49,7 +51,7 @@ def _cmd_decay(args: argparse.Namespace) -> int:
 
 
 def _take_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("round_dir", metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
+    parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
     add_set_argument(parser, take=True)
     parser.add_argument("--role", help="which recorded response: summed, or a driver role the take recorded; "
                                        "default: the set's own")

@@ -61,12 +61,13 @@ from tests.crossover_v2_banked_round import (
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 from tests.test_active_speaker_audition import _applied_profile
-from tests.active_speaker_fixtures import _active_topology, rear_seed_document
+from tests.active_speaker_fixtures import _active_topology, rear_recipe_document
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
 
 #: The declared cabinet, and the wall bounce it predicts (ADR-0317): a rigid
 #: image source one excess path length away nulls at ``c / 4d``.
-_CABINET = {"cabinet_back_wall_m": 0.2032, "cabinet_depth_m": 0.3, "toe_in_degrees": 0}
+_CABINET = {"cabinet_back_wall_m": 0.2032, "cabinet_depth_m": 0.3, "cabinet_width_m": 0.2, "cabinet_height_m": 0.35,
+            "toe_in_degrees": 0}
 _WALL_M = _CABINET["cabinet_back_wall_m"] + _CABINET["cabinet_depth_m"]
 _DIP_HZ = DEFAULT_SOUND_SPEED_M_S / (4.0 * _WALL_M)
 
@@ -100,7 +101,7 @@ def _combo(kind: str, freq_hz: float) -> dict:
 
 
 def _rear_document(*, muted: bool = False, bass_lowpass_hz: float = _BASS_LOWPASS_HZ) -> dict:
-    document = rear_seed_document()
+    document = rear_recipe_document()
     document["rear_muted"] = muted
     document["rear"]["bass"]["filters"] = [_combo("LinkwitzRileyLowpass", bass_lowpass_hz)]
     document["rear"]["cancellation"]["filters"] = [
@@ -566,7 +567,7 @@ def test_a_rear_round_packets_one_comparison_for_the_whole_batch(tmp_path, banke
     assert (muted["changed"], muted["change_family"]) == (["rear_muted"], "mute")
     assert variant["change_family"] == "band_edge"
     assert variant["changed"] == ["rear.bass.filters.0.parameters.freq"]
-    # A rear section's program charge is judge --preview's to report (#5909).
+    # A rear section's program charge is check --preview's to report (#5909).
     assert [set(row) for row in entry["candidates"]] == [{
         "candidate_id", "set_id", "role", "changed", "change_family", "section_reason",
         "level_db", "repeats", "positions", "across_positions", "rear_score"}] * len(entry["candidates"])
@@ -593,7 +594,7 @@ def test_a_rear_round_packets_one_comparison_for_the_whole_batch(tmp_path, banke
 
 def test_the_front_guard_shows_a_narrow_dip_the_band_mean_hid(tmp_path, banked_candidates):
     """A 1.2 dB dip at 500 Hz in front, as the cancellation branch's delay dug on jts3 (#5404
-    item 4): the 350–700 Hz band mean reads it inside the playbook's 0.4 dB; its third octave does not."""
+    item 4): the 350–700 Hz band mean reads it inside 0.4 dB; its third octave does not."""
     dip = 1.2 * np.exp(-0.5 * (np.log2(SEAT_GRID_HZ / 500.0) / 0.1) ** 2)
     curves = {**_CURVES, BASE_CANDIDATE: (np.asarray(_CURVES[BASE_CANDIDATE]) - dip).tolist()}
     entry, = packet_of(rear_round(tmp_path, curves=curves))[0]["rear"]
@@ -1093,7 +1094,7 @@ def test_a_pair_round_that_analyzed_no_branches_says_that_and_not_a_missing_incu
     (_rear_document(), (20.0, 21.0), None, "rear_document", REASON_COVERAGE_SHORT),
     (_rear_document(), (20.0, 100.0), None, "rear_document", REASON_COVERAGE_SHORT),
     # The computed seed's band, 114-260 Hz, is narrower than the gap reader's 200 Hz minimum.
-    (rear_seed_document(), SEAT_BAND_HZ, list(ARRIVAL_GAP_BAND_HZ), "default", ""),
+    (rear_recipe_document(), SEAT_BAND_HZ, list(ARRIVAL_GAP_BAND_HZ), "default", ""),
 ])
 def test_pair_arrival_gap_uses_the_applied_band_or_default_and_refuses_short_coverage(
     tmp_path, banked_candidates, applied, swept_hz, expected_band, source, reason,

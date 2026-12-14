@@ -498,7 +498,7 @@ async def test_round_retake_banks_played_levels_and_measured_shortfalls(
 
 @pytest.mark.parametrize("phase", PHASES)
 @pytest.mark.parametrize("pilot_ok", [True, False])
-@pytest.mark.parametrize("objective", ["summed_fit_committed", "flat_sum_estimate"])
+@pytest.mark.parametrize("objective", ["summed_fit_committed", "needs_measurement"])
 def test_low_snr_prices_a_louder_take(phase, pilot_ok, objective):
     band = snr_policy.band_snr_verdicts(
         decision_class="alignment", capture_bands=[{"band_id": "mid", "band_hz": [1000, 4000], "level_dbfs": -40}],
@@ -509,7 +509,7 @@ def test_low_snr_prices_a_louder_take(phase, pilot_ok, objective):
     from jasper.audio_measurement.program_analysis.model import CrossoverCandidate
 
     verdict = cd.assess(_analysis(driver_responses=(response,), pilot_snr_ok=pilot_ok, linearity_ok=pilot_ok,
-        candidate=CrossoverCandidate({}, "normal", 0, 1, .9, alignment_objective=objective)), phase=phase,
+        candidate=CrossoverCandidate("normal", 0, 1, .9, alignment_objective=objective)), phase=phase,
                         gain_db=GAINS, gain_ceiling_db={"woofer": -20.0})
     assert verdict.ok is pilot_ok
     assert verdict.next == "retake_louder" and verdict.next_gain_db == -20.0

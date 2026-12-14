@@ -24,19 +24,15 @@ from jasper.active_speaker.graph.bass_extension import classify_bass_extension_g
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.audio_routes.output_topology import OutputTopology
 from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
 # Every playback device a legal outputd ENDPOINT graph may name. ONE member: the
 # ACTIVE RING is the only transport carrying POST-crossover per-driver channels
 # to outputd. A frozenset rather than a single `==` because membership is the
 # seam the endpoint width probe reads — it must reject everything outside the
 # set, notably the STEREO ring and the retired snd-aloop lane (ADR-0100).
-#
-# Redeclared rather than imported from jasper.dsp_control.fanin_coupling: this module is the
-# runtime VERIFIER's independent copy of the endpoint vocabulary, and a contract
-# test pins the copies equal.
-OUTPUTD_ACTIVE_RING_PLAYBACK_DEVICE = "jts_ring_active_playback"
 OUTPUTD_LEGAL_ENDPOINT_DEVICES = frozenset((
-    OUTPUTD_ACTIVE_RING_PLAYBACK_DEVICE,
+    RING_ACTIVE_PLAYBACK_DEVICE,
 ))
 OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS = frozenset((
     GRAPH_ALL_MUTED_ACTIVE_STARTUP,

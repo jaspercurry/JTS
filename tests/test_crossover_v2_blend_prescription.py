@@ -17,11 +17,7 @@ import pytest
 
 from jasper.active_speaker.camilla_yaml.filters import _validated_blend_correction
 from jasper.active_speaker.branch_chain import chain_response
-from jasper.active_speaker.crossover_v2.blend_correction import (
-    BLEND_MAX_FILTER_CUT_DB,
-    BLEND_MAX_FILTERS,
-    blend_filters_from_mapping,
-)
+from jasper.active_speaker.crossover_v2.blend_correction import BLEND_MAX_FILTERS
 from jasper.active_speaker.crossover_v2 import blend_prescription as bp
 from jasper.active_speaker.crossover_v2.blend_prescription import (
     BLEND_CANDIDATE_FIELD,
@@ -66,9 +62,10 @@ pytestmark = pytest.mark.usefixtures("no_real_pi_paths")
 
 REPO = Path(__file__).resolve().parents[1]
 BAND = (824.35, 3297.4)
+FC = 1648.7
 
 
-def _bundle(tmp_path: Path, *, state: dict[str, Any] | None = None) -> tuple[Path, Path | None]:
+def _bundle(tmp_path: Path) -> Path:
     """A commissioning bundle on disk, in the real tree shape."""
     session = tmp_path / "session"
     round_dir = session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY"
@@ -89,25 +86,23 @@ def _bundle(tmp_path: Path, *, state: dict[str, Any] | None = None) -> tuple[Pat
             "build_sha": "200d54578",
         },
     }))
-    state_path = None
-    if state is not None:
-        state_path = tmp_path / "state.json"
-        state_path.write_text(json.dumps({"session_id": round_dir.name, **state}))
-    return session, state_path
+    return session
 
 
 @pytest.fixture
 def packet(tmp_path: Path) -> dict[str, Any]:
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     return build_crossover_evidence_packet(session)
 
 
-def _gate(packet: dict[str, Any], document: Any, band_hz: tuple[float, float] | None = BAND) -> Any:
-    """The gate, its band the contract's."""
+def _gate(packet: dict[str, Any], document: Any, band_hz: tuple[float, float] | None = BAND,
+          fc_hz: float | None = FC) -> Any:
+    """The gate, its band and corner the contract's."""
     return read_blend_prescription(
         document,
         packet_fingerprint=packet.get("packet_fingerprint"),
         band_hz=band_hz,
+        fc_hz=fc_hz,
     )
 
 
@@ -133,66 +128,27 @@ def _cut(gain: float = -1.5, freq: float = 1000.0, q: float = 2.0) -> dict[str, 
 # --------------------------------------------------------------------------- #
 
 
-def test_the_packet_names_every_question_this_round_cannot_answer(packet):
-    """The honesty block is the packet's first duty, so it is pinned by field."""
-    fields = {entry["field"] for entry in packet["not_evaluated"]}
-    assert {"lateral_poses[].position_deg", "capture_snr", "vertical_plane_response"} <= fields
-    for entry in packet["not_evaluated"]:
-        assert entry["reason"].strip(), f"{entry['field']} claims absence with no reason"
-
-
-def test_the_vertical_plane_is_disclosed_once_and_refuses_nothing(packet):
-    """Owner ruling, 2026-08-21: the boost door is open on exactly this risk."""
-    stated = [
-        entry for entry in packet["not_evaluated"]
-        if entry["field"] == "vertical_plane_response"
-    ]
-
-    assert len(stated) == 1
-
-
-def test_a_missing_state_file_is_reported_not_papered_over(tmp_path):
-    session, _ = _bundle(tmp_path)
-    packet = build_crossover_evidence_packet(session)
-    assert any(e["field"] == "flow_state" for e in packet["not_evaluated"])
-
-
 @pytest.mark.parametrize("needle", [
     pytest.param("/var/lib/jasper", id="an-absolute-capture-path"),
-    pytest.param("my flat, second bedroom", id="household-authored-prose"),
     pytest.param("should-be-redacted", id="an-identity-field-off-the-allowlist"),
 ])
 def test_the_packet_emits_no_path_no_prose_and_nothing_off_the_allowlist(
     tmp_path, needle
 ):
     """Redaction is an allowlist, so a new upstream field cannot leak by default."""
-    session, state_path = _bundle(tmp_path, state={
-        "household_findings": [{"at": 1.0, "household_copy": "my flat, second bedroom"}],
-        "verify": {"claims": {}},
-    })
+    session = _bundle(tmp_path)
     take = _bank_lateral_walk(session, [0])[0]
     take_path = next(session.rglob(f"positions/{take['take_id']}.json"))
     banked = json.loads(take_path.read_text())
     take_path.write_text(json.dumps({**banked, "wav_path": "/var/lib/jasper/commissioning/take.wav"}))
-    packet = build_crossover_evidence_packet(session, state_path=state_path)
+    packet = build_crossover_evidence_packet(session)
     assert packet["lateral_poses"]["status"] == "available"
     assert needle not in json.dumps(packet)
 
 
-def test_the_packet_reports_what_it_withheld_rather_than_narrowing_silently(tmp_path):
-    session, state_path = _bundle(tmp_path, state={
-        "household_findings": [{"household_copy": "private"}],
-    })
-    packet = build_crossover_evidence_packet(session, state_path=state_path)
-    assert packet["identity"]["redacted_fields"] == [
-        "comparison_set_id"
-    ] or "comparison_set_id" in packet["identity"]["redacted_fields"]
-    assert packet["privacy"]["withheld_state_fields"] == ["household_findings"]
-
-
 def test_two_different_rounds_do_not_share_a_fingerprint(tmp_path):
-    a, _ = _bundle(tmp_path / "a")
-    b, _ = _bundle(tmp_path / "b")
+    a = _bundle(tmp_path / "a")
+    b = _bundle(tmp_path / "b")
     _bank_lateral_walk(b, [0])
     pa = build_crossover_evidence_packet(a)
     pb = build_crossover_evidence_packet(b)
@@ -208,7 +164,7 @@ def test_a_directory_that_is_not_a_bundle_refuses_rather_than_emitting_a_shell(t
 
 def test_two_rounds_in_one_bundle_refuse_rather_than_guess(tmp_path):
     """Picking one would silently grade a proposal against the wrong round."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     (session / "evidence/v1/artifacts/crossover_v2/cap_SECOND").mkdir()
     with pytest.raises(CrossoverEvidencePacketError, match="more than one round"):
         build_crossover_evidence_packet(session)
@@ -272,7 +228,7 @@ def _bank_cloud_sidecar(session: Path) -> Path:
 
 def test_the_packet_carries_the_signed_bearings_a_lateral_walk_banked(tmp_path):
     """The row the packet used to call unanswerable, answered from the bank."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [0, 7, -7])
 
     block = build_crossover_evidence_packet(session)["lateral_poses"]
@@ -290,7 +246,7 @@ def test_the_packet_carries_the_signed_bearings_a_lateral_walk_banked(tmp_path):
 
 def test_a_cloud_sidecar_is_never_read_as_a_lateral_pose(tmp_path):
     """Two record shapes in one directory, and the lateral reader takes one."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [0, 22])
     _bank_cloud_sidecar(session)
 
@@ -302,26 +258,9 @@ def test_a_cloud_sidecar_is_never_read_as_a_lateral_pose(tmp_path):
     }
 
 
-def test_the_corpus_wide_angle_claim_closes_when_a_walk_was_banked(tmp_path):
-    """"No numeric microphone angle is banked" was false, so it had to go."""
-    session, _ = _bundle(tmp_path)
-    without = {
-        entry["field"]
-        for entry in build_crossover_evidence_packet(session)["not_evaluated"]
-    }
-    assert "lateral_poses[].position_deg" in without
-
-    _bank_lateral_walk(session, [0])
-    with_walk = {
-        entry["field"]
-        for entry in build_crossover_evidence_packet(session)["not_evaluated"]
-    }
-    assert "lateral_poses[].position_deg" not in with_walk
-
-
 def test_a_hand_edited_pose_sidecar_costs_a_sort_order_not_the_packet(tmp_path):
     """The packet never dies over one bad artifact — a bad take is reported."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [7])
     round_dir = next((session / "evidence/v1/artifacts/crossover_v2").iterdir())
     bad = round_dir / "positions" / "lateral_99_a01.json"
@@ -345,7 +284,7 @@ def test_a_hand_edited_pose_sidecar_costs_a_sort_order_not_the_packet(tmp_path):
 
 def test_the_packet_reads_a_pose_through_the_index_s_own_accept_rule(tmp_path):
     """One vocabulary for "what is a lateral take", not two."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [0, 7])
     assert build_crossover_evidence_packet(session)["lateral_poses"]["status"] == "available"
 
@@ -407,7 +346,7 @@ _DEFAULT_DIAGNOSTIC: dict[str, Any] = {
 
 def test_per_capture_snr_is_published_from_the_rounds_own_banked_takes(tmp_path):
     """The SNR comes out of the bundle, so there is nothing to attribute."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(
         session, "measure_01_a01", diagnostic=dict(_DEFAULT_DIAGNOSTIC),
     )
@@ -432,7 +371,7 @@ def test_per_capture_snr_is_published_from_the_rounds_own_banked_takes(tmp_path)
 
 def test_a_banked_take_with_no_snr_still_gets_its_row(tmp_path):
     """The block counts what it does not publish, so it drops nothing quietly."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(
         session, "check_01_a01", phase="check",
         diagnostic={"phase": "check", "delay_us": 1.0},
@@ -446,7 +385,7 @@ def test_a_banked_take_with_no_snr_still_gets_its_row(tmp_path):
 
 def test_a_take_that_carried_no_analysis_is_counted_rather_than_hidden(tmp_path):
     """``n_takes_seen`` is every take; the difference is what carried nothing."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic=None)
     _bank_take_with_diagnostic(
         session, "measure_02_a01", diagnostic=dict(_DEFAULT_DIAGNOSTIC),
@@ -462,7 +401,7 @@ def test_a_non_finite_snr_becomes_null_and_names_its_column(tmp_path):
     """A banked take is written with the store's canonical JSON, but a rescan
     of one hand-edited on a laptop CAN carry ``NaN``.
     """
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic={
         "woofer_snr_db": float("nan"),
         "tweeter_snr_db": 30.0,
@@ -507,7 +446,7 @@ _REAL_SNR_COLUMNS: dict[str, Any] = {
 
 
 def test_every_snr_figure_says_which_kind_of_uncertainty_it_is_not(tmp_path):
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic={
         "phase": "measure", "delay_us": 421.0, **_REAL_SNR_COLUMNS,
     })
@@ -532,7 +471,7 @@ def test_an_undeclared_snr_shape_is_named_rather_than_travelling_unlabelled(
     tmp_path,
 ):
     """The enrichment rule is checkable because the block reports its own gaps."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic={
         "woofer_snr_db": 30.0, "thermal_snr_margin_db": 4.0,
     })
@@ -547,16 +486,13 @@ def test_a_round_whose_takes_carry_no_analysis_says_so_rather_than_looking_empty
     tmp_path,
 ):
     """An absence with the count behind it, never a bare empty list."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic=None)
 
     packet = build_crossover_evidence_packet(session)
 
     assert (packet["capture_snr"]["status"], packet["capture_snr"]["reason"]) == ("unavailable", "field_null")
     assert packet["capture_snr"]["n_takes_seen"] == 1
-    stated = [e for e in packet["not_evaluated"] if e["field"] == "capture_snr"]
-    assert len(stated) == 1
-    assert stated[0]["reason"] == packet["capture_snr"]["detail"]
 
 
 # --------------------------------------------------------------------------- #
@@ -657,18 +593,16 @@ def test_a_document_that_is_not_a_prescription_is_refused(packet, document, reas
 
 
 @pytest.mark.parametrize("filters,reason", [
-    pytest.param([_cut(freq=100.0)], "filter_outside_region", id="below-region"),
-    pytest.param([_cut(freq=9000.0)], "filter_outside_region", id="above-region"),
+    pytest.param([_cut(freq=30000.0)], "filter_malformed", id="freq-past-evaluable-ceiling"),
     pytest.param([_cut(q=0.0)], "filter_malformed", id="q-not-positive"),
     pytest.param([_cut(q=-2.0)], "filter_malformed", id="q-negative"),
     pytest.param([_cut(q=5e-5)], "filter_malformed", id="cut-q-below-evaluable-floor"),
     pytest.param(
-        [_cut(q=2e6)], "filter_q_out_of_range", id="cut-q-past-evaluable-ceiling",
+        [_cut(q=2e6)], "filter_malformed", id="cut-q-past-evaluable-ceiling",
     ),
     pytest.param(
         [_cut(gain=-13000.0)], "filter_malformed", id="gain-underflows-f64",
     ),
-    pytest.param([_cut()] * (BLEND_MAX_FILTERS + 1), "filter_count_exceeded", id="count"),
     pytest.param(
         [{"biquad_type": "Lowshelf", "freq": 1000.0, "q": 2.0, "gain": -1.0}],
         "filter_malformed", id="a-shelf",
@@ -772,10 +706,13 @@ def test_a_cut_is_admitted_at_any_depth_width_and_composition(packet):
     assert [f["gain"] for f in accepted.filters] == [-6.0, -2.5]
 
 
-def test_no_region_refuses_rather_than_inventing_a_band(packet):
+def test_no_corner_refuses_and_a_corner_without_a_band_admits_with_no_region_advisory(packet):
+    """ADR-0461: the band feeds only the region advisory, so its absence refuses nothing."""
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut()], packet), band_hz=None)
+        _gate(packet, _document([_cut()], packet), band_hz=None, fc_hz=None)
     assert excinfo.value.reason == "region_unavailable"
+    accepted = _gate(packet, _document([_cut(), _cut(freq=100.0)], packet), band_hz=None)
+    assert (accepted.to_dict()["band_hz"], accepted.advisories) == (None, ())
 
 
 # --------------------------------------------------------------------------- #
@@ -865,22 +802,8 @@ def test_a_positive_gain_refuses_once_naming_the_field_and_the_bound(packet, fil
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
         _gate(packet, _document(filters, packet))
     assert (excinfo.value.reason, excinfo.value.evidence) == ("boost_route_unavailable", {
-        "field": f"filters[{position}].gain", "gain_db": filters[position]["gain"], "max_gain_db": 0.0,
+        "field": f"filters[{position}].gain", "value": filters[position]["gain"], "limit": 0.0, "unit": "dB",
     })
-
-
-# --------------------------------------------------------------------------- #
-# the relationship to the shipped strict reader
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize("gain", [-0.0, -0.5, -1.5, -BLEND_MAX_FILTER_CUT_DB])
-def test_every_cut_this_gate_accepts_the_shipped_reader_also_vouches_for(packet, gain):
-    """The anti-drift property, in the direction that matters."""
-    accepted = _gate(packet, _document([_cut(gain=gain)], packet))
-    vouched = blend_filters_from_mapping([dict(f) for f in accepted.filters])
-    assert vouched is not None
-    assert [dict(f) for f in vouched] == [dict(f) for f in accepted.filters]
 
 
 # --------------------------------------------------------------------------- #
@@ -987,7 +910,6 @@ def test_a_deep_narrow_cut_survives_the_emitters_own_re_validation(packet):
     """
     accepted = _gate(packet, _document([_cut(gain=-6.0, q=14.0)], packet))
     filters = list(accepted.filters)
-    assert blend_filters_from_mapping(filters) == tuple(filters)
     revalidated = _validated_blend_correction(filters)
     assert revalidated[0]["q"] == 14.0
     assert "q: 14.0000" in "\n".join(
@@ -998,7 +920,8 @@ def test_a_deep_narrow_cut_survives_the_emitters_own_re_validation(packet):
 def test_the_response_format_states_every_bound_the_gate_applies():
     """One owner: instructions a prescriber gets and the gate it faces."""
     fmt = prescription_response_format()
-    assert fmt["bounds"]["max_filters"] == BLEND_MAX_FILTERS
+    assert fmt["advisory_thresholds"]["max_filters"] == BLEND_MAX_FILTERS
+    assert set(fmt["advisory_codes"]) == {"filter_count_exceeded", "filter_outside_region"}
     assert fmt["bounds"]["max_gain_db"] == PRESCRIPTION_MAX_GAIN_DB
     # The retired cut bounds are gone from the contract entirely, and the
     # freedom is stated in their place (ADR-0207).
@@ -1146,8 +1069,7 @@ _PEAK = {"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": -1.5}
     (None, "filter_malformed"),
     ({"0": _PEAK}, "filter_malformed"),
     ("Peaking", "filter_malformed"),
-    ([_PEAK] * 3, "filter_count_exceeded"),
-    ([_PEAK, _PEAK, "junk"], "filter_count_exceeded"),
+    ([_PEAK, _PEAK, "junk"], "filter_malformed"),
     (["junk"], "filter_malformed"),
     ([{k: v for k, v in _PEAK.items() if k != "q"}], "filter_malformed"),
     ([{k: v for k, v in _PEAK.items() if k != "biquad_type"}], "filter_malformed"),
@@ -1159,17 +1081,29 @@ _PEAK = {"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": -1.5}
     ([{**_PEAK, "freq": 10**400}], "filter_malformed"),
     ([{**_PEAK, "freq": 0.0}], "filter_malformed"),
     ([{**_PEAK, "q": 1e-5}], "filter_malformed"),
-    ([{**_PEAK, "q": 1e9}], "filter_q_out_of_range"),
+    ([{**_PEAK, "q": 1e9}], "filter_malformed"),
     ([{**_PEAK, "gain": -20000.0}], "filter_malformed"),
     ([{**_PEAK, "gain": 0.5}], "boost_route_unavailable"),
-    ([{**_PEAK, "freq": 100.0}], "filter_outside_region"),
 ])
 def test_the_blend_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
     document = _document(filters, {"packet_fingerprint": "fp"})
     if isinstance(expected, str):
         with pytest.raises(BlendPrescriptionRefused) as excinfo:
-            read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND)
+            read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
         assert excinfo.value.reason == expected
     else:
-        accepted = read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND)
+        accepted = read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
         assert [list(f.items()) for f in accepted.filters] == [list(f.items()) for f in expected]
+
+
+def test_the_count_and_the_region_are_advisories():
+    """ADR-0461: three cuts, one below the region, are accepted and the receipt names both thresholds."""
+    filters = [_PEAK, _PEAK, {**_PEAK, "freq": 100.0}]
+    accepted = read_blend_prescription(_document(filters, {"packet_fingerprint": "fp"}),
+                                       packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
+    assert accepted.to_dict()["advisories"] == [
+        {"code": "filter_count_exceeded", "section": "blend", "at": {}, "value": 3.0,
+         "limit": float(BLEND_MAX_FILTERS), "unit": "filters"},
+        {"code": "filter_outside_region", "section": "blend", "at": {"filter": 2, "freq_hz": 100.0},
+         "value": 100.0, "limit": BAND[0], "unit": "Hz"},
+    ]

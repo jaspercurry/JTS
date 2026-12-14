@@ -14,14 +14,15 @@ import pytest
 
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.camilla_yaml.decorate_dynamic_bass import _with_dynamic_bass
-from jasper.active_speaker.candidate_bank import bank_candidate
+from jasper.active_speaker.candidate_bank import BankedCandidate, bank_candidate
 from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, build_design_draft
 from jasper.active_speaker.driver_safety import driver_research_targets
 from jasper.active_speaker.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
 from jasper.active_speaker.profile import required_driver_roles
-from jasper.active_speaker.rear_seed import rear_seed
+from jasper.active_speaker.rear_recipe import rear_recipe
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_hardware import dac as dac_registry
+from jasper.cli import tune_document
 from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, DacProfile
 from jasper.dsp_control.camilla_config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
 from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer, emit_gain_filter
@@ -32,21 +33,21 @@ from jasper.audio_routes.output_topology import (
 )
 
 
-#: A jts3-like cardioid cabinet: woofers 330 mm apart, the front panel 0.5 m from the wall.
-REAR_SEED_DRAFT = {"manual_settings": {"rear_woofer_spacing_mm": 330.0}}
-REAR_SEED_GEOMETRY = DeclaredGeometry(speaker_height_m=0.84, mic_height_m=0.84, distance_m=1.0,
-                                      cabinet_back_wall_m=0.2, cabinet_depth_m=0.3, toe_in_degrees=0.0)
+#: A bookshelf cardioid cabinet, its front panel 0.5 m from the wall.
+REAR_RECIPE_GEOMETRY = DeclaredGeometry(speaker_height_m=0.84, mic_height_m=0.84, distance_m=1.0,
+                                        cabinet_back_wall_m=0.2, cabinet_depth_m=0.3, cabinet_width_m=0.2,
+                                        cabinet_height_m=0.35, toe_in_degrees=0.0)
 
 
-def rear_seed_document(**overrides) -> dict:
-    """That cabinet's rear seed before any pair take, the document rear tests start from."""
-    return {**rear_seed(48000, draft=REAR_SEED_DRAFT, geometry=REAR_SEED_GEOMETRY, views=()), **overrides}
+def rear_recipe_document(**overrides) -> dict:
+    """That cabinet's one-sided rear recipe, the document rear tests start from."""
+    return {**rear_recipe(REAR_RECIPE_GEOMETRY, sides=1, sample_rate=48000), **overrides}
 
 
 def full_band_rear_document(bass: dict, cancellation: dict) -> dict:
     """A rear stage whose branches carry no filter, so their sum can peak over unity: each branch at
-    0 dB, in phase and undelayed, with ``bass`` and ``cancellation`` set on top."""
-    document = rear_seed_document(common_delay_ms=0.0)
+    0 dB, in phase and undelayed, with ``bass`` and ``cancellation`` set on top, and no direct all-pass."""
+    document = rear_recipe_document(direct_allpass=[])
     for name, fields in (("bass", bass), ("cancellation", cancellation)):
         document["rear"][name].update({"filters": [], "delay_ms": 0.0, "inverted": False, **fields})
     return document
@@ -548,14 +549,12 @@ def applied_graph_fixture(topology, applied, *, playback_device=None):
 
 
 def compile_applied_fixture(topology, *, applied_profile, playback_device=None,
-                            preference_filters=(), output_trim_db=0.0, drop_measured_correction=False,
+                            preference_filters=(), output_trim_db=0.0,
                             bass_extension=None, room_peqs=None, out_path=None):
     from dataclasses import replace
     from jasper.active_speaker.measurement_emit import compile_tuning_graph
 
     declaration, candidate = applied_graph_fixture(topology, applied_profile, playback_device=playback_device)
-    if drop_measured_correction:
-        candidate = replace(candidate, linearization={}, blend_correction=())
     if bass_extension is not None:
         candidate = replace(candidate, bass_extension=bass_extension)
     if room_peqs is not None:
@@ -629,3 +628,8 @@ def declared_graph_fixture(topology, draft):
     candidate = candidate_from_design_draft(topology, draft)
     return MeasurementGraphProfile(candidate.source_preset, topology, {}, resolve_active_playback_device(topology)[0],
                                    empty_protection(candidate.source_preset)), candidate
+
+
+def base_is(monkeypatch: pytest.MonkeyPatch, candidate) -> None:
+    """``candidate`` is the base a tuning call that names none reads (ADR-0465): what ``schema`` and ``check`` build on."""
+    monkeypatch.setattr(tune_document, "unnamed_base", lambda: (BankedCandidate(candidate, "", "", Path()), None))

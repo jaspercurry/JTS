@@ -512,6 +512,7 @@ def stop_specs(
                                if stop.regime == REGIME_BRANCHES else ()),
             stimulus=stop.stimulus,
             cleared_layers=played_layers(stop),
+            side=stop.pose.side,
         ))
     return tuple(placed)
 
@@ -530,12 +531,13 @@ def request_for_preset(
     level_source: str = "",
     targets: Sequence[str] = (),
     driver: str = "",
+    side: str = "",
 ) -> AngleCaptureRequest:
     """Expand poses with adjacent driver repeats and candidate trials.
 
     ``targets`` are the outputs this speaker declares for a pose to play alone; a
-    preset's driver role expands to them, and ``driver`` narrows the run to one
-    (:func:`~.measurement_programs.plan_poses`)."""
+    preset's driver role expands to them, ``driver`` narrows the run to one, and
+    ``side`` to one side (:func:`~.measurement_programs.plan_poses`)."""
     if preset.mover is not None and preset.mover != mover:
         raise LateralWalkRefused(REASON_WALK_MOVER_MISMATCH, f"{preset.preset} requires mover={preset.mover}")
     # A pair whose takes clear a layer reads the drivers raw, so the applied base
@@ -554,7 +556,7 @@ def request_for_preset(
                 stimulus=preset.stimulus, branch_pair=preset.branch_pair,
                 sweeps_per_take=pose.sweeps_per_take or preset.sweeps_per_take,
             )
-            for pose in plan_poses(preset, targets, driver)
+            for pose in plan_poses(preset, targets, driver, side)
             for _ in range(pose.repeats)
             for candidate in (candidates or (BASE_CANDIDATE,))
         ),

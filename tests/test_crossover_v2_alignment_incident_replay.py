@@ -13,15 +13,8 @@ from jasper.active_speaker.branch_chain import crossover_response_complex
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.audio_measurement.comparison_bands import overlap_band_hz
 from jasper.audio_measurement.program_analysis import ALIGNMENT_OK
-from jasper.audio_measurement.program_analysis.model import (
-    ALIGNMENT_ESTIMATED_FLAT_SUM,
-    ALIGNMENT_FLAT_MINIMUM_EPSILON_DB,
-    AlignmentEstimate,
-)
-from jasper.audio_measurement.program_analysis.dispatch import _build_candidate
 from jasper.audio_measurement.program_analysis.response import (
     _ripple_db,
-    _select_alignment_pair,
     predicted_branch_sum,
     summed_model_residual_delay_us,
 )
@@ -185,48 +178,6 @@ def test_the_committed_pair_is_a_commanded_null():
     assert _ripple_db(freqs[band], kept, lo, hi) < 1.0
 
 
-def test_the_flat_sum_selector_rejects_the_commanded_null():
-    """The fix. Given the incident's own seed, the joint objective commits the
-    declared polarity and says out loud that correlation lost.
-    """
-    freqs, W, T = _declared_branches()
-    lo, hi = SESSION_CONTEXT["crossover_region_hz"]
-
-    selection = _select_alignment_pair(
-        freqs, W, T,
-        fc_hz=FC_HZ, lo_hz=lo, hi_hz=hi,
-        trim_w_db=TRIM_W_DB, trim_t_db=TRIM_T_DB,
-        anchor_delay_us=ANCHOR_DELAY_US,
-        seed_delay_us=SEED_DELAY_US,
-        seed_polarity_sign=SEED_POLARITY_SIGN,
-        delay_bounds_us=DELAY_BOUNDS_US,
-    )
-    assert selection is not None
-    assert selection.objective == ALIGNMENT_ESTIMATED_FLAT_SUM
-    assert selection.polarity_sign == +1
-    assert selection.polarity_agrees_with_sum is False
-    # The seed pair is scored, so the improvement is a real comparison and not
-    # a claim. Compared in the frame the box shipped — its own committed-pair
-    # ripple, derived in BOX_COMMITTED_RIPPLE_DB — at the honest tolerance an
-    # ideal model earns against measured drivers (#2607 review C2).
-    assert selection.seed_ripple_db > 10.0
-    assert abs(
-        selection.seed_ripple_db - BOX_COMMITTED_RIPPLE_DB
-    ) < MODEL_VS_BOX_TOLERANCE_DB
-    assert selection.ripple_db < 1.0
-    assert selection.flatness_improvement_db > 10.0
-    # The delay is not thrown away with the polarity. Correlation's delay is
-    # inside the flat basin once the sign is right, so the regularization keeps
-    # it — the selector changes what it must and nothing else.
-    assert selection.delay_us == pytest.approx(SEED_DELAY_US, abs=1e-9)
-    # And the search really was a search: both polarities across a grid whose
-    # step derives from the corner, never a hardcoded microsecond count.
-    assert all(
-        abs(d) <= DELAY_BOUNDS_US[1]
-        for d in (selection.delay_us, ANCHOR_DELAY_US)
-    )
-
-
 def test_a_delay_alone_cannot_rescue_the_inverted_pair():
     """Why polarity and delay are ONE decision, and why the objective needs
     both axes rather than a polarity fix bolted onto the old delay search.
@@ -257,64 +208,10 @@ def test_a_delay_alone_cannot_rescue_the_inverted_pair():
     best_kept, at_kept = _best(+1)
     assert best_kept < 0.1
     assert best_inverted > 0.5
-    assert best_inverted - best_kept > ALIGNMENT_FLAT_MINIMUM_EPSILON_DB
     # The declared pair is flat AT the measured arrival gap; the inverted one
     # has to walk most of a quarter period away from it to get close.
     assert at_kept == pytest.approx(ANCHOR_DELAY_US, abs=0.5 * span_us / 120)
     assert abs(at_inverted - ANCHOR_DELAY_US) > 200.0
-
-
-def test_the_production_candidate_build_ships_the_committed_pair():
-    """End to end through ``_build_candidate``: the same branches as impulse
-    responses, the incident's seed as the ``AlignmentEstimate``, and the
-    candidate that comes out carries the declared polarity plus the evidence a
-    reader needs to see that correlation disagreed.
-    """
-    n_fft = 16_384
-    freqs = np.fft.rfftfreq(n_fft, 1.0 / SR)
-    region = SimpleNamespace(
-        fc_hz=REGION["fc_hz"], order=REGION["order"],
-        lower_driver=REGION["lower_driver"], upper_driver=REGION["upper_driver"],
-    )
-    sections = sections_by_role([region])
-    # Both branches referenced to the SAME arrival index: `_aligned_branch_tf`
-    # re-references each to its own peak anyway, and the frame the model reads
-    # is `committed - anchor`, which the estimate below supplies.
-    t0_s = 0.02
-    phase = np.exp(-1j * 2.0 * np.pi * freqs * t0_s)
-    woofer_ir = np.fft.irfft(
-        crossover_response_complex(freqs, sections=sections["woofer"]) * phase, n=n_fft,
-    )
-    tweeter_ir = np.fft.irfft(
-        crossover_response_complex(freqs, sections=sections["tweeter"])
-        * 10.0 ** (-TRIM_T_DB / 20.0) * phase,
-        n=n_fft,
-    )
-    alignment = AlignmentEstimate(
-        delay_us=APPLIED["alignment_seed_delay_us"],
-        raw_delay_us=APPLIED["alignment_seed_delay_us"],
-        parallax_us=0.0,
-        polarity=APPLIED["polarity"],
-        polarity_sign=SEED_POLARITY_SIGN,
-        confidence=APPLIED["alignment_confidence"],
-        status=ALIGNMENT_OK,
-        anchor_delay_us=ANCHOR_DELAY_US,
-        snapped_delay_us=SEED_DELAY_US,
-    )
-
-    candidate, _predicted = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, FC_HZ,
-        REGION["lower_driver"], REGION["upper_driver"], alignment, None,
-        alignment_delay_bounds_us=DELAY_BOUNDS_US,
-    )
-    assert candidate.polarity == "normal"
-    assert candidate.alignment_objective == ALIGNMENT_ESTIMATED_FLAT_SUM
-    assert candidate.seed_polarity_sign == SEED_POLARITY_SIGN
-    assert candidate.flatness_improvement_db > 0.5
-    # Non-negative by construction: the seed pair is always one of the scored
-    # candidates, so the committed pair can never be flatter-in-name-only.
-    assert candidate.flatness_improvement_db >= -ALIGNMENT_FLAT_MINIMUM_EPSILON_DB
-    assert abs(candidate.delay_us) <= DELAY_BOUNDS_US[1]
 
 
 def test_the_measured_round_dips_where_the_model_puts_the_null():

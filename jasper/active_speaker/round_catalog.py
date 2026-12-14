@@ -12,16 +12,11 @@ from typing import Any
 from .crossover_v2.position_cycle import OWN_WINDOW, take_curve
 from .crossover_v2.round_inputs import SetTakes, files_by_set, set_artifact_name, take_artifact_name
 from .measurement_programs import PURPOSES, run_purposes
-from .round_view_artifacts import CATALOG, PROG, TAKES_THIS_ROUND, CatalogRow
+from .round_view_artifacts import CATALOG, TAKES_THIS_ROUND, CatalogRow
 from .run_manifest import view_sets
 
 #: The placeholders a round fills; any other one names an input the round does not hold.
 _FILLED = frozenset({TAKES_THIS_ROUND, "<set-id>", "<take-id>", "<program>"})
-
-
-def catalog_command(round_dir: Path | str) -> str:
-    """The call that lists what to run next on a round (ADR-0393)."""
-    return shlex.join([PROG, "catalog", str(round_dir)])
 
 
 def _first_takes(group: SetTakes) -> list[Mapping[str, Any]]:
@@ -53,8 +48,7 @@ def round_calls(round_dir: Path, manifest: Mapping[str, Any], *, purposes: Colle
     """Every call of a catalog tool that reads this round, its argv filled from the round.
 
     ``<this-round>`` is the round; ``<set-id>`` each set whose purpose the tool's
-    programs read, less the base for a tool that grades against it and a summed
-    set for one that reads ``driver_sets``; ``<take-id>`` that set's
+    programs read, less the base for a tool that grades against it; ``<take-id>`` that set's
     :func:`_first_takes`; ``<program>`` each program the round serves. A view
     the bank publishes is filed where the bank files it, in a one-set round too
     (:func:`~.crossover_v2.round_inputs.files_by_set`); every other view, under
@@ -83,7 +77,6 @@ def round_calls(round_dir: Path, manifest: Mapping[str, Any], *, purposes: Colle
             calls += [_call(command, row, round_dir, set_id=group.set_id, take_id=take["take_id"] if take else None,
                             role=group.role, by_set=files_by_set(sets))
                       for group, base, firsts in groups if not (base and row.grades_against_base)
-                      and not (row.driver_sets and group.role == "summed")
                       for take in (firsts if "<take-id>" in holes else [None])]
         else:
             calls.append(_call(command, row, round_dir))

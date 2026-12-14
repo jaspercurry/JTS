@@ -24,6 +24,7 @@ import numpy as np
 import yaml
 
 from jasper.active_speaker.branch_chain import rear_stage_response
+from jasper.active_speaker.rear_calibration import read_rear_calibration
 from jasper.active_speaker.crossover_v2.nearfield_view import nearest_raw
 from jasper.active_speaker.graph_transfer import complex_channel_transfer
 from jasper.audio_measurement.deconv import apply_arrival_window, direct_arrival_window
@@ -73,7 +74,7 @@ SIDES = {"front": "bearing", "behind": "behind"}
 
 
 def nearfield_raw(views: Sequence[Path]) -> dict[str, dict[str, Any]]:
-    """Each woofer's raw curve at its nearest distance, from `jasper-round-views nearfield`; a later
+    """Each woofer's raw curve at its nearest distance, from `jts-tune view nearfield`; a later
     view's curve replaces an earlier one's for each woofer it has (a re-run after a fix)."""
     curves: dict[str, Any] = {}
     for view in views:
@@ -88,7 +89,7 @@ def nearfield_raw(views: Sequence[Path]) -> dict[str, dict[str, Any]]:
 
 
 def farfield_takes(view: Mapping[str, Any], mic_m: float) -> dict[tuple[str, str], dict[str, Any]]:
-    """Each woofer's take alone in front and behind, from a `jasper-round-views nearfield` view: the
+    """Each woofer's take alone in front and behind, from a `jts-tune view nearfield` view: the
     placement nearest mic_m, its raw curve and the shortest gate of the raw's takes, or what is
     `missing` (no_placement, no_raw, not_gated)."""
     gates = {take["take_id"]: take.get("gate") or {} for take in view["takes"]}
@@ -185,7 +186,7 @@ def rear_ratio(dsp: Path, grid: np.ndarray, *, front: int = 0, rear: int = 2) ->
             if "rear_calibration" not in document["sections"]:
                 raise SystemExit(f"{dsp}: the prescription has no rear_calibration section")
             document = document["sections"]["rear_calibration"]
-        summed, front_h = rear_stage_response({**document, "rear_muted": False}, grid)
+        summed, front_h = rear_stage_response(read_rear_calibration({**document, "rear_muted": False}), grid)
         return summed / front_h
     out = complex_channel_transfer(yaml.safe_load(dsp.read_text()), grid, input_weights={0: 1.0, 1: 1.0},
                                    output_channels={"front": front, "rear": rear},

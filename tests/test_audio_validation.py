@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from jasper.runtime import audio_validation
 from jasper.audio_resources import audio_validation_artifacts as artifacts
 from jasper.audio_control import audio_validation_hardware_checks
@@ -525,3 +527,25 @@ def test_chip_aec_hardware_validation_gates_chip_poll_until_ref_health_passes():
         artifact.recommendation
         == "review_outputd_reference_health_before_chip_validation"
     )
+
+
+@pytest.mark.parametrize("sys_delay", [-37, 12, 200])
+def test_chip_readback_passes_for_any_commissioned_sys_delay(sys_delay):
+    check = audio_validation_hardware_checks._chip_profile_readback_check(
+        _chip_readback(sys_delay), skipped=False
+    )
+    assert check["status"] == "pass"
+
+
+@pytest.mark.parametrize("broken", ["wrong", "missing"])
+def test_chip_readback_fails_when_a_fixed_parameter_is_wrong_or_missing(broken):
+    readback = _chip_readback(-37)
+    if broken == "wrong":
+        readback["AEC_FIXEDBEAMSGATING"] = [0]
+    else:
+        del readback["AEC_FIXEDBEAMSGATING"]
+    check = audio_validation_hardware_checks._chip_profile_readback_check(
+        readback, skipped=False
+    )
+    assert check["status"] == "fail"
+    assert list(check["observed"]["mismatches"]) == ["AEC_FIXEDBEAMSGATING"]

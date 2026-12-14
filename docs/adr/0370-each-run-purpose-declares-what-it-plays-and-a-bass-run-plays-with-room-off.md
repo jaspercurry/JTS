@@ -2,7 +2,7 @@
 
 - **Date:** 2026-09-26
 - **Status:** Accepted. Supersedes the "Bass extension" bullet of
-  [the measurement-loop doctrine](../measurement-loop-doctrine.md) §1a, which this ADR rewrites.
+  the measurement-loop doctrine (`docs/measurement-loop-doctrine.md`, deleted from HEAD; see 4eb31a356) §1a, which this ADR rewrites.
   Carries owner ruling D3 ([#5730](https://github.com/jaspercurry/JTS/issues/5730)).
 
 ## Context

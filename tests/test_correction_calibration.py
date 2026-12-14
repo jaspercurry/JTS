@@ -136,7 +136,7 @@ def test_store_load_roundtrip_redacts_serial_from_public_metadata(tmp_path: Path
 def test_stored_calibration_files_are_readable_by_the_registry_roots_group(
     tmp_path: Path,
 ):
-    """The registry root is installed `2770 -g jasper` and `jasper-mic-calibration`
+    """The registry root is installed `2770 -g jasper` and `jts-tune setup mic`
     writes it under sudo, so a root-owned 0600 file would be unreadable to every
     daemon that resolves a calibration -- and both resolvers skip what they
     cannot read, so the take would measure uncalibrated with no trace."""

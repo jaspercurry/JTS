@@ -71,12 +71,40 @@ pub struct TtsMetrics {
     pub flush_requests: Arc<AtomicU64>,
     pub flushed_frames: Arc<AtomicU64>,
     pub max_pending_frames: u64,
-    /// The shared assistant-loudness snapshot for STATUS. `OutputCore`
-    /// (audio loop) publishes into it each period via `try_lock`; the state
-    /// server reads it. Mutex over a small Copy-ish struct, matching the
-    /// `sro_estimator` state pattern — the audio loop never
-    /// blocks on it.
-    loudness: Arc<Mutex<TtsLoudnessSnapshot>>,
+    pub loudness: Arc<LoudnessCell>,
+}
+
+/// The assistant-loudness snapshot STATUS reads. `OutputCore` publishes into it
+/// once per period on the real-time loop and the state server reads it; both
+/// sides `try_lock`, so neither ever waits on the other.
+#[derive(Default)]
+pub struct LoudnessCell {
+    snapshot: Mutex<TtsLoudnessSnapshot>,
+    publish_skips: AtomicU64,
+}
+
+impl LoudnessCell {
+    /// A skipped publish leaves STATUS one period stale; the next one refreshes it.
+    pub fn publish(&self, snapshot: TtsLoudnessSnapshot) {
+        match self.snapshot.try_lock() {
+            Ok(mut slot) => *slot = snapshot,
+            Err(_) => {
+                self.publish_skips.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// On the rare contention, a default snapshot; the next read refreshes it.
+    pub fn read(&self) -> TtsLoudnessSnapshot {
+        self.snapshot
+            .try_lock()
+            .map(|snapshot| snapshot.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn publish_skips(&self) -> u64 {
+        self.publish_skips.load(Ordering::Relaxed)
+    }
 }
 
 impl TtsMetrics {
@@ -88,25 +116,8 @@ impl TtsMetrics {
             flush_requests: Arc::new(AtomicU64::new(0)),
             flushed_frames: Arc::new(AtomicU64::new(0)),
             max_pending_frames,
-            loudness: Arc::new(Mutex::new(TtsLoudnessSnapshot::default())),
+            loudness: Arc::default(),
         }
-    }
-
-    /// A clone of the shared snapshot cell, handed to `OutputCore` so the audio
-    /// loop can publish loudness state without the state server or the socket
-    /// threads in the path.
-    pub fn loudness_cell(&self) -> Arc<Mutex<TtsLoudnessSnapshot>> {
-        Arc::clone(&self.loudness)
-    }
-
-    /// Read the current snapshot for STATUS. `try_lock` so a state read never
-    /// blocks on the once-per-period publish; on the rare contention, fall back
-    /// to a default (the next read refreshes it).
-    pub fn loudness_snapshot(&self) -> TtsLoudnessSnapshot {
-        self.loudness
-            .try_lock()
-            .map(|snapshot| snapshot.clone())
-            .unwrap_or_default()
     }
 }
 

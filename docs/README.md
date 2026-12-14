@@ -23,25 +23,21 @@ state are authoritative when prose conflicts with either.
 - [Web IA](web-ia.md)
 - [Multi-user Spotify](multi-user-spotify.md)
 - [Third-party license notices](../LICENSE-third-party.md)
-- [Documentation impact map](doc-map.toml)
 
 ADRs are append-only. They own durable decisions and their reasons. Current
 references describe how the repository works now.
 
 ## Tuning and measurement
 
-`jasper-crossover-prescriber status` gives the reading order in its
-`reading_order` field. Each tool's `--help` owns its calls. Read further only
+A tuning agent starts with `jts-tune docs skill` (the tuning Skill,
+ADR-0463). Each tool's `--help` owns its calls. Read further only
 for the question at hand:
 
-- [Doctrine](measurement-loop-doctrine.md): authority and layer boundaries.
-- [Methodology](tuning-methodology.md): optional scientific interpretation.
-- [Playbook](tuning-playbook.md): goals and how to read each program's evidence.
-- [Rear tuning fields](rear-calibration-tuning-fields.md): rear calibration document fields.
+- [Rear document example](examples/rear_calibration_electrical_example.json):
+  the recipe for one cabinet; `jts-tune schema rear_calibration` owns the fields.
 - [Crossover](active-crossover-information-design.md): its product boundary.
   Room is a layer of the same toolbox
-  ([ADR-0259](adr/0259-room-correction-and-bass-extension-are-layers-of-the-one-tuning-toolbox.md));
-  its operator steps are the runbook's Room section.
+  ([ADR-0259](adr/0259-room-correction-and-bass-extension-are-layers-of-the-one-tuning-toolbox.md)).
 - [Layers](active-speaker-tuning-layers-design.md): fitting and composition rationale.
 
 The capture session owns `open`, `measure`, and `close`; separate tools analyze
@@ -49,7 +45,6 @@ and bank evidence ([ADR-0198](adr/0198-the-unwired-engine-verb-half-is-deleted.m
 Adoption is explicit. Runtime readback checks the applied graph; a new acoustic
 capture is a separate experiment.
 
-[The Bass runbook](tuning-operator-runbook.md#bass) is the operator entry point.
 [ADR-0304](adr/0304-the-bass-level-axis-is-fixed-level-windows.md) records the
 level-axis decision and JTS3 research bounds.
 
@@ -59,4 +54,3 @@ level-axis decision and JTS3 research bounds.
 `proposal`, `research`, `review`, or `audit` are inputs or records, not current
 operating references unless a current document says otherwise.
 
-- [PipeWire low-latency research](RESEARCH-pipewire-low-latency.md)

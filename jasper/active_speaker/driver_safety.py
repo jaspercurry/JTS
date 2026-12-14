@@ -11,6 +11,7 @@ import math
 from functools import partial
 from typing import Any, Mapping, Sequence
 
+from jasper.platform.biquad import RESPONSE_NYQUIST_HZ
 from jasper.platform.json_fields import CodedFieldError, finite_float, issue
 from jasper.audio_routes.output_topology import OutputTopology, SpeakerChannel, SpeakerGroup
 
@@ -26,10 +27,12 @@ from .design_inputs import drivers_by_target, resolve_design_inputs
 from .driver_pad import effective_sensitivity_db
 from .driver_protection import (
     DRIVER_PROTECTION_POLICY_VERSION,
+    FULL_RANGE_ROLES,
     LOW_LIMIT_DECLARED,
     LOW_LIMIT_PLAUSIBILITY_FACTOR,
     apply_driver_low_limit,
     declared_protection_highpass_floor_hz,
+    declared_protection_lowpass_ceiling_hz,
     driver_excitation_floor_hz,
     driver_low_limit_plausibility_band_hz,
     driver_low_limit_plausible,
@@ -894,25 +897,27 @@ def _target_issues(target: Mapping[str, Any]) -> list[str]:
     reasons: list[str] = []
     role = str(target.get("role") or "driver")
     target_id = str(target.get("target_id") or role)
-    if target.get("target_values_binding") == "missing":
-        reasons.append(f"{target_id}:target_specific_values_missing")
-    if not target.get("model"):
-        reasons.append(f"{role}:model_missing")
     hard = target.get("hard_excitation_band_hz")
     measurement = target.get("measurement_band_hz")
-    if not isinstance(hard, list):
-        reasons.append(f"{role}:hard_excitation_band_missing")
-    if not isinstance(measurement, list):
-        reasons.append(f"{role}:measurement_band_missing")
-    limits = target.get("level_duration_limits")
-    # ``max_effective_peak_dbfs`` is deliberately NOT required: most makers
-    # publish no level limit, and its ABSENCE is how a target says so —
-    # ``resolve_driver_excitation_ceilings`` reads that as the delegation the
-    # sensitivity derivation answers.
-    if not isinstance(limits, Mapping):
-        reasons.append(f"{role}:level_duration_limits_missing")
-    elif limits.get("max_sweep_duration_s") is None:
-        reasons.append(f"{role}:max_sweep_duration_s_missing")
+    # A full-range target declares nothing it does not want to (ADR-0485).
+    if role not in FULL_RANGE_ROLES:
+        if target.get("target_values_binding") == "missing":
+            reasons.append(f"{target_id}:target_specific_values_missing")
+        if not target.get("model"):
+            reasons.append(f"{role}:model_missing")
+        if not isinstance(hard, list):
+            reasons.append(f"{role}:hard_excitation_band_missing")
+        if not isinstance(measurement, list):
+            reasons.append(f"{role}:measurement_band_missing")
+        limits = target.get("level_duration_limits")
+        # ``max_effective_peak_dbfs`` is deliberately NOT required: most makers
+        # publish no level limit, and its ABSENCE is how a target says so —
+        # ``resolve_driver_excitation_ceilings`` reads that as the delegation the
+        # sensitivity derivation answers.
+        if not isinstance(limits, Mapping):
+            reasons.append(f"{role}:level_duration_limits_missing")
+        elif limits.get("max_sweep_duration_s") is None:
+            reasons.append(f"{role}:max_sweep_duration_s_missing")
     if isinstance(hard, list) and isinstance(measurement, list):
         if not _band_subset(measurement, hard):
             reasons.append(f"{role}:measurement_band_outside_hard_band")
@@ -1201,3 +1206,53 @@ def driver_floor_issues(profile: Mapping[str, Any]) -> list[dict[str, Any]]:
         "tweeter:required_highpass_missing", "mid:required_highpass_missing",
         "mid:required_lowpass_missing",
     }]
+
+
+def driver_passbands_from_safety_profile(
+    profile: Any,
+) -> dict[str, tuple[float, float]]:
+    """Each role's own declared band, from the confirmed driver-safety profile.
+
+    ``measurement_band_hz`` (the driver's published response range) narrowed by
+    the declared protective high-pass and low-pass, then clamped at Nyquist.
+    An undeclared protection edge is not invented (the published lower edge
+    stands). One chain drives every target of a role, so the role's band is the
+    band all its targets share (ADR-0462). A role with a target that has no
+    readable band, or whose shared edges cross, is OMITTED rather than guessed.
+    """
+    targets = profile.get("targets") if isinstance(profile, Mapping) else None
+    if not isinstance(targets, Sequence) or isinstance(targets, (str, bytes)):
+        return {}
+    out: dict[str, tuple[float, float] | None] = {}
+    for target in targets:
+        if not isinstance(target, Mapping):
+            continue
+        role = target.get("role")
+        if not isinstance(role, str) or not role.strip():
+            continue
+        role = role.strip()
+        band = target.get("measurement_band_hz")
+        if not isinstance(band, Sequence) or isinstance(band, (str, bytes)) or len(band) != 2:
+            out[role] = None
+            continue
+        lo, hi = finite_float(band[0]), finite_float(band[1])
+        if lo is None or hi is None or not 0.0 < lo < hi:
+            out[role] = None
+            continue
+        floor = declared_protection_highpass_floor_hz(target)
+        if floor is not None and floor > lo:
+            lo = floor
+        ceiling = declared_protection_lowpass_ceiling_hz(target)
+        if ceiling is not None and ceiling < hi:
+            hi = ceiling
+        # A declared band is a datasheet fact and the evaluator's is arithmetic: a
+        # supertweeter published to 40 kHz is honest, but a bound past Nyquist is
+        # aliased. The edge is clamped, never dropped, and the packet publishes it.
+        hi = min(hi, RESPONSE_NYQUIST_HZ)
+        if role in out:
+            shared = out[role]
+            if shared is None:
+                continue
+            lo, hi = max(lo, shared[0]), min(hi, shared[1])
+        out[role] = (lo, hi) if 0.0 < lo < hi else None
+    return {role: band for role, band in out.items() if band is not None}

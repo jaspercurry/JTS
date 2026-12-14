@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Literal, Mapping, Sequence
+from typing import Any, Iterable, Literal, Mapping, NamedTuple, Sequence
 
 from jasper.audio_measurement import evidence_reasons
 from jasper.audio_measurement.ramp import SPL_CEILING_EXCEEDED
 from jasper.audio_measurement.frame_ledger import LOST_AT_CAPTURE_OVERRUN
+from jasper.audio_measurement.gating import SEARCH_T_MAX_MS
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
+from jasper.active_speaker.tuning_calls import TUNE
+from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.platform.speaker_layout import MAIN_DRIVER_ROLES_BY_MODE, measurement_target_name, measurement_target_parts
 
 logger = logging.getLogger(__name__)
@@ -107,6 +110,8 @@ REASON_DRIVER_SENSITIVITY_UNDECLARED = "driver_sensitivity_undeclared"
 REASON_SPL_CEILING_EXCEEDED = SPL_CEILING_EXCEEDED
 
 REASON_MEASUREMENT_BASELINE_UNAVAILABLE = "measurement_baseline_unavailable"
+#: The applied tune does not load, as a change of its stored shape leaves it (ADR-0465).
+REASON_SAVED_TUNE_UNAVAILABLE = "composition_saved_tune_unavailable"
 REASON_MEASUREMENT_CANDIDATE_SPEAKER_MISMATCH = "measurement_candidate_speaker_mismatch"
 REASON_MEASUREMENT_CANDIDATE_REQUIRED = "measurement_candidate_required"
 REASON_MEASUREMENT_PROGRAM_NOT_OFFERED = "measurement_program_not_offered"
@@ -171,11 +176,12 @@ class CrossoverV2Refused(ValueError):
     """
 
     def __init__(self, *args: Any, code: str = "", next_action: Mapping[str, Any] | None = None,
-                 issues: Iterable[Mapping[str, str]] = ()) -> None:
+                 issues: Iterable[Mapping[str, str]] = (), evidence: Mapping[str, Any] | None = None) -> None:
         super().__init__(*args)
         self.code = code
         self.next_action = next_action
         self.issues = [dict(issue) for issue in issues]
+        self.evidence = dict(evidence or {})
 
 
 #: A ``channel_map_mismatch`` verdict's evidence names each driver whose pilot failed
@@ -220,27 +226,6 @@ def driver_sensitivity_undeclared_message(undeclared: Sequence[str], disagreeing
                      "make them agree in speaker setup.")
     return " ".join([*fixes, "Then measure again: JTS sets a tweeter's measurement level from the "
                               "declared driver sensitivities."])
-
-
-#: Each rear seed input, by the part of the speaker page that declares it (ADR-0425).
-_REAR_SEED_INPUTS = {
-    "Driver details": {"rear_woofer_spacing_mm": "front-to-rear woofer spacing"},
-    "Speaker and microphone placement": {"cabinet_back_wall_m": "cabinet back to wall",
-                                         "cabinet_depth_m": "cabinet depth", "toe_in_degrees": "toe-in"},
-}
-
-
-def rear_seed_undeclared_message(missing: Iterable[str]) -> str:
-    """``rear_seed_geometry_undeclared``'s sentence naming each speaker-page field a woofer pair take needs."""
-    missing = set(missing)
-
-    def listed(names: Sequence[str]) -> str:
-        return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-
-    places = [f"the {listed(names)} under {part}" for part, inputs in _REAR_SEED_INPUTS.items()
-              if (names := [name for key, name in inputs.items() if key in missing])]
-    return (f"Declare {' and '.join(places)} on the speaker page, then measure the woofer pair: "
-            "its round computes the rear seed from the declarations it was measured with.")
 
 
 @dataclass(frozen=True)
@@ -355,7 +340,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "measurement_capture_identity_mismatch": "A take's recording does not match the identity its record banked.",
         "measurement_program_manifest_missing": "A take's record banked no program manifest.",
         "round_capture_unreadable": "A take's banked record, recording or impulse cannot be read.",
-        "round_no_captures": "The round banked no take record this view can read.",
+        "round_no_captures": "No take of the round names a recorded capture, which this reading needs.",
         "round_radiated_band_missing": "A take banked no curve, so the band its driver radiates is unknown.",
         "trim_not_finite": "A fitted trim term is not a finite number, so no trim is resolved.",
     },
@@ -367,7 +352,11 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         evidence_reasons.REASON_NO_REPEATS: "Fewer than two usable repeats are available to measure repeat spread.",
         evidence_reasons.REASON_NO_SHARED_MARK_TAKES: "No driver has mark takes in two of the compared rounds, so nothing "
                                                       "compares between rounds.",
-        "unmeasured": "The speaker has no banked repeat floor.",
+    },
+    ("measure_timing", "Plan the run that takes the summed capture at the mark"): {
+        "band_not_covered": "The takes do not cover the crossover band above their trusted floor, so no timing fit ran.",
+        "fit_no_timing_fit": "The take at the mark holds no timing fit and states no reason.",
+        "no_summed_capture": "The round has no summed capture at the mark, so no timing fit ran.",
     },
     ("measure_positions", "Measure more positions"): {
         evidence_reasons.REASON_NO_REFERENCE_TAKE: "The reference take is missing at this position, so no comparison zero exists.",
@@ -393,16 +382,8 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     ("measure_rear_pair", "Measure a rear pair round"): {
         evidence_reasons.REFUSE_NO_BRANCH_DIAGNOSTIC: "The rear pair round banked no branch diagnostic segments.",
         evidence_reasons.REFUSE_NO_REAR_TAKES: "The round has no usable rear summed takes.",
-        evidence_reasons.REFUSE_NOT_A_REAR_PAIR: "The take is not a rear pair take, so it holds no woofer that "
-                                                 "played alone and raw.",
-        evidence_reasons.REFUSE_PAIR_UNDERSAMPLED: "The two woofers' relative phase turns more than a quarter turn "
-                                                   "between two readings, so the fit cannot follow it.",
         evidence_reasons.REASON_POLARITY_SNR_SHORT: "No band holds both woofers far enough above the room's noise to read their polarity.",
         "rear_preview_needs_pair_round": "The rear preview needs a banked pair round, and there is none.",
-    },
-    ("name_target", "Name a target that covers the fit band"): {
-        evidence_reasons.REFUSE_TARGET_BAND_SHORT: "The target document's valid band does not cover the band the "
-                                                   "rear fit reads.",
     },
     ("measure_nearfield", "Measure a near-field round"): {
         evidence_reasons.REFUSE_NO_NEAR_FIELD_TAKES: "The round has no kept near-field driver takes.",
@@ -431,6 +412,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "not_a_bundle": "The directory is not a session bundle: it has no readable info.json object.",
         "round_ambiguous": "The id names a banked round and is also the name of another path.",
         "round_not_found": "The name is neither a banked round nor a live session bundle.",
+        "round_required": "The call reads a banked round and names none.",
     },
     ("name_frequencies", "Name the frequencies to classify"): {
         evidence_reasons.NO_FEATURES_DETECTED: "No feature in the pooled response rises above the scatter between recordings.",
@@ -467,8 +449,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "level_error": "The rear level could not be computed.",
         "source_absent": "The artifact this block reads was never supplied or banked.",
         "source_unreadable": "The artifact this block reads is there and cannot be read.",
-        "unreadable": "The banked repeat floor cannot be read.",
-        "unusable": "The banked repeat floor gives no stopping thresholds.",
     },
     ("choose_output", "Choose a writable output path"): {
         evidence_reasons.REASON_UNWRITABLE: "The tool could not write its output artifact.",
@@ -492,8 +472,8 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     ("select_candidate", "Select a candidate with one banked identity"): {
         "authored_candidate_conflict": "A different candidate is already banked under this identity.",
         "candidate_malformed": "The candidate is malformed, so it cannot be read.",
-        "composition_base_required": "The document names no base: it needs a banked candidate fingerprint, or saved.",
         "gate_sweep_mixed_graphs": "The takes played more than one candidate or graph, so their windows cannot compare.",
+        "no_previous_tune": "Nothing was applied before this tune, so there is no earlier tune to go back to.",
     },
     ("measure_bass", "Measure a bass round"): {
         "bass_evidence_unavailable": "The round banked no bass reading for this prescription.",
@@ -510,9 +490,9 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     },
     ("speaker_setup", "Finish the protected speaker setup"): {
         "audition_no_applied_profile": "No speaker tune is applied, so there is no graph to reduce.",
-        "composition_saved_tune_unavailable": "The saved tune is not available to build on.",
-        "driver_passband_unavailable": "The speaker declares no band for its drivers, so a per-driver prescription "
-                                       "has nothing to check against.",
+        REASON_SAVED_TUNE_UNAVAILABLE: "The saved tune is not available to build on.",
+        "driver_passband_unavailable": "The speaker declares no band for this driver, so a boost on it has "
+                                       "nothing to check against.",
         "prescription_fc_unknown": "The crossover corner is unknown, so an alignment cannot be checked at it.",
     },
     ("speaker_setup", "Review speaker outputs"): {
@@ -522,7 +502,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     },
     ("speaker_setup", "Review the protected speaker graph.", "/sound/speaker/"): {
         "audition_applied_profile_displaced": "The saved applied tune is not the one the speaker plays.",
-        "audition_emit_refused": "The reduced graph could not be built, or it failed its safety check.",
         "audition_malformed_graph": "The applied graph is malformed, so no comparison can be built.",
         "audition_no_rear_stage": "The applied graph has no single rear stage to compare.",
         "audition_running_graph_differs": "An unsaved EQ draft or another live edit is playing, so no comparison can start.",
@@ -541,13 +520,12 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
             "delay_role_invalid", "delay_role_unknown", "delay_us_invalid", "delay_us_out_of_range",
             "effective_preset_invalid", "exclusion_evidence_invalid", "exclusion_evidence_malformed",
             "linearization_invalid", "linearization_malformed", "polarity_invalid", "program_id_invalid",
-            "rear_calibration_case_unsupported", "rear_calibration_malformed", "rear_calibration_mode_unsupported",
+            "rear_calibration_malformed",
             "role_attenuations_incomplete", "role_attenuations_malformed", "room_correction_invalid",
             "room_correction_malformed", "source_preset_invalid",
         )},
     },
     ("read_contract", "Read the section's contract"): {
-        "above_lower_driver_band": "The crossover corner is above the band the lower driver declares.",
         "alignment_no_crossover_region": "A one-way speaker has no crossover, so there is nothing to align.",
         "alignment_prescription_schema_unsupported": "The alignment document names a schema version this build does not read.",
         "bass_compressor_attack_s_invalid": "The compressor attack time is not a finite number inside its allowed range.",
@@ -563,33 +541,31 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "bass_linkwitz_transform_invalid": "The Linkwitz transform is not an object of finite corners and Qs inside "
                                            "their bounds.",
         "below_declared_floor": "The crossover corner is below the floor the upper driver declares.",
-        "boost_not_admitted": "The measured positions do not admit a boost at this frequency.",
         "boost_route_unavailable": "The blend stage carries no boost.",
-        "composed_boost_exceeded": "The filters together boost more than the section's ceiling allows.",
         "composition_filters_invalid": "A driver's filters are not a list of filters for a driver role this speaker declares.",
         "composition_topology_required": "The hardware topology section cannot be cleared.",
         "driver_expectation_malformed": "The declared tilt is not a finite number inside its bound.",
-        "driver_filter_count_exceeded": "A driver role carries more filters than its branch may hold.",
         "driver_filter_malformed": "A driver filter, or the filter list, is not in the shape or the range the contract allows.",
-        "driver_filter_outside_passband": "A driver filter boosts outside the band its driver declares.",
-        "driver_filter_q_out_of_range": "A driver filter's Q is past the limit for a boost or a cut.",
+        "driver_filter_outside_passband": "A driver filter boosts below the lowest frequency its driver takes a boost.",
+        "driver_gain_below_protection_floor": "A driver's boosts add more than the limit below its declared "
+                                              "protection floor.",
         "driver_prescription_malformed": "The driver document is not in the shape the contract allows.",
         "driver_prescription_prohibited_field": "The driver document names a field it may not write: configuration, "
                                                 "coefficients or a per-role level.",
         "driver_prescription_schema_unsupported": "The driver document names a schema version this build does not read.",
         "driver_prescription_too_large": "The driver document is larger than one driver document may be.",
-        "driver_role_unknown": "The document names a driver role for which this speaker declares no band.",
+        "driver_role_unknown": "The document names a driver role this speaker does not have.",
         "driver_trim_pin_malformed": "The pinned trim does not name each driver role once, with a finite dB value "
                                      "inside its bound.",
-        "filter_boost_too_high": "A filter boosts more than its section allows.",
-        "filter_count_exceeded": "The document carries more filters than the contract allows.",
         "filter_malformed": "A filter, or the filter list, is not in the shape or the range the contract allows.",
-        "filter_outside_region": "A filter sits outside the band its section allows.",
-        "filter_q_out_of_range": "A filter's Q is outside the range its section allows.",
-        "prescription_delay_invalid": "The alignment document states no delay, or a delay that is not a finite number.",
+        "fit_brief_malformed": "The fit brief is not JSON, or names a field, a type or a range a brief cannot hold.",
+        "fit_no_kept_driver_take": "The round kept no driver take, so there is no driver response to fit.",
+        "fit_no_bass_fit": "The round holds no bass take whose curve fits a box corner, and the brief names no "
+                           "source of its own.",
+        "prescription_delay_invalid": "The alignment document states no delay, or one that is not a finite number the "
+                                      "DSP delay can build.",
         "prescription_kind_unknown": "The document, or one of its sections, is not of a kind this build knows.",
         "prescription_malformed": "The document or the request is not in the shape the contract allows.",
-        "prescription_outside_declared_window": "The delay is outside the window the preset declares for it.",
         "prescription_polarity_invalid": "The polarity is not one of the two words an alignment may pin.",
         "prescription_prohibited_field": "The document names a field it may not write: configuration, coefficients or a "
                                          "per-role value.",
@@ -598,11 +574,11 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "prescription_section_unknown": "The document names a section this build does not know.",
         "prescription_too_large": "The document is larger than one document may be.",
         "rear_calibration_invalid": "The rear calibration section breaks a rule of the rear calibration document.",
-        "rear_calibration_topology_unsupported": "The declared layout has no cabinet of one front woofer, one rear woofer "
-                                                 "and one tweeter.",
-        "region_unavailable": "The blend contract names no band, so a blend prescription has no band to check against.",
+        "rear_calibration_topology_unsupported": "Not every side of the declared layout is a cabinet of one front "
+                                                 "woofer, one rear woofer and one tweeter.",
+        "region_unavailable": "There is no blend region to check a prescription against.",
+        "room_prescription_too_large": "The room document is larger than one room document may be.",
         "side_malformed": "The room document's sides are missing, repeated, or not the sides this speaker declares.",
-        "taper_violated": "The filters together boost the room past the taper the contract allows.",
         "topology_fc_invalid": "The crossover corner is missing, not a finite number, or not above zero.",
         "topology_malformed": "The topology cannot be checked: its document is malformed, or the declared drivers "
                               "give no crossover range.",
@@ -630,11 +606,18 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "wait_timeout": "The wait ended before the run did.",
     },
     ("run_as_root", "Run it on the speaker with sudo"): {
-        "dry_run_requires_local_host": "Dry-run reads this machine's facts. Run it on the speaker.",
+        "declared_geometry_unwritable": "The speaker's placement file cannot be written. Writing it needs sudo.",
         "local_state_unreadable": "The speaker's local state cannot be read by this user.",
         "not_root": "This tool runs only as root.",
+        "note_unwritable": "The speaker's notes file cannot be written. Writing it needs sudo.",
+    },
+    ("declare_geometry", "Declare where the speaker and microphone stand", "/sound/speaker/"): {
+        "declared_geometry_absent": "No placement of the speaker and microphone is declared on this speaker.",
     },
     ("name_value", "Name a value the tool accepts"): {
+        "declared_geometry_invalid": "A placement length is outside its range, so nothing was stored.",
+        "note_shape_invalid": "A note is one line of 1 to 1,000 characters.",
+        "id_ambiguous": "The id is the start of more than one id; type more of it, or one of the listed ids.",
         "measurement_driver_not_offered": "The preset cannot play that driver alone here.",
         "measurement_layout_not_offered": "The preset does not offer that layout.",
         "measurement_poses_name_a_layout": "The poses name a layout: pass it as --layout.",
@@ -645,7 +628,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "unknown_provider": "The tool knows no voice provider with that name.",
         "unknown_voice": "The provider offers no voice with that name.",
         "unusable_value": "The value holds a character that a settings file cannot store.",
-        "walk_refused": "The settle time is under the floor a landed arm needs, or the poll interval is not above zero.",
+        "usage": "The call names an argument the tool does not take, or leaves out one it needs.",
     },
     ("check_settings_file", "Check the settings file"): {
         "save_failed": "The setting could not be written to its file.",
@@ -666,12 +649,14 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "run_refused": "The speaker refused to open the run.",
         "status_unavailable": "The speaker gave no run status.",
     },
-    ("stop_audition", "Put the full graph back with jasper-audition stop"): {
-        "audition_not_restored": "The audition ended, and the speaker is not back on its full graph.",
-        "audition_restore_failed": "The reduced graph still plays, and the applied graph did not reload.",
+    ("stop_audition", "Set the rear compare back to Normal on the speaker page"): {
+        "audition_restore_failed": "The compare graph still plays, and the applied graph did not reload.",
     },
     ("name_set", "Name a set this round banked"): {
         "round_set_unknown": "Select a set listed in the run manifest.",
+    },
+    ("name_stage", "Name a stage this round holds"): {
+        "round_stage_not_held": "This round holds no facts of that stage; name one of the stages it holds.",
     },
     # No page control answers these three, so each label names the CLI flag (and round kind) that does.
     ("name_set", "Name a set with --set"): {
@@ -690,15 +675,9 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     ("add_api_key", "Add the provider's API key on the voice page", "/assistant/voice/"): {
         "key_unset": "The voice provider has no API key set.",
     },
-    ("speaker_setup", "Declare the rear woofer spacing and the placement", "/sound/speaker/"): {
-        "rear_seed_geometry_undeclared": "The rear seed needs the rear woofer spacing and the cabinet's wall gap, "
-                                         "depth and toe-in; the detail names the missing ones.",
-        "rear_seed_band_empty": "The front of the cabinet is too near the wall for the declared rear woofer "
-                                "spacing, so the woofer pair cannot cancel the wall bounce. Check the spacing, "
-                                "or move the speaker out until its front is more than two thirds of the spacing "
-                                "from the wall and declare the new placement. Then measure the woofer pair "
-                                "again: a round keeps the spacing and placement it was measured with. Or tune "
-                                "without the cardioid.",
+    ("speaker_setup", "Declare the cabinet's size and toe-in", "/sound/speaker/"): {
+        "rear_recipe_geometry_undeclared": "The rear recipe needs the cabinet's width, height and depth and its "
+                                           "toe-in; the detail names the missing ones.",
     },
 }
 
@@ -770,7 +749,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     ),
     DECLARED_GEOMETRY_UNREADABLE: ReasonSpec(
         DECLARED_GEOMETRY_UNREADABLE, TEMPLATE_HARD_STOP, 0,
-        "Save the speaker and microphone placement again on the speaker page; jasper-declare-geometry show prints the values.",
+        "Save the speaker and microphone placement again on the speaker page, or with jts-tune setup geometry set.",
         own_action={"id": "declare_geometry", "label": "Save the placement again", "href": "/sound/speaker/"},
     ),
     "not_found": ReasonSpec(
@@ -1233,6 +1212,65 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         ),
         capture_quality=True,
     ),
+}
+
+
+#: The call a ``jts-tune`` refusal names next, as the program and its words and why, for the codes whose default
+#: (the tuning status) is wrong (ADR-0460 §6).
+_LIST_ROUNDS = ((TUNE, "status", "--rounds"), "lists the banked round ids")
+_PRESETS = ((TUNE, "plan"), "lists the runs that measure it")
+NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
+    "round_not_found": _LIST_ROUNDS,
+    evidence_reasons.EVIDENCE_NOT_BANKED: _PRESETS,
+    evidence_reasons.REASON_FIT_TOO_FEW_SWEEPS: _PRESETS,
+    evidence_reasons.REFUSE_NO_NEAR_FIELD_TAKES: _PRESETS,
+    evidence_reasons.ROOM_NOT_BANKED: _PRESETS,
+    evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
+    "round_no_captures": _PRESETS,
+    "crossover_below_declared_protection_floor": ((TUNE, "schema", "topology"), "a corner's bounds, the floor among them"),
+    REASON_SAVED_TUNE_UNAVAILABLE: ((TUNE, "apply", "--reset", "all"),
+                                    "the tune that plays cannot be read (older software saved it): this plays the "
+                                    "declared starting tune; the rounds stay"),
+}
+
+
+class SetupCall(NamedTuple):
+    """The setup call a refusal names when setup is missing, and what the person must do or give before it."""
+
+    words: tuple[str, ...]
+    why: str
+    person: str | None
+
+
+_MIC_MODELS = SetupCall((TUNE, "setup", "mic", "models"), "a run checks its level through the microphone's calibration: "
+                        "the models and the calls that register one",
+                        "have the measurement microphone at hand: its model and the serial number printed on it, or "
+                        "its calibration file")
+_MIC_UPLOAD = SetupCall((TUNE, "setup", "mic", "upload", "<file>"), "stores a calibration file; <file> is its path on "
+                        "the speaker", "get the microphone's calibration file from its vendor and copy it onto the "
+                        "speaker")
+_MIC_SENSITIVITY = _MIC_MODELS._replace(person=(
+    f"{REASON_REGISTRY[REASON_MEASURE_SPL_CALIBRATION_REQUIRED].message} The calibration file needs its sensitivity "
+    "line (the maker's file has it); a file with no sensitivity cannot give sound level."))
+_GEOMETRY_SET = SetupCall(
+    (TUNE, "setup", "geometry", "set", "--help"),
+    f"the gate ends at the declared room's first bounce; without it a run still measures, gated at a fixed "
+    f"{SEARCH_T_MAX_MS:g} ms with its band marked room_undeclared: the flags that declare it",
+    "measure, from the floor, the speaker's acoustic-centre height and the microphone capsule's height, and the "
+    "horizontal distance between them")
+SAVE_STARTING_TUNE = f"first finish the speaker on its {SPEAKER_SETUP_PAGE_PATH} page and save its starting tune there"
+_SAVE_STARTING_TUNE = SetupCall(
+    (TUNE, "status"), "names the base a run can start from, or the page where the person saves the starting tune",
+    SAVE_STARTING_TUNE)
+#: The codes that mean setup is missing, and the call each names in place of any other (ADR-0460 §6).
+SETUP_CALLS: dict[str, SetupCall] = {
+    REASON_MEASUREMENT_BASELINE_UNAVAILABLE: _SAVE_STARTING_TUNE,
+    **dict.fromkeys(("mic_calibration_none_registered", "mic_calibration_unresolvable", "mic_calibration_lookup_invalid"),
+                    _MIC_MODELS),
+    REASON_MEASURE_SPL_CALIBRATION_REQUIRED: _MIC_SENSITIVITY,
+    **dict.fromkeys(("mic_calibration_vendor_not_found", "mic_calibration_vendor_unreachable",
+                     "mic_calibration_vendor_link_off_host", "mic_calibration_file_unreadable"), _MIC_UPLOAD),
+    **dict.fromkeys((DECLARED_GEOMETRY_UNREADABLE, "declared_geometry_absent"), _GEOMETRY_SET),
 }
 
 

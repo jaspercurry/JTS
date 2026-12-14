@@ -62,7 +62,10 @@ from jasper.active_speaker.crossover_v2.journey import (
 from jasper.active_speaker.crossover_v2.record_store import (
     BankedRecordStore,
 )
-from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME, ROUND_PACKET_SCHEMA, round_inputs
+from jasper.active_speaker.crossover_v2.round_inputs import (
+    PACKET_FILENAME, ROUND_PACKET_SCHEMA, default_out, read_run_manifest, round_inputs, with_records,
+)
+from jasper.active_speaker.round_catalog import round_calls
 from jasper.active_speaker.round_packet import banked_evidence
 
 from tests.active_speaker_fixtures import mono_output_topology
@@ -194,19 +197,13 @@ def _bank(store: BankedRecordStore, *records: Mapping[str, Any]) -> None:
     asyncio.run(_run())
 
 
-def _state() -> dict[str, Any]:
-    """The flow state a bank drops beside the bundle."""
-    return {"session_id": _CAPTURE_SESSION_ID}
-
-
-def store_banked_evidence(round_dir: Path) -> Exception | None:
+def store_banked_evidence(round_dir: Path) -> None:
     """Store a fixture round's evidence in its ``packet.json``, keeping what the
     file already holds, as ``round_packet.write_round_packet`` names it."""
-    stored, error = banked_evidence(round_inputs(round_dir))
+    stored = banked_evidence(round_inputs(round_dir))
     path = round_dir / PACKET_FILENAME
     packet = json.loads(path.read_text()) if path.is_file() else {}
     atomic_write_json(path, {"schema": ROUND_PACKET_SCHEMA, "round_id": round_dir.name, **packet, **stored})
-    return error
 
 
 # --------------------------------------------------------------------------- #
@@ -540,9 +537,6 @@ def bank_measure_round(
     )
     # Every take of a speaker round states its purpose, as the executor stamps it.
     _bank(store, *({**take, "measurement_purpose": measurement_programs.PURPOSE_SPEAKER} for take in takes))
-    (round_dir / "state.json").write_text(
-        json.dumps(_state())
-    )
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
 
@@ -581,7 +575,6 @@ def bank_verify_round(
             **stamp,
         ),
     )
-    (round_dir / "state.json").write_text(json.dumps(_state()))
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
 
@@ -648,9 +641,6 @@ def bank_seat_round(
             ), **_seat_capture(store, program, stop.index, magnitude), "measurement_purpose": measurement_programs.PURPOSE_ROOM}
             for stop, magnitude in zip(stops, magnitudes)
         ),
-    )
-    (round_dir / "state.json").write_text(
-        json.dumps(_state())
     )
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
@@ -743,3 +733,12 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
             _, record_id = manifest.pending_records[0]
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())
         return asyncio.run(bank())
+
+
+def located_calls(round_dir: Path, *, set_id: str | None = None) -> list[dict[str, Any]]:
+    """Each call :func:`round_calls` fills on a round, with ``out``: where its artifact lies
+    beside the round, or ``None`` for a call that writes none."""
+    inputs = round_inputs(round_dir)
+    manifest = with_records(inputs.session_dir, read_run_manifest(inputs), disclose=True)
+    return [{**call, "out": default_out(inputs, round_dir, call["artifact"]) if call["artifact"] else None}
+            for call in round_calls(round_dir, manifest, set_id=set_id)]

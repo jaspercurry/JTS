@@ -274,9 +274,9 @@ def test_the_v2_dispatch_threads_the_idle_hold_into_the_capture_runner(
     idle_hold = _RecordingIdleHold()
     seen: dict[str, object] = {}
 
-    def _fake_prepare(raw, *, status, run_async, camilla_factory):
+    def _fake_prepare(raw, *, status, camilla_factory):
         seen["prepare_kwargs"] = {
-            "status", "run_async", "camilla_factory",
+            "status", "camilla_factory",
         }
         return SimpleNamespace(
             label="crossover_v2:session",
@@ -328,7 +328,7 @@ def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
 
     seen: dict[str, object] = {}
 
-    def _fake_prepare(raw, *, status, run_async, camilla_factory):
+    def _fake_prepare(raw, *, status, camilla_factory):
         return SimpleNamespace(
             label=(
                 v2host.V2_CAPTURE_KIND_SESSION
@@ -412,7 +412,7 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
         assert not plan.needs_recovery
     else:
         with pytest.raises(CrossoverV2Refused) as expected:
-            real_prepare(body, status={}, run_async=None, camilla_factory=None)
+            real_prepare(body, status={}, camilla_factory=None)
         with pytest.raises(CrossoverV2Refused) as actual:
             correction_handlers._handle_crossover_v2_capture(None)
         assert refusal_envelope(actual.value) == refusal_envelope(expected.value)

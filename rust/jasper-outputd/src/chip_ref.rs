@@ -16,6 +16,7 @@ use anyhow::{Context, Result};
 use jasper_alsa::is_xrun_errno;
 
 use crate::alsa_backend::{open_playback_pcm, xrun_policy, XrunAction};
+use crate::config::Config;
 use crate::state::{ChipRefWrite, OutputdState};
 use crate::CHANNELS;
 
@@ -81,15 +82,16 @@ impl ChipRefDownsampler {
         })
     }
 
-    /// Allocates one ~107-sample `Vec` per period on the playout thread (moved
-    /// to the writer thread inside `ChipRefPacket`), and only where the
-    /// chip-reference leg is armed (`chip_ref_pcm` set). Removing it means a
-    /// pool or pre-sized ring on the writer side — a different ownership model.
-    pub fn process(&mut self, stereo_samples: &[i16]) -> Vec<i16> {
-        let input_frames = stereo_samples.len() / (CHANNELS as usize);
-        let output_frames =
-            (input_frames + self.count as usize) / (self.input_frames_per_output as usize);
-        let mut out = Vec::with_capacity(output_frames * (CHANNELS as usize));
+    /// The most samples one [`process`](Self::process) call over
+    /// `input_frames` can emit, whatever phase the decimator is in.
+    fn output_capacity(&self, input_frames: usize) -> usize {
+        (input_frames / (self.input_frames_per_output as usize) + 1) * (CHANNELS as usize)
+    }
+
+    /// Replace `out` with the dual-mono decimation of `stereo_samples`. Never
+    /// allocates while `out` holds [`output_capacity`](Self::output_capacity).
+    pub fn process(&mut self, stereo_samples: &[i16], out: &mut Vec<i16>) {
+        out.clear();
         for frame in stereo_samples.chunks_exact(CHANNELS as usize) {
             self.accum += frame[0] as i64 + frame[1] as i64;
             self.count += 1;
@@ -102,7 +104,80 @@ impl ChipRefDownsampler {
                 self.count = 0;
             }
         }
-        out
+    }
+}
+
+/// The playout thread's end of the chip-reference leg. The writer hands every
+/// buffer back once written, so publishing a period never allocates.
+pub struct ChipRefLink {
+    downsampler: ChipRefDownsampler,
+    spare: Vec<i16>,
+    tx: SyncSender<ChipRefPacket>,
+    free: Receiver<Vec<i16>>,
+    state: Arc<OutputdState>,
+}
+
+impl ChipRefLink {
+    /// Queue one period's reference for the writer. Returns `false` once the
+    /// writer is gone, and the caller drops the link.
+    pub fn publish(&mut self, stereo_samples: &[i16], reference_sequence: u64) -> bool {
+        self.downsampler.process(stereo_samples, &mut self.spare);
+        if self.spare.is_empty() {
+            return true;
+        }
+        let frames = (self.spare.len() / (CHANNELS as usize)) as u64;
+        self.state.mark_chip_ref_queue_admitted(frames);
+        let samples = std::mem::take(&mut self.spare);
+        let sent = match self.tx.try_send(ChipRefPacket {
+            samples,
+            reference_sequence,
+        }) {
+            Ok(()) => {
+                // The pool is one buffer larger than the queue plus the one
+                // being written, so a successful send always leaves one free.
+                self.spare = self.free.try_recv().unwrap_or_default();
+                Ok(())
+            }
+            Err(mpsc::TrySendError::Full(packet)) => {
+                self.spare = packet.samples;
+                Err(false)
+            }
+            Err(mpsc::TrySendError::Disconnected(packet)) => {
+                self.spare = packet.samples;
+                Err(true)
+            }
+        };
+        match sent {
+            Ok(()) => {
+                self.state.mark_chip_ref_enqueued(reference_sequence);
+                true
+            }
+            Err(false) => {
+                self.state.mark_chip_ref_dequeued(frames);
+                self.state.mark_chip_ref_dropped_full();
+                true
+            }
+            Err(true) => {
+                self.state.mark_chip_ref_dequeued(frames);
+                self.state.mark_chip_ref_dropped_disconnected();
+                self.state.mark_chip_ref_terminal_failure();
+                eprintln!("event=outputd.chip_ref.disconnected action=disable_reference_sink");
+                false
+            }
+        }
+    }
+}
+
+/// The writer thread's end of the leg: packets in, their buffers back out to
+/// the [`ChipRefLink`] that filled them.
+struct WriterQueue {
+    packets: Receiver<ChipRefPacket>,
+    free: SyncSender<Vec<i16>>,
+}
+
+impl WriterQueue {
+    fn recycle(&self, packet: ChipRefPacket) {
+        let _ = self.free.try_send(packet.samples);
     }
 }
 
@@ -116,13 +191,25 @@ struct ChipRefWriterConfig<'a> {
 
 pub fn spawn_chip_ref_writer(
     pcm_name: String,
-    sample_rate: u32,
-    period_frames: u32,
-    buffer_frames: u32,
+    config: &Config,
+    downsampler: ChipRefDownsampler,
     shutdown: Arc<AtomicBool>,
     state: Arc<OutputdState>,
-) -> Result<SyncSender<ChipRefPacket>> {
+) -> Result<ChipRefLink> {
+    let sample_rate = config.chip_ref_sample_rate;
+    let period_frames = config.chip_ref_period_frames;
+    let buffer_frames = config.chip_ref_buffer_frames;
     let (tx, rx) = mpsc::sync_channel(REF_OUTPUT_QUEUE_CAPACITY);
+    // Every buffer but the link's spare: the queue's plus the one being written.
+    let pool = REF_OUTPUT_QUEUE_CAPACITY + 1;
+    let (free_tx, free) = mpsc::sync_channel(pool);
+    let capacity = downsampler.output_capacity(config.period_frames as usize);
+    for _ in 0..pool {
+        let _ = free_tx.try_send(Vec::with_capacity(capacity));
+    }
+    let writer_state = Arc::clone(&state);
+    // Not `spawn_helper`: this thread feeds a hardware PCM, so it keeps the
+    // playout loop's real-time policy.
     thread::Builder::new()
         .name("outputd-chip-ref".to_string())
         .stack_size(crate::HELPER_STACK_BYTES)
@@ -134,24 +221,33 @@ pub fn spawn_chip_ref_writer(
                     period_frames,
                     buffer_frames,
                 },
-                &rx,
+                &WriterQueue {
+                    packets: rx,
+                    free: free_tx,
+                },
                 &shutdown,
-                &state,
+                &writer_state,
             );
         })
         .context("spawning outputd chip-ref writer")?;
-    Ok(tx)
+    Ok(ChipRefLink {
+        downsampler,
+        spare: Vec::with_capacity(capacity),
+        tx,
+        free,
+        state,
+    })
 }
 
 fn run_chip_ref_writer(
     config: ChipRefWriterConfig<'_>,
-    rx: &Receiver<ChipRefPacket>,
+    queue: &WriterQueue,
     shutdown: &AtomicBool,
     state: &OutputdState,
 ) {
     run_chip_ref_writer_with(
         config,
-        rx,
+        queue,
         shutdown,
         state,
         CHIP_REF_WORKER_TIMING,
@@ -248,7 +344,7 @@ fn chip_ref_write_log(
 
 fn run_chip_ref_writer_with<P, Open, WritePeriod>(
     config: ChipRefWriterConfig<'_>,
-    rx: &Receiver<ChipRefPacket>,
+    queue: &WriterQueue,
     shutdown: &AtomicBool,
     state: &OutputdState,
     timing: ChipRefWorkerTiming,
@@ -271,7 +367,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
             }
             match open_pcm(&config) {
                 Ok(opened) => {
-                    drop_stale_packets(rx, state);
+                    drop_stale_packets(queue, state);
                     state.mark_chip_ref_writer_active(true);
                     if !degraded_logged {
                         // First open of a healthy episode (startup, or a clean
@@ -305,7 +401,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
             }
         }
 
-        match rx.recv_timeout(timing.poll) {
+        match queue.packets.recv_timeout(timing.poll) {
             Ok(packet) => {
                 state.mark_chip_ref_dequeued(packet.frames());
                 if let Some(opened) = pcm.as_ref() {
@@ -361,6 +457,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                 } else {
                     state.mark_chip_ref_dropped_unavailable();
                 }
+                queue.recycle(packet);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -372,10 +469,11 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
 /// Drop what queued while the PCM was opening. The stream starts itself once
 /// one period is queued, so a backlog written first would stay queued ahead of
 /// every later packet and sit the reference that far behind the speaker (#5729).
-fn drop_stale_packets(rx: &Receiver<ChipRefPacket>, state: &OutputdState) {
-    while let Ok(packet) = rx.try_recv() {
+fn drop_stale_packets(queue: &WriterQueue, state: &OutputdState) {
+    while let Ok(packet) = queue.packets.try_recv() {
         state.mark_chip_ref_dequeued(packet.frames());
         state.mark_chip_ref_dropped_unavailable();
+        queue.recycle(packet);
     }
 }
 
@@ -465,7 +563,6 @@ fn write_playback_period(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
     use crate::state::tests::test_config;
     use std::sync::atomic::AtomicUsize;
     use std::sync::Mutex;
@@ -473,20 +570,27 @@ mod tests {
     #[test]
     fn chip_ref_downsampler_downmixes_and_decimates_exact_ratio() {
         let mut downsampler = ChipRefDownsampler::new(48_000, 16_000).unwrap();
+        let mut out = Vec::new();
 
-        let out = downsampler.process(&[
-            3, 9, // mono average: 6
-            6, 12, // mono average: 9
-            9, 15, // mono average: 12
-            12, 18, // carried into the next output
-        ]);
+        downsampler.process(
+            &[
+                3, 9, // mono average: 6
+                6, 12, // mono average: 9
+                9, 15, // mono average: 12
+                12, 18, // carried into the next output
+            ],
+            &mut out,
+        );
 
         assert_eq!(out, vec![9, 9]);
 
-        let out = downsampler.process(&[
-            15, 21, // mono average: 18
-            18, 24, // mono average: 21
-        ]);
+        downsampler.process(
+            &[
+                15, 21, // mono average: 18
+                18, 24, // mono average: 21
+            ],
+            &mut out,
+        );
 
         assert_eq!(out, vec![18, 18]);
     }
@@ -639,13 +743,49 @@ mod tests {
         }))
     }
 
+    /// Publishing reuses the pool's buffers, and a full queue drops the period
+    /// without losing one.
+    #[test]
+    fn chip_ref_link_recycles_its_buffers_and_drops_on_a_full_queue() {
+        let state = chip_ref_state();
+        let (tx, packets) = mpsc::sync_channel(1);
+        let (free, free_rx) = mpsc::sync_channel(2);
+        let queue = WriterQueue { packets, free };
+        queue.free.send(Vec::with_capacity(4)).unwrap();
+        let mut link = ChipRefLink {
+            downsampler: ChipRefDownsampler::new(48_000, 16_000).unwrap(),
+            spare: Vec::with_capacity(4),
+            tx,
+            free: free_rx,
+            state: Arc::clone(&state),
+        };
+        let period = [1i16; 6];
+
+        assert!(link.publish(&period, 1));
+        assert!(link.publish(&period, 2));
+        assert!(state
+            .snapshot_json()
+            .contains(r#""dropped_periods_due_to_full_queue":1"#));
+
+        let first = queue.packets.try_recv().unwrap();
+        let pool = [first.samples.as_ptr(), link.spare.as_ptr()];
+        queue.recycle(first);
+        assert!(link.publish(&period, 3));
+        let third = queue.packets.try_recv().unwrap();
+        assert_eq!(third.samples, vec![1, 1]);
+        assert!(pool.contains(&third.samples.as_ptr()));
+        assert!(pool.contains(&link.spare.as_ptr()));
+    }
+
     #[test]
     fn chip_ref_worker_degrades_then_recovers_without_exiting() {
         let state = chip_ref_state();
         let shutdown = Arc::new(AtomicBool::new(false));
         let attempts = Arc::new(AtomicUsize::new(0));
         let writes = Arc::new(AtomicUsize::new(0));
-        let (tx, rx) = mpsc::sync_channel(4);
+        let (tx, packets) = mpsc::sync_channel(4);
+        let (free, _free) = mpsc::sync_channel(4);
+        let queue = WriterQueue { packets, free };
 
         let worker_state = Arc::clone(&state);
         let worker_shutdown = Arc::clone(&shutdown);
@@ -654,7 +794,7 @@ mod tests {
         let handle = thread::spawn(move || {
             run_chip_ref_writer_with(
                 TEST_WRITER,
-                &rx,
+                &queue,
                 &worker_shutdown,
                 &worker_state,
                 TEST_TIMING,
@@ -701,7 +841,9 @@ mod tests {
         let state = chip_ref_state();
         let shutdown = Arc::new(AtomicBool::new(false));
         let written = Arc::new(Mutex::new(Vec::new()));
-        let (tx, rx) = mpsc::sync_channel(4);
+        let (tx, packets) = mpsc::sync_channel(4);
+        let (free, _free) = mpsc::sync_channel(4);
+        let queue = WriterQueue { packets, free };
         let (finish_open, open_finished) = mpsc::channel::<()>();
 
         let worker_state = Arc::clone(&state);
@@ -710,7 +852,7 @@ mod tests {
         let handle = thread::spawn(move || {
             run_chip_ref_writer_with(
                 TEST_WRITER,
-                &rx,
+                &queue,
                 &worker_shutdown,
                 &worker_state,
                 TEST_TIMING,

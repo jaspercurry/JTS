@@ -9,29 +9,32 @@ import ast
 import asyncio
 import errno
 import importlib
-import importlib.util
 import json
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Callable, NamedTuple
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
-from jasper.active_speaker import baseline_profile, bundles, candidate_bank, round_bank, round_view_builders
+from jasper.active_speaker import bundles, commissioning_coordinator, round_bank
+from jasper.active_speaker import round_view_builders
 from jasper.active_speaker.bench.replay import DSP_REPLAY_SCHEMA
+from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
+from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.wizard_client import WizardClient
 from jasper.active_speaker.crossover_v2 import harmonic_evidence, prescription_document, room_selection
-from jasper.active_speaker.crossover_v2.refusal_copy import refusal_copy_for
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.round_view_artifacts import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.cli import _refusal, _run_request, crossover_prescriber, round as round_cli, round_views
-from tests.active_speaker_fixtures import deny_reading
+from jasper.cli import (
+    _refusal, round_views, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run, tune_status,
+)
+from tests.active_speaker_fixtures import base_is, deny_reading
 from tests.crossover_v2_banked_round import (
     bank_executor_take,
     bank_measure_round,
@@ -39,6 +42,8 @@ from tests.crossover_v2_banked_round import (
     bank_verify_round,
     store_banked_evidence,
 )
+from jasper.active_speaker.tuning_calls import TUNE, program_call
+from jasper.platform import id_prefix
 from jasper.platform.json_fields import sha256_file
 from tests.crossover_v2_fixtures import bank_capture_round
 from tests.test_take_impulses import bank_kept_impulse_take
@@ -51,30 +56,31 @@ from tests.test_crossover_v2_nearfield_view import _take as nearfield_take
 from tests.test_crossover_v2_room_prescription import _document as room_document
 from tests.test_prescription_document import bank, base, bass_packet, document as prescription, evidence  # noqa: F401
 from tests.test_preflight import ready_facts
-from tests.test_round_views_bass_alignment import bass_round, nearfield_round, unplayed_woofer_round
+from tests.test_round_views_bass_alignment import nearfield_round, unplayed_woofer_round
 from tests.test_round_views_directivity import BASELINE, _take as directivity_take
 from tests.test_round_views_repeat import _mark_take as mark_take
 
 CLI_DIR = Path(_refusal.__file__).resolve().parent
 
-_MENU_SCRIPT = CLI_DIR.parents[1] / "scripts" / "generate-tuning-tool-menu.py"
-_spec = importlib.util.spec_from_file_location("generate_tuning_tool_menu", _MENU_SCRIPT)
-assert _spec is not None and _spec.loader is not None
-_menu = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_menu)
+SHARED_RULE = ("jasper.cli.tune",)
 
-SHARED_RULE = tuple(
-    name
-    for name in _menu.TUNING_TOOL_MODULES
-    if name not in _refusal.OWN_EXIT_VOCABULARY
-)
+
+#: The packages a tool's verbs live in, beside its own module.
+_DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views", "jasper.cli.tune_docs", "jasper.cli.tune_document", "jasper.cli.tune_run",
+                                    "jasper.cli.tune_status", "jasper.cli.tune_setup", "jasper.cli.tune_note",
+                                    "jasper.cli.mic_calibration", "jasper.cli.declare_geometry", "jasper.cli.basic_profile")}
+
+
+def _modules(module_name: str) -> tuple[str, ...]:
+    return (module_name, *_DISPATCHED.get(module_name, ()))
 
 
 def _sources(module_name: str) -> list[Path]:
-    """This tool's own source: one module, or every module of a package."""
+    """This tool's own source: one module, or every module of a package, and the packages it dispatches to."""
 
-    leaf = CLI_DIR / module_name.rsplit(".", 1)[-1]
-    return sorted(leaf.glob("*.py")) if leaf.is_dir() else [leaf.with_suffix(".py")]
+    leaves = [CLI_DIR / name.rsplit(".", 1)[-1] for name in _modules(module_name)]
+    return sorted(path for leaf in leaves
+                  for path in (leaf.glob("*.py") if leaf.is_dir() else [leaf.with_suffix(".py")]))
 
 
 def _declared_exit_names(module_name: str) -> set[str]:
@@ -109,18 +115,9 @@ def test_no_tuning_cli_numbers_its_own_exits(module_name: str) -> None:
 def test_every_tuning_cli_exit_name_is_the_shared_constant(module_name: str) -> None:
     """The names a tool exposes are ``_refusal``'s, with its values."""
 
-    module = importlib.import_module(module_name)
-    names = {name for name in vars(module) if name.startswith("EXIT_")}
-    assert names, f"{module_name} names no exit code"
-    for name in names:
-        assert getattr(module, name) is getattr(_refusal, name)
-
-
-@pytest.mark.parametrize("module_name", sorted(_refusal.OWN_EXIT_VOCABULARY))
-def test_the_exempt_modules_are_real_and_in_the_menu(module_name: str) -> None:
-    """An exemption for a tool that left the menu is an exemption to delete."""
-
-    assert module_name in _menu.TUNING_TOOL_MODULES
+    for module in map(importlib.import_module, _modules(module_name)):
+        for name in (name for name in vars(module) if name.startswith("EXIT_")):
+            assert getattr(module, name) is getattr(_refusal, name)
 
 
 @pytest.mark.parametrize("fields", [
@@ -148,12 +145,66 @@ def test_a_refusal_carries_the_registry_action_of_its_code_else_its_reason(reaso
     assert (json.loads(capsys.readouterr().out).get("next_action") or {}).get("id") == action
 
 
-@pytest.mark.parametrize("main, argv", [
-    (round_views.main, ["frequency"]), (crossover_prescriber.main, ["contract", "--round"]),
-], ids=["round-views", "contract"])
-def test_a_missing_round_refuses_with_its_registry_action(main, argv, tmp_path, capsys):
-    assert main([*argv, str(tmp_path / "no-such-round")]) == _refusal.EXIT_UNREADABLE
-    assert json.loads(capsys.readouterr().out)["next_action"]["id"] == "name_round"
+def test_a_missing_round_refuses_with_its_registry_next_call(tmp_path, capsys):
+    assert tune.main(["schema", "--round", str(tmp_path / "no-such-round")]) == _refusal.EXIT_UNREADABLE
+    assert json.loads(capsys.readouterr().out)["next"][0]["call"] == program_call(*NEXT_CALLS["round_not_found"][0], installed=True)
+
+
+_LIST_ROUNDS = ("jts-tune", "status", "--rounds")
+
+
+@pytest.mark.parametrize(("argv", "reason", "facts", "next_words"), [
+    (["view", "--bogus"], "usage", set(), ("jts-tune", "view", "--help")),
+    (["view", "frequency", "--bogus"], "usage", set(), ("jts-tune", "view", "frequency", "--help")),
+    (["view", "frequency"], "usage", set(), ("jts-tune", "view", "frequency", "--help")),
+    (["bogus"], "usage", set(), ("jts-tune", "--help")),
+    (["view", "frequency", "--round", "abcd"], "id_ambiguous", {"evidence"}, _LIST_ROUNDS),
+    (["view", "frequency", "--round", "no-such-round"], "round_not_found", {"reason"}, _LIST_ROUNDS),
+])
+def test_a_tune_refusal_is_one_object_naming_its_facts_and_the_next_call(
+    argv, reason, facts, next_words, tmp_path, monkeypatch, capsys,
+):
+    """ADR-0460 §6: stdout holds one small JSON object whose ``next`` is a call, never a web page."""
+    real = round_bank.resolve_round
+
+    def resolve(ref: str) -> Path:
+        if ref == "abcd":
+            ids = [f"abcd{n:08d}" for n in range(11)]
+            raise round_bank.RoundBankError(id_prefix.ID_AMBIGUOUS, "ambiguous", evidence=id_prefix.ambiguity(ids))
+        return real(ref)
+
+    monkeypatch.setattr(round_bank, "resolve_round", resolve)
+    monkeypatch.chdir(tmp_path)
+
+    try:
+        code = tune.main(argv)
+    except SystemExit as usage_error:
+        code = usage_error.code
+    assert code == _refusal.EXIT_UNREADABLE
+    out = capsys.readouterr().out
+    document = json.loads(out)
+    assert (document["status"], document["code"], type(document["detail"])) == ("unreadable", reason, str)
+    assert document.keys() - {"status", "code", "detail"} == facts | {"next"}
+    assert [entry["call"] for entry in document["next"]] == [program_call(*next_words, installed=True)]
+    assert len(out.encode()) < 2000
+    if "evidence" in facts:
+        assert (document["evidence"]["match_count"], len(document["evidence"]["matches"])) == (11, 8)
+
+
+@pytest.mark.parametrize(("detail", "fields", "next_words"), [
+    ("a sentence", {}, (TUNE, "status")),
+    ({"value": 9.0, "limit": 6.0, "unit": "dB", "band": [1, 2]},
+     {"failed": {"value": 9.0, "limit": 6.0, "unit": "dB"}, "evidence": {"band": [1, 2]}}, (TUNE, "status")),
+    ({"section": "room", "error": "a sentence", "evidence": {"seat": 1}},
+     {"evidence": {"seat": 1}}, (TUNE, "schema", "room")),
+])
+def test_a_tune_refusal_lifts_its_facts_out_of_the_detail(detail, fields, next_words, capsys):
+    with _refusal.tune_answers():
+        _refusal.failed(_refusal.EXIT_REFUSED, "a_slug", detail)
+    document = json.loads(capsys.readouterr().out)
+    assert {key: document[key] for key in fields} == fields
+    assert type(document["detail"]) is str and "next_action" not in document
+    assert [entry["call"] for entry in document["next"]] == [program_call(*next_words, installed=True)]
 
 
 def test_the_failing_codes_are_exactly_one_two_three() -> None:
@@ -164,32 +215,6 @@ def test_the_failing_codes_are_exactly_one_two_three() -> None:
     assert sorted(_refusal.EXIT_MEANINGS) == [0, 1, 2, 3]
 
 
-def _basic_profile_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    monkeypatch.setattr(WizardClient, "open", lambda *a, **kw: (0, "unavailable"))
-    return ["review", "--hostname", "jts.local"]
-
-
-def _audition_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The one roster tool with no refusable INPUT: what it declines is the
-    speaker's own state, so the state is what this sets. The refusal lands
-    before the writer lock, so nothing reaches CamillaDSP."""
-
-    from jasper.active_speaker import baseline_profile
-
-    monkeypatch.setattr(
-        baseline_profile, "load_applied_baseline_profile_state", lambda: None
-    )
-    return ["start"]
-
-
-def _mic_calibration_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The household record is the input here, so its absence is the refusal:
-    the door declines to show a mic nothing has registered."""
-
-    monkeypatch.setenv(
-        "JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(tmp_path / "absent.json")
-    )
-    return ["show"]
 
 
 #: One invocation per tool that PASSES argparse and reaches the tool, and that
@@ -198,19 +223,7 @@ def _mic_calibration_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> li
 #: parser exits before the tool can publish anything. None of these touches
 #: hardware or the network, and none reaches a measurement door.
 _REFUSING_ARGV: dict[str, Callable[[Path, pytest.MonkeyPatch], list[str]]] = {
-    "jasper.cli.basic_profile": _basic_profile_argv,
-    "jasper.cli.mic_calibration": _mic_calibration_argv,
-    "jasper.cli.angle_capture": lambda tmp, mp: [
-        "serve", "--attest-rig-clear", "--hostname", "jts.local", "--settle-s", "-1",
-    ],
-    "jasper.cli.crossover_prescriber": lambda tmp, mp: [
-        "contract", "--round", str(tmp / "absent-round"),
-    ],
-    "jasper.cli.round": lambda tmp, mp: [
-        "run", "--poses", "not-a-layout",
-    ],
-    "jasper.cli.round_views": lambda tmp, mp: ["catalog", str(tmp / "absent-round")],
-    "jasper.cli.audition": _audition_argv,
+    "jasper.cli.tune": lambda tmp, mp: ["view", "--round", str(tmp / "absent-round")],
 }
 
 
@@ -221,7 +234,8 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Every CLI emits status, reason and detail, with optional code and next_action."""
+    """Every CLI emits status, reason and detail, with optional code and next_action; jts-tune names
+    evidence, the failed number and the next call in place of next_action."""
 
     module = importlib.import_module(module_name)
 
@@ -231,23 +245,25 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     assert code in _refusal.STATUS_BY_CODE
     document = json.loads(printed.out)
     required = {"status", "reason", "detail"}
-    assert required <= document.keys() <= required | {"code", "next_action"}
+    optional = {"code", "evidence", "failed", "next"} if module_name == "jasper.cli.tune" else {"code", "next_action"}
+    assert required <= document.keys() <= required | optional
     assert document["status"] == _refusal.STATUS_BY_CODE[code]
     assert printed.err.startswith(
         f"{document['status']} ({document['reason']}): "
     )
 
 
-@pytest.mark.parametrize("resolve", round_cli.LOCAL_STATE_PATHS, ids=lambda resolve: resolve.__name__)
+@pytest.mark.parametrize("resolve", _refusal.LOCAL_STATE_PATHS, ids=lambda resolve: resolve.__name__)
 @pytest.mark.parametrize("module_name, argv", [
-    ("jasper.cli.round", ["list"]),
-    ("jasper.cli.round", ["wait", "--run", "run-1"]),
-    ("jasper.cli.round", ["run", "--program", "speaker"]),
-    ("jasper.cli.round_views", ["frequency", "round-a"]),
-    ("jasper.cli.round_views", ["catalog", "round-a"]),
-    ("jasper.cli.crossover_prescriber", ["status"]),
-    ("jasper.cli.crossover_prescriber", ["status", "round-a"]),
-    ("jasper.cli.audition", ["start"]),
+    ("jasper.cli.tune", ["wait"]),
+    ("jasper.cli.tune", ["plan"]),
+    ("jasper.cli.tune", ["measure", "--program", "speaker"]),
+    ("jasper.cli.tune", ["view", "frequency", "--round", "round-a"]),
+    ("jasper.cli.tune", ["view", "--round", "round-a"]),
+    ("jasper.cli.tune", ["status"]),
+    ("jasper.cli.tune", ["status", "--round", "round-a"]),
+    ("jasper.cli.tune", ["setup", "mic", "show"]),
+    ("jasper.cli.tune", ["setup", "geometry", "show"]),
 ])
 def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
     module_name: str, argv: list[str], resolve: Callable[[], Path],
@@ -266,20 +282,24 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
 
     document = json.loads(capsys.readouterr().out)
     assert code == _refusal.EXIT_REFUSED
-    assert (document["code"], document["detail"]["evidence"]) == ("local_state_unreadable", {"path": str(path)})
-    assert document["next_action"]["id"] == "run_as_root"
+    if module_name == "jasper.cli.tune":
+        assert (document["code"], document["evidence"], [entry["call"] for entry in document["next"]]) == (
+            "local_state_unreadable", {"path": str(path)}, [program_call("jts-tune", *argv, installed=True)])
+    else:
+        assert (document["code"], document["detail"]["evidence"]) == ("local_state_unreadable", {"path": str(path)})
+        assert document["next_action"]["id"] == "run_as_root"
 
 
 @pytest.mark.parametrize("module_name, argv", [
-    ("jasper.cli.round_views", ["catalog"]),
-    ("jasper.cli.audition", ["status"]),
-    ("jasper.cli.audition", ["stop"]),
+    ("jasper.cli.tune", ["view"]),
+    ("jasper.cli.tune", ["setup", "mic", "models"]),
+    ("jasper.cli.tune", ["docs"]),
 ])
 def test_a_verb_that_reads_no_local_state_runs_for_a_user_who_cannot_read_it(
     module_name: str, argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``jasper-audition stop`` puts the applied graph back: no guard stands in front of it."""
-    deny_reading(monkeypatch, *(resolve() for resolve in round_cli.LOCAL_STATE_PATHS))
+    """A verb that reads none of the speaker's state is never refused for it."""
+    deny_reading(monkeypatch, *(resolve() for resolve in _refusal.LOCAL_STATE_PATHS))
 
     code = importlib.import_module(module_name).main(argv)
 
@@ -288,49 +308,55 @@ def test_a_verb_that_reads_no_local_state_runs_for_a_user_who_cannot_read_it(
 
 
 @pytest.mark.parametrize("module_name, argv, expected", [
-    ("jasper.cli.round", ["reset", "--program", "rear", "--keep-timing"], (2, None)),
-    ("jasper.cli.round", ["run", "--dry-run", "--base-url", "http://speaker.example"],
-     (_refusal.EXIT_REFUSED, "dry_run_requires_local_host")),
-    ("jasper.cli.crossover_prescriber", ["judge", "doc.json", "--vary", "a=1"], (2, None)),
+    ("jasper.cli.tune", ["apply", "--reset", "rear", "--keep-timing"], (2, "usage")),
+    ("jasper.cli.tune", ["check", "doc.json", "--vary", "a=1"], (2, "usage")),
 ])
 def test_an_argument_error_comes_before_the_state_refusal(
     module_name: str, argv: list[str], expected: tuple[int, str | None],
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A bad flag combination is a usage error, or its own refusal, whoever runs it."""
-    deny_reading(monkeypatch, *(resolve() for resolve in round_cli.LOCAL_STATE_PATHS))
+    deny_reading(monkeypatch, *(resolve() for resolve in _refusal.LOCAL_STATE_PATHS))
     try:
         code = importlib.import_module(module_name).main(argv)
     except SystemExit as usage_error:
         code = usage_error.code
     answered = capsys.readouterr().out
-    assert (code, json.loads(answered)["reason"] if answered else None) == expected
+    assert (code, json.loads(answered)["code"] if answered else None) == expected
 
 
 @pytest.mark.parametrize("module_name,verb", [
-    ("jasper.cli.crossover_prescriber", "judge"),
-    ("jasper.cli.crossover_prescriber", "compose"),
-    ("jasper.cli.round", "reset"),
+    ("jasper.cli.tune", "check"),
+    ("jasper.cli.tune", "save"),
+    ("jasper.cli.tune", "apply"),
 ])
 def test_document_failures_use_the_shared_contract(module_name, verb, tmp_path, monkeypatch, capsys):
     error = prescription_document.PrescriptionDocumentRefused(
         "bass_evidence_unavailable", "bass", "missing takes", evidence={"round_id": "round-1"})
     def refuse(*args, **kwargs):
         raise error
-    monkeypatch.setattr(prescription_document, "saved_base", refuse)
+    monkeypatch.setattr(prescription_document, "unnamed_base", refuse)
     path = tmp_path / "document.json"
-    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": "saved",
+    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1,
                                 "sections": {}, "rationale": "Test a refusal."}))
     module = importlib.import_module(module_name)
-    if verb != "reset":
-        monkeypatch.setattr(module, "saved_base", refuse)
-    assert module.main([verb, *([] if verb == "reset" else [str(path)])]) == _refusal.EXIT_REFUSED
+    monkeypatch.setattr(tune_apply if verb == "apply" else tune_document, "unnamed_base", refuse)
+    assert module.main([verb, *(["--reset", "all"] if verb == "apply" else [str(path)])]) == _refusal.EXIT_REFUSED
     printed = capsys.readouterr()
-    assert json.loads(printed.out) == {
-        "status": "refused", "reason": error.code, "code": error.code,
-        "detail": {"section": error.section, "error": error.error, "evidence": error.evidence},
-        "next_action": refusal_copy_for(error.code)[1],
-    }
+    answer = json.loads(printed.out)
+    if verb == "apply":
+        assert answer == {
+            "status": "refused", "code": error.code, "detail": error.error,
+            "evidence": error.evidence,
+            "next": [{"call": program_call(TUNE, "schema", "bass", installed=True),
+                      "why": "prints what this section may hold"}],
+        }
+    else:
+        assert answer == {
+            "status": "refused", "code": error.code, "detail": error.error,
+            "evidence": {**error.evidence, "section": error.section},
+            "next": [{"call": program_call(TUNE, "schema", "bass", installed=True), "why": "what the section may write"}],
+        }
     assert printed.err
 
 
@@ -366,20 +392,20 @@ def _fixture_round(root: Path) -> _FixtureRound:
 
 def _room_grade_argv(round_: _FixtureRound) -> list[str]:
     write_room_median(round_.measured)
-    return ["room-grade", str(round_.measured)]
+    return ["room-grade", "--round", str(round_.measured)]
 
 
 def _directivity_argv(round_: _FixtureRound) -> list[str]:
     takes = [directivity_take(index, pose, level) for index, (pose, level) in enumerate(BASELINE)]
     write_manifest(round_.measured, groups=[{"set_id": "woofer", "capture_basis": {"role": "woofer"}, "takes": takes}])
-    return ["directivity", str(round_.measured), "--set", "woofer"]
+    return ["directivity", "--round", str(round_.measured), "--set", "woofer"]
 
 
 def _repeat_argv(round_: _FixtureRound) -> list[str]:
     for root in (round_.measured, round_.verified):
         write_manifest(root, groups=[{"set_id": root.name, "capture_basis": {"role": "woofer"},
                                       "takes": [mark_take(f"{root.name}-{i}", 0.5 * i) for i in range(2)]}])
-    return ["repeat", str(round_.measured), str(round_.verified)]
+    return ["repeat", "--round", str(round_.measured), str(round_.verified)]
 
 
 def _on_fixture_round(argv: Callable[[_FixtureRound], list[str]]) -> Callable[[pytest.FixtureRequest, Path], list[str]]:
@@ -389,7 +415,7 @@ def _on_fixture_round(argv: Callable[[_FixtureRound], list[str]]) -> Callable[[p
 def _sweep_argv(request: pytest.FixtureRequest, root: Path, poses: int = 3, **takes: Any) -> list[str]:
     impulse = np.zeros(1800)
     impulse[100] = 1.0
-    return ["sweep", str(bank_capture_round(root / "capture", [impulse] * poses, **takes)), "--scope", "round"]
+    return ["sweep", "--round", str(bank_capture_round(root / "capture", [impulse] * poses, **takes)), "--scope", "round"]
 
 
 def _kept_take_argv(view: str) -> Callable[[pytest.FixtureRequest, Path], list[str]]:
@@ -397,7 +423,7 @@ def _kept_take_argv(view: str) -> Callable[[pytest.FixtureRequest, Path], list[s
         impulse = np.random.default_rng(0).normal(0.0, 1e-4, 36_000)
         impulse[12_150] += 1.0
         bundle, doc = bank_kept_impulse_take(root, request.getfixturevalue("monkeypatch"), impulse)
-        return [view, str(bundle), "--take", doc["take_id"]]
+        return [view, "--round", str(bundle), "--take", doc["take_id"]]
     return argv
 
 
@@ -407,7 +433,7 @@ def _compare_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     monkeypatch = request.getfixturevalue("monkeypatch")
     a_bundle, a_doc = bank_kept_impulse_take(root / "a", monkeypatch, impulse)
     b_bundle, b_doc = bank_kept_impulse_take(root / "b", monkeypatch, 2 * impulse)
-    return ["compare", str(a_bundle), str(b_bundle), "--a-take", a_doc["take_id"], "--b-take", b_doc["take_id"]]
+    return ["compare", "--round", str(a_bundle), "--b-round", str(b_bundle), "--a-take", a_doc["take_id"], "--b-take", b_doc["take_id"]]
 
 
 def _dsp_levels_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -429,7 +455,7 @@ def _nearfield_argv(request: pytest.FixtureRequest, root: Path, kept: bool = Tru
     (bundle / "info.json").write_text(json.dumps({"session_id": bundle.name}))
     takes = [nearfield_take("w15", "woofer", 15, 90.0), nearfield_take("w30", "woofer", 30, 87.9, seed=1)] if kept else []
     write_manifest(bundle, program="nearfield/each", groups=[{"set_id": "nearfield", "capture_basis": {}, "takes": takes}])
-    return ["nearfield", str(bundle)]
+    return ["nearfield", "--round", str(bundle)]
 
 
 def _bass_argv(request: pytest.FixtureRequest, root: Path, scope: str = "candidate", **fields: Any) -> list[str]:
@@ -437,16 +463,16 @@ def _bass_argv(request: pytest.FixtureRequest, root: Path, scope: str = "candida
     path = asyncio.run(bank_take("baseline", scope=scope, **fields))
     record = json.loads((bundle / EVIDENCE_ROOT / "artifacts" / path).read_text())
     write_manifest(bundle, program="bass", groups=[manifest_set([(path, record)], set_id="bass")])
-    return ["bass", str(bundle), "--set", "bass"]
+    return ["bass", "--round", str(bundle), "--set", "bass"]
 
 
 def _distortion_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
-    return ["distortion", str(bank_driver_take(root, request.getfixturevalue("monkeypatch"))[0])]
+    return ["distortion", "--round", str(bank_driver_take(root, request.getfixturevalue("monkeypatch"))[0])]
 
 
 def _classify_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     bundle, _ = feature_bundle(root, resonant_ir(+3.0))
-    return ["classify-features", str(bundle)]
+    return ["classify-features", "--round", str(bundle)]
 
 
 def _applied_calibration(basis: Mapping[str, Any]) -> Any:
@@ -470,14 +496,12 @@ _ROUND_SET_TAKES = frozenset({"round_id", "set_id", "take_ids"})
 #: How each view is run to an answer -- or, for a view no fixture here can
 #: feed, why not.
 _VIEW_RUN: dict[str, str | _ViewRun] = {
-    "catalog": "the catalog writes no artifact; test_round_views_catalog pins its answer",
     "repeat": _ViewRun(_on_fixture_round(_repeat_argv)),
-    "candidates": _ViewRun(_on_fixture_round(lambda r: ["candidates", str(r.measured)])),
+    "candidates": _ViewRun(_on_fixture_round(lambda r: ["candidates", "--round", str(r.measured)])),
     "directivity": _ViewRun(
         _on_fixture_round(_directivity_argv),
         frozenset({"reference_pose", "ladder", "smoothing_fraction", "band_hz", "grid", "calibration_id"}),
         _ROUND_SET_TAKES, lambda p, a: p["band_hz"] == a["parameters"]["band_hz"]),
-    "speaker-fit": "answer-only fit inputs are covered in test_round_views_speaker_fit",
     "sweep": _ViewRun(
         _sweep_argv, frozenset({"rungs_ms", "smoothing_fraction", "at_hz", "role"}), frozenset({"round_id", "take_ids"}),
         lambda p, a: p["rungs_ms"] == a["frame"]["rungs_ms"]),
@@ -506,7 +530,7 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
         frozenset({"set_id", "take_ids", "candidate_id"}),
         lambda p, a: p["window_ms"] == a["parameters"]["window_ms"]),
     "frequency": _ViewRun(
-        _on_fixture_round(lambda r: ["frequency", str(r.measured)]),
+        _on_fixture_round(lambda r: ["frequency", "--round", str(r.measured)]),
         frozenset({"ref_band_hz", "normalize"}),
         recorded=lambda p, a: all(curve["plot"]["ref_band_hz"] == p["ref_band_hz"]
                                   for run in a["runs"] for curve in run["series"])),
@@ -517,7 +541,7 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
         _bass_argv, frozenset({"calibration_id"}), frozenset({"set_id", "candidate_id"}),
         lambda p, a: p["calibration_id"] == a["takes"][0]["calibration"]["calibration_id"]),
     "bass-alignment": _ViewRun(
-        lambda request, root: ["bass-alignment", str(nearfield_round(root))], frozenset({"band_hz"}),
+        lambda request, root: ["bass-alignment", "--round", str(nearfield_round(root))], frozenset({"band_hz"}),
         frozenset({"take_ids"}), lambda p, a: p["band_hz"] == a["parameters"]["band_hz"]),
     "dsp-replay": "rendering needs the native DSP binary",
     "dsp-levels": _ViewRun(
@@ -529,18 +553,17 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
         _on_fixture_round(_room_grade_argv), frozenset({"calibration_id"}), frozenset({"round_id", "set_id"}),
         lambda p, a: p["calibration_id"] == _applied_calibration((a["evidence"] or {}).get("basis") or {})),
     "room": _ViewRun(
-        _on_fixture_round(lambda r: ["room", str(r.seat)]), frozenset({"calibration_id"}),
+        _on_fixture_round(lambda r: ["room", "--round", str(r.seat)]), frozenset({"calibration_id"}),
         _ROUND_SET_TAKES | {"candidate_id"},
         lambda p, a: p["calibration_id"] == _applied_calibration(a["median"]["evidence"]["basis"])),
     "delay-landscape": _ViewRun(
-        _on_fixture_round(lambda r: ["delay-landscape", str(r.bundle), "--fc-hz", "1800"]),
+        _on_fixture_round(lambda r: ["delay-landscape", "--round", str(r.bundle), "--fc-hz", "1800"]),
         frozenset({"fc_hz", "step_us", "path_difference_m", "inverted_role"}), frozenset({"round_id", "take_ids"}),
         lambda p, a: p["step_us"] == a["landscape"]["spec"]["step_us"]),
     "nearfield": _ViewRun(
         _nearfield_argv, frozenset({"ladder", "trusted_snr_db", "step_tolerance_db", "level_mismatch_db"}),
         frozenset({"take_ids"}),
         lambda p, a: p["step_tolerance_db"] == a["parameters"]["step_tolerance_db"]),
-    "rear-fit": "the fit reads a rear/pair round and a target document; test_rear_fit pins its answer",
 }
 
 
@@ -572,8 +595,10 @@ class _Answered(NamedTuple):
 #: first of them to ask, under that test's own host isolation.
 _ANSWERED: dict[str, _Answered] = {}
 
+_VIEW_PARSER = tune.build_parser()._subparsers._group_actions[0].choices["view"]  # type: ignore[union-attr]
 
-@pytest.fixture(params=_menu._subcommand_names(round_views.build_parser()))
+
+@pytest.fixture(params=tuple(_VIEW_PARSER._subparsers._group_actions[0].choices))  # type: ignore[union-attr]
 def view_answer(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -587,7 +612,7 @@ def view_answer(
         # A view of a LIVE session bundle lands beside the CALLER, so the
         # caller stands in the temporary directory.
         monkeypatch.chdir(tmp_path)
-        code = round_views.main(run.argv(request, tmp_path))
+        code = tune.main(["view", *run.argv(request, tmp_path)])
         answer = json.loads(capsys.readouterr().out)
         written = Path(answer["out"])
         _ANSWERED[request.param] = _Answered(
@@ -634,7 +659,7 @@ def test_no_success_answer_or_artifact_carries_the_failure_status(view_answer: _
 def _prescription_argv(verb: str, *extra: str, room: bool = False) -> Callable[[pytest.FixtureRequest, Path], list[str]]:
     def argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
         banked, read = request.getfixturevalue("base"), request.getfixturevalue("evidence")
-        request.getfixturevalue("monkeypatch").setattr(crossover_prescriber, "_document_evidence", lambda *args: read)
+        request.getfixturevalue("monkeypatch").setattr(tune_document, "_document_evidence", lambda *args: read)
         sections = {"room": room_document(filters=[{"freq": 277, "q": 1, "gain": -3}])} if room else None
         path = root / "prescription.json"
         path.write_text(json.dumps(prescription(banked.fingerprint, sections)))
@@ -643,25 +668,23 @@ def _prescription_argv(verb: str, *extra: str, room: bool = False) -> Callable[[
 
 
 def _round_argv(argv: list[str], **wizard: Any) -> Callable[[pytest.FixtureRequest, Path], list[str]]:
-    """A ``jasper-round`` verb whose preflight is ready, whose wizard answers each
+    """A ``jts-tune`` run verb whose preflight is ready, whose wizard answers each
     named call with 200 and its payload, and whose wait, apply and reset succeed:
     the answer is under test, not the run."""
     def argv_(request: pytest.FixtureRequest, root: Path) -> list[str]:
         monkeypatch = request.getfixturevalue("monkeypatch")
-        monkeypatch.setattr(_run_request, "read_preflight_facts", ready_facts)
+        monkeypatch.setattr(tune_run, "read_preflight_facts", ready_facts)
         for name, payload in wizard.items():
             monkeypatch.setattr(WizardClient, name, lambda *args, payload=payload, **_kwargs: (200, payload))
         for module, name, value in (
-            (round_cli, "wait_for_round", lambda *args, **kwargs: {"status": "terminal", "result": "complete"}),
-            (round_cli, "_round_session_dir", lambda run: str(root)),
+            (tune_run, "wait_for_round", lambda *args, **kwargs: {
+                "status": "terminal", "result": "complete", "run_id": "run-1"}),
+            (tune_run, "_round_session_dir", lambda run: str(root)),
             (round_bank, "finish_round", lambda path: (round_bank.BankedRound(root, {}), None)),
-            (round_cli, "apply_by_fingerprint", lambda client, fingerprint: {
-                "status": "applied", "candidate_fingerprint": fingerprint, "http": 200, "outcome": "applied"}),
-            (prescription_document, "saved_base", lambda: (None, {})),
-            (prescription_document, "reset_prescription_document", lambda **kwargs: {}),
-            (prescription_document, "judge_prescription_document", lambda document, **kwargs: None),
-            (candidate_bank, "publish_authored_candidate", lambda candidate: SimpleNamespace(fingerprint="f" * 64)),
-            (baseline_profile, "load_applied_baseline_profile_state", lambda *args: None),
+            (tune_apply, "apply_by_fingerprint", lambda client, fingerprint, undo=False: {
+                "status": "applied", "candidate_fingerprint": fingerprint, "http": 200, "outcome": "applied",
+                "payload": {"status": "applied", "profile": {"source": {"measured_candidate_fingerprint": fingerprint}}}}),
+            (tune_apply, "named_candidate_fingerprint", lambda typed: typed),
         ):
             monkeypatch.setattr(module, name, value)
         return argv
@@ -669,55 +692,57 @@ def _round_argv(argv: list[str], **wizard: Any) -> Callable[[pytest.FixtureReque
 
 
 def _presets_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
-    """``jasper-round presets`` on a speaker ready to measure: the envelope is under test, not the catalog."""
+    """``jts-tune plan`` on a speaker ready to measure: the envelope is under test, not the catalog."""
     monkeypatch = request.getfixturevalue("monkeypatch")
-    for target, value in (
-        ("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context", lambda *args, **kwargs: None),
-        ("jasper.active_speaker.setup_status.conductor_status", lambda: {}),
-        ("jasper.active_speaker.preset_catalog.preset_catalog", lambda context: []),
+    for name, value in (
+        ("resolve_conductor_context", lambda *args, **kwargs: None),
+        ("conductor_status", lambda: {}),
+        ("preset_catalog", lambda context: []),
     ):
-        monkeypatch.setattr(target, value)
-    return ["presets", "--json"]
+        monkeypatch.setattr(tune_run, name, value)
+    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {"next_action": {}})
+    return ["plan"]
+
+
+def _banked_measure_round(root: Path) -> Path:
+    source = bank_measure_round(root / "live")
+    session_dir = round_inputs(source).session_dir
+    mark_state(session_dir, "applied")
+    return round_bank.bank_round(session_dir, campaign_root=root / "campaigns").path
 
 
 #: The tools whose answers are not views, and one success per answer each
 #: gives, by its ``ANSWER_SCHEMAS`` row. A room preview reads no take, so the
 #: ``--take`` its rows name must not reach their subjects.
-_OTHER_TOOLS = {"jasper-round": round_cli, "jasper-crossover-prescriber": crossover_prescriber}
+_OTHER_TOOLS = {**dict.fromkeys((*tune_document.VERBS, *tune_run.VERBS, tune_status.VERB, tune_facts.VERB,
+                                 *tune_apply.VERBS, tune_docs.VERB), tune)}
 _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = {
-    "jasper-round list": lambda request, root: ["list"],
-    "jasper-round show": lambda request, root: ["show", str(bank_measure_round(root))],
-    "jasper-round run": _round_argv(["run", "--program", "room", "--layout", "seat_express", "--level-db", "-25",
-                                     "--candidates", "base"], open_session={
+    "facts": lambda request, root: ["facts", "--round", str(_banked_measure_round(root))],
+    "measure": _round_argv(["measure", "--program", "room", "--layout", "seat_express", "--level-db", "-25",
+                            "--candidates", "base"], open_session={
         "capture": {"session_id": "run-1"},
         "staged": {"subject": {"candidate_ids": ["base"]}, "parameters": {"program": "room/seat"}, "schedule": {}}}),
-    "jasper-round run --dry-run": _round_argv(["run", "--dry-run"]),
-    "jasper-round placed": _round_argv(["placed", "--run", "run-1", "--pose", "2"],
-                                      placed={"ok": True, "released": {"index": 1}}),
-    "jasper-round stop": _round_argv(["stop", "--run", "run-1"], stop={"capture": {"session_id": "run-1"}}),
-    "jasper-round status": _round_argv(["status", "--run", "run-1"], run_status={"run_id": "run-1", "status": "running"}),
-    "jasper-round wait": _round_argv(["wait", "--run", "run-1", "--timeout", "0"]),
-    "jasper-round apply": _round_argv(["apply", "a" * 64]),
-    "jasper-round reset": _round_argv(["reset", "--program", "speaker", "--keep-timing"]),
-    "jasper-round presets": _presets_argv,
-    "jasper-crossover-prescriber contract": lambda request, root: ["contract"],
-    "jasper-crossover-prescriber status": lambda request, root: ["status"],
-    "jasper-crossover-prescriber judge": _prescription_argv("judge"),
-    "jasper-crossover-prescriber compose": _prescription_argv("compose"),
-    "jasper-crossover-prescriber judge --preview": _prescription_argv(
-        "judge --preview", "--take", "no-such-take", room=True),
-    "jasper-crossover-prescriber judge --preview --vary": _prescription_argv(
-        "judge --preview", "--take", "no-such-take", "--vary", "room.sides.mono[0].gain=-3,-6", "--out-dir", "grid",
+    "plan --program": _round_argv(["plan", "--program", "speaker"]),
+    "wait": _round_argv(["wait", "--timeout", "0"]),
+    "apply": _round_argv(["apply", "a" * 64]),
+    "plan": _presets_argv,
+    "status": lambda request, root: ["status"],
+    "docs": lambda request, root: ["docs"],
+    "status --round": lambda request, root: ["status", "--round", str(bank_measure_round(root))],
+    "status --rounds": lambda request, root: ["status", "--rounds"],
+    "schema": lambda request, root: (base_is(request.getfixturevalue("monkeypatch"), request.getfixturevalue("base").candidate),
+                                     ["schema"])[1],
+    "check": _prescription_argv("check"),
+    "save": _prescription_argv("save"),
+    "check --preview": _prescription_argv("check --preview", "--take", "no-such-take", room=True),
+    "check --preview --vary": _prescription_argv(
+        "check --preview", "--take", "no-such-take", "--vary", "room.sides.mono[0].gain=-3,-6", "--out-dir", "grid",
         room=True),
 }
 #: The subject and parameters a receipt states, by row, for the rows whose case fixes both (ADR-0389).
 _OTHER_ENVELOPES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
-    "jasper-round placed": ({}, {"pose": 2}),
-    "jasper-round stop": ({}, {}),
-    "jasper-round status": ({}, {}),
-    "jasper-round apply": ({"candidate_id": "a" * 64}, {}),
-    "jasper-round reset": ({"candidate_id": "f" * 64}, {"program": "speaker", "keep_timing": True}),
-    "jasper-round presets": ({}, {}),
+    "apply": ({"tune": "a" * 64}, {}),
+    "plan": ({}, {"detail": False}),
 }
 
 
@@ -726,31 +751,35 @@ def test_every_other_tuning_answer_carries_the_view_envelope(
     row: str, request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``jasper-round`` and the prescriber answer as a view does, naming only what they read (ADR-0387)."""
+    """The prescriber and the run verbs answer as a view does, naming only what they read
+    (ADR-0387)."""
 
-    prog, verb = row.split()[:2]
+    prog, *words = row.split()
+    tool = _OTHER_TOOLS[prog]
+    verb = prog if tool is tune else words[0]
     monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.chdir(tmp_path)
-    assert _OTHER_TOOLS[prog].main(_OTHER_ANSWERS[row](request, tmp_path)) == _refusal.EXIT_OK
+    assert tool.main(_OTHER_ANSWERS[row](request, tmp_path)) == _refusal.EXIT_OK
     answer = json.loads(capsys.readouterr().out)
     assert (answer["view"], answer["schema"]) == (verb, ANSWER_SCHEMAS[row])
     assert isinstance(answer["subject"], dict) and isinstance(answer["parameters"], dict)
     assert "take_ids" not in answer["subject"]
     assert "status" not in answer
     assert row not in _OTHER_ENVELOPES or (answer["subject"], answer["parameters"]) == _OTHER_ENVELOPES[row]
-    assert row not in CATALOG or answer.keys() - _ENVELOPE <= set(CATALOG[row].answer_fields)
+    named = f"{round_views.PROG} {row}" if tool is tune else row
+    assert named not in CATALOG or answer.keys() - _ENVELOPE <= set(CATALOG[named].answer_fields)
 
 
 def _unanalysed_room_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     request.getfixturevalue("monkeypatch").setattr(room_selection, "analyzed_measurements", Mock(
         side_effect=EvidenceUnavailable("take_curves_not_banked", {})))
-    return ["room", str(bank_seat_round(root))]
+    return ["room", "--round", str(bank_seat_round(root))]
 
 
 def _unbanked_frequency_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     (root / "bundle").mkdir()
     (root / "bundle" / "info.json").write_text(json.dumps({"session_id": "unbanked"}))
-    return ["frequency", str(root / "bundle")]
+    return ["frequency", "--round", str(root / "bundle")]
 
 
 def _disagreeing_grids_distortion_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -762,7 +791,7 @@ def _disagreeing_grids_distortion_argv(request: pytest.FixtureRequest, root: Pat
         return replace(reading, freqs_hz=reading.freqs_hz + 1.0) if segment_id == "sweep_w_rep" else reading
 
     monkeypatch.setattr(harmonic_evidence, "read_segment_distortion", shifted)
-    return ["distortion", str(bank_driver_take(root, monkeypatch)[0])]
+    return ["distortion", "--round", str(bank_driver_take(root, monkeypatch)[0])]
 
 
 def _malformed_distortion_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -770,13 +799,13 @@ def _malformed_distortion_argv(request: pytest.FixtureRequest, root: Path) -> li
     record = bank_executor_take(root, request.getfixturevalue("monkeypatch"), raw_record={"graph_scope": "candidate_branches"})
     path, = root.glob("sessions/*/evidence/v1/artifacts/crossover_v2/*/positions/*.json")
     path.write_text(json.dumps({**record, "analysis": {**record["analysis"], "distortion": ["not an object"]}}))
-    return ["distortion", str(next(root.glob("sessions/*")))]
+    return ["distortion", "--round", str(next(root.glob("sessions/*")))]
 
 
 def _ghost_bass_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     bundle = request.getfixturevalue("summed_capture_bundle")[0]
     write_manifest(bundle, program="bass", groups=[manifest_set([("ghost.json", {"take_id": "ghost"})], set_id="bass")])
-    return ["bass", str(bundle), "--set", "bass"]
+    return ["bass", "--round", str(bundle), "--set", "bass"]
 
 
 def _disjoint_seats_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -788,7 +817,7 @@ def _disjoint_seats_argv(request: pytest.FixtureRequest, root: Path) -> list[str
                                               for index, take in enumerate(selection.takes)))
 
     request.getfixturevalue("monkeypatch").setattr(round_view_builders, "select_seat_takes", disjoint)
-    return ["room", str(bank_seat_round(root))]
+    return ["room", "--round", str(bank_seat_round(root))]
 
 
 def _pre_adr_0359_levels_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -805,13 +834,13 @@ _CANNOT_GRADE: dict[str, tuple[Callable[[pytest.FixtureRequest, Path], list[str]
     "bass (no captured take)": (lambda request, root: _bass_argv(request, root, measurement_status="incomplete"),
                                 "measurement_captures_missing"),
     # A band above every woofer's corner cannot place it.
-    "bass-alignment": (lambda request, root: ["bass-alignment", str(nearfield_round(root)), "--band-hz", "150", "300"],
+    "bass-alignment": (lambda request, root: ["bass-alignment", "--round", str(nearfield_round(root)), "--band-hz", "150", "300"],
                        "coverage_short"),
     # Gaps that differ refuse by the woofer's, not by the tweeter's that sorts first.
     "bass-alignment (a woofer with no raw curve)": (
-        lambda request, root: ["bass-alignment", str(unplayed_woofer_round(root))], "take_curves_not_banked"),
-    "candidates": (lambda request, root: ["candidates", str(bank_measure_round(root))], "candidates_no_ladder"),
-    "classify-features": (lambda request, root: ["classify-features", str(feature_bundle(root, flat_ir())[0])],
+        lambda request, root: ["bass-alignment", "--round", str(unplayed_woofer_round(root))], "take_curves_not_banked"),
+    "candidates": (lambda request, root: ["candidates", "--round", str(bank_measure_round(root))], "candidates_no_ladder"),
+    "classify-features": (lambda request, root: ["classify-features", "--round", str(feature_bundle(root, flat_ir())[0])],
                           "classification_no_features_detected"),
     "distortion": (_disagreeing_grids_distortion_argv, "sweep_grids_disagree"),
     "dsp-levels (past the render)": (lambda request, root: [*_dsp_levels_argv(request, root)[:-2], "1", "2"],
@@ -837,17 +866,16 @@ def test_a_view_that_cannot_grade_what_it_read_refuses_by_its_reason(
 ) -> None:
     argv, reason = _CANNOT_GRADE[view]
     monkeypatch.chdir(tmp_path)
-    assert round_views.main(argv(request, tmp_path)) == _refusal.EXIT_REFUSED
+    assert tune.main(["view", *argv(request, tmp_path)]) == _refusal.EXIT_REFUSED
     record = json.loads(capsys.readouterr().out)
-    assert (record["reason"], record.get("next_action")) == (reason, refusal_copy_for(reason)[1])
+    assert (record["code"], type(record["detail"]), len(record["next"])) == (reason, str, 1)
+    assert "next_action" not in record
 
 
 #: Input a view cannot read, and the code its refusal carries: a set that names
 #: a take with no record, and a banked reading that is not an object.
 _UNREADABLE: dict[str, tuple[Callable[[pytest.FixtureRequest, Path], list[str]], str | None]] = {
     "bass (a take with no record)": (_ghost_bass_argv, None),
-    "bass-alignment (a banked curve it cannot parse)": (
-        lambda request, root: ["bass-alignment", str(bass_round(root, [0.0])), "--take", "b0"], None),
     "distortion (a reading that is not an object)": (_malformed_distortion_argv, "field_not_object"),
 }
 
@@ -859,6 +887,6 @@ def test_what_a_view_cannot_read_is_unreadable_not_refused(
 ) -> None:
     argv, code = _UNREADABLE[case]
     monkeypatch.chdir(tmp_path)
-    assert round_views.main(argv(request, tmp_path)) == _refusal.EXIT_UNREADABLE
+    assert tune.main(["view", *argv(request, tmp_path)]) == _refusal.EXIT_UNREADABLE
     record = json.loads(capsys.readouterr().out)
-    assert (record["reason"], record.get("code")) == (round_views.REASON_UNREADABLE, code)
+    assert record["code"] == (code or round_views.REASON_UNREADABLE)

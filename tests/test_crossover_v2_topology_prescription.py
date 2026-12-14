@@ -84,6 +84,7 @@ def _read(raw, **overrides):
     kwargs = {
         "declared_floor_hz": DECLARED_FLOOR_HZ,
         "lower_driver_ceiling_hz": LOWER_CEILING_HZ,
+        "upper_driver_band_low_hz": None,
         "minimum_slope_db_per_octave": DECLARED_SLOPE,
         "beaming_ceiling_hz": None,
     }
@@ -127,6 +128,13 @@ def test_a_prescription_must_be_a_mapping():
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(["fc_hz", 2400.0])
     assert excinfo.value.reason == TOPOLOGY_MALFORMED
+
+
+@pytest.mark.parametrize("ceiling_hz,advised", [(None, []), (LOWER_CEILING_HZ, [FC_REJECT_ABOVE_LOWER_DRIVER_BAND])])
+def test_a_ceiling_only_advises_and_no_ceiling_advises_nothing(ceiling_hz, advised):
+    """ADR-0468: the woofer band's top is advisory, so its absence admits the corner."""
+    pinned = _read(_pin(9000.0), lower_driver_ceiling_hz=ceiling_hz)
+    assert pinned is not None and [advisory.code for advisory in pinned.advisories] == advised
 
 
 def test_the_receipt_carries_kind_and_schema_version():
@@ -240,13 +248,16 @@ def test_a_corner_below_the_declared_floor_is_refused():
     assert "1600.0" in excinfo.value.detail
 
 
-def test_a_corner_above_the_lower_drivers_ceiling_is_refused():
-    """5000 Hz — above the woofer's own declared 4000 Hz hard ceiling. The
-    second damage stop, likewise untouched by #2870."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(5000.0))
-    assert excinfo.value.reason == FC_REJECT_ABOVE_LOWER_DRIVER_BAND
-    assert "4000.0" in excinfo.value.detail
+def test_a_corner_above_the_lower_drivers_ceiling_is_advised():
+    """5000 Hz — above the woofer's declared 4000 Hz band edge: the woofer
+    beams and may break up, but takes no damage (ADR-0461)."""
+    pinned = _read(_pin(5000.0))
+    assert pinned is not None and pinned.fc_hz == 5000.0
+    assert pinned.to_dict()["advisories"] == [{
+        "code": FC_REJECT_ABOVE_LOWER_DRIVER_BAND, "section": "topology", "at": {"fc_hz": 5000.0},
+        "value": 5000.0, "limit": LOWER_CEILING_HZ, "unit": "Hz",
+    }]
+    assert FC_REJECT_ABOVE_LOWER_DRIVER_BAND not in TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS
 
 
 def test_the_corner_the_invented_search_band_used_to_refuse_is_admitted():
@@ -276,9 +287,10 @@ def test_a_pin_and_a_declared_corner_are_admissible_on_identical_terms(corner_hz
     expected = _fc_rejection(
         corner_hz, DECLARED_FLOOR_HZ, LOWER_CEILING_HZ,
     )
-    if expected is None:
+    if expected != FC_REJECT_BELOW_DECLARED_FLOOR:
         pinned = _read(_pin(corner_hz))
         assert pinned is not None and pinned.fc_hz == corner_hz
+        assert [row["code"] for row in pinned.to_dict()["advisories"]] == [expected] * (expected is not None)
         return
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(corner_hz))
@@ -339,8 +351,12 @@ def test_the_frequency_bounds_are_answered_before_the_slope():
     versus re-choose the order — and a corner outside the hardware's declared
     range is the more fundamental of the two answers."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
+        _read(_pin(1500.0, order=2))
+    assert excinfo.value.reason == FC_REJECT_BELOW_DECLARED_FLOOR
+    # An advisory never stands in for the slope refusal behind it.
+    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(5000.0, order=2))
-    assert excinfo.value.reason == FC_REJECT_ABOVE_LOWER_DRIVER_BAND
+    assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
 
 
 def test_the_de250_admits_order_2_because_its_maker_publishes_12():

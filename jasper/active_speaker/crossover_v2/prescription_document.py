@@ -17,21 +17,23 @@ from typing import Any
 from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal
 from jasper.active_speaker.alignment_evidence import commissioning_alignment, round_alignment
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate_from_applied_profile, compose_candidate, program_charge_db
-from ..measured_crossover_candidate import (
-    MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
+from jasper.active_speaker.candidate_parts import (
+    COMPOSITION_INVALID, compose_candidate, program_charge_db, resolve_alignment, tuning_base,
 )
-from jasper.active_speaker.linearization_fit import linearization_filters_by_role
+from ..measured_crossover_candidate import (
+    REAR_TOPOLOGY_UNSUPPORTED, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
+)
+from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
 from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS, PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER, prescription_sections
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
-from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker import rear_calibration
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.bass_extension.dynamic import as_dynamic_bass_descriptor, expected_boost_db
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
-from jasper.audio_routes import output_topology_store as output_topology
 from jasper.platform.json_fields import finite_float
-from ._prescription_common import PRESCRIPTION_MALFORMED, refuse
+from jasper.platform.speaker_layout import CardioidCabinet
+from .._common import MeasurementGraphRefused
+from ._prescription_common import PRESCRIPTION_MALFORMED, advise, refuse
 
 from . import alignment_prescription as alignment
 from . import bass_prescription as bass
@@ -45,7 +47,10 @@ from .forward_model import ForwardModelError
 from .journey import PHASE_MEASURE
 from .pose_curve import WINDOW_GATED
 from .position_cycle import take_curves
-from .prescription_contract import contract_digests, contract_json, contract_programs, prescription_contracts
+from .driver_prescription import DRIVER_TRIM_CHANGED
+from .prescription_contract import (
+    ADVISORY_THRESHOLDS_KEY, contract_digests, contract_json, contract_programs, prescription_contracts,
+)
 from .refusal_copy import refusal_copy_for
 from .rear_preview import preview_rear_section
 from .round_inputs import prescription_sources, read_run_manifest, round_inputs
@@ -53,7 +58,7 @@ from .round_inputs import prescription_sources, read_run_manifest, round_inputs
 DOCUMENT_KIND = "jts_prescription"
 _SECTIONS = {section.name: section for section in PRESCRIPTION_SECTIONS}
 SECTION_KINDS = {name: section.kind for name, section in _SECTIONS.items()}
-_SECTION_PROGRAMS = {section.name: row.purpose for row in PROGRAM_DOCUMENT_ORDER for section in row.sections}
+SECTION_PROGRAMS = {section.name: row.purpose for row in PROGRAM_DOCUMENT_ORDER for section in row.sections}
 _SECTION_LAYERS = {row.sections[0].name: row.candidate_fields[0].name for row in PROGRAM_DOCUMENT_ORDER if len(row.sections) == 1}
 _JUDGE_ORDER = tuple(section.name for section in sorted(PRESCRIPTION_SECTIONS, key=lambda section: section.judge_order))
 #: The seat median's takes played a layer that is added to it (ADR-0421).
@@ -100,8 +105,9 @@ def read_prescription_document(raw: Any) -> Mapping[str, Any]:
         raise PrescriptionDocumentRefused("prescription_schema_unsupported", None, "unsupported document schema")
     if set(raw) - {"kind", "schema", "base", "sections", "rationale"}:
         raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "unknown document fields")
-    if not isinstance(raw.get("base"), str) or not raw["base"].strip():
-        raise PrescriptionDocumentRefused("composition_base_required", None, "name a base fingerprint or saved")
+    if "base" in raw and (not isinstance(raw["base"], str) or not raw["base"].strip()):
+        raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "base must be a tune's fingerprint or left out",
+                                          evidence={"field": "base"})
     if not isinstance(raw.get("rationale"), str) or not isinstance(raw.get("sections"), Mapping):
         raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "sections must be an object and rationale must be text")
     for name, value in raw["sections"].items():
@@ -185,7 +191,7 @@ def _played_layers(sources: Mapping[str, Any], names: Collection[str]) -> list[s
         return sorted(names)
     applied = manifest.get("incumbent") if group.get("base") else None
     takes = [take for take in group["takes"] if take.get("selected")]
-    return sorted(name for name in names if (applied is None or applied.get(_SECTION_PROGRAMS[name]))
+    return sorted(name for name in names if (applied is None or applied.get(SECTION_PROGRAMS[name]))
                   and any(_SECTION_LAYERS[name] not in (take.get("cleared_layers") or ()) for take in takes))
 
 
@@ -212,9 +218,23 @@ def _seat_median(evidence: PrescriptionEvidence, bass_layer: Mapping[str, Any] |
     return replace(median, median_db=median.median_db + boost), boost
 
 
+def judge_topology(raw: Mapping[str, Any], contract: Mapping[str, Any], *, way_count: int) -> topology.TopologyPrescription:
+    """The topology door, read with its section ``contract``: the one call every topology section goes through."""
+    bounds, thresholds = contract["bounds"], contract[ADVISORY_THRESHOLDS_KEY]
+    pin = topology.read_topology_prescription(
+        raw, declared_floor_hz=bounds["fc_floor_hz"], lower_driver_ceiling_hz=thresholds["fc_ceiling_hz"],
+        upper_driver_band_low_hz=thresholds["tweeter_band_low_hz"],
+        minimum_slope_db_per_octave=bounds["minimum_slope_db_per_octave"],
+        beaming_ceiling_hz=bounds["beaming_ceiling_hz"], way_count=way_count,
+    )
+    assert pin is not None
+    return pin
+
+
 def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
                    contracts: Mapping[str, Any], evidence: PrescriptionEvidence,
-                   fc_hz: float | None, bass_layer: Mapping[str, Any] | None = None) -> tuple[Any, Mapping[str, Any]]:
+                   fc_hz: float | None, bass_layer: Mapping[str, Any] | None = None,
+                   timing: Mapping[str, Any] | None = None) -> tuple[Any, Mapping[str, Any]]:
     packet = dict(evidence.packet)
     speaker = contracts.get("speaker", {})
     if name == "driver":
@@ -224,6 +244,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
             passbands_hz=speaker["driver"]["bounds"]["passbands_hz"],
             incumbent_filters=linearization_filters_by_role(base.candidate.linearization),
             speaker_roles=required_driver_roles(base.candidate.source_preset.way_count),
+            protection_floors_hz=speaker["driver"]["bounds"]["boost_gain_below_protection_floor"]["floors_hz"],
         )
         assert prescription is not None
         fields = driver.driver_prescription_to_candidate_fields(prescription, fitted=None)
@@ -231,29 +252,23 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
     if name == "blend":
         prescription_blend = blend.read_blend_prescription(
             raw, packet_fingerprint=packet.get("packet_fingerprint"),
-            band_hz=speaker["blend"]["bounds"]["band_hz"],
+            band_hz=speaker["blend"][ADVISORY_THRESHOLDS_KEY]["band_hz"], fc_hz=fc_hz,
         )
         assert prescription_blend is not None
         return blend.blend_prescription_to_candidate_fields(prescription_blend)["blend_correction"], prescription_blend.to_dict()
     if name == "alignment":
         pin = alignment.read_alignment_prescription(
             raw, fc_hz=fc_hz,
-            declared_bounds_us=speaker["alignment"]["bounds"]["declared_delay_magnitude_us"],
-            way_count=base.candidate.source_preset.way_count,
+            declared_bounds_us=speaker["alignment"][ADVISORY_THRESHOLDS_KEY]["declared_delay_magnitude_us"],
+            way_count=base.candidate.source_preset.way_count, fit=timing,
         )
         assert pin is not None
         return pin, pin.to_dict()
     if name == "topology":
-        bounds = speaker["topology"]["bounds"]
-        band = bounds["fc_hz"] or (None, None)
-        topology_pin = topology.read_topology_prescription(
-            raw, declared_floor_hz=band[0], lower_driver_ceiling_hz=band[1],
-            minimum_slope_db_per_octave=bounds["minimum_slope_db_per_octave"],
-            beaming_ceiling_hz=bounds["beaming_ceiling_hz"], way_count=base.candidate.source_preset.way_count,
-        )
-        assert topology_pin is not None
+        topology_pin = judge_topology(raw, speaker["topology"], way_count=base.candidate.source_preset.way_count)
         return topology_pin, topology_pin.to_dict()
     if name == "room":
+        room.check_room_document_size(json.dumps(raw).encode())
         room_pin = room.read_room_prescription(
             raw, room_median=_seat_median(evidence, bass_layer, ("bass",) if bass_layer else ())[0],
             room_median_sha256=evidence.room_median_sha256, round_id=evidence.round_id,
@@ -270,14 +285,25 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
     raise PrescriptionDocumentRefused("prescription_kind_unknown", name, "unknown section kind")
 
 
+def base_contracts(sources: Mapping[str, Any], base: BankedCandidate,
+                   programs: Collection[str] | None = None) -> dict[str, Any]:
+    """The contracts a document is judged on: the round's ``sources`` on ``base``'s tune (ADR-0468)."""
+    sources = {**sources, "candidate": base.candidate.to_dict()}
+    return prescription_contracts(programs=contract_programs(sources) if programs is None else programs, **sources)
+
+
+def section_contract(contracts: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """Section ``name``'s contract: a one-section program's is its program's; the speaker's nests each section's."""
+    program = contracts[SECTION_PROGRAMS[name]]
+    return program.get(name, program)
+
+
 def _section_payload(name: str, section: Mapping[str, Any], rationale: str,
                      contracts: Mapping[str, Any]) -> Mapping[str, Any]:
     row = _SECTIONS[name]
     header: dict[str, Any] = {"kind": row.kind, "rationale": rationale}
     if "artifact_schema_version" in row.envelope:
-        program = contracts[_SECTION_PROGRAMS[name]]
-        # A one-section program's contract is its section's; the speaker's nests each section's.
-        header["artifact_schema_version"] = program.get(name, program)["schema"]["properties"]["artifact_schema_version"]["const"]
+        header["artifact_schema_version"] = section_contract(contracts, name)["schema"]["properties"]["artifact_schema_version"]["const"]
     section = {**{key: header[key] for key in row.envelope}, **section}
     if row.kind is not None and section.get("kind") != row.kind:
         raise PrescriptionDocumentRefused("prescription_kind_unknown", name, "section kind does not match its name")
@@ -310,8 +336,7 @@ def _preview_in_room(document: Mapping[str, Any], *, base: BankedCandidate,
     sides = SIDES_BY_LAYOUT[base.candidate.source_preset.channel_map.layout]
     inherited = {} if "room" in sections else base.candidate.room_correction
     section = sections.get("room") or {"sides": inherited.get("sides") or {side: [] for side in sides}}
-    sources = {**evidence.sources, "candidate": base.candidate.to_dict()}
-    contracts = prescription_contracts(programs=contract_programs(sources), **sources)
+    contracts = base_contracts(evidence.sources, base)
     median, boost = _seat_median(evidence, bass_layer, _PREVIEW_ROWS["room"])
     preview = room.preview_room_prescription(
         _section_payload("room", section, document["rationale"], contracts), room_median=median,
@@ -338,10 +363,10 @@ def preview_kind(document: Mapping[str, Any]) -> str:
 def preview_prescription_document(
     document: Mapping[str, Any], *, round_dir: Path | None, base: BankedCandidate,
     evidence: PrescriptionEvidence, capture_id: str | None = None,
-    cabinet: tuple[int, int, int] | None = None,
+    cabinets: Collection[CardioidCabinet] = (),
 ) -> dict[str, Any]:
-    """``cabinet`` is the declared ``(front woofer, rear woofer, tweeter)``
-    outputs a rear preview compiles its stage at; without one it refuses."""
+    """``cabinets`` are the declared cardioid sides a rear preview compiles its
+    stage at, one per side (ADR-0481); without one it refuses."""
     kind = preview_kind(document)
     sections = document["sections"]
     payload: Any = document
@@ -350,10 +375,10 @@ def preview_prescription_document(
     extra: dict[str, Any] = {}
     try:
         if kind == "rear_calibration":
-            if cabinet is None:
+            if not cabinets:
                 raise PrescriptionDocumentRefused(
-                    "rear_calibration_topology_unsupported", kind,
-                    "the declared layout has no cabinet of one front woofer, one rear woofer and one tweeter")
+                    REAR_TOPOLOGY_UNSUPPORTED, kind,
+                    "not every side of the declared layout is a cabinet of one front woofer, one rear woofer and one tweeter")
             if round_dir is None:
                 raise PrescriptionDocumentRefused(REASON_UNREADABLE, kind, "a rear preview needs --round <pair round>")
             preview_function = preview_rear_section
@@ -371,17 +396,15 @@ def preview_prescription_document(
                 preview_function = _preview_emitted_graph
                 kwargs = {"round_dir": round_dir, "base": base, "evidence": evidence, "capture_id": capture_id}
         preview = preview_function(payload, **kwargs)
-        if cabinet is not None and kind == "rear_calibration":
-            front, rear, tweeter = cabinet
+        if kind == "rear_calibration":
             validated = rear_calibration.read_rear_calibration(payload, sample_rate=DEFAULT_SAMPLE_RATE)
-            extra["compiled_stage"] = rear_calibration.compile_rear_stage(
-                validated, front_channel=front, rear_channel=rear, tweeter_channel=tweeter,
-                channel_count=max(cabinet) + 1) if validated["case"] == "electrical_dsp" else None
+            extra["compiled_stage"] = rear_calibration.compile_rear_stages(
+                validated, cabinets, channel_count=max(max(cabinet) for cabinet in cabinets) + 1)
             extra["program_charge_db"] = program_charge_db(judge_prescription_document(document, base=base, evidence=evidence))
     except room.RoomPrescriptionRefused as exc:
         raise PrescriptionDocumentRefused(exc.reason, kind, exc.detail, evidence=exc.evidence) from exc
     except rear_calibration.RearCalibrationError as exc:
-        raise PrescriptionDocumentRefused("rear_calibration_invalid", kind, str(exc)) from exc
+        raise PrescriptionDocumentRefused(rear_calibration.REAR_CALIBRATION_INVALID, kind, str(exc)) from exc
     except PrescriptionDocumentRefused:
         raise
     except (KeyError, TypeError, ValueError) as exc:
@@ -397,18 +420,19 @@ def _refused_section(code: str) -> str | None:
     return "rear_calibration" if code.startswith("rear_calibration_") else None
 
 
-def saved_base() -> tuple[BankedCandidate, Mapping[str, Any]]:
-    """The applied baseline as a composition base (a document's ``base: saved``),
-    with the profile state it was read from: composing that base needs the same
-    state, and this is the one read of it."""
-    state = load_applied_baseline_profile_state() or {}
-    saved = candidate_from_applied_profile(output_topology.load_output_topology_strict(), state)
-    return BankedCandidate(saved, "", "", baseline_profile_state_path()), state
+def unnamed_base() -> tuple[BankedCandidate, Mapping[str, Any]]:
+    """The base of a document that names none: :func:`tuning_base`, with the applied state it was read from, since
+    composing on it needs the same state and this is the one read of it. See ADR-0465."""
+    try:
+        base, state, _ = tuning_base()
+    except MeasurementGraphRefused as exc:
+        raise PrescriptionDocumentRefused(exc.code, None, str(exc.detail)) from exc
+    return base, state
 
 
 def saved_document(sections: Mapping[str, Any], rationale: str) -> dict[str, Any]:
-    """A prescription document that composes ``sections`` on the applied baseline (``base: saved``)."""
-    return {"kind": DOCUMENT_KIND, "schema": 1, "base": "saved", "sections": dict(sections), "rationale": rationale}
+    """A prescription document that composes ``sections`` on the tuning base (it names none)."""
+    return {"kind": DOCUMENT_KIND, "schema": 1, "sections": dict(sections), "rationale": rationale}
 
 
 def reset_prescription_document(
@@ -423,49 +447,81 @@ def reset_prescription_document(
     return saved_document(sections, "Reset the applied tuning layers.")
 
 
+def _with_trim_moves(receipt: Mapping[str, Any], base_trims: Mapping[str, float],
+                     pins: Mapping[str, float]) -> Mapping[str, Any]:
+    """The driver receipt with one advisory per role whose pinned trim differs from the base's at 0.01 dB."""
+    rounded = {role: (round(base_trims.get(role, 0.0), 2), round(db, 2)) for role, db in sorted(pins.items())}
+    moves = [advise("driver", DRIVER_TRIM_CHANGED, {"role": role, "from_db": was, "to_db": now},
+                    round(now - was, 2), 0.0, "dB").to_dict() for role, (was, now) in rounded.items() if now != was]
+    return {**receipt, "advisories": [*receipt["advisories"], *moves]} if moves else receipt
+
+
+def _without_rule_hold(receipt: Mapping[str, Any], pin: Any, *, base: BankedCandidate,
+                       saved: Mapping[str, Any] | None, read: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The alignment receipt, less the held-back advisory when the pin is the timing the rule resolves with no
+    pin (ADR-0464 decision 5)."""
+    roles = required_driver_roles(base.candidate.source_preset.way_count)
+    rule, pinned = (resolve_alignment(base.candidate, selected, roles=roles, saved=saved, read=read)[0]
+                    for selected in ({}, {"alignment": pin}))
+    if rule != pinned:
+        return receipt
+    return {**receipt, "advisories": [advisory for advisory in receipt["advisories"]
+                                      if advisory["code"] != alignment.PRESCRIPTION_FIT_HELD_BACK]}
+
+
 def judge_prescription_document(raw: Any, *, base: BankedCandidate,
                                evidence: PrescriptionEvidence | None = None,
                                base_profile: Mapping[str, Any] | None = None) -> MeasuredCrossoverCandidate:
     document = read_prescription_document(raw)
     evidence = evidence or PrescriptionEvidence()
-    sources = {**evidence.sources, "candidate": base.candidate.to_dict()}
-    contracts = prescription_contracts(programs=contract_programs(sources), **sources)
+    contracts = base_contracts(evidence.sources, base)
     selected: dict[str, Any] = {}
     judged: dict[str, Any] = {}
     fc_hz = contracts["speaker"]["alignment"]["bounds"]["fc_hz"] if "speaker" in contracts else None
+    try:
+        rows, _ = round_alignment({**(evidence.sources.get("manifest") or {}), "round_id": evidence.round_id},
+                                 evidence.sources) if evidence.round_id else ([], {})
+        read = commissioning_alignment(rows, base.fingerprint)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise PrescriptionDocumentRefused(COMPOSITION_INVALID, None, str(exc)) from exc
     for name in _JUDGE_ORDER:
         if name not in document["sections"]:
             continue
         section = document["sections"][name]
+        if not section and name == "driver" and SECTION_PROGRAMS[name] in contracts:
+            section = {"filters": []}  # judged as no filters, so it makes the same tune
         if not section:
             selected[name] = None
             continue
-        if _SECTION_PROGRAMS[name] not in contracts:
+        if SECTION_PROGRAMS[name] not in contracts:
             raise PrescriptionDocumentRefused("prescription_section_unavailable", name, "section unavailable for this topology")
         section = _section_payload(name, section, document["rationale"], contracts)
         try:
             selected[name], judged[name] = _judge_section(
                 name, section, base=base, contracts=contracts, evidence=evidence, fc_hz=fc_hz,
-                bass_layer=selected.get("bass"),
+                bass_layer=selected.get("bass"), timing=read,
             )
             if name == "topology":
                 fc_hz = selected[name].fc_hz
+            if name == "driver":
+                judged[name] = _with_trim_moves(judged[name], base.candidate.role_attenuations_db,
+                                                selected[name]["role_attenuations_db"])
         except (blend.BlendPrescriptionRefused, alignment.AlignmentPrescriptionRefused,
                 topology.TopologyPrescriptionRefused) as exc:
             raise PrescriptionDocumentRefused(exc.reason, name, exc.detail, evidence=getattr(exc, "evidence", {})) from exc
         except rear_calibration.RearCalibrationError as exc:
-            raise PrescriptionDocumentRefused("rear_calibration_invalid", name, str(exc)) from exc
+            raise PrescriptionDocumentRefused(rear_calibration.REAR_CALIBRATION_INVALID, name, str(exc)) from exc
         except (ValueError, TypeError, KeyError) as exc:
             raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, name, str(exc)) from exc
     try:
-        rows, _ = round_alignment({**(evidence.sources.get("manifest") or {}), "round_id": evidence.round_id},
-                                 evidence.sources) if evidence.round_id else ([], {})
-        read = commissioning_alignment(rows, base.fingerprint)
-        if evidence.round_id and document["base"] != "saved":
+        if evidence.round_id and "base" in document:
             base_profile = evidence.sources.get("applied_profile")
         elif base_profile is None:
-            # Not resolved with the base (:func:`saved_base` hands its state over).
+            # Not resolved with the base (:func:`unnamed_base` hands its state over).
             base_profile = load_applied_baseline_profile_state()
+        if selected.get("alignment"):
+            judged["alignment"] = _without_rule_hold(judged["alignment"], selected["alignment"], base=base,
+                                                     saved=(base_profile or {}).get("timing"), read=read or {})
         return compose_candidate(
             base, sections=selected, rationale=document["rationale"],
             base_profile=base_profile, trusted_floor_hz=_woofer_floor_hz(evidence.sources.get("manifest") or {}),

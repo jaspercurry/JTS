@@ -2,19 +2,27 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared strict parsing; each prescription judge supplies its refusal codes."""
+"""Shared strict parsing and the advisory shape; each prescription judge supplies its codes."""
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, NoReturn
 
 from jasper.platform.biquad import SHELF_Q
 
 RATIONALE_MAX_CHARS = 1_200
 
-#: The reduced filter record ``chain_response``, the emitter and
-#: ``blend_filters_from_mapping`` all speak.
+#: The byte ceiling on ONE driver or room section, applied once its class is
+#: known: a CONTENT bound, unlike the family's
+#: :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB), which runs
+#: before the document names its kind. 32 KiB is five times the largest
+#: legitimate driver document (8 filters x 4 roles, full provenance and a
+#: 1,200-character rationale: ~6 KiB pretty-printed).
+SECTION_PRESCRIPTION_MAX_BYTES = 32 * 1024
+
+#: The reduced filter record ``chain_response`` and the emitter both speak.
 PEQ_FIELDS = frozenset({"biquad_type", "freq", "q", "gain"})
 _PEAKING_ONLY = frozenset({"Peaking"})
 
@@ -23,6 +31,14 @@ _PEAKING_ONLY = frozenset({"Peaking"})
 #: ...). One string, one owner, so a caller comparing codes across doors is
 #: comparing the same value rather than two literals that happened to match.
 PRESCRIPTION_MALFORMED = "prescription_malformed"
+
+
+class BriefRefused(ValueError):
+    """A fit brief whose shape is wrong: the field, and the number that failed where one did."""
+
+    def __init__(self, field: str, detail: str, failed: Mapping[str, Any] | None = None) -> None:
+        super().__init__(detail)
+        self.field, self.detail, self.failed = field, detail, dict(failed or {})
 
 
 class BlendPrescriptionRefused(ValueError):
@@ -45,12 +61,32 @@ def refuse(reason: str, detail: str, **evidence: Any) -> NoReturn:
     raise BlendPrescriptionRefused(reason, detail, evidence=evidence or None)
 
 
+@dataclass(frozen=True)
+class Advisory:
+    """A taste threshold a document crossed: the choice stands, and the receipt
+    shows the number. ``at`` locates it (side, filter index, Hz). See ADR-0461."""
+
+    code: str
+    section: str
+    at: Mapping[str, Any]
+    value: float
+    limit: float
+    unit: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"code": self.code, "section": self.section, "at": dict(self.at),
+                "value": self.value, "limit": self.limit, "unit": self.unit}
+
+
+def advise(section: str, code: str, at: Mapping[str, Any], value: float, limit: float, unit: str) -> Advisory:
+    return Advisory(code=code, section=section, at=at, value=float(value), limit=float(limit), unit=unit)
+
+
 def finite_number(value: Any, *, reason: str, field: str) -> float:
     """One numeric field, strictly — no coercion, ever.
 
     ``bool`` is refused because it is an ``int`` and ``gain=True`` would read as
-    a +1 dB boost; strings because ``float("1900")`` succeeds, and
-    :func:`~.blend_correction.blend_filters_from_mapping` refuses both.
+    a +1 dB boost; strings because ``float("1900")`` succeeds.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         refuse(reason, f"{field} must be a number, got {type(value).__name__}")

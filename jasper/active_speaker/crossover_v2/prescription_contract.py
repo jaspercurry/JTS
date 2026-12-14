@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping
 from dataclasses import fields
 from copy import deepcopy
 from types import SimpleNamespace
@@ -20,22 +20,22 @@ from jasper.audio_measurement.comparison_bands import overlap_band_hz
 from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable, unavailable
 from jasper.audio_measurement.piston import beaming_onset_hz
 from jasper.audio_measurement.trusted_band import within_trusted
-from jasper.active_speaker.excitation_safety_plan import (
-    ExcitationSafetyPlanError,
-    resolve_driver_measurement_band_hz,
-    resolve_driver_protection_slope_db_per_octave,
-)
+from jasper.active_speaker.excitation_safety_plan import resolve_driver_protection_slope_db_per_octave
 from jasper.active_speaker.branch_chain import branch_chain_peak_db
+from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES
 from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB, PROGRAM_HEADROOM_BINDING, PROGRAM_HEADROOM_EXHAUSTED
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, program_charge_db
-from jasper.active_speaker.linearization_fit import linearization_filters_by_role
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError
+from jasper.active_speaker.measured_crossover_candidate import (
+    ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, linearization_filters_by_role,
+)
 from jasper.active_speaker.measurement_programs import PROGRAM_DOCUMENT_ORDER, programs_for_topology
+from jasper.active_speaker.test_signal_plan import declared_protection_floor_hz
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.active_speaker.profile import (
     ActiveSpeakerConfigError, ActiveSpeakerPreset, SIDES_BY_LAYOUT, SPL_RAISE_MARGIN_DB, required_driver_roles,
 )
 from jasper.active_speaker import rear_calibration
-from jasper.active_speaker.rear_seed import rear_seed
+from jasper.active_speaker.rear_recipe import rear_recipe
 from jasper.audio_measurement import room_limits as rl
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.bass_extension import dynamic as bass
@@ -50,18 +50,23 @@ from . import alignment_prescription as alignment
 from . import bass_prescription
 from . import blend_prescription as blend
 from . import driver_prescription as driver
+from ..driver_safety import driver_passbands_from_safety_profile
 from . import room_prescription as room
 from . import topology_prescription as topology
 from .feature_classification import UNCERTAINTY_RANDOM
-from .corner_admissibility import fc_rejection_scenarios
 from .journey import PHASE_MEASURE
+from .room_analysis import median_features
 from .pose_curve import WINDOW_GATED
 from .position_cycle import curve_band, take_curves
 
-CONTRACT_COMMAND = "jasper-crossover-prescriber contract"
+CONTRACT_COMMAND = tune_call("schema")
 #: A round that banked no candidate has no base its packet may charge (ADR-0371).
 BASE_NOT_BANKED = "base_not_banked"
 SECTIONS = tuple(row.purpose for row in PROGRAM_DOCUMENT_ORDER)
+#: Beside ``refusal_codes`` and ``bounds``: the codes a section reports in its
+#: receipt's ``advisories`` and the thresholds behind them. See ADR-0461.
+ADVISORY_CODES_KEY = "advisory_codes"
+ADVISORY_THRESHOLDS_KEY = "advisory_thresholds"
 #: The rear section's name and candidate field; unlike the other layers, no module owns a constant for it.
 _REAR_SECTION = "rear_calibration"
 
@@ -126,6 +131,11 @@ def _request_schema(format_: dict[str, Any], kind: str, version: int,
     return schema
 
 
+def _missing(gap: Mapping[str, Any]) -> dict[str, Any]:
+    """An evidence gap the door accepts the section without."""
+    return {"missing_evidence": {key: value for key, value in gap.items() if key != "status" and value}}
+
+
 def _preset(candidate: Mapping[str, Any], applied_profile: Mapping[str, Any]) -> ActiveSpeakerPreset | None:
     for raw in (candidate.get("source_preset"), as_mapping(applied_profile.get("recomposition_snapshot")).get("preset")):
         try:
@@ -171,7 +181,8 @@ def _base_charge(candidate: Mapping[str, Any]) -> tuple[float | None, str | None
 
 def _blend_band(corner: float | None, takes: list[Mapping[str, Any]]) -> tuple[list[float] | None, dict[str, Any]]:
     """The blend region, Fc ÷ 2 to Fc × 2 clipped to the gated trusted band of every kept MEASURE take
-    whose pose names no driver, and its status (ADR-0402)."""
+    whose pose names no driver, and its status (ADR-0402). With a corner and no band, only the region advisory
+    has no band."""
     if corner is None:
         return None, unavailable(blend.REGION_UNAVAILABLE)
     overlap = overlap_band_hz(corner)
@@ -180,23 +191,25 @@ def _blend_band(corner: float | None, takes: list[Mapping[str, Any]]) -> tuple[l
                    if take.get("phase") == PHASE_MEASURE and not as_mapping(take.get("pose")).get("driver")
                    for curve in take_curves(take, WINDOW_GATED) or ()]
     except EvidenceUnavailable as exc:
-        return None, unavailable(exc.reason, exc.detail)
+        return None, {"status": "available", **_missing(unavailable(exc.reason, exc.detail))}
     band = within_trusted(overlap, *trusted)
     if band is None:
-        return None, unavailable(blend.REGION_UNAVAILABLE, {"overlap_band_hz": list(overlap), "trusted_band_hz": [
-            max((one.low_hz for one in trusted if one.low_hz is not None), default=None),
-            min((one.high_hz for one in trusted if one.high_hz is not None), default=None)]})
+        return None, {"status": "available", **_missing(unavailable(blend.REGION_UNAVAILABLE, {
+            "overlap_band_hz": list(overlap), "trusted_band_hz": [
+                max((one.low_hz for one in trusted if one.low_hz is not None), default=None),
+                min((one.high_hz for one in trusted if one.high_hz is not None), default=None)]}))}
     return list(band), {"status": "available"}
 
 
 def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
-             candidate: Mapping[str, Any], manifest: Mapping[str, Any]) -> dict[str, Any]:
+             candidate: Mapping[str, Any], manifest: Mapping[str, Any],
+             today_floors_hz: Mapping[str, float]) -> dict[str, Any]:
     blend_format = blend.prescription_response_format()
     driver_format = driver.driver_prescription_response_format()
     alignment_format = alignment.alignment_prescription_response_format()
     topology_format = topology.topology_prescription_response_format()
     safety = as_mapping(design_draft_view(draft).get("driver_safety_profile"))
-    passbands = driver.driver_passbands_from_safety_profile(safety)
+    passbands = driver_passbands_from_safety_profile(safety)
     groups = manifest.get("sets")
     takes = [take for group in (groups if isinstance(groups, list) else [])
              if isinstance(group, Mapping) and isinstance(group.get("takes"), list)
@@ -228,34 +241,32 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     if preset is not None:
         delay = alignment.alignment_delay_search_bounds_us(preset)
     diameter = declared_by_target(draft, "radiating_diameter_mm").get("woofer")
+    # A role's binding floor is the higher of the round's copy and today's declaration (ADR-0476).
+    floors = driver.driver_protection_floors_from_safety_profile(safety)
+    for role, hz in today_floors_hz.items():
+        floors[role] = max(hz, floors.get(role, hz))
+    # The higher typed minimum of the base's gate and the binding floor, else the tweeter band's shared low
+    # edge; no band, no floor (ADR-0468, ADR-0471, ADR-0476).
+    tweeter_band = passbands.get("tweeter")
+    typed = [floor for floor in (declared_protection_floor_hz(preset, "tweeter") if preset else None,
+                                 floors.get("tweeter"))
+             if floor]
     topology_bounds: dict[str, Any] = {
         "supported_orders": sorted(topology.SUPPORTED_LR_ORDERS),
-        "fc_hz": None, "minimum_slope_db_per_octave": None,
-        # A stable rule id, not a module path: it is hashed into the contract
-        # digests every round packet carries, so it keeps its name across renames.
-        "fc_rejection_rule": "fc_sweep._fc_rejection",
-        "beaming_is_a_refusal": False,
+        "fc_floor_hz": max(typed, default=tweeter_band[0]) if tweeter_band else None, "minimum_slope_db_per_octave": None,
         "beaming_ceiling_hz": beaming_onset_hz(diameter) if diameter is not None else None,
+        "base": {"fc_hz": fc["fc_hz"], "order": fc["order"]} if fc else None,
     }
+    # Every limit of a role is read across all its targets: the steepest slope, the lowest top edge (ADR-0470).
     raw_targets = safety.get("targets")
-    targets = {t.get("role"): t for t in (raw_targets if isinstance(raw_targets, list) else [])
-               if isinstance(t, Mapping)}
-    try:
-        lower = targets["woofer"]["target_fingerprint"]
-        upper = targets["tweeter"]["target_fingerprint"]
-        floor = resolve_driver_measurement_band_hz(safety, upper)[0]
-        ceiling = resolve_driver_measurement_band_hz(safety, lower)[1]
-        topology_bounds.update(
-            fc_hz=[floor, ceiling],
-            minimum_slope_db_per_octave=resolve_driver_protection_slope_db_per_octave(safety, upper),
-            **fc_rejection_scenarios(floor, ceiling, declared_fc_hz=corner),
-            slope_db_per_octave_by_order={
-                str(order): topology.TopologyPrescription(corner or floor, order, ()).slope_db_per_octave
-                for order in topology.SUPPORTED_LR_ORDERS
-            },
-        )
-    except (KeyError, TypeError, ValueError, ExcitationSafetyPlanError):
-        pass
+    slopes = [slope for t in (raw_targets if isinstance(raw_targets, list) else [])
+              if isinstance(t, Mapping) and t.get("role") == "tweeter"
+              and (slope := resolve_driver_protection_slope_db_per_octave(safety, t.get("target_fingerprint", "")))
+              is not None]
+    topology_bounds["minimum_slope_db_per_octave"] = max(slopes, default=None)
+    woofer_band = passbands.get("woofer")
+    topology_advisory: dict[str, Any] = {"fc_ceiling_hz": woofer_band[1] if woofer_band else None,
+                                         "tweeter_band_low_hz": tweeter_band[0] if tweeter_band else None}
     shared = {"basis_artifacts": {"type": "array", "items": {"type": "string"}}}
     one_way = preset is not None and preset.way_count == 1
     return {
@@ -279,19 +290,30 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
             }),
             "bounds": {
                 "passbands_hz": {role: list(band) for role, band in sorted(passbands.items())},
+                "boost_floor_hz": {role: floors.get(role) for role in sorted(passbands)},
                 "passband_scope": driver_format["bounds"]["freq_must_be_inside"],
                 "chain_scope": driver_format["filters_are_a_total"],
                 "trim_pin_scope": driver_format["optional_top_level"]["pinned_trim_db"],
-                "max_filters_per_role": driver.DRIVER_MAX_FILTERS_PER_ROLE,
-                "q_range_cut": [driver.EVALUABLE_Q_MIN, driver.EVALUABLE_Q_MAX],
-                "q_max_boost": driver.DRIVER_MAX_BOOST_Q,
+                "empty_section": "null or {}: no driver filters; every trim stays the base's",
+                "freq_hz": driver_format["bounds"]["freq_hz"],
+                "q_range": driver_format["bounds"]["q_range"],
                 "boost_headroom": headroom,
                 "boost_headroom_rule": (f"Program headroom spent must not exceed {MAX_PROGRAM_HEADROOM_DB:g} dB; "
                                         f"composition refuses {PROGRAM_HEADROOM_EXHAUSTED} past it"),
                 "shelf_rule": driver_format["bounds"]["where_a_shelf_may_sit"],
                 "shelf_q": SHELF_Q,
+                "boost_gain_below_protection_floor": {
+                    "floors_hz": floors,
+                    "max_gain_db": SIGNIFICANT_GAIN_DB,
+                    "margin_octaves": STOPBAND_GAIN_MARGIN_OCTAVES,
+                    "rule": driver_format["bounds"]["boost_gain_below_protection_floor"],
+                    "cuts": driver_format["bounds"]["cuts_do_not_cancel_a_boost_below_the_floor"],
+                },
             },
             "refusal_codes": sorted(driver.DRIVER_PRESCRIPTION_REFUSAL_REASONS),
+            ADVISORY_CODES_KEY: driver_format["advisory_codes"],
+            ADVISORY_THRESHOLDS_KEY: {key: value for key, value in driver_format["advisory_thresholds"].items()
+                                      if not isinstance(value, str)},
             "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
         },
         "blend": {
@@ -299,35 +321,37 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
             **blend_status,
             "schema": _document(blend_format, {
                 blend.PACKET_FINGERPRINT_FIELD: {"type": "string"},
-                "filters": {"type": "array", "items": _filter(max_gain_db=blend.PRESCRIPTION_MAX_GAIN_DB),
-                            "maxItems": blend.BLEND_MAX_FILTERS},
+                "filters": {"type": "array", "items": _filter(max_gain_db=blend.PRESCRIPTION_MAX_GAIN_DB)},
             }),
             "bounds": {
-                "band_hz": band, "max_filters": blend.BLEND_MAX_FILTERS,
-                "q_range_cut": [blend.EVALUABLE_Q_MIN, blend.EVALUABLE_Q_MAX],
+                "freq_hz": blend_format["bounds"]["freq_hz"], "q_range": blend_format["bounds"]["q_range"],
                 "max_gain_db": blend.PRESCRIPTION_MAX_GAIN_DB,
                 "boost_route": unavailable(blend.BOOST_ROUTE_UNAVAILABLE,
                                            "Propose a boost in the driver section, when the contract offers it."),
             },
             "refusal_codes": sorted(blend.BLEND_PRESCRIPTION_REFUSAL_REASONS),
+            ADVISORY_CODES_KEY: blend_format["advisory_codes"],
+            ADVISORY_THRESHOLDS_KEY: {"band_hz": band, "max_filters": blend.BLEND_MAX_FILTERS},
             "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
         },
         "alignment": {
             **(unavailable(alignment.ALIGNMENT_NO_CROSSOVER_REGION) if one_way else {"status": "available"}
-               if corner else unavailable(alignment.PRESCRIPTION_FC_UNKNOWN)),
+               if corner else {"status": "available", **_missing(unavailable(alignment.PRESCRIPTION_FC_UNKNOWN))}),
             "schema": _request_schema(alignment_format, alignment.ALIGNMENT_PRESCRIPTION_KIND,
                                       alignment.ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
                                       {"delay_us": _number()},
                                       {**shared, "basis_delay_us": _number(), "basis_note": {"type": "string"},
                                        "polarity": {"enum": sorted(alignment._PINNABLE_POLARITIES)}}),
-            "bounds": {"declared_delay_magnitude_us": list(delay) if delay else None,
+            "bounds": {"max_delay_magnitude_us": alignment.MAX_DSP_DELAY_US,
                        "fc_hz": corner, "lobe_us": alignment.half_period_us(corner) if corner else None,
                        "lobe_applies_to": "abs(delay_us - basis_delay_us), disclosure only"},
             "refusal_codes": sorted(alignment.ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS),
+            ADVISORY_CODES_KEY: alignment_format["advisory_codes"],
+            ADVISORY_THRESHOLDS_KEY: {"declared_delay_magnitude_us": list(delay) if delay else None},
         },
         "topology": {
             **(unavailable(topology.TOPOLOGY_NO_CROSSOVER_REGION) if one_way else {"status": "available"}
-               if topology_bounds["fc_hz"] else unavailable(topology.TOPOLOGY_MALFORMED)),
+               if topology_bounds["fc_floor_hz"] else unavailable(topology.TOPOLOGY_MALFORMED)),
             "schema": _request_schema(topology_format, topology.TOPOLOGY_PRESCRIPTION_KIND,
                                       topology.TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
                                       {"fc_hz": _number(),
@@ -335,46 +359,44 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                                       {**shared, "basis_note": {"type": "string"}}),
             "bounds": topology_bounds,
             "refusal_codes": sorted(topology.TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS),
+            ADVISORY_CODES_KEY: topology_format["advisory_codes"],
+            ADVISORY_THRESHOLDS_KEY: topology_advisory,
         },
     }
 
 
-def room_analysis_bounds(median: room.RoomMedian, persistence: Mapping[str, Any]) -> dict[str, Any]:
-    features = persistence.get("features")
+def room_analysis_bounds(median: room.RoomMedian) -> dict[str, Any]:
     return {
         "cut_floor_db": rl.cut_floor_db(median.spread_db, median.freqs_hz, median.ceiling_hz).tolist(),
         "boost_cap_db": rl.boost_cap_db(median.freqs_hz, median.ceiling_hz).tolist(),
-        "admit_boost": ([{
-            "feature": dict(feature),
-            **rl.admit_boost(freq, freqs_hz=median.freqs_hz, median_db=median.median_db,
-                             deviations_db=median.deviations_db, n_positions=median.n_positions).to_dict(),
-        } for feature in features
-            if isinstance(feature, Mapping) and (freq := finite_float(feature.get("centre_hz"))) is not None]
-            if isinstance(features, list) else None),
+        "admit_boost": [feature["boost"].to_dict() for feature in median_features(median) if "boost" in feature],
     }
 
 
-def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
-          ceiling: Mapping[str, Any], preset: ActiveSpeakerPreset | None) -> dict[str, Any]:
+def _room(raw: Mapping[str, Any], ceiling: Mapping[str, Any], preset: ActiveSpeakerPreset | None) -> dict[str, Any]:
     format_ = room.room_prescription_response_format()
     sides = list(SIDES_BY_LAYOUT[preset.channel_map.layout]) if preset is not None else None
-    filters = {"type": "array", "items": _filter(room_filter=True), "maxItems": rl.ROOM_MAX_FILTERS_PER_SIDE}
+    filters = {"type": "array", "items": _filter(room_filter=True)}
     result: dict[str, Any] = {
         "filters_are_a_total": format_["filters_are_a_total"],
         "schema": _document(format_, {
-            room.ROOM_MEDIAN_FIELD: {"type": "string"},
+            ROOM_MEDIAN_FIELD: {"type": "string"},
             "sides": (_object({side: filters for side in sides}, sides) if sides else
                       {"type": "object", "additionalProperties": filters}),
         }),
         "refusal_codes": sorted(room.ROOM_PRESCRIPTION_REFUSAL_REASONS),
+        ADVISORY_CODES_KEY: format_["advisory_codes"],
         "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
-        "bounds": {key: value for key, value in format_["bounds"].items()
-                   if not isinstance(value, str)},
+        "bounds": dict(format_["bounds"]),
+        ADVISORY_THRESHOLDS_KEY: {key: value for key, value in format_["advisory_thresholds"].items()
+                                  if not isinstance(value, str)},
     }
-    result["bounds"].update(band_hz=None, ceiling_hz=None, ceiling_source=None,
-                            freqs_hz=None, cut_floor_db=None, boost_cap_db=None,
-                            taper_knee_hz=None, spatial_support=None, sides=sides,
-                            admit_boost=None)
+    result["bounds"].update(ceiling_hz=None, ceiling_source=None, freqs_hz=None,
+                            spatial_support=None, sides=sides)
+    if sides and len(sides) > 1:
+        result["bounds"]["sides_must_be_equal"] = True  # See ADR-0467
+    result[ADVISORY_THRESHOLDS_KEY].update(band_hz=None, cut_floor_db=None, boost_cap_db=None,
+                                           taper_knee_hz=None, admit_boost=None)
     if raw.get("code") == SET_REQUIRED:
         return {**result, **unavailable(SET_REQUIRED, {"sets": raw["sets"]})}
     try:
@@ -382,35 +404,34 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
     except room.RoomPrescriptionRefused as exc:
         return {**result, **unavailable(exc.reason)}
     result["status"] = "available"
-    features = persistence.get("features")
-    result["persistence_status"] = "evaluated" if isinstance(features, list) else "not_evaluated"
     result["bounds"].update(
-        band_hz=list(median.band_hz), ceiling_hz=median.ceiling_hz,
+        ceiling_hz=median.ceiling_hz,
         ceiling_source=median.ceiling_source, ceiling_provenance=dict(ceiling),
         freqs_hz=median.freqs_hz.tolist(),
-        taper_knee_hz=rl.taper_knee_hz(median.ceiling_hz),
         spatial_support=rl.spatial_support(median.n_positions),
         level_reference_db=median.level_reference_db,
-        **room_analysis_bounds(median, persistence),
+    )
+    result[ADVISORY_THRESHOLDS_KEY].update(
+        band_hz=list(median.band_hz), taper_knee_hz=rl.taper_knee_hz(median.ceiling_hz),
+        **room_analysis_bounds(median),
     )
     return result
 
 
 def _bass(evidence: Mapping[str, Any]) -> dict[str, Any]:
     format_ = bass_prescription.bass_prescription_response_format()
+    positive = _number(0.0, exclusive_lo=True)
+    q = _number(bass.LINKWITZ_Q_MIN, bass.LINKWITZ_Q_MAX)
     properties = {
-        "detector_lowpass_hz": _number(bass.DETECTOR_CORNER_HZ_MIN, bass.DETECTOR_CORNER_HZ_MAX),
-        "compressor_threshold_dbfs": _number(bass.COMPRESSOR_THRESHOLD_DBFS_MIN, bass.COMPRESSOR_THRESHOLD_DBFS_MAX),
-        "compressor_factor": {"type": "number", "exclusiveMinimum": bass.COMPRESSOR_FACTOR_MIN,
-                              "maximum": bass.COMPRESSOR_FACTOR_MAX},
-        "compressor_attack_s": _number(bass.COMPRESSOR_ATTACK_S_MIN, bass.COMPRESSOR_ATTACK_S_MAX),
-        "compressor_release_s": _number(bass.COMPRESSOR_RELEASE_S_MIN, bass.COMPRESSOR_RELEASE_S_MAX),
+        "detector_lowpass_hz": _number(hi=bass.DETECTOR_CORNER_HZ_MAX),
+        "compressor_threshold_dbfs": _number(hi=bass.COMPRESSOR_THRESHOLD_DBFS_MAX),
+        "compressor_factor": _number(bass.COMPRESSOR_FACTOR_MIN, exclusive_lo=True),
+        "compressor_attack_s": dict(positive),
+        "compressor_release_s": dict(positive),
         "delta_highpass_hz": _number(bass.DELTA_HIGHPASS_HZ_MIN),
         "linkwitz_transform": _object({
-            "source_hz": _number(bass.LINKWITZ_SOURCE_HZ_MIN, bass.LINKWITZ_SOURCE_HZ_MAX),
-            "source_q": _number(bass.LINKWITZ_Q_MIN, bass.LINKWITZ_Q_MAX),
-            "target_hz": _number(bass.LINKWITZ_TARGET_HZ_MIN),
-            "target_q": _number(bass.LINKWITZ_Q_MIN, bass.LINKWITZ_Q_MAX),
+            "source_hz": _number(hi=bass.LINKWITZ_SOURCE_HZ_MAX), "source_q": q,
+            "target_hz": _number(bass.LINKWITZ_TARGET_HZ_MIN), "target_q": dict(q),
         }, sorted(field.name for field in fields(bass.LinkwitzTransform))),
     }
     for field in fields(bass.DynamicBassDescriptor):
@@ -418,12 +439,16 @@ def _bass(evidence: Mapping[str, Any]) -> dict[str, Any]:
             properties[field.name]["default"] = field.default
     properties.update({name: {"type": "string", "minLength": 1, "description": description}
                        for name, description in format_["optional_top_level"].items()})
+    summary = bass_prescription.bass_evidence_summary(evidence)
     return {
+        "status": "available",
+        **({} if summary["status"] == "available" else _missing(summary)),
         "schema": _object(properties, sorted(bass.REQUIRED_FIELDS)),
         "bounds": {"delta_highpass_hz_exclusive_upper_field": "detector_lowpass_hz",
                    "linkwitz_transform": {"adr": "ADR-0359", "target_hz_exclusive_upper_field": "source_hz"}},
         "refusal_codes": format_["refusal_reasons"],
-        **bass_prescription.bass_evidence_summary(evidence),
+        ADVISORY_CODES_KEY: format_["advisory_codes"],
+        ADVISORY_THRESHOLDS_KEY: {name: [lo, hi] for name, (lo, hi, _) in bass_prescription.ADVISED_RANGES.items()},
         "shared_headroom": {
             "adrs": ["ADR-0385", "ADR-0359", "ADR-0121"],
             "charge_function": "jasper.active_speaker.program_headroom.charge_db",
@@ -502,66 +527,48 @@ def _rear_filters_array() -> dict[str, Any]:
 def _rear_chain(filters: dict[str, Any]) -> dict[str, Any]:
     return _object({
         "gain_db": _number(rear_calibration.MIN_CHAIN_GAIN_DB, 0.0),
-        "inverted": {"type": "boolean"}, "delay_ms": _number(), "muted": {"type": "boolean"},
+        "inverted": {"type": "boolean"}, "delay_ms": _number(0.0), "muted": {"type": "boolean"},
         "filters": filters,
-    }, ["gain_db", "inverted", "delay_ms", "muted", "filters"])
+    }, sorted(rear_calibration.CHAIN_KEYS))
 
 
 def _rear_calibration_schema() -> dict[str, Any]:
-    filters = _rear_filters_array()
-    chain = _rear_chain(filters)
-    stages = {"type": "array", "items": {"enum": sorted(rear_calibration.STAGES)}}
+    chain = _rear_chain(_rear_filters_array())
+    allpass = _object({"freq": _number(0, exclusive_lo=True),
+                       "q": _number(0, rear_calibration.MAX_ALLPASS_Q, exclusive_lo=True)},
+                      sorted(rear_calibration.ALLPASS_KEYS))
     properties = {
         "kind": {"const": rear_calibration.KIND},
-        "schema": {"const": 1},
-        "case": {"const": "electrical_dsp"},
+        "schema": {"const": rear_calibration.SCHEMA},
         "sample_rate_hz": {"type": "integer", "minimum": 1, "description": "must equal the installed DSP rate"},
-        "phase_convention": {"const": rear_calibration.PHASE_CONVENTION},
-        "geometry": _object({
-            "cabinet_back_wall_m": {"type": ["number", "null"], "minimum": 0},
-            "sources": _object({"front": {}, "rear": {}}, ["front", "rear"]),
-            "details": {},
-        }, ["cabinet_back_wall_m", "sources", "details"]),
-        "reference": _object({
-            "quantity": {"const": "electrical_filter_transfer"},
-            "units": {"type": "string", "minLength": 1},
-            "level": {},
-        }, ["quantity", "units", "level"]),
-        "conditions": {"type": "object"},
-        "valid_band_hz": {"type": ["array", "null"], "items": _number(0, exclusive_lo=True), "minItems": 2, "maxItems": 2},
-        "assumptions": {"type": "array", "items": {"type": "string"}},
-        "included_stages": _object({"front": stages, "rear": stages}, ["front", "rear"]),
-        "front": chain,
-        "boundary": _object({"front": filters, "rear": filters}, ["front", "rear"]),
-        "common_delay_ms": _number(0.0),
+        "direct_allpass": {"type": "array", "maxItems": rear_calibration.MAX_DIRECT_ALLPASS, "items": allpass},
+        "rear": _object({branch: chain for branch in rear_calibration.BRANCHES}, list(rear_calibration.BRANCHES)),
         "rear_muted": {"type": "boolean"},
-        "rear": _object({"mode": {"const": "branches"}, "bass": chain, "cancellation": chain},
-                        ["mode", "bass", "cancellation"]),
+        "basis": {"type": "object", "description": "what made the document; the stage never reads it"},
     }
-    return _object(properties, list(properties))
+    return _object(properties, sorted(rear_calibration.DOCUMENT_KEYS))
 
 
-def _rear(draft: Mapping[str, Any], geometry: DeclaredGeometry | None,
-          views: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Electrical branches only; see ADR-0318, ADR-0322, ADR-0324, ADR-0327 and ADR-0425."""
+def _rear(geometry: DeclaredGeometry | None, preset: ActiveSpeakerPreset | None) -> dict[str, Any]:
+    """The rear branches and the direct path's all-pass twin; see ADR-0480, ADR-0324, ADR-0327 and ADR-0479."""
+    sides = len(SIDES_BY_LAYOUT[preset.channel_map.layout]) if preset is not None else None
     return {
         "document_section": _REAR_SECTION,
-        "case": "electrical_dsp",
-        "mode": "branches",
         "schema": _rear_calibration_schema(),
         # At the rate the door binds a rear section to.
-        "seed": rear_seed(DEFAULT_SAMPLE_RATE, draft=draft, geometry=geometry, views=views),
+        "recipe": rear_recipe(geometry, sides=sides, sample_rate=DEFAULT_SAMPLE_RATE),
         "bounds": {
             "freq_hz_upper_bound_rule": (
-                "every filter's freq must stay strictly below the document's own "
+                "every filter's and all-pass section's freq must stay strictly below the document's own "
                 "sample_rate_hz / 2 (Nyquist); freq is otherwise required to be > 0"
             ),
             "max_filters_per_chain": rear_calibration.MAX_FILTERS_PER_CHAIN,
+            "max_direct_allpass": rear_calibration.MAX_DIRECT_ALLPASS,
             "chain_gain_db": [rear_calibration.MIN_CHAIN_GAIN_DB, 0.0],
             "chain_gain_rule": (
-                "front, rear.bass and rear.cancellation gain_db is an attenuation between "
+                "rear.bass and rear.cancellation gain_db is an attenuation between "
                 f"{rear_calibration.MIN_CHAIN_GAIN_DB:g} and 0 dB: a rear weight above 1 is the same "
-                "filter boost on both rear branches (ADR-0327), never front attenuation"
+                "filter boost on both rear branches (ADR-0327)"
             ),
             "resonant_q_max": rear_calibration.MAX_RESONANT_Q,
             "allpass_q_max": rear_calibration.MAX_ALLPASS_Q,
@@ -569,25 +576,22 @@ def _rear(draft: Mapping[str, Any], geometry: DeclaredGeometry | None,
             "biquad_kinds": sorted(rear_calibration.BIQUADS),
             "combo_kinds": sorted(rear_calibration.COMBOS),
             "gain_kinds": sorted(rear_calibration.SHELVING),
-            "stage_kinds": sorted(rear_calibration.STAGES),
             "gain_rule": (
                 f"Peaking, Lowshelf and Highshelf gain must not exceed +{rear_calibration.MAX_CHAIN_BOOST_DB:g} dB. "
                 f"A boost uses shared program headroom (ceiling {MAX_PROGRAM_HEADROOM_DB:g} dB), applied "
                 "as broadband attenuation pre-split to every driver, including the tweeter (ADR-0327)."
             ),
-            "emitted_delay_rule": (
-                "common_delay_ms + front.delay_ms + a rear branch's own delay_ms must sum to >= 0; "
-                "add common delay to realize a negative relative rear delay"
+            "direct_path_rule": (
+                "direct_allpass runs, identical, on the front woofer and the tweeter: phase only, no gain, "
+                "delay, polarity or mute on the direct path (ADR-0480)"
             ),
             "branch_delay_is_not_acoustic_delay": (
-                "a branch's raw delay_ms is not its acoustic delay: the branch's own filters add delay"
-            ),
-            "boundary_correction_rule": (
-                "included_stages.<side> must not list boundary_correction while boundary.<side> carries filters"
+                "a branch's delay_ms (>= 0) is relative to the direct path, not its acoustic delay: "
+                "the branch's own filters add delay"
             ),
             "comparison_scope": (
-                "change ONE family: rear gain, rear relative delay, or one band edge; "
-                "copy all other incumbent fields verbatim, including the front chain and filter structure"
+                "change ONE family: rear gain, rear relative delay, one band edge, or the direct all-pass; "
+                "copy all other incumbent fields verbatim"
             ),
             "rear_muted_reference": "the same section with rear_muted: true is the rear-muted reference",
             "inheritance_rule": (
@@ -601,19 +605,19 @@ def _rear(draft: Mapping[str, Any], geometry: DeclaredGeometry | None,
 def prescription_contracts(*, programs: Collection[str] = SECTIONS, draft: Mapping[str, Any] | None = None,
                            candidate: Mapping[str, Any] | None = None,
                            room_median: Mapping[str, Any] | None = None,
-                           room_persistence: Mapping[str, Any] | None = None,
                            room_ceiling: Mapping[str, Any] | None = None,
                            bass_evidence: Mapping[str, Any] | None = None,
                            applied_profile: Mapping[str, Any] | None = None,
                            manifest: Mapping[str, Any] | None = None,
-                           rear_views: Sequence[Mapping[str, Any]] | None = None,
-                           declared_geometry: DeclaredGeometry | None = None) -> dict[str, Any]:
+                           declared_geometry: DeclaredGeometry | None = None,
+                           today_floors_hz: Mapping[str, float] | None = None) -> dict[str, Any]:
     candidate = candidate or {}
     preset = _preset(candidate, applied_profile or {})
-    return {name: (_speaker(draft or {}, preset, candidate, manifest or {}) if name == "speaker" else
-                   _room(room_median or {}, room_persistence or {}, room_ceiling or {}, preset) if name == "room" else
+    return {name: (_speaker(draft or {}, preset, candidate, manifest or {}, today_floors_hz or {})
+                   if name == "speaker" else
+                   _room(room_median or {}, room_ceiling or {}, preset) if name == "room" else
                    _bass(bass_evidence or {}) if name == "bass" else
-                   _rear(draft or {}, declared_geometry, rear_views or ())) for name in SECTIONS if name in programs}
+                   _rear(declared_geometry, preset)) for name in SECTIONS if name in programs}
 
 
 _SNR_NOT_AN_UNCERTAINTY: dict[str, str] = {'<role>_snr_db': "the worst per-band signal-to-noise ratio over the bands that decide this DRIVER role's MAGNITUDE claims — its level and its overlap-band trim. A ratio is not a spread about a reading: it BOUNDS the random error a level measured in that band can carry, and it does not shrink as captures are added, because it is a property of the capture conditions rather than of how many times they were repeated", '<role>_snr_verdict': "the policy's own answer about the figure above, in jasper.audio_measurement.snr_policy's per-band rank — a REFUSAL vocabulary that ships a shortfall in dB, deliberately not the quality_model trust labels it resembles. The words are not spelled here: they have an owner, and a copy that agrees today is still a copy. A verdict, not a quantity: there is nothing here to be uncertain by", '<role>_snr_band': 'which band produced the worst reading above. A label, not a quantity', '<role>_alignment_snr_db': "the same worst-band ratio over the bands that decide this DRIVER role's ALIGNMENT claims — polarity and delay — which need far more SNR because a null of depth D cannot be measured with less than roughly D + 10 dB. Published apart from the magnitude figure rather than pooled with it: the two answer different questions under different floors, and one number would let a capture that is fine for a trim read as fine for a null depth", '<role>_alignment_snr_verdict': "the same policy's answer about the alignment figure, under the alignment floor rather than the magnitude one — which is why one capture can legitimately carry a passing magnitude verdict and a refusing alignment one at the same time. A verdict, not a quantity", '<role>_alignment_snr_band': 'which band produced the worst alignment reading. A label, not a quantity', '<role>_pilot_snr_db': "the quiet-pilot in-band SNR. Null when no usable ambient window was captured. Pilot roles include 'summed'. A ratio, not a spread", 'pilot_ambient': 'whether usable ambient evidence is present or unavailable; unavailable is not low SNR. A label', 'pilot_snr_ok': "whether every pilot cleared its SNR floor; null means no pilots or no usable ambient, never a pass. A verdict, not a spread", 'gain_plan_snr_floor_ok': 'the room-quality gate: whether the ambient report cleared the floor the target capture level needs. False also when that report was missing or unreadable, so it is a gate outcome rather than a measurement, and never a spread'}

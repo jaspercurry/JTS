@@ -25,7 +25,7 @@ background traffic.
 | Google Gmail and Calendar | Read-only API calls; your account name and e-mail at link time | After you link a Google account at `/assistant/google/` | Remove the account |
 | Home Assistant | The command text you say, and your Home Assistant token | After you set it up at `/assistant/ha/`; it goes to the address you enter | Remove the setup |
 | GitHub (firmware) | A plain download | Only when you start an XVF3800 microphone firmware update | Do not start it |
-| Dayton Audio or miniDSP | The measurement microphone's model and serial number | Only when an operator runs `jasper-mic-calibration fetch` | Upload the calibration file instead |
+| Dayton Audio or miniDSP | The measurement microphone's model and serial number | Only when an operator runs `jts-tune setup mic fetch` | Upload the calibration file instead |
 
 A saved location is the coordinates, rounded to 3 decimal places (about
 110 m), plus the place name the geocoder returned. For a street address that

@@ -15,14 +15,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def test_the_reference_geometry_matches_outputd_the_producer():
-    """48 kHz stereo is jasper-outputd's fact, not the bridge's free parameter.
-
-    Cross-language pin against the producer's own source. Asserting the
-    constants against each other would be self-referential — moving one would
-    move both sides and stay green — so they are checked against
-    `rust/jasper-outputd/src/types.rs`, where the value is fixed and
-    `Config::from_env` refuses any other rate.
-    """
+    """48 kHz stereo is jasper-outputd's fact, not the bridge's free parameter."""
     types_rs = (REPO / "rust" / "jasper-outputd" / "src" / "types.rs").read_text()
 
     assert f"pub const SAMPLE_RATE: u32 = {REF_RATE:_};" in types_rs, (
@@ -56,13 +49,7 @@ def _arm_chip_aec(monkeypatch, tmp_path, *, chip_ref_pcm: str) -> None:
 def test_chip_aec_refuses_to_start_without_a_chip_reference_producer(
     monkeypatch, tmp_path, caplog
 ):
-    """`JASPER_AEC_CHIP_AEC_ENABLED=1` requires JASPER_OUTPUTD_CHIP_REF_PCM.
-
-    Without it, outputd never feeds the XVF's USB-IN reference, so the chip
-    cancels against nothing while the bridge forwards its beam as the live
-    mic — echo straight back into the session with no software AEC3 behind
-    it (chip-AEC mode bypasses the engine). Fail closed instead.
-    """
+    """`JASPER_AEC_CHIP_AEC_ENABLED=1` requires JASPER_OUTPUTD_CHIP_REF_PCM."""
     _arm_chip_aec(monkeypatch, tmp_path, chip_ref_pcm="")
     sd_mod = MagicMock()
     stub_sounddevice(monkeypatch, sd_mod)
@@ -81,14 +68,7 @@ def test_chip_aec_refuses_to_start_without_a_chip_reference_producer(
 def test_the_chip_reference_guard_lets_a_configured_producer_through(
     monkeypatch, tmp_path
 ):
-    """Positive control for the test above.
-
-    Without this, deleting the guard's park would still leave the negative
-    test green for the wrong reason — `main()` exits on the missing mic a few
-    lines later either way. Here the guard is satisfied, so reaching mic
-    validation proves it passed rather than short-circuited, and the DIFFERENT
-    exit code (66, not 78) is what says which guard fired.
-    """
+    """Positive control for the test above."""
     _arm_chip_aec(monkeypatch, tmp_path, chip_ref_pcm="hw:Array,0")
     sd_mod = MagicMock()
     sd_mod.query_devices.side_effect = ValueError("no such device")

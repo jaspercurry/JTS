@@ -21,7 +21,8 @@ import jasper.audio_control.mic_presence as mic_presence_module
 from jasper.cli import doctor
 # `main` and `run_async` resolve these names in their own module's
 # namespace, so a patch aimed at the package would not apply.
-from jasper.cli.doctor import _cli, _harness, _shared
+from jasper.cli.doctor import _cli, _evidence, _harness, _shared
+from jasper.platform import doctor_contract
 from jasper.cli.doctor import CheckResult, render_json
 from jasper.cli.doctor import voice as doctor_voice
 from jasper.cli.doctor._registry import RegisteredCheck
@@ -65,11 +66,7 @@ def test_json_mode_streambox_tier_does_not_require_voice_provider(
     monkeypatch,
     capsys,
 ):
-    """Streambox doctor must not build full voice Config before filtering.
-
-    A freshly imaged streambox has no JASPER_VOICE_PROVIDER by design; it
-    should still report its health instead of failing at Config construction.
-    """
+    """Streambox doctor must not build full voice Config before filtering."""
     monkeypatch.setattr(_cli, "_load_env_files", lambda: None)
     monkeypatch.setattr(_cli, "read_install_profile", lambda: "streambox")
     monkeypatch.setattr(
@@ -160,12 +157,15 @@ def test_check_result_redacts_a_credential_left_in_its_own_detail():
         "some check", "warn",
         "found OPENAI_API_KEY=sk-live-abc123 in environment",
         reason="some_reason",
+        evidence={"env_line": "OPENAI_API_KEY=sk-live-abc123", "age_ms": 5},
     )
 
     assert result.status == "warn"
     assert result.reason == "some_reason"
     assert "sk-live-abc123" not in result.detail
     assert "<redacted>" in result.detail
+    assert "sk-live-abc123" not in result.evidence["env_line"]
+    assert result.evidence["age_ms"] == 5
 
 
 def test_streambox_doctor_skips_the_wake_module_and_keeps_web(monkeypatch):
@@ -254,7 +254,7 @@ def test_streambox_doctor_skips_voice_brain_but_keeps_local_audio_checks():
     for name in (
         "check_google_tokens", "check_google_routes",
         "check_home_assistant", "check_citibike",
-        "check_subway", "check_bus", "check_weather",
+        "check_subway", "check_bus",
     ):
         assert _harness._doctor_skip_detail(by_name[name], "streambox"), name
     assert not _harness._doctor_skip_detail(
@@ -361,6 +361,103 @@ def test_run_async_parallelizes_blocking_checks_but_preserves_order(
     assert max_active == 3
 
 
+_SCHEMA_TYPES = {
+    "object": dict, "array": list, "string": str, "boolean": bool,
+    "null": type(None),
+}
+
+
+def _is_type(value, name: str) -> bool:
+    if name in ("integer", "number"):
+        kinds = int if name == "integer" else (int, float)
+        return isinstance(value, kinds) and not isinstance(value, bool)
+    return isinstance(value, _SCHEMA_TYPES[name])
+
+
+def _schema_errors(value, schema: dict, root: dict, path: str = "$"):
+    """The JSON Schema keywords report.schema.json uses. Any other keyword
+    fails, so the schema cannot outgrow what this checks."""
+    if "$ref" in schema:
+        schema = root["$defs"][schema["$ref"].rsplit("/", 1)[-1]]
+    assert set(schema) <= {
+        "$schema", "$defs", "title", "type", "required", "properties",
+        "additionalProperties", "items", "enum",
+    }, schema
+    types = schema.get("type")
+    if types is not None:
+        names = types if isinstance(types, list) else [types]
+        if not any(_is_type(value, t) for t in names):
+            yield f"{path}: {value!r} is not {types}"
+            return
+    if "enum" in schema and value not in schema["enum"]:
+        yield f"{path}: {value!r} not in {schema['enum']}"
+    if isinstance(value, dict):
+        for key in schema.get("required", ()):
+            if key not in value:
+                yield f"{path}: missing {key}"
+        props = schema.get("properties", {})
+        extra = schema.get("additionalProperties", True)
+        for key, item in value.items():
+            if key in props:
+                yield from _schema_errors(item, props[key], root, f"{path}.{key}")
+            elif extra is False:
+                yield f"{path}: unexpected {key}"
+            elif isinstance(extra, dict):
+                yield from _schema_errors(item, extra, root, f"{path}.{key}")
+    if isinstance(value, list) and "items" in schema:
+        for i, item in enumerate(value):
+            yield from _schema_errors(item, schema["items"], root, f"{path}[{i}]")
+
+
+def test_the_report_follows_its_schema_and_a_failed_root_blocks_its_dependent(
+    monkeypatch,
+):
+    """See ADR-0488: a row whose `needs=` row failed is skipped unrun, names
+    its cause, and the cause sorts ahead of the other fails."""
+    def check_other():
+        return CheckResult("other", "fail", "broke", reason="other_broke")
+
+    def check_root():
+        return CheckResult("root", "fail", "down", reason="root_down")
+
+    def check_dependent():
+        raise AssertionError("a blocked row must not run")
+
+    def check_fine():
+        return CheckResult(
+            "fine", "ok", "up", evidence={"age_ms": 12}, unit="x.service",
+        )
+
+    monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
+    monkeypatch.setattr(_harness, "registered_checks", lambda **_scope: [
+        _reg(check_other, module="voice"),
+        _reg(check_root, module="audio"),
+        _reg(check_dependent, module="audio", needs=("check_root",)),
+        _reg(check_fine, module="audio"),
+    ])
+    results = asyncio.run(doctor.run_async(SimpleNamespace()))
+    _evidence.evidence.seed("units", {"jasper-fanin.service": {
+        "n_restarts": 2, "active_enter_timestamp_monotonic": 5_000_000,
+    }})
+
+    report = _cli._json_payload(results, duration_sec=1.0)
+
+    schema = json.loads(
+        (ROOT / "jasper/cli/doctor/report.schema.json").read_text(),
+    )
+    assert list(_schema_errors(report, schema, schema)) == []
+    rows = report["results"]
+    assert [(r["id"], r["module"], r["status"]) for r in rows] == [
+        ("check_root", "audio", "fail"),
+        ("check_other", "voice", "fail"),
+        ("check_dependent", "audio", "skipped"),
+        ("check_fine", "audio", "ok"),
+    ]
+    assert rows[2]["reason"] == doctor_contract.REASON_BLOCKED
+    assert rows[2]["evidence"] == {"blocked_by": "check_root"}
+    assert report["header"]["units"]["jasper-fanin.service"]["n_restarts"] == 2
+
+
 def test_run_async_serializes_checks_in_same_exclusive_group(monkeypatch):
     active = 0
     max_active = 0
@@ -444,12 +541,7 @@ def _summary_line(results, capsys) -> tuple[int, str]:
 
 
 def test_summary_never_calls_a_silent_speaker_non_critical(capsys):
-    """#2471: the household hears nothing — that is not "non-critical".
-
-    The severity rides the WORDS. The colour and the exit code keep their one
-    meaning (a parked box is silent, not broken, and must stay deployable per
-    #2145), so this pins the wording, not a new exit status.
-    """
+    """#2471: the household hears nothing — that is not "non-critical"."""
 
     exit_code, line = _summary_line(
         [
@@ -514,16 +606,7 @@ def test_summary_stays_green_when_nothing_is_wrong(capsys):
 
 
 def test_a_silent_failure_alone_does_not_count_itself_among_the_warnings(capsys):
-    """The `fail` half of the contract, which was unpinned and wrong.
-
-    No check sets the flag on a `fail` today, but `speaker_silent` exists to be
-    extended, and `check_active_speaker_runtime_graph`'s own `fail` branches
-    ("statefile points at missing config", "Camilla graph is unsafe...") are
-    plausible next members. Before this, that reachable state printed
-    "1 failed, 0 warning(s), 1 of them: the speaker is silent" — one of zero.
-
-    The silence LEADS the line now, so it has no "them" to be counted out of.
-    """
+    """The `fail` half of the contract, which was unpinned and wrong."""
 
     exit_code, line = _summary_line(
         [
@@ -543,12 +626,7 @@ def test_a_silent_failure_alone_does_not_count_itself_among_the_warnings(capsys)
 
 
 def test_a_silent_failure_does_not_pin_its_silence_on_a_cosmetic_warning(capsys):
-    """The misattribution cell: the silence belongs to the FAIL, not the warn.
-
-    The old wording spliced ", 1 of them: the speaker is silent" into a
-    sentence whose "them" was the warning count, so this exact input read as
-    though the missing transit key had silenced the speaker.
-    """
+    """The misattribution cell: the silence belongs to the FAIL, not the warn."""
 
     exit_code, line = _summary_line(
         [
@@ -592,10 +670,7 @@ def test_render_puts_the_verdict_above_the_table_sorted_worst_first(capsys):
 
 def test_an_ok_result_cannot_claim_the_speaker_is_silent():
     """`speaker_silent` is warn/fail-only, enforced at construction.
-
-    A check returning `ok` while asserting silence contradicts itself. The
-    contract rejects the row rather than leaving every consumer to re-filter
-    on status (ADR-0233 rule 3)."""
+    See ADR-0233."""
     with pytest.raises(ValueError):
         CheckResult("graph", "ok", "legal", speaker_silent=True)
     with pytest.raises(ValueError):
@@ -810,9 +885,7 @@ def test_only_voice_on_streambox_yields_skipped_rows_not_an_empty_run(
 ):
     """voice is a real, valid module — --only voice must still produce
     voice's rows on a streambox with no accessory paired, every one
-    `skipped`, never a silent zero-row run. Reason codes differ per check;
-    which gets which is pinned in test_doctor_voice.py and
-    test_streambox_doctor_skips_voice_brain_but_keeps_local_audio_checks."""
+    `skipped`, never a silent zero-row run."""
     # run_async() itself calls evidence.reset(), so a pre-seeded memo will
     # not survive to when the checks run — patch the underlying readers.
     monkeypatch.setattr(_harness, "read_install_profile", lambda: "streambox")
@@ -854,6 +927,27 @@ def test_failing_flag_keeps_the_full_run_summary(capsys):
         "status": "fail", "fail": "1", "warn": "1", "rows": "3",
         "speaker_silent": "false",
     }
+
+
+def test_a_header_source_that_raises_keeps_the_deploy_verdict(
+    monkeypatch, capsys,
+):
+    """The deploy reads `event=deploy.health` as its verdict (ADR-0248); a
+    broken header source must not take that line or the exit code with it."""
+    def broken():
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
+
+    monkeypatch.setattr(_cli, "read_build_info", broken)
+    results = [CheckResult("c", "fail", "down", reason="c_down")]
+
+    code = doctor.render(list(results), core=True)
+
+    assert code == 1
+    assert any(
+        line.startswith("event=deploy.health status=fail ")
+        for line in capsys.readouterr().out.splitlines()
+    )
+    assert _cli._header(results)["sha"] is None
 
 
 def test_failing_flag_hides_skipped_rows(capsys):

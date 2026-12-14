@@ -29,15 +29,10 @@ from .contracts import (
 )
 
 __all__ = [
-    "CHECK_EVIDENCE_KIND",
     "BankedRecordStore",
 ]
 
 logger = logging.getLogger(__name__)
-
-#: The one artifact kind no producer names for itself: a check bundle is a
-#: plain dict, so its discriminator is spelled here.
-CHECK_EVIDENCE_KIND = "jts_crossover_v2_check_evidence"
 
 _SCHEMA_VERSION = 4
 #: The keys the STORE owns on an enveloped record. A record that arrives
@@ -91,9 +86,6 @@ _ROUTES: dict[str, _Route] = {
             f"{_round_dir(capture)}/positions/{_required(r, 'take_id')}.json"
         ),
         enveloped=True,
-    ),
-    CHECK_EVIDENCE_KIND: _Route(
-        lambda capture, _r: f"{_round_dir(capture)}/check.json", enveloped=True,
     ),
     CANDIDATE_KIND: _Route(
         lambda capture, _r: f"{_round_dir(capture)}/candidate.json",
