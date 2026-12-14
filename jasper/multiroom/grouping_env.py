@@ -107,7 +107,7 @@ def outputd_grouping_env(
     :mod:`jasper.multiroom.dac_content_ring`'s module docstring.
 
     Every non-arming shape gets EMPTY strings rather than absent keys — outputd
-    reads empty as unset (``env_optional``) and as disarmed (``env_bool``), so a
+    reads empty as unset (``env_optional``) and as disarmed (``env_switch``), so a
     stale file can never half-configure the lane.
 
     ``active_endpoint`` (the ACTIVE follower, plus the active leader's own
@@ -155,7 +155,7 @@ def outputd_grouping_env(
                 OUTPUTD_DAC_CONTENT_TRIM_ENV: "",
             }  # no CONTENT_BRIDGE key: layer 1's value must stand
         return {
-            # The BARE marker outputd's env_bool reads (never a path — outputd
+            # The BARE marker outputd's env_switch reads (never a path — outputd
             # derives the ring file from its own DEFAULT_DAC_CONTENT_RING_PATH,
             # so the two ends have no second spelling to disagree on).
             DAC_CONTENT_LANE_ENV: "1",

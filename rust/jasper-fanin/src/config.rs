@@ -15,7 +15,7 @@
 
 use crate::lane_resampler::LatencyMode;
 use anyhow::Result;
-use jasper_env::{env_str, env_u32};
+use jasper_env::{env_str, env_switch, env_u32};
 
 /// The SHM ring's pinned slot size in frames (Ring A), re-exported from the
 /// crate that owns the ring geometry so fan-in and outputd read one constant.
@@ -281,7 +281,7 @@ impl Config {
             input_resampler_warmup_cushion_frames,
             period_frames,
         )?;
-        let host_clock_enabled = env_enabled("JASPER_FANIN_HOST_CLOCK");
+        let host_clock_enabled = feature_switch("JASPER_FANIN_HOST_CLOCK");
         Ok(Self {
             sample_rate,
             period_frames,
@@ -387,7 +387,7 @@ fn parse_cushion_decay(
 }
 
 fn parse_usb_direct() -> Result<(bool, String, u32)> {
-    let usb_direct_enabled = env_enabled("JASPER_FANIN_USB_DIRECT");
+    let usb_direct_enabled = feature_switch("JASPER_FANIN_USB_DIRECT");
     let usb_direct_device = env_str("JASPER_FANIN_USB_DIRECT_DEVICE", "hw:UAC2Gadget");
     // Below 32 frames IRQ load rises; above 1024 the period exceeds buffer headroom.
     let usb_direct_period_frames = env_u32(
@@ -448,40 +448,16 @@ fn validate_static_cushion(
 
 // ---- env var helpers ------------------------------------------------
 
-/// A default-off feature switch's value, trimmed and ignoring case.
-#[derive(Debug, PartialEq, Eq)]
-enum Switch<'a> {
-    /// `enabled`, the only value that arms a switch.
-    On,
-    /// Unset, blank, or `disabled`: the spellings of off the env writers use.
-    Off,
-    /// Any other value, trimmed: off too, but a likely typo.
-    Ignored(&'a str),
-}
-
-fn classify_switch(raw: Option<&str>) -> Switch<'_> {
-    match raw.map(str::trim) {
-        None | Some("") => Switch::Off,
-        Some(value) if value.eq_ignore_ascii_case("enabled") => Switch::On,
-        Some(value) if value.eq_ignore_ascii_case("disabled") => Switch::Off,
-        Some(value) => Switch::Ignored(value),
-    }
-}
-
-/// Fail-safe feature gate. An ignored value warns instead of failing the parse,
-/// so a typo leaves a breadcrumb rather than parking fan-in.
-fn env_enabled(name: &str) -> bool {
-    let raw = std::env::var(name).ok();
-    match classify_switch(raw.as_deref()) {
-        Switch::On => true,
-        Switch::Off => false,
-        Switch::Ignored(value) => {
-            log::warn!(
-                "event=fanin.switch_ignored key={name} value={value:?} reason=not_enabled_or_disabled"
-            );
-            false
-        }
-    }
+/// Fail-safe feature gate: an unknown word warns and reads OFF instead of
+/// failing the parse, so a typo leaves a breadcrumb rather than parking fan-in.
+fn feature_switch(name: &str) -> bool {
+    env_switch(name, false).unwrap_or_else(|_| {
+        let value = std::env::var(name).unwrap_or_default();
+        log::warn!(
+            "event=fanin.switch_ignored key={name} value={value:?} reason=not_a_switch_word"
+        );
+        false
+    })
 }
 
 #[cfg(test)]
@@ -598,26 +574,11 @@ mod tests {
     }
 
     #[test]
-    fn switches_arm_only_on_enabled_and_ignore_unknown_values() {
-        for (raw, want) in [
-            (Some("enabled"), Switch::On),
-            (Some("ENABLED"), Switch::On),
-            (Some(" Enabled "), Switch::On),
-            (None, Switch::Off),
-            (Some(""), Switch::Off),
-            (Some("   "), Switch::Off),
-            (Some("disabled"), Switch::Off),
-            (Some("DISABLED"), Switch::Off),
-            (Some("on"), Switch::Ignored("on")),
-            (Some("1"), Switch::Ignored("1")),
-            (Some("true"), Switch::Ignored("true")),
-        ] {
-            assert_eq!(classify_switch(raw), want, "{raw:?}");
-        }
+    fn an_unknown_switch_word_reads_off_without_failing_the_parse() {
         with_env(
             &[
-                ("JASPER_FANIN_USB_DIRECT", Some("on")),
-                ("JASPER_FANIN_HOST_CLOCK", Some("on")),
+                ("JASPER_FANIN_USB_DIRECT", Some("maybe")),
+                ("JASPER_FANIN_HOST_CLOCK", Some("maybe")),
             ],
             || {
                 let cfg = Config::from_env().expect("an ignored switch value must parse");

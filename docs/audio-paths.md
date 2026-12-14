@@ -45,7 +45,7 @@ Only the `usbsink` lane takes the second, and only where it is armed.
 **The USB leg specifically.** `usbsink` is the one lane with no aloop
 substream: its `INPUT_LANES` pair has an empty PCM. Pair 3 stays unused, and
 `JASPER_FANIN_USB_DIRECT` decides whether the lane has a transport at all.
-Armed (the literal `enabled`), fan-in opens `hw:UAC2Gadget` as an S32_LE
+Armed (any on word; the reconciler writes `enabled`), fan-in opens `hw:UAC2Gadget` as an S32_LE
 capture and feeds the lane resampler, which is the whole USB data plane
 (ADR-0107). Unarmed, the lane is `LaneSource::Disabled`: it opens nothing and
 renders silence, keeps its roster label so mux can still address it, and
