@@ -296,7 +296,7 @@ def _sysctl_drift() -> tuple[list[DriftItem], int, list[str]]:
     except OSError:
         return (
             [DriftItem(str(_JTS_SYSCTL_CONF), "missing", "installed", _INSTALL_FIX)],
-            0,
+            1,
             [],
         )
     drift: list[DriftItem] = []
@@ -309,6 +309,7 @@ def _sysctl_drift() -> tuple[list[DriftItem], int, list[str]]:
             continue
         rows += 1
         if want.startswith("__") and want.endswith("__"):
+            checked += 1
             drift.append(
                 DriftItem(key, "unsubstituted placeholder", "a value", _INSTALL_FIX)
             )
@@ -323,7 +324,7 @@ def _sysctl_drift() -> tuple[list[DriftItem], int, list[str]]:
     if not rows:
         return (
             [DriftItem(str(_JTS_SYSCTL_CONF), "empty", "vm.* settings", _INSTALL_FIX)],
-            0,
+            1,
             [],
         )
     return drift, checked, []
@@ -478,13 +479,16 @@ def _journald_drift() -> tuple[list[DriftItem], int, list[str]]:
         installed_cap = _journald_setting_last_wins(
             _JOURNALD_DROPIN.read_text(), "SystemMaxUse",
         )
-        dropin = True
     except OSError:
-        installed_cap, dropin = None, False
+        installed_cap = None
     if storage is not None and storage.lower() != "persistent":
         return [DriftItem("journald Storage", storage, "persistent", _INSTALL_FIX)], 1, []
-    if storage is None and not dropin:
-        return [DriftItem(str(_JOURNALD_DROPIN), "missing", "installed", _INSTALL_FIX)], 1, []
+    if storage is None and installed_cap is None:
+        return (
+            [DriftItem(str(_JOURNALD_DROPIN), "no SystemMaxUse", "installed", _INSTALL_FIX)],
+            1,
+            [],
+        )
     got, want = _parse_journald_size(effective_cap), _parse_journald_size(installed_cap)
     if got is not None and want is not None and got < want:
         return (
@@ -581,7 +585,8 @@ def _classify_drift(
     )
 
 
-@doctor_check(label=_LABEL, needs_cfg=True)
+# Two probes here can each wait 10 s (systemd-analyze, the unit-state read).
+@doctor_check(label=_LABEL, needs_cfg=True, timeout_s=25.0)
 def check_installed_settings_drift(cfg: Config) -> CheckResult:
     """Name every installed setting whose live value has drifted."""
     drift: list[DriftItem] = []
