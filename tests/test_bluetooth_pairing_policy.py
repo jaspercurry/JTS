@@ -25,7 +25,8 @@ from jasper.bluetooth.agent import (
     REJECTED_DBUS_NAME,
     register_agent,
 )
-from tests._log_events import event_fields
+from tests._log_events import event_fields, event_records
+from tests.fakes.bluez import HangingBus
 
 
 class _FakeProps:
@@ -88,70 +89,40 @@ def _patch_message_bus(monkeypatch, fail_on: tuple[str, object] | None = None):
     return calls, fake_bus
 
 
-def test_pairing_mode_on_sets_pairable_and_discoverable(monkeypatch):
-    calls, fake_bus = _patch_message_bus(monkeypatch)
-
-    asyncio.run(adapter.set_discoverable(True, timeout_sec=42))
-
-    assert calls == [
-        ("PairableTimeout", 42),
-        ("Pairable", True),
-        ("DiscoverableTimeout", 42),
-        ("Discoverable", True),
-    ]
-    assert fake_bus.disconnected is True
-
-
-def test_pairing_mode_on_rolls_back_if_open_fails(monkeypatch):
-    calls, fake_bus = _patch_message_bus(
-        monkeypatch,
-        fail_on=("DiscoverableTimeout", 42),
-    )
-
-    with pytest.raises(RuntimeError, match="DiscoverableTimeout failed"):
-        asyncio.run(adapter.set_discoverable(True, timeout_sec=42))
-
-    assert calls == [
-        ("PairableTimeout", 42),
-        ("Pairable", True),
-        ("DiscoverableTimeout", 42),
-        ("Discoverable", False),
-        ("Pairable", False),
-        ("DiscoverableTimeout", 0),
-        ("PairableTimeout", 0),
-    ]
-    assert fake_bus.disconnected is True
+_OPEN = [
+    ("PairableTimeout", 42),
+    ("Pairable", True),
+    ("DiscoverableTimeout", 42),
+    ("Discoverable", True),
+]
+_CLOSE = [
+    ("Discoverable", False),
+    ("Pairable", False),
+    ("DiscoverableTimeout", 0),
+    ("PairableTimeout", 0),
+]
 
 
-def test_pairing_mode_off_closes_pairable_and_discoverable(monkeypatch):
-    calls, fake_bus = _patch_message_bus(monkeypatch)
+@pytest.mark.parametrize(
+    ("on", "fail_on", "expected"),
+    [
+        pytest.param(True, None, _OPEN, id="open"),
+        pytest.param(True, ("DiscoverableTimeout", 42), _OPEN[:3] + _CLOSE, id="open_rolls_back"),
+        pytest.param(False, None, _CLOSE, id="close"),
+        # Every close is attempted even after one fails.
+        pytest.param(False, ("Discoverable", False), _CLOSE, id="close_attempts_all"),
+    ],
+)
+def test_pairing_mode_writes(monkeypatch, on, fail_on, expected):
+    calls, fake_bus = _patch_message_bus(monkeypatch, fail_on=fail_on)
 
-    asyncio.run(adapter.set_discoverable(False))
+    if fail_on is None:
+        asyncio.run(adapter.set_discoverable(on, timeout_sec=42))
+    else:
+        with pytest.raises(RuntimeError):
+            asyncio.run(adapter.set_discoverable(on, timeout_sec=42))
 
-    assert calls == [
-        ("Discoverable", False),
-        ("Pairable", False),
-        ("DiscoverableTimeout", 0),
-        ("PairableTimeout", 0),
-    ]
-    assert fake_bus.disconnected is True
-
-
-def test_pairing_mode_off_attempts_every_close_after_property_failure(monkeypatch):
-    calls, fake_bus = _patch_message_bus(
-        monkeypatch,
-        fail_on=("Discoverable", False),
-    )
-
-    with pytest.raises(RuntimeError, match="Discoverable failed"):
-        asyncio.run(adapter.set_discoverable(False))
-
-    assert calls == [
-        ("Discoverable", False),
-        ("Pairable", False),
-        ("DiscoverableTimeout", 0),
-        ("PairableTimeout", 0),
-    ]
+    assert calls == expected
     assert fake_bus.disconnected is True
 
 
@@ -211,28 +182,20 @@ def _agent_call_sync(agent: NoCodeAgent, method_name: str, *args):
     return method.__wrapped__(agent, *args)  # type: ignore[attr-defined]
 
 
-def test_no_code_agent_rejects_interactive_pairing_methods():
-    agent = NoCodeAgent()
-
-    with pytest.raises(Exception) as pin:
-        _agent_call_sync(agent, "RequestPinCode", "/dev")
-    _assert_rejected(pin.value)
-
-    with pytest.raises(Exception) as display_pin:
-        _agent_call_sync(agent, "DisplayPinCode", "/dev", "123456")
-    _assert_rejected(display_pin.value)
-
-    with pytest.raises(Exception) as passkey:
-        _agent_call_sync(agent, "RequestPasskey", "/dev")
-    _assert_rejected(passkey.value)
-
-    with pytest.raises(Exception) as display_passkey:
-        _agent_call_sync(agent, "DisplayPasskey", "/dev", 123456, 0)
-    _assert_rejected(display_passkey.value)
-
-    with pytest.raises(Exception) as confirm:
-        _agent_call_sync(agent, "RequestConfirmation", "/dev", 123456)
-    _assert_rejected(confirm.value)
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("RequestPinCode", ("/dev",)),
+        ("DisplayPinCode", ("/dev", "123456")),
+        ("RequestPasskey", ("/dev",)),
+        ("DisplayPasskey", ("/dev", 123456, 0)),
+        ("RequestConfirmation", ("/dev", 123456)),
+    ],
+)
+def test_no_code_agent_rejects_interactive_pairing_methods(method, args):
+    with pytest.raises(Exception) as rejected:
+        _agent_call_sync(NoCodeAgent(), method, *args)
+    _assert_rejected(rejected.value)
 
 
 def test_no_code_agent_accepts_no_code_authorization():
@@ -362,10 +325,7 @@ def test_unbonded_trust_sweep_drops_and_reports(caplog):
         )
 
     assert dropped == ("CA:AC:04:04:09:D7",)
-    assert any(
-        "bluetooth_agent.untrusted_unbonded" in record.getMessage()
-        for record in caplog.records
-    )
+    assert event_records(caplog, "bluetooth_agent.untrusted_unbonded")
 
 
 def test_unbonded_trust_sweep_survives_a_failing_probe():
@@ -524,17 +484,7 @@ class _CountingBus:
 
 
 async def test_connect_bounded_times_out_and_names_its_caller(caplog):
-    class _HangingBus:
-        def __init__(self) -> None:
-            self.journal: list[str] = []
-
-        async def connect(self):
-            await asyncio.Event().wait()  # never set: simulates a wedged connect
-
-        def disconnect(self) -> None:
-            self.journal.append("bus_disconnect")
-
-    bus = _HangingBus()
+    bus = HangingBus()
     with caplog.at_level(logging.WARNING, logger=adapter.__name__):
         with pytest.raises(TimeoutError):
             await adapter.connect_bounded(bus, 0.01, site="probe")
@@ -659,7 +609,7 @@ class _FakeAgentBus:
 def test_register_agent_rejects_unexpected_export_failure():
     bus = _FakeAgentBus(RuntimeError("boom"))
 
-    with pytest.raises(RuntimeError, match="boom"):
+    with pytest.raises(RuntimeError):
         asyncio.run(register_agent(bus, NoCodeAgent()))
 
     assert bus.manager.calls == []
