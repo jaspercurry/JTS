@@ -33,6 +33,7 @@ from jasper.audio_hardware.usb_port_role import (
 )
 from jasper.audio_control import audio_runtime_plan
 from jasper.dsp_control import ring_conf
+from jasper.platform import service_units
 from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES, RingWire
 from jasper.audio_control.ring_assets import ring_conf_wire_report
 from tests._lock_holder import spawn_lock_holder
@@ -851,7 +852,7 @@ def test_a_blocking_lifecycle_verb_is_bounded_by_the_unit_not_the_manager_cap(
     ``TimeoutStopSec=14s``. Capped at the manager-liveness bound it would be KILLED, and
     the pass would then restart jasper-outputd against a half-stopped voice.
     """
-    monkeypatch.setattr(reconcile_units, "SYSTEMCTL_TIMEOUT_SEC", 0.5)
+    monkeypatch.setattr(service_units, "SYSTEMCTL_TIMEOUT_SEC", 0.5)
     slow = _script(
         tmp_path,
         "slow-systemctl",
@@ -873,7 +874,7 @@ def test_a_blocking_lifecycle_verb_is_bounded_by_the_unit_not_the_manager_cap(
     assert transcript.index("stop jasper-voice.service") < transcript.index(
         "--no-block restart jasper-outputd.service"
     ), transcript
-    _assert_omits(result.stderr, "event=audio_hardware_reconcile.systemctl_timeout")
+    _assert_omits(result.stderr, "event=service_units.change_failed")
 
 
 def test_a_candidate_refused_after_convergence_keeps_the_preliminary_env(
