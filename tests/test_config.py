@@ -308,7 +308,7 @@ def test_google_setup_url_defaults_to_hostname(monkeypatch):
 def test_invalid_env_values_raise(monkeypatch, name, value, expected):
     """VoiceConfigError, not a bare RuntimeError: the type is what routes
     `daemon_main.main()` to a cued 78 park instead of a traceback to exit 1
-    and StartLimitAction=reboot in silence (non-negotiable 6)."""
+    and a spent restart burst (non-negotiable 6)."""
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     monkeypatch.setenv(name, value)
     with pytest.raises(VoiceConfigError, match=expected):

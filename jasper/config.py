@@ -64,8 +64,7 @@ class VoiceConfigError(RuntimeError):
     The type is the routing: `daemon_main.main()` catches this, speaks the
     park cue and exits 78, which jasper-voice.service holds the unit down on.
     A bare RuntimeError tracebacks to exit 1 instead and climbs
-    Restart=on-failure into StartLimitAction=reboot with nothing spoken
-    (AGENTS.md non-negotiable 6). The restart remedy lives as a structured
+    Restart=on-failure until the burst is spent (AGENTS.md non-negotiable 6). The restart remedy lives as a structured
     field at the park site (daemon_main.py), not here: str(exc) stays the
     bare message so the accessory-mic parser can mirror it verbatim.
     """

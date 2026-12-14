@@ -1208,7 +1208,7 @@ PY
 }
 
 restart_jasper_control_and_input() {
-    # StartLimitAction=reboot: a spent burst would reboot the Pi mid-install.
+    # A spent burst would refuse this restart mid-install.
     systemctl reset-failed jasper-control.service 2>/dev/null || true
     systemctl restart jasper-control.service || \
         echo "  WARN: jasper-control restart failed; /system/ will 502. Check logs with: journalctl -u jasper-control -e"
