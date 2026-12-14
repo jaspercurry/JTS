@@ -30,8 +30,8 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
 {header}
 <main class="page correction-measurement" data-required-sr="48000">
   <section class="info-card info-card--accent">
-    <p class="eyebrow">Speaker layer</p>
-    <h2 class="section__title">Calibrate the active crossover</h2>
+    <p class="eyebrow" data-active-only>Speaker layer</p>
+    <h2 class="section__title" data-active-only>Calibrate the active crossover</h2>
     <p id="crossover-verdict" class="form-hint">Checking the speaker…</p>
     <span id="crossover-applied" class="badge badge--idle" hidden></span>
     <div class="crossover-card__footer">
@@ -41,13 +41,13 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
     </div>
   </section>
 
-  <section class="info-card" aria-label="Crossover calibration progress">
+  <section class="info-card" aria-label="Crossover calibration progress" data-active-only>
     <ol id="crossover-steps" class="wizard-steps"></ol>
     <div id="crossover-nudges" aria-live="polite"></div>
   </section>
 
-  <section class="info-card" aria-live="polite">
-    <dl class="deflist"><dt>Round</dt><dd id="crossover-round-lines"></dd></dl>
+  <section id="crossover-run" class="info-card" aria-live="polite">
+    <dl class="deflist" data-active-only><dt>Round</dt><dd id="crossover-round-lines"></dd></dl>
     <div id="crossover-round-choice" hidden>
       <details><summary>Measurement options</summary><div class="field"><label for="crossover-round-select">Measurement plan</label><select id="crossover-round-select"></select></div></details>
       <div id="crossover-round-summary"></div>

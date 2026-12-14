@@ -30,6 +30,12 @@ from .crossover_v2.refusal_copy import REASON_VOLUME_UNRESOLVED
 
 CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION = 20
 
+# A speaker with no active crossover still holds its measurement runs on this
+# page: the page names the run, not the crossover.
+NOT_APPLICABLE_TITLE = "Measurement"
+NOT_APPLICABLE_LIVE = "Measurement running. Follow the card below for each microphone position."
+NOT_APPLICABLE_IDLE = "No measurement is running. Your AI assistant starts one and gives you this link."
+
 # The stepper is per run: the setup state and the live capture place it (#5925).
 # Whether a tune is applied is the separate ``applied`` chip.
 _STEP_IDS = (
@@ -199,15 +205,18 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
     number written down here.
     """
     if not bool(status.get("active")):
+        capture = as_mapping(status.get("capture"))
+        live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
         return {
             "schema_version": CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
             "flow": "v2",
             "screen": "not_applicable",
             "active": False,
+            "title": NOT_APPLICABLE_TITLE,
             "steps": [],
-            "verdict_text": "This speaker has no active crossover.",
+            "verdict_text": NOT_APPLICABLE_LIVE if live else NOT_APPLICABLE_IDLE,
             "nudges": [],
-            "capture": as_mapping(status.get("capture")) or None,
+            "capture": capture or None,
             "next_action": None,
             "alternate_actions": [],
             "action_note": None,

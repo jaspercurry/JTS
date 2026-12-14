@@ -129,6 +129,16 @@ function renderRound(env) {
   renderRoundChoice();
 }
 
+// A speaker with no active crossover (`screen: not_applicable`) gets the
+// envelope's title and no crossover parts; its run card shows only for a run.
+function renderKind(env) {
+  if (env.active !== false) return;
+  for (const node of document.querySelectorAll('[data-active-only]')) node.hidden = true;
+  document.getElementById('crossover-run').hidden = !env.capture;
+  document.title = env.title;
+  document.querySelector('.app-header__title').textContent = env.title;
+}
+
 function renderSteps(steps) {
   const rows = (Array.isArray(steps) ? steps : []).map((step) => {
     const item = el('li', {class: `wizard-step ${step.status || 'pending'}`});
@@ -451,6 +461,7 @@ function render(env) {
   envelopeStale = false;
   if (takeAcknowledged && (humanHold(env.capture, env.pending) || !sessionBusy(env))) setStatus('');
   els.verdict.textContent = env.verdict_text || '';
+  renderKind(env);
   renderRound(env);
   renderApplied(env.applied);
   renderSteps(env.steps);
