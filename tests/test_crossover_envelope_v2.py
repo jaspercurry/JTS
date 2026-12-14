@@ -20,10 +20,16 @@ from jasper.active_speaker.wizard_client import SESSION_PATH
 from jasper.audio_measurement.timing_verification import timing_verification
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.active_speaker.crossover_v2.refusal_copy import (
+    FAILURE_SCOPE_DAEMON,
+    REASON_COMPLETE_REQUESTED,
+    REASON_GRAPH_RESTORE_FAILED,
     REASON_LOCATE_FAILED,
     REASON_REGISTRY,
+    exception_detail,
     reason_message,
 )
+from jasper.active_speaker.crossover_v2.program_transaction import StimulusCaptureStopped
+from jasper.audio_measurement.wired_capture import WiredSplCeilingExceeded
 from jasper.active_speaker.round_copy import RUN_ENDED, RUN_UNDER_WAY, round_lines
 
 V2_STEP_IDS = ("speaker_setup", "microphone_check", "measure", "done")
@@ -104,7 +110,9 @@ APPLIED_TUNE = {"active": True, "status": "ready", "applied_crossover": {"valid"
     pytest.param(_status({"status": "complete", "run": {"status": "complete"}}), "finished",
                  ["done", "done", "done", "active"], id="finished_run"),
     pytest.param(_status({"status": "failed", "run": {"fault": "clipped"}}), "finished",
-                 ["done", "done", "done", "active"], id="failed_run"),
+                 ["done", "done", "active", "pending"], id="failed_run"),
+    pytest.param(_status({"status": "complete", "run": {"status": "partial", "fault": REASON_LOCATE_FAILED}}),
+                 "finished", ["done", "done", "active", "pending"], id="unfinished_round"),
     pytest.param(_status({**LIVE, "run": {"fault": "agc_behavioral_fail"}}), "finished",
                  ["done", "done", "active", "pending"], id="live_run_with_a_fault"),
     pytest.param(_status({**LIVE, "run": {"fault": "capture_overrun"}}), "finished",
@@ -144,6 +152,65 @@ def test_inactive_speaker_gets_not_applicable(capture, verdict):
     # rather than a link into a subsystem that does not apply to it.
     assert env["next_action"] is None
     assert env["alternate_actions"] == []
+
+
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("run, failed", [
+    ({"status": "partial", "fault": REASON_LOCATE_FAILED}, True),
+    ({"status": "partial", "fault": REASON_COMPLETE_REQUESTED}, True),
+    ({"status": "complete", "fault": None}, False)])
+def test_a_session_that_ended_complete_with_an_unfinished_round_is_served_failed(active, run, failed):
+    """``jts-tune wait`` answers failed for a partial round; the page is served the same."""
+    capture = {"status": "complete", "kind": "crossover_v2:session", "run": run}
+    env = build_crossover_envelope_v2({**_status(), "active": active, "capture": capture})
+    if active:
+        assert env["terminal_status"] == ("failed" if failed else "complete")
+    else:
+        # The failure is the verdict, so the capture's own status line does not repeat it.
+        assert (env["capture"] is None, (env["next_action"] or {}).get("id")) == (
+            (True, "restart_session" if run["fault"] == REASON_COMPLETE_REQUESTED else "reset") if failed
+            else (False, None))
+
+
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("capture", [
+    None, {"status": "complete", "run": {"status": "complete"}},
+    {"status": "failed", "code": REASON_LOCATE_FAILED, "run": {"fault": REASON_LOCATE_FAILED}}])
+def test_the_daemons_graph_restore_failure_leads_once_no_run_is_live(active, capture):
+    """It names no round: its own sentence and Start over, never a round's line."""
+    failure = {"code": REASON_GRAPH_RESTORE_FAILED, "scope": FAILURE_SCOPE_DAEMON}
+    env = build_crossover_envelope_v2({**_status(capture, failure=failure), "active": active})
+    assert (env["next_action"] or {}).get("id") == "restart_session"
+    assert env["verdict_text"].startswith(REASON_REGISTRY[REASON_GRAPH_RESTORE_FAILED].message)
+    assert env["nudges"] == []
+
+
+@pytest.mark.parametrize("capture, failure", [
+    ({"status": "failed", "code": REASON_LOCATE_FAILED, "error": "e"}, None),
+    ({"status": "complete"}, {"code": REASON_GRAPH_RESTORE_FAILED, "scope": FAILURE_SCOPE_DAEMON})])
+def test_a_normal_speaker_serves_no_capture_beside_a_failure(capture, failure):
+    """The failure is the verdict; the capture's status line would say it a second time."""
+    env = build_crossover_envelope_v2({"active": False, "capture": capture, "crossover_v2": {"failure": failure}})
+    assert (env["capture"], bool(env["next_action"])) == (None, True)
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_a_stored_failures_recorded_detail_reaches_the_verdict_without_its_type(active):
+    stop = WiredSplCeilingExceeded(87.1, 85.0)
+    failure = {"code": stop.code, "detail": exception_detail(StimulusCaptureStopped(stop.code, str(stop), None))}
+    env = build_crossover_envelope_v2({**_status(failure=failure), "active": active})
+    assert f"{stop.observed_db_spl:.1f}" in env["verdict_text"]
+    assert f"{stop.ceiling_db_spl:.1f}" in env["verdict_text"]
+    assert StimulusCaptureStopped.__name__ not in env["verdict_text"]
+
+
+@pytest.mark.parametrize("capture, action_id", [(None, "reset"), ({"status": "complete"}, None), (LIVE, None)])
+def test_a_normal_speaker_is_served_its_stored_failure_when_no_run_is_live(capture, action_id):
+    """A run's stored failure outlives the capture slot; a later capture in the slot speaks for itself."""
+    env = build_crossover_envelope_v2({"active": False, "capture": capture,
+                                       "crossover_v2": {"failure": {"code": REASON_LOCATE_FAILED}}})
+    assert env["screen"] == "not_applicable"
+    assert (env["next_action"] or {}).get("id") == action_id
 
 
 @pytest.mark.parametrize("floor_declared,screen", [(False, "speaker_setup"), (True, "awaiting_plan")])
@@ -233,18 +300,19 @@ def test_a_row_with_no_action_of_its_own_offers_a_cli_the_button_its_failure_scr
 
 
 @pytest.mark.parametrize("capture_status, expected_action", [
-    ("awaiting_capture", "crossover_v2_retake"), ("failed", None), (None, None),
+    ("awaiting_capture", "crossover_v2_retake"), ("failed", "reset"), (None, "reset"),
 ])
 def test_retaking_a_failure_requires_a_live_run(capture_status, expected_action):
+    """An ended run's failure offers Start over in place of the retake."""
     capture = {"status": capture_status} if capture_status else None
     env = build_crossover_envelope_v2({
         **_status(failure={"code": "agc_behavioral_fail"}), "capture": capture,
     })
-    action = env["next_action"] or {}
-    assert action.get("id") == expected_action
-    assert env["terminal_status"] == (None if expected_action else "failed")
-    assert env["capture"] == (capture if expected_action else None)
-    assert [nudge["code"] for nudge in env["nudges"]] == ([] if expected_action else ["run_ended"])
+    live = capture_status == "awaiting_capture"
+    assert (env["next_action"] or {}).get("id") == expected_action
+    assert env["terminal_status"] == (None if live else "failed")
+    assert env["capture"] == (capture if live else None)
+    assert [nudge["code"] for nudge in env["nudges"]] == ([] if live else ["run_failed"])
 
 
 @pytest.mark.parametrize("terminal, fault", [
