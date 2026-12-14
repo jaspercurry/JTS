@@ -35,7 +35,7 @@ from jasper.active_speaker.crossover_v2.wired_stimulus import (
 from jasper.platform.log_event import log_event
 from jasper.active_speaker import plan_run
 from jasper.active_speaker.crossover_v2.refusal_copy import (
-    CrossoverV2Refused, REASON_REGISTRY, exception_detail, refusal_copy_for,
+    CrossoverV2Refused, REASON_COMPLETE_REQUESTED, REASON_REGISTRY, exception_detail, failure_message,
 )
 from jasper.web.correction_runtime import refusal_envelope
 
@@ -169,12 +169,12 @@ def build_v2_wired_run_and_consume(
                     record_restore()
                 raise
             record_restore()
-            if result.reason and result.reason != "complete_requested":
+            if result.reason and result.reason != REASON_COMPLETE_REQUESTED:
                 if result.reason == signals.stop_reason or result.cancelled:
                     raise CaptureStopped("capture stopped")
                 code = result.reason if result.reason in REASON_REGISTRY else "internal_error"
-                # A person reads the code's copy; the run's operator detail stays in the stored failure.
-                raise CrossoverV2Refused(refusal_copy_for(code, failed_roles=result.failed_roles)[0], code=code)
+                detail = result.detail if code == result.reason else ": ".join(filter(None, (result.reason, result.detail)))
+                raise CrossoverV2Refused(failure_message(code, detail=detail, failed_roles=result.failed_roles), code=code)
         except BaseException as exc:  # noqa: BLE001 - persist every terminal arm
             code = publish_failure(exc)
             detail = result.detail if result is not None else ""

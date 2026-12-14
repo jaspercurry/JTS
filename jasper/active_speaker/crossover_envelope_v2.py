@@ -17,15 +17,15 @@ from .crossover_v2.position_gate import RETAKE_ENDPOINT
 from .capture_status import CAPTURE_COMPLETE, CAPTURE_FAILED, SESSION_ENDED_STATUSES
 from .crossover_v2.refusal_copy import (
     REASON_REGISTRY,
-    ReasonSpec,
     TIMING_RESET_NOTE,
     NON_RETRIABLE_CODES,
     TEMPLATE_FIX_AND_RETRY,
     TEMPLATE_HARD_STOP,
     TEMPLATE_SESSION_RESTART,
     TEMPLATE_SILENT_AUTO_RETRY,
-    reason_message,
-    refusal_copy_for,
+    FAILURE_SCOPE_DAEMON,
+    REASON_INTERNAL_ERROR,
+    failure_message,
 )
 from .crossover_v2.refusal_copy import REASON_VOLUME_UNRESOLVED
 
@@ -160,21 +160,18 @@ def _failure_failed_roles(status: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(str(role) for role in roles) if isinstance(roles, list) else ()
 
 
-def _reason_message(
-    code: str, spec: ReasonSpec, status: Mapping[str, Any],
-) -> str:
-    """Use the registry's copy with recorded evidence (issue #1922)."""
-    return reason_message(code, spec, failed_roles=_failure_failed_roles(status))
-
-
 def _reset_action() -> dict[str, Any]:
     return {"id": "reset", "label": "Start over",
             "endpoint": "/sound/speaker/crossover/reset", "body": {}}
 
 
 def _failure_verdict(code: str, status: Mapping[str, Any]) -> str:
-    spec = REASON_REGISTRY.get(code)
-    return _reason_message(code, spec, status) if spec else "Measurement failed."
+    """The code's line; a stored failure of the same code adds what its run recorded."""
+    if code not in REASON_REGISTRY:
+        return "Measurement failed."
+    stored = as_mapping(_v2(status).get("failure"))
+    detail = str(stored.get("detail") or "") if stored.get("code") == code else ""
+    return failure_message(code, detail=detail, failed_roles=_failure_failed_roles(status))
 
 
 def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
@@ -197,13 +194,13 @@ def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
     return action if live or action else _reset_action()
 
 
-def _failure_envelope(code: str, status: Mapping[str, Any]) -> dict[str, Any]:
+def _failure_envelope(code: str, status: Mapping[str, Any], *, of_round: bool = True) -> dict[str, Any]:
     capture = as_mapping(status.get("capture"))
     live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
     return _envelope(
         screen="finished", active_step="measure", terminal_status=None if live else CAPTURE_FAILED,
         verdict=_failure_verdict(code, status),
-        nudges=[] if live else [{"code": "run_failed", "severity": "info", "text": ROUND_UNFINISHED}],
+        nudges=[] if live or not of_round else [{"code": "run_failed", "severity": "info", "text": ROUND_UNFINISHED}],
         next_action=_failure_action(code, live), status=status, advertise_capture=live,
     )
 
@@ -216,14 +213,42 @@ def _unfinished_fault(capture: Mapping[str, Any]) -> str:
     return fault if unfinished and fault in REASON_REGISTRY else ""
 
 
-def _not_applicable_capture(capture: Mapping[str, Any]) -> dict[str, Any] | None:
-    if not capture:
-        return None
-    fault = _unfinished_fault(capture)
-    if not fault:
-        return dict(capture)
-    copy, action = refusal_copy_for(fault)
-    return {**capture, "ok": False, "code": fault, "next_action": action, "error": f"{ROUND_UNFINISHED} {copy}"}
+def _daemon_failure(status: Mapping[str, Any]) -> str:
+    """The code of a failure the daemon holds, not a round's; it leads while no run is live."""
+    failure = as_mapping(_v2(status).get("failure"))
+    return str(failure.get("code") or "") if failure.get("scope") == FAILURE_SCOPE_DAEMON else ""
+
+
+def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
+    """One failure line, in the verdict: it holds after a reload and after the capture slot empties."""
+    capture = as_mapping(status.get("capture"))
+    live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
+    stored = str(as_mapping(_v2(status).get("failure")).get("code") or "")
+    code, verdict, shown = "", NOT_APPLICABLE_LIVE if live else NOT_APPLICABLE_IDLE, capture or None
+    if live:
+        pass
+    elif code := _daemon_failure(status) or ("" if capture else stored):
+        verdict = _failure_verdict(code, status)
+    elif capture.get("status") == CAPTURE_FAILED:
+        code = str(capture.get("code") or REASON_INTERNAL_ERROR)
+        verdict, shown = str(capture.get("error") or _failure_verdict(code, status)), None
+    elif code := _unfinished_fault(capture):
+        verdict, shown = f"{ROUND_UNFINISHED} {_failure_verdict(code, status)}", None
+    return {
+        "schema_version": CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
+        "flow": "v2",
+        "screen": "not_applicable",
+        "active": False,
+        "steps": [],
+        "verdict_text": verdict,
+        "nudges": [],
+        "capture": dict(shown) if shown else None,
+        "next_action": _failure_action(code, False) if code else None,
+        "alternate_actions": [],
+        "action_note": None,
+        "timing": dict(as_mapping(status.get("timing"))),
+        "applied": _applied_chip(status),
+    }
 
 
 def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
@@ -233,26 +258,7 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
     number written down here.
     """
     if not bool(status.get("active")):
-        capture = as_mapping(status.get("capture"))
-        live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
-        # A stored failure (a run's, or the daemon's graph restore) outlives the capture slot.
-        failure = "" if live else str(as_mapping(_v2(status).get("failure")).get("code") or "")
-        return {
-            "schema_version": CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
-            "flow": "v2",
-            "screen": "not_applicable",
-            "active": False,
-            "steps": [],
-            "verdict_text": NOT_APPLICABLE_LIVE if live else _failure_verdict(failure, status) if failure
-            else NOT_APPLICABLE_IDLE,
-            "nudges": [],
-            "capture": _not_applicable_capture(capture),
-            "next_action": _failure_action(failure, live) if failure else None,
-            "alternate_actions": [],
-            "action_note": None,
-            "timing": dict(as_mapping(status.get("timing"))),
-            "applied": _applied_chip(status),
-        }
+        return _not_applicable_envelope(status)
 
     v2 = _v2(status)
 
@@ -292,6 +298,8 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
     # A staged capture is a new session; the durable failure is the previous session's.
     durable_failure = {} if terminal == "awaiting_join" else as_mapping(v2.get("failure"))
     failure_code = str(run.get("fault") or durable_failure.get("code") or "")
+    if (daemon := _daemon_failure(status)) and terminal in (None, *SESSION_ENDED_STATUSES):
+        return _failure_envelope(daemon, status, of_round=False)
     if terminal in SESSION_ENDED_STATUSES:
         if terminal == CAPTURE_FAILED or _unfinished_fault(capture):
             return _failure_envelope(failure_code, status)

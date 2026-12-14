@@ -67,6 +67,7 @@ from jasper.audio_measurement.wired_capture import (
     WiredMicDevice,
     WiredMicMissing,
     WiredRecorder,
+    WiredSplCeilingExceeded,
     WiredSplMonitor,
     decode_wav_to_mono,
     encode_wav_s32,
@@ -656,15 +657,18 @@ def test_plan_host_controls_drain_the_session(monkeypatch, tmp_path, box, signal
     assert manifest.finalized
 
 
-_SPL_STOP = StimulusCaptureStopped("spl_ceiling_exceeded", "wired microphone measured 87.1 dB SPL", None)
+_SPL = WiredSplCeilingExceeded(87.1, 85.0)
+_SPL_STOP = StimulusCaptureStopped(_SPL.code, str(_SPL), None)
 
 
-@pytest.mark.parametrize("reason, detail, code", [
-    ("unregistered_capture_reason", "capture=4", "internal_error"),
-    ("spl_ceiling_exceeded", refusal_copy.exception_detail(_SPL_STOP), "spl_ceiling_exceeded"),
+@pytest.mark.parametrize("reason, detail, code, kept", [
+    ("unregistered_capture_reason", "capture=4", "internal_error", ("capture=4",)),
+    ("spl_ceiling_exceeded", refusal_copy.exception_detail(_SPL_STOP), "spl_ceiling_exceeded",
+     (f"{_SPL.observed_db_spl:.1f}", f"{_SPL.ceiling_db_spl:.1f}")),
 ])
-def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, detail, code):
-    """A person reads the code's copy, never the run's operator detail; the stored failure keeps the detail."""
+def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, detail, code, kept):
+    """A person reads the code's sentence, then what the run recorded, never a class name; the stored
+    failure keeps the run's detail as it was."""
     runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
     manifest.reason, manifest.detail = reason, detail
     monkeypatch.setattr(plan_run, "run_plan", AsyncMock(return_value=manifest))
@@ -675,8 +679,9 @@ def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, 
         asyncio.run(runner(session))
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == code
-    assert envelope["error"] == refusal_copy.REASON_REGISTRY[code].message
-    assert not envelope["error"].startswith(type(_SPL_STOP).__name__)
+    assert envelope["error"].startswith(refusal_copy.REASON_REGISTRY[code].message)
+    assert type(_SPL_STOP).__name__ not in envelope["error"]
+    assert all(value in envelope["error"] for value in kept)
     assert failures == [(code, detail)]
 
 

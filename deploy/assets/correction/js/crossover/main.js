@@ -374,7 +374,7 @@ function renderCapture(capture, {suppressConnectAffordance = false, round = null
   // it, and it has to be torn down on the terminal ones too.
   renderWalk(capture, {yielded: suppressConnectAffordance, round});
   if (!active) {
-    if (capture && (capture.status === 'failed' || capture.ok === false)) {
+    if (capture && capture.status === 'failed') {
       setStatus(capture.error || 'Capture failed. Retry this step.', 'bad');
     } else if (capture && capture.status === 'stopped') {
       setStatus(capture.error || 'Measurement stopped safely.', 'ok');
