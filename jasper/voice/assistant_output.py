@@ -49,7 +49,7 @@ from .output_gate import (
     AssistantOutputGate,
 )
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 INTERNAL_ERROR_CUE_SLUG = "internal_error"
 
 

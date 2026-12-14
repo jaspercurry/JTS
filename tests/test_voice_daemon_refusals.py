@@ -334,7 +334,7 @@ async def test_refusal_is_a_structured_event(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await trigger(monkeypatch)
 
     assert event_field_maps(caplog, expected_event) == expected_records

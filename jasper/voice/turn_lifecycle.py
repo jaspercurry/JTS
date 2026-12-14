@@ -55,7 +55,7 @@ from .turn_playback import (
 from .turn_timeline import TurnTimeline
 from .wake_telemetry import WakeTelemetry
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 NO_ANSWER_CUE_SUPPRESSED_REASONS = frozenset({
     "mic_muted",

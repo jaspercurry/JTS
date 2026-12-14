@@ -98,7 +98,7 @@ from .push_to_talk import ManualMicRuntime
 from .wake_detect import CAPTURE_RING_FRAMES, LegRuntime, configured_wake_legs
 from jasper.platform.logging_setup import configure_logging
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 HEARTBEAT_STALE_THRESHOLD_SEC = 5.0
 

@@ -277,7 +277,7 @@ def test_boot_parks_keep_their_exit_code_and_cue_policy(
 ) -> None:
     daemon_main, spy = _parking_daemon(exc, monkeypatch)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -310,7 +310,7 @@ def test_a_park_cue_that_cannot_play_still_parks_with_the_same_code(
         connect_error=connect_error,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -332,7 +332,7 @@ def test_a_park_cue_interrupted_still_parks_with_the_same_code(
         cue_result=KeyboardInterrupt(),
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -354,7 +354,7 @@ def test_a_park_cue_with_no_cached_asset_is_named_play_failed(
         cue_result=False,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 

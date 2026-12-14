@@ -70,7 +70,7 @@ from .output_gate import AssistantOutputGate
 from jasper.audio_control.volume_coordinator import VolumeCoordinator
 from jasper.service_state.mic_mute_persistence import read_mic_muted, write_mic_muted
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 EX_CONFIG_EXIT = 78
 VOICE_PROVIDER_NOT_CONFIGURED_EXIT = EX_CONFIG_EXIT
 VOICE_STARTUP_CONFIG_ERROR_EXIT = EX_CONFIG_EXIT

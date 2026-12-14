@@ -196,7 +196,7 @@ def test_hold_cap_bands_and_values(
 
     ptt = PushToTalk([], have_wake_legs=True)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         cap = ptt.input_cap_sec(idle_timeout_sec)
 
     assert cap == expected_cap
@@ -231,7 +231,7 @@ def test_hold_cap_warn_is_a_one_shot_latch(caplog, idle_timeout_sec, event):
     other = (_BOTH_CAP_EVENTS - {event}).pop()
     ptt = PushToTalk([], have_wake_legs=True)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         ptt.input_cap_sec(idle_timeout_sec)
         ptt.input_cap_sec(idle_timeout_sec)  # one-shot latch: no second WARN
 

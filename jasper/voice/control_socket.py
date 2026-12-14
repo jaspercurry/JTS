@@ -14,7 +14,7 @@ import os
 
 from .wake_loop import WakeLoop
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 
 async def serve(

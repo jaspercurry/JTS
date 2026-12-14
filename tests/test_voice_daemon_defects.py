@@ -272,7 +272,7 @@ async def test_turn_open_failure_cue_is_honest_about_cause(caplog):
 
     # Healthy connection + unexpected local error -> honest internal cue,
     # NOT a false "I can't connect".
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await _drive(paused=False) == (["internal_error"], 0)
     assert event_fields(caplog, "wake.refused") == {
         "reason": "acquire_error",
@@ -540,7 +540,7 @@ async def test_idle_watchdog_caps_a_turn_that_progresses_but_never_answers(caplo
     the music stays attenuated for as long as the model keeps working."""
     turn = _WorkingTurn(silent_for=0.5, since_end_input=8.0)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         reason = await asyncio.wait_for(
             idle_watchdog(
                 turn, _DrainedTts(), timeout=999.0, response_stall_timeout=5.0,

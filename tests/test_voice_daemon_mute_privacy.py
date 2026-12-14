@@ -89,7 +89,7 @@ async def test_play_cue_warns_once_when_cues_unconfigured(caplog) -> None:
     wl = wake_loop_for_tests(cues=None)
     wl._assistant_output._warned_cues_unconfigured = False
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await wl._play_cue("cant_connect")
         await wl._play_cue("spend_cap_reached")
 

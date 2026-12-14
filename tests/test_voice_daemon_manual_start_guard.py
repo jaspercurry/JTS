@@ -82,7 +82,7 @@ async def test_manual_start_refused_when_mic_muted(caplog):
     wl = _make_wake_loop()
     wl._mic_muted = True
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start()
 
     assert result == "MUTED"
@@ -94,7 +94,7 @@ async def test_manual_start_refused_when_measurement_active(caplog):
     wl = _make_wake_loop()
     wl._measurement_active.set()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start()
 
     assert result == "MEASURING"
@@ -111,7 +111,7 @@ async def test_manual_start_at_the_spend_cap_cues_and_refuses(caplog):
     wl = _make_wake_loop(cues=_SpyCues())
     wl._spend_cap = types.SimpleNamespace(allowed=lambda: False)
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start()
 
     assert result == "CAP"
@@ -157,7 +157,7 @@ async def test_manual_start_refused_when_paused_asks_for_an_early_retry(
     wl = _make_wake_loop(connection=conn)
     wl._play_cue = _SpyCalls()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await wl.manual_session_start() == "PAUSED"
 
     _assert_no_turn_no_duck(wl)
@@ -215,7 +215,7 @@ async def test_manual_start_cleanup_failure_still_cues_the_refusal(caplog):
     wl._begin_turn = _begin_turn_that_fails
     wl._turns.cleanup_after_failed_begin = AsyncMock(side_effect=RuntimeError("boom"))
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await wl.manual_session_start() == "ERROR"
     await _drain_refusal_cue(wl)
 
@@ -369,7 +369,7 @@ async def test_manual_start_begins_turn_when_unguarded():
 async def test_manual_start_unknown_source_refused_before_side_effects(caplog):
     wl = _make_wake_loop()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start("missing_remote")
 
     assert result == "UNKNOWN_SOURCE"
@@ -448,7 +448,7 @@ def _ptt_only_wake_loop():
 
 async def test_source_less_start_without_a_room_mic_silently_refuses(caplog):
     wl = _ptt_only_wake_loop()
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start()
     assert result == "NO_ROOM_MIC"
     _assert_no_turn_no_duck(wl)
@@ -482,7 +482,7 @@ async def test_a_named_hold_opens_a_turn_only_while_its_remote_is_ready(
     )
     wl = _ptt_only_wake_loop()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start("wiim_remote_2")
     await _drain_refusal_cue(wl)
 
@@ -539,7 +539,7 @@ async def test_a_press_from_an_unarmed_remote_is_cued_only_if_registered(
     )
     wl = _make_wake_loop(cues=_SpyCues())
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await wl.manual_session_start("wiim_remote_2") == result
     await _drain_refusal_cue(wl)
 

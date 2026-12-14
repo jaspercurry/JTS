@@ -161,7 +161,7 @@ async def test_hold_cap_closes_input_on_a_button_turn(caplog):
     cap = wl._push_to_talk.input_cap_sec(wl._cfg.idle_timeout_sec)
     wl._turns.input.started_at = asyncio.get_event_loop().time() - (cap + 0.5)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await wl._handle_session_frame(silent_frame())
 
     assert wl._turns.input.ended is True
@@ -545,7 +545,7 @@ async def test_a_turn_with_no_answer_is_heard_and_counted(
     # The diagnosis the line carries, where it is not the end reason.
     event_reason = params.pop("event_reason", params.get("reason", "test"))
     wl = _teardown_loop()
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await _torn_down_mid_hold(wl=wl, **{"manual": False, **params})
 
     assert wl._turns.silent_responses_session == counted
@@ -595,7 +595,7 @@ async def test_a_button_turn_that_carried_no_audio_is_one_typed_failure(
     #3346), unless the ending was the daemon's own."""
     wl = _teardown_loop()
     wl._push_to_talk.active_source = "wiim_remote_2" if manual else None
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await _torn_down_mid_hold(
             wl=wl, manual=manual, chunks=0, bytes_sent=0, frames=frames,
             reason=reason, turn_lost=bool(frames),
@@ -642,7 +642,7 @@ async def test_a_release_that_carried_no_audio_fails_at_once_and_the_next_press_
     wl._turns.input.started_at = asyncio.get_event_loop().time()
     wl._push_to_talk.active_source = "wiim_remote_2"
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await wl.manual_session_end() == "OK"
         await wl._handle_session_frame(silent_frame())
         await asyncio.gather(*tuple(wl._fire_and_forget))
@@ -680,7 +680,7 @@ async def test_a_capped_pre_response_turn_ends_as_itself(caplog):
     under its own name, not the generic "ended"."""
     wl = _teardown_loop()
     wl._turn_timeline.anchor = time.monotonic()
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await _torn_down_mid_hold(
             wl=wl, manual=False, chunks=0, input_ended=True, user_speech=True,
             reason=PRE_RESPONSE_CAPPED_REASON,
@@ -708,7 +708,7 @@ async def test_an_answer_truncated_by_the_playout_ceiling_is_heard(
     which is exactly what the internal_error cue says (ADR-0254).
     """
     wl = _teardown_loop()
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await _torn_down_mid_hold(
             wl=wl, manual=False, chunks=3, input_ended=True,
             user_speech=True, dropped=dropped, reason=reason,
@@ -749,7 +749,7 @@ async def test_a_failing_no_answer_cue_still_finishes_the_teardown(
     else:
         wl._play_cue = _boom
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await _torn_down_mid_hold(
             wl=wl, manual=False, chunks=0, input_ended=True, user_speech=True,
         )
@@ -788,7 +788,7 @@ async def test_every_silent_response_is_logged_with_a_rising_count(caplog):
     window missed the first turn saw nothing at all. The count replaces the
     latch: repetition is now the signal, not the noise."""
     wl = _teardown_loop()
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         for _ in range(2):
             await _torn_down_mid_hold(
                 manual=False, chunks=0, input_ended=True,
@@ -844,7 +844,7 @@ def test_barge_in_refused_on_a_button_turn_and_says_why(
     wl._turns.input.manual = True
     wl._push_to_talk.active_source = "wiim_remote_2"
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         wl._turns._resolve_barge_in_for_turn()
         first = event_records(caplog, "barge.disabled_push_to_talk")
         wl._turns._resolve_barge_in_for_turn()
@@ -892,7 +892,7 @@ def test_push_to_talk_refusal_does_not_consume_the_no_reference_warning(
     wl._cfg.mic_device = "Array"
     wl._barge_in_reference_available = False
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         wl._turns.input.manual = True
         wl._turns._resolve_barge_in_for_turn()
         # Now a wake turn on the same daemon.

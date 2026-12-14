@@ -378,7 +378,7 @@ async def test_a_raising_release_does_not_replace_the_park_exception(
 
     monkeypatch.setattr(daemon_main, "WeatherClient", _weather)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         with pytest.raises(InputDeviceUnavailable):
             await _run_daemon_once(teardown_trace)
 

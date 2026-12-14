@@ -29,7 +29,7 @@ from jasper.playback_state.wake_condition_context import AMBIENT_FLOOR_DBFS, cla
 from jasper.service_state.wake_events import CAPTURE_POST_SEC, CAPTURE_PRE_SEC
 from jasper.service_state.wake_ports import ON_LEG, LegSpec
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 # Acoustic tail margin after the output owner has drained a turn.
 WAKE_REFRACTORY_SEC = 0.2

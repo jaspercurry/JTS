@@ -334,7 +334,7 @@ async def test_pause_reply_waits_inside_the_drain_for_the_inflight_episode(
     every #1786 entry point and the mic-frame gate) and the crash backstop
     are all armed BEFORE the drain, so nothing new can start and a crash
     mid-drain still self-heals."""
-    caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
+    caplog.set_level(logging.INFO, logger="jasper.voice")
     gate = _SpyGate()
     cues = SpyCues()
     wl = wake_loop_for_tests(output_gate=gate, cues=cues)
@@ -1395,7 +1395,7 @@ async def test_failed_begin_cleanup_runs_every_phase_after_phase_failure(
     wl._wake_legs.refractory_until = -1.0
     wl._turns.begin_inner = failed_inner
 
-    caplog.set_level(logging.WARNING, logger="jasper.voice_daemon")
+    caplog.set_level(logging.WARNING, logger="jasper.voice")
     with pytest.raises(RuntimeError) as caught:
         await wl._begin_turn(pre_roll=False)
 
