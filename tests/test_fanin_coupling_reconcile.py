@@ -1421,9 +1421,8 @@ def test_shm_ring_is_the_only_coupling_the_cli_accepts(
 # While a fan-in-written ring/pipe coupling is live, a bare fan-in *process*
 # restart detaches the ring writer; camilladsp's ioplug capture reader busy-spins
 # and the SCHED_FIFO+LimitRTTIME unit is hard SIGKILLed ~213 ms later, cascading
-# into OnFailure=jasper-camilla-recover. _restart_fanin_coordinated pauses camilla
-# (clean SIGTERM) first and resumes it after fan-in is back — mirroring the
-# fan-in -> camilla order jasper-camilla-recover proves works.
+# into a failed camilla. _restart_fanin_coordinated pauses camilla (clean
+# SIGTERM) first and resumes it after fan-in is back.
 # ---------------------------------------------------------------------------
 
 
@@ -1505,7 +1504,7 @@ def test_coordinated_fanin_failure_still_resumes_camilla():
 
 def test_coordinated_resume_failure_is_surfaced():
     """A failed camilla RESUME is surfaced (ok=False, detail) so the operator/doctor
-    sees the DSP is down; OnFailure=jasper-camilla-recover remains the backstop."""
+    sees the DSP is down; jasper-recover remains the backstop."""
     ops = _coord_ops(start_ok=False)
     r = _coordinated(ops)
     assert r.ok is False

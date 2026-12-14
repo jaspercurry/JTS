@@ -1,0 +1,14 @@
+[Unit]
+Description=Record failed unit %i (ADR-0487)
+# No OnFailure= here: a failing hook must not trigger a hook.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jasper-recover %i
+# 4 evidence captures x 5 s.
+TimeoutStartSec=60
+CPUWeight=20
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal
