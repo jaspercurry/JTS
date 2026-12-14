@@ -454,8 +454,8 @@ def parked_signal(route: Mapping[str, Any]) -> dict[str, Any] | None:
     if label.strip():
         detail = (
             f"{label.strip()} cannot drive an active speaker layout, so nothing "
-            "can play. Choose a passive speaker layout at /sound/speaker/ (passive "
-            "sends full-range to every output; requires a built-in passive "
+            "can play. Choose \"Normal speaker\" at /sound/speaker/ (a normal "
+            "speaker gets full-range on every output; it needs its own "
             "crossover) or attach an active-capable DAC."
         )
     else:

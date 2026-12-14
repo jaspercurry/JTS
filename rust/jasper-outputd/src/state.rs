@@ -1252,6 +1252,17 @@ pub(crate) mod tests {
         assert_eq!(hash, 8_667_410_852_174_733_331);
     }
 
+    /// The scripted snapshots above, pinned byte for byte, are the shapes the
+    /// committed contract the Python STATUS readers check against is derived from.
+    #[test]
+    fn status_contract_is_committed() {
+        let derived = jasper_daemon::json::status_contract(
+            include_str!("../../../tests/fixtures/outputd-snapshots.jsonl").lines(),
+        )
+        .unwrap();
+        assert_eq!(derived, include_str!("../status-contract.json"));
+    }
+
     /// The real-time chip-ref writer never waits on a lock a /state read holds:
     /// it skips that update, counts it, and the next write feeds the estimator.
     #[test]
@@ -1420,30 +1431,6 @@ pub(crate) mod tests {
         assert_eq!(deaf["reference_outputs"]["udp_dropped_count"], 1);
     }
 
-    /// Every JSON key the STATUS payload exposes, at any nesting depth.
-    fn snapshot_key_names(state: &OutputdState) -> std::collections::BTreeSet<String> {
-        fn walk(value: &serde_json::Value, names: &mut std::collections::BTreeSet<String>) {
-            match value {
-                serde_json::Value::Object(fields) => {
-                    for (name, child) in fields {
-                        names.insert(name.clone());
-                        walk(child, names);
-                    }
-                }
-                serde_json::Value::Array(items) => {
-                    for item in items {
-                        walk(item, names);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let mut names = std::collections::BTreeSet::new();
-        walk(&parse_snapshot_json(&state.snapshot_json()), &mut names);
-        names
-    }
-
     #[test]
     fn sched_policy_is_unknown_until_main_latches_the_kernels_answer() {
         let state = OutputdState::new(&test_config());
@@ -1459,103 +1446,6 @@ pub(crate) mod tests {
             state.snapshot_json().contains(r#""sched_policy":"fifo""#),
             "the first latch is the process's answer"
         );
-    }
-
-    #[test]
-    fn snapshot_json_emits_every_key_the_python_status_consumers_read() {
-        // jasper/runtime/audio_validation.py, jasper/cli/doctor/audio_runtime_outputd.py,
-        // jasper/control/state_aggregate.py (/state) and
-        // jasper/control/audio_health.py (the Audio view) read STATUS through
-        // fail-soft `.get()` chains, so a renamed key never throws — it degrades
-        // to null and quietly blanks a check. Names only: WHERE each key sits is
-        // pinned on the Python side, by
-        // `test_python_status_reads_match_the_rust_emitters_nesting` in
-        // tests/test_wire_contracts.py. Built on the box shape
-        // that emits every optional block (chip-reference writer armed, UDP
-        // reference target set) so no key is missing merely because its
-        // section was not reached.
-        let cfg = Config {
-            chip_ref_pcm: Some("plughw:CARD=Array,DEV=0".to_string()),
-            reference_udp_target: Some("127.0.0.1:9891".to_string()),
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
-        state.mark_chip_ref_writer_active(true);
-        state.mark_chip_ref_write(ChipRefWrite {
-            frames_written: 320,
-            delay_frames: Some(400),
-            reference_sequence: 1,
-            ..ChipRefWrite::default()
-        });
-
-        let names = snapshot_key_names(&state);
-        for key in [
-            "backend",
-            "sink_mode",
-            "content",
-            "deaf",
-            "mix",
-            "clipped_samples",
-            "tts",
-            "watchdog",
-            "last_progress_age_ms",
-            "dac",
-            "pcm",
-            "sample_rate",
-            "period_frames",
-            "buffer_frames",
-            "frames_written",
-            "xrun_count",
-            "reference_outputs",
-            "speaker_reference_source",
-            "speaker_reference_active",
-            "speaker_reference_channels",
-            "udp_target",
-            "chip_ref_pcm",
-            "chip_ref_sample_rate",
-            "chip_ref_period_frames",
-            "chip_ref_buffer_frames",
-            "chip_ref_writer",
-            "desired",
-            "enabled",
-            "active",
-            "status",
-            "open_error_count",
-            "retry_count",
-            "queue_depth_periods",
-            "queued_frames",
-            "write_underrun_count",
-            "write_xrun_count",
-            "write_recovery_count",
-            "write_error_count",
-            "dropped_periods_due_to_full_queue",
-            "dropped_periods_due_to_disconnected_writer",
-            "dropped_periods_while_unavailable",
-            "last_write_age_ms",
-            "last_enqueued_reference_sequence",
-            "last_written_reference_sequence",
-            "reference_sequence_lag",
-            "recent_writes",
-            "recent_writes_capacity",
-            "age_ms",
-            "snd_pcm_delay_frames",
-            "snd_pcm_delay_ms",
-            "snd_pcm_delay_sample_age_ms",
-            "aec_clock",
-            "chip_ref_sro_ppm",
-            "sro_estimator_status",
-            "verdict",
-            "verdict_reason",
-            "latency",
-            "dac_presentation_ms",
-            "playback_queue_ms",
-            "chip_ref_queue_ms",
-        ] {
-            assert!(
-                names.contains(key),
-                "outputd STATUS no longer emits {key:?}; emitted {names:?}"
-            );
-        }
     }
 
     #[test]

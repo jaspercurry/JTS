@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from jasper.platform.atomic_io import atomic_write_json
 from jasper.platform.json_fields import utc_now_iso
+from .catalog import provider_by_id, resolve
 
 # httpx is imported lazily inside the fetch helpers — this module is
 # imported at the top of the /voice wizard (for its cache readers),
@@ -186,45 +187,61 @@ def fetch_provider_model_ids(
 
     import httpx  # lazy — see import comment at top of module
 
+    entry = provider_by_id(provider_id)
+    if entry is None:
+        raise ModelDiscoveryError(f"unsupported provider {provider_id!r}")
     own_client = http is None
     client = http or httpx.Client(timeout=_discovery_timeout())
     try:
-        if provider_id in {"openai", "openai_live"}:
-            data = _safe_get_json(
-                client,
-                "https://api.openai.com/v1/models",
-                headers={"Authorization": f"Bearer {api_key}"},
-            )
-            return _openai_voice_model_ids(data, live=provider_id == "openai_live")
-        if provider_id == "gemini":
-            models: list[str] = []
-            page_token = ""
-            while True:
-                params = {"pageSize": "1000"}
-                if page_token:
-                    params["pageToken"] = page_token
-                data = _safe_get_json(
-                    client,
-                    "https://generativelanguage.googleapis.com/v1beta/models",
-                    headers={"x-goog-api-key": api_key},
-                    params=params,
-                )
-                models.extend(_gemini_live_model_ids(data))
-                page_token = str(data.get("nextPageToken") or "")
-                if not page_token:
-                    break
-            return _dedupe_preserving_order(models)
-        if provider_id == "grok":
-            data = _safe_get_json(
-                client,
-                "https://api.x.ai/v1/models",
-                headers={"Authorization": f"Bearer {api_key}"},
-            )
-            return _grok_voice_model_ids(data)
+        models: tuple[str, ...] = resolve(entry.model_lister)(client, api_key)
+        return models
     finally:
         if own_client:
             client.close()
-    raise ModelDiscoveryError(f"unsupported provider {provider_id!r}")
+
+
+def _openai_models(client: httpx.Client, api_key: str) -> dict[str, Any]:
+    return _safe_get_json(
+        client,
+        "https://api.openai.com/v1/models",
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+
+def list_openai_realtime_models(client: httpx.Client, api_key: str) -> tuple[str, ...]:
+    return _openai_voice_model_ids(_openai_models(client, api_key))
+
+
+def list_openai_live_models(client: httpx.Client, api_key: str) -> tuple[str, ...]:
+    return _openai_voice_model_ids(_openai_models(client, api_key), live=True)
+
+
+def list_gemini_models(client: httpx.Client, api_key: str) -> tuple[str, ...]:
+    models: list[str] = []
+    page_token = ""
+    while True:
+        params = {"pageSize": "1000"}
+        if page_token:
+            params["pageToken"] = page_token
+        data = _safe_get_json(
+            client,
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": api_key},
+            params=params,
+        )
+        models.extend(_gemini_live_model_ids(data))
+        page_token = str(data.get("nextPageToken") or "")
+        if not page_token:
+            return _dedupe_preserving_order(models)
+
+
+def list_grok_models(client: httpx.Client, api_key: str) -> tuple[str, ...]:
+    data = _safe_get_json(
+        client,
+        "https://api.x.ai/v1/models",
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+    return _grok_voice_model_ids(data)
 
 
 def load_cache(path: str = DEFAULT_CACHE_PATH) -> dict[str, DiscoverySnapshot]:

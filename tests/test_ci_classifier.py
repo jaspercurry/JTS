@@ -63,10 +63,9 @@ _PACKAGE_MD = "jasper/mics/README.md"
         ("docs", "pull_request", (_DOC,)),
         ("docs", "pull_request", ("docs/bass-extension-waves/protocol.md",)),
         ("docs", "pull_request", ("README.md", "AGENTS.md", ".github/CONTRIBUTING.md")),
-        ("docs", "pull_request", ("docs/changelog.md", ".github/CODE_OF_CONDUCT.md")),
+        ("docs", "pull_request", ("docs/README.md", ".github/CODE_OF_CONDUCT.md")),
         ("docs", "pull_request", (".github/PULL_REQUEST_TEMPLATE.md",)),
-        ("docs", "pull_request", ("docs/doc-map.toml",)),
-        ("docs", "pull_request", (_DOC, "tests/test_docs_impact.py")),
+        ("docs", "pull_request", (_DOC, "tests/test_docs_linkcheck.py")),
         (
             "docs",
             "pull_request",
@@ -76,7 +75,6 @@ _PACKAGE_MD = "jasper/mics/README.md"
         ("full", "pull_request", ()),
         ("full", "pull_request", ("mystery/new-surface.txt",)),
         ("full", "pull_request", ("tests/test_landing_page_html.py",)),
-        ("full", "pull_request", ("tests/test_docs_impact.py",)),
         ("full", "pull_request", (_PAGE, "README.md")),
         ("full", "pull_request", (_PAGE, "jasper/control/server.py")),
         ("full", "pull_request", (_PAGE, "mystery/new-surface.txt")),
@@ -347,7 +345,7 @@ def _reads_landing(parts: tuple[str, ...]) -> bool:
 def _reads_a_document(parts: tuple[str, ...]) -> bool:
     if not parts:
         return False
-    return parts[-1].endswith(".md") or parts[-2:] == ("docs", "doc-map.toml")
+    return parts[-1].endswith(".md")
 
 
 @pytest.mark.parametrize(
@@ -358,7 +356,6 @@ def _reads_a_document(parts: tuple[str, ...]) -> bool:
         ('open(ROOT / Path("deploy/index.html"))', True, False),
         ('(ROOT / "docs" / "HANDOFF-x.md").read_text()', False, True),
         ('list((ROOT / "docs").rglob("HANDOFF-*.md"))', False, True),
-        ('(ROOT / "docs" / "doc-map.toml").read_text()', False, True),
         ('NOTE = "deploy/index.html"', False, False),
         ('NOTE = "docs/HANDOFF-x.md"', False, False),
     ],
@@ -439,7 +436,6 @@ def test_the_prose_registries_still_name_things_that_exist() -> None:
 
     for path in ci_classifier.DOCS_PROSE_FILES:
         assert (ROOT / path).is_file(), path
-    assert (ROOT / "docs" / "doc-map.toml").is_file()
     assert list((ROOT / "docs").rglob("*.md")), "no prose left under docs/"
 
 

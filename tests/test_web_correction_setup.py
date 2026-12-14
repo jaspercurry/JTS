@@ -114,6 +114,21 @@ def test_the_crossover_page_shell_copy_is_hardware_blind():
         assert not re.search(rf"\b{noun}s?\b", page), noun
 
 
+def test_the_crossover_page_serves_its_active_only_parts_hidden():
+    """A speaker with no active crossover must not see them before the first envelope."""
+    from html.parser import HTMLParser
+
+    parts: list[dict[str, str | None]] = []
+
+    class Parts(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if any(name == "data-active-only" for name, _ in attrs):
+                parts.append(dict(attrs))
+
+    Parts().feed(correction_crossover_flow.render_page("jts.local").decode())
+    assert len(parts) == 4 and all("hidden" in attrs for attrs in parts)
+
+
 def test_get_measurements_renders_independent_history_page():
     resp = _drive("/measurements/")
     assert b"200" in resp.split(b"\r\n", 1)[0]

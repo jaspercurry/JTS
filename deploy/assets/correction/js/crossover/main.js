@@ -31,6 +31,8 @@ const els = {
   captureStatus: document.getElementById('crossover-capture-status'),
   captureStop: document.getElementById('crossover-capture-stop'),
   status: document.getElementById('capture-status'),
+  runCard: document.getElementById('crossover-run'),
+  activeOnly: document.querySelectorAll('[data-active-only]'),
 };
 
 let envelope = null;
@@ -127,6 +129,15 @@ function renderRound(env) {
   els.roundSelect.value = selected;
   els.roundSelect.disabled = busy;
   renderRoundChoice();
+}
+
+// The active-only parts are served hidden. A speaker
+// with no active crossover (`screen: not_applicable`) keeps them hidden and
+// shows the run card only for a run.
+function renderKind(env) {
+  const active = env.active !== false;
+  for (const node of els.activeOnly) node.hidden = !active;
+  els.runCard.hidden = !active && !env.capture;
 }
 
 function renderSteps(steps) {
@@ -451,6 +462,7 @@ function render(env) {
   envelopeStale = false;
   if (takeAcknowledged && (humanHold(env.capture, env.pending) || !sessionBusy(env))) setStatus('');
   els.verdict.textContent = env.verdict_text || '';
+  renderKind(env);
   renderRound(env);
   renderApplied(env.applied);
   renderSteps(env.steps);

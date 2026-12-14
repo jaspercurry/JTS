@@ -123,10 +123,10 @@ Two operational notes:
     path must be one of the registered tests that directly reads it. Runs the
     complete landing contract bundle.
   - `docs` — at least one prose document (`docs/**.md`, a root operational
-    doc, `.github/PULL_REQUEST_TEMPLATE.md`, or `docs/doc-map.toml`) must be
+    doc, or `.github/PULL_REQUEST_TEMPLATE.md`) must be
     present and every companion path must be another such document or one of
     the registered tests that read documentation. Runs the documentation
-    contract bundle plus `docs-impact --validate-only`, the changed-Markdown
+    contract bundle, the changed-Markdown
     link check, and `ruff`. Note this is a *stricter* gate than the full farm
     for a prose change: `docs-links.yml` already fails on a broken internal
     link, but it is not a required check (branch protection requires only
