@@ -10,7 +10,6 @@ import asyncio
 import json
 import re
 import subprocess
-from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -21,148 +20,22 @@ from jasper.platform import wire
 from jasper.cli.aec_init import RECENT_WRITES_KEY, _reference_writes
 from jasper.mux import _CONTROL_VERBS
 
+from ._status_contract import contract_at, contract_key_names
+from .test_aec_init import RING_CAPACITY
+
 REPO = Path(__file__).resolve().parents[1]
 FANIN_STATE_RS = REPO / "rust" / "jasper-fanin" / "src" / "state.rs"
 FANIN_CONFIG_RS = REPO / "rust" / "jasper-fanin" / "src" / "config.rs"
 FANIN_MAIN_RS = REPO / "rust" / "jasper-fanin" / "src" / "main.rs"
-OUTPUTD_STATE_RS = REPO / "rust" / "jasper-outputd" / "src" / "state.rs"
-
-
-def _strip_comment_lines(text: str, *, markers: tuple[str, ...]) -> str:
-    return "\n".join(
-        line for line in text.splitlines()
-        if not line.lstrip().startswith(markers)
-    )
-
-
-# Source-derived fan-in subtrees may be opaque; outputd uses Rust-verified JSON.
-OPAQUE = "*"
-
-_RUST_FN_RE = re.compile(r"^(?P<indent> *)(?:pub )?fn (?P<name>\w+)[(<]", re.MULTILINE)
-
-#: One emitting step of a `String`-building writer, in source order.
-_RUST_EMIT_RE = re.compile(
-    r"""
-      \w+\.push_str\(r\#""(?P<obj>\w+)":\{"\#\)      # opens "key":{
-    | \w+\.push_str\(r\#""(?P<arr>\w+)":\["\#\)      # opens "key":[
-    | \w+\.push_str\(r\#""(?P<frag>\w+)":"\#\)       # "key": <opaque fragment>
-    | (?:push_str|format!)\(&?"\\"(?P<esc>\w+)\\":   # "key": built with format!
-    | \w+\.push\('(?P<open>\{)'\)
-    | \w+\.push\('(?P<close>[\}\]])'\)
-    | (?:self\.)?(?P<helper>push_\w+)\(\s*(?:&mut\s+)?\w+,\s*"(?P<key>\w+)"
-    | (?:self\.)?push_kv_\w+\(\s*(?:&mut\s+)?\w+,\s*(?P<dynamic>[a-z_][\w.]*)\s*,
-    | (?:self\.)?(?P<inline>push_\w+_json)\(\s*(?:&mut\s+)?\w+\s*\)
-    """,
-    re.VERBOSE,
-)
-
-
-def _rust_fn_bodies(src: str) -> dict[str, str]:
-    """Every `fn` body in rustfmt'd source, keyed by name."""
-    bodies: dict[str, str] = {}
-    lines = src.splitlines()
-    for match in _RUST_FN_RE.finditer(src):
-        start = src[: match.start()].count("\n")
-        close = f"{' ' * len(match.group('indent'))}}}"
-        for end in range(start + 1, len(lines)):
-            if lines[end] == close:
-                bodies[match.group("name")] = "\n".join(lines[start + 1 : end])
-                break
-    return bodies
-
-
-def _parse_rust_emitter(
-    body: str, node: dict, bodies: dict[str, str], seen: frozenset[str],
-) -> None:
-    stack = [node]
-    for match in _RUST_EMIT_RE.finditer(body):
-        top = stack[-1]
-        opened = match.group("obj") or match.group("arr")
-        if opened:
-            stack.append(top.setdefault(opened, {}))
-        elif match.group("frag"):
-            top.setdefault(match.group("frag"), {})[OPAQUE] = {}
-        elif match.group("esc"):
-            top.setdefault(match.group("esc"), {})
-        elif match.group("open"):
-            # An anonymous object: the payload's own opening brace, or one
-            # array element. Its keys belong to the node already on top.
-            stack.append(top)
-        elif match.group("close"):
-            if len(stack) > 1:
-                stack.pop()
-        elif match.group("helper"):
-            top.setdefault(match.group("key"), {})
-        elif match.group("dynamic"):
-            top[OPAQUE] = {}
-        elif match.group("inline"):
-            helper = bodies.get(match.group("inline"))
-            if helper and match.group("inline") not in seen:
-                _parse_rust_emitter(
-                    helper, top, bodies, seen | {match.group("inline")},
-                )
-
-
-def _merge_json_keys(value: object, tree: dict) -> None:
-    for node in value if isinstance(value, list) else [value]:
-        if isinstance(node, dict):
-            for key, child in node.items():
-                _merge_json_keys(child, tree.setdefault(key, {}))
-
-
-@lru_cache(maxsize=None)
-def _status_key_tree(path: Path) -> dict:
-    if path == OUTPUTD_STATE_RS:
-        tree: dict = {}
-        for line in (REPO / "tests/fixtures/outputd-snapshots.jsonl").read_text().splitlines():
-            _merge_json_keys(json.loads(line), tree)
-        return tree
-    src = path.read_text().split("#[cfg(test)]", 1)[0]
-    src = _strip_comment_lines(src, markers=("//",))
-    bodies = _rust_fn_bodies(src)
-    tree: dict = {}
-    _parse_rust_emitter(bodies["snapshot_json"], tree, bodies, frozenset())
-    return tree
-
-
-def _rust_emitted_json_keys(path: Path) -> set[str]:
-    """Every key name the emitter produces, at any depth — nesting flattened
-    away, which is all a consumer read through an already-pinned parent needs.
-    """
-    def flatten(node: dict) -> set[str]:
-        names: set[str] = set()
-        for name, child in node.items():
-            if name == OPAQUE:
-                continue
-            names.add(name)
-            names |= flatten(child)
-        return names
-
-    return flatten(_status_key_tree(path))
-
-
-def _emits_path(tree: dict, path: tuple[str, ...]) -> bool:
-    node = tree
-    for name in path:
-        if OPAQUE in node:
-            return True
-        if name not in node:
-            return False
-        node = node[name]
-    return True
 
 
 # ---------------------------------------------------------------------------
 # 1. fan-in STATUS JSON — Rust emitter vs Python consumers
 #
-# jasper-fanin answers `STATUS\n` on its control UDS with hand-rolled JSON.
-# Python consumers read it with fail-soft .get() chains, so a renamed Rust key
-# silently turns into None on /state, in the doctor, and in correction
-# integrity snapshots. outputd's half of this contract executes in its own
-# crate (`snapshot_json_emits_every_key_the_python_status_consumers_read` in
-# rust/jasper-outputd/src/state.rs); fan-in's own `#[test]`s pin its emitted
-# shape but never look at the Python call sites, so fan-in's emitter is
-# scanned HERE instead.
+# Each daemon's STATUS reply is read with fail-soft .get() chains, so a renamed
+# Rust key silently turns into None on /state and in the doctor. The daemons'
+# own tests commit the contract (`tests/_status_contract.py`); these check the
+# Python reads against it.
 #
 # Names only. These are the reads section 1b's AST walk cannot resolve —
 # per-input blocks keyed by a runtime label, payloads passed to another
@@ -187,8 +60,7 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
 
 
 def test_fanin_status_keys_match_python_consumers():
-    emitted = _rust_emitted_json_keys(FANIN_STATE_RS)
-    assert emitted, f"no JSON keys extracted from {FANIN_STATE_RS} — extractor broke?"
+    emitted = contract_key_names("fanin")
     problems: list[str] = []
     for consumer_rel, keys in FANIN_STATUS_CONSUMERS.items():
         src = (REPO / consumer_rel).read_text()
@@ -196,7 +68,7 @@ def test_fanin_status_keys_match_python_consumers():
             if key not in emitted:
                 problems.append(
                     f"{consumer_rel} reads STATUS key {key!r} that "
-                    "rust/jasper-fanin/src/state.rs no longer emits"
+                    "fan-in's STATUS contract does not list"
                 )
             if f'"{key}"' not in src and f"'{key}'" not in src:
                 problems.append(
@@ -213,8 +85,8 @@ def test_fanin_status_keys_match_python_consumers():
 # outputd's `aec_clock` at the top level while outputd nests it under
 # `reference_outputs`, and shipped null fields for months with the flat guard
 # green. This half walks each Python consumer's AST for the dotted paths it
-# reads out of a STATUS payload and asserts the emitter builds each one at
-# that depth. The flat check stays for what the walk cannot resolve — a
+# reads out of a STATUS payload and asserts the daemon's contract lists each
+# one at that depth. The flat check stays for what the walk cannot resolve — a
 # per-input read keyed by a runtime label, a payload handed to another
 # module's helper.
 # ---------------------------------------------------------------------------
@@ -355,8 +227,6 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
 }
 
-STATUS_RS = {"outputd": OUTPUTD_STATE_RS, "fanin": FANIN_STATE_RS}
-
 #: (consumer, dotted path) -> why a read of a path no daemon emits stands.
 #: Each entry fails once it stops being read, or once the daemon starts
 #: emitting the path — remove it then.
@@ -385,20 +255,16 @@ def test_python_status_reads_match_the_rust_emitters_nesting():
                 f"{consumer_rel} — its reads moved, or the roots did"
             )
         for daemon, paths in sorted(found.items()):
-            tree = _status_key_tree(STATUS_RS[daemon])
-            # The one way this guard passes vacuously: an OPAQUE at the root
-            # accepts every path under it.
-            assert OPAQUE not in tree, f"{daemon} emitter tree — extractor broke?"
             for path in sorted(paths):
                 dotted = ".".join(path)
-                if _emits_path(tree, path):
+                if contract_at(daemon, path) is not None:
                     continue
                 if (consumer_rel, dotted) in STATUS_PATH_EXCEPTIONS:
                     continue
                 problems.append(
                     f"{consumer_rel} reads STATUS path {dotted!r} that "
-                    f"{STATUS_RS[daemon].relative_to(REPO)} does not emit at "
-                    f"that depth — a silently null field"
+                    f"{daemon}'s STATUS contract does not list at that depth "
+                    f"— a silently null field"
                 )
     assert not problems, "\n".join(problems)
 
@@ -414,7 +280,7 @@ def test_status_path_exceptions_stay_accurate():
             f"read — dead entry; remove it."
         )
         for daemon in daemons:
-            assert not _emits_path(_status_key_tree(STATUS_RS[daemon]), path), (
+            assert contract_at(daemon, path) is None, (
                 f"exception ({consumer_rel}, {dotted}) ({reason}) IS emitted "
                 f"now — the contract is live; remove the exception."
             )
@@ -439,17 +305,9 @@ def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
     assert [write.sequence for write in writes] == [None, 1]
     assert [write.age_ms for write in writes] == [12, 4]
 
-    capacity = re.search(
-        r"pub const CHIP_REF_RECENT_WRITES: usize = (\d+);",
-        OUTPUTD_STATE_RS.read_text(),
-    )
-    fixture = re.search(
-        r"^RING_CAPACITY = (\d+)$",
-        (REPO / "tests" / "test_aec_init.py").read_text(),
-        re.MULTILINE,
-    )
-    assert capacity and fixture
-    assert capacity.group(1) == fixture.group(1)
+    snapshot = json.loads((REPO / "tests/fixtures/outputd-snapshots.jsonl").read_text().splitlines()[0])
+    capacity = snapshot["reference_outputs"]["chip_ref_writer"]["recent_writes_capacity"]
+    assert capacity == RING_CAPACITY
 
 
 
