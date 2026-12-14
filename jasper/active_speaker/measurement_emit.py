@@ -34,6 +34,7 @@ from jasper.active_speaker.profile import (
     ActiveSpeakerPreset, required_driver_roles,
 )
 from jasper.active_speaker.program_headroom import graph_headroom_db
+from jasper.active_speaker.rear_calibration import rear_off
 
 __all__ = [
     "MeasurementGraphProfile",
@@ -138,14 +139,15 @@ def require_candidate_speaker_identity(candidate: MeasuredCrossoverCandidate, pr
 def _front_drivers(candidate: MeasuredCrossoverCandidate) -> MeasuredCrossoverCandidate:
     """The timing take plays the front drivers its prediction models: no bass, the rear muted (#5632)."""
     rear = candidate.rear_calibration
-    return replace(candidate, bass_extension={}, rear_calibration={**rear, "rear_muted": True} if rear else {})
+    return replace(candidate, bass_extension={}, rear_calibration=rear_off(rear) if rear else {})
 
 
 def timing_candidate(candidate: MeasuredCrossoverCandidate, *, headroom_db: float) -> MeasuredCrossoverCandidate:
     """The front drivers at the candidate's level: its whole charge, ``headroom_db``, moves into the
-    trims, and the timing graph charges only what still peaks, so the take never plays louder than
-    the candidate. The dropped layers' cuts do not move, so at a cut it plays louder by that cut's
-    depth. See ADR-0345 and ADR-0385."""
+    trims, and the timing graph charges what still peaks, its muted rear stage read as playing, so the
+    take never plays louder than the candidate. The dropped layers' cuts do not move, so at a cut it
+    plays louder by that cut's depth; where the rear stage peaks again it plays quieter, and nothing
+    makes that up. See ADR-0345, ADR-0385 and ADR-0483."""
     front = _front_drivers(candidate)
     return replace(front, linearization={}, room_correction={}, blend_correction=(),
                    role_attenuations_db={role: gain - headroom_db for role, gain in candidate.role_attenuations_db.items()})

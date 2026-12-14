@@ -122,6 +122,8 @@ def audition_summary() -> dict[str, Any] | None:
 
 
 def rear_compare_yaml(applied_yaml: str, *, rear_muted: bool, trim_db: float) -> str:
+    """The applied graph with every rear output muted as ``rear_calibration.rear_off`` mutes it, edited
+    in the durable graph's own bytes: On is exactly what is applied and the front drivers do not move."""
     # float(), not just a bound check: a numpy scalar passes every comparison and
     # then the YAML dumper cannot represent it.
     trim_db = float(trim_db)

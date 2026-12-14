@@ -285,7 +285,8 @@ def test_the_preview_answers_the_program_charge_judge_answers(tmp_path, capsys, 
     preview = _preview(tmp_path, capsys, {"rear_calibration": {**document, "rear_muted": rear_muted}}, root)
     assert tune.main(["check", str(tmp_path / "document.json"), "--round", str(root)]) == 0
     assert preview["program_charge_db"] == json.loads(capsys.readouterr().out)["program_charge_db"]
-    assert (preview["program_charge_db"] > 0) == (not rear_muted)
+    # A muted rear stage is charged as if it plays (ADR-0483).
+    assert preview["program_charge_db"] > 0
 
 
 def test_pair_takes_share_a_window_and_remove_each_clock_shift():
