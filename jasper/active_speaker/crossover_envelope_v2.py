@@ -193,7 +193,8 @@ def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
             action = _retake_action() if live else None
     if live and action:
         action = {**action, "show_during_capture": True}
-    return action
+    # An ended run's next step is a new round: Start over clears the failure.
+    return action if live or action else _reset_action()
 
 
 def _failure_envelope(code: str, status: Mapping[str, Any]) -> dict[str, Any]:

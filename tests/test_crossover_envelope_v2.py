@@ -261,18 +261,19 @@ def test_a_row_with_no_action_of_its_own_offers_a_cli_the_button_its_failure_scr
 
 
 @pytest.mark.parametrize("capture_status, expected_action", [
-    ("awaiting_capture", "crossover_v2_retake"), ("failed", None), (None, None),
+    ("awaiting_capture", "crossover_v2_retake"), ("failed", "reset"), (None, "reset"),
 ])
 def test_retaking_a_failure_requires_a_live_run(capture_status, expected_action):
+    """An ended run's failure offers Start over in place of the retake."""
     capture = {"status": capture_status} if capture_status else None
     env = build_crossover_envelope_v2({
         **_status(failure={"code": "agc_behavioral_fail"}), "capture": capture,
     })
-    action = env["next_action"] or {}
-    assert action.get("id") == expected_action
-    assert env["terminal_status"] == (None if expected_action else "failed")
-    assert env["capture"] == (capture if expected_action else None)
-    assert [nudge["code"] for nudge in env["nudges"]] == ([] if expected_action else ["run_failed"])
+    live = capture_status == "awaiting_capture"
+    assert (env["next_action"] or {}).get("id") == expected_action
+    assert env["terminal_status"] == (None if live else "failed")
+    assert env["capture"] == (capture if live else None)
+    assert [nudge["code"] for nudge in env["nudges"]] == ([] if live else ["run_failed"])
 
 
 @pytest.mark.parametrize("terminal, fault", [
