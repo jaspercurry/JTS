@@ -21,6 +21,7 @@ globalThis.clearTimeout = (id) => {
 
 let served = {};
 let fetches = 0;
+let failing = false;
 const { schedulePoll, render, refresh, elements } = await crossoverMainModule({
   documentOptions: {
     addEventListener(name, fn) {
@@ -28,7 +29,11 @@ const { schedulePoll, render, refresh, elements } = await crossoverMainModule({
     },
   },
   extraStubs: {
-    getJSON: async () => { fetches += 1; return structuredClone(served); },
+    getJSON: async () => {
+      if (failing) throw new Error("down");
+      fetches += 1;
+      return structuredClone(served);
+    },
     postJSON: async () => ({}),
   },
   exportNames: ["schedulePoll", "render", "refresh"],
@@ -94,4 +99,23 @@ await refresh();
 assert.equal(elements.get("crossover-verdict").textContent, "two", "changed envelope renders");
 assert.equal(fetches, 3);
 
-console.log(JSON.stringify({ ok: true, passed: 21 }));
+// After a failed fetch (retry delay), the same envelope arms its own cadence again, not the retry delay.
+const fire = async () => { timers.splice(0).at(-1).fn(); await new Promise((resolve) => setImmediate(resolve)); };
+for (const [env, cadence] of [
+  [{screen: "measure", busy: true, steps: [], nudges: []}, 1500],
+  [{screen: "finished", steps: [], nudges: []}, 1500],
+  [{screen: "not_applicable", steps: [], nudges: []}, 5000],
+]) {
+  served = env;
+  await refresh();
+  failing = true;
+  await fire();
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, 5000);
+  failing = false;
+  await fire();
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, cadence);
+}
+
+console.log(JSON.stringify({ ok: true, passed: 24 }));
