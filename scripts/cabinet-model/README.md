@@ -130,3 +130,10 @@ Levels are predict.py's: per unit front drive, 0 dB = the front woofer alone, on
 - Step 5 checks the model against gated takes from the gate's 1/T to 600 Hz only.
 
 Related: #5684 (near-field takes in the web flow), #5692 (shaped bass boost).
+
+## The box rule (no Boundary Lab needed)
+
+`box-path.py` is a separate, small model: it solves steady flow around a plain box and prints the
+acoustic path between a front and a rear woofer. It is where the 0.69 in the speaker's rear recipe
+comes from ([ADR-0479](../../docs/adr/0479-the-cardioid-is-computed-from-the-cabinet.md)). It needs
+only numpy. It reads no capture.
