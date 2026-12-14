@@ -158,7 +158,7 @@ def _format_phy_regdom_detail(phy_countries: dict[str, str]) -> str:
 
 def _cached_nmcli_active(nmcli: str) -> subprocess.CompletedProcess:
     """``nmcli connection show --active``, memoized: check_wifi_guardian,
-    check_wifi_link_local_ipv6 and check_usbnet_nm_profile each want the
+    check_wifi_link_local_ipv6 and _usbnet_nm_profile each want the
     active-connection table, so one process serves all three per run."""
     return evidence.get(
         "nmcli_active",
@@ -613,8 +613,7 @@ def _udc_present() -> bool:
         return False
 
 
-@doctor_check()
-def check_usbnet_address_plan() -> CheckResult:
+def _usbnet_address_plan() -> CheckResult:
     """The persisted plan and its two installed projections must agree."""
 
     label = "USB network address plan"
@@ -670,8 +669,7 @@ def check_usbnet_address_plan() -> CheckResult:
     )
 
 
-@doctor_check()
-def check_usbnet_interface() -> CheckResult:
+def _usbnet_interface() -> CheckResult:
     """The usb0 NCM interface must use its plan-derived management /30.
 
     ``jasper-usbgadget-up`` composes ``ncm.usb0`` whenever
@@ -681,7 +679,7 @@ def check_usbnet_interface() -> CheckResult:
     *network* consequence: ``u_ether`` registers the ``usb0`` netdev at
     gadget-BIND time (not host-attach time), so on a bound gadget ``usb0``
     exists regardless of whether a laptop is plugged in, and NetworkManager's
-    ``jts-usb`` profile (see check_usbnet_nm_profile) should have put the
+    ``jts-usb`` profile (see _usbnet_nm_profile) should have put the
     plan-derived /30 on it. A missing ``usb0`` while the network is wanted AND a
     UDC exists therefore means the compose/bind FAILED — a real problem, not
     "nothing plugged in". No carrier on an existing ``usb0`` is the normal
@@ -785,7 +783,7 @@ def check_usbnet_interface() -> CheckResult:
             f"{USBNET_IFACE} present but missing {plan.device_cidr} — "
             f"observed: {addr_proc.stdout.strip() or '(no address)'}. Check "
             f"`nmcli connection show {USBNET_NM_PROFILE}` and "
-            "check_usbnet_nm_profile.",
+            "_usbnet_nm_profile.",
             reason=REASON_USBNET_ADDR_MISSING,
         )
     carrier_path = USBNET_SYS_CLASS_NET / USBNET_IFACE / "carrier"
@@ -809,8 +807,7 @@ def check_usbnet_interface() -> CheckResult:
     )
 
 
-@doctor_check()
-def check_usbnet_nm_profile() -> CheckResult:
+def _usbnet_nm_profile() -> CheckResult:
     """The ``jts-usb`` NetworkManager profile must be the one bound to
     usb0 — not some other/ad-hoc profile — whenever usb0 exists.
 
@@ -869,8 +866,7 @@ def check_usbnet_nm_profile() -> CheckResult:
     return CheckResult(label, "ok", f"{USBNET_NM_PROFILE} active on {USBNET_IFACE}")
 
 
-@doctor_check()
-def check_usbnet_dhcp_unit() -> CheckResult:
+def _usbnet_dhcp_unit() -> CheckResult:
     """jasper-usbnet-dhcp.service's active state must be coherent with
     whether usb0 exists.
 
@@ -922,8 +918,7 @@ def check_usbnet_dhcp_unit() -> CheckResult:
     )
 
 
-@doctor_check()
-def check_usbnet_management_probe() -> CheckResult:
+def _usbnet_management_probe() -> CheckResult:
     """Probe the USB interface's observed IPv4 address under the speaker's
     hostname, exercising nginx's USB binding and the management host guard.
     """
@@ -988,4 +983,33 @@ def check_usbnet_management_probe() -> CheckResult:
     return CheckResult(
         label, "fail", f"HTTP {status} ({detail}){hint}",
         reason=REASON_USBNET_PROBE_HTTP_ERROR,
+    )
+
+
+_USBNET_STAGES = (
+    _usbnet_address_plan,
+    _usbnet_interface,
+    _usbnet_nm_profile,
+    _usbnet_dhcp_unit,
+    _usbnet_management_probe,
+)
+
+
+@doctor_check()
+def check_usb_management_network() -> CheckResult:
+    """One row for the USB management network: plan, usb0 address, NM
+    profile, DHCP unit and the HTTP probe, in that order. The first `fail`
+    (else the first `warn`) reports; ``evidence`` carries every stage's
+    status."""
+    results = [stage() for stage in _USBNET_STAGES]
+    worst = next(
+        (r for status in ("fail", "warn") for r in results if r.status == status),
+        results[1],
+    )
+    return CheckResult(
+        "USB management network",
+        worst.status,
+        f"{worst.name}: {worst.detail}",
+        reason=worst.reason,
+        evidence={r.name: r.status for r in results},
     )
