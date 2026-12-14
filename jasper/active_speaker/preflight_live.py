@@ -23,11 +23,10 @@ from .candidate_parts import named_base
 from .commission_wiring import commissioning_spl_ceiling_db
 from .crossover_v2.conductor_context import published_driver_caps, resolve_conductor_context
 from .crossover_v2.refusal_copy import REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, CrossoverV2Refused
-from .design_draft import load_design_draft
 from .measured_crossover_candidate import MeasuredCrossoverCandidate
 from .measurement_programs import BASE_CANDIDATE, PURPOSE_REAR, candidate_identity, near_field_drivers
 from .preflight import PreflightFacts, PreflightIssue
-from .rear_seed import rear_seed_undeclared
+from .rear_recipe import rear_recipe_undeclared
 from .setup_status import conductor_status
 
 
@@ -85,7 +84,7 @@ def read_preflight_facts(
     if output_volume.get("muted"):
         log_event(logging.getLogger(__name__), "active_speaker.measurement_output_muted", fields=output_volume)
     geometry, geometry_unreadable = _declared_geometry()
-    # The rear seed is read from a pair round, computed from the draft and the room it banks (ADR-0425).
+    # A pair round's contract computes the rear recipe from the cabinet it banks (ADR-0479).
     pair_take = any(PURPOSE_REAR in stop.purposes and stop.regime == REGIME_BRANCHES and not stop.pose.driver
                     for stop in plan.stops)
     return PreflightFacts(
@@ -95,7 +94,7 @@ def read_preflight_facts(
         mic_identified=bool(device is not None and device.model_key),
         mic_sensitivity=resolved_household_sensitivity(device) if device is not None else None,
         geometry_unreadable=geometry_unreadable,
-        rear_seed_undeclared=(tuple(rear_seed_undeclared(load_design_draft(computed=False), geometry))
+        rear_recipe_undeclared=(tuple(rear_recipe_undeclared(geometry))
                               if pair_take and geometry_unreadable is None else ()),
         commissioning_stop_db_spl=stop, mover=plan.mover, issues=tuple(issues),
         declared_target_ids=tuple(context.role_targets) if context is not None else None,

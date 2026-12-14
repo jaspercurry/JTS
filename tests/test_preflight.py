@@ -21,13 +21,13 @@ from jasper.active_speaker.capture_schedule import prepare_plan_captures, run_pr
 from jasper.active_speaker.crossover_v2.refusal_copy import (
     REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED,
     REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, TEMPLATE_HARD_STOP, CrossoverV2Refused,
-    rear_seed_undeclared_message,
+    rear_recipe_undeclared_message,
 )
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.measurement_programs import REGIME_BRANCHES, Pose, available_presets, preset, run_preset
 from jasper.active_speaker.preflight import PreflightFacts, PreflightIssue, preflight
 from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
-from jasper.active_speaker.rear_seed import REAR_SEED_GEOMETRY_UNDECLARED
+from jasper.active_speaker.rear_recipe import REAR_RECIPE_GEOMETRY_UNDECLARED
 from jasper.active_speaker.run_request import RunRequest
 from jasper.active_speaker import arm_walk, preflight_live
 from jasper.audio_measurement import measurement_geometry
@@ -41,7 +41,7 @@ from jasper.platform import control_client
 from jasper.web import correction_crossover_v2 as v2host
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_volume as v2volume
-from tests.active_speaker_fixtures import REAR_SEED_DRAFT, REAR_SEED_GEOMETRY, mono_output_topology, standard_design_draft
+from tests.active_speaker_fixtures import REAR_RECIPE_GEOMETRY, mono_output_topology, standard_design_draft
 from tests._log_events import event_field_maps
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_active_speaker_program_admission import _profile_and_targets
@@ -69,9 +69,9 @@ def ready_facts(plan, **changes):
     ), **changes)
 
 
-def _live_context(monkeypatch, topology, *, draft=REAR_SEED_DRAFT):
+def _live_context(monkeypatch, topology, *, geometry=REAR_RECIPE_GEOMETRY):
     """The context the door resolves for ``topology``, and the live readers its facts read: a ready
-    microphone, the declared room, and ``draft``'s declarations."""
+    microphone and the declared ``geometry``."""
     targets = active_driver_targets(topology)
     context = SimpleNamespace(
         topology=topology, safety_profile={}, preset=SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=85)),
@@ -81,10 +81,9 @@ def _live_context(monkeypatch, topology, *, draft=REAR_SEED_DRAFT):
                           if t.get("output_variant", "primary") == "primary"))
     for name, value in (("conductor_status", dict), ("resolve_conductor_context", lambda _status: context),
                         ("require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2")),
-                        ("resolved_household_sensitivity", lambda _device: _MIC), ("read_output_volume", dict),
-                        ("load_design_draft", lambda **_kwargs: draft)):
+                        ("resolved_household_sensitivity", lambda _device: _MIC), ("read_output_volume", dict)):
         monkeypatch.setattr(preflight_live, name, value)
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", lambda *_args: REAR_SEED_GEOMETRY)
+    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", lambda *_args: geometry)
     return context
 
 
@@ -220,13 +219,13 @@ def test_preflight_requires_declared_capture_targets(monkeypatch, tuning_profile
     ("session", "rear/pair", True), ("dry_run", "rear/pair", True), ("dry_run", "rear/express", False),
     ("dry_run", "rear/seat", False), ("dry_run", "front_rear/express", False),
 ])
-def test_a_pair_take_refuses_before_it_composes_while_a_rear_seed_input_is_undeclared(
+def test_a_pair_take_refuses_before_it_composes_while_a_rear_recipe_input_is_undeclared(
         monkeypatch, tuning_profile, door, program, refused):
-    """A pair round computes its rear seed from the spacing and placement it banks (ADR-0425), so the
+    """A pair round computes its rear recipe from the cabinet it banks (ADR-0479), so the
     session door and the dry run refuse a pair take while one is undeclared, naming the field, before any
-    program is composed or played. A summed rear take and a speaker take read no seed."""
+    program is composed or played. A summed rear take and a speaker take read no recipe."""
     topology = _rear_pair("mono")[1]
-    context = _live_context(monkeypatch, topology, draft={"manual_settings": {}})
+    context = _live_context(monkeypatch, topology, geometry=replace(REAR_RECIPE_GEOMETRY, cabinet_width_m=None))
     candidate = _room_candidate(tuning_profile)
     monkeypatch.setattr(preflight_live, "named_base", lambda name, **_: SimpleNamespace(candidate=candidate, fingerprint=name))
     asked = {"program": program, **({"candidates": [candidate.fingerprint]} if program == "front_rear/express" else {})}
@@ -244,9 +243,9 @@ def test_a_pair_take_refuses_before_it_composes_while_a_rear_seed_input_is_undec
         monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
         report = tune_run.preflight_run(RunRequest.from_mapping(asked))
         answered = [(issue.code, issue.detail, issue.next_action)
-                    for issue in report.issues if issue.code == REAR_SEED_GEOMETRY_UNDECLARED]
-    code = REAR_SEED_GEOMETRY_UNDECLARED
-    assert answered == ([(code, rear_seed_undeclared_message(["rear_woofer_spacing_mm"]),
+                    for issue in report.issues if issue.code == REAR_RECIPE_GEOMETRY_UNDECLARED]
+    code = REAR_RECIPE_GEOMETRY_UNDECLARED
+    assert answered == ([(code, rear_recipe_undeclared_message(["cabinet_width_m"]),
                           REASON_REGISTRY[code].next_action)] if refused else [])
     assert bool(priced) is not refused
 

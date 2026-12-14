@@ -424,16 +424,12 @@ def contract_sources(round_: Path | RoundInputs, *, set_id: str | None = None) -
     # A banked file that is not one JSON object is still the round's candidate: no judge reopens it,
     # so each refuses it by this code. Only a round that banked none has no base.
     candidate = (_read_json_mapping(path) or {"code": "candidate_malformed"}) if path.is_file() else {}
-    # The rear seed reads the round's rear views: its bank's copy, or the file a bank reads while it banks (ADR-0425).
-    rear = packet.get("rear")
-    if not isinstance(rear, list):
-        rear = [view] if (view := _read_json_mapping(view_path(inputs, REAR_ARTIFACT))) else []
     return {"candidate": candidate,
             "manifest": with_records(inputs.session_dir, manifest) if manifest else {},
             **{f"room_{section}": room.get(section, {})
                for section in ("median", "ceiling")},
             # An unreadable file reads as undeclared here; the evidence packet's block names it (ADR-0388).
-            "rear_views": rear, "declared_geometry": read_declared_geometry(inputs.declared_geometry_path)[0]}
+            "declared_geometry": read_declared_geometry(inputs.declared_geometry_path)[0]}
 
 
 #: The round directory's packet names another round (or none), so its bass evidence is not this round's.

@@ -20,7 +20,7 @@ from jasper.platform.json_fields import sha256_file
 from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.snr_policy import band_snr_verdicts, framed_ambient_band_report
 from jasper.cli import tune
-from tests.active_speaker_fixtures import rear_seed_document
+from tests.active_speaker_fixtures import rear_recipe_document
 from tests.room_median_fixture import room_median_document
 from tests.test_active_speaker_crossover_v2_round_views import gate_sweep_round as gate_sweep_round
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
@@ -110,7 +110,7 @@ def test_band_payloads_name_the_registry_edges(builder, ladder, rows_key, edge_k
         payload, _ = result
         if builder == "rear_preview":
             takes = rear_views.pair_takes([{"branch_diagnostic": _branch_diagnostic(), "pose_kind": "bearing"}])
-            payload = rear_preview._position(takes, payload, rear_seed_document())
+            payload = rear_preview._position(takes, payload, rear_recipe_document())
         else:
             low, high = payload["coverage_hz"]
             expected = tuple((lo, hi) for lo, hi in expected if lo >= low and hi <= high)

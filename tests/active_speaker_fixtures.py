@@ -19,7 +19,7 @@ from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, build_desig
 from jasper.active_speaker.driver_safety import driver_research_targets
 from jasper.active_speaker.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
 from jasper.active_speaker.profile import required_driver_roles
-from jasper.active_speaker.rear_seed import rear_seed
+from jasper.active_speaker.rear_recipe import rear_recipe
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_hardware import dac as dac_registry
 from jasper.cli import tune_document
@@ -33,20 +33,20 @@ from jasper.audio_routes.output_topology import (
 )
 
 
-#: A jts3-like cardioid cabinet: woofers 330 mm apart, the front panel 0.5 m from the wall.
-REAR_SEED_DRAFT = {"manual_settings": {"rear_woofer_spacing_mm": 330.0}}
-REAR_SEED_GEOMETRY = DeclaredGeometry(speaker_height_m=0.84, mic_height_m=0.84, distance_m=1.0,
-                                      cabinet_back_wall_m=0.2, cabinet_depth_m=0.3, toe_in_degrees=0.0)
+#: A bookshelf cardioid cabinet, its front panel 0.5 m from the wall.
+REAR_RECIPE_GEOMETRY = DeclaredGeometry(speaker_height_m=0.84, mic_height_m=0.84, distance_m=1.0,
+                                        cabinet_back_wall_m=0.2, cabinet_depth_m=0.3, cabinet_width_m=0.2,
+                                        cabinet_height_m=0.35, toe_in_degrees=0.0)
 
 
-def rear_seed_document(**overrides) -> dict:
-    """That cabinet's rear seed before any pair take, the document rear tests start from."""
-    return {**rear_seed(48000, draft=REAR_SEED_DRAFT, geometry=REAR_SEED_GEOMETRY, views=()), **overrides}
+def rear_recipe_document(**overrides) -> dict:
+    """That cabinet's one-sided rear recipe, the document rear tests start from."""
+    return {**rear_recipe(REAR_RECIPE_GEOMETRY, sides=1, sample_rate=48000), **overrides}
 
 
 def schema_one_rear_document() -> dict:
-    """The seed as a schema-1 section, the shape a tune applied before ADR-0480 stored."""
-    document = rear_seed_document()
+    """The recipe as a schema-1 section, the shape a tune applied before ADR-0480 stored."""
+    document = rear_recipe_document()
     del document["direct_allpass"], document["basis"]
     return {**document, "schema": 1, "case": "electrical_dsp", "phase_convention": "positive_delay_has_negative_phase",
             "common_delay_ms": 0.0, "front": {**document["rear"]["bass"], "filters": []},
@@ -56,8 +56,8 @@ def schema_one_rear_document() -> dict:
 
 def full_band_rear_document(bass: dict, cancellation: dict) -> dict:
     """A rear stage whose branches carry no filter, so their sum can peak over unity: each branch at
-    0 dB, in phase and undelayed, with ``bass`` and ``cancellation`` set on top."""
-    document = rear_seed_document()
+    0 dB, in phase and undelayed, with ``bass`` and ``cancellation`` set on top, and no direct all-pass."""
+    document = rear_recipe_document(direct_allpass=[])
     for name, fields in (("bass", bass), ("cancellation", cancellation)):
         document["rear"][name].update({"filters": [], "delay_ms": 0.0, "inverted": False, **fields})
     return document

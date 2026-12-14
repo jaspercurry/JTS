@@ -17,6 +17,7 @@ import pytest
 import yaml
 
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, unavailable
+from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.trusted_band import TrustedBand
 from jasper.active_speaker import rear_calibration as rear_cal
 from jasper.active_speaker.crossover_v2 import alignment_prescription as alignment
@@ -47,7 +48,7 @@ from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.design_draft import DESIGN_DRAFT_PATH_ENV, build_design_draft, design_draft_view
 from jasper.active_speaker.measurement_bass import BASS_BANDS_HZ
 from jasper.active_speaker.measurement_programs import programs_for_topology
-from jasper.active_speaker.rear_seed import REAR_SEED_GEOMETRY_UNDECLARED
+from jasper.active_speaker.rear_recipe import REAR_RECIPE_GEOMETRY_UNDECLARED, rear_recipe
 from jasper.active_speaker.round_packet import banked_evidence
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 from tests.crossover_v2_banked_round import store_banked_evidence
@@ -66,7 +67,7 @@ from tests.test_crossover_v2_room_prescription import _room_median
 from tests.test_crossover_v2_harmonic_evidence import _artifact, _bundle as harmonic_bundle
 from tests.run_manifest_fixture import write_manifest
 from tests.active_speaker_fixtures import (
-    REAR_SEED_DRAFT, base_is, bind_role_rows, mono_output_topology, rear_seed_document,
+    base_is, bind_role_rows, mono_output_topology, rear_recipe_document,
 )
 from jasper.active_speaker.crossover_v2.contract_short import short_section
 from jasper.active_speaker.crossover_v2.prescription_document import (
@@ -76,7 +77,7 @@ from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_p
 from jasper.active_speaker.candidate_bank import BankedCandidate, publish_authored_candidate
 from tests.test_rear_calibration import ACCEPTED, REFUSED
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
-from tests.test_round_views_rear import _PAIR_LEVEL_GAP_DB, packet_of, pair_round
+from tests.test_round_views_rear import packet_of, pair_round
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.crossover_v2_fixtures import _one_way_preset
 from tests.active_speaker_fixtures import _active_topology
@@ -86,9 +87,9 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 @pytest.mark.parametrize("layout,rear,digest", [
     ("mono", False, "0b489e3e6d9b093db6bbefb77079db2cf6d72322b32b9aaa5960a5fb12d8dbbd"),
-    ("mono", True, "b762aea22113b3d8cde8acd67d54f9c7c678e87f9c4e3754be9970dfe9aad7c5"),
+    ("mono", True, "711865f3c04c971bb806f5806bee0f190a57e977c04fc69c6ae9e32bcc00311c"),
     ("stereo", False, "5d42b0acaede7c5bb0108e94f247dd4c77b6fb7add9c386293dd5e758fc1610a"),
-    ("stereo", True, "32e3260a3204bb39dfe7589fd297f6c30dc724499204a5effdff3dc9f1c0fd8c"),
+    ("stereo", True, "caf589866a24696054106f856c1c4c1b43e693c2c0809429e84db2dbe1f67618"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -1078,7 +1079,7 @@ _EDGES = {
 def test_the_rear_contract_schema_and_the_reader_agree(name):
     """The same documents, good and bad, through the reader and the published schema."""
     edit, accepted = _EDGES[name]
-    document = rear_seed_document()
+    document = rear_recipe_document()
     edit(document)
     try:
         rear_cal.read_rear_calibration(document, sample_rate=48000)
@@ -1098,27 +1099,28 @@ def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
     room_contract = json.loads(capsys.readouterr().out)["contract"]
     assert {"schema", "bounds"} <= set(rear) & set(room_contract)
     # A contract that names no round reads no declaration, so its seed names each one.
-    assert rear["seed"] == unavailable(REAR_SEED_GEOMETRY_UNDECLARED, {"missing": [
-        "rear_woofer_spacing_mm", "cabinet_back_wall_m", "cabinet_depth_m", "toe_in_degrees"]})
+    assert rear["seed"] == unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": [
+        "cabinet_width_m", "cabinet_height_m", "cabinet_depth_m", "toe_in_degrees"]})
 
 
-@pytest.mark.parametrize("manual_settings", [REAR_SEED_DRAFT["manual_settings"], {}], ids=["declared", "undeclared"])
-def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys, monkeypatch, manual_settings):
-    """The seed reads the round's banked declarations and levels the rear woofer by its pair view; the bank's
-    stored contract digest carries the seed ``contract --round`` shows (ADR-0425)."""
+@pytest.mark.parametrize("declared", [True, False], ids=["declared", "undeclared"])
+def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys, monkeypatch, declared):
+    """The seed is the recipe of the round's banked cabinet and the base's sides; the bank's stored contract
+    digest carries the seed ``contract --round`` shows (ADR-0479)."""
     root = pair_round(tmp_path)
-    (root / DESIGN_DRAFT_FILENAME).write_text(json.dumps(
-        {"topology": _rear_pair("mono")[1].to_dict(), "manual_settings": manual_settings}))
+    geometry = DeclaredGeometry.load(root / "declared-geometry.json")
+    if not declared:
+        geometry = replace(geometry, cabinet_width_m=None)
+        geometry.save(root / "declared-geometry.json")
+    (root / DESIGN_DRAFT_FILENAME).write_text(json.dumps({"topology": _rear_pair("mono")[1].to_dict()}))
     base_is(monkeypatch, _candidate(preset=_rear_pair("mono")[0]))
     packet, _views = packet_of(root)
     assert tune.main(["schema", "--detail", "--round", str(root)]) == 0
     rear = json.loads(capsys.readouterr().out)["contracts"]["rear"]
-    if manual_settings:
-        seed = rear_cal.read_rear_calibration(rear["seed"], sample_rate=DEFAULT_SAMPLE_RATE)
-        assert seed["basis"] == {"trim_db": -_PAIR_LEVEL_GAP_DB, "level_gap_db": _PAIR_LEVEL_GAP_DB,
-                                 "level_gap_reason": ""}
+    if declared:
+        assert rear["seed"] == rear_recipe(geometry, sides=1, sample_rate=DEFAULT_SAMPLE_RATE)
     else:
-        assert rear["seed"] == unavailable(REAR_SEED_GEOMETRY_UNDECLARED, {"missing": ["rear_woofer_spacing_mm"]})
+        assert rear["seed"] == unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": ["cabinet_width_m"]})
     assert packet[EVIDENCE_KEY]["contracts"]["rear"] == contract_digests({"rear": rear})["rear"]
     assert contract_currency(round_inputs(root))["contract_current"] is True
     # The short answer starts the agent from the seed, the one document the rear door reads as it is.
@@ -1126,11 +1128,11 @@ def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys,
     printed = capsys.readouterr().out
     short = json.loads(printed)
     assert len(printed.encode()) / 4 < 1500
-    if manual_settings:
+    if declared:
         assert short["example"] == rear["seed"]
         rear_cal.read_rear_calibration(short["example"], sample_rate=DEFAULT_SAMPLE_RATE)
     else:
-        assert "example" not in short and short["seed"] == {"status": "unavailable", "reason": REAR_SEED_GEOMETRY_UNDECLARED}
+        assert "example" not in short and short["seed"] == {"status": "unavailable", "reason": REAR_RECIPE_GEOMETRY_UNDECLARED}
 
 
 def test_a_room_whose_round_names_no_sides_prints_no_example():

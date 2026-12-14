@@ -170,8 +170,6 @@ function detailsCard() {
   const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
     detailsIssues() && issueLines(),
     view.draft.targets.map(driverCard),
-    view.layout.choices.cardioid && field('Front-to-rear woofer spacing (mm)', manual.rear_woofer_spacing_mm,
-      value => edit(manual, 'rear_woofer_spacing_mm', value), { type: 'number' }),
     field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
     button('Save details', () => run(() => postJSON('./setup/details', { operator_inputs: inputs, manual_settings: manual, driver_styles: driverStyles }), 'Details saved.'), true));
   card.id = 'driver-safety-issues';
