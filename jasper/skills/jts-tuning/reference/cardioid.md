@@ -11,10 +11,10 @@ rear stage of every side; a stereo pair plays both rear woofers from it.
 1. With the person, declare five numbers: the cabinet's outside width, height
    and depth, its toe-in, and the gap from its back to the wall
    (`setup geometry set --cabinet-width-mm …`; `set` replaces the whole file).
-2. `fit rear --out <document.json>` computes the document (ADR-0479): no round,
-   no microphone. It prints each number and where it came from.
-3. `check`, `save`, then `apply` with the person's yes.
-4. The person listens; then measure at the seat, rear on against a fair "off".
+2. `fit rear --out <document.json>` computes the document (ADR-0479) with no
+   round or microphone, and prints each number and its source.
+3. `check`, `save`, `apply` (the person's yes), then refit the room. They
+   listen; then measure at the seat, rear on against a fair "off".
 
 ## The pattern factor `r`
 
@@ -48,16 +48,14 @@ reaches the seat: `r` = cos(toe-in + seat angle), at least 0.5. A brief field
 ## Where to judge it, and a fair "off"
 
 - A seat dip is a wall dip only when the wall geometry is declared.
-- Judge at the seat, with the cabinet at its wall. A near microphone or a
-  cabinet mid-room showed almost nothing. Never judge close behind the cabinet:
-  at 0.1 m a perfect cardioid dips only 2.3 dB.
+- Judge at the seat, cabinet at its wall; a near microphone or a mid-room
+  cabinet showed almost nothing. Never judge 0.1 m behind: a perfect cardioid
+  dips only 2.3 dB there.
 - Compare within one round: the wall dip's depth moved up to 5 dB between
   rounds. Prefer roughness (the curve against its one-octave trend, 80 to
   350 Hz): it repeated to ±0.2 dB, dip depth only to ±1.4 dB.
 - A rear-muted copy also changes the bass, so the ear hears tone, not pattern.
   For a fair "off", match its curve to the rear-on curve from 30 to 350 Hz at
   the seat (within about 1 dB) and play both in one round.
-
-Limits: only the wall behind is helped. Every number of the recipe is from a
-model until a real cabinet is measured in open space. Refit the room after any
-rear change.
+- Only the wall behind is helped. Each recipe number is from a model until a
+  real cabinet is measured in open space.
