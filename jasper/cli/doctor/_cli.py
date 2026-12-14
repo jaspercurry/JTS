@@ -23,6 +23,7 @@ import sys
 import time
 from types import SimpleNamespace
 
+from jasper.control.system_metrics import read_build_info
 from jasper.service_state.accounts import legacy_cache_path, registry_path
 from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
 from jasper.playback_state.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
@@ -43,6 +44,7 @@ from ...identity.speaker_name import runtime_name as _speaker_runtime_name
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.service_state.usage import DEFAULT_USAGE_DB
 
+from ._evidence import evidence
 from ._harness import run_async
 from ._registry import CORE_MODULES, MODULE_ROSTER
 from ._shared import (
@@ -61,15 +63,70 @@ from ._shared import (
 )
 
 
-# Verdict order for the table: worst first. Module grouping (roster order)
-# is kept within a band via Python's stable sort. The one sort both the ANSI
-# report and the /system dashboard's JSON payload use, so the dashboard (fed
-# entirely by _json_payload()) never needs its own copy.
+# Verdict order for the table: worst first, and within the fails a row that
+# blocked another (a cause, ADR-0488) before the rest. Module grouping (roster
+# order) is kept within a band via Python's stable sort. The one sort both the
+# ANSI report and the /system dashboard's JSON payload use, so the dashboard
+# (fed entirely by _json_payload()) never needs its own copy.
 _STATUS_BAND = {"fail": 0, "warn": 1, "skipped": 2, "ok": 3}
 
 
 def _worst_first(results: list[CheckResult]) -> list[CheckResult]:
-    return sorted(results, key=lambda r: _STATUS_BAND.get(r.status, 4))
+    causes = {r.evidence.get("blocked_by") for r in results}
+    return sorted(results, key=lambda r: (
+        _STATUS_BAND.get(r.status, 4), r.id not in causes,
+    ))
+
+
+def _verdict(counts: dict) -> tuple[int, str, str]:
+    """Exit code, colour and the one verdict sentence.
+
+    Silence leads, in the same phrase for a warn and a fail: the household
+    outcome is the same either way. Severity rides the WORDS — colour and
+    exit code keep their single meaning (red / 1 = something is broken), so
+    a parked box stays deployable (#2145)."""
+    fails, warns = counts["fails"], counts["warns"]
+    lead = "the speaker is silent — " if counts["speaker_silent"] else ""
+    if fails:
+        return 1, RED, f"{lead}{fails} failed, {warns} warning(s)."
+    if warns:
+        tail = "" if lead else " — non-critical"
+        return 0, YELLOW, f"{lead}{warns} warning(s){tail}."
+    return 0, GREEN, "all checks passed."
+
+
+def _header(results: list[CheckResult]) -> dict:
+    """What is deployed and what (re)started when. Reads the run's memo, so
+    it costs no probe a check already made. Never raises: a source that
+    fails leaves its value null. See ADR-0488."""
+    header: dict = {
+        "sha": None, "boot_at_epoch": None, "units": {},
+        "verdict": _verdict(summarize(results))[2],
+    }
+    try:
+        # systemd's *Monotonic stamps are CLOCK_MONOTONIC usec, time.monotonic()'s clock.
+        boot_at = time.time() - time.monotonic()
+        header["boot_at_epoch"] = round(boot_at, 3)
+        header["units"] = {
+            name: {
+                "active_since_epoch": (
+                    round(boot_at + mono / 1e6, 3)
+                    if (mono := rec.get("active_enter_timestamp_monotonic")) else None
+                ),
+                "n_restarts": rec.get("n_restarts") or 0,
+            }
+            for name, rec in (evidence.unit_states() or {}).items()
+        }
+        header["sha"] = read_build_info().get("JASPER_GIT_SHA") or None
+    except Exception:  # noqa: BLE001 — the header must not cost the report its verdict
+        pass
+    return header
+
+
+def _clock(epoch: float | None) -> str:
+    if epoch is None:
+        return "?"
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch))
 
 
 def render(
@@ -90,25 +147,27 @@ def render(
             "rows": len(results),
             "speaker_silent": silent,
         }))
-    # Silence leads the summary line, in the same phrase for a warn and a
-    # fail: the household outcome is the same either way. Severity rides the
-    # WORDS — colour and exit code keep their single meaning (red / 1 =
-    # something is broken), so a parked box stays deployable (#2145).
-    lead = "the speaker is silent — " if silent else ""
-    if fails:
-        exit_code, summary = 1, f"{RED}{lead}{fails} failed, {warns} warning(s).{RESET}"
-    elif warns:
-        tail = "" if silent else " — non-critical"
-        exit_code, summary = 0, f"{YELLOW}{lead}{warns} warning(s){tail}.{RESET}"
-    else:
-        exit_code, summary = 0, f"{GREEN}all checks passed.{RESET}"
-    print(summary)
-    print()
-    rows = (
-        [r for r in results if r.status in ("fail", "warn")]
-        if failing else results
+    exit_code, color, verdict = _verdict(counts)
+    print(f"{color}{verdict}{RESET}")
+    header = _header(results)
+    print(
+        f"{DIM}sha={header['sha'] or '?'} "
+        f"booted={_clock(header['boot_at_epoch'])}{RESET}"
     )
-    for r in _worst_first(rows):
+    started = sorted(
+        ((u["active_since_epoch"], name, u["n_restarts"])
+         for name, u in header["units"].items() if u["active_since_epoch"]),
+        reverse=True,
+    )[:5]
+    if started:
+        print(f"{DIM}last started: " + ", ".join(
+            f"{name} {_clock(at)}" + (f" ({n} restarts)" if n else "")
+            for at, name, n in started
+        ) + RESET)
+    print()
+    for r in _worst_first(results):
+        if failing and r.status not in ("fail", "warn"):
+            continue
         if r.status == "ok":
             color, mark = GREEN, "✓"
         elif r.status == "skipped":
@@ -126,8 +185,10 @@ def _json_payload(
     *,
     duration_sec: float | None = None,
 ) -> dict:
-    """The flat /system-dashboard schema — one row per check, worst first."""
+    """The report (``report.schema.json``): a header, the counts, one row per
+    check, worst first."""
     payload = {
+        "header": _header(results),
         **summarize(results),
         "generated_at_epoch": time.time(),
         "results": [check_row(r) for r in _worst_first(results)],

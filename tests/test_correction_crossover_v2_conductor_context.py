@@ -40,7 +40,7 @@ from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
 from tests._log_events import event_fields
 from tests.crossover_v2_fixtures import fake_measurement_mic
-from tests.active_speaker_fixtures import _active_topology, current_research
+from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, current_research, mono_output_topology
 from tests.test_active_speaker_protection_floor import _driver_research
 from jasper.active_speaker.measurement import active_driver_targets
 from tests.test_active_speaker_crossover_preview import _research as preview_research
@@ -138,6 +138,7 @@ def stereo_declaration(*, floors=(3000.0, 3000.0), caps=(-30.0, -30.0), sweeps=(
 # stub below replaces the module attributes — the W6.5 context-caps test
 # restores them so the true resolver runs against a real profile.
 _REAL_RESOLVE_PRESET = commission_wiring.resolve_capture_preset
+_REAL_LOAD_DESIGN_DRAFT = design_draft.load_design_draft
 _REAL_RESOLVE_CEILINGS = excitation_safety_plan_mod.resolve_driver_excitation_ceilings
 _REAL_SWEEP_DURATION_LIMIT = excitation_safety_plan_mod.effective_sweep_duration_limit_s
 
@@ -212,8 +213,6 @@ def _passive_status(topology: OutputTopology) -> dict[str, Any]:
 @pytest.fixture
 def _passive_topology(monkeypatch) -> OutputTopology:
     """The autouse stubs, re-pointed at a ``full_range_passive`` box."""
-    from tests.active_speaker_fixtures import mono_output_topology
-
     topology = mono_output_topology(mode="full_range_passive")
     _patch_topology(monkeypatch, topology)
     # The REAL resolver over the real topology: never the bundled 2-way preset
@@ -240,6 +239,22 @@ def test_a_subless_passive_speaker_opens_a_session(monkeypatch, _passive_topolog
     assert [rb.role for rb in context.roles_bands] == ["full_range"]
     assert context.role_channels == {"full_range": 0}
     assert set(context.driver_caps_dbfs) == {"full_range"}
+
+
+@pytest.mark.parametrize("layout", ["stereo", "mono"])
+def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_path, layout):
+    """ADR-0485: nothing declared opens the session with the role's band, the protocol's sweep,
+    no protective filter and the class figure, full scale (ADR-0486)."""
+    topology = _full_range_stereo() if layout == "stereo" else mono_output_topology(mode="full_range_passive")
+    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", _REAL_RESOLVE_PRESET)
+    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "draft.json"))
+    context = _open_with_real_readers(monkeypatch, topology, None, _passive_status(topology))
+
+    assert context.driver_caps_dbfs == {"full_range": 0.0}
+    assert context.driver_sweep_duration_limits_s == {"full_range": 6.0}
+    assert {key: (band.lower_hz, band.upper_hz) for key, band in context.driver_bands.items()} == {
+        "full_range": (20.0, 20000.0)}
+    assert confirmed_protection_sections(context.safety_profile, context.role_targets) == {"full_range": ()}
 
 
 @pytest.mark.parametrize(
@@ -689,7 +704,8 @@ def test_a_run_needs_no_saved_level(monkeypatch):
 def _open_with_real_readers(monkeypatch, topology, view, status):
     monkeypatch.setattr(excitation_safety_plan_mod, "resolve_driver_excitation_ceilings", _REAL_RESOLVE_CEILINGS)
     monkeypatch.setattr(excitation_safety_plan_mod, "effective_sweep_duration_limit_s", _REAL_SWEEP_DURATION_LIMIT)
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
+    monkeypatch.setattr(design_draft, "load_design_draft",
+                        _REAL_LOAD_DESIGN_DRAFT if view is None else lambda **kw: view)
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     return v2ctx.resolve_conductor_context(status, topology=topology)
 

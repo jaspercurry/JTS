@@ -48,6 +48,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0348](0348-the-installer-builds-from-source-on-stock-pi-os.md) | The installer builds from source on stock Pi OS; no prebuilt image or runtime bundle | accepted |
 | [0363](0363-the-assistant-is-on-every-tier-and-wake-detection-is-the-only-tier-capability.md) | The assistant is on every tier; wake detection is the only tier capability | accepted |
 | [0448](0448-the-dac8x-base-and-studio-driver-stacks-are-one-dac-family.md) | The DAC8x base and Studio driver stacks are one DAC family: the Studio row takes the base row's measured values and output identity (`family_id`, `output_identity_id`) and keeps its own recognition, overlay and 0 dB mixer pins; one hand-written overlay of the family runs the board with no conflict; a move between the overlays needs no re-proof | accepted |
+| [0487](0487-one-resiliency-protocol.md) | One resiliency protocol: systemd restarts a crash; when the burst is spent, one shell path (`jasper-recover`, a timer sweep plus `OnFailure=` for a class action) records the park and starts the unit again every three minutes; only fan-in and outputd reboot the box; a deliberate park (exit 78, exit 66, the topology gate) is not retried; the unit file owns its restart values and OOM score; one park record; no prefix drop-in | accepted; supersedes 0267 and parts of 0146, 0175, 0264 |
 
 ## Audio path & output (ring/fanin/outputd/DAC)
 
@@ -62,7 +63,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0126](0126-a-subwoofer-crossover-executes-on-the-receiver.md) | A subwoofer's crossover executes on the receiver, on the one shared stereo stream | superseded by 0236 |
 | [0141](0141-outputd-parks-out-of-band-rather-than-riding-its-restart-limit-to-a-reboot.md) | outputd parks out-of-band rather than riding its restart limit to a reboot | superseded by 0269 |
 | [0169](0169-the-outputd-ordering-guard-compares-recorded-instants-not-computed-ages.md) | the outputd ordering guard compares recorded instants, not computed ages | accepted |
-| [0175](0175-a-failed-camilla-recovery-parks-the-core-graph-once.md) | a failed Camilla recovery parks the core graph once | amended by 0264 |
+| [0175](0175-a-failed-camilla-recovery-parks-the-core-graph-once.md) | a failed Camilla recovery parks the core graph once | amended by 0264; its park superseded by 0487 |
 | [0178](0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md) | Every shape the ring cannot serve parks under its own name | amended by 0187 |
 | [0184](0184-a-resolvable-width-with-no-armed-endpoint-signals-rather-than-parks.md) | A resolvable width with no armed endpoint signals, it does not park | accepted |
 | [0186](0186-the-endpoint-gate-stays.md) | The endpoint gate stays | superseded by 0262 |
@@ -71,7 +72,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0236](0236-independent-subwoofers-are-deleted-a-dac-channel-sub-stays.md) | Independent subwoofers are deleted; a subwoofer on a DAC channel stays the active-speaker crossover's concern | accepted |
 | [0261](0261-the-grouping-and-dac-content-rings-are-128-frame-16-slot-s16-and-governed.md) | The grouping and dac-content rings are 128-frame, 16-slot, S16, and governed | accepted |
 | [0262](0262-the-fifo-leg-and-the-snd-aloop-pairing-gate-retire-without-a-metal-run.md) | The FIFO leg and the snd-aloop pairing gate retire without a metal run | amended by 0273 |
-| [0264](0264-the-camilla-recovery-is-evidence-and-one-bounded-restart.md) | The Camilla recovery is evidence and one bounded restart | accepted |
+| [0264](0264-the-camilla-recovery-is-evidence-and-one-bounded-restart.md) | The Camilla recovery is evidence and one bounded restart | its park superseded by 0487; the evidence capture stands |
 | [0269](0269-the-outputd-failure-reconciler-parks-on-exit-78-and-rate-limits-one-pass-per-window.md) | The outputd failure reconciler parks on exit 78 and rate-limits one pass per window | superseded by 0409 |
 | [0273](0273-a-graph-naming-the-retired-snd-aloop-lane-is-refused-not-preserved.md) | A graph naming the retired snd-aloop lane is refused, not preserved | accepted |
 | [0281](0281-renderer-ingress-is-aloop-lanes-plus-usb-direct-capture.md) | Renderer ingress is snd-aloop lanes plus USB direct capture — nothing else | accepted |
@@ -192,7 +193,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0240](0240-mic-absence-reason-is-a-code-vocabulary.md) | The voice-input-absent marker's `reason=` is a closed code vocabulary; `detail=` carries the prose | accepted |
 | [0244](0244-the-server-vad-path-is-deleted-not-kept-as-a-knob.md) | The server-VAD path is deleted, not kept as a knob | amended by 0294 |
 | [0246](0246-arbitration-is-the-whole-of-peering.md) | Arbitration is the whole of peering | accepted |
-| [0267](0267-the-aec-bridge-restart-ladder-matches-controls.md) | The AEC bridge's restart ladder matches control's | accepted |
+| [0267](0267-the-aec-bridge-restart-ladder-matches-controls.md) | The AEC bridge's restart ladder matches control's | superseded by 0487 |
 | [0450](0450-the-xvf3800-chip-is-the-only-echo-canceller.md) | The XVF3800 chip is the only echo canceller: any 6-channel XVF with a beam plan runs chip AEC whatever the output DAC; K is banked, else shipped, else the default delay, disclosed `disclosed_stale`; an unproven delay is never a park and never another engine; a chip fault with the mic present and any other mic run direct, disclosed | accepted |
 
 ## Control plane, state & observability
@@ -203,12 +204,12 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0104](0104-per-daemon-memory-caps-stay-deferred.md) | Per-daemon memory caps and systemd-oomd stay deferred until a named trigger fires | accepted |
 | [0143](0143-observability-has-three-planes-and-debug-verbosity-is-additive-only.md) | Observability has three planes, and debug verbosity is additive only | accepted |
 | [0144](0144-diagnostics-leave-the-box-over-ssh-not-over-the-lan.md) | Diagnostics leave the box over SSH, not over the LAN | accepted |
-| [0146](0146-userspace-liveness-is-two-software-layers-and-three-deferred-dials.md) | Userspace liveness is two software layers, and three deferred dials | accepted |
+| [0146](0146-userspace-liveness-is-two-software-layers-and-three-deferred-dials.md) | Userspace liveness is two software layers, and three deferred dials | its reboot ladder superseded by 0487; `SystemSupervisor` stands |
 | [0225](0225-accessory-bridges-share-one-interpreter.md) | Accessory bridges share one interpreter | amended by 0372 |
 | [0233](0233-one-reader-per-fact-two-surfaces-one-doctor.md) | One reader per fact, two surfaces, one doctor | rule 2 `/state` superseded by 0270, rule 3 amended by 0270 |
 | [0243](0243-a-secret-is-replaced-whole-by-one-redactor-per-language.md) | A secret is replaced whole, by one redactor per language | accepted |
 | [0245](0245-state-audio-graph-section-deleted.md) | `/state.audio_graph` section deleted | accepted |
-| [0251](0251-jasper-control-parks-on-a-bind-failure.md) | jasper-control parks on a bind failure instead of rebooting the box | accepted |
+| [0251](0251-jasper-control-parks-on-a-bind-failure.md) | jasper-control parks on a bind failure instead of rebooting the box | its exit-78 handler removed by 0487 |
 | [0270](0270-state-is-the-daemons-posture-and-a-health-fact-is-a-snapshot.md) | `/state` is the daemon's posture, and a health fact is a snapshot | accepted |
 | [0271](0271-jasper-heal-is-a-control-supervisor-that-observes-before-it-acts.md) | jasper-heal is a control supervisor that observes before it acts | superseded by 0349 |
 | [0349](0349-jasper-heal-is-deleted.md) | jasper-heal is deleted | accepted |
@@ -270,7 +271,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0208](0208-the-correction-observable-subtracts-the-cushion-decay-demand.md) | The correction observable subtracts the cushion-decay demand | superseded by 0275 |
 | [0209](0209-the-quieter-direction-relaxer-follows-the-claim-not-the-verdict-name.md) | The quieter-direction relaxer follows the claim, not the verdict name | accepted |
 | [0210](0210-polarity-has-two-frames-and-one-conversion-owner.md) | Polarity has two frames, and one conversion owner | accepted |
-| [0212](0212-way-1-reuses-the-existing-layers-it-does-not-fork-them.md) | Way-1 reuses the existing layers; it does not fork them | base-trim refusal and journal line superseded by 0418 |
+| [0212](0212-way-1-reuses-the-existing-layers-it-does-not-fork-them.md) | Way-1 reuses the existing layers; it does not fork them | base-trim refusal and journal line superseded by 0418; the `full_range` level figure by 0486 |
 | [0214](0214-a-raised-cushion-target-is-a-declared-window-not-a-measurement.md) | A raised cushion target is a declared window, not a measurement | amended by 0250, 0275, superseded by 0272 |
 | [0216](0216-curve-slots-are-fixed-so-a-quiet-save-takes-the-live-edit-path.md) | Curve slots are fixed, so a quiet save takes the live-edit path | accepted |
 | [0219](0219-a-durable-save-that-moves-only-a-trim-writes-in-place.md) | A durable save that moves only a trim writes in place | accepted |
@@ -319,7 +320,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0320](0320-live-hangup-is-one-silence-window.md) | Live hang-up is one silence window | amended by 0321 |
 | [0321](0321-live-first-answer-wait-is-separate-from-followup.md) | Live first-answer wait is separate from follow-up | accepted |
 | [0322](0322-rear-calibration-is-a-candidate-section.md) | Rear calibration is a candidate section, spliced ahead of the role chain | headroom amended by 0324; `fir` and wall-gap limits superseded by 0480; room-band overlap disclosure retired under 0479 |
-| [0323](0323-speaker-setup-binds-by-driver-computes-on-read.md) | Speaker setup binds a pasted reply by driver, computes the safety profile on read, and builds the crossover preview on request | accepted |
+| [0323](0323-speaker-setup-binds-by-driver-computes-on-read.md) | Speaker setup binds a pasted reply by driver, computes the safety profile on read, and builds the crossover preview on request | accepted; §2 amended by 0485 for the role `full_range` |
 | [0324](0324-cardioid-headroom-is-the-stages-evaluated-peak.md) | The cardioid headroom charge is the stage's evaluated peak | charge decision superseded by 0385 |
 | [0325](0325-rear-program-compares-measured-symptoms-and-previews-by-superposition.md) | The rear program compares measured symptoms and previews by superposition | §3's composed pair candidate superseded by 0386; §2's headroom-change figure by 0396 |
 | [0326](0326-rear-stage-may-boost-within-the-headroom-charge.md) | The rear stage may boost, bounded, because the headroom charge pays for it | rear-weight sentence amended by 0327; the `headroom_charge_db` disclosure superseded by 0396 |
@@ -365,7 +366,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0379](0379-a-stored-driver-declaration-in-a-retired-shape-refuses-by-its-field.md) | A stored driver declaration in a retired shape refuses by its field and names its fix; every row names its physical output, and nothing binds by role | accepted |
 | [0380](0380-the-capability-stub-table-is-gone.md) | The capability stub table is gone: every mic-only capture regime plays and banks, and an analysis gap is tracked on the ticket that plans its work | accepted |
 | [0381](0381-a-stored-bass-section-in-the-adr-0352-form-refuses-by-its-field.md) | A stored bass section in the ADR-0352 form refuses by its field: only the ADR-0359 form loads, and the old `Lowshelf` boost and its model are gone | accepted |
-| [0382](0382-a-tweeters-cap-is-declared-or-derived-else-the-plan-refuses-by-name.md) | A tweeter's cap is declared or derived, else the plan refuses by name (`driver_sensitivity_undeclared`); a stored class default is a declaration | accepted |
+| [0382](0382-a-tweeters-cap-is-declared-or-derived-else-the-plan-refuses-by-name.md) | A tweeter's cap is declared or derived, else the plan refuses by name (`driver_sensitivity_undeclared`); a stored class default is a declaration | accepted; the full-range figure superseded by 0486 |
 | [0383](0383-one-take-record-for-every-purpose.md) | One take record for every purpose: every take banks its curves, each naming its window, and its analysis; the run manifest copies them, no reader decodes a take for them, and a banked round with no stored packet refuses | §3 and §7 superseded by 0395; §4's removal condition amended by 0395; the round-gate room ceiling superseded by 0400; its three-occurrence MEASURE consequence amended by 0434 |
 | [0384](0384-the-speaker-is-its-declared-components.md) | The speaker is its declared components: no per-speaker measurement profile, and each declared driver fact resolves by measurement target, manual over research; a driver's size is its own `radiating_diameter_mm` | accepted |
 | [0385](0385-the-program-charge-is-the-emitted-graphs-peak-with-one-margin.md) | The program charge is the emitted graph's netted peak plus one 1.0 dB margin: every series stage nets, preference EQ and dynamic bass do not, one ε decides the charge and the proof, and timing and the room-off rise read the same charge | accepted; §5 superseded by 0413; the charge of a muted rear stage amended by 0483 |
@@ -461,3 +462,5 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0482](0482-a-take-can-name-one-side.md) | A take can name one side: a pose that plays one driver, or a branch pair, may name a side (`--side`); the role-routed mixer parks every output of another side; the admission judges the outputs that play with their own driver data and refuses a side that lacks a target as `program_target_not_mapped`; the record banks the side and the pose key adds it; a stereo pair offers one-driver poses only with a side; the pair take no longer needs the cabinet's size in preflight | accepted; decisions 2 and 3 amended by 0484 |
 | [0483](0483-rear-off-is-the-same-rear-document-muted-and-charged-as-if-it-plays.md) | Rear off is the same rear document with `rear_muted: true`: the stage and the direct all-pass stay, `rear_calibration.rear_off` makes it and `rear_is_silent` reads it; "no rear tune yet" is a different state; the program charge reads a muted rear stage's output as playing, so off is charged as on (-4.0 and -7.02 dB where it was 0.0); the listening switch edits the applied graph in place and its Off equals the emitted Off | accepted |
 | [0484](0484-a-takes-side-resolves-to-physical-outputs-from-the-topology-alone.md) | A take's side resolves to physical outputs from the topology alone: `side_outputs(topology, side)` over `active_driver_targets` is the one mapping; the role-routed mixer takes the output indexes that may play and parks the rest, and no longer reads the preset's `side`; a side with no output is refused by the preflight and the admission (`program_target_not_mapped`), not the emitter; the admission's proof stays; no emitted graph moves | accepted |
+| [0485](0485-a-full-range-side-of-a-speaker-needs-no-driver-declaration.md) | A full-range side of a speaker needs no driver declaration: a `full_range` target passes the session door and the play-time admission with no model, bands or longest sweep; with none declared it plays the audio band, the protocol's sweep and no protective filter; a declared cap, longest sweep or minimum crossover still acts; what the code fills is not stored as a declaration; every other role keeps every demand | accepted |
+| [0486](0486-the-microphone-finds-the-level-of-a-measurement-on-a-full-range-side.md) | The microphone finds the level of a measurement on a full-range side: the `full_range` class figure is 0 dBFS, the low-frequency figure, so an undeclared cap runs at fader 0 dB, the probe steps from -60 to -12 dBFS and a take peaks at -12 dBFS at most; a declared cap still wins; the tweeter keeps -65 dBFS; `volume_limit`, the fader clamp and the SPL stop do not move | accepted |

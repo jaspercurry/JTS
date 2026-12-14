@@ -243,11 +243,12 @@ re-link via the wizard.
   health probe, calls `build_clients` and caches the result for 60s.
   Cache is busted on every mutation (OAuth callback, account remove,
   credentials reset, credentials change).
-- `jasper.control.volume_ops.build_spotify_router_or_none` — control-side
-  best-effort router for accessory/web volume and transport. Empty builds are cached
-  for 30s, keyed by the account-cache file mtimes, so a persistently revoked
-  account does not hit Spotify's token endpoint on every `/state`/`/volume`
-  poll but an OAuth re-link takes effect as soon as the cache file changes.
+- `jasper.control.volume_ops.spotify_router_or_none` — control-side
+  router for accessory/web volume and transport: one per daemon, built
+  through `build_router_or_none` like mux's and voice's. While no account
+  works it returns None, and `Router.refresh_if_empty` retries at most every
+  30s, so a revoked account does not hit Spotify's token endpoint on every
+  `/volume` call.
 - `jasper.service_state.accounts.build_cache_handler` — spotipy cache adapter used by
   every Spotify OAuth client. It publishes refreshed token JSON via a
   tempfile + `os.replace` at mode `0640`, instead of spotipy's stock

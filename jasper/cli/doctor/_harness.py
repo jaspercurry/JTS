@@ -14,12 +14,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, Callable
 
 from ...config import Config
+from jasper.platform.doctor_contract import REASON_BLOCKED
 from jasper.playback_state.install_profile import (
     is_streambox_install_profile,
     read_install_profile,
@@ -88,6 +89,9 @@ def _doctor_skip_detail(entry, install_profile: str) -> str:
 class _RunnableDoctorCheck:
     name: str
     check: Callable[[], Any]
+    id: str = ""
+    module: str = ""
+    needs: tuple[str, ...] = ()
     is_async: bool = False
     exclusive_group: str = ""
     timeout_s: float = 0.0
@@ -110,14 +114,18 @@ def _build_doctor_checks(
         skip_detail = _doctor_skip_detail(entry, install_profile)
         if skip_detail:
             skipped = _profile_skip_result(entry, detail=skip_detail)
-            checks.append(
-                _RunnableDoctorCheck(name, partial(_already_decided, skipped))
-            )
+            checks.append(_RunnableDoctorCheck(
+                name, partial(_already_decided, skipped),
+                id=entry.id, module=entry.module,
+            ))
             continue
         checks.append(
             _RunnableDoctorCheck(
                 name,
                 partial(entry.func, cfg) if entry.needs_cfg else entry.func,
+                id=entry.id,
+                module=entry.module,
+                needs=entry.needs,
                 is_async=entry.is_async,
                 exclusive_group=entry.exclusive_group,
                 timeout_s=entry.timeout_s,
@@ -202,6 +210,26 @@ async def _run_runnable_bounded(
         return await _run_runnable_with_timeout(runnable, timeout)
 
 
+async def _run_after_needs(
+    runnable: _RunnableDoctorCheck,
+    needed: dict[str, asyncio.Future],
+    *run_args: Any,
+) -> CheckResult:
+    """The row, or a ``skipped`` row naming the first needed row that failed
+    (ADR-0488). Waits before taking a concurrency slot, so a dependent never
+    holds one while its root runs."""
+    for need, future in needed.items():
+        if (await future).status == "fail":
+            result = CheckResult(
+                runnable.name, "skipped", f"not run: {need} failed",
+                reason=REASON_BLOCKED, evidence={"blocked_by": need},
+            )
+            break
+    else:
+        result = await _run_runnable_bounded(runnable, *run_args)
+    return replace(result, id=runnable.id, module=runnable.module)
+
+
 async def run_async(
     cfg: Config | SimpleNamespace,
     *,
@@ -218,7 +246,8 @@ async def run_async(
     that lane while unrelated checks continue. ``check_timeout`` is every
     row's hang guard; a check registered with ``timeout_s=`` runs under the
     longer of the two. ``only``, when given, restricts the run to that one
-    module (see ``registered_checks``).
+    module (see ``registered_checks``). A check waits on the rows it
+    ``needs=`` that come before it in registry order.
     """
     evidence.reset()
     install_profile = read_install_profile()
@@ -231,7 +260,13 @@ async def run_async(
         for c in checks
         if c.exclusive_group
     }
-    return list(await asyncio.gather(*[
-        _run_runnable_bounded(c, semaphore, exclusive_locks, check_timeout)
-        for c in checks
-    ]))
+    futures: list[asyncio.Future] = []
+    by_id: dict[str, asyncio.Future] = {}
+    for c in checks:
+        needed = {n: by_id[n] for n in c.needs if n in by_id}
+        future = asyncio.ensure_future(_run_after_needs(
+            c, needed, semaphore, exclusive_locks, check_timeout,
+        ))
+        futures.append(future)
+        by_id[c.id] = future
+    return list(await asyncio.gather(*futures))

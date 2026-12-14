@@ -1137,7 +1137,10 @@ class Mux:
         router = self._ensure_spotify_router()
         self._volume_coordinator = build_volume_coordinator(
             camilla=primary_controller(),
-            backend=RendererClient(librespot_state_path=self._librespot_state_path),
+            backend=RendererClient(
+                librespot_state_path=self._librespot_state_path,
+                selected_source=lambda: self._active_source_name(self._state.playing),
+            ),
             # Only a router with accounts at build time: a later refresh of
             # an empty one must not change how handoffs write Camilla.
             spotify_router=router if router is not None and router.clients else None,

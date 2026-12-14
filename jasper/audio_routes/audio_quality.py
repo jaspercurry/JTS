@@ -48,10 +48,7 @@ def _asound_path(path: str | os.PathLike[str] | None = None) -> Path:
 
 
 def _render_command(command: str | None = None) -> str:
-    return command or os.environ.get(
-        "JASPER_ASOUND_RENDER_COMMAND",
-        "/usr/local/sbin/jasper-render-asound-conf",
-    )
+    return command or "/usr/local/sbin/jasper-render-asound-conf"
 
 
 def normalize_converter(raw: str | None) -> str:

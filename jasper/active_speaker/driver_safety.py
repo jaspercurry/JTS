@@ -27,6 +27,7 @@ from .design_inputs import drivers_by_target, resolve_design_inputs
 from .driver_pad import effective_sensitivity_db
 from .driver_protection import (
     DRIVER_PROTECTION_POLICY_VERSION,
+    FULL_RANGE_ROLES,
     LOW_LIMIT_DECLARED,
     LOW_LIMIT_PLAUSIBILITY_FACTOR,
     apply_driver_low_limit,
@@ -896,25 +897,27 @@ def _target_issues(target: Mapping[str, Any]) -> list[str]:
     reasons: list[str] = []
     role = str(target.get("role") or "driver")
     target_id = str(target.get("target_id") or role)
-    if target.get("target_values_binding") == "missing":
-        reasons.append(f"{target_id}:target_specific_values_missing")
-    if not target.get("model"):
-        reasons.append(f"{role}:model_missing")
     hard = target.get("hard_excitation_band_hz")
     measurement = target.get("measurement_band_hz")
-    if not isinstance(hard, list):
-        reasons.append(f"{role}:hard_excitation_band_missing")
-    if not isinstance(measurement, list):
-        reasons.append(f"{role}:measurement_band_missing")
-    limits = target.get("level_duration_limits")
-    # ``max_effective_peak_dbfs`` is deliberately NOT required: most makers
-    # publish no level limit, and its ABSENCE is how a target says so —
-    # ``resolve_driver_excitation_ceilings`` reads that as the delegation the
-    # sensitivity derivation answers.
-    if not isinstance(limits, Mapping):
-        reasons.append(f"{role}:level_duration_limits_missing")
-    elif limits.get("max_sweep_duration_s") is None:
-        reasons.append(f"{role}:max_sweep_duration_s_missing")
+    # A full-range target declares nothing it does not want to (ADR-0485).
+    if role not in FULL_RANGE_ROLES:
+        if target.get("target_values_binding") == "missing":
+            reasons.append(f"{target_id}:target_specific_values_missing")
+        if not target.get("model"):
+            reasons.append(f"{role}:model_missing")
+        if not isinstance(hard, list):
+            reasons.append(f"{role}:hard_excitation_band_missing")
+        if not isinstance(measurement, list):
+            reasons.append(f"{role}:measurement_band_missing")
+        limits = target.get("level_duration_limits")
+        # ``max_effective_peak_dbfs`` is deliberately NOT required: most makers
+        # publish no level limit, and its ABSENCE is how a target says so —
+        # ``resolve_driver_excitation_ceilings`` reads that as the delegation the
+        # sensitivity derivation answers.
+        if not isinstance(limits, Mapping):
+            reasons.append(f"{role}:level_duration_limits_missing")
+        elif limits.get("max_sweep_duration_s") is None:
+            reasons.append(f"{role}:max_sweep_duration_s_missing")
     if isinstance(hard, list) and isinstance(measurement, list):
         if not _band_subset(measurement, hard):
             reasons.append(f"{role}:measurement_band_outside_hard_band")

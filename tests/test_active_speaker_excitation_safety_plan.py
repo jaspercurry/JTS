@@ -14,6 +14,7 @@ from jasper.active_speaker.driver_safety import compute_driver_safety_profile
 from jasper.active_speaker.excitation_safety_plan import (
     ExcitationSafetyPlanError,
     ExcitationSafetyPlanRefusal,
+    driver_cap_dbfs,
     driver_excitation_limits,
     effective_sweep_duration_limit_s,
     excitation_refusals,
@@ -24,7 +25,7 @@ from jasper.active_speaker.excitation_safety_plan import (
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from tests._log_events import event_fields, event_records
-from tests.active_speaker_fixtures import mono_output_topology
+from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, mono_output_topology
 
 
 _JTS3_SENSITIVITIES = {"woofer": 83.3, "tweeter": 108.5}
@@ -598,3 +599,25 @@ def test_a_full_range_sweep_uses_audio_edges_after_low_limit_projection():
 
     assert target["hard_excitation_band_hz"][0] == declared_floor_hz
     assert (band.lower_hz, band.upper_hz) == (20.0, 20000.0)
+
+
+@pytest.mark.parametrize("topology", [_full_range_stereo, _full_range_mono], ids=["stereo", "mono"])
+@pytest.mark.parametrize("limits, cap, source, sweep_s", [
+    (None, 0.0, "class_default", 6.0),
+    ({"max_effective_peak_dbfs": -12.0}, -12.0, "declared", 6.0),
+    ({"max_sweep_duration_s": 4.0}, 0.0, "class_default", 4.0),
+], ids=["nothing_declared", "declared_cap", "declared_sweep"])
+def test_a_full_range_side_declares_nothing_and_a_declared_value_still_wins(topology, limits, cap, source, sweep_s):
+    """ADR-0485: no declaration is needed; ADR-0486: the class figure is full scale."""
+    topology = topology()
+    drivers = [{"target_id": target["target_id"], "role": "full_range", "level_duration_limits": limits}
+               for target in active_driver_targets(topology)] if limits else []
+    profile = compute_driver_safety_profile(topology, {"drivers": drivers} if drivers else None, None)
+
+    assert profile["issues"] == []
+    for target in profile["targets"]:
+        fingerprint = target["target_fingerprint"]
+        band, ceiling = resolve_driver_excitation_ceilings(profile, fingerprint, program_admission=True)
+        assert ((band.lower_hz, band.upper_hz), ceiling) == ((20.0, 20000.0), cap)
+        assert driver_cap_dbfs(profile, fingerprint, program_admission=True) == (cap, source)
+        assert effective_sweep_duration_limit_s(profile, fingerprint) == sweep_s
