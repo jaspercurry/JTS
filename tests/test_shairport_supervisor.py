@@ -408,13 +408,6 @@ async def test_snapshot_keys_and_values():
     assert snap["restart_count"] == 0
 
 
-def test_module_snapshot_when_disabled():
-    """`snapshot()` returns enabled=False when no supervisor has been
-    started — the /state default for fresh installs and for
-    JASPER_SHAIRPORT_SUPERVISOR=disabled."""
-    assert snapshot() == {"enabled": False}
-
-
 # ---------- default probe IO tests ----------
 
 

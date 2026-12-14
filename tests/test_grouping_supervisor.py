@@ -470,13 +470,6 @@ async def test_snapshot_keys_and_values():
     }
 
 
-def test_module_snapshot_when_disabled():
-    """`snapshot()` returns enabled=False when no supervisor has been
-    started — the /state default for fresh installs and for
-    JASPER_GROUPING_SUPERVISOR=disabled."""
-    assert snapshot() == {"enabled": False}
-
-
 class _FakeErrorBodyClient:
     def __init__(self, body: bytes, status: int = 400) -> None:
         self._body = body

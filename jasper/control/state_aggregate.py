@@ -672,13 +672,11 @@ async def get_state(
         "resilience": {
             "shairport": shairport_supervisor.snapshot(),
             # Bonded-member runtime liveness: dac_content starvation watch
-            # + snapcast binding read-repair. Off via
-            # JASPER_GROUPING_SUPERVISOR=disabled.
+            # + snapcast binding read-repair. Not running when solo.
             "grouping_supervisor": grouping_supervisor.snapshot(),
-            # Userspace-liveness supervisor: probes sshd / our own HTTP /
-            # /proc/loadavg every 30 s and clean-reboots after 3 consecutive
-            # failures (rate-limited 1/24h). Off via
-            # JASPER_SYSTEM_SUPERVISOR=disabled.
+            # Userspace-liveness supervisor: probes sshd and /proc/loadavg
+            # every 30 s and clean-reboots after 3 consecutive failures
+            # (rate-limited 1/24h).
             "system_supervisor": system_supervisor.snapshot(),
         },
         # Which subsystems are at DEBUG + the shared auto-expiry countdown.

@@ -819,21 +819,18 @@ def _start_companion_services() -> Any:
     # pick up the new mode.
     start_peering_daemon_if_enabled()
     # Protocol-level liveness probe so a wedged shairport-sync AP2 control
-    # plane recovers without manual intervention. Off via
-    # JASPER_SHAIRPORT_SUPERVISOR=disabled in /etc/jasper/jasper.env.
+    # plane recovers without manual intervention.
     shairport_supervisor.start_supervisor()
     # Userspace-liveness supervisor for the case where PID 1 still pats the
-    # kernel watchdog but userspace is dead. Probes the sshd banner, our own
-    # HTTP /healthz, and /proc/loadavg; clean `systemctl reboot` after 3
-    # consecutive failures, rate-limited to 1 reboot per 24 hours.
-    # Off via JASPER_SYSTEM_SUPERVISOR=disabled.
+    # kernel watchdog but userspace is dead. Probes the sshd banner and
+    # /proc/loadavg; clean `systemctl reboot` after 3 consecutive failures,
+    # rate-limited to 1 reboot per 24 hours.
     system_supervisor.start_supervisor()
     # Bonded-member runtime liveness between grouping reconciles: sustained
     # dac_content starvation kicks the reconciler (rate-limited), and the
     # leader's snapcast group→stream bindings are read-repaired every poll.
-    # Costs one grouping.env read per 30 s when solo. Off via
-    # JASPER_GROUPING_SUPERVISOR=disabled.
-    grouping_supervisor.start_supervisor()
+    # Runs only on an active bond member; a solo speaker schedules nothing.
+    grouping_supervisor.sync_supervisor()
     return restart_broker_server
 
 
