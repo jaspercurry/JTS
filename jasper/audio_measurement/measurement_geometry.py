@@ -177,8 +177,8 @@ class DeclaredGeometry:
         return f_entanglement_floor_hz(self.first_bounce_s(distance_m))
 
     def boundary_walls(self) -> tuple[dict[str, float], str]:
-        """Baffle-reference distances for the advisory prior, :meth:`first_bounce_s` and the rear
-        seed's corners (ADR-0425); never a measured calibration.
+        """Baffle-reference distances for the advisory prior, :meth:`first_bounce_s` and the rear views;
+        never a measured calibration.
 
         The derived front distance is to the front-panel centre, not an assumed
         acoustic centre for every driver. A directivity fit needs source geometry.

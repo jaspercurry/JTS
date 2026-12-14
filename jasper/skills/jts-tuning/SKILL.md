@@ -120,7 +120,7 @@ Code holds these. Never try to work around one; tell the person instead.
 2. **Speaker**: driver linearization, crossover and timing, trims. Settle
    structure before response.
 3. **Cardioid** rear stage (`rear` in calls), only when the speaker has a
-   rear woofer.
+   rear woofer: `fit rear` computes it from the declared cabinet.
 4. **Room**, with the optional **bass** boost designed on the same seat takes.
 
 The stages aim at flat. Taste (bass, warmth, tilt) is not a stage: it is the
