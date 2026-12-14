@@ -22,50 +22,6 @@ _TWO_SIBLINGS = (
 
 
 @pytest.mark.parametrize(
-    "body, status, reason",
-    [
-        # Absent file: peering is off by design, the default.
-        (None, "ok", peering.REASON_PEERING_OFF),
-        ("JASPER_PEERING=off\n", "ok", peering.REASON_PEERING_OFF),
-        (
-            "JASPER_PEERING=on\nJASPER_PEER_ROOM=kitchen\n",
-            "ok",
-            peering.REASON_PEERING_ON,
-        ),
-        # A typo (JASPER_PEERING=banana) resolves to off; silence would leave
-        # the operator believing peering is on.
-        ("JASPER_PEERING=banana\n", "warn", peering.REASON_PEERING_MODE_UNKNOWN),
-        # Unbalanced quote: only a matching pair is stripped, so the doctor
-        # reports the same value peering.config.load_config resolves.
-        ("JASPER_PEERING='on\n", "warn", peering.REASON_PEERING_MODE_UNKNOWN),
-    ],
-    ids=["absent", "off", "on", "malformed", "unbalanced-quote"],
-)
-def test_check_peering_mode_verdicts(monkeypatch, tmp_path, body, status, reason):
-    env = tmp_path / "peering.env"
-    if body is not None:
-        env.write_text(body)
-    monkeypatch.setattr(peering, "PEERING_ENV_PATH", str(env))
-
-    r = peering.check_peering_mode()
-
-    assert r.status == status
-    assert r.reason == reason
-
-
-def test_check_peering_mode_reports_unreadable_env(monkeypatch, tmp_path):
-    env = tmp_path / "peering.env"
-    env.mkdir()  # reading a directory as text raises OSError
-
-    monkeypatch.setattr(peering, "PEERING_ENV_PATH", str(env))
-
-    r = peering.check_peering_mode()
-
-    assert r.status == "warn"
-    assert r.reason == peering.REASON_PEERING_ENV_UNREADABLE
-
-
-@pytest.mark.parametrize(
     "output, local_peer_id, reason",
     [
         ("+ eth0 IPv4 SomeOtherService _foo._tcp local\n", None, peering.REASON_DISCOVERY_NO_SIBLINGS),

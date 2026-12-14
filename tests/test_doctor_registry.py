@@ -187,8 +187,12 @@ def test_every_built_check_is_named_by_one_rule(install_profile, monkeypatch):
     ]
 
 
-@pytest.mark.parametrize("gate_reason", ["grouping_off", "", RuntimeError])
-def test_a_switched_off_module_reports_one_skipped_row(monkeypatch, gate_reason):
+@pytest.mark.parametrize(
+    "module, gate_reason",
+    [("grouping", "grouping_off"), ("peering", "peering_off"), ("grouping", ""),
+     ("grouping", RuntimeError)],
+)
+def test_a_switched_off_module_reports_one_skipped_row(monkeypatch, module, gate_reason):
     """ADR-0488 decision 8. A gate that raises runs the module, so its own rows
     report what is wrong."""
     from types import SimpleNamespace
@@ -198,18 +202,18 @@ def test_a_switched_off_module_reports_one_skipped_row(monkeypatch, gate_reason)
             raise RuntimeError("config unreadable")
         return gate_reason
 
-    monkeypatch.setitem(_registry._MODULE_GATES, "grouping", gate)
+    monkeypatch.setitem(_registry._MODULE_GATES, module, gate)
     built = [
         c for c in _harness._build_doctor_checks(SimpleNamespace(), "full")
-        if c.module == "grouping"
+        if c.module == module
     ]
-    if gate_reason == "grouping_off":
-        assert [c.id for c in built] == ["check_grouping_module"]
+    if gate_reason in ("grouping_off", "peering_off"):
+        assert [c.id for c in built] == [f"check_{module}_module"]
         row = built[0].check()
-        assert (row.status, row.reason) == ("skipped", "grouping_off")
+        assert (row.status, row.reason) == ("skipped", gate_reason)
     else:
         assert [c.id for c in built] == [
-            e.id for e in registered_checks() if e.module == "grouping"
+            e.id for e in registered_checks() if e.module == module
         ]
 
 
