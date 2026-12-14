@@ -379,7 +379,8 @@ def compose_audio_health(
         "sampled_at": sampled_at,
         "overall": overall,
         "signal_path": {
-            **signal_path, "silent": SIGNAL_PATH_CODES.get(signal_path.get("code")),
+            **signal_path,
+            "silent": SIGNAL_PATH_CODES.get(str(signal_path.get("code"))),
         },
         "latency": latency,
         "sources": source_cards,
