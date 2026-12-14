@@ -16,7 +16,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Withdraw before importing: a partial runtime must not leave a bridge admitted
-# into its StartLimitAction=reboot loop (ADR-0224).
+# into a crash loop (ADR-0224).
 AEC_BRIDGE_READY_MARKER="${JASPER_AEC_BRIDGE_READY_MARKER:-/run/jasper-aec-reconcile/aec-bridge-ready}"
 rm -f "$AEC_BRIDGE_READY_MARKER" 2>/dev/null || true
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

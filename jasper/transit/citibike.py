@@ -102,7 +102,7 @@ def _http_get_json(url: str, client: httpx.Client | None) -> dict:
     is injected; closes it before returning. Test injection follows
     the same shape as `nyc_bus._NycBus._client`."""
     owns = client is None
-    if owns:
+    if client is None:
         import httpx  # lazy — see import comment at top of module
         client = httpx.Client(timeout=HTTP_TIMEOUT)
     try:

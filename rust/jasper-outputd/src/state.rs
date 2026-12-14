@@ -998,7 +998,6 @@ fn rate_per_hour(count: u64, uptime_ms: u64) -> f64 {
 pub(crate) mod tests {
     use super::*;
     use crate::config::{BackendMode, Config, ContentBridgeMode, SinkMode};
-    use jasper_tts_protocol::flush::DEFAULT_MAX_PENDING_FRAMES;
 
     pub(crate) fn test_config() -> Config {
         Config {
@@ -1020,17 +1019,15 @@ pub(crate) mod tests {
             shm_ring: None,
             chip_ref_pcm: None,
             chip_ref_sample_rate: 16_000,
-            chip_ref_period_frames: 320,
-            chip_ref_buffer_frames: 4096,
+            chip_ref_period_frames: crate::config::CHIP_REF_PERIOD_FRAMES,
+            chip_ref_buffer_frames: crate::config::CHIP_REF_BUFFER_FRAMES,
             reference_udp_target: None,
             control_socket_path: None,
             dac_content_ring: None,
             dac_content_channel: crate::dac_content::ChannelPick::Stereo,
             dac_content_trim_db: 0.0,
             tts_socket_path: None,
-            tts_max_pending_frames: DEFAULT_MAX_PENDING_FRAMES,
             tts_program_duck_db: -25.0,
-            assistant_loudness: Default::default(),
             active_lane: false,
             ring_active_endpoint: false,
         }
@@ -1249,7 +1246,7 @@ pub(crate) mod tests {
             capture(&state);
         }
         assert!(expected.next().is_none());
-        assert_eq!(hash, 8_667_410_852_174_733_331);
+        assert_eq!(hash, 9_756_860_024_158_106_229);
     }
 
     /// The scripted snapshots above, pinned byte for byte, are the shapes the
@@ -1385,8 +1382,8 @@ pub(crate) mod tests {
             r#""chip_ref_transform":"stereo_mean_boxcar_decimate_dual_mono_v1""#,
             r#""chip_ref_pcm":null"#,
             r#""chip_ref_sample_rate":16000"#,
-            r#""chip_ref_period_frames":320"#,
-            r#""chip_ref_buffer_frames":4096"#,
+            r#""chip_ref_period_frames":128"#,
+            r#""chip_ref_buffer_frames":256"#,
             r#""chip_ref_writer":{"desired":false,"enabled":false,"active":false,"status":"disabled""#,
             r#""queue_depth_periods":0"#,
             r#""queued_frames":0"#,

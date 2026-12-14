@@ -24,15 +24,21 @@ Subcommands:
                                 as a real failure-triggered cue. Useful
                                 when you change a template and want to
                                 hear the new phrasing before deploying.
+  park <slug>                — play a cached cue straight into fan-in's TTS
+                                socket, for a park while jasper-voice is
+                                down (deploy/bin/jasper-recover). Exits 0
+                                only when the cue played.
 
 Designed to be run interactively or from `install.sh` post-install.
 """
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 
 from .factory import build_env_cue_manager
+from .park import play_park_cue
 from .registry import find as find_cue
 from jasper.platform.logging_setup import configure_logging
 
@@ -144,6 +150,12 @@ def _cmd_play(args) -> int:
     return 0
 
 
+def _cmd_park(args) -> int:
+    result = play_park_cue(args.slug, logger=logging.getLogger(__name__))
+    print(f"park cue {args.slug}: {result}", file=sys.stderr)
+    return 0 if result == "ok" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     configure_logging()
     parser = argparse.ArgumentParser(
@@ -176,6 +188,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_play.add_argument("slug", help="cue slug (see `jasper-cues list`)")
 
+    p_park = sub.add_parser(
+        "park", help="play a cached cue while jasper-voice is down",
+    )
+    p_park.add_argument("slug", help="cue slug (see `jasper-cues list`)")
+
     args = parser.parse_args(argv)
 
     if args.cmd == "list":
@@ -184,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_regenerate(args)
     if args.cmd == "play":
         return _cmd_play(args)
+    if args.cmd == "park":
+        return _cmd_park(args)
     parser.error(f"unknown subcommand: {args.cmd}")
     return 2
 

@@ -510,7 +510,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     def _post_sensitivity(
         handler: BaseHTTPRequestHandler, body: dict[str, Any],
     ) -> None:
-        value = body.get("value")
+        value = body.get("value", "")
         try:
             value = float(value)
         except (TypeError, ValueError):

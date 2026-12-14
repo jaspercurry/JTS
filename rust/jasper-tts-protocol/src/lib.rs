@@ -49,6 +49,19 @@ pub const MAX_AUDIO_BYTES: usize = 2 * 1024 * 1024;
 /// local client from growing either daemon's parser buffer without bound.
 pub const MAX_COMMAND_LINE_BYTES: usize = 8 * 1024;
 
+/// Program-lane attenuation (dB) while assistant audio plays: the voice duck
+/// depth, read by whichever daemon mixes the assistant.
+pub fn program_duck_db_from_env() -> anyhow::Result<f32> {
+    let duck_db = jasper_env::env_f32("JASPER_DUCK_DB", -25.0)?;
+    if duck_db > 0.0 {
+        anyhow::bail!(
+            "JASPER_DUCK_DB={duck_db} must be <= 0 (a duck attenuates; positive gain on the \
+             program is never allowed)"
+        );
+    }
+    Ok(duck_db)
+}
+
 /// Canonical top-level JSON keys of a `FLUSH_SYNC` acknowledgement line.
 ///
 /// Both daemon ledgers feed [`flush::FlushSummary`]. The Python consumer and

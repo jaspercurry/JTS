@@ -207,14 +207,14 @@ def check_mic_card_matches_config(cfg: Config) -> CheckResult:
         pass  # `check_mic_capture` will report the malformed form.
     shorthand = _HW_SHORTHAND_RE.match(cfg.mic_device or "")
     if shorthand:
-        card = int(shorthand.group(1))
+        card_index = int(shorthand.group(1))
         device = int(shorthand.group(2))
         label = f"mic ALSA card ({cfg.mic_device})"
-        if _check_arecord_l_card_device(card, device):
-            return CheckResult(label, "ok", f"card {card} device {device} present")
+        if _check_arecord_l_card_device(card_index, device):
+            return CheckResult(label, "ok", f"card {card_index} device {device} present")
         return _soften_for_push_to_talk(CheckResult(
             label, "fail",
-            f"no card {card} / device {device} in `arecord -l` output. "
+            f"no card {card_index} / device {device} in `arecord -l` output. "
             f"The AEC bridge migrated to UDP in PR 2 and the old "
             f"LoopbackAEC card no longer exists — update "
             f"JASPER_MIC_DEVICE to `udp:9876` (or `Array` for chip-direct). "

@@ -17,6 +17,7 @@ from jasper import mux as mux_module
 from jasper.audio_control.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
 from jasper.cli.aec_init import RECENT_WRITES_KEY, _reference_writes
+from jasper.mics import xvf3800
 from jasper.mux import _CONTROL_VERBS
 
 from ._status_contract import contract_at, contract_key_names
@@ -26,6 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 FANIN_STATE_RS = REPO / "rust" / "jasper-fanin" / "src" / "state.rs"
 FANIN_CONFIG_RS = REPO / "rust" / "jasper-fanin" / "src" / "config.rs"
 FANIN_MAIN_RS = REPO / "rust" / "jasper-fanin" / "src" / "main.rs"
+OUTPUTD_CONFIG_RS = REPO / "rust" / "jasper-outputd" / "src" / "config.rs"
 
 
 # ---------------------------------------------------------------------------
@@ -134,6 +136,15 @@ def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, 
         name = _dotted_name(node.func)
         if name in _TRANSPARENT_CALLS and node.args:
             return _resolve_read(node.args[0], env)
+        # fanin_view's `_block(parent, "key")` is `parent["key"]`.
+        if (
+            name == "_block"
+            and len(node.args) == 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+        ):
+            base = _resolve_read(node.args[0], env)
+            return base + (node.args[1].value,) if base else None
         if (
             isinstance(node.func, ast.Attribute)
             and node.func.attr in {"get", "pop"}
@@ -199,15 +210,17 @@ def _python_status_paths(consumer: str, roots: dict[str, str]) -> dict[str, set[
     _walk_reads(tree, {}, reads)
     found: dict[str, set[tuple[str, ...]]] = {}
     for read in reads:
-        daemon = roots.get(read[0])
-        if daemon and len(read) > 1:
-            found.setdefault(daemon, set()).add(read[1:])
+        target = roots.get(read[0])
+        if target and len(read) > 1:
+            daemon, *prefix = target.split(".")
+            found.setdefault(daemon, set()).add((*prefix, *read[1:]))
     return found
 
 
 #: consumer file (or ``file::function`` where the root name is reused) -> where
 #: a STATUS payload ENTERS it -> the daemon that sent it. A root is a parameter/local name, or a zero-argument producer call
-#: (`evidence.outputd_status()`), whose value is the whole payload.
+#: (`evidence.outputd_status()`), whose value is the whole payload. A target
+#: ``daemon.path`` marks a root that is one element at that path.
 STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # `outputd` here is the raw payload of `_read_local_status(OUTPUTD_SOCKET)`.
     # Its fan-in half is NOT a root: `current["fanin"]` is the AirPlay
@@ -236,6 +249,7 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # spelled and pinned.
     "jasper/fanin/status.py": {"fanin_status": "fanin"},
     "jasper/control/fanin_view.py": {"status": "fanin"},
+    "jasper/control/fanin_view.py::_input_observation": {"entry": "fanin.inputs"},
     # doctor/grouping.py only FORWARDS `evidence.outputd_status().payload`;
     # the keys are read here, under the parameter it forwards into.
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
@@ -325,6 +339,20 @@ def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
     snapshot = json.loads((REPO / "tests/fixtures/outputd-snapshots.jsonl").read_text().splitlines()[0])
     capacity = snapshot["reference_outputs"]["chip_ref_writer"]["recent_writes_capacity"]
     assert capacity == RING_CAPACITY
+
+
+@pytest.mark.parametrize("rust_name, python_value", [
+    ("CHIP_REF_SAMPLE_RATE", xvf3800.CHIP_AEC_REFERENCE_SAMPLE_RATE_HZ),
+    ("CHIP_REF_PERIOD_FRAMES", xvf3800.CHIP_AEC_REFERENCE_PERIOD_FRAMES),
+    ("CHIP_REF_BUFFER_FRAMES", xvf3800.CHIP_AEC_REFERENCE_BUFFER_FRAMES),
+])
+def test_outputd_chip_ref_geometry_matches_the_xvf_profile(rust_name, python_value):
+    """outputd opens the chip reference at the geometry aec-init expects."""
+    match = re.search(
+        rf"pub const {rust_name}: u32 = ([0-9_]+);", OUTPUTD_CONFIG_RS.read_text(),
+    )
+    assert match is not None, rust_name
+    assert int(match.group(1).replace("_", "")) == python_value
 
 
 

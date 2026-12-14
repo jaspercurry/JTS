@@ -1175,8 +1175,8 @@ RESTART_POLICY: dict[str, dict[str, object]] = {
         "RestartSec": "5",
         "StartLimitIntervalSec": "300",
         "StartLimitBurst": "4",
-        "SuccessExitStatus": ("78",),
-        "RestartPreventExitStatus": ("78",),
+        "SuccessExitStatus": (),
+        "RestartPreventExitStatus": (),
         "TimeoutStopSec": "10s",
     },
     "jasper-fanin": {
@@ -1235,3 +1235,11 @@ def test_restart_policy_matches_the_shipped_unit_file(unit_name):
         "StartLimitAction",
         expected_start_limit_action,
     )
+
+
+@pytest.mark.parametrize("unit_name", sorted(doctor_drift._UNIT_DIRECTIVES["OnFailure"]))
+def test_on_failure_drift_row_matches_the_shipped_unit_file(unit_name):
+    unit = (SYSTEMD_UNIT_DIR / f"{unit_name}.service").read_text(encoding="utf-8")
+    shipped = [v.replace("%n", f"{unit_name}.service") for v in values_for(unit, "OnFailure")]
+
+    assert shipped == [doctor_drift._UNIT_DIRECTIVES["OnFailure"][unit_name]]

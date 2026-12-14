@@ -50,16 +50,6 @@ pub fn env_u32(name: &str, default: u32) -> Result<u32> {
     env_parse(name, default, "a non-negative integer")
 }
 
-/// Parse a `u64`, treating an unset or blank variable as `default`.
-pub fn env_u64(name: &str, default: u64) -> Result<u64> {
-    env_parse(name, default, "a non-negative integer")
-}
-
-/// Parse an `i64`, treating an unset or blank variable as `default`.
-pub fn env_i64(name: &str, default: i64) -> Result<i64> {
-    env_parse(name, default, "an integer")
-}
-
 /// A strictly-positive dimension whose configured `0` fails the parse — both
 /// daemons' rates and frame counts, which each caller classes as EX_CONFIG.
 ///
@@ -80,13 +70,6 @@ pub fn env_f32(name: &str, default: f32) -> Result<f32> {
     match std::env::var(name) {
         Ok(raw) if !raw.trim().is_empty() => parse_f32(name, &raw),
         _ => Ok(default),
-    }
-}
-
-pub fn env_f32_fallback(name: &str, fallback_name: &str, default: f32) -> Result<f32> {
-    match std::env::var(name) {
-        Ok(s) if !s.trim().is_empty() => parse_f32(name, &s),
-        _ => env_f32(fallback_name, default),
     }
 }
 
