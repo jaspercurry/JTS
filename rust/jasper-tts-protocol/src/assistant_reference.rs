@@ -16,7 +16,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jasper_daemon::DaemonHooks;
@@ -91,10 +91,9 @@ pub fn spawn_writer(
 ) -> std::io::Result<(Sender<HeldLoudnessReference>, JoinHandle<()>)> {
     let prefix = hooks.event_prefix;
     let (tx, rx) = mpsc::channel::<HeldLoudnessReference>();
-    let handle = thread::Builder::new()
-        .name(format!("{prefix}-assistant-reference-writer"))
-        .stack_size(hooks.writer_stack_bytes)
-        .spawn(move || {
+    let handle = jasper_daemon::spawn_helper(
+        format!("{prefix}-assistant-reference-writer"),
+        move || {
             let mut last_written = initial;
             while let Ok(reference) = rx.recv() {
                 if last_written.is_some_and(|previous| !materially_changed(previous, reference)) {
@@ -116,7 +115,8 @@ pub fn spawn_writer(
                     )),
                 }
             }
-        })?;
+        },
+    )?;
     Ok((tx, handle))
 }
 
@@ -160,7 +160,6 @@ mod tests {
 
     const HOOKS: DaemonHooks = DaemonHooks {
         event_prefix: "test",
-        writer_stack_bytes: 512 * 1024,
         info: |_| {},
         warn: |_| {},
         error: |_| {},

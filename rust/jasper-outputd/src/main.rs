@@ -14,7 +14,6 @@ use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,7 +24,7 @@ use jasper_outputd::alsa_backend::{
     prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters, NegotiatedPcm,
     PairedCompositeSink,
 };
-use jasper_outputd::chip_ref::{spawn_chip_ref_writer, ChipRefDownsampler, ChipRefPacket};
+use jasper_outputd::chip_ref::{spawn_chip_ref_writer, ChipRefDownsampler, ChipRefLink};
 use jasper_outputd::config::{
     BackendMode, Config, SinkMode, ASSISTANT_REFERENCE_PATH, DAC_CONTENT_RING_SLOTS,
 };
@@ -54,7 +53,6 @@ enum ContentSource {
 /// is stderr: this daemon installs no `log` implementation.
 const HOOKS: DaemonHooks = DaemonHooks {
     event_prefix: "outputd",
-    writer_stack_bytes: jasper_outputd::HELPER_STACK_BYTES,
     info: |message| eprintln!("{message}"),
     warn: |message| eprintln!("{message}"),
     error: |message| eprintln!("{message}"),
@@ -496,7 +494,7 @@ fn run_alsa(
         let mut core = OutputCore::new_for_daemon(config.period_frames, config.assistant_loudness);
         // Publish the assistant-loudness snapshot into the shared STATUS cell
         // each period (the same shape fan-in exposes under tts.assistant_loudness).
-        core.set_loudness_sink(metrics.loudness_cell());
+        core.set_loudness_sink(Arc::clone(&metrics.loudness));
         // Learned quiet-room assistant reference: load the last value and arm
         // the persistence writer, mirroring fan-in. Best-effort — a writer
         // failure degrades to no learning and never blocks final output.
@@ -863,8 +861,7 @@ fn fake_counters(frames_written: u64) -> IoCounters {
 struct ReferenceSideOutputs {
     udp_socket: Option<UdpSocket>,
     udp_target: Option<SocketAddr>,
-    chip_tx: Option<SyncSender<ChipRefPacket>>,
-    chip_downsampler: Option<ChipRefDownsampler>,
+    chip_ref: Option<ChipRefLink>,
     state: Arc<OutputdState>,
     /// The reference taps' S16 staging — narrowed ONCE per period from the
     /// program spine and shared by BOTH consumers.
@@ -939,18 +936,17 @@ impl ReferenceSideOutputs {
             None
         };
 
-        let chip_tx = if let (Some(_), Some(pcm_name)) =
-            (&chip_downsampler, config.chip_ref_pcm.as_ref())
+        let chip_ref = if let (Some(downsampler), Some(pcm_name)) =
+            (chip_downsampler, config.chip_ref_pcm.as_ref())
         {
             match spawn_chip_ref_writer(
                 pcm_name.clone(),
-                config.chip_ref_sample_rate,
-                config.chip_ref_period_frames,
-                config.chip_ref_buffer_frames,
+                config,
+                downsampler,
                 Arc::clone(shutdown),
                 Arc::clone(&state),
             ) {
-                Ok(tx) => Some(tx),
+                Ok(link) => Some(link),
                 Err(e) => {
                     state.mark_chip_ref_open_error();
                     state.mark_chip_ref_terminal_failure();
@@ -977,7 +973,7 @@ impl ReferenceSideOutputs {
         // no AEC consumer and no chip-reference leg. `publish` returns before
         // touching this when both taps are absent, so the empty vec is never
         // resized either. Decided BEFORE the struct literal, which moves both.
-        let narrow_staging = if udp_socket.is_some() || chip_tx.is_some() {
+        let narrow_staging = if udp_socket.is_some() || chip_ref.is_some() {
             vec![0i16; (config.period_frames as usize) * (CHANNELS as usize)]
         } else {
             Vec::new()
@@ -986,8 +982,7 @@ impl ReferenceSideOutputs {
         Self {
             udp_socket,
             udp_target,
-            chip_tx,
-            chip_downsampler,
+            chip_ref,
             state,
             narrow_staging,
         }
@@ -1003,7 +998,7 @@ impl ReferenceSideOutputs {
     /// period rather than propagating — see the comment at that branch for why it
     /// is unreachable and why it is kept anyway.
     fn publish(&mut self, stereo_samples: &[ProgramSample], reference_sequence: u64) {
-        if self.udp_socket.is_none() && self.chip_tx.is_none() {
+        if self.udp_socket.is_none() && self.chip_ref.is_none() {
             return;
         }
         if self.narrow_staging.len() != stereo_samples.len() {
@@ -1049,43 +1044,9 @@ impl ReferenceSideOutputs {
                 }
             }
         }
-        if let Some(tx) = &self.chip_tx {
-            let dual_mono = self
-                .chip_downsampler
-                .as_mut()
-                // PANIC-AUDITED: chip_tx and chip_downsampler are constructed together
-                .expect("chip ref downsampler is present when chip_tx is present")
-                .process(&self.narrow_staging);
-            if dual_mono.is_empty() {
-                return;
-            }
-            let frames = (dual_mono.len() / (CHANNELS as usize)) as u64;
-            let packet = ChipRefPacket {
-                samples: dual_mono,
-                reference_sequence,
-            };
-            self.state.mark_chip_ref_queue_admitted(frames);
-            let writer_disconnected = match tx.try_send(packet) {
-                Ok(()) => {
-                    self.state.mark_chip_ref_enqueued(reference_sequence);
-                    false
-                }
-                Err(TrySendError::Full(_packet)) => {
-                    self.state.mark_chip_ref_dequeued(frames);
-                    self.state.mark_chip_ref_dropped_full();
-                    false
-                }
-                Err(TrySendError::Disconnected(_packet)) => {
-                    self.state.mark_chip_ref_dequeued(frames);
-                    self.state.mark_chip_ref_dropped_disconnected();
-                    self.state.mark_chip_ref_terminal_failure();
-                    eprintln!("event=outputd.chip_ref.disconnected action=disable_reference_sink");
-                    true
-                }
-            };
-            if writer_disconnected {
-                self.chip_tx = None;
-                self.chip_downsampler = None;
+        if let Some(link) = &mut self.chip_ref {
+            if !link.publish(&self.narrow_staging, reference_sequence) {
+                self.chip_ref = None;
             }
         }
     }
@@ -1104,15 +1065,12 @@ fn spawn_state_server(
     shutdown: Arc<AtomicBool>,
 ) -> Result<()> {
     let server = StateServer::bind(path, state, HOOKS)?;
-    thread::Builder::new()
-        .name("outputd-state".to_string())
-        .stack_size(jasper_outputd::HELPER_STACK_BYTES)
-        .spawn(move || {
-            if let Err(e) = server.run(&shutdown) {
-                eprintln!("event=outputd.state_server.failed detail={e:#}");
-            }
-        })
-        .context("spawning outputd state thread")?;
+    jasper_daemon::spawn_helper("outputd-state".into(), move || {
+        if let Err(e) = server.run(&shutdown) {
+            eprintln!("event=outputd.state_server.failed detail={e:#}");
+        }
+    })
+    .context("spawning outputd state thread")?;
     Ok(())
 }
 
@@ -1351,14 +1309,18 @@ mod tests {
             .collect();
         // Feed the SAME staging through the chip downsampler and confirm its
         // output is derivable from the wire bytes rather than from the spine.
-        let mut downsampler = ChipRefDownsampler::new(48_000, 16_000).unwrap();
-        let from_wire = downsampler.process(&decoded);
-        let mut fresh = ChipRefDownsampler::new(48_000, 16_000).unwrap();
+        let mut from_wire = Vec::new();
+        ChipRefDownsampler::new(48_000, 16_000)
+            .unwrap()
+            .process(&decoded, &mut from_wire);
         let mut staging = vec![0i16; period.len()];
         narrow_period(&period, &mut staging).unwrap();
+        let mut from_staging = Vec::new();
+        ChipRefDownsampler::new(48_000, 16_000)
+            .unwrap()
+            .process(&staging, &mut from_staging);
         assert_eq!(
-            from_wire,
-            fresh.process(&staging),
+            from_wire, from_staging,
             "the two taps must see identical S16 samples"
         );
     }

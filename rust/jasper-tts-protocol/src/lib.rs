@@ -26,11 +26,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use jasper_daemon::json::{event_age_ms, NEVER_MS};
-use jasper_daemon::HELPER_STACK_BYTES;
+use jasper_daemon::spawn_helper;
 
 pub mod assistant_reference;
 pub mod flush;
@@ -606,54 +605,48 @@ where
             format!("binding {daemon} TTS socket {}", path.display()),
         )
     })?;
-    thread::Builder::new()
-        .name(format!("{daemon}-tts-ipc"))
-        .stack_size(HELPER_STACK_BYTES)
-        .spawn(move || {
-            for stream in listener.incoming() {
-                let stream = match stream {
-                    Ok(stream) => stream,
-                    Err(e) => {
-                        log(format!(
-                            "event={daemon}.tts_socket.accept_failed detail={e}"
-                        ));
-                        continue;
-                    }
-                };
-                // Best-effort: a socket that refuses the option is still
-                // worth serving. See ADR-0254.
-                let _ = stream.set_write_timeout(Some(TTS_FRAME_DEADLINE));
-                let slot = match slots.try_acquire() {
-                    Ok(slot) => slot,
-                    // Every refusal is counted for STATUS; only the first
-                    // and every 100th afterward are worth a journal line, so
-                    // a real ceiling stays visible past one transient
-                    // refusal at boot.
-                    Err(count) if count == 1 || count % 100 == 0 => {
-                        log(format!(
-                            "event={daemon}.tts_socket.connection_rejected \
-                             max_clients={TTS_MAX_CLIENTS} count={count}"
-                        ));
-                        continue;
-                    }
-                    Err(_) => continue,
-                };
-                let handle = handle.clone();
-                let spawned = thread::Builder::new()
-                    .name(format!("{daemon}-tts-client"))
-                    .stack_size(HELPER_STACK_BYTES)
-                    .spawn(move || {
-                        // Held for the connection's life; released when this
-                        // thread ends.
-                        let _slot = slot;
-                        handle(stream);
-                    });
-                if let Err(e) = spawned {
-                    log(format!("event={daemon}.tts_socket.spawn_failed detail={e}"));
+    spawn_helper(format!("{daemon}-tts-ipc"), move || {
+        for stream in listener.incoming() {
+            let stream = match stream {
+                Ok(stream) => stream,
+                Err(e) => {
+                    log(format!(
+                        "event={daemon}.tts_socket.accept_failed detail={e}"
+                    ));
+                    continue;
                 }
+            };
+            // Best-effort: a socket that refuses the option is still
+            // worth serving. See ADR-0254.
+            let _ = stream.set_write_timeout(Some(TTS_FRAME_DEADLINE));
+            let slot = match slots.try_acquire() {
+                Ok(slot) => slot,
+                // Every refusal is counted for STATUS; only the first
+                // and every 100th afterward are worth a journal line, so
+                // a real ceiling stays visible past one transient
+                // refusal at boot.
+                Err(count) if count == 1 || count % 100 == 0 => {
+                    log(format!(
+                        "event={daemon}.tts_socket.connection_rejected \
+                             max_clients={TTS_MAX_CLIENTS} count={count}"
+                    ));
+                    continue;
+                }
+                Err(_) => continue,
+            };
+            let handle = handle.clone();
+            let spawned = spawn_helper(format!("{daemon}-tts-client"), move || {
+                // Held for the connection's life; released when this
+                // thread ends.
+                let _slot = slot;
+                handle(stream);
+            });
+            if let Err(e) = spawned {
+                log(format!("event={daemon}.tts_socket.spawn_failed detail={e}"));
             }
-        })
-        .map_err(|e| context(&e, format!("spawning {daemon} TTS IPC accept thread")))?;
+        }
+    })
+    .map_err(|e| context(&e, format!("spawning {daemon} TTS IPC accept thread")))?;
     Ok(())
 }
 
@@ -931,6 +924,7 @@ fn parse_bool_token(value: &str, field: &str) -> io::Result<bool> {
 mod tests {
     use super::*;
     use std::io::{Cursor, Write};
+    use std::thread;
 
     fn parse_all(bytes: &[u8]) -> Vec<TtsCommand> {
         let mut reader = Cursor::new(bytes.to_vec());
