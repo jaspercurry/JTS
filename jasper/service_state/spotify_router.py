@@ -665,7 +665,7 @@ class Router:
         )
         matches: list[tuple[AccountClient, dict]] = []
         for ac, devices in zip(self.clients.values(), results):
-            if isinstance(devices, Exception):
+            if isinstance(devices, BaseException):
                 continue
             for d in devices:
                 if d.get("name") == name:
