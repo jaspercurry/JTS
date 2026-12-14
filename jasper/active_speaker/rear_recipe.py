@@ -15,6 +15,7 @@ from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S
 
 from .crossover_v2._prescription_common import Advisory, advise
+from .crossover_v2.room_fit import BriefRefused
 from .rear_calibration import KIND, SCHEMA, chain, combo
 
 #: The path around a box is ``depth + BAFFLE_FACTOR x sqrt(4 x width x height / pi)``, m (panel model).
@@ -24,7 +25,6 @@ MAX_TOP_HZ = 400.0
 #: The pair falls back to one woofer's level near ``c / (TOP_FACTOR x path x (1 + r))``, Hz.
 TOP_FACTOR = 1.2
 MIN_PATTERN_FACTOR = 0.5
-MAX_PATTERN_FACTOR = 1.0
 #: The seat's bearing off the cabinet's axis, degrees, by the number of sides.
 DEFAULT_SEAT_ANGLE_DEGREES = {1: 0.0, 2: 30.0}
 #: A 4th-order Linkwitz-Riley low-pass and high-pass at one corner sum to this all-pass.
@@ -42,6 +42,7 @@ REAR_CABINET_IS_A_TOWER = "rear_cabinet_is_a_tower"
 REAR_BAND_TOP_LOW = "rear_band_top_low"
 REAR_PATTERN_FACTOR_HELD = "rear_pattern_factor_held"
 BRIEF_KEYS = frozenset({"handover_hz", "top_hz", "r", "path_m", "level_db"})
+_POSITIVE_BRIEF_KEYS = ("handover_hz", "top_hz", "path_m")
 _CABINET = ("cabinet_width_m", "cabinet_height_m", "cabinet_depth_m")
 
 
@@ -57,10 +58,9 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     """The rear document for this cabinet, or ``rear_recipe_geometry_undeclared`` naming each input it lacks.
 
     ``brief`` overrides any of :data:`BRIEF_KEYS`; ``level_db`` is the cancellation branch's gain.
+    A brief of the wrong shape raises :class:`BriefRefused`.
     """
-    brief = dict(brief or {})
-    if unknown := set(brief) - BRIEF_KEYS:
-        raise ValueError(f"unknown rear brief keys: {sorted(unknown)}")
+    brief = _brief(brief or {})
     missing = rear_recipe_undeclared(geometry, brief) + (["sides"] if sides is None and "r" not in brief else [])
     if missing:
         return unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": missing})
@@ -73,7 +73,7 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     path_m = round(path_m, 4)
     r = brief.get("r")
     if r is None:
-        r = min(MAX_PATTERN_FACTOR, max(MIN_PATTERN_FACTOR, _cos(declared["toe_in_degrees"], seat_deg)))
+        r = max(MIN_PATTERN_FACTOR, _cos(declared["toe_in_degrees"], seat_deg))
     r = round(r, 4)
     speed = DEFAULT_SOUND_SPEED_M_S
     handover_hz = float(brief.get("handover_hz", DEFAULT_HANDOVER_HZ))
@@ -122,6 +122,19 @@ def rear_recipe_advice(basis: Mapping[str, Any], cabinet_back_wall_m: float | No
             "toe_in_degrees": basis["toe_in_degrees"], "seat_angle_degrees": basis["seat_angle_degrees"],
         }, round(cos, 4), MIN_PATTERN_FACTOR, "ratio"))
     return advice
+
+
+def _brief(raw: Mapping[str, Any]) -> dict[str, float]:
+    """Each brief value a finite real number, and a path or corner above 0; nothing else is judged (ADR-0461)."""
+    if unknown := sorted(set(raw) - BRIEF_KEYS):
+        raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}",
+                           {"valid": sorted(BRIEF_KEYS)})
+    for key, value in raw.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise BriefRefused(key, f"{key} must be a finite number")
+        if key in _POSITIVE_BRIEF_KEYS and value <= 0:
+            raise BriefRefused(key, f"{key} must be above 0", {"value": value, "limit": 0})
+    return {key: float(value) for key, value in raw.items()}
 
 
 def _cos(toe_in_degrees: float, seat_angle_degrees: float) -> float:

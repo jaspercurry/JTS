@@ -13,6 +13,7 @@ import pytest
 from scipy.special import eval_legendre, spherical_jn, spherical_yn
 
 from jasper.active_speaker.branch_chain import rear_stage_response
+from jasper.active_speaker.crossover_v2.room_fit import BriefRefused
 from jasper.active_speaker.rear_calibration import read_rear_calibration
 from jasper.active_speaker.rear_recipe import (
     REAR_BAND_TOP_LOW, REAR_CABINET_IS_A_TOWER, REAR_PATTERN_FACTOR_HELD, REAR_RECIPE_GEOMETRY_UNDECLARED,
@@ -111,8 +112,17 @@ def test_a_brief_overrides_each_computed_number():
     assert (cancellation["gain_db"], cancellation["delay_ms"]) == (-1.5, round(0.8 * 0.4 / C * RATE) / 48)
     assert {key: document["basis"][key] for key in brief} == brief
     assert document["basis"]["overridden"] == sorted(brief)
-    with pytest.raises(ValueError):
-        rear_recipe(_CABINET, sides=1, sample_rate=RATE, brief={"spacing_m": 0.3})
+
+
+@pytest.mark.parametrize("brief, field", [
+    ({"spacing_m": 0.3}, "spacing_m"), ({"path_m": 0}, "path_m"), ({"handover_hz": -80.0}, "handover_hz"),
+    ({"top_hz": 0.0}, "top_hz"), ({"r": "0.8"}, "r"), ({"level_db": True}, "level_db"),
+    ({"r": float("nan")}, "r"), ({"path_m": float("inf")}, "path_m"),
+])
+def test_a_brief_of_the_wrong_shape_is_refused_naming_its_field(brief, field):
+    with pytest.raises(BriefRefused) as refused:
+        rear_recipe(_CABINET, sides=1, sample_rate=RATE, brief=brief)
+    assert refused.value.field == field
 
 
 @pytest.mark.parametrize("geometry, sides, back_wall_m, expected", [

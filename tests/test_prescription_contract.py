@@ -1104,7 +1104,7 @@ def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
 
 
 @pytest.mark.parametrize("declared", [True, False], ids=["declared", "undeclared"])
-def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys, monkeypatch, declared):
+def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(tmp_path, capsys, monkeypatch, declared):
     """The seed is the recipe of the round's banked cabinet and the base's sides; the bank's stored contract
     digest carries the seed ``contract --round`` shows (ADR-0479)."""
     root = pair_round(tmp_path)

@@ -138,7 +138,7 @@
      "use_when": "Use on a cardioid speaker to read the woofer pair through a candidate's own rear stage; name the candidate with candidates."},
     {"preset": "rear/pair", "layout": "tournament_express", "layouts": ["tournament_express", "rear_express", "speaker_mark", "rear_behind"], "purposes": ["rear"], "regime": "branches", "branch_pair": "front_rear",
      "description": "The front and rear woofers each alone, then both, on one clock at each pose, through the applied tune or one named candidate with its rear stage, bass and room cleared.",
-     "use_when": "Use first on a cardioid speaker: one take at the mark banks the pair model that the rear seed and previews read."},
+     "use_when": "Use first on a cardioid speaker: one take at the mark banks the pair model that previews read."},
     {"preset": "rear/express", "layout": "rear_express", "layouts": ["rear_express", "rear_wide", "rear_behind"], "purposes": ["rear"], "regime": "summed",
      "description": "The whole speaker summed at each pose, with bass and room off, through the applied tune or each named candidate.",
      "use_when": "Use to trial rear documents with candidates at bearings, or in front of and behind the cabinet with rear_behind."},

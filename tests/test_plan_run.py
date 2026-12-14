@@ -1642,7 +1642,7 @@ _JTS3_BASS = {"linkwitz_transform": {"source_hz": 112.8, "source_q": 1.23, "targ
 @pytest.mark.parametrize(("box", "over_db"), [
     ("a two-way's room boost", {"banked-base": 6.0, "trial": 6.0}),
     ("a cardioid tune", {"banked-base": 3.32 + _REAR_SUM_DB, "trial": 3.32 + _REAR_SUM_DB}),
-    ("jts3's bass and rear seed", {"banked-base": 14.78 + _REAR_SUM_DB, "trial": _REAR_SUM_DB}),
+    ("jts3's bass and rear recipe", {"banked-base": 14.78 + _REAR_SUM_DB, "trial": _REAR_SUM_DB}),
     ("a trial's bass boost", {"banked-base": 0.0, "trial": 14.2})])
 def test_each_candidate_graph_levels_its_own_set(monkeypatch, program, layout, lands_db, box, over_db):
     """Each candidate graph's summed takes are one set, however much louder one
