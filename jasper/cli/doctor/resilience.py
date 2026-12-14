@@ -587,7 +587,7 @@ def usb_host_controller_states(kernel_log: str) -> dict[str, bool]:
     return states
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_usb_host_controllers() -> CheckResult:
     """Name a USB host controller the kernel has declared dead (#5443).
 

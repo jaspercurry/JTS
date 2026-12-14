@@ -586,7 +586,7 @@ def _classify_drift(
 
 
 # Two probes here can each wait 10 s (systemd-analyze, the unit-state read).
-@doctor_check(label=_LABEL, needs_cfg=True, timeout_s=25.0)
+@doctor_check(label=_LABEL, needs_cfg=True, timeout_s=25.0, probe=True)
 def check_installed_settings_drift(cfg: Config) -> CheckResult:
     """Name every installed setting whose live value has drifted."""
     drift: list[DriftItem] = []

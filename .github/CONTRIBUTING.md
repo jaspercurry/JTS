@@ -208,7 +208,7 @@ Two operational notes:
   per-scenario cost table by provider. Don't run on every PR; nightly
   at most with an explicit budget. See AGENTS.md non-negotiable 7
   (paid tests).
-- **Hardware tests** — `sudo /opt/jasper/.venv/bin/jasper-doctor` on
+- **Hardware tests** — `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` on
   the Pi after a deploy.
 
 ## Code style

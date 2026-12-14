@@ -7,7 +7,7 @@
   "properties": {
     "header": {
       "type": "object",
-      "required": ["sha", "boot_at_epoch", "units", "verdict"],
+      "required": ["sha", "boot_at_epoch", "units", "verdict", "probes_not_run"],
       "additionalProperties": false,
       "properties": {
         "sha": {"type": ["string", "null"]},
@@ -24,7 +24,8 @@
             }
           }
         },
-        "verdict": {"type": "string"}
+        "verdict": {"type": "string"},
+        "probes_not_run": {"type": "integer"}
       }
     },
     "error": {"type": "string"},

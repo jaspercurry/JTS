@@ -55,7 +55,6 @@ def test_core_modules_are_exactly_the_modules_holding_core_checks():
     assert core, "the --core subset is empty"
     assert core == [c for c in registered_checks() if c.core]
     assert CORE_MODULES == {c.module for c in core}
-    assert "check_content_transport_coherence" in {c.func.__name__ for c in core}
 
 
 def test_row_ids_are_unique_and_needs_name_an_earlier_row():
@@ -68,20 +67,24 @@ def test_row_ids_are_unique_and_needs_name_an_earlier_row():
         assert set(check.needs) <= set(ids[:i]), check.id
 
 
-def test_the_live_hearing_ceiling_check_runs_on_every_deploy():
-    """Non-negotiable #1's live half is only proved where `--core` runs: the
-    deploy gate."""
-    core_names = {c.func.__name__ for c in registered_checks(core_only=True)}
-    assert "check_camilla_live_volume_limit" in core_names
-    assert "check_camilla_volume_limit" in core_names
-
-
-def test_the_security_posture_checks_run_on_every_deploy():
-    """#4800: a misconfigured box should fail install loudly, not only the
-    full doctor — the household-secret gate is deploy-blocking, not
-    advisory-only."""
-    core_names = {c.func.__name__ for c in registered_checks(core_only=True)}
-    assert "check_household_secret_readable" in core_names
+def test_the_deploy_gate_runs_the_same_checks_and_their_probes():
+    """`--core` does not get cheaper (ADR-0488 decision 7): the hearing
+    ceiling, live and on disk (non-negotiable 1), the renderer device proof
+    (non-negotiable 5) and the household-secret gate run on every deploy."""
+    core = registered_checks(core_only=True)
+    assert {c.id for c in core} == {
+        "check_household_secret_readable", "check_renderer_device_resolvable",
+        "check_management_surface", "check_wizard_socket_start_limits",
+        "check_service_runtime_state", "check_accessory_bridges",
+        "check_voice_unit_running", "check_speaker_silence",
+        "check_outputd_failure_reconcile_park", "check_fanin_service",
+        "check_camilla_service", "check_camilla_live_volume_limit",
+        "check_camilla_volume_limit", "check_camilla_recover_park",
+        "check_camilla_topology_gate", "check_content_transport_coherence",
+        "check_outputd_service", "check_outputd_dac_render",
+        "check_required_units_active", "check_jasper_mux",
+    }
+    assert {c.id for c in core if c.probe} == {"check_renderer_device_resolvable"}
 
 
 def test_only_restricts_the_import_and_the_result(monkeypatch):

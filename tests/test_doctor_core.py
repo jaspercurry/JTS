@@ -654,7 +654,7 @@ def test_render_puts_the_verdict_above_the_table_sorted_worst_first(capsys):
         CheckResult("charlie", "warn", "flaky", reason="charlie_flaky"),
     ]
 
-    doctor.render(list(results))
+    doctor.render(list(results), all_rows=True)
     lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.strip()]
 
     row_index = {
@@ -752,8 +752,9 @@ def test_oneshot_unit_runs_doctor_with_out():
     # only and /system/diagnostics stats a file nothing writes.
     from jasper.platform.doctor_contract import DOCTOR_RESULT_PATH
 
+    # --probe: the System page's report runs every check (ADR-0488).
     assert settings["ExecStart"].endswith(
-        f"jasper-doctor --json --out {DOCTOR_RESULT_PATH}"
+        f"jasper-doctor --probe --json --out {DOCTOR_RESULT_PATH}"
     )
     # Bounded so a wedged probe cannot leave the oneshot activating forever,
     # and capped so a runaway one cannot join a global OOM cascade.
@@ -907,16 +908,16 @@ def test_only_voice_on_streambox_yields_skipped_rows_not_an_empty_run(
     }
 
 
-def test_failing_flag_keeps_the_full_run_summary(capsys):
-    """`--failing` narrows only the printed rows: the summary counts (here,
-    the deploy.health event's) must still reflect the unfiltered run."""
+def test_the_default_view_keeps_the_full_run_summary(capsys):
+    """The default view narrows only the printed rows: the summary counts
+    (here, the deploy.health event's) still reflect every row."""
     results = [
         CheckResult("a", "ok", "up"),
         CheckResult("b", "warn", "flaky", reason="b_flaky"),
         CheckResult("c", "fail", "down", reason="c_down"),
     ]
 
-    code = doctor.render(list(results), core=True, failing=True)
+    code = doctor.render(list(results), core=True)
     [health_line] = [
         line for line in capsys.readouterr().out.splitlines()
         if line.startswith("event=deploy.health ")
@@ -950,20 +951,90 @@ def test_a_header_source_that_raises_keeps_the_deploy_verdict(
     assert _cli._header(results)["sha"] is None
 
 
-def test_failing_flag_hides_skipped_rows(capsys):
-    """A streambox's skipped rows are dim, not red: --failing must not
-    resurrect them as if they were a problem (#4253)."""
+@pytest.mark.parametrize(
+    "all_rows, shown",
+    [(False, {"charlie", "delta"}), (True, {"alpha", "bravo", "charlie", "delta"})],
+    ids=["default-failing-rows", "all"],
+)
+def test_the_human_view_prints_failing_rows_unless_all(capsys, all_rows, shown):
+    """See ADR-0488 decision 6: ok and skipped rows print only with --all."""
     results = [
         CheckResult("alpha", "ok", "up"),
         CheckResult("bravo", "skipped", "not installed", reason="not_installed"),
         CheckResult("charlie", "fail", "down", reason="c_down"),
+        CheckResult("delta", "warn", "flaky", reason="d_flaky"),
     ]
 
-    doctor.render(list(results), failing=True)
+    doctor.render(list(results), all_rows=all_rows)
     out = capsys.readouterr().out
 
-    assert "bravo" not in out
-    assert "charlie" in out
+    assert {r.name for r in results if r.name in out} == shown
+
+
+@pytest.mark.parametrize(
+    "scope, ran, not_run",
+    [
+        ({}, {"check_cheap", "check_core_cheap", "check_needs_probe"}, 2),
+        ({"probe": True}, {
+            "check_cheap", "check_probe", "check_core_cheap", "check_core_probe",
+            "check_needs_probe",
+        }, 0),
+        ({"core_only": True}, {"check_core_cheap", "check_core_probe"}, 0),
+    ],
+    ids=["default", "probe", "core"],
+)
+def test_the_default_run_leaves_probes_out_and_counts_them(
+    monkeypatch, scope, ran, not_run,
+):
+    """See ADR-0488 decisions 6 and 7: the default run skips probe checks and
+    the header counts them; `--probe` runs them; `--core` runs its probes
+    without it. A row that `needs=` an unrun probe still runs."""
+    def row(name):
+        def check():
+            return CheckResult(name, "ok")
+        check.__name__ = name
+        return check
+
+    entries = [
+        _reg(row("check_cheap")),
+        _reg(row("check_probe"), probe=True),
+        _reg(row("check_core_cheap"), core=True),
+        _reg(row("check_core_probe"), core=True, probe=True),
+        _reg(row("check_needs_probe"), needs=("check_probe",)),
+    ]
+    monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
+    monkeypatch.setattr(
+        _harness, "registered_checks",
+        lambda *, core_only=False, only=None: [
+            e for e in entries if e.core or not core_only
+        ],
+    )
+
+    results = asyncio.run(doctor.run_async(SimpleNamespace(), **scope))
+
+    assert {r.id for r in results} == ran
+    assert _cli._header(results)["probes_not_run"] == not_run
+
+
+def test_a_rows_detail_is_capped_with_a_marker(monkeypatch):
+    """See ADR-0488 decision 2: `detail` is at most 200 characters."""
+    def check_long():
+        return CheckResult("long", "fail", "x" * 500, reason="long")
+
+    def check_short():
+        return CheckResult("short", "ok", "y" * doctor_contract.DETAIL_MAX_CHARS)
+
+    monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
+    monkeypatch.setattr(
+        _harness, "registered_checks",
+        lambda **_scope: [_reg(check_long), _reg(check_short)],
+    )
+
+    long_row, short_row = asyncio.run(doctor.run_async(SimpleNamespace()))
+
+    assert len(long_row.detail) == doctor_contract.DETAIL_MAX_CHARS
+    assert long_row.detail.endswith("…")
+    assert short_row.detail == "y" * doctor_contract.DETAIL_MAX_CHARS
 
 
 @pytest.mark.parametrize(

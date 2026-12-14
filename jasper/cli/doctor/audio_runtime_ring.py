@@ -402,7 +402,7 @@ def check_content_transport_coherence() -> CheckResult:
     )
 
 
-@doctor_check(exclusive_group="audio-probe")
+@doctor_check(exclusive_group="audio-probe", probe=True)
 def check_ring_platform_assets() -> CheckResult:
     """Verify the jts_ring transport platform assets are present.
 
