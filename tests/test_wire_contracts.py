@@ -134,6 +134,15 @@ def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, 
         name = _dotted_name(node.func)
         if name in _TRANSPARENT_CALLS and node.args:
             return _resolve_read(node.args[0], env)
+        # fanin_view's `_block(parent, "key")` is `parent["key"]`.
+        if (
+            name == "_block"
+            and len(node.args) == 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+        ):
+            base = _resolve_read(node.args[0], env)
+            return base + (node.args[1].value,) if base else None
         if (
             isinstance(node.func, ast.Attribute)
             and node.func.attr in {"get", "pop"}
@@ -199,15 +208,17 @@ def _python_status_paths(consumer: str, roots: dict[str, str]) -> dict[str, set[
     _walk_reads(tree, {}, reads)
     found: dict[str, set[tuple[str, ...]]] = {}
     for read in reads:
-        daemon = roots.get(read[0])
-        if daemon and len(read) > 1:
-            found.setdefault(daemon, set()).add(read[1:])
+        target = roots.get(read[0])
+        if target and len(read) > 1:
+            daemon, *prefix = target.split(".")
+            found.setdefault(daemon, set()).add((*prefix, *read[1:]))
     return found
 
 
 #: consumer file (or ``file::function`` where the root name is reused) -> where
 #: a STATUS payload ENTERS it -> the daemon that sent it. A root is a parameter/local name, or a zero-argument producer call
-#: (`evidence.outputd_status()`), whose value is the whole payload.
+#: (`evidence.outputd_status()`), whose value is the whole payload. A target
+#: ``daemon.path`` marks a root that is one element at that path.
 STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # `outputd` here is the raw payload of `_read_local_status(OUTPUTD_SOCKET)`.
     # Its fan-in half is NOT a root: `current["fanin"]` is the AirPlay
@@ -236,6 +247,7 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # spelled and pinned.
     "jasper/fanin/status.py": {"fanin_status": "fanin"},
     "jasper/control/fanin_view.py": {"status": "fanin"},
+    "jasper/control/fanin_view.py::_input_observation": {"entry": "fanin.inputs"},
     # doctor/grouping.py only FORWARDS `evidence.outputd_status().payload`;
     # the keys are read here, under the parameter it forwards into.
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
