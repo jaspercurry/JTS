@@ -22,6 +22,29 @@ from jasper.audio_measurement.measurement_geometry import (
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed
 from ._unit_pair import MILLIMETRES, add_unit_pair, unit_pair_meters
 
+#: Each declared field's ``set`` flag, its metres per unit, and its placeholder; the first three are required.
+_FLAGS = {
+    "speaker_height_m": ("--speaker-height-m", 1.0, "<m>"), "mic_height_m": ("--mic-height-m", 1.0, "<m>"),
+    "distance_m": ("--distance-m", 1.0, "<m>"), "ceiling_height_m": ("--ceiling-height-m", 1.0, "<m>"),
+    "cabinet_back_wall_m": ("--cabinet-back-wall-mm", 1e-3, "<mm>"),
+    "cabinet_depth_m": ("--cabinet-depth-mm", 1e-3, "<mm>"), "cabinet_width_m": ("--cabinet-width-mm", 1e-3, "<mm>"),
+    "cabinet_height_m": ("--cabinet-height-mm", 1e-3, "<mm>"), "toe_in_degrees": ("--toe-in-degrees", 1.0, "<degrees>"),
+    "side_wall_m": ("--side-wall-m", 1.0, "<m>"),
+}
+
+
+def set_words(geometry: DeclaredGeometry | None, missing: list[str]) -> tuple[str, ...]:
+    """The ``setup geometry set`` call that keeps every declared field and asks for each ``missing`` one: ``set``
+    replaces the whole file."""
+    declared = geometry.to_dict() if geometry is not None else {}
+    words: list[str] = [TUNE, "setup", "geometry", "set"]
+    for index, (name, (flag, per_unit, placeholder)) in enumerate(_FLAGS.items()):
+        if name in declared:
+            words += [flag, f"{round(declared[name] / per_unit, 6):g}"]
+        elif name in missing or index < 3:
+            words += [flag, placeholder]
+    return tuple(words)
+
 
 def _answered(view: str, path: str, geometry: DeclaredGeometry) -> int:
     return answer(f"setup geometry {view}", schema=ANSWER_SCHEMAS["setup geometry"], subject={"path": path},
