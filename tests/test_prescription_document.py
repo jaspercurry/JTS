@@ -73,9 +73,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.web.correction_runtime import refusal_envelope
 from tests.test_crossover_declaration import _preset as _floor_preset, _region as _floor_region
-from tests.active_speaker_fixtures import (
-    bank_applied_fixture, empty_protection, mono_output_topology, schema_one_rear_document,
-)
+from tests.active_speaker_fixtures import bank_applied_fixture, empty_protection, mono_output_topology
 from tests.test_active_speaker_measured_crossover_candidate import (
     _candidate, _rear_document, _room_correction,
 )
@@ -1292,16 +1290,11 @@ def test_clearing_the_rear_calibration_restores_the_base_absence(bank, rear_base
     assert MeasuredCrossoverCandidate.from_mapping(cleared.to_dict()).fingerprint == cleared.fingerprint
 
 
-@pytest.mark.parametrize("section,code", [
-    (schema_one_rear_document, "rear_calibration_invalid"),
-    (lambda: {**_rear_document(), "sample_rate_hz": 44100}, "rear_calibration_invalid"),
-])
-def test_a_refused_rear_calibration_names_its_section(rear_base, section, code):
+def test_a_refused_rear_calibration_names_its_section(rear_base):
+    section = {**_rear_document(), "sample_rate_hz": 44100}
     with pytest.raises(PrescriptionDocumentRefused) as caught:
-        judge_prescription_document(
-            document(rear_base.fingerprint, {"rear_calibration": section()}), base=rear_base)
-
-    assert (caught.value.code, caught.value.section) == (code, "rear_calibration")
+        judge_prescription_document(document(rear_base.fingerprint, {"rear_calibration": section}), base=rear_base)
+    assert (caught.value.code, caught.value.section) == ("rear_calibration_invalid", "rear_calibration")
 
 
 @pytest.mark.parametrize("verb", ["check", "save", "schema"])

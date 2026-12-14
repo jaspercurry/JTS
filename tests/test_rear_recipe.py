@@ -14,7 +14,7 @@ import pytest
 from scipy.special import eval_legendre, spherical_jn, spherical_yn
 
 from jasper.active_speaker.branch_chain import rear_stage_response
-from jasper.active_speaker.crossover_v2.room_fit import BriefRefused
+from jasper.active_speaker.crossover_v2._prescription_common import BriefRefused
 from jasper.active_speaker.rear_calibration import read_rear_calibration
 from jasper.active_speaker.rear_recipe import (
     REAR_BAND_TOP_LOW, REAR_CABINET_IS_A_TOWER, REAR_PATTERN_FACTOR_HELD, REAR_RECIPE_GEOMETRY_UNDECLARED,

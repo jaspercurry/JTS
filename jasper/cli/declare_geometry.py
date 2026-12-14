@@ -20,16 +20,17 @@ from jasper.audio_measurement.measurement_geometry import (
 )
 
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed
-from ._unit_pair import MILLIMETRES, add_unit_pair, unit_pair_meters
+from ._unit_pair import METRES, MILLIMETRES, add_unit_pair, unit_pair_meters
 
+_M, _MM = METRES[1], MILLIMETRES[1]
 #: Each declared field's ``set`` flag, its metres per unit, and its placeholder; the first three are required.
 _FLAGS = {
-    "speaker_height_m": ("--speaker-height-m", 1.0, "<m>"), "mic_height_m": ("--mic-height-m", 1.0, "<m>"),
-    "distance_m": ("--distance-m", 1.0, "<m>"), "ceiling_height_m": ("--ceiling-height-m", 1.0, "<m>"),
-    "cabinet_back_wall_m": ("--cabinet-back-wall-mm", 1e-3, "<mm>"),
-    "cabinet_depth_m": ("--cabinet-depth-mm", 1e-3, "<mm>"), "cabinet_width_m": ("--cabinet-width-mm", 1e-3, "<mm>"),
-    "cabinet_height_m": ("--cabinet-height-mm", 1e-3, "<mm>"), "toe_in_degrees": ("--toe-in-degrees", 1.0, "<degrees>"),
-    "side_wall_m": ("--side-wall-m", 1.0, "<m>"),
+    "speaker_height_m": ("--speaker-height-m", _M, "<m>"), "mic_height_m": ("--mic-height-m", _M, "<m>"),
+    "distance_m": ("--distance-m", _M, "<m>"), "ceiling_height_m": ("--ceiling-height-m", _M, "<m>"),
+    "cabinet_back_wall_m": ("--cabinet-back-wall-mm", _MM, "<mm>"),
+    "cabinet_depth_m": ("--cabinet-depth-mm", _MM, "<mm>"), "cabinet_width_m": ("--cabinet-width-mm", _MM, "<mm>"),
+    "cabinet_height_m": ("--cabinet-height-mm", _MM, "<mm>"), "toe_in_degrees": ("--toe-in-degrees", 1.0, "<degrees>"),
+    "side_wall_m": ("--side-wall-m", _M, "<m>"),
 }
 
 

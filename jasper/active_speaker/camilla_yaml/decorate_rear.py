@@ -11,7 +11,7 @@ from jasper.audio_routes.camilla_emit import emit_gain_filter
 from jasper.platform.speaker_layout import CardioidCabinet, cardioid_cabinets, measurement_target_id
 
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from ..rear_calibration import RearCalibrationError, compile_rear_stages, read_rear_calibration
+from ..rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError, compile_rear_stages, read_rear_calibration
 from ..camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
 from .topology import _output_count
 
@@ -32,7 +32,7 @@ def _validated_rear_calibration(
     try:
         return read_rear_calibration(document, sample_rate=sample_rate)
     except RearCalibrationError as exc:
-        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code="rear_calibration_invalid") from exc
+        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code=REAR_CALIBRATION_INVALID) from exc
 
 
 def _rear_calibration_graph(
@@ -48,7 +48,7 @@ def _rear_calibration_graph(
     try:
         stage = compile_rear_stages(document, cabinets.values(), channel_count=_output_count(preset))
     except RearCalibrationError as exc:
-        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code="rear_calibration_invalid") from exc
+        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code=REAR_CALIBRATION_INVALID) from exc
     for section, additions in (("filters", stage["filters"]), ("mixers", stage["mixers"])):
         if set(base[section]) & set(additions):
             raise ActiveSpeakerConfigError("rear calibration conflicts with the static speaker tune")

@@ -33,8 +33,7 @@ from jasper.platform.biquad import PeqFilter
 
 
 from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset
-from tests.active_speaker_fixtures import schema_one_rear_document
-from tests.test_rear_output_foundation import _rear_document, _rear_pair
+from tests.test_rear_output_foundation import _one_sided_stereo_cardioid, _rear_document, _rear_pair
 
 
 def _preset(layout: str = "mono") -> ActiveSpeakerPreset:
@@ -459,11 +458,10 @@ def test_rear_calibration_rides_the_candidate_and_reaches_the_emitted_stage():
     assert "rear_out2_output_gain" in payload["filters"]
 
 
-def test_a_stored_schema_one_section_refuses_at_the_candidate():
-    """A tune applied before ADR-0480 stored a schema-1 section; reopening it is a coded refusal."""
+def test_an_invalid_stored_section_refuses_at_the_candidate():
     with pytest.raises(MeasuredCrossoverCandidateError) as caught:
         _candidate(preset=_rear_pair("mono")[0], trims={"woofer": 0.0, "tweeter": -3.5},
-                   rear_calibration=schema_one_rear_document())
+                   rear_calibration={"schema": 1})
     assert caught.value.code == "rear_calibration_invalid"
 
 
@@ -488,16 +486,9 @@ def test_the_document_vocabulary_refuses_gains_and_shapes_above_the_bounds(filte
     assert caught.value.code == "rear_calibration_invalid"
 
 
-def _one_sided_cardioid() -> ActiveSpeakerPreset:
-    raw = _rear_pair("stereo")[0].to_dict()
-    raw["channel_map"]["outputs"] = [output for output in raw["channel_map"]["outputs"]
-                                     if (output["side"], output.get("output_variant")) != ("right", "rear")]
-    return ActiveSpeakerPreset.from_mapping(raw)
-
-
 @pytest.mark.parametrize("preset,admitted", [
     (lambda: _rear_pair("mono")[0], True), (lambda: _rear_pair("stereo")[0], True),
-    (_one_sided_cardioid, False), (_preset, False),
+    (lambda: _one_sided_stereo_cardioid()[0], False), (_preset, False),
 ])
 def test_rear_calibration_needs_every_side_to_be_a_cabinet(preset, admitted):
     """One document drives every side's cabinet (ADR-0481)."""

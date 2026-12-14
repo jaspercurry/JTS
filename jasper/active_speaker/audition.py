@@ -29,7 +29,7 @@ from jasper.platform.atomic_io import atomic_write_json
 from jasper.audio_control.camilla import CamillaUnavailable
 from jasper.platform.log_event import log_event
 from jasper.sound.live_edit import dump_graph_yaml, load_graph_yaml, plan_live_edit_for
-from jasper.active_speaker.rear_calibration import rear_stage_gain_name
+from jasper.active_speaker.rear_calibration import rear_output_gains
 from jasper.active_speaker.audition_claim import AUDITION_WRITE, clear_audition_state
 from jasper.active_speaker.state_paths import audition_state_path, baseline_config_path
 
@@ -133,8 +133,7 @@ def rear_compare_yaml(applied_yaml: str, *, rear_muted: bool, trim_db: float) ->
     try:
         filters = graph["filters"]
         # One stage per side, all from one document (ADR-0481): Off mutes every side.
-        rears = [filters[name] for i in range(graph["devices"]["playback"]["channels"])
-                 if (name := rear_stage_gain_name(i, "output")) in filters]
+        rears = list(rear_output_gains(filters, graph["devices"]["playback"]["channels"]).values())
         if not rears or any(rear["type"] != "Gain" for rear in rears):
             raise AuditionRefused(REFUSE_NO_REAR_STAGE, "The applied graph needs a fitted rear stage.")
         if any(rear["parameters"]["mute"] for rear in rears):

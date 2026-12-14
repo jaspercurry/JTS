@@ -404,7 +404,7 @@ def preview_prescription_document(
     except room.RoomPrescriptionRefused as exc:
         raise PrescriptionDocumentRefused(exc.reason, kind, exc.detail, evidence=exc.evidence) from exc
     except rear_calibration.RearCalibrationError as exc:
-        raise PrescriptionDocumentRefused("rear_calibration_invalid", kind, str(exc)) from exc
+        raise PrescriptionDocumentRefused(rear_calibration.REAR_CALIBRATION_INVALID, kind, str(exc)) from exc
     except PrescriptionDocumentRefused:
         raise
     except (KeyError, TypeError, ValueError) as exc:
@@ -510,7 +510,7 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
                 topology.TopologyPrescriptionRefused) as exc:
             raise PrescriptionDocumentRefused(exc.reason, name, exc.detail, evidence=getattr(exc, "evidence", {})) from exc
         except rear_calibration.RearCalibrationError as exc:
-            raise PrescriptionDocumentRefused("rear_calibration_invalid", name, str(exc)) from exc
+            raise PrescriptionDocumentRefused(rear_calibration.REAR_CALIBRATION_INVALID, name, str(exc)) from exc
         except (ValueError, TypeError, KeyError) as exc:
             raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, name, str(exc)) from exc
     try:

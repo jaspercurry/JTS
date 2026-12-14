@@ -110,7 +110,6 @@ from .active_speaker_fixtures import (
     register_passive_only_dac,
     mono_output_topology,
     rear_recipe_document,
-    schema_one_rear_document,
 )
 from ._hat_eeprom import write_hat_eeprom
 from ._log_events import event_field_maps, event_records, parse_event
@@ -4221,7 +4220,7 @@ def test_cardioid_compare_availability_contract(tmp_path, monkeypatch, reason):
     from jasper.active_speaker import baseline_profile
 
     applied = {"applied_at": "2026-09-21T12:00:00Z", "recomposition_snapshot": {
-        "rear_calibration": schema_one_rear_document() if reason == "rear_calibration_invalid"
+        "rear_calibration": {"schema": 1} if reason == "rear_calibration_invalid"
                             else rear_recipe_document(rear_muted=reason == "rear_muted_in_tune"),
         "linearization": {"woofer": [{}]},
     }}

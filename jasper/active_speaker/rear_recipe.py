@@ -13,13 +13,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import unavailable
-from jasper.audio_measurement.rear_evidence import confident_arrival_gap_s
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S
 
-from .crossover_v2._prescription_common import Advisory, advise
-from .crossover_v2.room_fit import BriefRefused
-from .crossover_v2.round_captures import ON_AXIS_KEY_PREFIX
+from .crossover_v2._prescription_common import Advisory, BriefRefused, advise
 from .rear_calibration import KIND, SCHEMA, chain, combo
 
 #: The path around a box is ``depth + BAFFLE_FACTOR x sqrt(4 x width x height / pi)``, m (panel model).
@@ -39,9 +36,6 @@ LR_ORDER = 4
 WALL_DIP_FACTOR = 1.2
 TOWER_RATIO = 2.0
 LOW_TOP_HZ = 250.0
-#: A pair take gives the cabinet's own path and level only with every declared wall this far or more, m:
-#: nearer, the wall's image arrives inside the gap's window (ADR-0479).
-OPEN_SPACE_WALL_M = 1.0
 #: A measured path this far from the computed one, percent, gets an advisory (ADR-0479, Consequences).
 PATH_DIFFERS_PCT = 10.0
 
@@ -58,8 +52,8 @@ REAR_BASIS_STALE = "rear_basis_stale"
 BASIS_TOLERANCE = 5e-4
 #: Each brief field, and where the recipe takes it from when the brief does not set it.
 BRIEF_DEFAULTS = {
-    "path_m": "cabinet_depth_m + 0.69 x sqrt(4 x cabinet_width_m x cabinet_height_m / pi)",
-    "r": "cos(toe_in_degrees + seat_angle_degrees), held at 0.5 or more",
+    "path_m": f"cabinet_depth_m + {BAFFLE_FACTOR:g} x sqrt(4 x cabinet_width_m x cabinet_height_m / pi)",
+    "r": f"cos(toe_in_degrees + seat_angle_degrees), held at {MIN_PATTERN_FACTOR:g} or more",
     "handover_hz": f"{DEFAULT_HANDOVER_HZ:g}",
     "top_hz": f"min({MAX_TOP_HZ:g}, c / ({TOP_FACTOR:g} x path_m x (1 + r)))",
     "level_db": "0",
@@ -69,12 +63,6 @@ _POSITIVE_BRIEF_KEYS = ("handover_hz", "top_hz", "path_m")
 _CABINET = ("cabinet_width_m", "cabinet_height_m", "cabinet_depth_m")
 #: The declared inputs each brief field is computed from when the brief does not set it.
 BRIEF_INPUTS = {"path_m": _CABINET, "r": ("toe_in_degrees", "sides")}
-
-
-def rear_recipe_undeclared(geometry: DeclaredGeometry | None, brief: Mapping[str, float] | None = None) -> list[str]:
-    """Each declared field the recipe needs that ``geometry`` lacks and ``brief`` does not override."""
-    needed = [name for key, names in BRIEF_INPUTS.items() if key not in (brief or {}) for name in names if name != "sides"]
-    return [name for name in needed if getattr(geometry, name, None) is None]
 
 
 @dataclass(frozen=True)
@@ -89,30 +77,6 @@ class MeasuredCabinet:
     @property
     def path_m(self) -> float:
         return DEFAULT_SOUND_SPEED_M_S * self.gap_ms / 1e3
-
-
-def measured_cabinet(pair_view: Mapping[str, Any], round_id: str) -> tuple[MeasuredCabinet | None, list[Advisory]]:
-    """The cabinet's numbers from a pair round's rear view, or ``None`` and an advisory with the numbers.
-
-    The gap is the median of the on-axis positions' confident arrival gaps; the walls are the round's own
-    declared geometry. A take with a wall nearer than :data:`OPEN_SPACE_WALL_M`, or none declared, gives none.
-    """
-    positions = {key: row for key, row in (pair_view.get("pair") or {}).get("positions", {}).items()
-                 if key.startswith(ON_AXIS_KEY_PREFIX)}
-    gaps = [gap * 1e3 for row in positions.values() if (gap := confident_arrival_gap_s(row["arrival_gap"])) and gap > 0]
-    if not gaps:
-        return None, [advise("rear", REAR_TAKE_GAP_UNREAD, {"round_id": round_id, "positions": sorted(positions)},
-                             0, 1, "positions")]
-    gap_ms = round(statistics.median(gaps), 4)
-    geometry = pair_view.get("geometry") or {}
-    walls = {name: geometry.get(name) for name in ("cabinet_back_wall_m", "side_wall_m")}
-    nearest = min((wall for wall in walls.values() if wall is not None), default=None)
-    if walls["cabinet_back_wall_m"] is None or nearest is None or nearest < OPEN_SPACE_WALL_M:
-        return None, [advise("rear", REAR_TAKE_NOT_OPEN_SPACE, {"round_id": round_id, "gap_ms": gap_ms, **walls},
-                             nearest or 0.0, OPEN_SPACE_WALL_M, "m")]
-    bands = tuple((band["band_hz"][0], band["band_hz"][1], band["level_gap_db"])
-                  for row in positions.values() for band in row["bands"])
-    return MeasuredCabinet(round_id, gap_ms, bands), []
 
 
 def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_rate: int,
@@ -132,8 +96,7 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     r = brief["r"] if "r" in brief else _declared_r(geometry, seat_deg)
     if path_m is None or r is None:
         held = {**brief, **({"path_m": path_m} if path_m else {})}
-        missing = rear_recipe_undeclared(geometry, held) + (["sides"] if sides is None and "r" not in brief else [])
-        return unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": missing})
+        return unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": _undeclared(geometry, held, sides)})
     declared = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")}
     path_m, r = round(path_m, 4), round(r, 4)
     speed = DEFAULT_SOUND_SPEED_M_S
@@ -250,6 +213,12 @@ def _brief(raw: Any) -> dict[str, float]:
         if key in _POSITIVE_BRIEF_KEYS and value <= 0:
             raise BriefRefused(key, f"{key} must be above 0", {"value": value, "limit": 0})
     return {key: float(value) for key, value in raw.items()}
+
+
+def _undeclared(geometry: DeclaredGeometry | None, brief: Mapping[str, float], sides: int | None) -> list[str]:
+    """Each input the recipe needs that is not declared and ``brief`` does not override, in :data:`BRIEF_INPUTS` order."""
+    return [name for key, names in BRIEF_INPUTS.items() if key not in brief for name in names
+            if (sides if name == "sides" else getattr(geometry, name, None)) is None]
 
 
 def _declared_path_m(geometry: DeclaredGeometry | None) -> float | None:

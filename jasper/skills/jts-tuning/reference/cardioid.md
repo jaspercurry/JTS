@@ -3,8 +3,7 @@
 The rear woofer plays the front's signal inverted, late and band-limited, so
 less sound goes to the wall behind from about 100 Hz to 400 Hz and the wall's
 dip at the seat shrinks. Below the band both woofers play in phase: this is not
-cardioid bass. One rear document drives every side's rear stage; a stereo pair
-plays both rear woofers from it.
+cardioid bass. One rear document drives the rear stage of every side.
 
 ## The flow
 
@@ -16,12 +15,12 @@ plays both rear woofers from it.
 3. `check`, `save`, `apply` (the person's yes), then refit the room. They
    listen; then measure at the seat, rear on against a fair "off".
 
-Optional, once per cabinet design and never per room: one `rear/pair` take with
-the cabinet 1 m or more from every wall (declare the gaps) and the microphone on
-axis in front. `fit rear --round <pair round> --out <document.json>` then takes
-the path from the rear's arrival gap and the level (0 dB or lower) from the rear
-over the front. Nearer a wall it only advises (`rear_take_not_open_space`); a
-path more than 10 % off the model advises `rear_measured_path_differs`.
+Optional, once per cabinet design, never per room: one `rear/pair` take, the
+cabinet 1 m or more from every wall (declare the gaps), the microphone on axis
+in front; with two sides the take names one (`--side left`; `measurement.md`,
+"One side of a pair"). `fit rear --round <pair round>` then takes the path from
+the rear's arrival gap and the level (0 dB or lower) from the rear over the
+front. Advisories: `rear_take_not_open_space`, `rear_measured_path_differs`.
 
 ## The pattern factor `r`
 
@@ -32,17 +31,15 @@ path more than 10 % off the model advises `rear_measured_path_differs`.
 | about 0.33 | Hypercardioid | about 110° | about −6 dB |
 | 0 | Dipole | 90° | 0 dB |
 
-The null is where cos θ = −`r`. The default, cos(toe-in + seat angle) held at
-0.5 or more, aims it at the wall bounce that reaches the seat. A brief field
-(`r`, `path_m`, `handover_hz`, `top_hz`, `level_db`) replaces one number.
+The null is where cos θ = −`r`; the default aims it at the wall bounce that
+reaches the seat. `fit rear` prints each number and where it came from; a brief
+field replaces it. `rear_pattern_factor_held`: too wide an angle; `r` is held.
 
 ## The advisories: what to tell the person
 
-- `rear_wall_dip_below_band`: the wall dip is below the band. Move the cabinet
-  closer to the wall than the number says, or lower the hand-over.
-- `rear_band_top_low`: a large cabinet has a lower top. `rear_cabinet_is_a_tower`:
-  the path model is for bookshelf shapes. Neither is an error.
-- `rear_pattern_factor_held`: toe-in plus seat angle is past 60°; `r` is 0.5.
+- `rear_wall_dip_below_band`: move the cabinet closer to the wall than the
+  number says, or lower the hand-over. `rear_band_top_low`: a large cabinet has
+  a lower top. `rear_cabinet_is_a_tower`: the path model is for bookshelf shapes.
 - `rear_basis_stale` (in `status`): a cabinet size or the toe-in changed since
   `fit rear`. Run `fit rear` again; no microphone is needed.
 

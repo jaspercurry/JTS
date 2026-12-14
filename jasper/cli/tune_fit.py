@@ -22,7 +22,6 @@ from jasper.active_speaker.alignment_evidence import (
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass_fit import (
     BASS_BRIEF, BASS_CHOICES, BassRefused, bass_brief, bass_cost, bass_enclosures, bass_ladder, bass_section, bass_source,
-    rear_excess,
 )
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
 from jasper.active_speaker.candidate_parts import program_charge_db
@@ -42,7 +41,7 @@ from jasper.active_speaker.crossover_v2.priors import configured_crossover_trans
 from jasper.active_speaker.crossover_v2.summed_alignment import played_delay, reference_from_graph
 from jasper.active_speaker.design_draft import design_draft_view
 from jasper.audio_routes.output_topology import OutputTopology
-from jasper.active_speaker.crossover_v2._prescription_common import PRESCRIPTION_MALFORMED, advise
+from jasper.active_speaker.crossover_v2._prescription_common import PRESCRIPTION_MALFORMED, BriefRefused, advise
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex, take_curve
 from jasper.active_speaker.crossover_v2.topology_prescription import (
@@ -55,13 +54,13 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
     DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, base_contracts, judge_prescription_document,
     judge_topology, read_prescription_document, section_contract,
 )
-from jasper.active_speaker.branch_chain import radiating_band_hz
+from jasper.active_speaker.branch_chain import radiating_band_hz, rear_excess
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_BRIEF_FIELDS
 from jasper.active_speaker.crossover_v2.driver_fit import (
     WHOLE_BRIEF_FIELDS, brief_defaults, driver_brief, role_answers, role_trims,
 )
-from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
+from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
     DESIGN_DRAFT_FILENAME, RoundSetRefused, RoundViewsError, banked_packet, default_take, named_set_id,
@@ -76,10 +75,10 @@ from jasper.active_speaker.measurement_programs import (
 )
 from jasper.active_speaker.output_contract import topology_rear_cabinets
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
-from jasper.active_speaker.rear_calibration import RearCalibrationError
-from jasper.active_speaker.crossover_v2.rear_views import rear_document
+from jasper.active_speaker.rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError
+from jasper.active_speaker.crossover_v2.rear_views import OPEN_SPACE_WALL_M, measured_cabinet, rear_document
 from jasper.active_speaker.rear_recipe import (
-    BRIEF_DEFAULTS, measured_cabinet, null_degrees, rear_recipe, rear_recipe_advice,
+    BRIEF_DEFAULTS, null_degrees, rear_recipe, rear_recipe_advice,
 )
 from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_advisories
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
@@ -88,6 +87,7 @@ from jasper.active_speaker.speaker_fit import (
     briefed_fit, corner_tunes, corners, design_clouds, few_position_boosts, kept_driver_takes, solved_trims, take_fit_terms,
 )
 from jasper.active_speaker.tuning_calls import TUNE
+from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
@@ -195,9 +195,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
                       next_call=((TUNE, "fit", "room", *_again(args)), "prints the default brief, every field filled"))
-    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
-                                "rationale": f"{TUNE} fit room, brief {json.dumps(brief, separators=(',', ':'))}",
-                                "sections": {"room": {"sides": {side: [] for side in sides}}}}
+    document = _fit_document(args, "room", brief, {"room": {"sides": {side: [] for side in sides}}})
     before, _ = _preview_document(args, document, inputs)
     # The door reads the seat median with the composed bass boost added; the fit answers that same curve.
     median, sha = _bound_room_median(sources.get("room_median", {}))
@@ -317,9 +315,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     if solved_roles and not unpinnable:
         section["pinned_trim_db"] = {role: trims[role]["solved_db"] for role in solved_roles}
     brief = {**whole, **briefs}
-    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
-                                "rationale": f"{TUNE} fit driver, brief {json.dumps(brief, separators=(',', ':'))}",
-                                "sections": {"driver": section}}
+    document = _fit_document(args, "driver", brief, {"driver": section})
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
     receipt = candidate.analysis["evidence"]["prescriptions"]["driver"]
     out, written = _write_out(args, document, "driver", out_document)
@@ -411,9 +407,7 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
         return no_fit(row)
 
     def judged(sections: Mapping[str, Any]) -> tuple[dict[str, Any], Any]:
-        document = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
-                    "sections": dict(sections),
-                    "rationale": f"{TUNE} fit alignment, brief {json.dumps(brief, separators=(',', ':'))}"}
+        document = _fit_document(args, "alignment", brief, sections)
         return document, judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
 
     # The timing a document with no alignment section composes to: composition owns the order (ADR-0464).
@@ -462,6 +456,12 @@ _BASS_PLACEHOLDERS = {"target_hz": "<hz>", "threshold_dbfs": "<dBFS>"}
 
 def _compact(value: Any) -> str:
     return json.dumps(value, separators=(",", ":"))
+
+
+def _fit_document(args: argparse.Namespace, stage: str, brief: Any, sections: Mapping[str, Any]) -> dict[str, Any]:
+    """The prescription document a fit writes: ``--base`` when given, the brief it used, and ``sections``."""
+    return {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
+            "rationale": f"{TUNE} fit {stage}, brief {_compact(brief)}", "sections": dict(sections)}
 
 
 def _box_lead(args: argparse.Namespace) -> list[NextCall]:
@@ -540,16 +540,15 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         rear = kept["rear_calibration"] if origin == "document" else base.candidate.rear_calibration
         section = dict(proposed or {})
         try:
-            found = rear_excess(rear, section["detector_lowpass_hz"])
+            found = rear_excess(rear, section["detector_lowpass_hz"], BASS_BANDS_HZ[0][0])
         except RearCalibrationError as exc:
-            raise PrescriptionDocumentRefused("rear_calibration_invalid", "rear_calibration", str(exc)) from exc
+            raise PrescriptionDocumentRefused(REAR_CALIBRATION_INVALID, "rear_calibration", str(exc)) from exc
         excess = {**found, "from": origin if rear else None}
         if found["db"]:
             section["compressor_threshold_dbfs"] = round(brief["threshold_dbfs"] - found["db"], 2)
             line = (f"threshold {brief['threshold_dbfs']:g} dBFS less the rear woofer's excess, {found['db']:g} dB at "
                     f"{found['at_hz']:g} Hz from the {origin}: {section['compressor_threshold_dbfs']:g} dBFS")
-        document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
-                                    "rationale": f"{TUNE} fit bass, brief {_compact(brief)}", "sections": {"bass": section}}
+        document = _fit_document(args, "bass", brief, {"bass": section})
         candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
         advisories = [*candidate.analysis["evidence"]["prescriptions"]["bass"].get("advisories", []), *advisories]
         out, written = _write_out(args, document, "bass", held)
@@ -735,8 +734,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
             advisories += [one.to_dict() for one in pin.advisories if one.code != TOPOLOGY_BELOW_UPPER_DRIVER_BAND]
 
     def document(sections: Mapping[str, Any]) -> dict[str, Any]:
-        return {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
-                "rationale": f"{TUNE} fit topology, brief {json.dumps(brief, separators=(',', ':'))}", "sections": dict(sections)}
+        return _fit_document(args, "topology", brief, sections)
 
     # A row's timing is the one any topology-only document composes: the base's, whatever its corner.
     tune = judge_prescription_document(document({}), base=base, evidence=_document_evidence(args, document({}), inputs))
@@ -802,8 +800,7 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
     try:
         geometry = load_declared_geometry()
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return failed(EXIT_UNREADABLE, DECLARED_GEOMETRY_UNREADABLE, str(exc), code=DECLARED_GEOMETRY_UNREADABLE,
-                      next_call=((TUNE, "setup", "geometry", "set", "--help"), "the flags that declare it again"))
+        return failed(EXIT_UNREADABLE, DECLARED_GEOMETRY_UNREADABLE, str(exc), code=DECLARED_GEOMETRY_UNREADABLE)
     measured, take_advice = (None, []) if not args.round else measured_cabinet(
         rear_document(inputs := round_inputs(Path(args.round)), manifest=read_run_manifest(inputs)),
         Path(args.round).name)
@@ -821,9 +818,7 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
                       next_call=(set_words(geometry, missing), "declares the cabinet; set keeps each value shown"))
     base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
     basis = recipe["basis"]
-    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
-                                "rationale": f"{TUNE} fit rear, brief {_compact(raw_brief or {})}",
-                                "sections": {"rear_calibration": recipe}}
+    document = _fit_document(args, "rear", raw_brief or {}, {"rear_calibration": recipe})
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, None))
     receipt = candidate.analysis["evidence"]["prescriptions"]["rear_calibration"]
     out, written = _write_out(args, document, "rear_calibration")
@@ -920,7 +915,7 @@ _STAGE_NOTES = {
                  "solved trims) with the base's timing; linear, at the mark, on axis. error is this model against the timing take's measured sum. "
                  "A corner below the floor exits 1. To write the section by hand: schema topology."),
     "rear": ("No round and no microphone: the recipe computes the rear_calibration section from the declared cabinet "
-             "(setup geometry) and the speaker's sides. A rear/pair --round taken with the cabinet 1 m or more from "
+             f"(setup geometry) and the speaker's sides. A rear/pair --round taken with the cabinet {OPEN_SPACE_WALL_M:g} m or more from "
              "every wall replaces the computed path and the 0 dB level with measured ones; nearer, it only advises. "
              "A brief field replaces that number. An undeclared cabinet field exits 1 and names the setup call. "
              "Advisories never change the exit."),

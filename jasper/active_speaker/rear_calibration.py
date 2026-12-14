@@ -49,6 +49,7 @@ class RearCalibrationError(CodedFieldError):
 
 
 _FIELDS = JsonFields(RearCalibrationError)
+REAR_CALIBRATION_INVALID = "rear_calibration_invalid"
 
 
 def _object(raw: Any, keys: Collection[str], field: str) -> Mapping[str, Any]:
@@ -230,7 +231,7 @@ def rear_operating_facts(document: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def chain(gain_db: float, delay_ms: float, filters: list[dict[str, Any]], inverted: bool = False) -> dict[str, Any]:
-    """One rear branch, in the shape the document and the response evaluator share."""
+    """One rear branch, in the document's shape."""
     return {
         "gain_db": float(gain_db), "inverted": inverted, "delay_ms": float(delay_ms),
         "muted": False, "filters": filters,
@@ -243,6 +244,11 @@ def combo(kind: str, freq: float, order: int) -> dict[str, Any]:
 
 def rear_stage_gain_name(rear_channel: int, chain: str) -> str:
     return f"rear_out{rear_channel}_{chain}_gain"
+
+
+def rear_output_gains(filters: Any, channel_count: int) -> dict[str, Any]:
+    """Each rear stage's output gain filter that a graph's ``filters`` holds, by name, in output order."""
+    return {name: filters[name] for i in range(channel_count) if (name := rear_stage_gain_name(i, "output")) in filters}
 
 
 def rear_stage_mixer_names(rear_channel: int) -> tuple[str, str]:
