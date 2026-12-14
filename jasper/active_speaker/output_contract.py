@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from jasper.audio_routes.output_topology import OutputTopology, SpeakerChannel, SpeakerGroup
-from jasper.platform.speaker_layout import LOWEST_DRIVER_ROLE_BY_MAIN_MODE, cardioid_cabinet_channels
+from jasper.platform.speaker_layout import LOWEST_DRIVER_ROLE_BY_MAIN_MODE, CardioidCabinet, cardioid_cabinets
 
 from jasper.audio_routes.camilla_emit import FLAT_PROGRAM_WIDTH
 from jasper.platform.json_fields import issue as _issue
@@ -173,15 +173,16 @@ def _main_layout(groups: Iterable[SpeakerGroup]) -> str:
     return "unknown"
 
 
-def rear_cabinet_channels(contract: OutputContract) -> tuple[int, int, int] | None:
-    """``(front woofer, rear woofer, tweeter)`` of the one mono cabinet a rear
-    calibration document describes, from the SAVED topology rather than a preset."""
-    roleful = [
-        (item.role, item.output_variant, int(item.physical_output_index))
+def rear_cabinet_channels(contract: OutputContract) -> CardioidCabinet | None:
+    """The one cabinet a rear calibration document describes, from the SAVED
+    topology rather than a preset."""
+    cabinets = cardioid_cabinets(
+        (item.speaker_group_id, item.role, item.output_variant, int(item.physical_output_index))
         for item in contract.roleful_assignments
         if item.physical_output_index is not None
-    ]
-    return cardioid_cabinet_channels(roleful) if len(roleful) == 3 else None
+    )
+    # ADR-0318: one document, one mono cabinet.
+    return next(iter(cabinets.values())) if len(cabinets) == 1 else None
 
 
 def classify_output_contract(topology: OutputTopology) -> OutputContract:

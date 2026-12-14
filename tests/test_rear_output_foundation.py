@@ -22,6 +22,7 @@ from jasper.active_speaker.rear_calibration import flat_shelf, rear_stage_mixer_
 from jasper.active_speaker.output_contract import active_ring_channels_for_topology
 from jasper.active_speaker.safe_playback import playback_target_signature
 from jasper.bass_extension.dynamic_graph import validated_base_graph
+from jasper.platform.speaker_layout import cardioid_cabinets
 from jasper.active_speaker.preset_binding import _bind_preset_to_topology, compile_preset_from_crossover_preview
 from jasper.audio_routes.output_topology import (
     OutputTopology, OutputTopologyError,
@@ -90,6 +91,23 @@ def test_rear_identity_roundtrip_and_width(layout, width):
     compiled, issues, _ = compile_preset_from_crossover_preview(topology, preview)
     assert compiled.channel_map == bound.channel_map
     assert compiled.crossover_regions[0].fc_hz == 2370
+
+
+_CABINET = (("woofer", "primary"), ("tweeter", "primary"), ("woofer", "rear"))
+
+
+@pytest.mark.parametrize("outputs,expected", [
+    ([("mono", role, variant, i) for i, (role, variant) in enumerate(_CABINET)], {"mono": (0, 2, 1)}),
+    ([(side, role, variant, 3 * s + i) for s, side in enumerate(("left", "right"))
+      for i, (role, variant) in enumerate(_CABINET)], {"left": (0, 2, 1), "right": (3, 5, 4)}),
+    ([("mono", "woofer", "primary", 0), ("mono", "tweeter", "primary", 1)], {}),
+    ([("mono", role, variant, i) for i, (role, variant) in enumerate(_CABINET)]
+     + [("sub", "subwoofer", "primary", 3)], {}),
+    ([("mono", "woofer", "primary", 0), ("mono", "woofer", "rear", 2)], {}),
+    ([], {}),
+])
+def test_cardioid_cabinets_resolves_every_side_or_none(outputs, expected):
+    assert cardioid_cabinets(outputs) == expected
 
 
 @pytest.mark.parametrize("reader,index", [(ActiveSpeakerPreset.from_mapping, 0), (OutputTopology.from_mapping, 1)])
