@@ -58,6 +58,16 @@ def test_core_modules_are_exactly_the_modules_holding_core_checks():
     assert "check_content_transport_coherence" in {c.func.__name__ for c in core}
 
 
+def test_row_ids_are_unique_and_needs_name_an_earlier_row():
+    """A row id is its check's function name; a `needs=` that names no
+    earlier row is never waited on, so it is a typo. See ADR-0488."""
+    checks = registered_checks()
+    ids = [c.id for c in checks]
+    assert len(ids) == len(set(ids))
+    for i, check in enumerate(checks):
+        assert set(check.needs) <= set(ids[:i]), check.id
+
+
 def test_the_live_hearing_ceiling_check_runs_on_every_deploy():
     """Non-negotiable #1's live half is only proved where `--core` runs: the
     deploy gate."""

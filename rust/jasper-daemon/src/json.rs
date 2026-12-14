@@ -123,6 +123,84 @@ pub fn push_kv_f64_opt(buf: &mut String, key: &str, value: Option<f64>, decimals
     }
 }
 
+#[derive(Default)]
+struct Shape {
+    object: bool,
+    array: bool,
+    scalars: std::collections::BTreeSet<&'static str>,
+    fields: std::collections::BTreeMap<String, Shape>,
+    items: Option<Box<Shape>>,
+}
+
+impl Shape {
+    fn merge(&mut self, value: &serde_json::Value) {
+        use serde_json::Value;
+        match value {
+            Value::Null => self.scalars.insert("null"),
+            Value::Bool(_) => self.scalars.insert("bool"),
+            Value::Number(_) => self.scalars.insert("number"),
+            Value::String(_) => self.scalars.insert("string"),
+            Value::Array(items) => {
+                self.array = true;
+                for item in items {
+                    self.items.get_or_insert_with(Box::default).merge(item);
+                }
+                true
+            }
+            Value::Object(fields) => {
+                self.object = true;
+                for (key, child) in fields {
+                    self.fields.entry(key.clone()).or_default().merge(child);
+                }
+                true
+            }
+        };
+    }
+
+    fn render(&self, path: &str) -> Result<serde_json::Value, String> {
+        use serde_json::Value;
+        let scalars: Vec<_> = self.scalars.iter().filter(|k| **k != "null").collect();
+        if self.object && (self.array || !scalars.is_empty()) {
+            return Err(format!("{path}: an object beside {:?}", self.scalars));
+        }
+        if self.object {
+            let mut fields = serde_json::Map::new();
+            for (key, child) in &self.fields {
+                fields.insert(key.clone(), child.render(&format!("{path}.{key}"))?);
+            }
+            return Ok(Value::Object(fields));
+        }
+        if self.array {
+            if !scalars.is_empty() {
+                return Err(format!("{path}: an array beside {:?}", self.scalars));
+            }
+            let items = self
+                .items
+                .as_deref()
+                .map(|s| s.render(&format!("{path}[]")));
+            return Ok(Value::Array(items.transpose()?.into_iter().collect()));
+        }
+        let kinds: Vec<_> = self.scalars.iter().copied().collect();
+        Ok(Value::String(kinds.join("|")))
+    }
+}
+
+/// The STATUS contract a daemon's `snapshots` share, as the pretty JSON each
+/// daemon commits at `rust/<crate>/status-contract.json` for the Python tests:
+/// every key path, objects with sorted keys, an array as `[<its items' shape>]`,
+/// and a scalar leaf as its observed kinds (`bool`, `null`, `number`, `string`)
+/// joined by `|`. A `null` seen beside an object or array is dropped.
+pub fn status_contract<'a>(snapshots: impl IntoIterator<Item = &'a str>) -> Result<String, String> {
+    let mut shape = Shape::default();
+    for snapshot in snapshots {
+        let value: serde_json::Value =
+            serde_json::from_str(snapshot).map_err(|error| format!("{error}: {snapshot}"))?;
+        shape.merge(&value);
+    }
+    let rendered = serde_json::to_string_pretty(&shape.render("$")?).map_err(|e| e.to_string())?;
+    Ok(rendered + "\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +282,27 @@ mod tests {
         buf.push(',');
         push_kv_f64_opt(&mut buf, "trim_db", Some(0.0), 3);
         assert_eq!(buf, r#""gain_db":-1.50,"trim_db":0.000"#);
+    }
+
+    #[test]
+    fn status_contract_merges_every_snapshots_paths_and_kinds() {
+        let contract = status_contract([
+            r#"{"z":1,"a":{"x":null},"l":[{"k":"s"}],"e":[],"o":null}"#,
+            r#"{"z":null,"a":{"x":true,"y":2.5},"l":[{"k":1}],"e":[],"o":{"p":0}}"#,
+        ])
+        .unwrap();
+        let expected = serde_json::json!({
+            "a": {"x": "bool|null", "y": "number"},
+            "e": [],
+            "l": [{"k": "number|string"}],
+            "o": {"p": "number"},
+            "z": "null|number",
+        });
+        assert_eq!(
+            contract,
+            serde_json::to_string_pretty(&expected).unwrap() + "\n"
+        );
+        assert!(status_contract([r#"{"a":{}}"#, r#"{"a":1}"#]).is_err());
+        assert!(status_contract([r#"{"a":[1]}"#, r#"{"a":{}}"#]).is_err());
     }
 }

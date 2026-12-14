@@ -40,7 +40,12 @@ from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging
 from jasper.playback_state.music_sources import Source
 from jasper.audio_routes.output_hardware import current_usb_data_role
-from jasper.platform.service_units import LIBRESPOT_SERVICE, SHAIRPORT_SYNC_SERVICE, USBGADGET_SERVICE
+from jasper.platform.service_units import (
+    LIBRESPOT_SERVICE,
+    SHAIRPORT_SYNC_SERVICE,
+    USBGADGET_SERVICE,
+    run_systemctl,
+)
 from jasper.audio_routes.source_intent import (
     SOURCE_STATUS_PATH,
     intent_fingerprint,
@@ -157,14 +162,7 @@ def _run_unit_action(unit: str, verb: str) -> tuple[int, str]:
     timeout = unit_action_timeout_sec(unit, verb)
     flags = ["--no-reload"] if verb in UNIT_ENABLEMENT_VERBS else []
     try:
-        process = subprocess.run(
-            ["systemctl", verb, *flags, unit],
-            check=False,
-            timeout=timeout,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        process = run_systemctl([verb, *flags, unit], timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, str(exc)
     detail = (process.stderr or process.stdout or "").strip()
