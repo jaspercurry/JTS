@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
 
     configure_logging(fmt="%(message)s")
     artifact = build_chip_aec_readiness_artifact(profile=args.profile)
-    directory = args.directory or artifacts.artifact_directory()
+    directory = args.directory or artifacts.DEFAULT_ARTIFACT_DIR
     try:
         path = artifacts.write_artifact(artifact, directory=directory)
         latest_path = artifacts.write_latest_pointer(artifact, directory=directory)

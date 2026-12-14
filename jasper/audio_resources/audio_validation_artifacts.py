@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -379,11 +378,6 @@ def load_latest_artifact(
     )
 
 
-def artifact_directory() -> Path:
-    raw = os.environ.get("JASPER_AUDIO_VALIDATION_DIR", "").strip()
-    return Path(raw) if raw else DEFAULT_ARTIFACT_DIR
-
-
 def _load_latest_or_explicit(
     path: Path | None,
     *,
@@ -449,13 +443,7 @@ def _load_latest_or_explicit(
         if path.name == LATEST_POINTER_NAME:
             return load_from_directory(path.parent)
         return load_artifact(path, now=now)
-    explicit = os.environ.get("JASPER_AUDIO_VALIDATION_ARTIFACT", "").strip()
-    if explicit:
-        explicit_path = Path(explicit)
-        if explicit_path.name == LATEST_POINTER_NAME:
-            return load_from_directory(explicit_path.parent)
-        return load_artifact(explicit_path, now=now)
-    return load_from_directory(artifact_directory())
+    return load_from_directory(DEFAULT_ARTIFACT_DIR)
 
 
 def summarize_load_result(
@@ -466,7 +454,7 @@ def summarize_load_result(
     dac_id: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    path = result.path or artifact_directory()
+    path = result.path or DEFAULT_ARTIFACT_DIR
     state = "current" if result.state == "loaded" else result.state
     artifact = result.artifact
     base: dict[str, Any] = {
