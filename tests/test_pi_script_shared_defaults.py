@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contracts for laptop-side scripts that target the active JTS speaker."""
-
 from __future__ import annotations
 
 import os

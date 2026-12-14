@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-language contract for the fan-in -> Camilla SHM-ring coupling."""
 from __future__ import annotations
 
 import re
@@ -46,7 +45,6 @@ def _config_rs_text() -> str:
 
 
 def _mixer_module_rs_texts() -> dict[str, str]:
-    """The mixer module's body, keyed by path under ``rust/jasper-fanin/src``."""
     for path in _FANIN_MIXER_MODULE_RS:
         if not path.exists():
             pytest.skip(f"rust source not present: {path}")
@@ -68,7 +66,6 @@ def _source_text(path: Path) -> str:
 
 
 def _call_sites(fn: str, code: str) -> int:
-    """How many times `fn(` is spelled in `code` as a WHOLE identifier."""
     return len(re.findall(rf"(?<!\w){re.escape(fn)}\(", code))
 
 
@@ -169,7 +166,6 @@ def test_shm_ring_slots_out_of_range_fails_loud_on_both_sides():
 
 
 def _rust_code_only(text: str) -> str:
-    """`text` with whole-line `//` and `///` comments dropped."""
     return "\n".join(
         line for line in text.splitlines() if not line.lstrip().startswith("//")
     )

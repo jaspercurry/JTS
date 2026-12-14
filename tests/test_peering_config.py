@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Peering config precedence, parsing and persistent peer identity."""
 from __future__ import annotations
 
 import os

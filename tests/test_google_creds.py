@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.google_creds."""
 from __future__ import annotations
 
 import json

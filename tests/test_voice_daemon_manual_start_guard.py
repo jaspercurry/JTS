@@ -27,8 +27,6 @@ from ._wake_loop import wake_loop_for_tests
 
 
 class _SpyCalls:
-    """Records that a side-effecting coroutine was awaited."""
-
     def __init__(self) -> None:
         self.called = False
         self.args = ()
@@ -428,7 +426,6 @@ async def test_manual_mic_loop_forwards_only_active_source():
 
 
 def _ptt_only_wake_loop():
-    """A speaker with NO microphone of its own and one push-to-talk source."""
     from jasper.voice.turn_lifecycle import State
     from tests._manual_mics import remote_mic
 

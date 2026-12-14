@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The button ends manual input; the silence clock ends wake input."""
 from __future__ import annotations
 
 import asyncio
@@ -21,8 +20,6 @@ from tests._wake_loop import _UNSET, wake_loop_for_tests
 
 
 class _SpyTurn:
-    """LiveTurn stand-in exposing the forward + end-of-input surface."""
-
     continuous_input = False
 
     def __init__(self) -> None:
@@ -37,8 +34,6 @@ class _SpyTurn:
 
 
 class _SilentVad:
-    """Silero stand-in that reports 'no speech' and counts every ask."""
-
     def __init__(self, score: float = 0.0) -> None:
         self.score = score
         self.predict_calls = 0
@@ -52,7 +47,6 @@ class _SilentVad:
 
 
 def _session_loop(*, manual: bool, elapsed: float = 1.0, idle_timeout: int = 20):
-    """A WakeLoop parked mid-turn with input still open."""
     from jasper.voice.turn_lifecycle import State
 
     wl = wake_loop_for_tests()

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guard: .env.example literals must equal the jasper/config.py defaults."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,7 +19,6 @@ _TRUTHY = {"1", "true", "yes", "on", "enabled"}
 
 
 def _parse_env_example() -> dict[str, str]:
-    """Parse KEY=VALUE lines out of .env.example, ignoring comments/blanks."""
     values: dict[str, str] = {}
     for raw in _ENV_EXAMPLE.read_text().splitlines():
         line = raw.strip()

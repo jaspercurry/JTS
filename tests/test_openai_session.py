@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""OpenAI and Grok wire-format tests against in-memory SDK transports."""
 from __future__ import annotations
 
 import asyncio

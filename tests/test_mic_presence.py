@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the mic-presence single-source-of-truth reader."""
 from __future__ import annotations
 
 import json

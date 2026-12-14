@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Static lint-policy guards."""
 from __future__ import annotations
 
 import ast
@@ -86,8 +85,6 @@ def test_noqa_debt_does_not_grow() -> None:
 
 
 def _over_line_cap(path: Path, cap: int) -> str | None:
-    """The complaint for one file over its ceiling, or ``None``."""
-
     count = len(path.read_text(encoding="utf-8").splitlines())
     if count <= cap:
         return None
@@ -112,8 +109,6 @@ def test_the_line_ceiling_reports_a_file_over_it(tmp_path) -> None:
 
 
 def _unclosed_event_loops(source: str) -> list[str]:
-    """Loops in `source` created by `new_event_loop()` that nothing closes."""
-
     def _is_new_loop(node: ast.AST) -> bool:
         if not isinstance(node, ast.Call):
             return False

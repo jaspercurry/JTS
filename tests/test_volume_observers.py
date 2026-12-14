@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Volume observers with stubbed subprocess I/O and temporary Spotify state."""
 from __future__ import annotations
 
 import asyncio
@@ -28,7 +27,6 @@ def _reset_bluealsa_probe_state():
 
 @pytest.fixture(autouse=True)
 def fader_hold(monkeypatch):
-    """jasper-control's measurement hold as the observer reads it; free."""
     state = {"hold": None}
 
     async def read():

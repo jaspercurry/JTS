@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Gemini session lifecycle against an in-memory SDK transport."""
 from __future__ import annotations
 
 import asyncio
@@ -66,7 +65,6 @@ def _make_conn(
 
 
 def _ws_close_error(code: int, reason: str) -> Exception:
-    """A `websockets`-shaped close error: the frame lands on `.rcvd`."""
     class _Rcvd:
         pass
     rcvd = _Rcvd()
@@ -78,7 +76,6 @@ def _ws_close_error(code: int, reason: str) -> Exception:
 
 
 def _api_error(code: int, message: str) -> Exception:
-    """A genai `APIError`-shaped error: no frame, code on `.code`."""
     exc = Exception(f"{code} None. {message}")
     exc.code = code
     exc.message = message
@@ -442,7 +439,6 @@ async def test_send_audio_routes_through_active_turn():
 
 
 def _make_websockets_409() -> Exception:
-    """websockets handshake errors carry status_code directly."""
     class _WSInvalidStatusCode(Exception):
         status_code = 409
 

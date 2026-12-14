@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the two-tier Spotify-preempt escalation in jasper.mux."""
 from __future__ import annotations
 
 import asyncio
@@ -129,7 +128,6 @@ async def test_pause_spotify_restart_broker_unavailable_does_not_raise(mux):
 # ----------------------------------------------------------------------
 
 class _FakeSpClient:
-    """Minimal spotipy stand-in: .sp.devices() and .sp.pause_playback()."""
     def __init__(self, name: str, devices: list[dict], raises_on_pause=False):
         self.account = SimpleNamespace(name=name)
         self.sp = SimpleNamespace(

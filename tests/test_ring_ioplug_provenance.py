@@ -303,7 +303,6 @@ def test_installer_greps_for_the_same_marker(cap):
 
 
 def _doctor_env(monkeypatch, tmp_path, *, so_bytes=None, record=None):
-    """Point the doctor's provenance check entirely inside ``tmp_path``."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     plugin_dir = tmp_path / "plugindir"

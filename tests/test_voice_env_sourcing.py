@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-voice must source every wizard env file whose keys its Config reads."""
 from __future__ import annotations
 
 import re
@@ -34,7 +33,6 @@ VOICE_DOES_NOT_READ: dict[str, str] = {
 
 
 def _sourced_state_env_files(unit_text: str) -> set[str]:
-    """The ``/var/lib/jasper/*.env`` paths a unit sources via EnvironmentFile=."""
     out: set[str] = set()
     for line in unit_text.splitlines():
         m = re.match(r"^EnvironmentFile=-?(.+)$", line.strip())
