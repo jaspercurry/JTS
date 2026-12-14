@@ -32,6 +32,7 @@ from jasper.service_state.spotify_router import (
     BuildResult,
     Router,
 )
+from jasper.audio_control.renderer import audible_source
 from jasper.audio_control.volume_coordinator import VolumeCoordinator
 from jasper.audio_routes.volume_curve import percent_to_db
 from jasper.audio_control.volume_handoff import SourceHandoff
@@ -768,6 +769,32 @@ async def test_status_holds_the_last_committed_source_mid_handoff(mux, probes):
 
     assert mid_handoff == ["airplay"]
     assert mux._status_payload()["active_source"] == "spotify"
+
+
+async def test_the_volume_coordinator_reads_the_winner_in_process(
+    tmp_path, probes, monkeypatch,
+):
+    built = {}
+    monkeypatch.setattr(mux_module, "primary_controller", lambda: None)
+    monkeypatch.setattr(
+        mux_module, "build_volume_coordinator",
+        lambda **kw: built.update(kw) or _FakeVolumeCoordinator(),
+    )
+    monkeypatch.setattr(
+        "jasper.audio_control.renderer.mux_socket_command",
+        AsyncMock(return_value={"active_source": "idle"}),
+    )
+    m = _new_mux(tmp_path)
+    m._volume_coordinator = None
+    m._usbsink_streaming = probes[U]
+    _stub_pauses(m)
+    m._ensure_volume_coordinator()
+    backend = built["backend"]
+
+    for source in (A, S):
+        probes.play(source)
+        await m._tick()
+        assert await audible_source(backend) is source
 
 
 async def test_source_observations_serialize_probe_and_record(mux):
