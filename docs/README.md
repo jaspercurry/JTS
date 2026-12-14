@@ -17,6 +17,7 @@ state are authoritative when prose conflicts with either.
 - [Agent and contributor rules](../AGENTS.md)
 - [Architecture decision records](adr/README.md)
 - [Audio paths](audio-paths.md)
+- [Daemons and units](daemons.md)
 - [Extension contracts](extensibility.md)
 - [Testing and measurement tools](testing-tooling.md)
 - [Design language](design-language.md)
