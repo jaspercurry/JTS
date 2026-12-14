@@ -613,16 +613,32 @@ def test_the_stage_and_the_rear_program_answer_one_question(pair, cardioid):
     assert (PURPOSE_REAR in programs_for_topology(topology)) is cardioid
 
 
-def test_a_local_subwoofer_does_not_stop_the_rear_stage():
-    """A subwoofer is not a side (ADR-0481): the cabinet's stage plays and the verifier proves it."""
+_WORKED_ALLPASS = [{"freq": 100.0, "q": 0.707}, {"freq": 340.0, "q": 0.707}]
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_a_local_subwoofer_is_on_the_direct_path(tamper):
+    """A subwoofer is not a side, and it takes the direct all-pass once, so its relation to
+    the front woofer stays as the other layers set it (ADR-0481). An all-pass charges nothing."""
     preset, topology = _rear_pair_with_sub()
-    text = emit.emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, rear_calibration=_rear_document())
+    document = _rear_document(direct_allpass=_WORKED_ALLPASS)
+    text = emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, rear_calibration=document)
     payload = yaml.safe_load(text)
-    assert _mixer_names(payload)[-2:] == list(rear_stage_mixer_names(2))
-    assert "as_out2_rear_pending_mute" not in payload["filters"]
-    result = _classify(topology, text, document=_rear_document())
-    assert result.allowed, result.issues
+    direct = [f"rear_out2_direct_allpass_{i}" for i in range(len(_WORKED_ALLPASS))]
+    for channel in (0, 1, 3):
+        assert [name for name in _post_split_names(payload, channel) if "direct_allpass" in name] == direct
+    assert not [name for name in _post_split_names(payload, 2) if "direct_allpass" in name]
+    plain = yaml.safe_load(emit.emit_active_speaker_baseline_config(
+        preset, playback_device=ACTIVE_PCM, rear_calibration=_rear_document()))
+    assert payload["filters"]["active_baseline_headroom"] == plain["filters"]["active_baseline_headroom"]
+    if tamper:
+        step = next(step for step in payload["pipeline"] if step.get("names") == direct)
+        step["channels"].remove(3)
+        text = _reserialized(text, payload)
+    result = _classify(topology, text, document=document)
+    assert result.allowed is not tamper, result.issues
+    if tamper:
+        assert "rear_stage_unproven" in {issue["code"] for issue in result.issues}
 
 
 @pytest.mark.parametrize("layout", ["mono", "stereo"])

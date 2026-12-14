@@ -34,19 +34,27 @@ of one speaker are the same.
    the saved-topology reader (`output_contract.rear_cabinets`), the candidate door, the preview and
    the program list all ask it. A stereo layout where one side is not a cabinet is not a cardioid
    speaker.
-3. **The graph verifier proves every side's stage**, recompiled from the saved document. A graph
+3. **A local subwoofer is not a side, and it is on the direct path.** The direct path is every
+   output that is not a rear woofer, so the subwoofer output takes the same all-pass sections as
+   the front woofers, once (it rides the first cabinet's direct all-pass step). Without them, the
+   worked cabinet's sections (100 Hz and 340 Hz, Q 0.707) turn the front woofer by -135 degrees at
+   60 Hz and -183 degrees at 80 Hz against the subwoofer, and a sub crossover aligned without the
+   stage sums to a dip of 8 to 30 dB.
+4. **The graph verifier proves every side's stage**, recompiled from the saved document. A graph
    where one side's stage is missing or differs is refused.
-4. **The headroom charge does not change.** It reads the emitted graph per output. The sides do not
-   sum electrically, so two stages charge what one does.
-5. **The On/Off comparison** mutes the rear stage of every side for Off and plays every side for On.
-6. **Not here:** a take that plays one side alone (side solo). Those refusals stay.
+5. **The headroom charge does not change.** It reads the emitted graph per output. The sides do not
+   sum electrically, so two stages charge what one does. An all-pass has magnitude 1 and charges
+   nothing.
+6. **The On/Off comparison** mutes the rear stage of every side for Off and plays every side for On.
+7. **Not here:** a take that plays one side alone (side solo). Those refusals stay.
 
 ## Consequences
 
 - A stereo cardioid speaker with a rear document plays both rear woofers. Each rear woofer keeps
   the same per-driver chain as its front woofer: crossover, linearization, protection, limiter.
-- A mono cardioid speaker with a local subwoofer plays its rear woofer.
-- The mono graph for a document is byte-for-byte what it was.
+- A cardioid speaker with a local subwoofer plays its rear woofers, and the subwoofer keeps its
+  phase relation to the front woofers.
+- The graph for a document on a speaker with no subwoofer is byte-for-byte what it was.
 - `layout_choices` still reports "cardioid" when any rear output exists. It echoes the operator's
   choice back to the setup page, which is a different question from "can the stage play".
 - **Rejected for now: a document per side**, for rooms where the two cabinets sit differently
