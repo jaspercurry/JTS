@@ -43,7 +43,10 @@ recipe replaces it.
    id). The reader checks only that it is an object. The stage and the evaluator never read it.
 6. **A schema-1 document is refused by shape**, like any unknown schema. There is no migration. A
    stored schema-1 section refuses as `rear_calibration_invalid` at the candidate door and at the
-   emitter. The graph verifier does not prove the stage, so the rear output must stay muted.
+   emitter. The graph verifier cannot prove the stage, so neither the running graph nor a re-emit
+   passes. A speaker whose applied tune still holds a schema-1 rear section plays nothing after the
+   update: every output is muted, as for any rear section that does not read, until a tune is
+   applied. No speaker held one when this landed.
 7. **One evaluator.** `branch_chain.rear_stage_response` gives the rear sum and the direct path (the
    all-pass product, magnitude 1). The program charge reads the emitted graph (ADR-0385), so with no
    front gain and no boundary filters the stage's charge is the rear branches' sum only.

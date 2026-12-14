@@ -295,8 +295,8 @@ def test_every_output_of_the_cardioid_graph_has_a_finite_exact_transfer(channel)
 
 
 def test_a_stored_schema_one_section_is_a_coded_refusal_at_the_emitter():
-    """A tune applied before ADR-0480 stored a schema-1 section: the emitter refuses it with a code, no graph,
-    and the verifier holds the running graph's rear output to its mute."""
+    """A tune applied before ADR-0480 stored a schema-1 section: the emitter refuses it with a code and writes
+    no graph. A graph with no stage and its rear muted is not refused for that section."""
     preset, topology = _rear_pair("mono")
     with pytest.raises(ActiveSpeakerConfigError) as caught:
         emit.emit_active_speaker_baseline_config(

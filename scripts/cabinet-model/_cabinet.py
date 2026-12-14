@@ -24,6 +24,7 @@ import numpy as np
 import yaml
 
 from jasper.active_speaker.branch_chain import rear_stage_response
+from jasper.active_speaker.rear_calibration import read_rear_calibration
 from jasper.active_speaker.crossover_v2.nearfield_view import nearest_raw
 from jasper.active_speaker.graph_transfer import complex_channel_transfer
 from jasper.audio_measurement.deconv import apply_arrival_window, direct_arrival_window
@@ -185,7 +186,7 @@ def rear_ratio(dsp: Path, grid: np.ndarray, *, front: int = 0, rear: int = 2) ->
             if "rear_calibration" not in document["sections"]:
                 raise SystemExit(f"{dsp}: the prescription has no rear_calibration section")
             document = document["sections"]["rear_calibration"]
-        summed, front_h = rear_stage_response({**document, "rear_muted": False}, grid)
+        summed, front_h = rear_stage_response(read_rear_calibration({**document, "rear_muted": False}), grid)
         return summed / front_h
     out = complex_channel_transfer(yaml.safe_load(dsp.read_text()), grid, input_weights={0: 1.0, 1: 1.0},
                                    output_channels={"front": front, "rear": rear},

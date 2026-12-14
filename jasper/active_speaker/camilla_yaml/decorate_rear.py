@@ -15,8 +15,6 @@ from ..rear_calibration import RearCalibrationError, compile_rear_stage, read_re
 from ..camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
 from .topology import _output_count
 
-REAR_CALIBRATION_INVALID = "rear_calibration_invalid"
-
 
 def _rear_stage_channels(preset: ActiveSpeakerPreset) -> CardioidCabinet | None:
     """The one cabinet a rear calibration document describes, or ``None``
@@ -39,7 +37,7 @@ def _validated_rear_calibration(
     try:
         return read_rear_calibration(document, sample_rate=sample_rate)
     except RearCalibrationError as exc:
-        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code=REAR_CALIBRATION_INVALID) from exc
+        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code="rear_calibration_invalid") from exc
 
 
 def _rear_calibration_graph(
@@ -62,7 +60,7 @@ def _rear_calibration_graph(
             channel_count=_output_count(preset),
         )
     except RearCalibrationError as exc:
-        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code=REAR_CALIBRATION_INVALID) from exc
+        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code="rear_calibration_invalid") from exc
     for section, additions in (("filters", stage["filters"]), ("mixers", stage["mixers"])):
         if set(base[section]) & set(additions):
             raise ActiveSpeakerConfigError("rear calibration conflicts with the static speaker tune")
