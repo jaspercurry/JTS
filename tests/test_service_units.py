@@ -243,22 +243,7 @@ def test_run_journalctl_json_wraps_process_failure_without_a_returncode(monkeypa
     assert raised.value.returncode is None
 
 
-@pytest.mark.parametrize(
-    ("change", "no_block", "expected"),
-    [
-        (service_units.restart_for_change, False,
-         [["reset-failed", "a.service", "b.service"], ["restart", "a.service", "b.service"]]),
-        (service_units.start_for_change, True,
-         [["reset-failed", "a.service", "b.service"], ["--no-block", "start", "a.service", "b.service"]]),
-        (service_units.stop_for_change, False,
-         [["stop", "a.service", "b.service"], ["reset-failed", "a.service", "b.service"]]),
-    ],
-    ids=["restart", "start", "stop"],
-)
-def test_a_change_brackets_its_verb_with_reset_failed(monkeypatch, change, no_block, expected):
-    """Reset before a start (a start-limited unit comes back); reset after a
-    stop (the unit is left inactive, so the recovery sweep leaves it off). The
-    verb's exit code is the answer; a refused reset is not."""
+def _record(monkeypatch) -> list[list[str]]:
     calls: list[list[str]] = []
 
     def fake_run(argv, **_kwargs):
@@ -266,9 +251,43 @@ def test_a_change_brackets_its_verb_with_reset_failed(monkeypatch, change, no_bl
         return SimpleNamespace(returncode=5 if argv[1] == "reset-failed" else 0)
 
     monkeypatch.setattr(service_units.subprocess, "run", fake_run)
+    return calls
 
-    assert change("a.service", "b.service", no_block=no_block) == 0
+
+@pytest.mark.parametrize(
+    ("change", "kwargs", "expected"),
+    [
+        (service_units.restart_for_change, {},
+         [["reset-failed", "a.service", "b.service"], ["restart", "a.service", "b.service"]]),
+        (service_units.start_for_change, {"no_block": True},
+         [["reset-failed", "a.service", "b.service"], ["--no-block", "start", "a.service", "b.service"]]),
+        (service_units.stop_for_change, {},
+         [["stop", "a.service", "b.service"], ["reset-failed", "a.service", "b.service"]]),
+    ],
+    ids=["restart", "start", "stop"],
+)
+def test_a_change_brackets_its_verb_with_reset_failed(monkeypatch, change, kwargs, expected):
+    """Reset before a start (a start-limited unit comes back); reset after a
+    blocking stop (the unit is left inactive, so the recovery sweep leaves it
+    off). The verb's exit code is the answer; a refused reset is not."""
+    calls = _record(monkeypatch)
+
+    assert change("a.service", "b.service", **kwargs) == 0
     assert calls == expected
+
+
+@pytest.mark.parametrize(
+    "change",
+    [service_units.restart_for_change, service_units.start_for_change, service_units.stop_for_change],
+)
+def test_a_change_never_emits_a_bare_reset_failed(monkeypatch, change):
+    """A bare `reset-failed` clears every failed state on the box, fan-in's and
+    outputd's start counts included (ADR-0409)."""
+    calls = _record(monkeypatch)
+
+    change("a.service")
+    assert ["reset-failed"] not in calls
+    assert all(call[-1] == "a.service" for call in calls)
 
 
 @pytest.mark.parametrize(

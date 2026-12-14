@@ -25,7 +25,7 @@ Type=oneshot
 ExecStart=/bin/sleep 0.35
 # Both inner commands are intentionally blocking: the following applied event
 # means the work completed, not merely that systemd accepted a job.
-ExecStartPost=/usr/local/sbin/jasper-unit-change restart jasper-aec-bridge.service
+ExecStartPost=/usr/bin/systemctl restart jasper-aec-bridge.service
 # The gadget is reached through its converger, never restarted directly. The
 # microphone is the `usb_mic` half of the composition token, so re-applying the
 # shape it already carries costs nothing, while a real change costs exactly one

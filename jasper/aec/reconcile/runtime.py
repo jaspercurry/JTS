@@ -97,12 +97,12 @@ class Reconcile:
             self.log(f"event=aec_reconcile.systemctl status=failed error={exc}")
             return False
 
-    def restart(self, *units: str, no_block: bool = False) -> bool:
+    def restart(self, unit: str, no_block: bool = False) -> bool:
         timeout = SYSTEMCTL_TIMEOUT_SEC if no_block else None
-        return restart_for_change(*units, no_block=no_block, timeout=timeout, executable=self.systemctl) == 0
+        return restart_for_change(unit, no_block=no_block, timeout=timeout, executable=self.systemctl) == 0
 
-    def stop(self, *units: str) -> None:
-        stop_for_change(*units, timeout=None, executable=self.systemctl)
+    def stop(self, unit: str, *more: str) -> None:
+        stop_for_change(unit, *more, timeout=None, executable=self.systemctl)
 
     def active_enabled(self, unit: str) -> bool:
         return self.system("is-active", "--quiet", unit) and self.system("is-enabled", "--quiet", unit)

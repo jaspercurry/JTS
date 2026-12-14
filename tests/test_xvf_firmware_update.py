@@ -230,7 +230,7 @@ def test_update_refuses_to_enter_dfu_after_pre_flash_budget(
     )
     monkeypatch.setattr(
         xvf_firmware_update,
-        "stop_for_change",
+        "_run",
         lambda *_args, **_kwargs: pytest.fail("must not stop services"),
     )
     monkeypatch.setattr(
@@ -291,26 +291,25 @@ def test_failed_flash_after_service_stop_reconciles_before_raising(
         lambda target, dest: target.sha256,
     )
 
-    def fake(verb):
-        def change(*units, timeout):
-            calls.append((verb, *units))
-            return 0
-        return change
+    def fake_run(argv, *, timeout=60.0):
+        calls.append(tuple(argv))
+        return None
 
     def fail_flash(path):
         raise RuntimeError("flash boom")
 
-    monkeypatch.setattr(xvf_firmware_update, "stop_for_change", fake("stop"))
-    monkeypatch.setattr(xvf_firmware_update, "restart_for_change", fake("restart"))
+    monkeypatch.setattr(xvf_firmware_update, "_run", fake_run)
     monkeypatch.setattr(xvf_firmware_update, "_run_dfu_flash", fail_flash)
 
     with pytest.raises(RuntimeError):
         xvf_firmware_update.update()
 
-    assert calls == [
-        ("stop", *xvf_firmware_update.UPDATE_UNITS),
-        ("restart", xvf_firmware_update.RECONCILE_UNIT),
-    ]
+    assert ("systemctl", "stop", *xvf_firmware_update.UPDATE_UNITS) in calls
+    assert (
+        "systemctl",
+        "restart",
+        xvf_firmware_update.RECONCILE_UNIT,
+    ) in calls
 
 
 @pytest.mark.parametrize("target", xvf3800.FIRMWARE_UPDATE_TARGETS, ids=lambda t: t.target_id)

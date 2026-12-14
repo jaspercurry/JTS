@@ -19,7 +19,6 @@ from ...active_speaker.setup_status import read_active_speaker_setup_status
 from jasper.platform.atomic_io import atomic_write_text, locked_update_env_file
 from jasper.platform.env_load import GROUPING_ENV_FILE
 from jasper.platform.log_event import log_event
-from jasper.platform.service_units import stop_for_change
 from ...multiroom.config import (
     BondMember,
     GroupingConfig,
@@ -54,7 +53,17 @@ def _launch_grouping_reconciler_kick(reason: str) -> None:
 
 
 def _cancel_grouping_reconciler_trailing_service() -> None:
-    stop_for_change(_GROUPING_RECONCILE_TRAILING_UNIT, no_block=True)
+    try:
+        subprocess.Popen(
+            [
+                "systemctl",
+                "stop",
+                "--no-block",
+                _GROUPING_RECONCILE_TRAILING_UNIT,
+            ],
+        )
+    except OSError:
+        logger.debug("grouping reconciler trailing service cancel failed", exc_info=True)
 
 
 def _write_grouping_reconciler_trailing_delay(delay_s: float) -> None:

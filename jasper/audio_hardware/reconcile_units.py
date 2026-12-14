@@ -11,6 +11,7 @@ journal line; ``Pass.execute`` decides which ones run, and in what order.
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +21,7 @@ from jasper.platform.service_units import (
     FANIN_SERVICE,
     JASPER_VOICE_SERVICE,
     OUTPUTD_SERVICE,
+    SYSTEMCTL_TIMEOUT_SEC,
     restart_for_change,
     run_systemctl,
     start_for_change,
@@ -35,6 +37,53 @@ VOICE_UNIT = JASPER_VOICE_SERVICE
 AEC_RECONCILE_UNIT = AEC_RECONCILE_SERVICE
 FANIN_UNIT = FANIN_SERVICE
 COUPLING_AUTO_UNIT = "jasper-fanin-coupling-auto.service"
+
+#: ``systemctl_call(timeout=...)``'s "use SYSTEMCTL_TIMEOUT_SEC" default, read
+#: at CALL time rather than bound at import. Not a legal timeout itself.
+_MANAGER_BOUND = -1.0
+
+
+def systemctl_call(
+    run: Pass, *args: str, quiet: bool = False, timeout: float | None = _MANAGER_BOUND
+) -> int:
+    """Run one systemctl verb. Returns its exit code, never raises.
+
+    ``timeout`` bounds only how long an UNRESPONSIVE MANAGER may stall the
+    pass; the default is :data:`SYSTEMCTL_TIMEOUT_SEC`, read at call time.
+    A BLOCKING lifecycle verb passes ``None`` and is bounded instead by
+    this unit's own ``TimeoutStartSec=50s``
+    (``deploy/systemd/jasper-audio-hardware-reconcile.service``), the way
+    the shell reconciler ran them: capping ``stop jasper-voice.service``
+    below that unit's ``TimeoutStopSec=14s`` would report a failure for a
+    stop that is still within its shutdown budget, and capping
+    an ``enable`` would abort the pass mid-restart on a slow daemon-reload.
+    """
+    bound = SYSTEMCTL_TIMEOUT_SEC if timeout == _MANAGER_BOUND else timeout
+    try:
+        return run_systemctl(
+            args, executable=run.systemctl, capture_output=False, quiet=quiet,
+            timeout=bound,
+        ).returncode
+    except OSError:
+        return 127
+    except subprocess.TimeoutExpired:
+        # An unresponsive manager is a FAILED call, not a reason to hang a
+        # pass that runs from udev. 124 is timeout(1)'s own code.
+        run.log(
+            "systemctl_timeout",
+            command=" ".join(args),
+            timeout_sec=bound,
+        )
+        return 124
+
+
+def systemctl_required(
+    run: Pass, *args: str, timeout: float | None = _MANAGER_BOUND
+) -> None:
+    rc = systemctl_call(run, *args, timeout=timeout)
+    if rc != 0:
+        raise _Abort(rc)
+
 
 def restart_dac_init_for_record_change(run: Pass) -> None:
     """Restart the mixer pin only when the record it reads CHANGED.
@@ -59,17 +108,7 @@ def gate_role_services(run: Pass) -> None:
     # implicit reload `enable` would otherwise trigger buys nothing and
     # only costs time under memory pressure (#3639, the same fix
     # jasper/audio_routes/source_intent.py's _UNIT_ENABLEMENT_VERBS already made).
-    # Unbounded: a blocking enable is bounded by this unit's own
-    # TimeoutStartSec; capping it would abort a pass on a slow daemon-reload.
-    try:
-        rc = run_systemctl(
-            ["enable", "--no-reload", DAC_INIT_UNIT], executable=run.systemctl,
-            capture_output=False, timeout=None,
-        ).returncode
-    except OSError:
-        rc = 127
-    if rc != 0:
-        raise _Abort(rc)
+    systemctl_required(run, "enable", "--no-reload", DAC_INIT_UNIT, timeout=None)
     if run.record_changed:
         restart_dac_init_for_record_change(run)
     else:
@@ -77,7 +116,10 @@ def gate_role_services(run: Pass) -> None:
 
 
 def park_output_audio(run: Pass) -> None:
-    stop_for_change(VOICE_UNIT, OUTPUTD_UNIT, no_block=True, executable=run.systemctl)
+    # Blocking, so the reset finds both stopped and the sweep leaves them off:
+    # one transaction, voice's TimeoutStopSec=14s bounds it (outputd's is 5s),
+    # inside this unit's TimeoutStartSec=50s.
+    stop_for_change(VOICE_UNIT, OUTPUTD_UNIT, timeout=None, executable=run.systemctl)
     run.log(
         "output_parked",
         output_dac_id=run.output_dac_id,
@@ -105,7 +147,7 @@ def install_profile(path: str) -> str:
 def restart_audio_if_needed(run: Pass) -> None:
     profile = install_profile(run.install_profile_file)
     if profile == "full":
-        stop_for_change(VOICE_UNIT, timeout=None, executable=run.systemctl)
+        systemctl_call(run, "stop", VOICE_UNIT, quiet=True, timeout=None)
     # These are SEPARATE transactions, deliberately unordered. Correctness
     # does not depend on winning the race with jasper-aec-init: it refuses
     # to certify a STATUS older than outputd.env and leaves the chip
@@ -113,8 +155,10 @@ def restart_audio_if_needed(run: Pass) -> None:
     # the init unit runs again (ADR-0450).
     restart_for_change(OUTPUTD_UNIT, no_block=True, executable=run.systemctl)
     if profile == "full":
-        restart_for_change(
-            AEC_RECONCILE_UNIT, no_block=True, executable=run.systemctl
+        # A plain restart: this oneshot declares no start-rate limit, so it
+        # has no parked state a reset-failed would have to clear first.
+        systemctl_call(
+            run, "--no-block", "restart", AEC_RECONCILE_UNIT, quiet=True
         )
     run.log(
         "audio_restarted",
@@ -162,9 +206,7 @@ def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> 
     the pair cannot ping-pong.
     """
     # Refused while an install owns the core-graph window (#5470).
-    rc = start_for_change(
-        COUPLING_AUTO_UNIT, no_block=True, executable=run.systemctl
-    )
+    rc = systemctl_call(run, "--no-block", "start", COUPLING_AUTO_UNIT, quiet=True)
     result = "started" if rc == 0 else "start_failed"
     run.log(
         "coupling_kick",

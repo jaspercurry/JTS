@@ -84,10 +84,9 @@ def test_output_hardware_hotplug_requests_reconcile_without_blocking(
         check=True,
     )
 
-    assert log.read_text(encoding="utf-8").splitlines() == [
-        "reset-failed jasper-audio-hardware-reconcile.service",
-        "--no-block start jasper-audio-hardware-reconcile.service",
-    ]
+    assert log.read_text(encoding="utf-8").strip() == (
+        "--no-block start jasper-audio-hardware-reconcile.service"
+    )
     assert "event=audio_hardware_hotplug.reconcile_requested" in result.stderr
 
 
