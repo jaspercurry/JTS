@@ -48,9 +48,6 @@ REFUSE_NO_BRANCH_DIAGNOSTIC = "rear_pair_branch_diagnostic_missing"
 REFUSE_NO_INCUMBENT = "rear_incumbent_set_unavailable"
 REFUSE_NO_NEAR_FIELD_TAKES = "nearfield_no_kept_takes"
 REFUSE_NO_REAR_TAKES = "rear_no_summed_takes"
-REFUSE_NOT_A_REAR_PAIR = "rear_fit_take_not_a_rear_pair"
-REFUSE_PAIR_UNDERSAMPLED = "rear_pair_phase_undersampled"
-REFUSE_TARGET_BAND_SHORT = "rear_fit_target_band_short"
 ROOM_NOT_BANKED = "room_not_banked"
 ROUND_SHAPE_INADMISSIBLE = "classification_round_shape_inadmissible"
 SET_REQUIRED = "set_required"
@@ -64,6 +61,11 @@ class EvidenceUnavailable(Exception):
         super().__init__(f"{reason}: {json.dumps(detail, sort_keys=True, default=str)}")
         self.reason = reason
         self.detail = dict(detail)
+
+
+def evidence_code(exc: Exception) -> str:
+    """The code an evidence error carries, else :data:`REASON_UNREADABLE`."""
+    return str(getattr(exc, "code", REASON_UNREADABLE))
 
 
 def unavailable(reason: str, detail: Any = None) -> dict[str, Any]:

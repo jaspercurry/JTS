@@ -561,6 +561,14 @@ def carrier_for_loaded_config(current_path, *, config_dir):
     return _UnknownCarrier(current_path)
 
 
+def loaded_config_carries_sound_profile(current_path, *, config_dir) -> bool:
+    """True when the loaded graph is one the sound reconcile writes the saved profile into."""
+    carrier = carrier_for_loaded_config(current_path, config_dir=config_dir)
+    if isinstance(carrier, _ActiveGraphCarrier):
+        return carrier.can_host_eq
+    return isinstance(carrier, _SoundOrCorrectionCarrier)
+
+
 def eq_block_for_loaded_config(*, current_path, config_dir) -> CarrierCannotHostEq | None:
     """Check the shared EQ inputs; preview and save validate the resulting graph."""
     carrier = carrier_for_loaded_config(current_path, config_dir=config_dir)

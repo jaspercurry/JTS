@@ -293,6 +293,7 @@ class RunManifest:
             "pose": {"driver": None, **{key: value for key, value in pose.items() if key != "place"}},
             "pose_kind": pose["kind"], "mark_distance_m": pose.get("distance_m"),
             "seat_offset_m": pose.get("seat_offset_m"), "pose_driver": pose.get("driver"),
+            **({"side": pose["side"]} if pose.get("side") else {}),
             "measurement_purpose": self._context["purpose"], "purposes": list(self._context["purposes"]),
         }
         context: dict[str, Any] = {key: self._context[key] for key in (

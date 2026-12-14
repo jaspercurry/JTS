@@ -18,6 +18,7 @@ from jasper.audio_measurement.gating import f_trusted_floor_hz
 from jasper.audio_measurement.level import piston_step_db
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.cli import round_views
+from jasper.cli import tune
 from tests.run_manifest_fixture import write_manifest
 
 # A banked curve's grid runs to 20 kHz; a near-field sweep stops at 2 kHz.
@@ -137,6 +138,16 @@ def test_a_driver_in_front_and_behind_reads_apart_and_each_take_states_its_gate(
     assert [(step["near_mm"], step["far_mm"]) for step in driver["steps"]] == [(500.0, 1000.0)]
 
 
+def test_a_left_and_a_right_take_of_one_driver_at_one_distance_are_two_placements():
+    """ADR-0482: the takes of two cabinets never pool; each placement names its side."""
+    takes = [_take("left", "woofer", 15, 86.0), _take("right", "woofer", 15, 80.0, seed=1)]
+    for take, side in zip(takes, ("left", "right")):
+        take["pose"]["side"] = side
+    view = _view(takes, {"woofer": 114.0})
+    assert [(driver["side"], [place["take_ids"] for place in driver["placements"]]) for driver in view["drivers"]] == [
+        ("left", [["left"]]), ("right", [["right"]])]
+
+
 def test_the_pose_names_the_window_a_one_driver_take_is_read_through():
     """A take within 100 mm of its driver reads its ungated curve and one past
     it its gated curve, so a far take whose gate found no window, which banked
@@ -164,7 +175,7 @@ def test_placements_past_the_near_field_read_the_gated_band_their_takes_banked(t
     takes = [_band(take, room=room) for take in (_take("w500", "woofer", 500, 86.0, gate_ms=(5.0,) * 3), mark)]
     write_manifest(bundle, program="nearfield/each", groups=[{"set_id": "nearfield", "capture_basis": {}, "takes": takes}])
 
-    assert round_views.main(["nearfield", str(bundle), "--out", str(tmp_path / "nearfield.json")]) == 0
+    assert tune.main(["view", "nearfield", "--round", str(bundle), "--out", str(tmp_path / "nearfield.json")]) == 0
     answer = json.loads(capsys.readouterr().out)
 
     driver, = answer["drivers"]
@@ -192,15 +203,15 @@ def test_a_placement_states_the_band_its_take_banked_and_a_curve_without_one_ref
     out = ["--out", str(tmp_path / "nearfield.json")]
 
     write_manifest(bundle, program="drivers/each", groups=[{"set_id": "drivers", "capture_basis": {}, "takes": [take]}])
-    assert round_views.main(["nearfield", str(bundle), *out]) == round_views.EXIT_OK
+    assert tune.main(["view", "nearfield", "--round", str(bundle), *out]) == round_views.EXIT_OK
     driver, = json.loads(capsys.readouterr().out)["drivers"]
     assert driver["placements"][0]["trusted_band"] == banked
 
     write_manifest(bundle, program="drivers/each",
                    groups=[{"set_id": "drivers", "capture_basis": {}, "takes": [take, unbanked]}])
-    assert round_views.main(["nearfield", str(bundle), *out]) == round_views.EXIT_REFUSED
+    assert tune.main(["view", "nearfield", "--round", str(bundle), *out]) == round_views.EXIT_REFUSED
     refusal = json.loads(capsys.readouterr().out)
-    assert (refusal["reason"], {key: json.loads(refusal["detail"])[key] for key in ("field", "take_id", "window")}) == (
+    assert (refusal["code"], {key: refusal["evidence"][key] for key in ("field", "take_id", "window")}) == (
         TAKE_CURVES_NOT_BANKED, {"field": "trusted_band", "take_id": "w1000", "window": "gated"})
 
 
@@ -260,7 +271,7 @@ def test_drivers_of_one_size_at_one_placement_are_flagged_when_they_play_apart(
     write_manifest(bundle, program="nearfield/each", groups=[
         {"set_id": take["take_id"], "capture_basis": take["level"], "takes": [take]} for take in takes])
 
-    assert round_views.main(["nearfield", str(bundle), "--out", str(tmp_path / "nearfield.json")]) == 0
+    assert tune.main(["view", "nearfield", "--round", str(bundle), "--out", str(tmp_path / "nearfield.json")]) == 0
 
     assert json.loads(capsys.readouterr().out)["level_mismatches"] == ([{
         "role": "woofer", "pose": {"distance_m": 0.015, "kind": "close"}, "spread_db": 6.0,

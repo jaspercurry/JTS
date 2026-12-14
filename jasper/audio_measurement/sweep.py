@@ -15,11 +15,13 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from jasper.platform.json_fields import finite_float
 from .excitation import AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS
+
+if TYPE_CHECKING:
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +62,8 @@ def synchronized_swept_sine(
     float32 in [-amp, amp], amp = 10**(amplitude_dbfs/20), plus the metadata
     deconvolution needs.
     """
+    import numpy as np  # lazy: import cost
+
     meta = synchronized_sweep_metadata(
         f1=f1,
         f2=f2,

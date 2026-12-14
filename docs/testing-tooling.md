@@ -36,8 +36,7 @@ restate either.
 | Detect, probe, or move the USB turntable | [USB turntable](#usb-turntable) |
 | Pull a crossover-v2 round's evidence off the Pi | [Crossover-v2 round banking](#crossover-v2-round-banking) |
 | Run, read, prescribe or apply a speaker-tuning round | [Tuning tools](#tuning-tools) |
-| Fit the cardioid rear branches of a `jts_rear_calibration` document to an acoustic target on a banked `rear/pair` take | `jasper-round-views rear-fit` — inputs and exit codes in `--help` ([Tuning tools](#tuning-tools)) |
-| Predict a woofer pair without a room (near-field takes x a Boundary Lab cabinet solve), or fit the rear stage for the seat | [`scripts/cabinet-model/README.md`](../scripts/cabinet-model/README.md) — optional; needs Boundary Lab and a solved case from the CAD repo |
+| Predict a woofer pair without a room (near-field takes x a Boundary Lab cabinet solve) | [`scripts/cabinet-model/README.md`](../scripts/cabinet-model/README.md) — optional; needs Boundary Lab and a solved case from the CAD repo |
 | Sweep for roadmap-dated phrasing that may have gone stale | [`scripts/tense-grep.sh`](../scripts/tense-grep.sh) — advisory, always exits 0; `--all` sweeps the whole repo |
 
 ---
@@ -183,7 +182,7 @@ Read-only `jasper-active-speaker` verbs (none of them plays sound):
 and has no rollback**; `--out` is its preview.
 
 The [sound server](../jasper/web/sound_setup.py) owns the active-speaker web
-routes. Follow the [operator runbook](tuning-operator-runbook.md) for measurement.
+routes. Follow the [tuning Skill](../jasper/skills/jts-tuning/SKILL.md) for measurement.
 
 ---
 
@@ -426,7 +425,7 @@ CH340-attached turntable. Read the adapter's
 
 ## Crossover-v2 round banking
 
-The Pi banks each round itself (`jasper-round wait`, or the web page) under
+The Pi banks each round itself (`jts-tune wait`, or the web page) under
 `/var/lib/jasper/active_speaker/campaigns/<round-id>/`. To read a round on a
 laptop, copy that directory.
 
@@ -436,17 +435,17 @@ laptop, copy that directory.
 
 Each tuning CLI's `--help` owns its calls, flags and exit codes
 ([ADR-0204](adr/0204-per-tool-contracts-live-in-the-tool-the-operator-surface-is-tiered.md)).
-The generated tool menu in the [runbook](tuning-operator-runbook.md) lists every
-tuning CLI.
 
-- `jasper-round` runs and trials measurement plans, banks, lists and shows
-  rounds, and applies candidates. See `jasper-round --help`.
-- `jasper-round-views` reads the evidence of a banked round. See
-  `jasper-round-views --help`.
-- `jasper-crossover-prescriber` prints contracts, judges and composes
-  prescription documents, and reports where the speaker stands. See
-  `jasper-crossover-prescriber --help`.
-- `jasper-round run --mover arm` walks the lab turntable arm.
+- `jts-tune plan`, `measure` and `wait` plan, run and trial measurements and
+  bank their rounds. See `jts-tune --help`.
+- `jts-tune status --rounds` lists rounds, `jts-tune facts` shows one, and
+  `jts-tune apply` applies a tune. See `jts-tune --help`.
+- `jts-tune view` reads the evidence of a banked round. See
+  `jts-tune view --help`.
+- `jts-tune schema`, `check` and `save` print what a prescription document
+  may write, judge it and bank its tune; `jts-tune status`
+  reports where the speaker stands. See `jts-tune --help`.
+- `jts-tune measure --mover arm` walks the lab turntable arm.
   [`arm_walk.py`](../jasper/active_speaker/arm_walk.py) owns its loop and
   safety checks.
 

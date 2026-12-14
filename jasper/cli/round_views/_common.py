@@ -9,24 +9,24 @@ publisher, and the flags more than one subcommand takes.
 from __future__ import annotations
 
 import argparse
-import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker import round_bank
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS as ANSWER_SCHEMAS
+from jasper.active_speaker.candidate_bank import CandidateBankRefusal, named_candidate_fingerprint
 from jasper.active_speaker.round_view_artifacts import (
     PROG as PROG, ARTIFACT_BY_VIEW as ARTIFACT_BY_VIEW, CATALOG as CATALOG,
-    context_artifacts as context_artifacts, view_rows as view_rows,
+    view_rows as view_rows,
 )
 from jasper.active_speaker.crossover_v2.gate_sweep import DEFAULT_RUNGS_MS
+from jasper.active_speaker.crossover_v2.round_captures import discover_captures
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundSetRefused as RoundSetRefused, SetTakes as SetTakes, read_run_manifest as read_run_manifest,
     resolve_set as resolve_set, ROUND_INPUT_ERRORS,
     default_out as default_out, set_artifact_name as set_artifact_name, set_view_out as set_view_out,
     round_artifact_dir as round_artifact_dir, subject as subject,
-    RoundViewsError, round_inputs,
+    RoundViewsError, named_set_id, named_take_id, round_inputs,
 )
 from jasper.audio_measurement.evidence_reasons import (
     REASON_REFUSED as REASON_REFUSED,
@@ -39,24 +39,21 @@ from jasper.cli._refusal import (
     EXIT_UNREADABLE,
     EXIT_WRITE_FAILED,
     failed,
+    round_ref as round_ref,
     stage,
+    _ROUND_DIR_HELP as _ROUND_DIR_HELP,
 )
 from jasper.cli._report import write_report
+from jasper.platform.id_prefix import ID_AMBIGUOUS
 
-AUTHORITY_TIER = "advisory (`catalog` reads; the analysis views save artifacts)"
 _ROUND_TOOL_ERRORS = ROUND_INPUT_ERRORS
-
-#: What every round-directory positional takes, said once. Both shapes: the
-#: live one is what a round leaves on the speaker, the banked one is what the
-#: bank made of it, named by its id or its directory.
-_ROUND_DIR_HELP = "a banked round id or directory, or a live session bundle"
 
 #: What the usage line calls a directory positional, so ``--help`` reads as
 #: the shape to type rather than as this module's own parameter names.
 _ROUND_DIR_METAVAR = "<round-dir>"
 _BUNDLE_DIR_METAVAR = "<bundle-dir>"
 
-#: Every argument, by dest, that names a round; ``build_parser`` lets each take
+#: Every argument, by dest, that names a round; ``add_parser`` lets each take
 #: a banked round id through :func:`round_ref`.
 ROUND_ARGUMENTS = frozenset({
     "round_dir", "round_dirs", "baseline_dir", "target_dir", "bundle_dir",
@@ -64,16 +61,39 @@ ROUND_ARGUMENTS = frozenset({
 })
 
 
-def round_ref(convert: Callable[[str], Any], value: str) -> Any:
-    """``value`` as ``convert`` reads it, a banked round id first swapped for
-    its directory. A ref that names nothing passes as typed, so the view says
-    what it could not read; an id that is also another path is a usage error."""
-    try:
-        return convert(str(round_bank.resolve_round(value)))
-    except round_bank.RoundBankError as exc:
-        if exc.reason == round_bank.REASON_ROUND_AMBIGUOUS:
-            raise argparse.ArgumentTypeError(str(exc)) from exc
-        return convert(value)
+#: Each argument that names a set or a take by its id, and the arguments naming its round, the first given first.
+_ID_ARGUMENTS = {
+    "set": ("round_dir", "round_dirs", "bundle_dir"), "incumbent": ("round_dir",),
+    "take": ("round_dir", "bundle_dir"), "a_set": ("source_a",), "a_take": ("source_a",),
+    "b_set": ("source_b", "source_a"), "b_take": ("source_b", "source_a"),
+}
+_TAKE_ARGUMENTS = frozenset({"take", "a_take", "b_take"})
+
+
+def expand_ids(args: argparse.Namespace) -> int | None:
+    """Swap each typed unique start of a set, take or tune id in ``args`` for its full id, in place (ADR-0460
+    §5). An ambiguous start refuses with its matches: the refusal's exit code, else ``None``. A start that names
+    nothing, or a round with no manifest, passes as typed, for the view to refuse."""
+    for dest, rounds in _ID_ARGUMENTS.items():
+        typed = getattr(args, dest, None)
+        where = next((value for name in rounds if (value := getattr(args, name, None))), None)
+        if not isinstance(typed, str) or where is None:
+            continue
+        try:
+            inputs = round_inputs(Path(where[0] if isinstance(where, list) else where))
+            setattr(args, dest, (named_take_id if dest in _TAKE_ARGUMENTS else named_set_id)(inputs, typed))
+        except RoundSetRefused as refusal:
+            if refusal.reason == ID_AMBIGUOUS:
+                raise
+        except _ROUND_TOOL_ERRORS:
+            pass
+    if isinstance(candidate := getattr(args, "candidate", None), str):
+        try:
+            args.candidate = named_candidate_fingerprint(candidate)
+        except CandidateBankRefusal as refusal:
+            if refusal.code == ID_AMBIGUOUS:
+                return failed(EXIT_REFUSED, ID_AMBIGUOUS, refusal.detail, evidence=refusal.evidence)
+    return None
 
 
 #: The named ``reason`` each failing stage publishes. The bucket is the STAGE,
@@ -99,6 +119,11 @@ def _write(
         EXIT_WRITE_FAILED, (OSError,), write_report, {**payload, "schema": schema}, out, default_path,
         make_parents=make_parents,
     )
+
+
+def captures_first(round_dir: Path) -> None:
+    """Refuse a round with no recorded capture before any set or take is asked for: no id named could help."""
+    discover_captures(Path(round_dir), select=lambda _: False)
 
 
 def resolve_set_take(
@@ -130,8 +155,6 @@ def refused_by_name(
 ) -> int:
     """An instrument that refuses BY NAME publishes its own name and its
     evidence here — fields, or a sentence — never this tool's stage bucket."""
-    if not isinstance(detail, str):
-        detail = json.dumps(detail, sort_keys=True, default=str)
     return failed(code, reason, detail)
 
 

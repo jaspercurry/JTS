@@ -7,7 +7,6 @@ import pytest
 
 from jasper.active_speaker.crossover_v2.intervention import anchor_trims
 from jasper.audio_measurement.program_analysis import solve_branch_trims
-from jasper.audio_measurement.program_analysis.model import REALIZED_LEVEL_MATCH_TOLERANCE_DB
 
 WOOFER = "woofer"
 TWEETER = "tweeter"
@@ -277,93 +276,6 @@ def test_the_fix_can_commit_a_HOTTER_trim_and_that_is_still_correct():
     # mis-levels here. Quieter was never the safe direction; correct was.
     assert abs(_realized_error_db(freqs, W, t_lin, committed_old)) == pytest.approx(
         hotter_by_db, abs=1e-6
-    )
-
-
-# --------------------------------------------------------------------------- #
-# the invariant's PRECONDITION — a polished base passes straight through
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize(
-    "polish_delta_db",
-    [
-        # The LARGEST polish the coupled admission can hand over, read from the
-        # constant rather than typed as a literal so this case moves if the
-        # tolerance ever does.
-        REALIZED_LEVEL_MATCH_TOLERANCE_DB,
-        0.0,   # what a REJECTED polish hands over — the band-average seed
-    ],
-)
-def test_a_polished_base_passes_its_delta_straight_through(polish_delta_db):
-    """The give-back cannot repair a base it was not calibrated to."""
-    freqs, W, T, w_lin, t_lin = _horn_case()
-    band_average = _raw_trim_db(freqs, W, T)
-    giveback = _level_band_giveback_db(freqs, W, T, w_lin, t_lin)
-
-    # The unpolished base lands level — the invariant, restated as the control.
-    committed_clean, _s = anchor_trims(
-        roles=(WOOFER, TWEETER), anchor_base_db=band_average, giveback_db=giveback,
-    )
-    assert _realized_error_db(freqs, w_lin, t_lin, committed_clean) == pytest.approx(
-        0.0, abs=1e-9
-    )
-
-    # Now hand the anchor a POLISHED base, exactly as MEASURE may.
-    polished = dict(band_average)
-    polished[TWEETER] = band_average[TWEETER] + polish_delta_db
-    committed_polished, _s2 = anchor_trims(
-        roles=(WOOFER, TWEETER), anchor_base_db=polished, giveback_db=giveback,
-    )
-    realized = _realized_error_db(freqs, w_lin, t_lin, committed_polished)
-
-    # δ in, δ out. Not "about δ" — exactly δ.
-    assert realized == pytest.approx(polish_delta_db, abs=1e-9)
-    # So the largest polish the admission can pass through lands EXACTLY on the
-    # level check's bound and never past it.
-    #
-    # What this does and does NOT pin, stated because the difference matters:
-    # it is the identity's consequence at a δ this file supplies, not a guard
-    # on the admission bound. Patching that bound back to 6.0 in
-    # ``program_analysis`` leaves every case here green, because the δ values
-    # come from the parametrize list above. The coupling's mutation guard lives
-    # at the admission site — ``test_build_candidate_rejects_a_polish_the_
-    # level_gate_could_not_grade`` and its admitting sibling, in
-    # ``tests/test_audio_measurement_program_analysis.py`` — where a re-widened
-    # bound does fail.
-    #
-    # The slop is one ulp's worth, not a loosened bound: the largest admissible
-    # δ lands ON the tolerance, and a bare ``<=`` would fail at 3.0000000000004
-    # on float rounding rather than on anything about the coupling.
-    assert abs(realized) <= REALIZED_LEVEL_MATCH_TOLERANCE_DB + 1e-9
-
-
-def test_the_identity_is_the_two_role_difference_not_the_tweeters_term_alone():
-    """``realized == polish_t − polish_w``, pinned as the difference it is."""
-    freqs, W, T, w_lin, t_lin = _horn_case()
-    band_average = _raw_trim_db(freqs, W, T)
-    giveback = _level_band_giveback_db(freqs, W, T, w_lin, t_lin)
-    delta = 2.0
-
-    def _realized_for(polish: dict[str, float]) -> float:
-        base = {role: band_average[role] + polish[role] for role in band_average}
-        committed, _s = anchor_trims(
-            roles=(WOOFER, TWEETER), anchor_base_db=base, giveback_db=giveback,
-        )
-        return _realized_error_db(freqs, w_lin, t_lin, committed)
-
-    # Tweeter only — the shipped shape, and the shorthand's case.
-    assert _realized_for({WOOFER: 0.0, TWEETER: delta}) == pytest.approx(
-        delta, abs=1e-9
-    )
-    # Woofer only — the sign the shorthand cannot show, and the reason the
-    # identity is a DIFFERENCE rather than one role's term.
-    assert _realized_for({WOOFER: delta, TWEETER: 0.0}) == pytest.approx(
-        -delta, abs=1e-9
-    )
-    # Both, equally — common mode, which cancels.
-    assert _realized_for({WOOFER: delta, TWEETER: delta}) == pytest.approx(
-        0.0, abs=1e-9
     )
 
 

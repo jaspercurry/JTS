@@ -9,8 +9,8 @@
         --farfield farfield_view.json --dsp live.yml --dsp prescription.json --png compare.png --xmax-mm 14.7
 
 --dsp takes the speaker's live CamillaDSP graph or a rear-calibration or prescription JSON. Only the
-rear stage's rear/front ratio is modelled: its front chain, the woofer chain, room cuts and the bass
-boost are left out, as rear-design.py scores it. Levels are per unit front drive, 0 dB = the front
+rear stage's rear/direct ratio is modelled: the woofer chain, room cuts and the bass boost are left
+out. Levels are per unit front drive, 0 dB = the front
 woofer alone on axis at 400-600 Hz. Trust about 30-600 Hz.
 
 --farfield takes the nearfield view of a drivers/each round with each woofer alone, gated, in front
@@ -147,10 +147,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--transfer", type=Path, required=True, help="bem-transfer.py output")
     ap.add_argument("--nearfield", type=Path, action="append", required=True,
-                    help="jasper-round-views nearfield output of a near-field round (nearfield_view.json); repeat for "
+                    help="jts-tune view nearfield output of a near-field round (nearfield_view.json); repeat for "
                          "a re-run, whose curve replaces an earlier view's for each woofer it has")
     ap.add_argument("--farfield", type=Path,
-                    help="jasper-round-views nearfield output of the drivers/each round to check the model against")
+                    help="jts-tune view nearfield output of the drivers/each round to check the model against")
     ap.add_argument("--dsp", type=Path, action="append", default=[],
                     help="live graph YAML or rear-calibration/prescription JSON; repeat to compare (up to 3)")
     ap.add_argument("--listener-m", type=float, default=2.0)

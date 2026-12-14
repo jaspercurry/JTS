@@ -126,7 +126,7 @@ def profile_blend_correction(
 
     None means unknown; () means no correction. Never turn unknown into zero:
     that can double-count correction already present in the measured graph.
-    Preserve every entry for blend_filters_from_mapping to validate.
+    Preserve every entry: the emitter validates them.
     """
 
     if not isinstance(profile, Mapping):
@@ -198,6 +198,17 @@ def load_applied_baseline_profile_state(
 ) -> dict[str, Any] | None:
     """Read the applied Layer-A SSOT, even while a new candidate is staged."""
     return _frozen_applied_profile(load_baseline_profile_state(path))
+
+
+#: An undo found no ``previous`` in the applied record: nothing was applied before this tune.
+REASON_NO_PREVIOUS_TUNE = "no_previous_tune"
+
+
+def applied_previous(saved: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """The tune applied before the applied one, as the record's ``previous`` holds it: ``tune``, ``at``,
+    ``graph`` (its config's sha256) and, when it played with timing, ``timing``; else None."""
+    previous = (applied_profile_anchor(saved) or {}).get("previous")
+    return previous if isinstance(previous, Mapping) and previous.get("tune") else None
 
 
 #: :func:`applied_profile_displacement`'s answers. ``""`` is the fourth and it

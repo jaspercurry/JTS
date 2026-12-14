@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free coverage for ``jasper-angle-capture serve`` and its loop."""
+"""Hardware-free coverage for the arm walk and the run-owned arm."""
 
 from __future__ import annotations
 
@@ -30,8 +30,6 @@ from jasper.active_speaker import arm_walk as aw
 from jasper.active_speaker import wizard_client as wc
 from jasper.active_speaker.measurement_programs import run_preset
 from jasper.active_speaker.poll_backoff import next_poll_s
-from jasper.cli import _refusal as refusal
-from jasper.cli import angle_capture as cli
 from tests._log_events import event_fields, event_records
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -511,26 +509,6 @@ def test_the_first_signal_disarms_both_so_a_second_cannot_land():
             assert signal.getsignal(sig) is signal.SIG_IGN
 
 
-def test_a_park_signal_leaves_serve_on_128_plus_signum(monkeypatch, capsys):
-    """The one ending `serve` does not publish a record for -- through `main`."""
-    def _signalled(self):
-        os.kill(os.getpid(), signal.SIGTERM)
-        # The handler fires at the interpreter's next check, which this sleep
-        # guarantees; reaching past it means it never ran.
-        time.sleep(1.0)
-        raise AssertionError("the park handler never fired")
-
-    monkeypatch.setattr(aw.ArmWalk, "run", _signalled)
-    with _own_signals(), pytest.raises(SystemExit) as excinfo:
-        cli.main(["serve", "--attest-rig-clear", "--hostname", "jts3.local"])
-
-    assert excinfo.value.code == aw.SIGNAL_EXIT_BASE + int(signal.SIGTERM) == 143
-    out = capsys.readouterr()
-    assert out.out == ""
-    # The summary still reaches stderr: it is printed in the walk's `finally`.
-    assert "no positions were released" in out.err
-
-
 def test_every_park_signal_is_installed_and_named_by_its_own_exit_code():
     """One rule, both ends: the handler exits 128+signum and EXIT_NAMES says so."""
     with _own_signals():
@@ -696,11 +674,6 @@ def test_every_emitted_argv_is_one_the_adapter_actually_accepts():
     assert all(p.json for p in parsed)
     assert parsed[1].degrees == -22.0
     assert parsed[1].confirm_rig_clear and parsed[1].confirm_zero_valid
-
-
-def test_serve_requires_the_attestation():
-    with pytest.raises(SystemExit):
-        cli.build_parser().parse_args(["serve", "--hostname", "jts3.local"])
 
 
 @pytest.mark.parametrize("payload,code", [("not json", 1), ('{"ok": false}', 0), ('{"ok": true}', 1)])
@@ -1278,27 +1251,6 @@ def test_a_status_read_that_is_not_json_is_unreadable_not_finished():
 # --------------------------------------------------------------------------- #
 
 
-def test_the_trail_file_reconstructs_the_walk(tmp_path):
-    path = tmp_path / "walk.jsonl"
-    previous = ""
-    for session_id in ("run-a", "run-b"):
-        trail = aw.Trail(path)
-        live = aw.poll_from_status({"capture": {
-            "status": "awaiting_capture", "session_id": session_id,
-            "position_pending": {"index": 1, "degrees": 7, "mover": ac.MOVER_ARM},
-        }})
-        assert _walk(FakeMover(), FakeSession([live, _COMPLETE]), trail=trail).run() == aw.EXIT_OK
-        trail.close()
-        text = path.read_text()
-        assert text.startswith(previous)
-        rows = [json.loads(line) for line in text[len(previous):].splitlines()]
-        assert rows[0]["event"] == "joined" and rows[-1]["event"] == "parked"
-        released = next(row for row in rows if row["event"] == "released")
-        assert released["index"] == 1 and released["degrees"] == 7
-        assert all(row["session_id"] == session_id and "t" in row for row in rows)
-        previous = text
-
-
 def test_the_trail_levels_separate_progress_from_trouble():
     """Otherwise ``_RecordingTrail.error`` would be a vacuous assertion."""
     trail = _RecordingTrail()
@@ -1323,53 +1275,6 @@ def test_the_summary_names_every_release():
                  idle_ceiling_s=10.0).summary() == "no positions were released"
 
 # --------------------------------------------------------------------------- #
-# the CLI
-# --------------------------------------------------------------------------- #
-
-
-def test_serve_refuses_a_settle_under_the_floor(capsys):
-    """The loop's own refusal, published under the SHARED refused code."""
-    assert cli.main([
-        "serve", "--attest-rig-clear", "--hostname", "jts3.local",
-        "--settle-s", "5",
-    ]) == refusal.EXIT_REFUSED
-    out = capsys.readouterr()
-    assert "floor" in out.err
-    assert json.loads(out.out)["reason"] == "walk_refused"
-
-
-#: Every verdict ``run`` can RETURN. The parked trio leaves through the signal
-#: handler's own ``sys.exit`` instead, so it never reaches the mapping below.
-_STALL_CODES = sorted(set(aw.EXIT_NAMES) - {
-    aw.EXIT_OK, aw.EXIT_HANGUP_PARKED, aw.EXIT_INTERRUPTED_PARKED,
-    aw.EXIT_TERMINATED_PARKED,
-})
-
-
-@pytest.mark.parametrize("code", _STALL_CODES)
-def test_every_stall_leaves_as_refused_under_its_own_name(code, monkeypatch, capsys):
-    """The loop's rich verdict becomes reason + the shared 1, never a new code."""
-    monkeypatch.setattr(aw.ArmWalk, "run", lambda self: code)
-    monkeypatch.setattr(aw, "install_park_on_signals", lambda: None)
-    assert cli.main([
-        "serve", "--attest-rig-clear", "--hostname", "jts3.local",
-    ]) == refusal.EXIT_REFUSED
-    assert json.loads(capsys.readouterr().out)["reason"] == aw.EXIT_NAMES[code]
-
-
-def test_a_clean_walk_leaves_as_the_shared_ok(monkeypatch, capsys):
-    monkeypatch.setattr(aw.ArmWalk, "run", lambda self: aw.EXIT_OK)
-    monkeypatch.setattr(aw, "install_park_on_signals", lambda: None)
-    assert cli.main([
-        "serve", "--attest-rig-clear", "--hostname", "jts3.local",
-    ]) == refusal.EXIT_OK
-    err = capsys.readouterr().err
-    assert "finished: ok" in err
-    # The park never raises, so no line here may claim the arm came home.
-    assert "parked" not in err
-
-
-# --------------------------------------------------------------------------- #
 # helpers used above
 # --------------------------------------------------------------------------- #
 
@@ -1378,7 +1283,7 @@ class _RecordingTrail(aw.Trail):
     """A trail that keeps its rows in memory instead of a file."""
 
     def __init__(self) -> None:
-        super().__init__(None)
+        super().__init__()
         self.rows: list[dict] = []
 
     def emit(self, action: str, *, level: int = logging.INFO, **fields) -> None:

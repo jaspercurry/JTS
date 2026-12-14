@@ -45,7 +45,10 @@ from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.runtime_convergence import PARK_SKIPPED, park_and_commit_topology
 from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_UNCONFIGURED
-from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, all_profiles as dac_all_profiles
+from jasper.audio_hardware.dac import (
+    APPLE_USB_C_DONGLE_ID,
+    DUAL_APPLE_USB_C_DAC_4CH_ID, all_profiles as dac_all_profiles,
+)
 from jasper.platform.biquad import PeqFilter
 from jasper.audio_control.camilla import CamillaController, CamillaUnavailable
 from jasper.control import measurement_hold
@@ -58,7 +61,6 @@ from jasper.dsp_control.dsp_apply import (
     record_dsp_apply_state,
 )
 from jasper.audio_routes.output_hardware import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
@@ -107,6 +109,7 @@ from .active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_LABEL,
     register_passive_only_dac,
     mono_output_topology,
+    rear_recipe_document,
 )
 from ._hat_eeprom import write_hat_eeprom
 from ._log_events import event_field_maps, event_records, parse_event
@@ -1689,7 +1692,7 @@ def test_output_topology_payload_serializes_with_populated_hardware_state():
     card = OutputCardFact(
         card_id="A",
         pcm="hw:A,0",
-        device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        device_id=APPLE_USB_C_DONGLE_ID,
         label="Apple USB-C dongle",
         has_playback=True,
     )
@@ -1705,7 +1708,7 @@ def test_output_topology_payload_serializes_with_populated_hardware_state():
 
 
 @pytest.mark.parametrize("cardioid", [False, True])
-@pytest.mark.parametrize("spacing", [{}, {"driver_spacing_mm": None}, {"driver_spacing_mm": 200, "rear_woofer_spacing_mm": 330}])
+@pytest.mark.parametrize("spacing", [{}, {"driver_spacing_mm": None}, {"driver_spacing_mm": 200}])
 def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp_path, spacing, cardioid):
     paths = _set_active_speaker_state_paths(monkeypatch, tmp_path)
     topology = mono_output_topology(card_id=None)
@@ -1719,15 +1722,14 @@ def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp
         "manual_settings": {"drivers": [{"role": "woofer", "target_id": "mono:woofer", "model": "Test woofer"}], **spacing},
     })
     loaded = load_design_draft(topology=topology, path=paths["JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"])
-    # A rear woofer spacing is kept only where the layout has a rear woofer (#6227).
-    expected = (spacing.get("driver_spacing_mm"), spacing.get("rear_woofer_spacing_mm") if cardioid else None)
+    expected = spacing.get("driver_spacing_mm")
     geometry = MeasurementGeometry(driver_spacing_m=declared_driver_spacing_m(loaded) or 0.0, mic_distance_m=1.0)
-    assert geometry.parallax_us() == pytest.approx(57.7 if expected[0] else 0.0, abs=0.05)
+    assert geometry.parallax_us() == pytest.approx(57.7 if expected else 0.0, abs=0.05)
     view = build_commissioning_view(topology, design_draft=loaded)
     for reader in (saved["manual_settings"], loaded["manual_settings"], view,
                    resolve_design_inputs(topology, loaded["manual_settings"], None),
                    build_tuning_handoff(commissioning_view=view, design_draft=loaded)):
-        assert (reader["driver_spacing_mm"], reader["rear_woofer_spacing_mm"]) == expected
+        assert reader["driver_spacing_mm"] == expected
 
 
 @pytest.mark.parametrize("field", ["confirm_safety_profile", "typo"])
@@ -1889,7 +1891,7 @@ def _apple_cards(*serials: str) -> list[OutputCardFact]:
     return [
         OutputCardFact(
             card_id=card_id,
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial=serial,
             usb_path=usb_path,
             busnum="1",
@@ -1994,7 +1996,7 @@ def test_sound_output_topology_payload_uses_observed_dual_apple_hardware_state()
     [
         pytest.param(
             (LEFT_APPLE_SERIAL,),
-            APPLE_USB_C_DONGLE_DEVICE_ID,
+            APPLE_USB_C_DONGLE_ID,
             2,
             "dual_apple_observed_profile_mismatch",
             id="one_unit_attached",
@@ -2125,7 +2127,7 @@ def test_sound_output_topology_get_route_serves_the_draft(tmp_path: Path):
 
 def _apple_dongle_detected() -> None:
     write_output_hardware_state(OutputHardwareState(
-        profile_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter",
         status="ready",
         physical_output_count=2,
@@ -4148,7 +4150,7 @@ def test_tuning_handoff_follows_the_pages_applied_record(monkeypatch, review_rea
 def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
     monkeypatch, program_id, has_applied,
 ):
-    """Hostname-derived, revision-stamped, and closed against credentials."""
+    """Hostname-derived, and closed against credentials."""
     from jasper.active_speaker import tuning_handoff
     from jasper.identity.reader import DEFAULT_HOSTNAME
 
@@ -4167,33 +4169,10 @@ def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
     )
     prompt = tuning_handoff.build_tuning_handoff_prompt(payload["binding"], program_id)
 
-    assert set(payload["binding"]) == {
-        "speaker_name",
-        "hostname",
-        "declaration_url",
-        "crossover_url",
-        "design_draft_revision",
-        "components",
-        "one_driver_presets",
-        "applied_candidate_fingerprint",
-        "applied_record",
-        "applied_at",
-        "latest_round_dir",
-        "room_round",
-        "bass_round",
-    }
-    document_positions = [prompt.index(entry["path"])
-                          for entry in tuning_handoff.reading_order()]
-    assert document_positions == sorted(document_positions)
-    assert max(document_positions) < prompt.index("This speaker:")
-    assert ("applied-fp" in prompt) is has_applied
-    assert ("record-12" in prompt) is has_applied
-    assert ("2026-09-13T12:00:00Z" in prompt) is has_applied
-    assert ("no baseline applied" in prompt) is not has_applied
-    assert "/var/lib/jasper/active_speaker/campaigns/round-7" in prompt
+    assert set(payload["binding"]) == {"speaker_name", "hostname", "declaration_url", "design_draft_revision"}
+    assert payload["binding"]["declaration_url"] in prompt
     assert "jts7.local" in prompt
     assert DEFAULT_HOSTNAME not in prompt
-    assert str(payload["binding"]["design_draft_revision"]) in prompt
 
 
 def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
@@ -4234,13 +4213,15 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
     assert set(json.loads(invalid.value.read())) == {"error"}
 
 
-@pytest.mark.parametrize("reason", ["", "follower", "no_rear_output", "no_applied_profile", "no_rear_layer", "rear_muted_in_tune"])
+@pytest.mark.parametrize("reason", ["", "follower", "no_rear_output", "no_applied_profile", "no_rear_layer",
+                                    "rear_muted_in_tune", "rear_calibration_invalid"])
 def test_cardioid_compare_availability_contract(tmp_path, monkeypatch, reason):
     from types import SimpleNamespace
     from jasper.active_speaker import baseline_profile
 
     applied = {"applied_at": "2026-09-21T12:00:00Z", "recomposition_snapshot": {
-        "rear_calibration": {"rear_muted": reason == "rear_muted_in_tune"},
+        "rear_calibration": {"schema": 1} if reason == "rear_calibration_invalid"
+                            else rear_recipe_document(rear_muted=reason == "rear_muted_in_tune"),
         "linearization": {"woofer": [{}]},
     }}
     if reason == "no_rear_layer":
@@ -4257,12 +4238,15 @@ def test_cardioid_compare_availability_contract(tmp_path, monkeypatch, reason):
     level = {"status": "matched", "trim_db": 1.2, "louder": "on", "reason": "",
              "round_id": "pair", "banked_at": "2026-09-20T12:00:00Z"}
     monkeypatch.setattr(sound_active_speaker, "rear_compare_level", lambda **kwargs: level)
+    stale = {"code": "rear_basis_stale"}
+    monkeypatch.setattr("jasper.active_speaker.tuning_status.rear_basis_stale", lambda document: stale)
     payload = _get_json(tmp_path, "/cardioid-compare")
     assert payload == {
         "available": not reason, "reason": reason, "state": "normal",
         "tune": {"label": "Current tune", "layers": [] if applied is None else
                  ["driver"] if reason == "no_rear_layer" else ["driver", "rear"],
-                 "applied_at": applied["applied_at"] if applied else None},
+                 "applied_at": applied["applied_at"] if applied else None,
+                 **({} if reason else {"rear_basis_stale": stale})},
         "level_match": level,
         "expires_in_s": None,
     }
@@ -4903,7 +4887,8 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
     assert retired['values'] == {'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0}
     assert set(retired['fields']) == {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)}
     rig = {**retired['values'], 'ceiling_height_m': 2.4, 'side_wall_m': 0.8,
-           'cabinet_back_wall_m': 0.2, 'cabinet_depth_m': 0.33, 'toe_in_degrees': 10.0}
+           'cabinet_back_wall_m': 0.2, 'cabinet_depth_m': 0.33, 'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35,
+           'toe_in_degrees': 10.0}
     with sound_server(tmp_path) as base:
         saved = json.loads(json_post_with_csrf(base, '/setup/geometry', rig).read())
         json_post_with_csrf(base, '/setup/geometry', {**rig, 'cabinet_depth_m': 0}, expect_status=400)

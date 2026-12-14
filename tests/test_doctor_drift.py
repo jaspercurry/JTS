@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor install-settings-drift domain.
-
-check_installed_settings_drift is one table-driven check over three sources
-(systemd unit directives, sysctl knobs, MGLRU) that compares what
-deploy/install.sh installed against what the running kernel and systemd report.
-"""
+"""Unit tests for the jasper-doctor install-settings-drift domain."""
 from __future__ import annotations
 
 import json
@@ -35,10 +30,6 @@ _LIVE_OK = {str(pid): _OOM_WANT[unit] for unit, pid in _PID_MAP.items()}
 def _healthy_property_fake(**overrides):
     """A ``read_unit_property`` double where every directive row
     matches, then apply overrides.
-
-    ``overrides`` accepts ``oom=``, ``actions=`` and ``on_failure=`` partial
-    maps merged over the healthy baseline (``pids=``/``load_map=`` feed the
-    unit-state double instead — see ``_healthy_unit_states_fake``).
     """
     property_maps = {
         "OOMScoreAdjust": {**_OOM_WANT, **overrides.get("oom", {})},
@@ -58,9 +49,6 @@ def _healthy_property_fake(**overrides):
 def _healthy_unit_states_fake(**overrides):
     """A ``read_unit_states`` double covering every table unit: LoadState
     ``loaded`` and one running MainPID each, then apply overrides.
-
-    ``overrides`` accepts ``pids=`` (bare unit -> pid int, 0 = not running)
-    and ``load_map=`` (bare unit -> LoadState string).
     """
     pids = {**_PID_MAP, **overrides.get("pids", {})}
     load_map = overrides.get("load_map") or {}
@@ -75,12 +63,7 @@ def _healthy_unit_states_fake(**overrides):
 
 
 def _systemd_drift(live=None, **overrides):
-    """Run the systemd drift source against a doubled host.
-
-    Resets the evidence memo first: a test that calls this helper more than
-    once (a different override each time) must not see the first call's
-    cached ``systemctl show`` batch.
-    """
+    """Run the systemd drift source against a doubled host."""
     live = _LIVE_OK if live is None else {**_LIVE_OK, **live}
 
     def fake_read(self):
@@ -184,15 +167,6 @@ def test_stopped_units_are_reported_as_skipped_not_drift():
 def test_systemd_drift_skips_when_systemctl_cannot_answer():
     """Systemctl absent (dev host, no systemd) is unknown — not "every unit
     is installed at its systemd default", which fabricates drift on all.
-
-    Before the evidence-cache migration a present systemctl answering
-    nothing for every unit (no D-Bus, a non-zero exit) collapsed into this
-    same branch. Routed through the shared per-run unit-state batch, that
-    now resolves each queried unit independently and reads a genuinely blank
-    batch as "no units found" rather than "systemctl is unavailable" — the
-    same not-installed path ``test_units_this_profile_does_not_install_are_
-    not_drift`` already covers, so that branch no longer exists here to test
-    separately.
     """
     _evidence.evidence.reset()
     with patch.object(

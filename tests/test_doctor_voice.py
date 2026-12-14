@@ -26,22 +26,16 @@ from jasper.voice.catalog import PROVIDERS, default_model_id, provider_ids_manif
 from .doctor_test_support import _fresh_cfg
 
 
-@pytest.mark.parametrize(("check", "env", "weather", "status", "reason"), [
-    ("subway", {}, {}, "ok", "subway_not_configured"),
-    ("subway", {"JASPER_SUBWAY_STATION_ID": "R31"}, {}, "ok", "subway_configured"),
-    ("subway", {"JASPER_SUBWAY_STATION_ID": "unknown"}, {}, "warn", "subway_station_unknown"),
-    ("bus", {}, {}, "ok", "bus_not_configured"),
-    ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av"}, {}, "warn", "bus_key_missing"),
-    ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av", "JASPER_MTA_BUSTIME_KEY": "test-bustime-key"}, {}, "ok", "bus_configured"),
-    ("weather", {}, {}, "ok", "weather_no_default"),
-    ("weather", {}, {"weather_default_location": "Brooklyn"}, "ok", "weather_configured"),
-    ("weather", {}, {"weather_default_lat": 40.7, "weather_default_lon": -74.0}, "ok", "weather_configured"),
+@pytest.mark.parametrize(("check", "env", "status", "reason"), [
+    ("subway", {}, "ok", "subway_not_configured"),
+    ("subway", {"JASPER_SUBWAY_STATION_ID": "R31"}, "ok", "subway_configured"),
+    ("subway", {"JASPER_SUBWAY_STATION_ID": "unknown"}, "warn", "subway_station_unknown"),
+    ("bus", {}, "ok", "bus_not_configured"),
+    ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av"}, "warn", "bus_key_missing"),
+    ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av", "JASPER_MTA_BUSTIME_KEY": "test-bustime-key"}, "ok", "bus_configured"),
 ])
-def test_transit_and_weather_setup_checks(check, env, weather, status, reason):
-    cfg = SimpleNamespace(**{
-        "hostname": "jts.local", "weather_default_lat": None,
-        "weather_default_lon": None, "weather_default_location": "", **weather,
-    })
+def test_transit_setup_checks(check, env, status, reason):
+    cfg = SimpleNamespace(hostname="jts.local")
     with patch.dict("os.environ", env, clear=True):
         result = getattr(doctor_voice, f"check_{check}")(cfg)
     assert (result.status, result.reason) == (status, reason)
@@ -120,9 +114,7 @@ def test_provider_key_checks_the_ssot_provider_not_the_environments(
     monkeypatch, tmp_path: Path
 ):
     """The SSOT file selects gemini while this process's environment names
-    openai (`sudo -E JASPER_VOICE_PROVIDER=openai jasper-doctor`). The row
-    must be about gemini's key, and must not resolve the disagreement
-    silently."""
+    openai (`sudo -E JASPER_VOICE_PROVIDER=openai jasper-doctor`)."""
     _ssot(monkeypatch, tmp_path, "gemini")
     cfg = _fresh_cfg(
         monkeypatch,
@@ -334,9 +326,7 @@ def test_pricing_prices_the_model_the_ssot_provider_resolves_from_files(
     the model string itself comes from
     provider_state.read_active_model_from_env_files — the merged env
     FILES, never Config/os.environ, where a shell-exported
-    JASPER_GEMINI_MODEL would outrank the wizard file (issue #3133).
-    File-vs-shell precedence itself is pinned in test_provider_state.py;
-    this test pins the doctor's dispatch to that resolver."""
+    JASPER_GEMINI_MODEL would outrank the wizard file (issue #3133)."""
     import jasper.service_state.usage as usage
 
     _ssot(monkeypatch, tmp_path, "gemini")
@@ -855,8 +845,7 @@ def test_check_home_assistant_probe_raised_redacts_credential_shaped_text(
     crash branch, not bare `{e}` — and its literal ha_token pass must catch
     the token even in a shape none of the keyword patterns recognise (no
     `token=`/`Bearer` neighbour), unlike the keyword-matched value alongside
-    it. A realistic-length token: this file's usual "t" placeholder would
-    make the literal pass replace every "t" in the message.
+    it.
     """
     live_token = "ha-live-Zx9pQwErTy12345"
     _ha_probe(

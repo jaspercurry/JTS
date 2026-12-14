@@ -120,11 +120,11 @@ def render_image(args: argparse.Namespace, payload: dict) -> dict:
 def add_parser(sub: argparse._SubParsersAction) -> None:
     frequency = sub.add_parser("frequency", help="build the shared frequency-response view")
     frequency.add_argument(
-        "source_a", metavar="<source-a>",
+        "--round", dest="source_a", required=True, metavar="<source-a>",
         help="banked round, session bundle, or JSON document for A",
     )
     frequency.add_argument(
-        "source_b", nargs="?", metavar="<source-b>",
+        "--b-round", dest="source_b", metavar="<source-b>",
         help="optional banked round, session bundle, or JSON document for B",
     )
     frequency.add_argument("--out", default=None, help="write the result here")

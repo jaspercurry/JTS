@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import logging
 import math
 from dataclasses import replace
 from typing import Any, Mapping, Sequence, TYPE_CHECKING
@@ -26,6 +25,7 @@ from jasper.audio_measurement.comparison_bands import (
     crossover_region_band_hz,
     overlap_band_hz,
     OVERLAP_OCTAVE_RATIO,
+    timing_fit_band_hz,
     verify_tracking_band_hz,
 )
 from jasper.audio_measurement.frame_fit import fit_frame, FrameComparison
@@ -54,9 +54,8 @@ from .check import (
 from .drift import estimate_drift, _sweep_occurrences_by_role
 from .locate import burst_presence, locate_global_offset, locate_segments, _staircase_offset
 from .model import (
-    ALIGNMENT_ESTIMATED_FLAT_SUM,
-    ALIGNMENT_COMMITTED_SUMMED_FIT, ALIGNMENT_SAVED_TIMING,
-    TIMING_ESTIMATE, TIMING_MEASURED, TIMING_NEEDS_MEASUREMENT, TIMING_SAVED,
+    ALIGNMENT_COMMITTED_SUMMED_FIT, ALIGNMENT_SAVED_TIMING, fit_held_back,
+    TIMING_BAND_NOT_COVERED, TIMING_MEASURED, TIMING_NEEDS_MEASUREMENT, TIMING_NO_SUMMED_CAPTURE, TIMING_SAVED,
     ALIGNMENT_OK,
     ALIGNMENT_SNR_REFUSAL_VERDICT,
     AlignmentEstimate,
@@ -72,7 +71,6 @@ from .model import (
     MeasurementPriors,
     SummedAlignmentReference,
     ProgramAnalysis,
-    REALIZED_LEVEL_MATCH_TOLERANCE_DB,
     RecordedImpulse,
     SWEEP_LOCATE_CONFIDENCE_FLOOR,
     SegmentLocation,
@@ -85,6 +83,7 @@ from .response import (
     deconvolve_window,
     driver_response,
     _gate_floor_hz,
+    half_period_us,
     n_fft_for,
     polarity_label,
     polarity_sign_of,
@@ -93,14 +92,12 @@ from .response import (
     _raw_sweep_segment,
     recorded_impulse,
     _ripple_db,
-    _select_alignment_pair,
-    _select_summed_alignment_pair,
     _sweep_over_ambient_db,
     solve_branch_trims,
-    solve_ripple_optimal_trim,
     summed_model_residual_delay_us,
 )
 from .summary import driver_alignment_snr_verdict
+from .summed_fit import fit_summed_alignment
 from .verify_integrity import _log_frame_ledger, _verify_capture_integrity
 
 if TYPE_CHECKING:
@@ -574,7 +571,8 @@ def _build_candidate(
 
     woofer_span = _span(woofer_sweep_lo_hz, woofer_sweep_hi_hz)
     tweeter_span = _span(tweeter_sweep_lo_hz, tweeter_sweep_hi_hz)
-    trim_w, trim_t_band_average, level_w, level_t = solve_branch_trims(
+    # The one trim solver; no second pass on top. See ADR-0466.
+    trim_w, trim_t, level_w, level_t = solve_branch_trims(
         freqs, W, T, fc_hz, woofer_span_hz=woofer_span, tweeter_span_hz=tweeter_span,
     )
     (w_band_lo, w_band_hi), (t_band_lo, t_band_hi) = branch_level_bands_hz(
@@ -590,11 +588,9 @@ def _build_candidate(
         level_w_db=round(float(level_w), 3), level_t_db=round(float(level_t), 3),
         woofer_band_hz=(round(w_band_lo, 1), round(w_band_hi, 1)),
         tweeter_band_hz=(round(t_band_lo, 1), round(t_band_hi, 1)),
-        trim_band_average_db=round(float(trim_t_band_average), 3),
+        trim_db=round(float(trim_t), 3),
     )
     # --- the (polarity, delay) pair, on one objective ---
-    # Runs BEFORE the trim polish below (which takes the polarity as input):
-    # scoring at the polished trim would be circular.
     seed_delay_us = alignment.delay_us
     anchor_delay_us = None
     snap_found = False
@@ -606,127 +602,70 @@ def _build_candidate(
             snap_found = True
         else:
             seed_delay_us = anchor_delay_us
-    selection = None
-    verification = None
+    fit = verification = None
+    timing_needs: dict[str, Any] | None = None
+    left_anchor_lobe = False
     delay_us, polarity_sign = seed_delay_us, alignment.polarity_sign
-    alignment_objective = TIMING_NEEDS_MEASUREMENT if summed_alignment is not None else ALIGNMENT_ESTIMATED_FLAT_SUM
+    alignment_objective = TIMING_NEEDS_MEASUREMENT
     if applied_alignment is not None:
         delay_us, polarity_sign = applied_alignment.delay_us, polarity_sign_of(applied_alignment.polarity)
         alignment_objective = ALIGNMENT_SAVED_TIMING
+    summed_takes = (summed_alignment, *summed_alignment.repeat_responses) if summed_alignment is not None else ()
+    trusted_hz = (*(summed.band_hz for summed in summed_takes),
+                  *(((branch_floor_hz, math.inf),) if branch_floor_hz is not None and math.isfinite(branch_floor_hz) else ()))
+    fit_band = timing_fit_band_hz(
+        fc_hz, tweeter_sweep_lo_hz=tweeter_sweep_lo_hz, woofer_sweep_hi_hz=woofer_sweep_hi_hz,
+        trusted_bands_hz=trusted_hz,
+    )
     design_axis = geometry is not None and on_design_axis(geometry.position_deg, geometry.vertical_deg)
-    if (summed_alignment is not None and design_axis and anchor_delay_us is not None
+    if summed_alignment is None:
+        timing_needs = {"reason": TIMING_NO_SUMMED_CAPTURE}
+    elif fit_band is None:
+        timing_needs = {"reason": TIMING_BAND_NOT_COVERED, "fc_hz": fc_hz, "overlap_band_hz": [lo, hi],
+                        "trusted_from_hz": max(band[0] for band in trusted_hz)}
+    elif (design_axis and anchor_delay_us is not None
             and on_design_axis(summed_alignment.position_deg, summed_alignment.vertical_deg)):
         by_role = {response.role: response for response in repeat_responses}
         repeats = tuple(zip(by_role[woofer_role].repeat_responses, by_role[tweeter_role].repeat_responses)) if by_role else ()
-        selection = _select_summed_alignment_pair(
-            freqs, W, T, reference=summed_alignment,
+        fit = fit_summed_alignment(
+            freqs, W, T, reference=summed_alignment, band_hz=fit_band,
             woofer_role=woofer_role, tweeter_role=tweeter_role,
-            fc_hz=fc_hz, anchor_delay_us=anchor_delay_us,
-            seed_delay_us=seed_delay_us, seed_polarity_sign=alignment.polarity_sign,
+            fc_hz=fc_hz, anchor_delay_us=anchor_delay_us, seed_delay_us=seed_delay_us,
             delay_bounds_us=alignment_delay_bounds_us,
-            repeats=tuple((w.complex_tf, t.complex_tf) for w, t in repeats), saved=applied_alignment,
+            repeats=tuple((w.complex_tf, t.complex_tf) for w, t in repeats),
+            saved=(polarity_sign, delay_us) if applied_alignment is not None else None,
         )
+        left_anchor_lobe = abs(fit.delay_us - anchor_delay_us) > half_period_us(fc_hz)
         if applied_alignment is not None:
             verification = timing_verification(
-                selection.residual_rms_db, selection.repeat_noise_db, snr_short=branch_snr_insufficient,
-                graph_mismatch=[target for summed in (summed_alignment, *summed_alignment.repeat_responses)
-                                for target in summed.unmodelled_targets],
+                fit.saved_residual_rms_db, fit.saved_repeat_noise_db, snr_short=branch_snr_insufficient,
+                graph_mismatch=[target for summed in summed_takes for target in summed.unmodelled_targets],
             )
-        else:
-            alignment_objective = selection.objective
-            if alignment_objective == ALIGNMENT_COMMITTED_SUMMED_FIT:
-                delay_us, polarity_sign = selection.delay_us, selection.polarity_sign
-    elif summed_alignment is None and applied_alignment is None:
-        selection = _select_alignment_pair(
-            freqs, W, T, fc_hz=fc_hz, lo_hz=lo_clamped, hi_hz=hi,
-            trim_w_db=trim_w, trim_t_db=trim_t_band_average,
-            anchor_delay_us=anchor_delay_us, seed_delay_us=seed_delay_us,
-            seed_polarity_sign=alignment.polarity_sign, delay_bounds_us=alignment_delay_bounds_us,
-            branch_snr_insufficient=bool(branch_snr_insufficient),
-        ) if alignment.status == ALIGNMENT_OK else None
-        if selection is not None:
-            delay_us, polarity_sign = selection.delay_us, selection.polarity_sign
+        elif fit_held_back(fit.margin_db, fit.repeat_spread_db, left_anchor_lobe) is None:
+            alignment_objective = ALIGNMENT_COMMITTED_SUMMED_FIT
+            delay_us, polarity_sign = fit.delay_us, fit.polarity_sign
     timing_verdict = {
         ALIGNMENT_COMMITTED_SUMMED_FIT: TIMING_MEASURED, ALIGNMENT_SAVED_TIMING: TIMING_SAVED,
-        ALIGNMENT_ESTIMATED_FLAT_SUM: TIMING_ESTIMATE,
     }.get(alignment_objective, TIMING_NEEDS_MEASUREMENT)
-    seed_ripple_db = selection.seed_ripple_db if selection else None
-    flatness_improvement_db = selection.flatness_improvement_db if selection else None
-    left_anchor_lobe = bool(selection and selection.left_anchor_lobe)
+    polarity_agrees_with_sum = (polarity_sign == alignment.polarity_sign
+                                if alignment_objective == ALIGNMENT_COMMITTED_SUMMED_FIT else None)
     log_event(logger, "program_analysis.alignment_selection",
               objective=alignment_objective, timing_verdict=timing_verdict,
               delay_us=delay_us, polarity=polarity_label(polarity_sign),
-              residual_rms_db=selection.residual_rms_db if selection else None,
-              margin_db=selection.margin_db if selection else None,
-              repeat_spread_db=selection.repeat_spread_db if selection else None,
-              repeat_spread_us=selection.repeat_spread_us if selection else None, repeat_count=selection.repeat_count if selection else None,
-              polarity_agrees_with_sum=selection.polarity_agrees_with_sum if selection else None)
+              fit_delay_us=fit.delay_us if fit else None,
+              residual_rms_db=fit.residual_rms_db if fit else None,
+              margin_db=fit.margin_db if fit else None,
+              repeat_spread_db=fit.repeat_spread_db if fit else None,
+              repeat_spread_us=fit.repeat_spread_us if fit else None, repeat_count=fit.repeat_count if fit else None,
+              fit_band_hz=fit.band_hz if fit else None, timing_needs=timing_needs,
+              polarity_agrees_with_sum=polarity_agrees_with_sum)
     snap_delta_us = None if anchor_delay_us is None else delay_us - anchor_delay_us
-    # Polish the tweeter trim for minimum summed-response ripple, seeded by
-    # the band-average match, guarded against a result further than
-    # REALIZED_LEVEL_MATCH_TOLERANCE_DB from the seed.
-    #
-    # Run ONLY where summed ripple can express a level: on tweeter-sweep-
-    # starts-at-Fc geometry the shared band is one-sided (woofer 20+ dB
-    # down its skirt), so the objective moved a trim 7.9 dB on one archived
-    # capture with only the sanity guard stopping it — a selector that
-    # cannot see the woofer must not set its handoff level.
-    ripple_band_straddles_fc = lo_clamped < fc_hz < hi
-    ripple_polish_rejected_delta_db: float | None = None
-    if ripple_band_straddles_fc:
-        trim_t_ripple, _ripple_t_ripple, _seed = solve_ripple_optimal_trim(
-            freqs, W, T, fc_hz,
-            lo_hz=lo_clamped, hi_hz=hi,
-            seed_trim_db=trim_t_band_average,
-            trim_w_db=trim_w,
-            sign=polarity_sign,
-        )
-        # Admitted only where the pair it produces can be GRADED as level matched.
-        polish_delta_db = trim_t_ripple - trim_t_band_average
-        if abs(polish_delta_db) > REALIZED_LEVEL_MATCH_TOLERANCE_DB:
-            ripple_polish_rejected_delta_db = float(polish_delta_db)
-            log_event(
-                logger, "program_analysis.ripple_trim_rejected",
-                level=logging.WARNING,
-                woofer_role=woofer_role, tweeter_role=tweeter_role,
-                band_average_trim_db=round(trim_t_band_average, 3),
-                ripple_optimal_trim_db=round(trim_t_ripple, 3),
-                rejected_delta_db=round(polish_delta_db, 3),
-                tolerance_db=REALIZED_LEVEL_MATCH_TOLERANCE_DB,
-            )
-            trim_t = trim_t_band_average
-        else:
-            trim_t = trim_t_ripple
-    else:
-        log_event(
-            logger, "program_analysis.ripple_trim_skipped",
-            woofer_role=woofer_role, tweeter_role=tweeter_role,
-            reason="ripple_band_one_sided",
-            fc_hz=round(float(fc_hz), 3),
-            ripple_band_hz=(round(float(lo_clamped), 1), round(float(hi), 1)),
-            band_average_trim_db=round(trim_t_band_average, 3),
-        )
-        trim_t = trim_t_band_average
     # TWO sums, two questions, two owners.
     #
     # `predicted_aligned` — the flattest-achievable, INDEPENDENTLY ALIGNED sum.
     # It answers "how coherently can this capture's two branches sum at all?",
     # a property of the measurement and not of the delay selection. It is the
-    # ONLY input to `predicted_ripple_db`, and therefore to the ripple
-    # disclosure threshold, which is calibrated against a fixed hardware corpus
-    # scored on THIS metric — the zero-residual ripple, not the delay-carrying
-    # one (ADR-0181). Crossing it DISCLOSES rather than refuses.
-    #
-    # Why the disclosure keeps this frame: a candidate's own committed delay can
-    # LOWER its ripple, so pointing it at a delay-carrying curve would let a
-    # capture whose branches sum incoherently slip under the threshold on its
-    # own alignment — and a reservation a capture can talk itself out of is
-    # exactly as dishonest as a veto it could. Measured on a banked JTS3 capture
-    # (`captures/r10b-alignment-20260801/ripple_vs_residual_sweep.py`): sweeping
-    # the residual across the ±(period/6) snap radius, 32 of 84 sampled
-    # residuals come in BELOW the zero-residual 14.8831 dB, bottoming at
-    # 14.0744 dB — and that capture sits 0.12 dB under the 15.0 dB ceiling, so
-    # the 0.81 dB an alignment could buy is not a hypothetical margin.
+    # ONLY input to `predicted_ripple_db`.
     predicted_aligned = predicted_branch_sum(
         W,
         T,
@@ -761,32 +700,21 @@ def _build_candidate(
     )
     predicted_db = 20.0 * np.log10(np.maximum(np.abs(predicted_applied), 1e-12))
     candidate = CrossoverCandidate(
-        trim_db={woofer_role: trim_w, tweeter_role: trim_t},
         polarity=polarity_label(polarity_sign),
         delay_us=delay_us,
         predicted_ripple_db=ripple,
         confidence=alignment.confidence,
-        residual_rms_db=selection.residual_rms_db if selection else None,
-        margin_db=selection.margin_db if selection else None,
-        repeat_spread_db=selection.repeat_spread_db if selection else None,
-        repeat_spread_us=selection.repeat_spread_us if selection else None, repeat_count=selection.repeat_count if selection else None,
+        timing_fit=fit, timing_needs=timing_needs,
         timing_verdict=timing_verdict, timing_saved=applied_alignment, timing_verification=verification,
-        timing_graph_fingerprint=summed_alignment.graph_fingerprint if selection and summed_alignment else None,
-        alignment_seed_ripple_db=seed_ripple_db,
+        timing_graph_fingerprint=summed_alignment.graph_fingerprint if fit and summed_alignment else None,
         alignment_seed_delay_us=seed_delay_us,
-        flatness_improvement_db=flatness_improvement_db,
         anchor_delay_us=anchor_delay_us,
         snap_delta_us=snap_delta_us,
         snap_found=snap_found,
-        trim_band_average_db={woofer_role: trim_w, tweeter_role: trim_t_band_average},
         alignment_objective=alignment_objective,
         seed_polarity_sign=alignment.polarity_sign,
         left_anchor_lobe=left_anchor_lobe,
-        # From the selection that MADE the comparison, never re-derived.
-        polarity_agrees_with_sum=(
-            None if selection is None else selection.polarity_agrees_with_sum
-        ),
-        ripple_polish_rejected_delta_db=ripple_polish_rejected_delta_db,
+        polarity_agrees_with_sum=polarity_agrees_with_sum,
     )
     return candidate, (freqs, predicted_db)
 

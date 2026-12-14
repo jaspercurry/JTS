@@ -77,7 +77,7 @@ class ProgramHeadroomExhausted(ActiveSpeakerConfigError):
     def __init__(self, charge_db: float) -> None:
         super().__init__(f"program headroom {charge_db:g} dB exceeds {MAX_PROGRAM_HEADROOM_DB:g} dB")
         self.charge_db = charge_db
-        self.evidence = {"program_headroom_spent_db": charge_db, "max_program_headroom_db": MAX_PROGRAM_HEADROOM_DB,
+        self.evidence = {"value": charge_db, "limit": MAX_PROGRAM_HEADROOM_DB, "unit": "dB",
                          "binding": PROGRAM_HEADROOM_BINDING}
 
 
@@ -205,13 +205,6 @@ def _validated_driver_corrections(
 # linearization_fit.linearization_filters_by_role() reduces it before any caller
 # reaches this module.
 
-# Hard cap on filters per driver (shelf + peaking combined). LOCKSTEP DUPLICATE
-# of linearization_fit.MAX_FILTERS_PER_DRIVER — deliberately not imported,
-# because the emitter independently re-validates whatever a persisted candidate
-# claims rather than inheriting the fit engine's policy. A pinning test asserts
-# the two stay numerically equal.
-MAX_LINEARIZATION_FILTERS_PER_DRIVER = 8
-
 LINEARIZATION_BIQUAD_TYPES = frozenset({"Peaking", "Highshelf", "Lowshelf"})
 
 
@@ -307,11 +300,6 @@ def _validated_linearization(
             raise ActiveSpeakerConfigError(
                 f"linearization filters for {role} must be a list"
             )
-        if len(filters) > MAX_LINEARIZATION_FILTERS_PER_DRIVER:
-            raise ActiveSpeakerConfigError(
-                f"linearization filter count for {role} exceeds "
-                f"{MAX_LINEARIZATION_FILTERS_PER_DRIVER}"
-            )
         role_filters: list[dict[str, Any]] = []
         for entry in filters:
             role_filters.append(_validated_biquad_entry(
@@ -324,12 +312,6 @@ def _validated_linearization(
         if role_filters:
             safe[role] = role_filters
     return safe
-
-
-# Ceiling on how many blend-correction cuts a candidate may carry, held here for
-# the reason ``MAX_LINEARIZATION_FILTERS_PER_DRIVER`` is. A pinning test asserts
-# it stays numerically equal to the solver's own constant.
-MAX_BLEND_CORRECTION_FILTERS = 2
 
 
 # The blend correction is CUTS-ONLY. Two independent places hold that: the
@@ -351,9 +333,8 @@ def _validated_blend_correction(
     summed at-the-mark measurement and emitted on the stereo program bus before
     the split mixer. Per-entry fields go through ``_validated_biquad_entry``;
     the policy this gate adds is stage-specific — Peaking only (a shelf across a
-    two-octave blend would re-level the region, which is the trim's job), at
-    most :data:`MAX_BLEND_CORRECTION_FILTERS` entries, and every ``gain`` at or
-    below :data:`MAX_BLEND_CORRECTION_GAIN_DB`.
+    two-octave blend would re-level the region, which is the trim's job), and
+    every ``gain`` at or below :data:`MAX_BLEND_CORRECTION_GAIN_DB`.
 
     An empty correction returns ``[]`` and emits no stage.
     """
@@ -365,11 +346,6 @@ def _validated_blend_correction(
         or isinstance(blend_correction, (str, bytes))
     ):
         raise ActiveSpeakerConfigError("blend correction must be a list")
-    if len(blend_correction) > MAX_BLEND_CORRECTION_FILTERS:
-        raise ActiveSpeakerConfigError(
-            f"blend correction filter count exceeds "
-            f"{MAX_BLEND_CORRECTION_FILTERS}"
-        )
     return [
         _validated_biquad_entry(
             entry,

@@ -136,6 +136,7 @@ def bind_program_playback_seams(
     graph_evidence: Mapping[str, Any] | None = None,
     phase: str = "",
     before_play: Callable[[Any, Any, str], Awaitable[None]] | None = None,
+    side: str = "",
 ) -> dict[str, Any]:
     """The real CamillaController-backed seams for :func:`play_program`.
 
@@ -186,9 +187,10 @@ def bind_program_playback_seams(
             safety_profile=safety_profile,
             role_targets=role_targets,
             session_volume_db=session_volume_db,
+            side=side,
         )
         if not summed:
-            return wav, readmit_program_from_wav(program, io.BytesIO(wav), **arguments)
+            return wav, readmit_program_from_wav(program, io.BytesIO(wav), graph_yaml=graph_yaml, **arguments)
         return wav, readmit_summed_program_from_wav(
             program, io.BytesIO(wav),
             graph_yaml=graph_yaml, graph_evidence=graph_evidence, **arguments,
@@ -278,6 +280,7 @@ def bind_program_composer(
             graph_yaml=expected_graph, summed=spec.graph_scope != GRAPH_SCOPE_DRIVERS,
             graph_evidence=evidence,
             phase=phase, before_play=partial(before_play, spec) if before_play else None,
+            side=spec.side,
         ))
 
     return compose

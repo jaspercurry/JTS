@@ -12,7 +12,7 @@ bindings.
 
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Iterable, NamedTuple
 
 SUPPORTED_GROUP_KINDS = {"left", "right", "mono", "subwoofer"}
 MAIN_GROUP_KINDS = frozenset(SUPPORTED_GROUP_KINDS) - {"subwoofer"}
@@ -73,26 +73,39 @@ def measurement_target_name(target_id: str) -> str:
     return role if variant == "primary" else f"{variant} {role}"
 
 
-def cardioid_cabinet_channels(
-    outputs: Iterable[tuple[str, str, int]],
-) -> tuple[int, int, int] | None:
-    """``(front woofer, rear woofer, tweeter)`` channel indexes of the one
-    cabinet a rear calibration document describes, or ``None``.
+class CardioidCabinet(NamedTuple):
+    """One side's cardioid output channel indexes (ADR-0316)."""
 
-    ADR-0318: exactly one rear output, one front output of the rear's role, and
-    one output of the other role, over ``(role, variant, index)`` triples. The
-    caller owns what else its own topology must satisfy.
+    front: int
+    rear: int
+    tweeter: int
+
+
+def cardioid_cabinets(outputs: Iterable[tuple[str, str, str, int]]) -> dict[str, CardioidCabinet]:
+    """Each side's cardioid cabinet over ``(side, role, variant, index)``
+    outputs, or ``{}`` when any main side is not one.
+
+    The one answer to "is this a cardioid speaker" (ADR-0481): every main side
+    is exactly one rear output, one front output of the rear's role, and one
+    output of the other role. A subwoofer output is not a side and changes
+    nothing.
     """
-    items = list(outputs)
-    rear = [item for item in items if item[1] == "rear"]
-    if len(rear) != 1:
-        return None
-    role = rear[0][0]
-    front = [item for item in items if item[1] != "rear" and item[0] == role]
-    tweeter = [item for item in items if item[0] != role]
-    if len(front) != 1 or len(tweeter) != 1:
-        return None
-    return front[0][2], rear[0][2], tweeter[0][2]
+    sides: dict[str, list[tuple[str, str, int]]] = {}
+    for side, role, variant, index in outputs:
+        if role != "subwoofer":
+            sides.setdefault(side, []).append((role, variant, index))
+    cabinets: dict[str, CardioidCabinet] = {}
+    for side, items in sides.items():
+        rear = [item for item in items if item[1] == "rear"]
+        if len(rear) != 1:
+            return {}
+        role = rear[0][0]
+        front = [item for item in items if item[1] != "rear" and item[0] == role]
+        tweeter = [item for item in items if item[0] != role]
+        if len(front) != 1 or len(tweeter) != 1:
+            return {}
+        cabinets[side] = CardioidCabinet(front[0][2], rear[0][2], tweeter[0][2])
+    return cabinets
 
 
 def physical_target_id(group_id: str, role: str, output_variant: str = "primary") -> str:

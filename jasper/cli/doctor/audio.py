@@ -9,11 +9,10 @@ import os
 import re
 import shutil
 import socket
-from ...audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, MixerControl, by_id as _dac_profile_for
+from ...audio_hardware.dac import APPLE_USB_C_DONGLE_ID, DUAL_APPLE_USB_C_DAC_4CH_ID, MixerControl, by_id as _dac_profile_for
 from ...config import Config
 from ...mics import xvf3800
 from jasper.audio_routes.output_hardware import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
     OutputHardwareState,
     mixer_index_for_db as _mixer_index_for_db,
     mixer_pins_for_state as _mixer_pins_for_state,
@@ -561,7 +560,7 @@ def _observed_output_dac_id(state: OutputHardwareState | None) -> str:
 
 def _apple_output_profile_active(profile_id: str) -> bool:
     return profile_id in {
-        APPLE_USB_C_DONGLE_DEVICE_ID,
+        APPLE_USB_C_DONGLE_ID,
         DUAL_APPLE_USB_C_DAC_4CH_ID,
     }
 
@@ -573,7 +572,7 @@ def _apple_dongle_cards_from_state(
         return []
     return [
         child.card_id for child in state.child_devices
-        if child.device_id == APPLE_USB_C_DONGLE_DEVICE_ID and child.card_id
+        if child.device_id == APPLE_USB_C_DONGLE_ID and child.card_id
     ]
 
 
@@ -680,7 +679,7 @@ def check_apple_dongle_audio() -> CheckResult:
     # With nothing in its 3.5mm jack the dongle enumerates no audio card, so a
     # record naming no DAC cannot see it; the USB bus can.
     profile = _dac_profile_for(
-        APPLE_USB_C_DONGLE_DEVICE_ID if dac_id == "unknown" else dac_id
+        APPLE_USB_C_DONGLE_ID if dac_id == "unknown" else dac_id
     )
     usb_ids = profile.usb_ids if profile is not None else ()
     p = run(["lsusb"])

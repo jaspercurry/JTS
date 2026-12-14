@@ -13,10 +13,10 @@ import yaml
 
 from jasper.platform.biquad import FilterSpec
 from jasper.audio_routes.output_topology_store import load_output_topology_strict
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
 from jasper.active_speaker._common import MeasurementGraphRefused
 from jasper.active_speaker.playback_route import resolve_active_playback_device
 from jasper.active_speaker import camilla_yaml, candidate_bank
+from jasper.active_speaker.crossover_v2._prescription_common import BlendPrescriptionRefused
 from jasper.active_speaker.crossover_v2.measure_spec import (
     CANDIDATE_SCOPES,
     GRAPH_SCOPE_DRIVERS,
@@ -24,16 +24,18 @@ from jasper.active_speaker.crossover_v2.measure_spec import (
 from jasper.active_speaker.measured_crossover_candidate import (
     MeasuredCrossoverCandidate,
     candidate_room_peqs, candidate_on_declaration,
-    compile_candidate_config,
+    compile_candidate_config, linearization_filters_by_role,
     prove_candidate_config,
 )
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
 from jasper.active_speaker.graph_safety import output_terminally_muted, view_from_emitted_text, view_from_yaml_dict
+from jasper.active_speaker.measurement import side_outputs
 from jasper.active_speaker.measurement_programs import GRAPH_LAYERS
 from jasper.active_speaker.profile import (
     ActiveSpeakerPreset, required_driver_roles,
 )
 from jasper.active_speaker.program_headroom import graph_headroom_db
+from jasper.active_speaker.rear_calibration import rear_off
 
 __all__ = [
     "MeasurementGraphProfile",
@@ -79,6 +81,8 @@ def load_tuning_declaration(
     issues = driver_floor_issues(safety)
     if issues:
         raise MeasurementGraphRefused(issues[0]["code"], issues[0])
+    from jasper.active_speaker.branch_chain import confirmed_protection_sections  # lazy: import cost (jts-tune status start time)
+
     try:
         protection = confirmed_protection_sections(safety)
     except ValueError as exc:
@@ -136,17 +140,33 @@ def require_candidate_speaker_identity(candidate: MeasuredCrossoverCandidate, pr
 def _front_drivers(candidate: MeasuredCrossoverCandidate) -> MeasuredCrossoverCandidate:
     """The timing take plays the front drivers its prediction models: no bass, the rear muted (#5632)."""
     rear = candidate.rear_calibration
-    return replace(candidate, bass_extension={}, rear_calibration={**rear, "rear_muted": True} if rear else {})
+    return replace(candidate, bass_extension={}, rear_calibration=rear_off(rear) if rear else {})
 
 
 def timing_candidate(candidate: MeasuredCrossoverCandidate, *, headroom_db: float) -> MeasuredCrossoverCandidate:
     """The front drivers at the candidate's level: its whole charge, ``headroom_db``, moves into the
-    trims, and the timing graph charges only what still peaks, so the take never plays louder than
-    the candidate. The dropped layers' cuts do not move, so at a cut it plays louder by that cut's
-    depth. See ADR-0345 and ADR-0385."""
+    trims, and the timing graph charges what still peaks, its muted rear stage read as playing, so the
+    take never plays louder than the candidate. The dropped layers' cuts do not move, so at a cut it
+    plays louder by that cut's depth; where the rear stage peaks again it plays quieter, and nothing
+    makes that up. See ADR-0345, ADR-0385 and ADR-0483."""
     front = _front_drivers(candidate)
     return replace(front, linearization={}, room_correction={}, blend_correction=(),
                    role_attenuations_db={role: gain - headroom_db for role, gain in candidate.role_attenuations_db.items()})
+
+
+def _judge_boosts_with_todays_floors(candidate: MeasuredCrossoverCandidate) -> None:
+    """The driver filters the graph holds, after the emitter has checked their shape, judged with today's
+    floors. See ADR-0476."""
+    from jasper.active_speaker.crossover_v2.driver_prescription import (  # lazy: import cost (jts-tune status start time)
+        check_protection_floor, today_protection_floors_hz,
+    )
+
+    by_role = linearization_filters_by_role(candidate.linearization)
+    try:
+        check_protection_floor(tuple({**entry, "role": role} for role, entries in by_role.items() for entry in entries),
+                               today_protection_floors_hz())
+    except BlendPrescriptionRefused as exc:
+        raise MeasurementGraphRefused(exc.reason, dict(exc.evidence)) from exc
 
 
 def compile_tuning_graph(
@@ -158,14 +178,16 @@ def compile_tuning_graph(
     output_trim_db: float = 0.0,
     branch_channels: Mapping[str, int] | None = None,
     cleared_layers: tuple[str, ...] = (),
+    side: str = "",
 ) -> str:
     """Compile and prove the candidate at the requested layer.
 
     ``branch_channels`` names the two measurement targets a
     ``candidate_branches`` take excites and the stereo program channel each
-    rides (:func:`~.crossover_v2.measure_spec.branch_channels_for`). Every
-    other scope states none. ``cleared_layers`` are the candidate layers the
-    take's purpose plays emptied (:func:`played_candidate`).
+    rides (:func:`~.crossover_v2.measure_spec.branch_channels_for`), on
+    ``side`` alone when it names one (ADR-0484). Every other scope states
+    neither. ``cleared_layers`` are the candidate layers the take's purpose
+    plays emptied (:func:`played_candidate`).
     """
     if scope not in CANDIDATE_SCOPES:
         raise MeasurementGraphRefused("measurement_scope_invalid", scope)
@@ -208,9 +230,11 @@ def compile_tuning_graph(
         excited_target_ids=excited_target_ids,
     )
     prove_candidate_config(candidate, candidate_text)
+    _judge_boosts_with_todays_floors(candidate)
     if scope == "candidate_branches":
         mixers = yaml.safe_load(candidate_text)["mixers"]
-        mixers.update(yaml.safe_load(camilla_yaml._emit_role_routed_mixer(candidate.source_preset, branches)))
+        mixers.update(yaml.safe_load(camilla_yaml._emit_role_routed_mixer(
+            candidate.source_preset, branches, side_outputs(profile.topology, side))))
         return _with_mixers(candidate_text, mixers)
     return candidate_text
 
@@ -240,6 +264,7 @@ def park_muted_outputs(text: str) -> str:
 def emit_measurement_graph(
     profile: MeasurementGraphProfile,
     excited_channels: Mapping[str, int] | None = None,
+    side: str = "",
 ) -> str:
     """Compile the protected neutral graph for separate driver analysis.
 
@@ -247,8 +272,9 @@ def emit_measurement_graph(
 
     ``excited_channels`` is one take's own choice of target, keyed by
     measurement target id (:func:`~.crossover_v2.measure_spec.branch_channels_for`):
-    that take routes exactly those targets and parks every other declared one.
-    ``None`` routes the session's :attr:`MeasurementGraphProfile.role_channels`.
+    that take routes exactly those targets, on ``side`` alone when it names one
+    (ADR-0484), and parks every other declared one. ``None`` routes the
+    session's :attr:`MeasurementGraphProfile.role_channels`.
     """
     if excited_channels:
         profile = replace(
@@ -263,4 +289,5 @@ def emit_measurement_graph(
         protection_sections_by_role=profile.protection_sections_by_role,
         **devices.emit_kwargs(),
         parked_target_ids=profile.parked_target_ids,
+        outputs=side_outputs(profile.topology, side),
     )

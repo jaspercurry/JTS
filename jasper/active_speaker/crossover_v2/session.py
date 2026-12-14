@@ -336,7 +336,7 @@ class TuningSession:
     ) -> StimulusOutcome:
         """Prove this take's graph and level, then play and bank one stimulus."""
         self.seams.graph.select_scope(
-            spec.graph_scope, spec.candidate_id, branch_channels_for(spec), spec.cleared_layers,
+            spec.graph_scope, spec.candidate_id, branch_channels_for(spec), spec.cleared_layers, spec.side,
         )
         self._graph_fingerprint = await self.seams.graph.install()
         proven_level_db = await self._proven_level()

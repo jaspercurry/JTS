@@ -25,7 +25,6 @@ from jasper.platform.json_fields import finite_float
 
 from ..measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT
 from ..commissioning_evidence_store import EVIDENCE_ROOT
-from .contracts import BANKED_TAKE_GLOB
 from .position_cycle import OWN_WINDOW, program_window, take_curve
 from .record_index import measurement_documents, played_graph_fingerprint, take_pose_kind
 from .round_inputs import (
@@ -60,6 +59,7 @@ class PoseCapture:
     pose_kind: str
     seat_offset_m: tuple[float, ...] | None = None
     pose_driver: str = ""
+    pose_side: str = ""
     candidate_id: str = ""
     graph_fingerprint: str = ""
     capture_sha256: str = ""
@@ -75,7 +75,7 @@ class PoseCapture:
         """The FULL declared pose. Never a seat index."""
         return _pose_key(
             self.azimuth_deg, self.vertical_deg, self.mark_distance_m,
-            self.pose_kind, self.seat_offset_m, self.pose_driver,
+            self.pose_kind, self.seat_offset_m, self.pose_driver, self.pose_side,
         )
 
 
@@ -91,12 +91,20 @@ def doc_pose_key(doc: Mapping[str, Any]) -> str:
         finite_float(doc.get("mark_distance_m")),
         *_doc_pose_category(doc),
         _doc_pose_driver(doc),
+        _doc_pose_side(doc),
     )
 
 
 def _doc_pose_driver(doc: Mapping[str, Any]) -> str:
     driver = doc.get("pose_driver")
     return driver if isinstance(driver, str) else ""
+
+
+def _doc_pose_side(doc: Mapping[str, Any]) -> str:
+    """The side the take's pose named; empty when it played every side (ADR-0482)."""
+    pose = doc.get("pose")
+    side = pose.get("side") if isinstance(pose, Mapping) else None
+    return side if isinstance(side, str) else ""
 
 
 def _doc_pose_category(doc: Mapping[str, Any]) -> tuple[str, tuple[float, ...] | None]:
@@ -118,6 +126,7 @@ def _pose_key(
     kind: str,
     seat_offset_m: tuple[float, ...] | None = None,
     driver: str = "",
+    side: str = "",
 ) -> str:
     key = "az{}_el{}_d{}".format(
         _pose_field(azimuth_deg), _pose_field(vertical_deg), _pose_field(mark_distance_m)
@@ -130,6 +139,9 @@ def _pose_key(
     # The base key rounds distance to the centimetre; a driver's pose keys its millimetres (ADR-0360).
     if driver:
         key += f"_{driver}_{'na' if mark_distance_m is None else f'{mark_distance_m * 1000:g}'}mm"
+    # A take of one side is that side's, never pooled with the other's (ADR-0482).
+    if side:
+        key += f"_{side}"
     return key
 
 
@@ -256,10 +268,7 @@ def _discover_captures(
 ) -> tuple[tuple[PoseCapture, ...], list[_Omission]]:
     round_dir, documents = _capture_documents(Path(round_dir))
     if not documents:
-        raise EvidenceUnavailable(
-            REFUSE_NO_CAPTURES,
-            {"round_dir": str(round_dir), "looked_for": f"{EVIDENCE_ROOT}/artifacts/{BANKED_TAKE_GLOB}"},
-        )
+        raise EvidenceUnavailable(REFUSE_NO_CAPTURES, {"captures": 0})
     captures: list[PoseCapture] = []
     skipped: list[_Omission] = []
     for sidecar, wav, doc, fault in documents:
@@ -324,6 +333,7 @@ def record_captures(
             pose_kind=pose_kind,
             seat_offset_m=seat_offset_m,
             pose_driver=_doc_pose_driver(doc),
+            pose_side=_doc_pose_side(doc),
             candidate_id=str(doc.get("candidate_id") or ""),
             graph_fingerprint=played_graph_fingerprint(doc),
             capture_sha256=capture_sha256,

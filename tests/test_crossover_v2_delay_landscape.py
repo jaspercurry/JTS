@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jasper.audio_measurement.analysis import MIN_SHOULDER_SAMPLES
 from jasper.active_speaker.crossover_v2.delay_landscape import (
     REFUSAL_FC_OUTSIDE_OVERLAP,
     REFUSAL_SHOULDER_RUN_UP,
@@ -17,10 +18,10 @@ from jasper.active_speaker.crossover_v2.delay_landscape import (
     compute_landscape,
     predicted_null_depth_db,
 )
-from jasper.active_speaker.delay_sweep import (
-    ROBUST_NULL_DEPTH_DB,
-    sweep_spec,
-)
+from jasper.active_speaker.delay_sweep import sweep_spec
+
+#: A null deep enough to read an offset from, dB re the shoulder mean.
+_DEEP_NULL_DB = 20.0
 
 FC_HZ = 1800.0
 
@@ -84,7 +85,7 @@ def test_the_computed_optimum_cancels_the_offset_in_the_curves(offset_us):
     landscape = _landscape(offset_us)
     assert landscape.best_coordinate_us == pytest.approx(offset_us)
     # Two identical branches, one inverted and perfectly timed, cancel hard.
-    assert landscape.best_predicted_null_depth_db > ROBUST_NULL_DEPTH_DB
+    assert landscape.best_predicted_null_depth_db > _DEEP_NULL_DB
 
 
 def test_the_landscape_covers_the_whole_fine_grid_not_the_audible_budget():
@@ -137,7 +138,7 @@ def test_a_level_mismatch_between_branches_still_locates_the_optimum():
         inverted_role="tweeter",
     )
     assert landscape.best_coordinate_us == pytest.approx(100.0)
-    assert landscape.best_predicted_null_depth_db < ROBUST_NULL_DEPTH_DB
+    assert landscape.best_predicted_null_depth_db < _DEEP_NULL_DB
 
 
 @pytest.mark.parametrize(
@@ -223,9 +224,12 @@ def test_shoulders_clamp_into_the_measured_overlap_instead_of_refusing(
             compute_landscape(lower, upper, spec=spec, inverted_role="tweeter")
         assert refused.value.refusal_reason == refusal
         # The numbers an operator needs travel as fields, not as prose.
-        assert refused.value.detail["crossover_fc_hz"] == fc_hz
-        assert refused.value.detail["overlap_lo_hz"] == max(bands[0][0], bands[1][0])
-        assert refused.value.detail["overlap_hi_hz"] == min(bands[0][1], bands[1][1])
+        overlap = [max(bands[0][0], bands[1][0]), min(bands[0][1], bands[1][1])]
+        detail = refused.value.detail
+        assert {key: detail[key] for key in ("value", "limit", "unit")} == (
+            {"value": fc_hz, "limit": overlap, "unit": "Hz"} if refusal == REFUSAL_FC_OUTSIDE_OVERLAP
+            else {"value": min(detail["samples_below_fc"], detail["samples_above_fc"]),
+                  "limit": MIN_SHOULDER_SAMPLES, "unit": "points"})
         return
 
     landscape = compute_landscape(lower, upper, spec=spec, inverted_role="tweeter")

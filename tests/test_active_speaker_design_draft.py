@@ -733,7 +733,7 @@ def test_existing_draft_fixtures_stay_byte_identical_without_polarity_delay():
     assert "delay_target_role" not in candidate
 
 
-# --- declared acoustic-center spacings (#1864, #6227) ----------------------
+# --- declared acoustic-center spacing (#1864) ----------------------
 
 
 def test_declared_driver_spacing_m_fails_soft_on_absent_or_malformed():
@@ -748,14 +748,13 @@ def test_declared_driver_spacing_m_fails_soft_on_absent_or_malformed():
         ) is None
 
 
-@pytest.mark.parametrize("field", ["driver_spacing_mm", "rear_woofer_spacing_mm"])
-def test_declared_driver_spacing_mm_must_be_positive(field):
+def test_declared_driver_spacing_mm_must_be_positive():
     cardioid = build_speaker_layout(_topology(), {"layout": "mono", "crossover": "active", "channels": 3, "cardioid": True})
-    payload = build_design_draft(cardioid, manual_settings={field: 150})
-    assert declared_driver_spacing_m(payload, field) == pytest.approx(0.15)
+    payload = build_design_draft(cardioid, manual_settings={"driver_spacing_mm": 150})
+    assert declared_driver_spacing_m(payload) == pytest.approx(0.15)
 
     with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        build_design_draft(cardioid, manual_settings={field: 0})
+        build_design_draft(cardioid, manual_settings={"driver_spacing_mm": 0})
     assert caught.value.code == "field_not_positive"
 
 

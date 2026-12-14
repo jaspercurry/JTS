@@ -12,6 +12,7 @@ from typing import Any, Mapping
 
 from jasper.audio_measurement.program_analysis import ProgramAnalysis, polarity_label
 from jasper.audio_measurement.program_analysis.model import AppliedAlignment, TIMING_NEEDS_MEASUREMENT
+from jasper.audio_measurement.program_analysis.summary import timing_fit_json
 from jasper.active_speaker.baseline_profile import PROVENANCE_MEASURED, PROVENANCE_AUTHORED_BY_MODEL, PROVENANCE_SET_BY_USER
 
 __all__ = [
@@ -64,8 +65,8 @@ def analysis_json(analysis: ProgramAnalysis) -> dict[str, Any]:
         "refinement_delta_us": round(align.delay_us - seed, 3) if align and seed is not None else None,
         "polarity": align.polarity if align else None,
         "alignment_objective": cand.alignment_objective if cand else None,
-        **{key: getattr(cand, key, None) for key in (
-            "residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us", "repeat_count", "timing_verdict", "timing_graph_fingerprint")},
+        **timing_fit_json(cand),
+        **{key: getattr(cand, key, None) for key in ("timing_verdict", "timing_graph_fingerprint")},
         "timing_saved": ({key: value for key, value in asdict(cand.timing_saved).items() if value is not None}
                          if cand and cand.timing_saved else None),
         "timing_verification": cand.timing_verification if cand else None,
@@ -80,32 +81,8 @@ def analysis_json(analysis: ProgramAnalysis) -> dict[str, Any]:
         "alignment_confidence": round(float(align.confidence), 4) if align else None,
         "parallax_us": align.parallax_us if align else None,
         "alignment_confidence_source": align.confidence_source if align else None,
-        "trim_db": (
-            {k: round(float(v), 4) for k, v in cand.trim_db.items()} if cand else None
-        ),
-        # The band-average seed the ripple-optimal solve started from.
-        # Evidence only, and kept even when it coincides with ``trim_db``.
-        "trim_band_average_db": (
-            {k: round(float(v), 4) for k, v in cand.trim_band_average_db.items()}
-            if cand and cand.trim_band_average_db is not None else None
-        ),
-        # Why the two maps above coincide, when they do: the only field that
-        # says a flatness answer was computed and discarded, and by how much.
-        # ``None`` on the two paths that discarded nothing.
-        "ripple_polish_rejected_delta_db": (
-            round(float(cand.ripple_polish_rejected_delta_db), 4)
-            if cand and cand.ripple_polish_rejected_delta_db is not None else None
-        ),
         "predicted_ripple_db": (
             round(float(cand.predicted_ripple_db), 4) if cand else None
-        ),
-        "alignment_seed_ripple_db": (
-            round(float(cand.alignment_seed_ripple_db), 4)
-            if cand and cand.alignment_seed_ripple_db is not None else None
-        ),
-        "flatness_improvement_db": (
-            round(float(cand.flatness_improvement_db), 4)
-            if cand and cand.flatness_improvement_db is not None else None
         ),
         "anchor_delay_us": (
             round(float(cand.anchor_delay_us), 3)

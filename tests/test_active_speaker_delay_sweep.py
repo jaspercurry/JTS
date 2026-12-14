@@ -24,7 +24,7 @@ from jasper.active_speaker.crossover_v2.delay_landscape import (
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL, PHASE_MEASURE
 from jasper.active_speaker.delay_sweep import sweep_spec
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
-from jasper.cli.round_views import main
+from jasper.cli import tune
 from tests.run_manifest_fixture import write_bundle_manifest
 
 FC_HZ = 1800.0
@@ -91,7 +91,7 @@ def _bank(
 
 
 def _propose(bundle: Path, capsys, *extra):
-    code = main(["delay-landscape", str(bundle), "--fc-hz", str(FC_HZ), *extra])
+    code = tune.main(["view", "delay-landscape", "--round", str(bundle), "--fc-hz", str(FC_HZ), *extra])
     captured = capsys.readouterr()
     return code, json.loads(captured.out), captured.err
 
@@ -140,7 +140,7 @@ def test_curves_that_cannot_span_the_shoulders_carry_refusal_fields(
 
     assert code == 1
     assert payload["status"] == "refused"
-    assert payload["reason"] == REFUSAL_FC_OUTSIDE_OVERLAP
+    assert payload["code"] == REFUSAL_FC_OUTSIDE_OVERLAP
 
     with pytest.raises(DelayLandscapeError) as refusal:
         compute_landscape(
@@ -152,9 +152,8 @@ def test_curves_that_cannot_span_the_shoulders_carry_refusal_fields(
             ),
             inverted_role="tweeter",
         )
-    message = payload["detail"].pop("message")
-    assert isinstance(message, str) and message
-    assert payload["detail"] == refusal.value.detail
+    assert payload["detail"] == str(refusal.value)
+    assert payload["failed"] == refusal.value.detail
     assert err.strip(), "an operator running this by hand gets a line on stderr"
 
 
@@ -163,7 +162,7 @@ def test_a_bundle_with_no_round_refuses_before_it_reads_anything(
 ) -> None:
     code, payload, err = _propose(tmp_path, capsys)
     assert code == 1
-    assert payload["reason"] == "delay_landscape_no_round"
+    assert payload["code"] == "delay_landscape_no_round"
     assert isinstance(payload["detail"], str) and payload["detail"]
 
 
@@ -177,10 +176,9 @@ def test_delay_landscape_counts_separate_driver_takes_without_pairing_them(tmp_p
           take_id="p1_a01")
     code, payload, err = _propose(bundle, capsys)
     assert code == 1
-    assert payload["reason"] == "delay_landscape_no_banked_curves"
-    message = payload["detail"].pop("message")
-    assert isinstance(message, str) and message
-    assert payload["detail"] == {
+    assert payload["code"] == "delay_landscape_no_banked_curves"
+    assert isinstance(payload["detail"], str) and payload["detail"]
+    assert payload["evidence"] == {
         "bundle_dir": str(bundle),
         "phases_searched": [PHASE_MEASURE, PHASE_LATERAL],
         "purposes_searched": [PURPOSE_SPEAKER],
@@ -213,7 +211,7 @@ def test_a_lateral_pose_answers_when_the_caller_asks_for_one(
 def test_the_proposal_echoes_the_composition_its_take_was_banked_under(
     tmp_path, capsys,
 ) -> None:
-    """docs/tuning-methodology.md §4 step 1, stated by the tool."""
+    """ADR-0319's phase composition, stated by the tool."""
 
     curves = [_curve("woofer", arrival_us=200.0), _curve("tweeter")]
     stated = _bank(
@@ -276,11 +274,8 @@ def test_delay_landscape_banks_itself_beside_the_round(tmp_path, capsys) -> None
     assert payload["bytes"] == banked.stat().st_size
 
 
-@pytest.mark.parametrize("composition,coordinate_basis", [
-    ("complete_tune_measured", "residual addition to measured tune"),
-    ("crossover_composed", "neutral branch delay"),
-])
-def test_delay_proposal_selects_one_take_and_reports_coordinate_basis(tmp_path, capsys, composition, coordinate_basis):
+@pytest.mark.parametrize("composition", ["complete_tune_measured", "crossover_composed"])
+def test_delay_proposal_selects_one_take_and_names_its_axis_an_offset(tmp_path, capsys, composition):
     _bank(tmp_path, curves=[_curve("woofer", arrival_us=100), _curve("tweeter")],
           phase="lateral", composition=composition, take_id="p0_a01")
     _bank(tmp_path, curves=[_curve("woofer", arrival_us=-100), _curve("tweeter")],
@@ -290,7 +285,8 @@ def test_delay_proposal_selects_one_take_and_reports_coordinate_basis(tmp_path, 
     assert code == 0
     assert payload["take_path"] == take
     assert payload["best_coordinate_us"] == pytest.approx(100)
-    assert _banked(payload)["delay_coordinates"] == coordinate_basis
+    assert _banked(payload)["axis"] == payload["axis"] == {
+        "name": "offset_us", "frame": "each_driver_own_peak", "dsp_delay": False}
 
 
 def test_delay_landscape_reads_only_the_common_gate_coverage(tmp_path, capsys):
@@ -299,7 +295,7 @@ def test_delay_landscape_reads_only_the_common_gate_coverage(tmp_path, capsys):
     _bank(tmp_path, curves=[lower, upper])
     code, payload, _err = _propose(tmp_path, capsys)
     assert code == 1
-    assert payload["reason"] == "shoulder_overlap_excludes_fc"
+    assert payload["code"] == "shoulder_overlap_excludes_fc"
 
 
 @pytest.mark.parametrize("override", [False, True])
@@ -315,7 +311,7 @@ def test_delay_defaults_come_from_the_selected_banked_take(tmp_path, capsys, ove
     bank = bundle.parent.parent
     (bank / "applied-profile.json").write_text(json.dumps(profile))
     flags = ["--fc-hz", "2000", "--take", "lateral", "--inverted-role", "tweeter"] if override else []
-    assert main(["delay-landscape", str(bank), *flags]) == 0
+    assert tune.main(["view", "delay-landscape", "--round", str(bank), *flags]) == 0
     output = _banked(json.loads(capsys.readouterr().out))
     assert output["phase"] == ("lateral" if override else "measure")
     assert output["landscape"]["inverted_role"] == "tweeter"

@@ -113,6 +113,9 @@ class MeasureSpec:
     #: How many sweeps each driver plays in this take, its stop's: MEASURE and a
     #: driver's take read it; a summed or branch take plays its own shape (ADR-0434).
     sweeps_per_take: int = SWEEPS_PER_TAKE
+    #: The one side whose outputs this take plays; every other side's are parked.
+    #: Only a take that plays one target alone or a branch pair names one (ADR-0482).
+    side: str = ""
 
     def __post_init__(self) -> None:
         if self.stimulus is not None:
@@ -137,6 +140,8 @@ class MeasureSpec:
             raise ValueError(
                 f"branch_target_ids requires the candidate_branches or drivers graph_scope, got {self.graph_scope!r}"
             )
+        if self.side and not (solo_target(self) or self.graph_scope == "candidate_branches"):
+            raise ValueError("a take names a side only when it plays one target alone or a branch pair")
         if self.branch_levels_dbfs and (self.graph_scope != "candidate_branches"
                                         or len(self.branch_levels_dbfs) != len(ids)):
             raise ValueError(f"branch_levels_dbfs names one level per branch of a candidate_branches take, "

@@ -8,7 +8,7 @@ JTS never measures the first bounce: :mod:`.gating` ends its window at the
 bounce this geometry declares, and the entanglement floor is DERIVED from it
 (#3502).
 :meth:`DeclaredGeometry.save` is the single writer of :data:`DEFAULT_PATH`
-(``jasper-declare-geometry set`` and the speaker page's placement form call it);
+(``jts-tune setup geometry set`` and the speaker page's placement form call it);
 consumers read it at the point of use and never cache it.
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ MAX_WALL_M = 10.0
 #: The one code every reader reports an unreadable declaration under. See ADR-0388.
 DECLARED_GEOMETRY_UNREADABLE = "declared_geometry_unreadable"
 
-#: A retired file's values that ``jasper-declare-geometry set`` takes again, each as ``--<field>``.
+#: A retired file's values that ``jts-tune setup geometry set`` takes again, each as ``--<field>``.
 _REDECLARED_FIELDS = ("speaker_height_m", "mic_height_m", "distance_m", "ceiling_height_m", "side_wall_m")
 
 #: How far below the direct sound one wall's quarter-wave null may be reported.
@@ -79,7 +79,8 @@ class DeclaredGeometry:
     undeclared ceiling or wall then has no bounce in :meth:`first_bounce_s`'s
     minimum, and an undeclared wall is absent from :func:`boundary_prior`.
     ``cabinet_back_wall_m`` is perpendicular from rear-panel centre to the wall
-    behind it. Depth joins rear/front panel centres; toe-in is relative to the
+    behind it. Depth joins rear/front panel centres; width and height are the
+    cabinet's outside sizes across the front panel; toe-in is relative to the
     wall normal (zero faces straight away). ``side_wall_m`` is speaker to the
     nearest side wall. See ADR-0317 and ADR-0388.
     """
@@ -91,6 +92,8 @@ class DeclaredGeometry:
     side_wall_m: float | None = None
     cabinet_back_wall_m: float | None = None
     cabinet_depth_m: float | None = None
+    cabinet_width_m: float | None = None
+    cabinet_height_m: float | None = None
     toe_in_degrees: float | None = None
 
     def __post_init__(self) -> None:
@@ -101,10 +104,13 @@ class DeclaredGeometry:
             _require_range("side_wall_m", self.side_wall_m, MIN_WALL_M, MAX_WALL_M)
         if self.cabinet_back_wall_m is not None:
             _require_range("cabinet_back_wall_m", self.cabinet_back_wall_m, 0.0, MAX_WALL_M)
-        if self.cabinet_depth_m is not None:
-            _require_range("cabinet_depth_m", self.cabinet_depth_m, 0.0, math.inf)
-            if self.cabinet_depth_m == 0.0:
-                raise GeometryFieldError("cabinet_depth_m", "cabinet depth must be positive")
+        for name in ("cabinet_depth_m", "cabinet_width_m", "cabinet_height_m"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            _require_range(name, value, 0.0, math.inf)
+            if value == 0.0:
+                raise GeometryFieldError(name, f"{name} must be positive")
         if self.toe_in_degrees is not None:
             _require_range("toe_in_degrees", self.toe_in_degrees, -90.0, 90.0, "degrees")
         if self.ceiling_height_m is None:
@@ -171,8 +177,8 @@ class DeclaredGeometry:
         return f_entanglement_floor_hz(self.first_bounce_s(distance_m))
 
     def boundary_walls(self) -> tuple[dict[str, float], str]:
-        """Baffle-reference distances for the advisory prior, :meth:`first_bounce_s` and the rear
-        seed's corners (ADR-0425); never a measured calibration.
+        """Baffle-reference distances for the advisory prior, :meth:`first_bounce_s` and the rear views;
+        never a measured calibration.
 
         The derived front distance is to the front-panel centre, not an assumed
         acoustic centre for every driver. A directivity fit needs source geometry.
@@ -202,7 +208,7 @@ class DeclaredGeometry:
                         if (number := finite_float(doc.get(name))) is not None}
             flags = "".join(f" --{name.replace('_', '-')} {number:g}" for name, number in declared.items())
             raise GeometryFieldError("front_wall_m", (
-                f"front_wall_m is no longer read. Declare the rig again: jasper-declare-geometry set{flags} "
+                f"front_wall_m is no longer read. Declare the rig again: jts-tune setup geometry set{flags} "
                 "--cabinet-back-wall-mm GAP --cabinet-depth-mm DEPTH --toe-in-degrees ANGLE. "
                 "A round banked with this file stays unreadable."), declared=declared)
         values: dict[str, Any] = {
@@ -222,6 +228,15 @@ class DeclaredGeometry:
     def load(cls, path: str | Path = DEFAULT_PATH) -> "DeclaredGeometry":
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls.from_dict(data if isinstance(data, Mapping) else {})
+
+    def facts(self) -> dict[str, Any]:
+        """The declared lengths, and what the gate derives from them at the declared distance."""
+        derived: dict[str, Any] = {"first_bounce_ms": round(self.first_bounce_s() * 1000, 3),
+                                   "entanglement_floor_hz": round(self.entanglement_floor_hz(), 1)}
+        if self.cabinet_back_wall_m is not None:
+            front = self.boundary_walls()[0].get("front")
+            derived["front_panel_to_wall_m"] = None if front is None else round(front, 4)
+        return {"declared": self.to_dict(), "derived_at_declared_distance": derived}
 
 
 def boundary_prior(

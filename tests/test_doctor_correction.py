@@ -3,9 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for the jasper-doctor correction domain.
-
-Every assertion pins ``status`` and ``reason`` — never ``detail`` prose
-(ADR-0233 rule 3). ``correction.REASON_*`` is the closed vocabulary.
+See ADR-0233.
 """
 
 import json
@@ -160,9 +158,7 @@ def test_check_correction_state_dirs_flags_uploaded_calibrations_needing_review(
 ):
     """Vendor records are repaired automatically on deploy; an UPLOADED
     record's convention is the household's own declaration, so the doctor
-    surfaces it for review instead of anyone flipping it silently. This
-    advisory rides the state-dirs row (both inspect the correction root) and
-    only shows once the dirs themselves are healthy."""
+    surfaces it for review instead of anyone flipping it silently."""
     from jasper.audio_measurement import calibration as cal
 
     _pretend_group_is_jasper(monkeypatch)

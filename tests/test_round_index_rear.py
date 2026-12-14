@@ -78,6 +78,6 @@ def test_a_pair_rounds_index_names_the_take_views_of_its_null(tmp_path, banked_c
     commands = [shlex.split(line[3:-1]) for line in index.splitlines() if line.startswith("- `")]
 
     assert "behind the speaker" in index
-    assert {(command[1], command[command.index("--set") + 1]) for command in commands
+    assert {(command[2], command[command.index("--set") + 1]) for command in commands
             if command[-1].endswith("-behind-1")} == {
         (view, group["set_id"]) for group in packet["sets"] for view in ("sweep", "impulse", "group-delay", "decay")}

@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 from jasper.active_speaker.crossover_v2.measurement_context import capture_basis
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, set_basis
