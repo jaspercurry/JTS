@@ -58,4 +58,5 @@ def test_pick_routes_each_device_class(prefixes, handler) -> None:
 
 def test_default_handler_is_last_and_always_applies() -> None:
     assert isinstance(REGISTRY[-1], DefaultHandler)
+    assert DefaultHandler().applies_to(_device_with_uuids([])) is True
     assert DefaultHandler().applies_to(_device_with_uuids([UUID_HID])) is True

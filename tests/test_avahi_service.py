@@ -54,7 +54,10 @@ def test_render_writes_only_when_the_bytes_change(template, tmp_path, monkeypatc
         )
 
     assert render("Stable") is RenderResult.WROTE
+    first_text = out.read_text()
+    assert writes["n"] == 1
     assert render("Stable") is RenderResult.UNCHANGED
+    assert out.read_text() == first_text
     assert writes["n"] == 1
     assert render("Second") is RenderResult.WROTE
     assert writes["n"] == 2

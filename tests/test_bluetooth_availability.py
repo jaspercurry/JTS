@@ -92,7 +92,7 @@ def test_sysfs_fallback_preserves_availability_when_rfkill_probe_fails():
     assert result.available is True
     assert result.radio_present is True
     assert result.any_soft_blocked is None
-    assert result.error is not None
+    assert result.error == "RF-kill probe failed: rfkill unreadable"
 
 
 @pytest.mark.parametrize(
@@ -130,4 +130,8 @@ def test_probe_failures_are_reported_and_fail_closed_without_raising():
     assert result.available is False
     assert result.radio_present is False
     assert result.missing_units == (_REQUIRED_UNITS[0],)
-    assert result.error is not None
+    assert "adapter path probe failed: sysfs unreadable" in result.error
+    assert (
+        f"unit probe failed for {_REQUIRED_UNITS[0]}: systemd timed out"
+        in result.error
+    )

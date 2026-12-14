@@ -22,7 +22,7 @@ from jasper.bluetooth.scan import (
     _battery_percent_from_read_value,
 )
 from tests._async_wait import settle
-from tests.fakes.bluez import HangingBus
+from tests._bluez_fakes import HangingBus
 
 
 DEVICE_PATH = "/org/bluez/hci0/dev_CA_AC_04_04_09_D7"

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 
 from jasper.net import wifi_guardian_persistence
-from tests._log_events import event_records
+from tests._log_events import event_fields, event_records
 from tests._nmcli_fakes import mock_proc as _mock_proc
 from tests._nmcli_fakes import scripted_nmcli as _scripted_nmcli
 
@@ -52,7 +52,9 @@ def stash_path(tmp_path, monkeypatch):
         pytest.param("EnterpriseNet", "ignored", "wpa-eap", None, id="enterprise_skipped"),
     ],
 )
-def test_connect_new_success_stashes_what_nm_saved(stash_path, ssid, psk, key_mgmt, expected):
+def test_connect_new_success_stashes_what_nm_saved(
+    stash_path, caplog, ssid, psk, key_mgmt, expected,
+):
     side_effect = _scripted_nmcli([
         _mock_proc(),  # _current_wifi: NAME,UUID,TYPE,DEVICE (empty)
         _mock_proc(),  # _profile_exists: NAME (empty)
@@ -62,11 +64,14 @@ def test_connect_new_success_stashes_what_nm_saved(stash_path, ssid, psk, key_mg
         _saved_profile(ssid, psk or "", key_mgmt),  # _read_profile_secrets
     ])
     with patch.object(wifi, "_run_nmcli", side_effect=side_effect):
-        ok, _ = wifi.connect_new(ssid, psk)
+        with caplog.at_level("INFO"):
+            ok, msg = wifi.connect_new(ssid, psk)
 
     assert ok is True
+    assert ssid in msg
     if expected is None:
         assert not stash_path.exists()
+        assert event_fields(caplog, "wifi_guardian.stash_skip")["reason"] == "enterprise"
     else:
         stash = wifi_guardian_persistence.read_stash(stash_path)
         assert stash is not None
@@ -175,9 +180,10 @@ def test_connect_new_retries_hidden_on_ssid_lookup_failure(
         return _mock_proc()
 
     with patch.object(wifi, "_run_nmcli", side_effect=nmcli_side_effect):
-        ok, _ = wifi.connect_new("HiddenHome", "myhomepsk")
+        ok, msg = wifi.connect_new("HiddenHome", "myhomepsk")
 
     assert ok is True
+    assert "HiddenHome" in msg
     assert any(call[-2:] == ["hidden", "yes"] for call in calls)
     stash = wifi_guardian_persistence.read_stash(stash_path)
     assert stash is not None
@@ -339,6 +345,7 @@ def test_forget_clears_only_the_stash_of_the_forgotten_network(
     """The next-boot guardian must not recreate a network the user just
     forgot, nor lose recovery for another one."""
     wifi_guardian_persistence.write_stash(stash_path, "Home", "p", "wpa-psk")
+    assert stash_path.exists()
     side_effect = _scripted_nmcli([
         _mock_proc(returncode=0, stdout=f"802-11-wireless.ssid:{forgotten_ssid}\n"),
         _mock_proc(returncode=delete_rc),
@@ -347,7 +354,12 @@ def test_forget_clears_only_the_stash_of_the_forgotten_network(
         result, _ = wifi.forget(forgotten_ssid)
 
     assert result is ok
-    assert stash_path.exists() is stash_kept
+    stash = wifi_guardian_persistence.read_stash(stash_path)
+    if stash_kept:
+        assert stash is not None
+        assert stash.ssid == "Home"
+    else:
+        assert not stash_path.exists()
 
 
 def test_forget_without_a_stash_succeeds(stash_path):

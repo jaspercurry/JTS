@@ -58,12 +58,12 @@ def test_written_file_mode_is_0600(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("ssid", "key_mgmt"),
-    [("", "wpa-psk"), ("EAP-Net", "wpa-eap")],
+    ("ssid", "key_mgmt", "match"),
+    [("", "wpa-psk", "ssid"), ("EAP-Net", "wpa-eap", "enterprise")],
     ids=["empty_ssid", "enterprise"],
 )
-def test_write_refuses_a_stash_the_guardian_cannot_use(tmp_path, ssid, key_mgmt):
-    with pytest.raises(ValueError):
+def test_write_refuses_a_stash_the_guardian_cannot_use(tmp_path, ssid, key_mgmt, match):
+    with pytest.raises(ValueError, match=match):
         write_stash(_path(tmp_path), ssid, "secret", key_mgmt)
     assert not _path(tmp_path).exists()
 
@@ -115,6 +115,7 @@ def test_read_parses_hand_written_stash(tmp_path, text, expected):
 def test_clear_stash_is_rm_f(tmp_path):
     p = _path(tmp_path)
     write_stash(p, "X", "y", "wpa-psk")
+    assert p.exists()
     clear_stash(p)
     assert not p.exists()
     clear_stash(p)
@@ -152,7 +153,7 @@ def test_write_failure_is_raised_for_callers_to_handle(tmp_path, monkeypatch):
         raise OSError("simulated permission denied")
 
     monkeypatch.setattr(atomic_io_mod.tempfile, "mkstemp", boom)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="simulated"):
         write_stash(_path(tmp_path), "X", "y", "wpa-psk")
 
 

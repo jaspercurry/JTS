@@ -63,9 +63,11 @@ def test_hostile_values_yield_valid_xml_and_round_trip(template, tmp_path):
     text = out.read_text()
 
     assert "<b>" not in text
+    assert "&lt;b&gt;" in text
     # Both parsers raise on malformed XML.
     assert _txt_records(text) == ["name=" + HOSTILE, "peer_id=" + HOSTILE]
     root = ET.fromstring(text)
+    assert root.find("./service/txt-record").text == "name=" + HOSTILE
     assert root.tag == "service-group"
     assert len(root.findall("./service")) == 1
     assert len(root.findall("./service/txt-record")) == 2
@@ -102,7 +104,10 @@ def test_advertised_name_is_never_empty(
     )
 
     assert ok is True
-    assert _txt_records(out.read_text()) == ["name=" + expected, "peer_id=pid-1"]
+    text = out.read_text()
+    assert _txt_records(text) == ["name=" + expected, "peer_id=pid-1"]
+    assert ET.fromstring(text).find("./service/txt-record").text == "name=" + expected
+    assert "__SPEAKER_NAME__" not in text and "__PEER_ID__" not in text
 
 
 @pytest.mark.parametrize(
@@ -135,6 +140,9 @@ def test_rendered_service_block_matches_static_fallback(template, tmp_path):
         r"\n[ \t]*<txt-record>(?:name|peer_id)=.*?</txt-record>", "", rendered_block,
     )
     assert stripped == static_block
+    assert "<type>_jasper-control._tcp</type>" in rendered_block
+    assert "<port>8780</port>" in rendered_block
+    assert rendered_block.count("<txt-record>") == static_block.count("<txt-record>") + 2
 
 
 def _missing(template: Path, monkeypatch) -> None:

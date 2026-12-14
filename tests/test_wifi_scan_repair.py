@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import socket as _socket
 import struct
 
 import pytest
 
 from jasper.net import wifi_scan_repair
+from tests._log_events import event_fields
 
 
 def test_parse_enum_constant_handles_sequential_and_assigned_values():
@@ -96,7 +98,7 @@ def test_maybe_repair_skips_non_brcmfmac_driver(tmp_path, monkeypatch):
     assert result.driver == "iwlwifi"
 
 
-def test_maybe_repair_attempt_success_writes_cooldown(tmp_path, monkeypatch):
+def test_maybe_repair_attempt_success_writes_cooldown(tmp_path, monkeypatch, caplog):
     state_path = tmp_path / "repair.json"
     monkeypatch.setattr(
         wifi_scan_repair,
@@ -109,18 +111,21 @@ def test_maybe_repair_attempt_success_writes_cooldown(tmp_path, monkeypatch):
         lambda iface: {"iface": iface, "ack": True},
     )
 
-    result = wifi_scan_repair.maybe_repair_scan_suppression(
-        "wlan0",
-        state_path=state_path,
-        now=100.0,
-        attempt_cooldown_s=15.0,
-    )
+    with caplog.at_level(logging.INFO, logger="jasper.net.wifi_scan_repair"):
+        result = wifi_scan_repair.maybe_repair_scan_suppression(
+            "wlan0",
+            state_path=state_path,
+            now=100.0,
+            attempt_cooldown_s=15.0,
+        )
 
     assert result.attempted is True
     assert result.ack is True
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert state["lastAck"] is True
     assert state["nextAllowedAt"] == 115.0
+    fields = event_fields(caplog, "wifi_scan_repair.attempt")
+    assert (fields["iface"], fields["driver"], fields["ack"]) == ("wlan0", "brcmfmac", "true")
 
 
 def test_maybe_repair_error_uses_failure_cooldown(tmp_path, monkeypatch):
@@ -146,6 +151,7 @@ def test_maybe_repair_error_uses_failure_cooldown(tmp_path, monkeypatch):
     assert result.attempted is True
     assert result.reason == "error"
     assert result.ack is False
+    assert "no nl80211" in (result.error or "")
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert state["lastAck"] is False
     assert state["nextAllowedAt"] == 190.0
@@ -260,7 +266,7 @@ def test_crit_stop_bounded_on_unexpected_traffic(monkeypatch):
     fake = _FakeNetlinkSocket([noise], repeat_last=True)
     _patch_crit_stop_env(monkeypatch, fake)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="no ACK after"):
         wifi_scan_repair.send_crit_proto_stop("wlan0")
 
     # Bounded: never more than the cap, regardless of how chatty the socket is.
@@ -273,7 +279,7 @@ def test_crit_stop_raises_on_nlmsg_done_without_ack(monkeypatch):
     fake = _FakeNetlinkSocket([done_frame])
     _patch_crit_stop_env(monkeypatch, fake)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="NLMSG_DONE"):
         wifi_scan_repair.send_crit_proto_stop("wlan0")
 
     assert fake.recv_count == 1

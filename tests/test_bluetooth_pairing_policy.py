@@ -26,7 +26,7 @@ from jasper.bluetooth.agent import (
     register_agent,
 )
 from tests._log_events import event_fields, event_records
-from tests.fakes.bluez import HangingBus
+from tests._bluez_fakes import HangingBus
 
 
 class _FakeProps:
@@ -119,7 +119,8 @@ def test_pairing_mode_writes(monkeypatch, on, fail_on, expected):
     if fail_on is None:
         asyncio.run(adapter.set_discoverable(on, timeout_sec=42))
     else:
-        with pytest.raises(RuntimeError):
+        # The injected failure itself propagates, not a stand-in.
+        with pytest.raises(RuntimeError, match=f"^{fail_on[0]} failed$"):
             asyncio.run(adapter.set_discoverable(on, timeout_sec=42))
 
     assert calls == expected
@@ -606,7 +607,7 @@ class _FakeAgentBus:
 def test_register_agent_rejects_unexpected_export_failure():
     bus = _FakeAgentBus(RuntimeError("boom"))
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="boom"):
         asyncio.run(register_agent(bus, NoCodeAgent()))
 
     assert bus.manager.calls == []
