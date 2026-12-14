@@ -304,7 +304,6 @@ mod tests {
 
     const HOOKS: DaemonHooks = DaemonHooks {
         event_prefix: "test",
-        writer_stack_bytes: 0,
         info: |_| {},
         warn: |_| {},
         error: |_| {},

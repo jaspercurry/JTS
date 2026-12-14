@@ -33,18 +33,15 @@ pub fn spawn(
     shutdown: Arc<AtomicBool>,
 ) -> std::io::Result<JoinHandle<()>> {
     nominal.store(read_nominal_source(), Ordering::Relaxed);
-    std::thread::Builder::new()
-        .name("fanin-output-clock".into())
-        .stack_size(crate::HELPER_STACK_BYTES)
-        .spawn(move || {
-            while !shutdown.load(Ordering::Relaxed) {
-                let next = read_nominal_source();
-                if nominal.swap(next, Ordering::Relaxed) != next {
-                    log::info!("event=fanin.output_clock.changed nominal={next}");
-                }
-                std::thread::sleep(Duration::from_millis(250));
+    jasper_daemon::spawn_helper("fanin-output-clock".into(), move || {
+        while !shutdown.load(Ordering::Relaxed) {
+            let next = read_nominal_source();
+            if nominal.swap(next, Ordering::Relaxed) != next {
+                log::info!("event=fanin.output_clock.changed nominal={next}");
             }
-        })
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    })
 }
 
 #[cfg(test)]

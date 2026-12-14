@@ -67,8 +67,10 @@ and mirrored nowhere: `INPUT_LANES` in `rust/jasper-fanin/src/config.rs`
 and `MUSIC_SOURCE_SPECS` in `jasper/playback_state/music_sources.py`. The ALSA
 substream-pair allocation behind the aloop lanes is owned by
 `deploy/modprobe.d/snd-aloop.conf`. Room-correction and test playback have
-their own `correction` lane, always mixed; fan-in sums the lanes, writes Ring A
-and does **nothing else**.
+their own `correction` lane, always mixed. Fan-in gates each lane (mux's
+select and mute), fades lanes in and out of the sum, resamples the USB direct
+lane and, when armed, steers the USB host clock. It mixes assistant TTS and
+cues with the program duck and loudness matching, then writes Ring A.
 
 The TTS chain above is also the active-output topology: assistant audio stays
 in fan-in upstream of CamillaDSP so it rides the crossover/protection graph,
@@ -99,6 +101,23 @@ park on the `/system` page, which is the only browser-facing park presentation
 surfaces read, so they cannot name different reasons for one box. Hard-park refusals
 that prevent guessing — a full-range program into a protected driver — are
 separate and survive: hearing safety, not transport arbitration.
+
+## Threads and real-time
+
+| Daemon | Thread | Role | Policy |
+|--------|--------|------|--------|
+| fan-in | main | read, mix and publish loop | FIFO 30 |
+| outputd | main | playout loop to the DAC | FIFO 35 |
+| outputd | `outputd-chip-ref` | writes the chip AEC reference PCM | FIFO 35 |
+| fan-in | `fanin-state-server`, `-heartbeat`, `-ring-log`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, logs, PCM open, mux hints, USB clock servo, pacing poll | OTHER |
+| outputd | `outputd-state` | STATUS | OTHER |
+| both | `<daemon>-tts-ipc`, `-tts-client`, `-assistant-reference-writer` | TTS socket, reference file | OTHER |
+
+The units give the whole process FIFO. Audio threads keep it; every other
+thread starts through `jasper_daemon::spawn_helper`, which drops it to OTHER.
+Real-time code only `try_lock`s a lock a helper shares, and outputd counts each
+skip under `rt_lock_skips` in STATUS. Two known exceptions can still wait
+briefly: the stderr lock on edge-event logs and the std `mpsc` waker mutex.
 
 ## Manual source selection
 
@@ -295,8 +314,7 @@ Notes:
   on a flat stereo passive box, but carrying the mono fold, the active split
   and the composite program-dest map on the shapes that need them
   (`jasper/sound/camilla_yaml.py`). Ducking never touches it; Camilla-side
-  ducking operates on `main_volume`. Old comments and docs that called
-  `master_gain` "the ducking knob" are wrong.
+  ducking operates on `main_volume`.
 - The voice loop owns the duck/restore lifecycle and sends it through
   `TtsPlayout` down the same socket as the speech it is ducking for
   (`event=voice.duck`, `event=voice.duck_failed` — the voice loop's own
@@ -318,7 +336,8 @@ Assistant audio enters the same DSP path as music, so a fixed provider PCM
 level would ignore how the user currently listens. One owner compensates: the
 pre-DSP TTS mix boundary in `jasper-fanin`. What follows is the cross-process
 contract; the reference/held-content algorithm itself lives in
-`rust/jasper-fanin/src/` (`loudness.rs`, `tts.rs`) and is not restated here.
+`rust/jasper-tts-protocol/src/loudness.rs` and `rust/jasper-fanin/src/tts.rs`
+and is not restated here.
 
 **What Python sends fan-in over `/run/jasper-fanin/tts.sock`:**
 
@@ -372,7 +391,8 @@ release (Gemini) still trains. Cue PCM sends a one-shot `source_profile` with
 advisory: missing or malformed, fan-in falls back to conservative built-in
 source loudness/peak values and still applies the peak cap and gain floor.
 
-Operator retunes live in `/var/lib/jasper/fanin.env`:
+Fan-in reads these retunes from `/var/lib/jasper/fanin.env`. Outputd reads the
+same keys from its own env files, not from this one:
 
 ```
 JASPER_FANIN_ASSISTANT_OFFSET_LU=1.5

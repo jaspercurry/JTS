@@ -102,6 +102,10 @@ class CheckResult:
             self.detail = redact_secrets(self.detail)
         if self.remedy:
             self.remedy = redact_secrets(self.remedy)
+        self.evidence = {
+            k: redact_secrets(v) if isinstance(v, str) else v
+            for k, v in self.evidence.items()
+        }
 
 
 def check_row(result: CheckResult) -> dict:
