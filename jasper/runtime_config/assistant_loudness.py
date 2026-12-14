@@ -26,6 +26,7 @@ from typing import Any
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 from jasper.platform.json_fields import utc_now_iso
 from jasper.platform.log_event import log_event
+from jasper.voice.catalog import provider_by_id
 
 logger = logging.getLogger("jasper.assistant_loudness")
 
@@ -90,8 +91,8 @@ class AssistantLoudnessProfile:
 def active_voice_identity(cfg: Any) -> tuple[str, str, str]:
     """Return the active provider/model/voice tuple from Config-like cfg."""
     provider = getattr(cfg, "voice_provider", "")
-    if not provider:
-        return "", "", ""
+    if provider_by_id(provider) is None:
+        return provider, "", ""
     return (
         provider,
         cfg.provider_setting(provider, "model"),

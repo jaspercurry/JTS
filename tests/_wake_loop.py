@@ -122,19 +122,24 @@ def wake_loop_for_tests(
         def reset(self) -> None:
             return None
 
-    cfg = cfg if cfg is not None else SimpleNamespace(
-        active_voice_model="",
-        idle_timeout_sec=10.0,
-        followup_timeout_sec=0.0,
-        mic_device="udp:9876",
-        mic_mute_state_path="/tmp/jasper-voice-daemon-test-mute.env",
-        peering_enabled=False,
-        peering_uds_socket="/tmp/jasper-peering-test.sock",
-        response_stall_timeout_sec=120.0,
-        vad_barge_in_threshold=0.5,
-        voice_provider="test",
-        wake_model="test_model",
-    )
+    if cfg is None:
+        cfg = SimpleNamespace(
+            active_voice_model="",
+            idle_timeout_sec=10.0,
+            followup_timeout_sec=0.0,
+            mic_device="udp:9876",
+            mic_mute_state_path="/tmp/jasper-voice-daemon-test-mute.env",
+            peering_enabled=False,
+            peering_uds_socket="/tmp/jasper-peering-test.sock",
+            response_stall_timeout_sec=120.0,
+            vad_barge_in_threshold=0.5,
+            voice_provider="test",
+            wake_model="test_model",
+        )
+        # Config names each provider's fields ``<provider id>_<field>``.
+        cfg.provider_setting = lambda provider, field: getattr(
+            cfg, f"{provider}_{field}", "",
+        )
     mic = _TestMic()
     detector = _TestDetector()
     on_ring: deque = deque(maxlen=CAPTURE_RING_FRAMES)
