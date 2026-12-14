@@ -16,10 +16,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
-use jasper_daemon::{watchdog_interval, ConfigClassError, NotifyState, EXIT_CONFIG};
+use jasper_daemon::{ConfigClassError, NotifyState, EXIT_CONFIG};
 use jasper_outputd::alsa_backend::{
     prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters, NegotiatedPcm,
     PairedCompositeSink,
@@ -84,6 +84,12 @@ fn main() -> Result<()> {
         )?;
     }
 
+    // Every period path records progress through `OutputdState::mark_period`.
+    // Spawned before `lock_memory` (see there).
+    state
+        .heartbeat()
+        .spawn()
+        .context("spawning outputd-heartbeat thread")?;
     jasper_daemon::lock_memory(EVENT_PREFIX);
 
     let result = match config.backend {
@@ -152,23 +158,12 @@ fn classify_ring_attach_error(lane: &str, path: &str, e: io::Error) -> anyhow::E
     }
 }
 
-/// Send a systemd notification without letting a failed ping mask the
-/// daemon's real error (`result` in `main`) or abort its run loop.
-/// jasper-fanin's `watchdog.rs::notify_stopping`/heartbeat `run()` use the
-/// same non-fatal match-and-log pattern for the same reason: a `NOTIFY_SOCKET`
-/// hiccup is not a reason to stop mixing or to lose a runtime error's exit
-/// classification. Returns whether the send succeeded so a watchdog ping is
-/// counted only on success — jasper-fanin's heartbeat `fetch_add`s
-/// `pings_sent` only in its `Ok` arm for the same reason: a climbing
-/// `pings_sent` must never mask a live `NOTIFY_SOCKET` failure until
-/// `WatchdogSec` kills the unit.
-fn notify_best_effort(state: NotifyState<'_>, event: &str) -> bool {
-    match jasper_daemon::notify(state) {
-        Ok(()) => true,
-        Err(e) => {
-            log::warn!("event={event} detail={e}");
-            false
-        }
+/// Send a systemd notification without letting a failed send mask the
+/// daemon's real error (`result` in `main`): a `NOTIFY_SOCKET` hiccup is not a
+/// reason to lose a runtime error's exit classification.
+fn notify_best_effort(state: NotifyState<'_>, event: &str) {
+    if let Err(e) = jasper_daemon::notify(state) {
+        log::warn!("event={event} detail={e}");
     }
 }
 
@@ -192,8 +187,6 @@ fn run_fake(
     shutdown: &Arc<AtomicBool>,
 ) -> Result<()> {
     let period = period_duration(config.period_frames);
-    let watchdog_interval = watchdog_interval();
-    let mut last_watchdog = Instant::now();
     notify_ready(config, state)?;
 
     while !shutdown.load(Ordering::Relaxed) {
@@ -206,12 +199,6 @@ fn run_fake(
         if once {
             log_once(report);
             return Ok(());
-        }
-        if last_watchdog.elapsed() >= watchdog_interval {
-            if notify_best_effort(NotifyState::Watchdog, "outputd.sd_notify_watchdog_failed") {
-                state.mark_watchdog_ping();
-            }
-            last_watchdog = Instant::now();
         }
         thread::sleep(period);
     }
@@ -549,8 +536,6 @@ fn run_alsa(
     );
     notify_ready(config, state)?;
 
-    let watchdog_interval = watchdog_interval();
-    let mut last_watchdog = Instant::now();
     let mut dac_delay_warning_logged = false;
     let mut reference_sequence = 0u64;
 
@@ -683,12 +668,6 @@ fn run_alsa(
                 period_clipped_samples,
             );
             return Ok(());
-        }
-        if last_watchdog.elapsed() >= watchdog_interval {
-            if notify_best_effort(NotifyState::Watchdog, "outputd.sd_notify_watchdog_failed") {
-                state.mark_watchdog_ping();
-            }
-            last_watchdog = Instant::now();
         }
     }
     Ok(())

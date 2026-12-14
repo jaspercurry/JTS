@@ -28,6 +28,7 @@ use crate::tts::TtsMetrics;
 use crate::types::SampleFormat;
 use jasper_daemon::json::{json_string, push_kv_f64, push_kv_str, NEVER_MS};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
+use jasper_daemon::Heartbeat;
 use jasper_ring::RingMetrics;
 use std::sync::OnceLock;
 
@@ -318,8 +319,8 @@ pub struct OutputdState {
     total_clipped_samples: AtomicU64,
     last_period_clipped_samples: AtomicU64,
     reference_sequence: AtomicU64,
-    last_progress_ms: AtomicU64,
-    watchdog_pings_sent: AtomicU64,
+    /// Shares `started_at` as its epoch, so progress is in uptime terms.
+    heartbeat: Arc<Heartbeat>,
     // Bonded-member TTS lane. Set once at startup when the
     // socket env is configured; the state server may briefly read
     // enabled:false before run_alsa sets it — harmless.
@@ -367,8 +368,9 @@ impl OutputdState {
     }
 
     pub fn new(config: &Config) -> Self {
+        let started_at = Instant::now();
         Self {
-            started_at: Instant::now(),
+            started_at,
             backend: config.backend.as_str().to_string(),
             sink_mode: config.sink_mode.as_str().to_string(),
             sched_policy: OnceLock::new(),
@@ -480,8 +482,7 @@ impl OutputdState {
             total_clipped_samples: AtomicU64::new(0),
             last_period_clipped_samples: AtomicU64::new(0),
             reference_sequence: AtomicU64::new(0),
-            last_progress_ms: AtomicU64::new(0),
-            watchdog_pings_sent: AtomicU64::new(0),
+            heartbeat: Arc::new(Heartbeat::starting_at("outputd", started_at)),
             tts: OnceLock::new(),
         }
     }
@@ -561,7 +562,8 @@ impl OutputdState {
             .store(clipped_samples as u64, Ordering::Relaxed);
         self.total_clipped_samples
             .fetch_add(clipped_samples as u64, Ordering::Relaxed);
-        self.last_progress_ms.store(uptime_ms, Ordering::Relaxed);
+        self.heartbeat
+            .record_progress_at(Duration::from_millis(uptime_ms));
     }
 
     /// Publish the live content source's zero-fill run (see
@@ -573,8 +575,9 @@ impl OutputdState {
         self.content_deaf.store(deaf, Ordering::Relaxed);
     }
 
-    pub fn mark_watchdog_ping(&self) {
-        self.watchdog_pings_sent.fetch_add(1, Ordering::Relaxed);
+    /// The watchdog every period path feeds through [`Self::mark_period`].
+    pub fn heartbeat(&self) -> &Arc<Heartbeat> {
+        &self.heartbeat
     }
 
     pub fn mark_dual_apple_status(&self, status: &CompositeStatus) {
@@ -1147,7 +1150,6 @@ pub(crate) mod tests {
                 17,
             );
             state.mark_content_fill(19, true);
-            state.mark_watchdog_ping();
             state.mark_dac_delay(257);
             state.mark_shm_ring_wire(SampleFormat::S32Le, 4);
             state.mark_shm_ring(RingMetrics {
@@ -1204,13 +1206,15 @@ pub(crate) mod tests {
             });
             for timestamp in [
                 &state.last_dac_xrun_ms,
-                &state.last_progress_ms,
                 &state.dac_snd_pcm_delay_sample_ms,
                 &state.chip_ref_snd_pcm_delay_sample_ms,
                 &state.chip_ref_last_write_ms,
             ] {
                 timestamp.store(119_000, Ordering::Relaxed);
             }
+            state
+                .heartbeat()
+                .record_progress_at(Duration::from_millis(119_000));
             {
                 let mut ring = state.chip_ref_writes.lock().unwrap();
                 for entry in &mut ring.entries {
@@ -1233,7 +1237,7 @@ pub(crate) mod tests {
             capture(&state);
         }
         assert!(expected.next().is_none());
-        assert_eq!(hash, 11_434_313_850_100_697_093);
+        assert_eq!(hash, 5_156_831_294_688_869_413);
     }
 
     /// The scripted snapshots above, pinned byte for byte, are the shapes the

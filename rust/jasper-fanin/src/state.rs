@@ -56,13 +56,13 @@ use jasper_daemon::json::{
     event_age_ms, json_string, push_kv_bool, push_kv_f64, push_kv_str, push_kv_u64, push_kv_u64_opt,
 };
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
+use jasper_daemon::Heartbeat;
 
 use crate::lane_resampler::LaneResamplerObservability;
 use crate::lane_resampler::LatencyMode;
 use crate::mixer::ring_output::RingObservability;
 use crate::mixer::{event_stamp_ms, DirectObservability, LaneSource, Mixer};
 use crate::tts::TtsMetrics;
-use crate::watchdog::Heartbeat;
 
 /// What one control exchange may cost fan-in's single server thread. The cap
 /// leaves room to spare over the longest command (`SELECT`/`MUTE` + a lane
@@ -1103,7 +1103,7 @@ mod tests {
                 stall_log_dropped: Arc::new(AtomicU64::new(2)),
             },
             selected_input_index: Arc::new(AtomicI32::new(-2)),
-            heartbeat: Arc::new(Heartbeat::new()),
+            heartbeat: Arc::new(Heartbeat::new("test")),
             sample_rate: 48000,
             period_frames: 256,
             input_buffer_frames: 4096,

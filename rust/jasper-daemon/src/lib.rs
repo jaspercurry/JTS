@@ -4,7 +4,8 @@
 
 //! The daemon skeleton `jasper-fanin` and `jasper-outputd` share: the
 //! hand-built JSON emitter their observability payloads are written with
-//! ([`json`]), the journal logger ([`init_logging`]), the local control socket
+//! ([`json`]), the journal logger ([`init_logging`]), the progress-gated
+//! watchdog ([`Heartbeat`]), the local control socket
 //! they answer on ([`uds`]), the systemd notify seam, the config-class park
 //! contract, and how a helper thread is spawned. Audio-free and ALSA-free.
 
@@ -12,10 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+mod heartbeat;
 mod journal;
 pub mod json;
 pub mod uds;
 
+pub use heartbeat::Heartbeat;
 pub use journal::init_logging;
 pub use sd_notify::NotifyState;
 

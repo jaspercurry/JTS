@@ -18,7 +18,6 @@
 //! - `tts`, `playout` — the assistant/cue mix-in and its playout ledger.
 //! - `source_notify`, `state` — mux wakeups and the UDS STATUS endpoint
 //!   `/state` aggregates.
-//! - `watchdog` — progress-sentinel heartbeat (sd_notify pattern).
 
 mod config;
 mod host_clock;
@@ -30,13 +29,13 @@ mod playout;
 mod source_notify;
 mod state;
 mod tts;
-mod watchdog;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use jasper_daemon::{Heartbeat, NotifyState};
 use jasper_tts_protocol::assistant_reference;
 use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
 use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
@@ -48,7 +47,6 @@ use crate::config::{
 use crate::mixer::Mixer;
 use crate::state::{StateServer, StateServerConfig};
 use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
-use crate::watchdog::Heartbeat;
 
 pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
 
@@ -122,12 +120,8 @@ fn run() -> Result<()> {
         config.input_buffer_frames,
     );
 
-    // Heartbeat. The work loop calls `bump_progress()` after every
-    // successful unit of work. A background thread pings
-    // sd_notify WATCHDOG=1 every 10 s only if the sentinel is fresh.
-    // This catches the failure mode that matters most — a deadlocked
-    // work loop. READY=1 is sent later, after ALSA PCMs and the STATUS
-    // endpoint are initialized.
+    // The mixer loop bumps the heartbeat once per period. READY=1 is sent
+    // later, after the ring and the STATUS endpoint are up.
     //
     // ORDER MATTERS: spawn this BEFORE mlockall. Thread creation
     // mmaps a stack; with MCL_FUTURE active, that mmap is locked,
@@ -136,8 +130,10 @@ fn run() -> Result<()> {
     // production, but local dev / cargo run / unit tests run under
     // the default ulimit (64 KB on most distros) and fail without
     // this ordering. Caught by the chunk 3 smoke test.
-    let heartbeat = Arc::new(Heartbeat::new());
-    heartbeat.spawn();
+    let heartbeat = Arc::new(Heartbeat::new(EVENT_PREFIX));
+    heartbeat
+        .spawn()
+        .context("spawning fanin-heartbeat thread")?;
 
     // Shutdown signal — caught from SIGTERM (systemd stop) and SIGINT
     // (Ctrl-C during `cargo run`). The work loop checks this every
@@ -344,7 +340,12 @@ fn run() -> Result<()> {
     })
     .context("spawning state-server thread")?;
 
-    heartbeat.notify_ready();
+    // READY=1 only once the ring and the STATUS endpoint are up: earlier lets
+    // dependent units race a daemon that cannot yet mix.
+    match jasper_daemon::notify(NotifyState::Ready) {
+        Ok(()) => info!("event=fanin.sd_notify_ready_sent"),
+        Err(e) => warn!("event=fanin.sd_notify_ready_failed detail={}", e),
+    }
 
     jasper_daemon::lock_memory(EVENT_PREFIX);
 
@@ -395,7 +396,9 @@ fn run() -> Result<()> {
             error!("event=fanin.shutdown reason=error detail={:#}", e);
         }
     }
-    heartbeat.notify_stopping();
+    if let Err(e) = jasper_daemon::notify(NotifyState::Stopping) {
+        warn!("event=fanin.sd_notify_stopping_failed detail={}", e);
+    }
     result
 }
 

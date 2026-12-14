@@ -110,7 +110,7 @@ separate and survive: hearing safety, not transport arbitration.
 | outputd | main | playout loop to the DAC | FIFO 35 |
 | outputd | `outputd-chip-ref` | writes the chip AEC reference PCM | FIFO 35 |
 | fan-in | `fanin-state-server`, `-heartbeat`, `-ring-log`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, logs, PCM open, mux hints, USB clock servo, pacing poll | OTHER |
-| outputd | `outputd-state` | STATUS | OTHER |
+| outputd | `outputd-state`, `-heartbeat` | STATUS, watchdog | OTHER |
 | both | `<daemon>-tts-ipc`, `-tts-client`, `-assistant-reference-writer` | TTS socket, reference file | OTHER |
 
 The units give the whole process FIFO. Audio threads keep it; every other
