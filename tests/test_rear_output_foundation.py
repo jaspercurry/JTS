@@ -19,7 +19,8 @@ from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.path_safety import staged_target_signature, topology_target_signature
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, SpeakerBaselineProfile
 from jasper.active_speaker.rear_calibration import rear_stage_mixer_names
-from jasper.active_speaker.output_contract import active_ring_channels_for_topology
+from jasper.active_speaker.measurement_programs import PURPOSE_REAR, programs_for_topology
+from jasper.active_speaker.output_contract import active_ring_channels_for_topology, classify_output_contract, rear_cabinets
 from jasper.active_speaker.safe_playback import playback_target_signature
 from jasper.bass_extension.dynamic_graph import validated_base_graph
 from jasper.platform.speaker_layout import cardioid_cabinets
@@ -585,6 +586,31 @@ def _rear_pair_with_sub() -> tuple[ActiveSpeakerPreset, OutputTopology]:
                                     "channels": [{"role": "subwoofer", "physical_output_index": 3}]})
     saved["routing"]["subwoofer_group_ids"] = ["sub"]
     return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(saved)
+
+
+def _one_sided_stereo_cardioid() -> tuple[ActiveSpeakerPreset, OutputTopology]:
+    preset, topology = _rear_pair("stereo")
+    raw, saved = preset.to_dict(), topology.to_dict()
+    raw["channel_map"]["outputs"] = [output for output in raw["channel_map"]["outputs"]
+                                     if (output["side"], output.get("output_variant")) != ("right", "rear")]
+    for group in saved["speaker_groups"]:
+        group["channels"] = [channel for channel in group["channels"]
+                             if (group["id"], channel.get("output_variant")) != ("right", "rear")]
+    return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(saved)
+
+
+@pytest.mark.parametrize("pair,cardioid", [
+    (lambda: _rear_pair("mono"), True), (lambda: _rear_pair("stereo"), True), (_rear_pair_with_sub, True),
+    (_one_sided_stereo_cardioid, False),
+    (lambda: (ActiveSpeakerPreset.from_mapping(_two_way_preset("stereo")), _active_topology("stereo", "active_2_way")),
+     False),
+])
+def test_the_stage_and_the_rear_program_answer_one_question(pair, cardioid):
+    """The rear program is offered exactly where every side's stage can play (ADR-0481)."""
+    preset, topology = pair()
+    assert bool(emit._rear_stage_channels(preset)) is cardioid
+    assert bool(rear_cabinets(classify_output_contract(topology))) is cardioid
+    assert (PURPOSE_REAR in programs_for_topology(topology)) is cardioid
 
 
 def test_a_local_subwoofer_does_not_stop_the_rear_stage():

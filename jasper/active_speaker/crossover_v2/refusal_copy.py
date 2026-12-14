@@ -587,8 +587,8 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "prescription_section_unknown": "The document names a section this build does not know.",
         "prescription_too_large": "The document is larger than one document may be.",
         "rear_calibration_invalid": "The rear calibration section breaks a rule of the rear calibration document.",
-        "rear_calibration_topology_unsupported": "The declared layout has no cabinet of one front woofer, one rear woofer "
-                                                 "and one tweeter.",
+        "rear_calibration_topology_unsupported": "Not every side of the declared layout is a cabinet of one front "
+                                                 "woofer, one rear woofer and one tweeter.",
         "region_unavailable": "There is no blend region to check a prescription against.",
         "room_prescription_too_large": "The room document is larger than one room document may be.",
         "side_malformed": "The room document's sides are missing, repeated, or not the sides this speaker declares.",

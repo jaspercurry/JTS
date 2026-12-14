@@ -181,11 +181,11 @@ def program_entries(topology: OutputTopology) -> tuple[dict[str, Any], ...]:
 
 def programs_for_topology(topology: OutputTopology) -> tuple[str, ...]:
     passive = topology_is_subless_passive_mains(topology)
-    rear = any(cardioid_cabinets(
+    rear = bool(cardioid_cabinets(
         (group.id, channel.role, channel.output_variant, channel.physical_output_index)
-        for channel in group.channels
+        for group in topology.speaker_groups for channel in group.channels
         if channel.physical_output_index is not None
-    ) for group in topology.speaker_groups)
+    ))
     return tuple(name for name in RUNNABLE_PROGRAMS
                  if not (name == PURPOSE_SPEAKER and passive or name == PURPOSE_REAR and not rear))
 

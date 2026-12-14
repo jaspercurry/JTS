@@ -378,7 +378,7 @@ def preview_prescription_document(
             if not cabinets:
                 raise PrescriptionDocumentRefused(
                     "rear_calibration_topology_unsupported", kind,
-                    "the declared layout has no cabinet of one front woofer, one rear woofer and one tweeter")
+                    "not every side of the declared layout is a cabinet of one front woofer, one rear woofer and one tweeter")
             if round_dir is None:
                 raise PrescriptionDocumentRefused(REASON_UNREADABLE, kind, "a rear preview needs --round <pair round>")
             preview_function = preview_rear_section

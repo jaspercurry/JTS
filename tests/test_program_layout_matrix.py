@@ -68,13 +68,14 @@ def speaker(request, tmp_path_factory):
         targets = {role: target['target_fingerprint'] for role, target in targets.items()}
         preset = ActiveSpeakerPreset.from_mapping(_three_way_preset('mono'))
     else:
+        layout, cardioid = name.partition('-')[2] or 'mono', name.startswith('cardioid')
         topology, safety, targets = _profile_and_targets(
-            rear=name == 'cardioid', passive=name.startswith('one_way'), layout=name.partition('-')[2] or 'mono',
+            rear=cardioid, passive=name.startswith('one_way'), layout=layout,
             woofer_floor=40, woofer_measurement_floor=60, woofer_highpass=40,
             woofer_upper=20000 if name == 'one_way_passive' else 4000, max_sweep_duration_s=4,
             tweeter_peak=None, sensitivities=SENSITIVITIES,
         )
-        preset = (_rear_pair('mono')[0] if name == 'cardioid' else ActiveSpeakerPreset.from_mapping(
+        preset = (_rear_pair(layout)[0] if cardioid else ActiveSpeakerPreset.from_mapping(
             _two_way_preset('stereo')) if name == 'two_way_active-stereo' else resolve_capture_preset(topology))
     roles = required_driver_roles(preset.way_count)
     bands, caps, durations = [], {}, {}
@@ -92,7 +93,7 @@ def speaker(request, tmp_path_factory):
     candidate = replace(candidate, source_preset=preset,
                         role_attenuations_db={role: 0 if i == 0 else -3 for i, role in enumerate(roles)},
                         linearization={roles[0]: candidate.linearization['woofer']}, blend_correction=(),
-                        rear_calibration=_rear_document() if name == 'cardioid' else {})
+                        rear_calibration=_rear_document() if name.startswith('cardioid') else {})
     excitation = SessionExcitation(tuple(bands), caps, LEVEL_DB,
                                    preset.crossover_regions[0].fc_hz if preset.crossover_regions else None, durations)
     return SimpleNamespace(
@@ -165,15 +166,20 @@ def test_every_program_on_every_layout(speaker, row):
 @pytest.mark.parametrize('speaker,presets', [
     ('two_way_active-stereo', {'branches/express', 'room/seat', 'speaker/mark', 'tournament/express'}),
     ('one_way_passive-stereo', {'room/seat'}),
+    ('cardioid-stereo', {'branches/express', 'front_rear/express', 'rear/express', 'rear/pair', 'rear/seat',
+                         'room/seat', 'speaker/mark', 'tournament/express'}),
 ], indirect=['speaker'])
 def test_a_speaker_with_two_sides_plays_every_take_it_is_offered(speaker, presets):
-    """Each take that plays the whole speaker is admitted output by output (ADR-0478)."""
+    """Each take that plays the whole speaker is admitted output by output (ADR-0478); a stereo
+    cardioid plays the rear stage of both sides (ADR-0481)."""
     programs, drivers = programs_for_topology(speaker.topology), near_field_drivers(speaker.topology)
     offered = [run_preset(preset_id) for preset_id in available_presets()
                if offered_here(run_preset(preset_id), programs=programs, targets=drivers)]
     assert {selected.preset for selected in offered} == presets
+    fingerprint = speaker.candidate.fingerprint
     for selected in offered:
-        candidates = (speaker.candidate.fingerprint,) if selected.regime == 'branches' else ()
+        candidates = ((fingerprint,) if selected.regime == 'branches' else
+                      ('base', fingerprint) if selected.purpose == 'rear' else ())
         assert _outcome(speaker, selected, candidates) == {('pass',)}, selected.preset
 
 
