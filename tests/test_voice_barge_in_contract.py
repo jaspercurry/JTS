@@ -93,10 +93,10 @@ def test_every_catalog_provider_ships_a_conforming_connection_and_turn():
         # Only a provider that stops generating on the user's own voice is
         # exempt from the host's barge-in flush. Every other turn carries the
         # default, so a fifth adapter cannot inherit the exemption by accident.
-        assert turn.owns_interruption is (provider_id == "openai_live")
+        assert turn.continuous_input is (provider_id == "openai_live")
         # The two halves are exclusive: an exempt turn carries no reconcile
         # seam for the host to call, and every other turn carries all of it.
-        assert isinstance(turn, Interruptible) is not turn.owns_interruption, provider_id
+        assert isinstance(turn, Interruptible) is not turn.continuous_input, provider_id
 
 
 # ---------------------------------------------------------------------------

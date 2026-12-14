@@ -12,17 +12,15 @@ from jasper.active_speaker.bench.replay import replay_levels
 from jasper.active_speaker.crossover_v2 import rear_preview, rear_views
 from jasper.active_speaker.crossover_v2.room_grade import grade_room_median, read_room_median
 from jasper.active_speaker.crossover_v2.room_selection import SeatTake
-from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ, EnvelopeCurve
 from jasper.active_speaker.flat_spec import evaluate_flat_spec
 from jasper.active_speaker.flat_spec_views import directivity_table
 from jasper.active_speaker.measurement_bass import bass_view
-from jasper.active_speaker.speaker_fit import _envelope_answer
 from jasper.audio_measurement.band_ladders import BAND_LADDERS, CROSSOVER_SNR_BANDS_HZ, SNR_BANDS_HZ
 from jasper.platform.json_fields import sha256_file
 from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.snr_policy import band_snr_verdicts, framed_ambient_band_report
-from jasper.cli.round_views import main
-from tests.active_speaker_fixtures import rear_seed_document
+from jasper.cli import tune
+from tests.active_speaker_fixtures import rear_recipe_document
 from tests.room_median_fixture import room_median_document
 from tests.test_active_speaker_crossover_v2_round_views import gate_sweep_round as gate_sweep_round
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
@@ -91,7 +89,6 @@ def test_ladder_edges_are_frozen_at_the_measured_values():
     ("ambient", "crossover_snr", "bands", ("band_hz",)),
     ("snr_verdict", "snr", "bands", ("band_hz",)),
     ("snr_verdict", "crossover_snr", "bands", ("band_hz",)),
-    ("speaker_envelope", "octave", "bands", ("band_hz",)),
     ("replay", "bass", "bands", ("band_hz",)),
     ("bass_replay", "bass", "bands", ("band_hz",)),
     ("gate_sweep_cli", "speaker_spec", "bands", ("band_hz",)),
@@ -113,7 +110,7 @@ def test_band_payloads_name_the_registry_edges(builder, ladder, rows_key, edge_k
         payload, _ = result
         if builder == "rear_preview":
             takes = rear_views.pair_takes([{"branch_diagnostic": _branch_diagnostic(), "pose_kind": "bearing"}])
-            payload = rear_preview._position(takes, payload, rear_seed_document())
+            payload = rear_preview._position(takes, payload, rear_recipe_document())
         else:
             low, high = payload["coverage_hz"]
             expected = tuple((lo, hi) for lo, hi in expected if lo >= low and hi <= high)
@@ -123,12 +120,6 @@ def test_band_payloads_name_the_registry_edges(builder, ladder, rows_key, edge_k
         payload, = bass_view(bundle, take_ids=("baseline",))["takes"]
         # This 1.5 s sweep has no FFT bin in the 50–63 or 63–80 Hz dwells.
         expected = tuple(expected[index] for index in (0, 1, 2, 5, 6, 7, 8))
-    elif builder == "speaker_envelope":
-        payload = _envelope_answer(EnvelopeCurve(
-            "woofer", DEFAULT_ENVELOPE_GRID_HZ, np.ones_like(DEFAULT_ENVELOPE_GRID_HZ),
-            (), {}, None, 1, "reference", "unknown"))
-        low, high = DEFAULT_ENVELOPE_GRID_HZ[[0, -1]]
-        expected = tuple((max(lo, low), min(hi, high)) for lo, hi in expected if lo < high and hi > low)
     elif builder == "room_grade":
         median = read_room_median(room_median_document())
         payload = grade_room_median(median).to_dict()
@@ -147,7 +138,7 @@ def test_band_payloads_name_the_registry_edges(builder, ladder, rows_key, edge_k
         payload = request.getfixturevalue("direct_only_report")
     elif builder == "gate_sweep_cli":
         root = request.getfixturevalue("gate_sweep_round")
-        assert main(["sweep", "--scope", "round", str(root), "--rungs-ms", "5", "20"]) == 0
+        assert tune.main(["view", "sweep", "--scope", "round", "--round", str(root), "--rungs-ms", "5", "20"]) == 0
         payload = json.loads(capsys.readouterr().out)
     elif builder in ("replay", "bass_replay"):
         manifests = {}

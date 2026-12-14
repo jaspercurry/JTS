@@ -138,3 +138,13 @@ test('refusal shows the server message and keeps the last server state', async (
   assert.equal(button('off')['aria-pressed'], 'true');
   assert.equal(button('on').disabled, false);
 });
+test('a rear tune fitted to another cabinet names what changed', async () => {
+  const banner = card => nodes(card).find(n => n.className === 'banner banner--info');
+  const data = block();
+  const fresh = setup(data); await flush();
+  assert.equal(fresh.card.hidden, false);
+  assert.equal(banner(fresh.card), undefined);
+  data.tune.rear_basis_stale = {code: 'rear_basis_stale', changed: [{field: 'toe_in_degrees', was: 0, now: 25}]};
+  const {card} = setup(data); await flush();
+  assert.ok(text(banner(card)).includes('toe-in'));
+});

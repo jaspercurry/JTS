@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read banked take records: their paths, curves and pose pairs."""
+"""Read banked take records: their curves and pose pairs."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ import numpy as np
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from jasper.audio_measurement.trusted_band import TrustedBand, banked_band
 
-from ..commissioning_evidence_store import EVIDENCE_ROOT
 from ..measurement_programs import PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
 from ..run_manifest import kept_measurements
 from .contracts import POSITION_EVIDENCE_KIND
@@ -29,17 +28,6 @@ from .record_index import Measurement
 #: at ONE bearing.
 _TAKE_FIELDS = ("index", "attempt", "take_id", "position_deg", "role",
                 "wav_sha256", "vertical_deg", "candidate_id")
-
-
-def take_artifact_path(bundle_dir: str | Path, take_path: str) -> Path:
-    """Where one banked take lives, from the bundle and the row's own pointer.
-
-    The ONE composition of that path. ``take_path`` is bundle-relative BELOW
-    ``{EVIDENCE_ROOT}/artifacts/`` — the form
-    :func:`~.record_index.bundle_measurements` rows carry — so a caller
-    holding one must not prepend the prefix itself.
-    """
-    return Path(bundle_dir) / EVIDENCE_ROOT / "artifacts" / take_path
 
 
 def read_lateral_take(path: Path) -> dict[str, Any] | None:

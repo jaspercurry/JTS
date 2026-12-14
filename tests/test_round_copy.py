@@ -114,12 +114,12 @@ def test_a_runs_status_is_its_banked_rounds_coverage_once_it_has_one(monkeypatch
 
 def test_post_round_coverage_keeps_packet_words():
     packet = {"sets": [{"takes": [{"take_id": "a", "role": "woofer", "selected": True, "trusted_floor_hz": 250}]}],
-              "next_action": {"label": "Measure timing again"}, "disclosures": ["packet disclosure"]}
+              "next_action": {"label": "Measure timing again"}}
     manifest = {"sets": packet["sets"], "honoured": {"retakes": 0},
                 "not_measured": [{"pose": {"azimuth_deg": 20}, "reason": "complete_requested"}]}
     lines = coverage_lines(packet, manifest)
     assert re.findall(r"\d+", " ".join(lines[:3])) == ["1", "0", "20", "250"]
-    assert lines[-2:] == [*packet["disclosures"], packet["next_action"]["label"]]
+    assert lines[-1] == packet["next_action"]["label"]
 
 
 def test_unmeasured_poses_are_distinct_and_counted_once():

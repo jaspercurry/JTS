@@ -14,7 +14,6 @@ import yaml as yaml_lib
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from jasper.active_speaker.measured_crossover_candidate import (
     CANDIDATE_KIND,
-    REAR_CALIBRATION_TWEETER_ONLY,
     _OPTIONAL_FIELD_TYPES,
     SCHEMA_VERSION,
     MeasuredCrossoverAlignment,
@@ -32,10 +31,9 @@ from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.null_walk import MAX_DSP_DELAY_US
 from jasper.platform.biquad import PeqFilter
 
-from jasper.active_speaker.rear_calibration import coefficient_sha256
 
 from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset
-from tests.test_rear_output_foundation import _rear_document, _rear_pair
+from tests.test_rear_output_foundation import _one_sided_stereo_cardioid, _rear_document, _rear_pair
 
 
 def _preset(layout: str = "mono") -> ActiveSpeakerPreset:
@@ -146,9 +144,13 @@ def test_candidate_requires_trims_for_every_role():
     assert excinfo.value.code == "role_attenuations_incomplete"
 
 
-def test_candidate_rejects_positive_attenuation():
+@pytest.mark.parametrize("trim,refused", [(0.0, False), (0.01, True), (3.0, True)])
+def test_candidate_rejects_positive_attenuation(trim, refused):
+    if not refused:
+        assert _candidate(trims={"woofer": 0.0, "tweeter": trim}).role_attenuations_db["tweeter"] == trim
+        return
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
-        _candidate(trims={"woofer": 0.0, "tweeter": 3.0})
+        _candidate(trims={"woofer": 0.0, "tweeter": trim})
     assert excinfo.value.code == "attenuation_out_of_range"
 
 
@@ -440,24 +442,6 @@ def test_bass_extension_is_fingerprinted_and_reopened():
     assert excinfo.value.code == "candidate_tampered"
 
 
-def _fir_rear() -> dict:
-    coefficients = [0.0, 0.0, -0.75]
-    return {"mode": "fir", "coefficients": coefficients, "sample_rate_hz": 48000,
-            "normalization": "as_supplied", "added_latency_ms": 0.0,
-            "sha256": coefficient_sha256(coefficients)}
-
-
-def _acoustic_rear_document() -> dict:
-    document = _rear_document()
-    for key in ("front", "rear", "boundary", "common_delay_ms", "rear_muted"):
-        del document[key]
-    document.update(case="acoustic_targets", valid_band_hz=[50, 500],
-                    targets={"frequency_hz": [50, 500], "front": [[1, 0], [0.9, 0.1]],
-                             "rear": [[1, 0], [0, 0]]})
-    document["reference"].update(quantity="acoustic_motion", units="m", level=None)
-    return document
-
-
 def test_rear_calibration_rides_the_candidate_and_reaches_the_emitted_stage():
     preset = _rear_pair("mono")[0]
     candidate = _candidate(
@@ -474,17 +458,11 @@ def test_rear_calibration_rides_the_candidate_and_reaches_the_emitted_stage():
     assert "rear_out2_output_gain" in payload["filters"]
 
 
-@pytest.mark.parametrize("document,code", [
-    (lambda: _rear_document(front={**_rear_document()["front"], "gain_db": 6.0}),
-     "rear_calibration_invalid"),
-    (lambda: _rear_document(rear=_fir_rear()), "rear_calibration_mode_unsupported"),
-    (_acoustic_rear_document, "rear_calibration_case_unsupported"),
-])
-def test_runtime_rear_calibration_scope_is_refused_at_the_candidate(document, code):
+def test_an_invalid_stored_section_refuses_at_the_candidate():
     with pytest.raises(MeasuredCrossoverCandidateError) as caught:
         _candidate(preset=_rear_pair("mono")[0], trims={"woofer": 0.0, "tweeter": -3.5},
-                   rear_calibration=document())
-    assert caught.value.code == code
+                   rear_calibration={"schema": 1})
+    assert caught.value.code == "rear_calibration_invalid"
 
 
 def _biquad(kind: str, **params) -> dict:
@@ -508,26 +486,15 @@ def test_the_document_vocabulary_refuses_gains_and_shapes_above_the_bounds(filte
     assert caught.value.code == "rear_calibration_invalid"
 
 
-def test_a_cabinet_left_on_its_tweeter_alone_is_disclosed_not_refused():
-    document = _rear_document(rear_muted=True)
-    document["front"]["muted"] = True
-    candidate = _candidate(preset=_rear_pair("mono")[0], trims={"woofer": 0.0, "tweeter": -3.5},
-                           rear_calibration=document)
-    assert [item["code"] for item in candidate.analysis["issues"]] == [
-        REAR_CALIBRATION_TWEETER_ONLY,
-    ]
-    assert [item["severity"] for item in candidate.analysis["issues"]] == ["warning"]
-    # Reopening must not re-append it, or the round trip would read as tampering.
-    reopened = MeasuredCrossoverCandidate.from_mapping(candidate.to_dict())
-    assert reopened.fingerprint == candidate.fingerprint
-    assert len(reopened.analysis["issues"]) == 1
-    audible = _candidate(preset=_rear_pair("mono")[0], trims={"woofer": 0.0, "tweeter": -3.5},
-                         rear_calibration=_rear_document())
-    assert "issues" not in audible.analysis
-
-
-@pytest.mark.parametrize("preset", [lambda: _rear_pair("stereo")[0], _preset])
-def test_rear_calibration_needs_a_mono_cabinet_with_a_rear_woofer(preset):
+@pytest.mark.parametrize("preset,admitted", [
+    (lambda: _rear_pair("mono")[0], True), (lambda: _rear_pair("stereo")[0], True),
+    (lambda: _one_sided_stereo_cardioid()[0], False), (_preset, False),
+])
+def test_rear_calibration_needs_every_side_to_be_a_cabinet(preset, admitted):
+    """One document drives every side's cabinet (ADR-0481)."""
+    if admitted:
+        assert _candidate(preset=preset(), rear_calibration=_rear_document()).rear_calibration
+        return
     with pytest.raises(MeasuredCrossoverCandidateError) as caught:
         _candidate(preset=preset(), rear_calibration=_rear_document())
     assert caught.value.code == "rear_calibration_topology_unsupported"
@@ -639,58 +606,13 @@ def _room_correction(**overrides: object) -> dict:
         pytest.param("mono", {"sides": {"left": [], "right": []}}, id="side_key_mismatch"),
         pytest.param(
             "mono",
-            {"sides": _mono_side({"freq": 400.0, "q": 3.0, "gain": -4.0})},
-            id="freq_above_ceiling",
+            {"sides": _mono_side({"freq": 24_000.0, "q": 3.0, "gain": -4.0})},
+            id="freq_past_what_the_dsp_realises",
         ),
         pytest.param(
             "mono",
-            {"sides": _mono_side({"freq": 15.0, "q": 3.0, "gain": -4.0})},
-            id="freq_below_band_floor",
-        ),
-        pytest.param(
-            "mono",
-            {"sides": _mono_side({"freq": 45.0, "q": 0.5, "gain": -4.0})},
-            id="q_out_of_range",
-        ),
-        pytest.param(
-            "mono",
-            {
-                "sides": _mono_side({"freq": 120.0, "q": 2.0, "gain": 2.0}),
-                "boost_db_total": 2.0,
-                "level_cost_db": 2.0,
-            },
-            id="boost_not_admitted",
-        ),
-        pytest.param(
-            "mono",
-            {
-                "sides": _mono_side({"freq": 45.0, "q": 3.0, "gain": 7.0}),
-                "boost_db_total": 7.0,
-                "level_cost_db": 7.0,
-            },
-            id="boost_over_filter_cap",
-        ),
-        pytest.param(
-            "mono",
-            {
-                "basis": _room_basis(admitted_boosts_hz=[45.0, 60.0]),
-                "sides": _mono_side(
-                    {"freq": 45.0, "q": 3.0, "gain": 4.0},
-                    {"freq": 60.0, "q": 2.0, "gain": 3.0},
-                ),
-                "boost_db_total": 7.0,
-                "level_cost_db": 7.0,
-            },
-            id="side_total_boost_over_cap",
-        ),
-        pytest.param(
-            "mono",
-            {
-                "sides": _mono_side(
-                    *({"freq": 40.0 + i, "q": 2.0, "gain": -1.0} for i in range(9))
-                )
-            },
-            id="too_many_filters_per_side",
+            {"sides": _mono_side({"freq": 45.0, "q": 0.0, "gain": -4.0})},
+            id="q_the_emitter_cannot_spell",
         ),
         pytest.param("mono", {"ceiling_hz": 600.0}, id="ceiling_outside_clamp"),
         pytest.param(
@@ -709,21 +631,33 @@ def _room_correction(**overrides: object) -> dict:
             "stereo",
             {"sides": {
                 "left": [{"freq": 45.0, "q": 3.0, "gain": -4.0}],
-                "right": [{"freq": 45.0, "q": 3.0, "gain": -4.0}],
+                "right": [{"freq": 46.0, "q": 3.0, "gain": -4.0}],
             }},
-            id="a_layout_with_more_than_one_side",
+            id="sides_that_carry_different_lists",
         ),
     ],
 )
-def test_room_correction_refuses_a_set_outside_the_room_limits(layout, overrides):
-    """The persistence-boundary second check on the door's output: every room
-    limit is re-derived here, so a set that never went through the door — or
-    one edited after it did — cannot reach an apply."""
+def test_room_correction_refuses_a_set_of_the_wrong_shape(layout, overrides):
+    """The persistence boundary re-checks shape and the record's own sums, so a
+    set edited after the door cannot reach an apply."""
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         _candidate(
             preset=_preset(layout), room_correction=_room_correction(**overrides),
         )
     assert excinfo.value.code == "room_correction_invalid"
+
+
+@pytest.mark.parametrize("filters", [
+    [{"freq": 400.0, "q": 3.0, "gain": -4.0}, {"freq": 15.0, "q": 0.5, "gain": -4.0}],
+    [{"freq": 120.0, "q": 2.0, "gain": 7.0}, {"freq": 60.0, "q": 2.0, "gain": 3.0}],
+    [{"freq": 40.0 + i, "q": 2.0, "gain": -1.0} for i in range(9)],
+], ids=["outside_band_and_q", "unadmitted_and_past_the_boost_caps", "past_the_filter_count"])
+def test_room_correction_does_not_re_check_the_doors_taste_thresholds(filters):
+    """The door reports these as advisories; they are checked there once (ADR-0461)."""
+    boost = sum(entry["gain"] for entry in filters if entry["gain"] > 0.0)
+    corrected = _candidate(room_correction=_room_correction(
+        sides=_mono_side(*filters), boost_db_total=boost, level_cost_db=boost))
+    assert corrected.room_correction["sides"]["mono"] == filters
 
 
 def test_non_empty_room_correction_is_fingerprinted_and_tamper_protected():
@@ -750,8 +684,13 @@ def test_non_empty_room_correction_is_fingerprinted_and_tamper_protected():
     assert excinfo.value.code == "candidate_tampered"
 
 
-def test_candidate_room_peqs_are_the_first_declared_sides_filters():
-    candidate = _candidate(room_correction=_room_correction())
+@pytest.mark.parametrize("layout", ["mono", "stereo"])
+def test_candidate_room_peqs_are_the_one_list_every_side_carries(layout):
+    """A two-sided layout carries equal lists and plays them as one (ADR-0467)."""
+    filters = _room_correction()["sides"]["mono"]
+    sides = {"mono": filters} if layout == "mono" else {"left": filters, "right": filters}
+    candidate = _candidate(
+        preset=_preset(layout), room_correction=_room_correction(sides=sides))
     expected = (
         PeqFilter(freq=45.0, q=3.0, gain=-4.0),
         PeqFilter(freq=120.0, q=2.0, gain=-2.0),

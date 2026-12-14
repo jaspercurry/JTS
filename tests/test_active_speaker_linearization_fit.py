@@ -18,6 +18,7 @@ from jasper.active_speaker.linearization_envelope import (
     compose_envelope,
 )
 from jasper.active_speaker._common import DRIVER_CLASSES
+from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
 from jasper.active_speaker.linearization_fit import (
     CUT_ONLY_VOCABULARY,
     HF_CONTINUATION_POLICY,
@@ -28,7 +29,7 @@ from jasper.active_speaker.linearization_fit import (
     MAX_NORMALIZATION_SPEND_DB,
     PER_FILTER_CUT_CAP_DB,
     _CUT_REDUCTION_EPS_DB,
-    _ENVELOPE_NONZERO_EPS_DB,
+    ENVELOPE_NONZERO_EPS_DB,
     _HF_TAPER_CORNER_RATIO,
     _HF_TAPER_NYQUIST_HZ,
     _MIN_FILTER_GAIN_DB,
@@ -48,7 +49,6 @@ from jasper.active_speaker.linearization_fit import (
     _solve_band_mask,
     complex_correction_response,
     fit_driver_linearization,
-    linearization_filters_by_role,
     reduce_cuts_for_lift,
 )
 from jasper.active_speaker.branch_target import (
@@ -568,7 +568,7 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
     band_mask = (
         (grid_hz >= fit_lo_hz)
         & (grid_hz <= fit_hi_hz)
-        & (envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB)
+        & (envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB)
     )
     target_db = fit.target_level_db  # no BranchTarget supplied -> flat target
 
@@ -595,7 +595,7 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
     # rather than a modelled estimate, so it gets the same rule as the residuals
     # above: the realized cascade's delta, never the Lorentzian's.
     level_mask = _core_or_fallback_mask(
-        envelope, envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB,
+        envelope, envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB,
     )
     exact_giveback = (
         _power_band_average_db(smoothed_db, level_mask)
@@ -650,7 +650,7 @@ def test_every_stage_combination_reports_the_realized_cascades_residual():
             lo, hi = fit.fit_band_hz
             mask = (
                 (grid_hz >= lo) & (grid_hz <= hi)
-                & (envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB)
+                & (envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB)
             )
             frame_db = fit.target_level_db - _hf_spend_db(fit)
             residual = (exact_db - frame_db)[mask]
@@ -770,17 +770,8 @@ def test_linearization_filters_by_role_on_already_reduced_shape_is_empty():
     assert linearization_filters_by_role(already_reduced) == {}
 
 
-def test_max_filters_per_driver_is_the_shelf_plus_peaking_cap():
-    """Pins the value the camilla_yaml.py emitter's own
-    MAX_LINEARIZATION_FILTERS_PER_DRIVER must equal (see that constant's
-    own LOCKSTEP DUPLICATE comment) -- this test lives on THIS side of the
-    pair; the emitter side has its own pinning test."""
-    assert MAX_FILTERS_PER_DRIVER == 8
-
-
 def test_hf_min_occurrences_matches_flow_paired_gate():
-    """LOCKSTEP pin (mirrors test_max_linearization_filters_matches_fit_engine_cap):
-    the CD-horn agreement gate's minimum-occurrence threshold must equal the flow
+    """LOCKSTEP pin: the CD-horn agreement gate's minimum-occurrence threshold must equal the flow
     layer's paired-gate constant, or the fit engine and the conductor would
     disagree about the N>=3 'paired gate.'"""
     from jasper.active_speaker.crossover_v2.intervention import (
@@ -1642,39 +1633,43 @@ def _realized_boost_db(fit, freqs_hz):
 #: number is withdrawn rather than re-argued: it is not needed to justify
 #: pinning these two, and a wrong number in shipped source telling the next
 #: maintainer that some fixture family is safe is worse than no number at all.
+#: ``unlock`` asks a 30 dB boost limit: under the default 12 dB its scaled
+#: demand fits the envelope, so the gate it is named for is not reached.
 _NON_MONOTONE_SHAPES = (
     (
         "unlock",
         ((3011.3, 8.04, 0.236), (3265.9, 8.13, 0.416),
          (596.8, 8.86, 0.297), (2888.3, 14.41, 0.144)),
         (1499.8, 4035.1),
+        30.0,
     ),
     (
         "greedy_relocation",
         ((482.8, 14.25, 0.346), (2629.5, 15.45, 0.172), (3244.0, 6.15, 0.298)),
         (1488.2, 4839.7),
+        None,
     ),
 )
 
 
 @pytest.mark.parametrize(
-    "label,specs,excluded", _NON_MONOTONE_SHAPES,
+    "label,specs,excluded,max_boost_db", _NON_MONOTONE_SHAPES,
     ids=[shape[0] for shape in _NON_MONOTONE_SHAPES],
 )
 def test_the_bound_is_monotone_on_the_shapes_that_break_a_request_mask(
-    label, specs, excluded,
+    label, specs, excluded, max_boost_db,
 ):
     """The load-bearing safety property, on the two shapes that falsify the
     obvious implementation.
     """
     resp, envelope = _multi_dip_response(specs)
     base = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
+        resp, envelope, vocabulary=FitVocabulary(allow_boost=True, max_boost_db=max_boost_db),
     )
     bounded = fit_driver_linearization(
         resp, envelope,
         vocabulary=FitVocabulary(
-            allow_boost=True, boost_excluded_bands_hz=(excluded,),
+            allow_boost=True, max_boost_db=max_boost_db, boost_excluded_bands_hz=(excluded,),
         ),
     )
     base_db, base_boosts = _realized_boost_db(base, envelope.freqs_hz)
@@ -1699,6 +1694,15 @@ def test_the_bound_is_monotone_on_the_shapes_that_break_a_request_mask(
     # mask produced by feeding design_peq a different residue. Counter rather
     # than set because a set would silently accept a DUPLICATED filter.
     assert not (Counter(bounded_boosts) - Counter(base_boosts)), label
+
+
+def test_a_tight_boost_limit_is_met_by_bells_the_designer_would_place():
+    """``max_boost_db`` bounds the combined boost: the designer solves the residue scaled into it, so a tight
+    limit is met by fewer, larger bells, not by shrinking a full-depth design below the smallest bell it places."""
+    resp, envelope = _multi_dip_response(((2885.4, 9.70, 0.200), (472.6, 7.98, 0.252), (444.9, 3.63, 0.500)))
+    fit = fit_driver_linearization(resp, envelope, vocabulary=FitVocabulary(allow_boost=True, max_boost_db=1.0))
+    boosts = [f.gain for f in fit.filters if f.gain > 0.0]
+    assert boosts and min(boosts) >= _MIN_FILTER_GAIN_DB
 
 
 def test_the_bound_is_monotone_across_a_swept_population():
@@ -1866,7 +1870,7 @@ def test_the_cut_reduction_epsilon_is_the_modules_own_materiality_floor():
     across the envelope and the lift stage."""
     import jasper.active_speaker.linearization_fit as fit_mod
 
-    assert _CUT_REDUCTION_EPS_DB == fit_mod._ENVELOPE_NONZERO_EPS_DB
+    assert _CUT_REDUCTION_EPS_DB == fit_mod.ENVELOPE_NONZERO_EPS_DB
     # Comfortably above real biquad leakage, comfortably below the smallest
     # gain this module will emit — so it can mask neither a real overshoot nor
     # a real filter.
@@ -2230,7 +2234,7 @@ def test_the_solve_band_reports_the_realized_in_band_residual():
     fit = _solve_band_fit(resp, envelope, sections, band, vocabulary=CUT_ONLY_VOCABULARY)
     grid = envelope.freqs_hz
     target = branch_target(sections, grid).centred_on(
-        _core_or_fallback_mask(envelope, envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB),
+        _core_or_fallback_mask(envelope, envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB),
     ).target_curve_db(fit.target_level_db)
     realized = ladder_smooth(grid, np.interp(grid, resp.freqs_hz, resp.magnitude_db))
     realized += 20 * np.log10(np.abs(complex_correction_response(fit.filters, grid)))
@@ -2491,7 +2495,7 @@ def test_declared_fit_budget_bounds_the_realized_fit(field, value, shape):
         if value == 0:
             assert fit.correction_giveback_db == _hf_spend_db(fit) == 0
         measured = ladder_smooth(envelope.freqs_hz, np.interp(envelope.freqs_hz, response.freqs_hz, response.magnitude_db))
-        mask = _core_or_fallback_mask(envelope, envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB)
+        mask = _core_or_fallback_mask(envelope, envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB)
         corrected = measured + 20 * np.log10(np.abs(complex_correction_response(fit.filters, envelope.freqs_hz)))
         assert fit.correction_giveback_db == pytest.approx(
             _power_band_average_db(measured, mask) - _power_band_average_db(corrected, mask), abs=1e-9,

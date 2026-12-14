@@ -2,13 +2,28 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Import-cheap wake capture UDP addresses and port defaults."""
+"""Import-cheap wake capture UDP addresses and port defaults.
+
+Keep this file stdlib-only: the AEC bridge imports it. ``ON_LEG.token`` is the
+value in ``wake_events.fired_legs`` and ``/state.voice.wake_legs``; never
+rename it.
+"""
 from __future__ import annotations
 
-from jasper.playback_state import wake_legs
+from dataclasses import dataclass
 
+
+@dataclass(frozen=True)
+class LegSpec:
+    """One wake audio leg: its frozen wire token and localhost UDP port."""
+
+    token: str
+    udp_port: int
+
+
+ON_LEG = LegSpec("on", 9876)
 DEFAULT_AEC_UDP_HOST = "127.0.0.1"
-DEFAULT_AEC_ON_PORT = wake_legs.by_token("on").udp_port
+DEFAULT_AEC_ON_PORT = ON_LEG.udp_port
 
 
 def parse_udp_device(device: str) -> tuple[str, int] | None:

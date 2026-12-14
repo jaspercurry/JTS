@@ -117,8 +117,7 @@ SIGMA_GROWTH_MIN_SIGMA_DB = 0.2
 #: How far the null-model-corrected depth may move between the shortest and
 #: longest resolution-valid rung before the window is judged to have been
 #: reading the room. dB on the CORRECTED quantity, which is smaller than a raw
-#: swing: docs/tuning-methodology.md sec 6's ~1-2 dB prudence bar carried onto
-#: it. Window-invariant HF bins correct to 0.06-0.11 dB, room features to
+#: swing. Window-invariant HF bins correct to 0.06-0.11 dB, room features to
 #: 1.7-3.2 dB.
 GATE_DELTA_SLACK_DB = 0.5
 
@@ -951,13 +950,9 @@ def _prepare(
             "action": "Select one candidate/graph, or use windows with an exact capture ID.",
         })
     if len(captures) < 2:
-        raise EvidenceUnavailable(
-            REFUSE_SINGLE_POSE,
-            {
-                "captures": [cap.capture_id for cap in captures],
-                "note": "across-pose sigma needs at least two poses",
-            },
-        )
+        # Across-pose sigma needs two poses.
+        raise EvidenceUnavailable(REFUSE_SINGLE_POSE, {
+            "captures": [cap.capture_id for cap in captures], "value": len(captures), "limit": 2, "unit": "poses"})
     grid = analysis_grid()
     reads = _read_curves(captures, grid, rungs_ms)
     return (

@@ -1,7 +1,6 @@
 {
   "kind": "jts_prescription",
   "schema": 1,
-  "base": "saved",
   "sections": {
     "bass": {
       "linkwitz_transform": {"source_hz": 107.0, "source_q": 0.44, "target_hz": 30.0, "target_q": 0.707},

@@ -13,7 +13,6 @@ from dataclasses import replace
 from pathlib import Path
 
 from jasper.audio_routes.output_hardware import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
     APPLE_USB_VENDOR_ID,
     APPLE_USB_PRODUCT_ID,
     OutputCardFact,
@@ -23,7 +22,7 @@ from jasper.audio_routes.output_hardware import (
     write_state,
 )
 from jasper.dsp_control.output_topology_observation import apply_saved_topology_policy
-from .dac import APPLE_USB_C_DONGLE, profile_for_card_label as _dac_profile_for_card_label
+from .dac import APPLE_USB_C_DONGLE, APPLE_USB_C_DONGLE_ID, profile_for_card_label as _dac_profile_for_card_label
 from .hat_eeprom import HatEeprom, read_hat_eeprom
 from .usb_port_role import resolve_system_usb_port_role
 
@@ -53,7 +52,7 @@ def parse_aplay_listing(
             and "apple" in label.lower()
             and "usb audio" in label.lower()
         ):
-            device_id = APPLE_USB_C_DONGLE_DEVICE_ID
+            device_id = APPLE_USB_C_DONGLE_ID
             vendor_id = APPLE_USB_VENDOR_ID
             product_id = APPLE_USB_PRODUCT_ID
         elif profile is not None:
@@ -221,7 +220,7 @@ def probe_system_cards(
             (vendor_id or "").lower() == APPLE_USB_VENDOR_ID
             and (product_id or "").lower() == APPLE_USB_PRODUCT_ID
         ):
-            device_id = APPLE_USB_C_DONGLE_DEVICE_ID
+            device_id = APPLE_USB_C_DONGLE_ID
         else:
             profile = _dac_profile_for_card_label(label, hat=hat)
             device_id = profile.id if profile is not None else "unknown"

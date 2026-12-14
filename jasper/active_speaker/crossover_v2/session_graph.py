@@ -29,13 +29,13 @@ _TEMPORARY_GRAPH_DESCRIPTION = "jts-temporary-measurement:"
 
 __all__ = ["MeasurementSessionGraph", "SessionGraphError", "temporary_graph_anchor"]
 
-#: ``excited_channels -> yaml``: ``None`` unless the take names the one target it plays.
-EmitYaml = Callable[[Mapping[str, int] | None], str]
-EmitScopedYaml = Callable[[str, str, Mapping[str, int], tuple[str, ...]], str]
-#: ``(scope, candidate, branch pair, cleared layers)``: what makes one graph
+#: ``(excited_channels, side) -> yaml``: ``None`` unless the take names the one target it plays.
+EmitYaml = Callable[[Mapping[str, int] | None, str], str]
+EmitScopedYaml = Callable[[str, str, Mapping[str, int], tuple[str, ...], str], str]
+#: ``(scope, candidate, branch pair, cleared layers, side)``: what makes one graph
 #: variant distinct, and so what the emit cache is keyed by (two takes of one
-#: session can play one candidate through different target pairs or layers).
-_VariantKey = tuple[str, str, tuple[tuple[str, int], ...], tuple[str, ...]]
+#: session can play one candidate through different target pairs, layers or sides).
+_VariantKey = tuple[str, str, tuple[tuple[str, int], ...], tuple[str, ...], str]
 CamFactory = Callable[[], Any]
 WriterLock = Callable[[], AbstractAsyncContextManager]
 ConfirmLive = Callable[[Any, str], Awaitable[None]]
@@ -114,6 +114,7 @@ class MeasurementSessionGraph:
         self._candidate_id = ""
         self._branch_channels: dict[str, int] = {}
         self._cleared_layers: tuple[str, ...] = ()
+        self._side = ""
         self._cam_factory = cam_factory
         self._writer_lock = writer_lock
         self._confirm_live = confirm_live
@@ -141,6 +142,7 @@ class MeasurementSessionGraph:
     def select_scope(
         self, scope: str, candidate_id: str = "",
         branch_channels: Mapping[str, int] | None = None, cleared_layers: tuple[str, ...] = (),
+        side: str = "",
     ) -> None:
         if scope not in GRAPH_SCOPES:
             raise SessionGraphError(f"unknown graph scope: {scope}")
@@ -159,22 +161,23 @@ class MeasurementSessionGraph:
         self._candidate_id = candidate_id if scope in CANDIDATE_SCOPES else ""
         self._branch_channels = channels
         self._cleared_layers = tuple(cleared_layers)
+        self._side = side
 
     def graph_yaml(self) -> str:
         """Emit and prove each selected graph once; cache its submitted text."""
         key = (
             self._scope, self._candidate_id,
             tuple(sorted(self._branch_channels.items())),
-            self._cleared_layers,
+            self._cleared_layers, self._side,
         )
         cached = self._yaml.get(key)
         if cached is None:
             if self._scope == GRAPH_SCOPE_DRIVERS:
-                cached = self._emit(self._branch_channels or None)
+                cached = self._emit(self._branch_channels or None, self._side)
             else:
                 assert self._emit_scoped is not None
                 cached = self._emit_scoped(self._scope, self._candidate_id, self._branch_channels,
-                                           self._cleared_layers)
+                                           self._cleared_layers, self._side)
             self._yaml[key] = cached
         return cached
 

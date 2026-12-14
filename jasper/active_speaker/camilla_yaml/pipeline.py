@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_mixer, mono_sum_sources
 from jasper.dsp_control.fanin_coupling import RING_A_CHANNELS
@@ -412,6 +412,7 @@ def program_channel_count(role_channels: Mapping[str, int]) -> int:
 def _emit_role_routed_mixer(
     preset: ActiveSpeakerPreset,
     role_channels: dict[str, int],
+    outputs: Collection[int] | None = None,
 ) -> str:
     """Emit the program graph's role-routed split mixer.
 
@@ -419,7 +420,8 @@ def _emit_role_routed_mixer(
     *side*), this routes by PHYSICAL TARGET: a primary output's key is its role,
     a variant output's is ``role:variant`` (``woofer:rear``, ADR-0316). An
     output the map does not name is parked for this take — its dest carries no
-    source, which is silence. A rear is never reached by its role's entry: an
+    source, which is silence — and so is every output whose index is not in
+    ``outputs`` when it is given (ADR-0484). A rear is never reached by its role's entry: an
     unfitted rear ends in a terminal mute, and routing signal into a muted
     output would record silence as if it were a measurement.
     ``channels_in`` is :func:`program_channel_count`.
@@ -432,16 +434,16 @@ def _emit_role_routed_mixer(
     a ``split_active_Nway`` name. Ecosystem vocabulary, not a routing claim: the
     ROUTING stays role-routed.
     """
-    outputs = sorted(preset.channel_map.outputs, key=lambda item: item.index)
+    preset_outputs = sorted(preset.channel_map.outputs, key=lambda item: item.index)
     output_count = _output_count(preset)
     channels_in = program_channel_count(role_channels)
     mapping: list[tuple[int, list[tuple[int, float, bool]]]] = []
-    for output in outputs:
+    for output in preset_outputs:
         channel = role_channels.get(
             measurement_target_id(output.driver_role, output.output_variant)
-        )
+        ) if outputs is None or output.index in outputs else None
         mapping.append((output.index, [] if channel is None else [(channel, 0.0, False)]))
-    labels = [output.label for output in outputs]
+    labels = [output.label for output in preset_outputs]
     return emit_mixer(
         f"split_active_{preset.way_count}way",
         channels_in=channels_in,

@@ -59,7 +59,6 @@ from jasper.audio_measurement.program import (
 )
 from jasper.audio_measurement.program_analysis import (
     AppliedAlignment,
-    GainPlan,
     MeasurementGeometry,
     MeasurementPriors,
     ProgramAnalysis,
@@ -93,23 +92,11 @@ class AnalyzeCapture(Protocol):
     ) -> ProgramAnalysis: ...
 
 
-PublishCheck = Callable[[GainPlan, Mapping[str, Any]], None]
-
-
-@dataclass(frozen=True)
-class V2RecordPublishers:
-    """The durable-write seam, funnelled through
-    :class:`~.crossover_v2.record_store.BankedRecordStore` (ADR-0227 §12)."""
-
-    check: PublishCheck
-
-
 @dataclass(frozen=True)
 class V2FlowSeams:
     """The session's injected I/O boundary (all side effects)."""
 
     analyze: AnalyzeCapture
-    records: V2RecordPublishers
     summed_alignment_reference: Callable[[Any, Any], Any] | None = None
 
 
@@ -418,7 +405,6 @@ class CrossoverV2Session:
         self._check_ambient_report = (
             dict(analysis.ambient_report) if analysis.ambient_report else None
         )
-        self._seams.records.check(gain_plan, analysis.ambient_report or {})
         return replace(verdict, payload={"measurement_phase": PHASE_CHECK})
 
     def rearm_measure_after_transient(

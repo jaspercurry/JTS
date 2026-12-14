@@ -29,10 +29,11 @@ from .crossover_v2.pose_curve import WINDOW_UNGATED
 from .crossover_v2.position_cycle import take_curve
 from .crossover_v2.record_index import measurement_documents, record_path
 from .measurement_analysis import BankedMeasurement, analyzed_measurements
+from .round_view_artifacts import ARTIFACT_BY_VIEW
 
 logger = logging.getLogger(__name__)
 
-BASS_VIEW_SCHEMA = "jts_bass_view/5"
+BASS_VIEW_SCHEMA = ARTIFACT_BY_VIEW["bass"].schema
 BASS_BAND_HZ = (BASS_BANDS_HZ[0][0], BASS_BANDS_HZ[-1][1])
 
 

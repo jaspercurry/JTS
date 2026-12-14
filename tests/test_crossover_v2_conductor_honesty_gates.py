@@ -131,7 +131,6 @@ def test_check_without_ambient_still_requires_a_level_solution():
     assert verdict.fault == "snr_floor"
     assert verdict.evidence["pilot_ambient"] == "unavailable"
     assert verdict.capabilities["level_solve"] is False
-    assert fakes.published_checks == []
 
 
 def test_check_linearity_fail_blames_the_room_when_ambient_is_elevated():

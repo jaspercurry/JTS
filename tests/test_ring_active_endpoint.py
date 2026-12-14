@@ -46,7 +46,6 @@ from jasper.active_speaker.graph_types import (
     GraphSafety,
 )
 from jasper.dsp_control.outputd_active_lane import (
-    OUTPUTD_ACTIVE_RING_PLAYBACK_DEVICE,
     OUTPUTD_LEGAL_ENDPOINT_DEVICES,
     _outputd_endpoint_width,
 )
@@ -332,7 +331,6 @@ def test_the_active_device_name_is_spelled_identically_everywhere():
 
     assert f"pcm.{RING_ACTIVE_PLAYBACK_DEVICE} {{" in conf
     assert ring_conf.RING_ACTIVE_CONF_PCM == RING_ACTIVE_PLAYBACK_DEVICE
-    assert OUTPUTD_ACTIVE_RING_PLAYBACK_DEVICE == RING_ACTIVE_PLAYBACK_DEVICE
     # The Rust side names the PATH, not the PCM (it never resolves ALSA names).
     assert (
         f'DEFAULT_ACTIVE_SHM_RING_PATH: &str = "{DEFAULT_OUTPUTD_ACTIVE_RING_PATH}"'

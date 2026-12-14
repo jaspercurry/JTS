@@ -27,7 +27,7 @@ from ..config import Config
 from jasper.runtime.mic_capture import MicCapture
 from jasper.playback_state.wake_condition_context import AMBIENT_FLOOR_DBFS, classify_condition
 from jasper.service_state.wake_events import CAPTURE_POST_SEC, CAPTURE_PRE_SEC
-from jasper.playback_state.wake_legs import LegSpec, by_token
+from jasper.service_state.wake_ports import ON_LEG, LegSpec
 
 logger = logging.getLogger("jasper.voice_daemon")
 
@@ -165,7 +165,7 @@ def configured_wake_legs(
         return []
     if cfg.local_mic_present is False and cfg.manual_mic_sources:
         return []
-    return [(by_token("on"), cfg.mic_device)]
+    return [(ON_LEG, cfg.mic_device)]
 
 
 @dataclass(frozen=True)

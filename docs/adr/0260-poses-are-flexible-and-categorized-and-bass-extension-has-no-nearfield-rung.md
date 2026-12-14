@@ -92,4 +92,4 @@ Owner ruling, 2026-09-08:
   to use. Rejected: a required nearfield take as the bass program's first rung
   (a required pose, measuring a quantity the in-room target does not use).
 
-Status note: the referenced HANDOFF bass plan is retired; use the [tuning operator runbook](../tuning-operator-runbook.md).
+Status note: the referenced HANDOFF bass plan is retired; use the tuning operator runbook (`docs/tuning-operator-runbook.md`, deleted from HEAD; see 4eb31a356).

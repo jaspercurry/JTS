@@ -58,6 +58,8 @@ GEOMETRY_FIELDS = {
     "distance_m": "Speaker to microphone (m)",
     "cabinet_back_wall_m": "Cabinet back to wall (m)",
     "cabinet_depth_m": "Cabinet depth (m)",
+    "cabinet_width_m": "Cabinet width (m)",
+    "cabinet_height_m": "Cabinet height (m)",
     "toe_in_degrees": "Toe-in (degrees)",
     "ceiling_height_m": "Ceiling height (m)",
     "side_wall_m": "Nearest side wall (m)",

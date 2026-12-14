@@ -11,23 +11,19 @@ import json
 import logging
 import functools
 import math
+from types import SimpleNamespace
 from fractions import Fraction
 
 import numpy as np
 import pytest
 
-from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.audio_measurement.program_analysis.response import (
     _aligned_branch_tf,
-    _alignment_delay_grid,
     _gate_floor_hz,
     _ripple_db,
-    _select_alignment_pair,
-    _select_summed_alignment_pair,
     n_fft_for,
     branch_level_bands_hz,
     predicted_branch_sum,
-    solve_ripple_optimal_trim,
     summed_model_residual_delay_us,
     driver_response,
 )
@@ -81,11 +77,13 @@ from jasper.audio_measurement.comparison_bands import (
     overlap_band_hz,
 )
 from jasper.audio_measurement.program_analysis import alignment_pairs, dispatch
+from jasper.audio_measurement.program_analysis.summary import timing_fit_json as summary_timing_fit_json
+from jasper.audio_measurement.timing_verification import timing_next_action
+from jasper.audio_measurement.program_analysis.summed_fit import alignment_delay_grid, fit_summed_alignment, summed_fit_comparator
 from jasper.audio_measurement.program_analysis.model import (
     AppliedAlignment,
     DriverResponse,
     SummedAlignmentReference,
-    ALIGNMENT_ESTIMATED_FLAT_SUM,
     ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW,
     ALIGNMENT_FLATNESS_MAX_STEPS,
     ALIGNMENT_FLATNESS_STEP_US,
@@ -106,14 +104,10 @@ from jasper.audio_measurement.program_analysis.model import (
     LINEARITY_TOLERANCE_DB,
     MEASURE_SNR_SOLVE_MARGIN_DB,
     PILOT_MIN_SNR_DB,
-    RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB,
-    RIPPLE_TRIM_MAX_DB,
-    RIPPLE_TRIM_SEARCH_WINDOW_DB,
     SWEEP_PEAK_TO_RMS_DB,
     AlignmentEstimate,
     PilotObservation,
     DRIVER_SNR_ALIGNMENT_KEY,
-    REALIZED_LEVEL_MATCH_TOLERANCE_DB,
     CHANNEL_MAP_TARGET_RISE_DB,
     CHANNEL_MAP_MIN_ISOLATION_DB,
     MAX_DRIFT_PPM,
@@ -179,7 +173,7 @@ from tests._flat_lin_corpus import (
     requires_cdhorn,
     sweep_anchored_global_offset,
 )
-from tests._log_events import event_field_maps, event_fields, event_records
+from tests._log_events import event_field_maps, event_fields
 
 SR = 48_000
 FC_HZ = 1600.0
@@ -250,7 +244,7 @@ def _configured_path_priors(protection, configured, *, tweeter_sign=-1):
 
 
 @pytest.mark.parametrize("polarity_amp,expected_polarity", [(0.7, "normal"), (-0.7, "inverted")])
-def test_measure_round_trip_recovers_drift_delay_polarity_trims(polarity_amp, expected_polarity):
+def test_measure_round_trip_recovers_drift_delay_polarity_trims(forecast_trims, polarity_amp, expected_polarity):
     # The 2 dB gain-plan asymmetry is incidental regression cover: it makes the
     # trim assertion below fail if the deconvolution ever stops dividing the
     # drive out. Equalizing it would not break this test but WOULD delete that
@@ -283,15 +277,29 @@ def test_measure_round_trip_recovers_drift_delay_polarity_trims(polarity_amp, ex
     assert res.alignment is not None
     assert res.alignment.delay_us == pytest.approx(expected_delay_us, abs=5.0)
 
-    # Polarity correct, and it agrees with the flatter-sum cross-check.
+    # Polarity correct.
     assert res.alignment.polarity == expected_polarity
-    assert res.alignment.polarity_agrees_with_sum
 
     # Trims within ±0.3 dB: the woofer (amp 1.0) is 3.1 dB louder than the
     # tweeter (|amp| 0.7), so the woofer branch is attenuated by ~3.1 dB.
-    trims = res.candidate.trim_db
+    trims = forecast_trims
     assert trims["woofer"] == pytest.approx(20.0 * np.log10(0.7), abs=0.3)
     assert trims["tweeter"] == pytest.approx(0.0, abs=0.3)
+
+
+@pytest.fixture
+def forecast_trims(monkeypatch) -> dict[str, float]:
+    """The trims the candidate's forecast last used: the candidate stores none (ADR-0466)."""
+    seen: dict[str, float] = {}
+    solve = dispatch.solve_branch_trims
+
+    def spy(*args, **kwargs):
+        result = solve(*args, **kwargs)
+        seen["woofer"], seen["tweeter"] = float(result[0]), float(result[1])
+        return result
+
+    monkeypatch.setattr(dispatch, "solve_branch_trims", spy)
+    return seen
 
 
 def test_configured_path_conditioning_accepts_both_inclusive_boundaries():
@@ -1938,7 +1946,7 @@ def test_alignment_anchor_resolves_below_one_sample(frac):
 
 
 def test_gcc_local_peak_snap_stays_near_anchor_despite_taller_far_peak():
-    """Wrong-peak regression (methodology §10, 2026-07-22): a TALLER correlation
+    """Wrong-peak regression (2026-07-22): a TALLER correlation
     peak planted ~200 µs from the anchor must NOT steer the selector — the
     radius-gated snap stays on the near-anchor local peak.
     """
@@ -1977,7 +1985,7 @@ def test_gcc_local_peak_snap_stays_near_anchor_despite_taller_far_peak():
 
 
 def test_gcc_local_peak_snap_heals_anchor_jitter():
-    """Anchor-jitter healing (methodology §10, 2026-07-22): the integer argmax
+    """Anchor-jitter healing (2026-07-22): the integer argmax
     anchor is ±1–2 samples unstable on back-to-back captures; snapping both to
     the SAME nearby correlation peak collapses that jitter.
     """
@@ -2103,10 +2111,6 @@ def test_build_candidate_anchor_overrides_wrong_periodic_gcc_lobe():
         candidate.delay_us - candidate.anchor_delay_us, abs=1e-9,
     )
     assert candidate.snap_delta_us == pytest.approx(0.0, abs=1e-9)
-    assert candidate.alignment_seed_ripple_db is not None
-    # The bare anchor IS the seed here, and it is already the flattest pair, so
-    # the selector commits it unchanged: zero improvement.
-    assert candidate.flatness_improvement_db == pytest.approx(0.0, abs=1e-9)
     assert candidate.predicted_ripple_db < 0.1
 
 
@@ -2134,161 +2138,13 @@ def _flat_branches(n_bins=4097, f_max_hz=24_000.0):
     return freqs, np.ones(n_bins, dtype=np.complex128), np.ones(n_bins, dtype=np.complex128)
 
 
-def test_select_alignment_pair_keeps_the_seed_inside_the_flat_basin():
-    """The no-op control."""
-    freqs, W, T = _lr4_branches()
-    seed_delay_us = 40.0
-    selection = _select_alignment_pair(
-        freqs, W, T, fc_hz=2000.0, lo_hz=1000.0, hi_hz=4000.0,
-        trim_w_db=0.0, trim_t_db=0.0,
-        anchor_delay_us=40.0, seed_delay_us=seed_delay_us, seed_polarity_sign=1,
-    )
-    assert selection is not None
-    assert selection.polarity_sign == 1
-    assert selection.delay_us == pytest.approx(seed_delay_us, abs=1e-12)
-    assert selection.flatness_improvement_db == pytest.approx(0.0, abs=1e-12)
-    assert selection.polarity_agrees_with_sum is True
-    assert selection.objective == ALIGNMENT_ESTIMATED_FLAT_SUM
-
-
-def test_select_alignment_pair_overrides_a_correlation_sign_that_nulls():
-    """The whole point, in the smallest honest fixture: a complementary LR4
-    pair whose seed sign is inverted commands a null at its own corner, and the
-    objective flips it and says correlation disagreed.
-    """
-    freqs, W, T = _lr4_branches()
-    selection = _select_alignment_pair(
-        freqs, W, T, fc_hz=2000.0, lo_hz=1000.0, hi_hz=4000.0,
-        trim_w_db=0.0, trim_t_db=0.0,
-        anchor_delay_us=0.0, seed_delay_us=0.0, seed_polarity_sign=-1,
-    )
-    assert selection is not None
-    assert selection.polarity_sign == 1
-    assert selection.polarity_agrees_with_sum is False
-    assert selection.flatness_improvement_db > 10.0
-    assert selection.objective == ALIGNMENT_ESTIMATED_FLAT_SUM
-
-
-def test_select_alignment_pair_is_indifferent_to_a_uniform_cancellation():
-    """A known and deliberate bound on the objective, pinned so nobody has to
-    rediscover it: RIPPLE IS A SHAPE METRIC.
-    """
-    freqs, W, T = _flat_branches()
-    for seed_sign in (1, -1):
-        selection = _select_alignment_pair(
-            freqs, W, T, fc_hz=2000.0, lo_hz=1000.0, hi_hz=4000.0,
-            trim_w_db=0.0, trim_t_db=0.0,
-            anchor_delay_us=0.0, seed_delay_us=0.0, seed_polarity_sign=seed_sign,
-        )
-        assert selection is not None
-        assert selection.polarity_sign == seed_sign
-        assert selection.polarity_agrees_with_sum is True
-
-
-def test_select_alignment_pair_never_proposes_a_delay_past_the_declared_bound():
-    """The declared |delay| range bounds the SEARCH, not just the verdict."""
-    freqs, W, T = _lr4_branches()
-    bound_us = 100.0
-    unbounded_optimum_us = 400.0
-    selection = _select_alignment_pair(
-        freqs, W, T, fc_hz=2000.0, lo_hz=1000.0, hi_hz=4000.0,
-        trim_w_db=0.0, trim_t_db=0.0,
-        anchor_delay_us=unbounded_optimum_us,
-        # An admissible seed, so the exemption cannot be the escape hatch that
-        # keeps the assertion true.
-        seed_delay_us=50.0, seed_polarity_sign=1,
-        delay_bounds_us=(0.0, bound_us),
-    )
-    assert selection is not None
-    assert abs(selection.delay_us) <= bound_us
-    assert abs(selection.delay_us - unbounded_optimum_us) > bound_us
-
-
-def test_select_alignment_pair_bounds_its_grid_at_a_low_corner():
-    high, step = _alignment_delay_grid(2000.0, 0, 0, None)
-    low, low_step = _alignment_delay_grid(80.0, 0, 0, None)
+def test_the_timing_fit_bounds_its_grid_at_a_low_corner():
+    high, step = alignment_delay_grid(2000.0, 0, 0, None)
+    low, low_step = alignment_delay_grid(80.0, 0, 0, None)
     assert step == pytest.approx(ALIGNMENT_FLATNESS_STEP_US, rel=0.02)
     assert len(low) <= 2 * ALIGNMENT_FLATNESS_MAX_STEPS + 2
     assert low_step > step
     assert low_step * ALIGNMENT_FLATNESS_MAX_STEPS == pytest.approx(1e6 / 80, rel=1e-6)
-
-
-def test_selector_scores_the_shipped_frame_without_declared_bounds():
-    """The objective must grade the curve the speaker EMITS, on every path."""
-    fc_hz = 2000.0
-    n_fft = 16_384
-    freqs_full = np.fft.rfftfreq(n_fft, 1.0 / SR)
-    s = 1j * freqs_full / fc_hz
-    butter2 = s * s + np.sqrt(2.0) * s + 1.0
-    phase = np.exp(-1j * 2.0 * np.pi * freqs_full * 0.02)
-    woofer_ir = np.fft.irfft((1.0 / butter2) ** 2 * phase, n=n_fft)
-    tweeter_ir = np.fft.irfft(((s * s) / butter2) ** 2 * phase, n=n_fft)
-
-    anchor_us = 40.0
-    alignment = AlignmentEstimate(
-        # A GCC seed far from the anchor — the incident's own shape (-292 us
-        # seed against a +62 us anchor).
-        delay_us=-300.0, raw_delay_us=-300.0, parallax_us=0.0,
-        polarity="normal", polarity_sign=1, confidence=0.9, status=ALIGNMENT_OK,
-        anchor_delay_us=anchor_us, snapped_delay_us=None,
-    )
-    candidate, (freqs, pred_db) = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
-        alignment, None,
-        alignment_delay_bounds_us=None,  # the preset declares no delay range
-    )
-    # The frame exists without declared bounds, and it is the aligner's anchor.
-    assert candidate.anchor_delay_us == pytest.approx(anchor_us)
-
-    lo, hi = overlap_band_hz(fc_hz)
-    shipped_ripple_db = _ripple_db(
-        freqs, 10.0 ** (pred_db / 20.0), lo, hi,
-    )
-    committed_ripple_db = (
-        candidate.alignment_seed_ripple_db - candidate.flatness_improvement_db
-    )
-    assert committed_ripple_db == pytest.approx(shipped_ripple_db, abs=1e-9)
-    # Live: the pair the old path would have shipped scores differently, so the
-    # equality above is a frame check and not two copies of one curve.
-    assert candidate.alignment_seed_ripple_db - shipped_ripple_db > 1.0
-    # This capture's commitment DID leave the anchor's comb lobe (half a period
-    # at 2 kHz is 250 us; it committed 260 us away), so the compensating
-    # control the #2607 panel required in exchange for the +/-1-period span is
-    # exercised here on a candidate `_build_candidate` actually produced —
-    # never a hand-set field.
-    assert abs(candidate.delay_us - anchor_us) > 0.5e6 / fc_hz
-    assert candidate.left_anchor_lobe is True
-
-
-def test_a_commitment_inside_the_anchor_lobe_is_not_flagged():
-    """The negative control for the disclosure above: a candidate that stays in
-    the anchor's own lobe must NOT raise the flag, or the flag says nothing.
-    """
-    woofer_ir, tweeter_ir = _impulse_branches()
-    alignment = AlignmentEstimate(
-        delay_us=_IMPULSE_ANCHOR_US, raw_delay_us=_IMPULSE_ANCHOR_US,
-        parallax_us=0.0, polarity="normal", polarity_sign=1,
-        confidence=0.9, status=ALIGNMENT_OK,
-        anchor_delay_us=_IMPULSE_ANCHOR_US, snapped_delay_us=None,
-    )
-    candidate, _predicted = _build_candidate(
-        woofer_ir, tweeter_ir, SR, 16_384, 2000.0, "woofer", "tweeter",
-        alignment, None, alignment_delay_bounds_us=(0.0, 1000.0),
-    )
-    assert abs(candidate.delay_us - candidate.anchor_delay_us) <= 0.5e6 / 2000.0
-    assert candidate.left_anchor_lobe is False
-
-
-def test_select_alignment_pair_refuses_a_non_finite_score():
-    """A branch transfer function carrying NaN in-band produces no verdict."""
-    freqs, W, T = _lr4_branches()
-    W = W.copy()
-    W[np.argmin(np.abs(freqs - 2000.0))] = np.nan
-    assert _select_alignment_pair(
-        freqs, W, T, fc_hz=2000.0, lo_hz=1000.0, hi_hz=4000.0,
-        trim_w_db=0.0, trim_t_db=0.0,
-        anchor_delay_us=0.0, seed_delay_us=0.0, seed_polarity_sign=1,
-    ) is None
 
 
 def test_retention_sidecar_carries_the_alignment_decision_record():
@@ -2311,28 +2167,13 @@ def test_retention_sidecar_carries_the_alignment_decision_record():
         geometry=MeasurementGeometry(),
     )
     summary = analysis_diagnostic_summary(res)
-    assert summary["alignment_objective"] == ALIGNMENT_ESTIMATED_FLAT_SUM
-    # Concrete values, not just "the summary echoes the object": these branches
-    # really are inverted, correlation read them that way, and the objective
-    # agreed — so the record has to say inverted / agreed / in-lobe.
+    # No summed capture, so no fit ran and nothing was committed (ADR-0464).
+    assert (summary["alignment_objective"], summary["timing_verdict"]) == ("needs_measurement", "needs_measurement")
+    assert summary["timing_needs"] == {"reason": "no_summed_capture"}
+    assert summary["delay_us"] is None and summary["repeat_fits"] is None
     assert summary["seed_polarity"] == "inverted"
-    assert summary["polarity_agrees_with_sum"] is True
+    assert summary["polarity_agrees_with_sum"] is None
     assert summary["left_anchor_lobe"] is False
-    assert summary["polarity_agrees_with_sum"] is res.alignment.polarity_agrees_with_sum
-    assert summary["left_anchor_lobe"] is res.candidate.left_anchor_lobe
-    # The record describes THIS capture's commitment, not a default: these
-    # branches really are inverted, and the objective says so.
-    assert summary["polarity"] == "inverted"
-
-
-def test_select_alignment_pair_returns_none_without_a_scoring_band():
-    """No bin inside the band ⇒ no objective ⇒ no answer invented."""
-    freqs, W, T = _lr4_branches()
-    assert _select_alignment_pair(
-        freqs, W, T, fc_hz=2000.0, lo_hz=30_000.0, hi_hz=40_000.0,
-        trim_w_db=0.0, trim_t_db=0.0,
-        anchor_delay_us=0.0, seed_delay_us=0.0, seed_polarity_sign=1,
-    ) is None
 
 
 def _refused_two_way_analysis(applied_alignment=None, *, ambient=None):
@@ -2585,10 +2426,6 @@ def test_measure_snr_verdict_ignores_a_row_the_tweeter_sweep_never_entered():
     assert driver_alignment_snr_verdict(tweeter) == "ok"
     assert driver_snr_verdict(tweeter) == "ok"
 
-    # …so the flat-sum selector actually scores the pair instead of the
-    # declared-design fail-safe committing on a one-point grid.
-    assert res.candidate.alignment_objective == ALIGNMENT_ESTIMATED_FLAT_SUM
-    assert res.alignment.polarity_agrees_with_sum is not None
 
     woofer = next(r for r in res.driver_responses if r.role == "woofer")
     # The magnitude class keeps the woofer's full nominal window as a geometric control.
@@ -2610,7 +2447,6 @@ def test_measure_snr_verdict_ignores_a_row_above_the_woofer_sweep():
     assert rows["treble"][1] == "insufficient"
     assert worst["band_id"] == "mid"
     assert driver_alignment_snr_verdict(woofer) == "ok"
-    assert res.candidate.alignment_objective == ALIGNMENT_ESTIMATED_FLAT_SUM
 
 
 @pytest.mark.parametrize(
@@ -2639,7 +2475,7 @@ def test_measure_snr_verdict_still_refuses_a_noisy_occupied_row(
     assert rows["mid"][0] < DRIVER.alignment_snr_ok_db
     assert driver_alignment_snr_verdict(tweeter) == ALIGNMENT_SNR_REFUSAL_VERDICT
     assert driver_snr_verdict(tweeter) == expected_magnitude_verdict
-    assert res.candidate.timing_verdict == "estimate"
+    assert res.candidate.timing_verdict == "needs_measurement"
 
 
 # the summed model carries the COMMITTED delay (rung P3 / R10b)
@@ -2674,7 +2510,7 @@ def test_summed_model_residual_delay_us_is_applied_minus_anchor():
     assert summed_model_residual_delay_us(None, 999.0) == 0.0
 
 
-def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not():
+def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not(forecast_trims):
     """**The R10b change.** The persisted ``predicted_sum`` models the sum the
     speaker will actually produce under the COMMITTED delay; the candidate's
     ``predicted_ripple_db`` deliberately stays on the independently-aligned
@@ -2710,8 +2546,8 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not():
 
     freqs, W, gate_w = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
     _f2, T, gate_t = _aligned_branch_tf(tweeter_ir, SR, n_fft, calibration=None)
-    trim_w = candidate.trim_db["woofer"]
-    trim_t = candidate.trim_db["tweeter"]
+    trim_w = forecast_trims["woofer"]
+    trim_t = forecast_trims["tweeter"]
     aligned = predicted_branch_sum(W, T, trim_w, trim_t, 1)
     applied = predicted_branch_sum(
         W, T, trim_w, trim_t, 1,
@@ -2745,7 +2581,7 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not():
     )
 
 
-def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model():
+def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model(forecast_trims):
     """The reduction that keeps every anchor-selected session unchanged."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
@@ -2768,14 +2604,14 @@ def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model():
         freqs, W, _gw = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
         _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, n_fft, calibration=None)
         legacy = predicted_branch_sum(
-            W, T, candidate.trim_db["woofer"], candidate.trim_db["tweeter"], 1,
+            W, T, forecast_trims["woofer"], forecast_trims["tweeter"], 1,
         )
         np.testing.assert_array_equal(
             pred_db, 20.0 * np.log10(np.maximum(np.abs(legacy), 1e-12)),
         )
 
 
-def test_committed_delay_model_tracks_the_real_applied_sum_better():
+def test_committed_delay_model_tracks_the_real_applied_sum_better(forecast_trims):
     """The reason this is an improvement and not just a change."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
@@ -2791,14 +2627,16 @@ def test_committed_delay_model_tracks_the_real_applied_sum_better():
         confidence=0.9, status=ALIGNMENT_OK,
         anchor_delay_us=anchor_us, snapped_delay_us=snapped_us,
     )
+    # A saved timing at the anchor is the committed delay; the seed is 60 us off it.
     candidate, (freqs, applied_model_db) = _build_candidate(
         woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
         alignment, None, alignment_delay_bounds_us=(0.0, 1000.0),
+        applied_alignment=AppliedAlignment(anchor_us, "normal", "measured"),
     )
     _f, W, _gw = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
     _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, n_fft, calibration=None)
     seed_model_db = 20.0 * np.log10(np.maximum(np.abs(predicted_branch_sum(
-        W, T, candidate.trim_db["woofer"], candidate.trim_db["tweeter"], 1,
+        W, T, forecast_trims["woofer"], forecast_trims["tweeter"], 1,
         freqs_hz=freqs,
         residual_delay_us=summed_model_residual_delay_us(anchor_us, snapped_us),
     )), 1e-12))
@@ -2807,8 +2645,8 @@ def test_committed_delay_model_tracks_the_real_applied_sum_better():
     # it actually carries (the same construction
     # `test_snap_production_path_preserves_parallax_contract` closes its
     # physics loop with).
-    g_w = 10.0 ** (candidate.trim_db["woofer"] / 20.0)
-    g_t = 10.0 ** (candidate.trim_db["tweeter"] / 20.0)
+    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
+    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
     applied_us = candidate.delay_us
     physical = (
         np.fft.rfft(woofer_ir, n=n_fft) * g_w
@@ -2844,7 +2682,7 @@ def test_committed_delay_model_tracks_the_real_applied_sum_better():
     ],
 )
 def test_snap_production_path_preserves_parallax_contract(
-    d_w, d_t,
+    forecast_trims, d_w, d_t,
 ):
     """The full MEASURE snap path keeps raw/corrected frames honest on both lobes."""
     prog = build_measure_program(
@@ -2898,10 +2736,6 @@ def test_snap_production_path_preserves_parallax_contract(
     )
     assert result.alignment.confidence_source == "gcc_phat_seed"
     assert result.candidate.delay_us == result.alignment.delay_us
-    assert result.candidate.alignment_seed_ripple_db is not None
-    # Flatness is evidence only now — not a selector — so the anchor→snap ripple
-    # improvement is recorded but not constrained to be non-negative.
-    assert result.candidate.flatness_improvement_db is not None
     responses = {response.role: response for response in result.driver_responses}
     lo_hz, hi_hz = overlap_band_hz(
         FC_HZ,
@@ -2921,8 +2755,8 @@ def test_snap_production_path_preserves_parallax_contract(
     predicted_aligned = predicted_branch_sum(
         responses["woofer"].complex_tf,
         responses["tweeter"].complex_tf,
-        result.candidate.trim_db["woofer"],
-        result.candidate.trim_db["tweeter"],
+        forecast_trims["woofer"],
+        forecast_trims["tweeter"],
         result.alignment.polarity_sign,
     )
     assert result.candidate.predicted_ripple_db == pytest.approx(
@@ -2952,8 +2786,8 @@ def test_snap_production_path_preserves_parallax_contract(
     predicted_applied = predicted_branch_sum(
         responses["woofer"].complex_tf,
         responses["tweeter"].complex_tf,
-        result.candidate.trim_db["woofer"],
-        result.candidate.trim_db["tweeter"],
+        forecast_trims["woofer"],
+        forecast_trims["tweeter"],
         result.alignment.polarity_sign,
         freqs_hz=responses["woofer"].freqs_hz,
         residual_delay_us=summed_model_residual_delay_us(
@@ -2978,8 +2812,8 @@ def test_snap_production_path_preserves_parallax_contract(
     # gap even though its peak-referenced objective may still look flat.
     n_fft = (responses["woofer"].freqs_hz.size - 1) * 2
     freqs_hz = responses["woofer"].freqs_hz
-    g_w = 10.0 ** (result.candidate.trim_db["woofer"] / 20.0)
-    g_t = 10.0 ** (result.candidate.trim_db["tweeter"] / 20.0)
+    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
+    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
 
     def physical_sum(applied_delay_us: float) -> np.ndarray:
         W_physical = np.fft.rfft(woofer_ir, n=n_fft) * g_w
@@ -3017,10 +2851,6 @@ def test_snap_production_path_preserves_parallax_contract(
     assert diagnostic["alignment_refinement_delta_us"] == pytest.approx(
         result.alignment.delay_us - result.candidate.alignment_seed_delay_us,
         abs=0.001,
-    )
-    assert diagnostic["flatness_improvement_db"] == pytest.approx(
-        result.candidate.flatness_improvement_db,
-        abs=0.0001,
     )
     assert diagnostic["anchor_delay_us"] == pytest.approx(
         result.candidate.anchor_delay_us, abs=0.001,
@@ -4958,7 +4788,7 @@ def test_aligned_branch_tf_applies_the_same_gate_as_driver_response():
     assert new_ripple < old_ripple - 4.0
 
 
-def test_gating_consistent_candidate_removes_reflection_notch_end_to_end():
+def test_gating_consistent_candidate_removes_reflection_notch_end_to_end(forecast_trims):
     """Fix 2, end to end: a fixed-window prediction bakes a real near
     reflection into a notch that fails VERIFY tolerance; the gating-
     consistent prediction is clean and the SAME real capture passes."""
@@ -4995,8 +4825,8 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end():
     # The REAL physical system (the reflection is reality — it doesn't get
     # gated away by wishing) is the raw time-domain sum of both branches at
     # the candidate's own solved trims; VERIFY captures this same system.
-    g_w = 10.0 ** (candidate.trim_db["woofer"] / 20.0)
-    g_t = 10.0 ** (candidate.trim_db["tweeter"] / 20.0)
+    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
+    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
     combined_ir = g_w * woofer_ir + alignment.polarity_sign * g_t * tweeter_ir
 
     prog = build_verify_program(fc_hz, sweep_s=1.5)
@@ -5020,7 +4850,7 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end():
     assert res_old.verify_tracking["max_db_notch_excluded"] > 1.5  # OLD: same capture, false fail
 
 
-def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
+def test_validity_floor_clamp_excludes_only_sub_floor_divergence(forecast_trims):
     """Fix 1: the VERIFY tracking comparator drops bins below THIS capture's
     own gate-derived validity floor."""
     fc_hz = 2000.0
@@ -5034,8 +4864,8 @@ def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
         woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter", alignment, None,
         geometry=_DESK_BOUNCE,
     )
-    g_w = 10.0 ** (candidate.trim_db["woofer"] / 20.0)
-    g_t = 10.0 ** (candidate.trim_db["tweeter"] / 20.0)
+    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
+    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
     combined_ir = g_w * woofer_ir + alignment.polarity_sign * g_t * tweeter_ir
 
     prog = build_verify_program(fc_hz, sweep_s=1.5)
@@ -5176,7 +5006,7 @@ def test_build_candidate_threads_overlap_band_into_trim_and_ripple(monkeypatch):
     assert expected_hi == pytest.approx(3000.0)  # hi clamped DOWN from the nominal 2*Fc=4000
 
 
-# PR-L3 — the level-match frame, and #1667's ripple-optimal trim solve
+# PR-L3 — the level-match frame
 #
 # solve_branch_trims band-energy-averages |W| and |T|, which is a LEVEL match
 # only when each branch is weighted symmetrically about Fc. It used to read
@@ -5186,13 +5016,7 @@ def test_build_candidate_threads_overlap_band_into_trim_and_ripple(monkeypatch):
 # entirely inside the woofer's own rolloff skirt. That measured skirt depth,
 # not sensitivity, and shipped a ~10 dB-dark tweeter.
 #
-# #1667 tried to absorb it by changing the OBJECTIVE (solve_ripple_optimal_trim,
-# a summed-ripple re-solve seeded by the band-average). PR-L3's offline replay
-# of the archived JTS3 captures showed that recovered only 2.1-4.1 dB of a
-# 10.9-13.1 dB error, because on the same one-sided band the summed ripple is
-# the tweeter's own ripple and barely responds to the tweeter's gain. The frame
-# is now fixed at the source — each branch is read on its OWN side of Fc — and
-# the ripple polish runs only where its band straddles Fc.
+# The frame is fixed at the source: each branch is read on its OWN side of Fc.
 
 
 def _lr_pair_irs(fc_hz: float, order: float, *, delay: int = 300, n: int = 8192):
@@ -5364,157 +5188,6 @@ def test_build_candidate_refuses_a_tweeter_swept_above_fc():
         )
 
 
-def test_realized_level_match_tolerance_clears_the_measured_frame_noise():
-    """The tolerance's own floor argument, pinned rather than asserted in prose."""
-    worst_measured_frame_disagreement_db = 1.30
-    assert REALIZED_LEVEL_MATCH_TOLERANCE_DB > worst_measured_frame_disagreement_db
-    assert REALIZED_LEVEL_MATCH_TOLERANCE_DB >= 2.0 * MIRRORED_HALVES_BIAS_DB
-    # ...and its ceiling argument: a level error of this size already puts each
-    # side of Fc at the tightest spec band's tolerance, so nothing the spec
-    # calls a pass is reported as mislevelled here.
-    from jasper.active_speaker.flat_spec import SPEC_BANDS
-
-    assert REALIZED_LEVEL_MATCH_TOLERANCE_DB == pytest.approx(
-        2.0 * SPEC_BANDS[0][2]
-    )
-
-
-def test_solve_ripple_optimal_trim_recovers_lr4_pair_from_a_biased_seed():
-    """#1667 core regression, re-seated on the geometry where the ripple
-    polish still runs (PR-L3): a band that straddles Fc."""
-    fc_hz = 2000.0
-    freqs = np.geomspace(200.0, 8000.0, 2000)
-    W, T = _lr4_branch_magnitudes(fc_hz, freqs)
-
-    lo, hi = overlap_band_hz(
-        fc_hz, tweeter_sweep_lo_hz=fc_hz / 2.0, woofer_sweep_hi_hz=4.0 * fc_hz,
-    )
-    assert (lo, hi) == pytest.approx((1000.0, 4000.0))  # straddles Fc
-    biased_seed = -8.0
-
-    # Sharp optimum: epsilon effectively disabled, recovers the
-    # analytically known 0.0 dB truth to within one scan step
-    # (RIPPLE_TRIM_SEARCH_STEP_DB = 0.1 dB) — exactly the pre-
-    # regularization behavior.
-    trim_t_sharp, ripple_sharp, seed = solve_ripple_optimal_trim(
-        freqs, W, T, fc_hz, lo_hz=lo, hi_hz=hi,
-        seed_trim_db=biased_seed, trim_w_db=0.0, sign=1,
-        flat_minimum_epsilon_db=1e-9,
-    )
-    assert seed == biased_seed
-    assert trim_t_sharp == pytest.approx(0.0, abs=0.15)
-    assert ripple_sharp < 0.1  # near-perfect LR4 cancellation at the sharp optimum
-
-    # Regularized (default epsilon): pulled toward the (very negative)
-    # seed, away from 0.0 -- asserted on ripple, not the trim value.
-    trim_t_reg, ripple_reg, _seed = solve_ripple_optimal_trim(
-        freqs, W, T, fc_hz, lo_hz=lo, hi_hz=hi,
-        seed_trim_db=biased_seed, trim_w_db=0.0, sign=1,
-    )
-    assert ripple_reg <= ripple_sharp + RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB
-    assert trim_t_reg < trim_t_sharp  # pulled toward the very-negative seed
-    assert trim_t_reg > biased_seed  # but nowhere near all the way back
-
-
-def test_solve_ripple_optimal_trim_ties_break_toward_seed():
-    """The exact-tie case, a special case of the broader flat-minimum
-    epsilon-region rule (architect follow-up): a frequency-independent
-    (flat) branch pair sums to a CONSTANT for every trim — no frequency-
-    dependent magnitude on either side to create ripple — so every
-    candidate in the scan window ties for minimum ripple (~0 exactly, an
-    epsilon-region spanning the ENTIRE window)."""
-    freqs = np.linspace(500.0, 4000.0, 256)
-    W = np.full_like(freqs, 1.0)
-    T = np.full_like(freqs, 0.5)
-    seed = -6.02  # an arbitrary, non-grid-aligned seed
-    trim_t, ripple_db, returned_seed = solve_ripple_optimal_trim(
-        freqs, W, T, 1600.0, lo_hz=800.0, hi_hz=3200.0,
-        seed_trim_db=seed, trim_w_db=0.0, sign=1,
-    )
-    assert returned_seed == seed
-    assert trim_t == pytest.approx(seed, abs=1e-9)
-    assert ripple_db < 1e-6
-
-
-def test_solve_ripple_optimal_trim_prefers_near_seed_shallow_bowl_over_far_global_min():
-    """Flat-minimum regularization (architect follow-up, #1667): a
-    synthetic shallow bowl with TWO distinct, well-separated, comparably-low
-    ripple minima -- built from a flat background region plus a second
-    region whose T is ~180 degrees out of phase with W (a genuine magnitude
-    interference null)."""
-    n_bg, n_null = 200, 200
-    freqs = np.linspace(1000.0, 3000.0, n_bg + n_null)
-    W = np.empty(freqs.size, dtype=complex)
-    T = np.empty(freqs.size, dtype=complex)
-    W[:n_bg] = 0.5
-    T[:n_bg] = 0.15
-    W[n_bg:] = 1.0
-    T[n_bg:] = -0.5  # ~180 degrees out of phase from W -> an interference null
-    lo, hi = float(freqs[0]), float(freqs[-1])
-
-    seed = -3.28  # close to the near minimum, far from the far one
-
-    # Sharp (epsilon effectively disabled): confirms the fixture's TRUE
-    # global minimum is the NEAR basin, not the far one -- the premise the
-    # rest of this test depends on.
-    trim_sharp, ripple_sharp, _seed = solve_ripple_optimal_trim(
-        freqs, W, T, 2000.0, lo_hz=lo, hi_hz=hi,
-        seed_trim_db=seed, trim_w_db=0.0, sign=1, window_db=20.0,
-        flat_minimum_epsilon_db=1e-9,
-    )
-    assert trim_sharp == pytest.approx(-2.28, abs=0.15)
-
-    trim_reg, ripple_reg, seed_out = solve_ripple_optimal_trim(
-        freqs, W, T, 2000.0, lo_hz=lo, hi_hz=hi,
-        seed_trim_db=seed, trim_w_db=0.0, sign=1, window_db=20.0,
-    )
-    assert seed_out == seed
-    # Stays in the NEAR basin (close to seed), nowhere near the far one.
-    assert trim_reg < 5.0
-    assert abs(trim_reg - seed) < abs(trim_reg - 12.6)
-    # Within the promised epsilon budget of the true sharp optimum -- the
-    # regularization traded distance for flatness within budget, not an
-    # unbounded amount.
-    assert ripple_reg <= ripple_sharp + RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB
-
-    # The far basin's own best discrete candidate is a GENUINE, comparable
-    # alternative (also within epsilon of the global min) -- confirms this
-    # is a real two-option test, not one where the far option was
-    # accidentally excluded by the search window or grid.
-    far_summed = predicted_branch_sum(W, T, 0.0, 12.6, 1)
-    far_ripple = _ripple_db(freqs, far_summed, lo, hi)
-    assert far_ripple <= ripple_sharp + RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB
-    assert far_ripple < ripple_reg  # objectively flatter, yet regularization declines it
-
-
-def test_solve_ripple_optimal_trim_never_exceeds_physical_attenuation_bounds():
-    """A degenerate 'flat reference branch' scenario has NO interior ripple
-    minimum: attenuating the only-varying branch toward silence is always
-    'more flat' against a perfectly flat reference (nothing on the
-    reference side to trade off against), so an unconstrained scan would
-    walk all the way to a physically invalid net-gain trim."""
-    freqs = np.linspace(500.0, 4000.0, 256)
-    W = np.full_like(freqs, 1.0)  # perfectly flat reference
-    T = 1.0 + 0.3 * np.sin(2 * np.pi * (freqs - 500.0) / 700.0)  # a varying branch
-
-    # A seed near the physical ceiling: the (degenerate, monotonic)
-    # objective wants to walk further toward 0 dB / positive gain, but must
-    # never cross it. window_db is deliberately huge to exercise the
-    # physical clamp rather than the ordinary search window.
-    trim_t, _ripple, _seed = solve_ripple_optimal_trim(
-        freqs, W, T, 1600.0, lo_hz=800.0, hi_hz=3200.0,
-        seed_trim_db=-0.05, trim_w_db=0.0, sign=1, window_db=100.0,
-    )
-    assert DRIVER_TRIM_MIN_DB <= trim_t <= RIPPLE_TRIM_MAX_DB
-
-    # A seed near the attenuation floor: same clamp, the other side.
-    trim_t2, _ripple2, _seed2 = solve_ripple_optimal_trim(
-        freqs, W, T, 1600.0, lo_hz=800.0, hi_hz=3200.0,
-        seed_trim_db=-59.95, trim_w_db=0.0, sign=1, window_db=100.0,
-    )
-    assert DRIVER_TRIM_MIN_DB <= trim_t2 <= RIPPLE_TRIM_MAX_DB
-
-
 def _candidate_alignment() -> AlignmentEstimate:
     return AlignmentEstimate(
         delay_us=0.0, raw_delay_us=0.0, parallax_us=0.0,
@@ -5523,11 +5196,8 @@ def _candidate_alignment() -> AlignmentEstimate:
     )
 
 
-# Sweep bounds whose overlap band STRADDLES Fc (tweeter swept from Fc/2), the
-# geometry where the ripple polish still runs, vs. the real JTS3 ONE-SIDED
-# geometry (tweeter swept from Fc). Both give the level match the same
-# per-branch spans — that is the point: the level match no longer depends on
-# where the tweeter sweep starts, because it never reads the tweeter below Fc.
+# Sweep bounds with the tweeter swept from Fc/2 vs. from Fc. Both give the
+# level match the same per-branch spans: it never reads the tweeter below Fc.
 def _straddling_sweeps(fc_hz: float) -> dict[str, float]:
     return dict(
         tweeter_sweep_lo_hz=fc_hz / 2.0, woofer_sweep_hi_hz=4.0 * fc_hz,
@@ -5542,55 +5212,18 @@ def _one_sided_sweeps(fc_hz: float) -> dict[str, float]:
     )
 
 
-def test_build_candidate_applies_ripple_optimal_trim_with_band_average_evidence():
-    """#1667 wiring (raw/program_analysis population): `_build_candidate`'s
-    applied ``trim_db`` is the ripple-optimal solve, and
-    ``trim_band_average_db`` preserves the band-average seed as evidence —
-    both populated, and they differ whenever the ripple-optimal search
-    genuinely moves the trim."""
+@pytest.mark.parametrize("sweeps", [_straddling_sweeps, _one_sided_sweeps])
+def test_build_candidate_trim_is_the_branch_solver(forecast_trims, sweeps):
+    """The forecast's trim is ``solve_branch_trims``'s answer, with no second
+    pass on top, on either sweep geometry (ADR-0466)."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
-    candidate, _pred = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
-        _candidate_alignment(), None, **_straddling_sweeps(fc_hz),
+    _build_candidate(
+        woofer_ir, tweeter_ir, SR, n_fft_for(woofer_ir, tweeter_ir), fc_hz, "woofer", "tweeter",
+        _candidate_alignment(), None, **sweeps(fc_hz),
     )
-    assert candidate.trim_band_average_db is not None
-    assert candidate.trim_db["woofer"] == candidate.trim_band_average_db["woofer"]
-    assert candidate.trim_db["tweeter"] != candidate.trim_band_average_db["tweeter"]
-    # The seed is now within ~0.6 dB of this fixture's analytic 0.0 dB truth,
-    # so the polish only ever nudges — and stays inside the sanity guard
-    # (otherwise it would have fallen back and the two would be equal).
-    assert candidate.trim_band_average_db["tweeter"] == pytest.approx(
-        -MIRRORED_HALVES_BIAS_DB, abs=0.1
-    )
-    assert candidate.trim_db["tweeter"] > candidate.trim_band_average_db["tweeter"]
-    assert abs(
-        candidate.trim_db["tweeter"] - candidate.trim_band_average_db["tweeter"]
-    ) <= REALIZED_LEVEL_MATCH_TOLERANCE_DB
-    assert candidate.ripple_polish_rejected_delta_db is None
-
-
-def test_build_candidate_skips_the_ripple_polish_on_a_one_sided_band(caplog):
-    """PR-L3: on the real JTS3 geometry (tweeter swept from Fc) the shared
-    ripple band clamps to ``[Fc, 2*Fc]``, where the woofer is 20+ dB down its
-    skirt — the summed ripple is the tweeter's own and cannot express the
-    handoff LEVEL."""
-    caplog.set_level(logging.INFO, logger="jasper.audio_measurement.program_analysis")
-    fc_hz = 2000.0
-    woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
-    candidate, _pred = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
-        _candidate_alignment(), None, **_one_sided_sweeps(fc_hz),
-    )
-    assert candidate.trim_db == candidate.trim_band_average_db
-    assert candidate.trim_db["tweeter"] == pytest.approx(
-        -MIRRORED_HALVES_BIAS_DB, abs=0.1
-    )
-    fields = event_fields(caplog, "program_analysis.ripple_trim_skipped")
-    assert fields["reason"] == "ripple_band_one_sided"
-    assert not event_records(caplog, "program_analysis.ripple_trim_rejected")
+    assert forecast_trims["woofer"] == 0.0
+    assert forecast_trims["tweeter"] == pytest.approx(-MIRRORED_HALVES_BIAS_DB, abs=0.1)
 
 
 def test_build_candidate_logs_the_level_match_frame_ledger(caplog):
@@ -5628,68 +5261,6 @@ def test_the_sum_prediction_gates_each_branch_as_far_as_its_take(caplog, geometr
         _candidate_alignment(), None, **_one_sided_sweeps(500.0), geometry=geometry,
     )
     assert event_fields(caplog, "program_analysis.branch_level_match")["woofer_band_hz"] == woofer_band_hz
-
-
-@pytest.mark.parametrize("excursion_db", [-4.0, 4.0])
-def test_build_candidate_rejects_a_polish_the_level_gate_could_not_grade(
-    caplog, monkeypatch, excursion_db,
-):
-    """The coupling, and it is the whole point of the guard now."""
-    caplog.set_level(logging.WARNING, logger="jasper.audio_measurement.program_analysis")
-    assert abs(excursion_db) > REALIZED_LEVEL_MATCH_TOLERANCE_DB
-    fc_hz = 2000.0
-    woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
-    monkeypatch.setattr(
-        program_analysis.dispatch,
-        "solve_ripple_optimal_trim",
-        lambda *a, **kw: (
-            kw["seed_trim_db"] + excursion_db, 0.0, kw["seed_trim_db"],
-        ),
-    )
-    candidate, _pred = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
-        _candidate_alignment(), None, **_straddling_sweeps(fc_hz),
-    )
-    # Rejected: the applied trim falls back to the band-average seed exactly.
-    assert candidate.trim_db == candidate.trim_band_average_db
-    fields = event_fields(caplog, "program_analysis.ripple_trim_rejected")
-    assert fields["tolerance_db"] == str(REALIZED_LEVEL_MATCH_TOLERANCE_DB)
-    assert fields["rejected_delta_db"] == str(excursion_db)
-    # The candidate carries it too — without this the three ways `trim_db` can
-    # equal the seed are indistinguishable downstream.
-    assert candidate.ripple_polish_rejected_delta_db == pytest.approx(excursion_db)
-    # The guard still has real teeth: the scan can reach further than the bound.
-    assert RIPPLE_TRIM_SEARCH_WINDOW_DB > REALIZED_LEVEL_MATCH_TOLERANCE_DB
-
-
-def test_build_candidate_admits_a_polish_the_level_gate_can_grade(
-    caplog, monkeypatch,
-):
-    """The other side of the coupled bound, and the half a one-sided test
-    would miss: a polish INSIDE the tolerance is applied, not rejected."""
-    caplog.set_level(logging.WARNING, logger="jasper.audio_measurement.program_analysis")
-    excursion_db = 2.5
-    assert abs(excursion_db) < REALIZED_LEVEL_MATCH_TOLERANCE_DB
-    fc_hz = 2000.0
-    woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
-    monkeypatch.setattr(
-        program_analysis.dispatch,
-        "solve_ripple_optimal_trim",
-        lambda *a, **kw: (
-            kw["seed_trim_db"] + excursion_db, 0.0, kw["seed_trim_db"],
-        ),
-    )
-    candidate, _pred = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
-        _candidate_alignment(), None, **_straddling_sweeps(fc_hz),
-    )
-    assert candidate.trim_db["tweeter"] == pytest.approx(
-        candidate.trim_band_average_db["tweeter"] + excursion_db
-    )
-    assert candidate.ripple_polish_rejected_delta_db is None
-    assert not event_records(caplog, "program_analysis.ripple_trim_rejected")
 
 
 # drive-gain invariance — the frame every MEASURE consumer works in
@@ -5783,23 +5354,7 @@ def test_measure_analysis_is_invariant_to_the_programmed_drive_gain():
         _sweep_t_peak_dbfs(even) + DRIVE_GAIN_SKEW_DB, abs=0.01
     )
 
-    # The two level-frame inputs the candidate carries.
-    for label, even_map, skew_map in (
-        ("trim_band_average_db",
-         even.candidate.trim_band_average_db, skew.candidate.trim_band_average_db),
-        ("trim_db", even.candidate.trim_db, skew.candidate.trim_db),
-    ):
-        assert even_map is not None and skew_map is not None
-        assert set(even_map) == set(skew_map) == {"woofer", "tweeter"}
-        for role in sorted(even_map):
-            assert skew_map[role] == pytest.approx(
-                even_map[role], abs=DRIVE_GAIN_INVARIANCE_TOL_DB
-            ), (
-                f"{label}[{role}] moved with the drive gain: "
-                f"{even_map[role]:.4f} → {skew_map[role]:.4f} dB"
-            )
-
-    # ...and the per-driver curves the fit reads its core level off.
+    # The per-driver curves the trim solver and the fit read their level off.
     assert [r.role for r in skew.driver_responses] == [r.role for r in even.driver_responses]
     for r_even, r_skew in zip(even.driver_responses, skew.driver_responses, strict=True):
         assert np.array_equal(r_even.freqs_hz, r_skew.freqs_hz)
@@ -5937,7 +5492,7 @@ def _cdhorn_run5_envelope(role, response):
 
 
 @requires_cdhorn
-def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(monkeypatch):
+def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(forecast_trims, monkeypatch):
     """PR-L3 hardware regression, from the offline replay's own numbers."""
     from jasper.active_speaker.linearization_fit import fit_driver_linearization
 
@@ -5973,10 +5528,10 @@ def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(monkeypa
     fit_gap_db = fit_levels["tweeter"] - fit_levels["woofer"]
     assert fit_gap_db == pytest.approx(L3_RUN5_FIT_FRAME_GAP_DB, abs=0.01)
 
-    trim_gap_db = -candidate.trim_band_average_db["tweeter"]
+    trim_gap_db = -forecast_trims["tweeter"]
     assert trim_gap_db - fit_gap_db == pytest.approx(-1.08, abs=0.25)
     # ...and nowhere near the frame that shipped.
-    assert candidate.trim_band_average_db["tweeter"] > L3_RUN5_BROKEN_TRIM_DB + 10.0
+    assert forecast_trims["tweeter"] > L3_RUN5_BROKEN_TRIM_DB + 10.0
 
     # The applied trim leaves the MEASURED summed response near as flat as
     # this raw (uncorrected) pair can be: within 1 dB of the best achievable
@@ -5998,7 +5553,7 @@ def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(monkeypa
         return max(levels) - min(levels)
 
     best = min(summed_spread_db(t) for t in np.arange(-40.0, 0.01, 0.5))
-    assert summed_spread_db(candidate.trim_db["tweeter"]) <= best + 1.0
+    assert summed_spread_db(forecast_trims["tweeter"]) <= best + 1.0
     assert summed_spread_db(L3_RUN5_BROKEN_TRIM_DB) > best + 10.0
 
 
@@ -6264,17 +5819,15 @@ def test_alignment_snr_uses_the_shared_sweep_band(monkeypatch):
 @pytest.mark.parametrize("bins", [4097, 262145])
 def test_summed_fit_sliced_comparator_matches_full_axis(bins):
     from jasper.audio_measurement import analysis
-    from jasper.audio_measurement.program_analysis.response import _summed_fit_comparator
-
     freqs = np.linspace(0, SR / 2, bins)
     W = np.ones(bins, dtype=complex)
     T = .45 * np.exp(.02j * (freqs / FC_HZ) ** 2)
     measured = 20 * np.log10(abs(predicted_branch_sum(W, T, 0, 0, -1, freqs_hz=freqs, residual_delay_us=191)))
-    reference = SummedAlignmentReference(freqs, measured, {}, (1200, 5000))
-    score = _summed_fit_comparator(freqs, W, T, reference, 0)
+    reference = SummedAlignmentReference(freqs, measured, {}, (0.0, math.inf))
+    score = summed_fit_comparator(freqs, W, T, reference, (1200, 5000), 0)
     predicted = 20 * np.log10(abs(predicted_branch_sum(W, T, 0, 0, 1, freqs_hz=freqs, residual_delay_us=125)))
     full_rms, _ = analysis.tracking_error_db(freqs, analysis.smooth_fractional_octave(freqs, measured, 6),
-                                            analysis.smooth_fractional_octave(freqs, predicted, 6), reference.band_hz)
+                                            analysis.smooth_fractional_octave(freqs, predicted, 6), (1200, 5000))
     assert score(1, 125) == pytest.approx(full_rms, rel=0, abs=1e-9)
 
 
@@ -6301,35 +5854,62 @@ def _horn_two_way_takes(seed, sign, residual_us, *, measure_repeats=1, timing_re
     return freqs, W, T, dataclasses.replace(references[0], repeat_responses=tuple(references[1:])), tuple(repeats)
 
 
-@pytest.mark.parametrize("takes, saved, expected", [
-    ({"seed": 1, "sign": -1, "residual_us": 34.1, "measure_repeats": 2}, None,
-     (-1, 96, "summed_fit_committed", False, 3, 0, .012038688712, .656441525837, .006118892138, None)),
-    ({"seed": 1, "sign": -1, "residual_us": 34.1, "measure_repeats": 2}, AppliedAlignment(96.0, "inverted", "measured"),
-     (-1, 96.0, "saved_timing", False, 3, None, .012038688712, None, None, .006118892138)),
-    ({"seed": 2, "sign": 1, "residual_us": -105.0, "measure_repeats": 0, "timing_repeats": 1}, None,
-     (1, -43, "summed_fit_committed", False, 2, 0, .002975309919, .617997715095, .000374018979, None)),
-    ({"seed": 3, "sign": 1, "residual_us": 150.0, "reference_bins": (1 << 17) + 1}, None,
-     (1, 212, "summed_fit_committed", False, 2, 0, .002473976722, .459812377664, .000311989424, None)),
-    ({"seed": 4, "sign": -1, "residual_us": 330.0}, None,
-     (-1, 392, "needs_measurement", True, 2, 0, .001410864292, .342458575451, .000614331329, None)),
-], ids=["inverted", "saved", "timing_repeat", "coarser_reference_grid", "far_lobe"])
-def test_summed_fit_selection_is_pinned(takes, saved, expected):
-    """The measured-sum delay search's selections on production-grid takes, pinned as values (#6227)."""
+@pytest.mark.parametrize("takes, expected", [
+    ({"seed": 1, "sign": -1, "residual_us": 34.1, "measure_repeats": 2},
+     (-1, 96, 3, 0, .012038688712, .656441525837, .006118892138)),
+    ({"seed": 2, "sign": 1, "residual_us": -105.0, "measure_repeats": 0, "timing_repeats": 1},
+     (1, -43, 2, 0, .002975309919, .617997715095, .000374018979)),
+    ({"seed": 3, "sign": 1, "residual_us": 150.0, "reference_bins": (1 << 17) + 1},
+     (1, 212, 2, 0, .002473976722, .459812377664, .000311989424)),
+    ({"seed": 4, "sign": -1, "residual_us": 330.0},
+     (-1, 392, 2, 0, .001410864292, .342458575451, .000614331329)),
+], ids=["inverted", "timing_repeat", "coarser_reference_grid", "far_lobe"])
+def test_the_timing_fit_on_the_old_fixed_band_gives_the_old_numbers(takes, expected):
+    """ADR-0464: given the fixed band it used to read, the one estimator returns the numbers pinned
+    for the old selection (#6227), so the band is its only change. Each repeat is kept, and the fit
+    scores a given (saved) pair on the same captures."""
     freqs, W, T, reference, repeats = _horn_two_way_takes(**takes)
-    selection = _select_summed_alignment_pair(
-        freqs, W, T, reference=reference, woofer_role="woofer", tweeter_role="tweeter", fc_hz=FC_HZ,
-        anchor_delay_us=61.87, seed_delay_us=61.87, seed_polarity_sign=1, delay_bounds_us=(0.0, 400.0),
-        repeats=repeats, saved=saved,
+    fit = fit_summed_alignment(
+        freqs, W, T, reference=reference, band_hz=(1200.0, 5000.0), woofer_role="woofer", tweeter_role="tweeter",
+        fc_hz=FC_HZ, anchor_delay_us=61.87, seed_delay_us=61.87, delay_bounds_us=(0.0, 400.0),
+        repeats=repeats, saved=(expected[0], expected[1]),
     )
-    assert (selection.polarity_sign, selection.delay_us, selection.objective, selection.left_anchor_lobe,
-            selection.repeat_count, selection.repeat_spread_us) == expected[:6]
-    assert (selection.residual_rms_db, selection.margin_db, selection.repeat_spread_db,
-            selection.repeat_noise_db) == pytest.approx(expected[6:], rel=0, abs=1e-9)
+    assert (fit.polarity_sign, fit.delay_us, fit.repeat_count, fit.repeat_spread_us) == expected[:4]
+    assert (fit.residual_rms_db, fit.margin_db, fit.repeat_spread_db) == pytest.approx(expected[4:], rel=0, abs=1e-9)
+    delays = [repeat.delay_us for repeat in fit.repeats]
+    assert fit.repeat_spread_us == max(delays) - min(delays)
+    assert fit.repeat_spread_db == pytest.approx(max(r.residual_rms_db for r in fit.repeats)
+                                                 - min(r.residual_rms_db for r in fit.repeats), abs=1e-12)
+    assert fit.band_hz == (1200.0, 5000.0)
+    assert fit.saved_residual_rms_db == pytest.approx(fit.residual_rms_db, abs=1e-12)
+    assert fit.saved_repeat_noise_db == pytest.approx(expected[6], abs=1e-9)
+    again = fit_summed_alignment(
+        freqs, W, T, reference=reference, band_hz=(1200.0, 5000.0), woofer_role="woofer", tweeter_role="tweeter",
+        fc_hz=FC_HZ, anchor_delay_us=61.87, seed_delay_us=61.87, delay_bounds_us=(0.0, 400.0),
+        repeats=repeats, saved=(expected[0], expected[1]),
+    )
+    assert again == fit
+
+
+def _timing_candidate(monkeypatch, W, T, reference, *, freqs, tweeter_repeats=(), saved=None, pose=(0, 0),
+                      fc_hz=FC_HZ, snr_short=()):
+    """``_build_candidate`` over given branch responses: the woofer's and each tweeter repeat as driver takes."""
+    branches = iter((W, T))
+    monkeypatch.setattr(dispatch, "_aligned_branch_tf", lambda *a, **k: (freqs, next(branches), {}))
+    responses = tuple(DriverResponse(role, freqs, np.zeros(freqs.size), tf, {}, None, None,
+                                     repeat_responses=tuple(DriverResponse(role, freqs, np.zeros(freqs.size), r, {}, None, None)
+                                                            for r in rs))
+                      for role, tf, rs in (("woofer", W, (W,) * len(tweeter_repeats)), ("tweeter", T, tweeter_repeats)))
+    return _build_candidate(np.zeros(1), np.zeros(1), SR, 2048, fc_hz, "woofer", "tweeter",
+        AlignmentEstimate(0, 0, 0, "normal", 1, .9, anchor_delay_us=0), None,
+        alignment_delay_bounds_us=(0, 500), summed_alignment=reference, repeat_responses=responses,
+        branch_snr_insufficient=snr_short,
+        geometry=MeasurementGeometry(position_deg=pose[0], vertical_deg=pose[1]), applied_alignment=saved)[0]
 
 
 @pytest.mark.parametrize("phase_noise,verdict", [((0, .002), "measured"), ((0, 1.5), "needs_measurement"), ((0,), "needs_measurement")])
 @pytest.mark.parametrize("summed_noise", [None, .002, 8.0])
-def test_timing_confidence_uses_the_reads_repeats(phase_noise, verdict, summed_noise):
+def test_timing_confidence_uses_the_reads_repeats(monkeypatch, phase_noise, verdict, summed_noise):
     freqs = np.linspace(0, SR / 2, 1025)
     W = np.ones(freqs.size, dtype=complex)
     T = .45 * np.exp(.2j * (freqs / FC_HZ) ** 2)
@@ -6343,23 +5923,83 @@ def test_timing_confidence_uses_the_reads_repeats(phase_noise, verdict, summed_n
             verdict = "measured"
         elif summed_noise > 1:
             verdict = "needs_measurement"
-    selection = _select_summed_alignment_pair(freqs, W, T, reference=reference,
-        woofer_role="woofer", tweeter_role="tweeter", fc_hz=FC_HZ, anchor_delay_us=0,
-        seed_delay_us=0, seed_polarity_sign=1, delay_bounds_us=(0, 500),
-        repeats=tuple((W, T * np.exp(1j * noise * (freqs / FC_HZ) ** 2)) for noise in phase_noise[1:]))
-    assert selection.objective == ("summed_fit_committed" if verdict == "measured" else verdict)
-    assert selection.repeat_count == len(phase_noise) * (1 if summed_noise is None else 2)
-    assert selection.residual_rms_db is not None and selection.margin_db >= 0
-    if selection.repeat_count == 1:
-        assert selection.repeat_spread_db is selection.repeat_spread_us is None
-        assert selection.residual_rms_db == pytest.approx(0, abs=1e-10)
-        assert 0 < selection.margin_db < 20 * np.log10((1 + .45) / (1 - .45))
+    candidate = _timing_candidate(monkeypatch, W, T, reference, freqs=freqs,
+        tweeter_repeats=tuple(T * np.exp(1j * noise * (freqs / FC_HZ) ** 2) for noise in phase_noise[1:]))
+    fit = candidate.timing_fit
+    assert candidate.timing_verdict == verdict
+    assert fit.repeat_count == len(phase_noise) * (1 if summed_noise is None else 2)
+    assert fit.margin_db >= 0
+    assert fit.band_hz == (1200, overlap_band_hz(FC_HZ)[1])
+    if fit.repeat_count == 1:
+        assert fit.repeat_spread_db is fit.repeat_spread_us is None
+        assert fit.residual_rms_db == pytest.approx(0, abs=1e-10)
+        assert 0 < fit.margin_db < 20 * np.log10((1 + .45) / (1 - .45))
     else:
-        assert (selection.margin_db > selection.repeat_spread_db) is (verdict == "measured")
-        assert selection.repeat_spread_us >= 0
+        assert (fit.margin_db > fit.repeat_spread_db) is (verdict == "measured")
+        assert fit.repeat_spread_us >= 0
     if verdict == "measured":
-        assert selection.delay_us == pytest.approx(40, abs=1)
-        assert selection.polarity_sign == -1
+        assert candidate.delay_us == fit.delay_us == pytest.approx(40, abs=1)
+        assert candidate.polarity == "inverted"
+
+
+@pytest.mark.parametrize("true_delay_us, lobe", [(40, False), (340, True)])
+def test_a_fit_outside_the_seeds_lobe_is_not_committed(monkeypatch, true_delay_us, lobe):
+    freqs = np.linspace(0, SR / 2, 1025)
+    W = np.ones(freqs.size, dtype=complex)
+    T = .45 * np.exp(.2j * (freqs / FC_HZ) ** 2)
+    measured = predicted_branch_sum(W, T, 0, 0, -1, freqs_hz=freqs, residual_delay_us=true_delay_us)
+    reference = SummedAlignmentReference(freqs, 20 * np.log10(abs(measured)),
+        {role: np.ones_like for role in ("woofer", "tweeter")}, (1200, 5000))
+    candidate = _timing_candidate(monkeypatch, W, T, reference, freqs=freqs, tweeter_repeats=(T,))
+    assert candidate.timing_fit.delay_us == pytest.approx(true_delay_us, abs=1)
+    assert candidate.timing_fit.margin_db > 0 == candidate.timing_fit.repeat_spread_db
+    assert candidate.left_anchor_lobe is lobe
+    assert candidate.timing_verdict == ("needs_measurement" if lobe else "measured")
+
+
+@pytest.mark.parametrize("fc_hz,floor_hz", [(400.0, 150.0), (1600.0, 150.0), (6000.0, 150.0), (1600.0, 1200.0), (1600.0, 1700.0)])
+def test_the_timing_fit_band_follows_the_crossover(monkeypatch, fc_hz, floor_hz):
+    """ADR-0464: the fit reads the overlap band of this crossover, cut to where the captures are trusted,
+    and only when that band holds the corner."""
+    freqs = np.linspace(0, SR / 2, 4097)
+    W = np.ones(freqs.size, dtype=complex)
+    T = .45 * np.exp(.2j * (freqs / fc_hz) ** 2)
+    measured = predicted_branch_sum(W, T, 0, 0, -1, freqs_hz=freqs, residual_delay_us=40)
+    reference = SummedAlignmentReference(freqs, 20 * np.log10(abs(measured)),
+        {role: np.ones_like for role in ("woofer", "tweeter")}, (floor_hz, math.inf))
+    candidate = _timing_candidate(monkeypatch, W, T, reference, freqs=freqs, tweeter_repeats=(T,), fc_hz=fc_hz)
+    lo, hi = overlap_band_hz(fc_hz)
+    assert (candidate.timing_fit.band_hz if candidate.timing_fit else None) == (
+        (max(lo, floor_hz), hi) if floor_hz < fc_hz else None)
+
+
+@pytest.mark.parametrize("floor_ratio", [.99, 1.01])
+def test_a_capture_trusted_only_above_the_corner_needs_a_measurement(monkeypatch, floor_ratio):
+    freqs = np.linspace(0, SR / 2, 1025)
+    W = np.ones(freqs.size, dtype=complex)
+    reference = SummedAlignmentReference(freqs, np.zeros(freqs.size),
+        {role: np.ones_like for role in ("woofer", "tweeter")}, (FC_HZ * floor_ratio, math.inf))
+    candidate = _timing_candidate(monkeypatch, W, W, reference, freqs=freqs, tweeter_repeats=(W,))
+    if floor_ratio < 1:
+        assert candidate.timing_fit is not None and candidate.timing_needs is None
+        return
+    assert (candidate.timing_verdict, candidate.timing_fit) == ("needs_measurement", None)
+    assert candidate.timing_needs == {"reason": "band_not_covered", "fc_hz": FC_HZ,
+                                      "overlap_band_hz": list(overlap_band_hz(FC_HZ)), "trusted_from_hz": FC_HZ * floor_ratio}
+
+
+@pytest.mark.parametrize("saved", [None, AppliedAlignment(22, "normal", "measured")])
+def test_without_a_summed_capture_timing_needs_one(monkeypatch, saved):
+    """The flattest-sum search is gone (ADR-0464): with no summed capture there is no measured delay."""
+    freqs = np.linspace(0, SR / 2, 1025)
+    W = np.ones(freqs.size, dtype=complex)
+    candidate = _timing_candidate(monkeypatch, W, .45 * W, None, freqs=freqs, saved=saved)
+    assert candidate.timing_verdict == ("saved" if saved else "needs_measurement")
+    assert candidate.timing_fit is None
+    assert candidate.timing_needs == {"reason": "no_summed_capture"}
+    assert candidate.alignment_objective in ("saved_timing", "needs_measurement")
+    assert analysis_json(SimpleNamespace(drift=None, alignment=None, candidate=candidate, stimulus_id="s",
+                                         glitch_detected=False))["timing_needs"] == {"reason": "no_summed_capture"}
 
 
 @pytest.mark.parametrize("saved,pose,reference_pose", [
@@ -6385,9 +6025,6 @@ def test_saved_timing_is_held_until_the_record_is_removed(
         repeat_responses=(DriverResponse(role, freqs, np.zeros(freqs.size), tf, {}, None, None),) * count)
         for (role, tf), count in zip((("woofer", W), ("tweeter", T)), repeat_counts))
     timing = AppliedAlignment(22, "normal", "measured", {"take_id": "original"}) if saved else None
-    if saved:
-        monkeypatch.setattr("jasper.audio_measurement.program_analysis.response.minimize_scalar",
-                            lambda *a, **k: pytest.fail("verification searched for a delay"))
     candidate, _ = _build_candidate(np.zeros(1), np.zeros(1), SR, 2048, FC_HZ, "woofer", "tweeter",
         AlignmentEstimate(0, 0, 0, "normal", 1, .9, anchor_delay_us=0), None,
         alignment_delay_bounds_us=(0, 500), summed_alignment=reference, repeat_responses=responses,
@@ -6398,7 +6035,13 @@ def test_saved_timing_is_held_until_the_record_is_removed(
     assert candidate.timing_saved == timing
     at_mark = pose == reference_pose == (0, 0)
     assert candidate.timing_graph_fingerprint == ("timing-graph" if at_mark else None)
-    assert candidate.repeat_count == ((1 + min(repeat_counts)) * summed_repeats if at_mark else None)
+    fit = candidate.timing_fit
+    assert (fit and fit.repeat_count) == ((1 + min(repeat_counts)) * summed_repeats if at_mark else None)
+    if at_mark:
+        # The fit runs beside a saved timing too, and never replaces it (ADR-0464).
+        assert fit.delay_us == pytest.approx(40, abs=1) and fit.polarity_sign == -1
+        assert summary_timing_fit_json(candidate)["fit_minus_saved_us"] == (
+            pytest.approx(fit.delay_us - 22) if saved else None)
     if saved and at_mark:
         assert candidate.timing_verification["residual_rms_db"] > 0
         assert (candidate.timing_verification["repeat_noise_db"] > 0) == (summed_repeats > 1)
@@ -6416,7 +6059,7 @@ def test_saved_timing_verification_names_why_it_is_not_comparable(monkeypatch, s
     """#5632 F3: a short branch SNR or an output the prediction leaves out makes the reading not comparable."""
     freqs = np.linspace(0, SR / 2, 1025)
     W = np.ones(freqs.size, dtype=complex)
-    T = .45 * np.exp(.2j * (freqs / FC_HZ) ** 2)
+    T = .45 * np.exp(2j * (freqs / FC_HZ) ** 2)
     branches = iter((W, T))
     monkeypatch.setattr(dispatch, "_aligned_branch_tf", lambda *a, **k: (freqs, next(branches), {}))
     measured = predicted_branch_sum(W, T, 0, 0, -1, freqs_hz=freqs, residual_delay_us=40)
@@ -6431,6 +6074,26 @@ def test_saved_timing_verification_names_why_it_is_not_comparable(monkeypatch, s
     verification = candidate.timing_verification
     assert verification["residual_rms_db"] > verification["residual_floor_db"]
     assert (verification["status"], verification["reasons"]) == ("not_comparable" if reasons else "comparable", reasons)
+
+
+def test_a_wrong_saved_timing_is_judged_on_its_own_pair_not_the_good_fit_beside_it(monkeypatch):
+    """ADR-0464: the verify numbers are the saved pair's; a good searched fit never hides a wrong saved timing."""
+    freqs = np.linspace(0, SR / 2, 1025)
+    W = np.ones(freqs.size, dtype=complex)
+    T = .45 * np.exp(2j * (freqs / FC_HZ) ** 2)
+    measured = predicted_branch_sum(W, T, 0, 0, -1, freqs_hz=freqs, residual_delay_us=40)
+    reference = SummedAlignmentReference(freqs, 20 * np.log10(abs(measured)),
+        {role: np.ones_like for role in ("woofer", "tweeter")}, (1200, 5000))
+    reference = dataclasses.replace(reference, repeat_responses=(dataclasses.replace(
+        reference, magnitude_db=reference.magnitude_db + .002 * np.sin(freqs / 400)),))
+    saved = AppliedAlignment(22, "normal", "measured", {"take_id": "original"})
+    candidate = _timing_candidate(monkeypatch, W, T, reference, freqs=freqs, tweeter_repeats=(T,), saved=saved)
+    fit, verification = candidate.timing_fit, candidate.timing_verification
+    assert fit.delay_us == pytest.approx(40, abs=1) and fit.residual_rms_db < .05
+    assert (verification["residual_rms_db"], verification["repeat_noise_db"]) == (
+        fit.saved_residual_rms_db, fit.saved_repeat_noise_db)
+    assert verification["residual_rms_db"] > verification["residual_floor_db"]
+    assert timing_next_action({"saved": saved, "verification": verification})["id"] == "reset_timing"
 
 
 def test_a_takes_level_is_read_from_its_located_sweeps_not_the_room_before_them():

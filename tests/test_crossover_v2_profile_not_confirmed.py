@@ -372,7 +372,7 @@ def test_a_freshly_edited_and_saved_profile_still_mints_a_session(session_open, 
     env.install(profile)
 
     prepared = v2host.prepare_v2_session(
-        _inline_body(), status=env.status, run_async=None, camilla_factory=None
+        _inline_body(), status=env.status, camilla_factory=None
     )
     assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION
     assert env.calls["evidence_store"] != []
@@ -397,7 +397,7 @@ def test_missing_measurement_inputs_refuse_before_capture(session_open, missing)
     profile = compute_driver_safety_profile(env.topology, manual, None)
     env.install(profile)
     with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
-        v2host.prepare_v2_session(_inline_body(), status=env.status, run_async=None, camilla_factory=None)
+        v2host.prepare_v2_session(_inline_body(), status=env.status, camilla_factory=None)
     assert refused.value.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
     assert env.calls["evidence_store"] == []
     assert env.calls["open_capture"] == []

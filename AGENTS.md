@@ -107,8 +107,8 @@ A gate claiming "safety" that is not on this list is a nanny — demote it.
 
 - [Repository layout](README.md#repository-layout) owns the code map.
 - `jasper/active_speaker/`, `jasper/audio_measurement/`
-  — the speaker tuning/measurement program (own doctrine:
-  [docs/measurement-loop-doctrine.md](docs/measurement-loop-doctrine.md)).
+  — the speaker tuning/measurement program (own Skill:
+  [jasper/skills/jts-tuning/](jasper/skills/jts-tuning/SKILL.md)).
 - `rust/` — jasper-fanin (mixer), jasper-outputd (final output owner),
   shared crates. `c/jts-ring-ioplug` — ALSA shared-memory ring plugin.
 - `deploy/` — `install.sh` + `lib/install/`, systemd units, nginx confs,

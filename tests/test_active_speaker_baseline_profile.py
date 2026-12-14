@@ -19,12 +19,6 @@ from jasper.active_speaker.crossover_v2.planning import applied_profile_timing
 import jasper.active_speaker.baseline_profile as baseline_profile_mod
 from jasper.active_speaker import baseline_apply
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.applied_tune import (
-    REAR_CALIBRATION_FRONT_DELAY_SHIFTS_TIMING,
-    REAR_CALIBRATION_ROOM_BAND_OVERLAP,
-    REAR_CALIBRATION_WALL_GAP_MISMATCH,
-    rear_calibration_issues,
-)
 from jasper.active_speaker.graph_evidence import active_layer_a_fingerprint
 from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, design_draft_view, save_design_draft
 from jasper.active_speaker.crossover_contract import crossover_snapshot_state
@@ -37,7 +31,6 @@ from jasper.active_speaker.measurement_emit import compile_tuning_graph
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
-from jasper.audio_measurement import measurement_geometry
 from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.audio_routes.output_topology import OutputTopology
 from tests.active_speaker_fixtures import (
@@ -51,7 +44,7 @@ from tests.test_rear_output_foundation import _rear_pair
 
 
 _MEASURE_EVIDENCE = {
-    "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4},
+    "trim_db": {"woofer": 0.0, "tweeter": -12.4},
     "alignment_confidence": 0.82,
 }
 
@@ -501,74 +494,3 @@ def test_rear_calibration_rides_the_recomposition_snapshot(cardioid_declaration)
     restored = snapshot_candidate(prepared["recomposition_snapshot"])
     assert compile_candidate_config(restored, playback_device="null") == compile_candidate_config(
         candidate, playback_device="null")
-
-
-@pytest.mark.parametrize("gap_m,front_delay_ms,alignment,declared_m,codes", [
-    (0.2032, 0.0, "measured", 0.35, [REAR_CALIBRATION_WALL_GAP_MISMATCH]),
-    (0.2032, 0.0, "measured", 0.2032, []),
-    (0.2032, 0.0, "measured", 0.2035, []),
-    (0.2032, 0.0, "measured", 0.2052, [REAR_CALIBRATION_WALL_GAP_MISMATCH]),
-    (0.2032, 0.0, "measured", None, []),
-    (None, 0.0, "measured", 0.35, []),
-    ("absent", 0.0, "measured", 0.35, []),
-    (0.2032, 1.5, "measured", 0.2032, [REAR_CALIBRATION_FRONT_DELAY_SHIFTS_TIMING]),
-    (0.2032, 1.5, "base", 0.2032, []),
-    (0.2032, 1.5, "measured", 0.35,
-     [REAR_CALIBRATION_WALL_GAP_MISMATCH, REAR_CALIBRATION_FRONT_DELAY_SHIFTS_TIMING]),
-])
-def test_a_rear_calibration_discloses_what_it_cannot_prove(
-    monkeypatch, gap_m, front_delay_ms, alignment, declared_m, codes,
-):
-    geometry = None if declared_m is None else measurement_geometry.DeclaredGeometry(
-        speaker_height_m=1.0, mic_height_m=1.0, distance_m=1.0, cabinet_back_wall_m=declared_m)
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", lambda *a, **kw: geometry)
-
-    document = _rear_document()
-    document["geometry"]["cabinet_back_wall_m"] = None if gap_m == "absent" else gap_m
-    document["front"]["delay_ms"] = front_delay_ms
-    candidate = _v2_candidate(_rear_pair("mono")[0], rear_calibration={} if gap_m == "absent" else document)
-    issues = rear_calibration_issues(replace(
-        candidate, analysis={**candidate.analysis, "resolution": {"alignment": alignment}}))
-
-    assert [issue["code"] for issue in issues] == codes
-    assert {issue["severity"] for issue in issues} <= {"warning"}
-
-
-def test_an_unreadable_rig_is_a_warning(monkeypatch):
-    """ADR-0322: the wall-gap check only discloses, so an unreadable rig does not block the review (ADR-0388)."""
-    def unreadable():
-        raise measurement_geometry.GeometryFieldError("front_wall_m", "front_wall_m is no longer read")
-
-    candidate = _v2_candidate(_rear_pair("mono")[0], rear_calibration=_rear_document())
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", unreadable)
-    assert [(issue["severity"], issue["code"], issue["field"]) for issue in rear_calibration_issues(candidate)] == [
-        ("warning", measurement_geometry.DECLARED_GEOMETRY_UNREADABLE, "front_wall_m")]
-
-
-@pytest.mark.parametrize("band,room,room_band", [
-    ([100.0, 200.0], _room_correction(), [93.69, 153.69]),
-    ([400.0, 500.0], _room_correction(), None),
-    ([300.0, 400.0], _room_correction(), None),
-    (None, _room_correction(), None),
-    ([100.0, 200.0], {}, None),
-    ([100.0, 200.0], _room_correction(sides={"mono": []}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 45.0, "q": 3.0, "gain": -4.0}]}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 90.0, "q": 1.0, "gain": -2.0}]}), [55.62, 145.62]),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 90.0, "q": 8.0, "gain": -2.0}]}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 120.0, "q": 2.0, "gain": 0.0}]}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [
-        {"freq": 45.0, "q": 8.0, "gain": -2.0}, {"freq": 250.0, "q": 8.0, "gain": -2.0}]}), None),
-])
-def test_rear_room_band_overlap_is_a_disclosure(monkeypatch, cardioid_declaration, band, room, room_band):
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", lambda: None)
-    document = _rear_document()
-    document["rear"]["cancellation"]["filters"] = [
-        {"type": "Biquad", "parameters": {"type": kind, "freq": freq, "q": 0.7}}
-        for kind, freq in zip(("Highpass", "Lowpass"), band or [])]
-    candidate = replace(cardioid_declaration[3], rear_calibration=document, room_correction=room)
-    issues = rear_calibration_issues(candidate)
-    assert [issue["code"] for issue in issues] == ([REAR_CALIBRATION_ROOM_BAND_OVERLAP] if room_band else [])
-    if room_band:
-        assert issues[0]["severity"] == "warning"
-        assert issues[0]["room_band_hz"] == pytest.approx(room_band, abs=0.01)
-        assert issues[0]["cancellation_band_hz"] == band

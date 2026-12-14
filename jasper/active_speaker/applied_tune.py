@@ -3,14 +3,12 @@
 
 """Resolve saved tune inputs separately from configuration and record building,
 and review a tune before it is applied: compile and prove the graph an apply
-would load, and disclose what the rear calibration does to it."""
+would load."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
-from jasper.audio_measurement import measurement_geometry
-from jasper.audio_measurement.peq import bell_half_width_oct
 from jasper.platform.biquad import FilterSpec
 from jasper.platform.json_fields import issue as _issue, sha256_text
 from jasper.audio_routes import output_topology_store as output_topology
@@ -21,16 +19,8 @@ from . import baseline_profile, baseline_record, candidate_bank, measurement_emi
 from .graph import bass_extension
 from . import design_draft as design_drafts
 from .crossover_declaration import assert_crossover_honours_declared_floor
-from .measured_crossover_candidate import MeasuredCrossoverCandidate, candidate_on_declaration
-from .rear_calibration import rear_operating_facts
+from .measured_crossover_candidate import candidate_on_declaration
 from .state_paths import baseline_candidate_config_path
-
-REAR_CALIBRATION_WALL_GAP_MISMATCH = "rear_calibration_wall_gap_differs"
-REAR_CALIBRATION_FRONT_DELAY_SHIFTS_TIMING = "rear_calibration_front_delay_shifts_timing"
-REAR_CALIBRATION_ROOM_BAND_OVERLAP = "rear_calibration_room_band_overlap"
-# The wizard declares the wall gap in millimetres, so only a millimetre-scale difference is real.
-REAR_CALIBRATION_WALL_GAP_TOLERANCE_M = 0.001
-
 
 @dataclass(frozen=True)
 class AppliedTune:
@@ -89,52 +79,6 @@ def commissioning_refusal(profile: dict[str, Any], exc: Exception) -> None:
     )]
 
 
-def rear_calibration_issues(candidate: MeasuredCrossoverCandidate) -> list[dict[str, Any]]:
-    """Disclose geometry, timing and room-band interactions (ADR-0101, ADR-0322)."""
-    document = candidate.rear_calibration
-    if not document:
-        return []
-    issues: list[dict[str, Any]] = []
-    fitted_m = (document.get("geometry") or {}).get("cabinet_back_wall_m")
-    try:
-        geometry = measurement_geometry.load_declared_geometry()
-    except (OSError, ValueError) as exc:
-        geometry = None
-        issues.append({**_issue("warning", measurement_geometry.DECLARED_GEOMETRY_UNREADABLE,
-                                f"the declared rig geometry cannot be read, so the wall gap is not checked: {exc}"),
-                       "field": getattr(exc, "field", None)})
-    declared_m = None if geometry is None else geometry.cabinet_back_wall_m
-    if fitted_m is not None and declared_m is not None and (
-        abs(fitted_m - declared_m) > REAR_CALIBRATION_WALL_GAP_TOLERANCE_M
-    ):
-        issues.append(_issue(
-            "warning", REAR_CALIBRATION_WALL_GAP_MISMATCH,
-            f"the rear calibration was fitted {fitted_m:g} m from the wall behind the cabinet, "
-            f"but the declared rig geometry says {declared_m:g} m",
-        ))
-    front_delay_ms = (document.get("front") or {}).get("delay_ms")
-    if front_delay_ms and (candidate.analysis.get("resolution") or {}).get("alignment") == "measured":
-        issues.append(_issue(
-            "warning", REAR_CALIBRATION_FRONT_DELAY_SHIFTS_TIMING,
-            f"the rear calibration delays the front woofer by {front_delay_ms:g} ms, which moves it "
-            "away from the measured woofer/tweeter arrival difference",
-        ))
-    cancellation_band = rear_operating_facts(document)["band_hz"]
-    if cancellation_band:
-        for peq in (entry for filters in candidate.room_correction.get("sides", {}).values()
-                    for entry in filters if entry["gain"]):
-            width = 2 ** bell_half_width_oct(peq["q"])
-            room_band = [peq["freq"] / width, peq["freq"] * width]
-            if max(room_band[0], cancellation_band[0]) < min(room_band[1], cancellation_band[1]):
-                issues.append({
-                    **_issue("warning", REAR_CALIBRATION_ROOM_BAND_OVERLAP,
-                             "the room correction layer and the rear cancellation branch are "
-                             "not reconciled against each other in v1"),
-                    "room_band_hz": room_band, "cancellation_band_hz": cancellation_band,
-                })
-    return issues
-
-
 def compile_commissioning_profile(
     *, applied_profile: Mapping[str, Any] | None, topology: OutputTopology | None = None,
     design_draft: Mapping[str, Any] | None = None,
@@ -170,7 +114,7 @@ def compile_commissioning_profile(
             banked, declaration=declaration, design_draft=draft,
             config_path=target, config_sha256=sha256_text(text), saved_timing=(applied or {}).get("timing"),
         ))
-        profile["issues"] = [*(candidate.analysis.get("issues") or []), *rear_calibration_issues(candidate)]
+        profile["issues"] = list(candidate.analysis.get("issues") or [])
         profile["candidate_fingerprint"] = baseline_profile.baseline_candidate_fingerprint(profile)
         profile["config"]["exists"] = target.exists()
         proof = bass_extension.prove_desired_graph(topology, text, snapshot=profile.get("recomposition_snapshot"))

@@ -69,7 +69,7 @@ class FakeGraph:
     restore_raises: bool = False
     scopes: list = field(default_factory=list)
 
-    def select_scope(self, scope: str, candidate_id: str = "", branch_channels=None, cleared_layers=()) -> None:
+    def select_scope(self, scope: str, candidate_id: str = "", branch_channels=None, cleared_layers=(), side="") -> None:
         self.scopes.append((scope, candidate_id))
 
     async def install(self) -> str:

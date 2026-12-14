@@ -2,27 +2,22 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Repeat spread arithmetic and the floor record read by the evidence builder."""
+"""Repeat spread arithmetic and the floor record it derives."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from statistics import mean, stdev
 from typing import Any, Mapping, Sequence
 
 from jasper.platform.json_fields import finite_float
 
-from .attempts_loop import FloorStats, percentile
+from .attempts_loop import percentile
 from jasper.platform.json_fields import utc_now_iso as _utc_now
 
 SCHEMA_VERSION = 1
 REPEAT_FLOOR_KIND = "jts_active_speaker_repeat_floor"
 DEFAULT_STATE_PATH = Path("/var/lib/jasper/active_speaker_repeat_floor.json")
-
-
-def _state_path(path: str | Path | None) -> Path:
-    return Path(path) if path is not None else DEFAULT_STATE_PATH
 
 
 def pairwise_abs_deltas(values: Sequence[float]) -> list[float]:
@@ -78,54 +73,4 @@ def derive_repeat_floor(
         "n_repeats": len(rounds), "aggregate_metric": None,
         "rounds": [dict(row) for row in rounds], "metrics": metrics,
         "note": "touched-nothing fixed-pose repeats; random error only (ADR-0202)",
-    }
-
-
-def load_repeat_floor(
-    *, state_path: str | Path | None = None
-) -> dict[str, Any] | None:
-    path = _state_path(state_path)
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if (
-        not isinstance(raw, dict)
-        or raw.get("kind") != REPEAT_FLOOR_KIND
-        or raw.get("artifact_schema_version") != SCHEMA_VERSION
-    ):
-        return None
-    return raw
-
-
-def stopping_thresholds(record: Mapping[str, Any]) -> dict[str, Any] | None:
-    aggregate = record.get("metrics")
-    if not isinstance(aggregate, Mapping):
-        return None
-    row = aggregate.get(record.get("aggregate_metric"))
-    if not isinstance(row, Mapping):
-        return None
-    unit = row.get("unit", "db")
-    p95 = finite_float(row.get(f"pairwise_abs_delta_p95_{unit}"))
-    median = finite_float(row.get(f"pairwise_abs_delta_median_{unit}"))
-    if p95 is None or median is None:
-        return None
-    try:
-        floor = FloorStats.from_repeat_study(
-            metric=str(record.get("aggregate_metric") or ""),
-            median_db=median,
-            p95_db=p95,
-            source=REPEAT_FLOOR_KIND,
-            measured_at=str(record.get("measured_at") or ""),
-        )
-    except ValueError:  # from_repeat_study refuses p95 <= 0 and an empty metric name
-        return None
-    return {
-        f"plateau_{unit}": floor.p95_db,
-        f"margin_{unit}": floor.claim_floor_db,
-        "formula": (
-            f"plateau_{unit} = p95(|delta| between two touched-nothing repeats of "
-            f"the aggregate metric); margin_{unit} = CLAIM_FLOOR_P95_MULTIPLE * "
-            f"plateau_{unit}"
-        ),
     }

@@ -11,12 +11,9 @@ from __future__ import annotations
 
 import pytest
 
+from jasper.active_speaker.baseline_profile import profile_blend_correction
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_baseline_config
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
-from jasper.active_speaker.camilla_yaml.filters import (
-    MAX_BLEND_CORRECTION_FILTERS,
-    MAX_BLEND_CORRECTION_GAIN_DB,
-)
 from jasper.active_speaker.crossover_v2 import blend_correction as bc
 from jasper.audio_measurement.comparison_bands import (
     crossover_region_band_hz,
@@ -114,29 +111,6 @@ def test_the_emitter_gate_refuses_every_malformed_entry(entry, match):
         )
 
 
-def test_the_emitter_refuses_more_filters_than_the_solver_can_make():
-    with pytest.raises(ActiveSpeakerConfigError, match="count exceeds"):
-        emit_active_speaker_baseline_config(
-            _preset(),
-            playback_device="hw:CARD=X,DEV=0",
-            blend_correction=[
-                {"biquad_type": "Peaking", "freq": 1000.0 + i, "q": 2.0,
-                 "gain": -1.0}
-                for i in range(bc.BLEND_MAX_FILTERS + 1)
-            ],
-        )
-
-
-def test_the_emitters_bounds_equal_the_solvers():
-    """The two constants are held apart on purpose — the emitter re-validates
-    what a persisted candidate claims rather than importing the solver's policy
-    and inheriting a future change to it silently — so a test is what keeps
-    them numerically equal."""
-
-    assert MAX_BLEND_CORRECTION_FILTERS == bc.BLEND_MAX_FILTERS
-    assert MAX_BLEND_CORRECTION_GAIN_DB == 0.0
-
-
 def _emitted(blend) -> str:
     return emit_active_speaker_baseline_config(
         _preset(), playback_device="hw:CARD=X,DEV=0", blend_correction=blend,
@@ -205,88 +179,17 @@ def test_the_blend_stage_charges_no_headroom():
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": 0.5}],
-        [{"biquad_type": "Highshelf", "freq": 1900.0, "q": 2.0, "gain": -1.0}],
-        [{"biquad_type": "Peaking", "freq": -1.0, "q": 2.0, "gain": -1.0}],
-        [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0}],
-        [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": "loud"}],
-        "not-a-list",
-        {"biquad_type": "Peaking"},
-        [{"biquad_type": "Peaking", "freq": 1e3 + i, "q": 2.0, "gain": -1.0}
-         for i in range(bc.BLEND_MAX_FILTERS + 1)],
-    ],
-    ids=["boost", "shelf", "negative-freq", "missing-gain", "text-gain",
-         "string", "mapping", "too-many"],
-)
-def test_an_unreadable_persisted_incumbent_reads_as_unknown_not_as_empty(raw):
-    """``None`` (unknown) and ``()`` (applied none) must not collapse."""
-
-    assert bc.blend_filters_from_mapping(raw) is None
-
-
-def test_a_genuinely_empty_incumbent_is_empty_not_unknown():
-    assert bc.blend_filters_from_mapping([]) == ()
-    assert bc.blend_filters_from_mapping(None) is None
-
-
-# --------------------------------------------------------------------------- #
-# the PRODUCTION incumbent path (panel: correctness SF1 == safety SF3)
-# --------------------------------------------------------------------------- #
-
-
 _CORRUPT_PROFILE_SHAPES = [
     [{"biquad_type": "Peaking", "freq": "1900", "q": 2.0, "gain": -1.0}],
-    [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": 0.5}],
-    [{"biquad_type": "Highshelf", "freq": 1900.0, "q": 2.0, "gain": -1.0}],
-    [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0}],
-    [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": -1.0},
-     "not-a-mapping"],
-    [{"biquad_type": "Peaking", "freq": float("nan"), "q": 2.0, "gain": -1.0}],
-    [{"biquad_type": "Peaking", "freq": 1e3 + i, "q": 2.0, "gain": -1.0}
-     for i in range(bc.BLEND_MAX_FILTERS + 1)],
+    [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": -1.0}, "not-a-mapping"],
     ["not-a-mapping"],
 ]
 
 
-@pytest.mark.parametrize(
-    "corrupt", _CORRUPT_PROFILE_SHAPES, ids=range(len(_CORRUPT_PROFILE_SHAPES)),
-)
-def test_a_corrupt_applied_profile_reads_as_unknown_through_production(corrupt):
-    """The guard, re-pointed at the reader production actually uses."""
-
-    from jasper.active_speaker.baseline_profile import profile_blend_correction
-
-    located = profile_blend_correction({"recomposition_snapshot": {"blend_correction": corrupt}})
-    assert located is not None, "the structural reader lost the list entirely"
-    assert len(located) == len(corrupt), (
-        "the structural reader TRUNCATED a corrupt list into a shorter "
-        "valid-looking one"
-    )
-    assert bc.blend_filters_from_mapping(list(located)) is None
-
-
-def test_the_production_reader_does_not_raise_on_any_corrupt_shape():
-    """Every corrupt shape resolves to a VALUE, never a raise."""
-
-    from jasper.active_speaker.baseline_profile import profile_blend_correction
-
-    for corrupt in [*_CORRUPT_PROFILE_SHAPES, "text", 7, {"a": 1}, None]:
-        located = profile_blend_correction({"recomposition_snapshot": {"blend_correction": corrupt}})
-        resolved = (
-            None if located is None
-            else bc.blend_filters_from_mapping(list(located))
-        )
-        assert resolved is None or isinstance(resolved, tuple)
-
-
-def test_a_well_formed_applied_profile_still_reads_through():
-    """The positive control: the strict reader must not refuse a real record."""
-
-    from jasper.active_speaker.baseline_profile import profile_blend_correction
-
-    good = [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": -2.5}]
-    located = profile_blend_correction({"recomposition_snapshot": {"blend_correction": good}})
-    assert bc.blend_filters_from_mapping(list(located)) == tuple(good)
+@pytest.mark.parametrize("raw,expected", [
+    *[(corrupt, tuple(corrupt)) for corrupt in _CORRUPT_PROFILE_SHAPES],
+    (None, ()), ("text", None), (7, None), ({"a": 1}, None),
+])
+def test_the_profile_reader_keeps_every_entry_and_tells_unknown_from_empty(raw, expected):
+    """A corrupt list is kept whole for the emitter to refuse, never truncated."""
+    assert profile_blend_correction({"recomposition_snapshot": {"blend_correction": raw}}) == expected

@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor memory domain.
-
-These checks verify that the configs installed by
-deploy/lib/install/memory-resilience.sh are actually applied at runtime. Every
-check reads a kernel interface (/proc, /sys, /sys/fs/cgroup), so those are
-mocked; each must skip gracefully on a dev host where the paths do not exist.
-"""
+"""Unit tests for the jasper-doctor memory domain."""
 from __future__ import annotations
 
 import io
@@ -123,12 +117,7 @@ def _zram_mocks(
 def test_meminfo_read_failure_is_skipped_not_warned(check_fn, reason):
     """``/proc/meminfo`` unreadable is the doctor's own evidence channel
     failing, not a finding about the subject — every check that depends on
-    it reports `skipped`, never `warn` (ADR-0233 rule 3).
-
-    One shared setup serves all three rows: neither check_ram nor
-    check_memory_headroom touches Path.read_text, and check_zram_size_ratio
-    needs zram0 sized (via the read_text fake) to reach its own MemTotal
-    branch rather than the "unsized" one."""
+    it reports `skipped`, never `warn` (ADR-0233 rule 3)."""
     fake_read, _ = _zram_mocks(1014767616)
     with patch("builtins.open", side_effect=OSError("permission denied")), patch(
         "pathlib.Path.read_text", fake_read
@@ -181,14 +170,7 @@ def test_check_zram_size_ratio_skips_without_a_zram_device():
 def test_memory_module_run_reads_meminfo_fields_twice(monkeypatch):
     """ADR-0233 rule 1/4: MemTotal is a boot constant, so evidence.mem_total_kb()
     memoizes ONE read for check_ram, check_memory_headroom, and
-    check_zram_size_ratio. MemAvailable moves second to second, so
-    check_memory_headroom samples it LIVE, inside its own "memory-sample"
-    exclusive lane, never through the memo — a memoized value read by the
-    unlaned check_ram could already be stale (e.g. depressed by
-    voice.check_provider_importable's import child, sharing that lane) by
-    the time check_memory_headroom's turn comes. A full run of the memory
-    module's checks must therefore call memory_policy.meminfo_fields
-    exactly twice."""
+    check_zram_size_ratio."""
     real_meminfo_fields = memory_policy.meminfo_fields
     calls: list[tuple[str, ...]] = []
 

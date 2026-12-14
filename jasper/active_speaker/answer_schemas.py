@@ -1,34 +1,33 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""The answer version of each tuning answer that no artifact row names (ADR-0387).
+"""The answer version of each tuning answer that no artifact row names (ADR-0387). It imports nothing."""
 
-It imports nothing: ``jasper-round list|show`` read their rows, and must list a
-Pi Zero's rounds without loading the view stack (ADR-0226).
-"""
-
-#: Keyed by command; a view's omits ``jasper-round-views``. A view that writes
+#: Keyed by command; a ``jts-tune`` verb's omits ``jts-tune``, and a view's ``jts-tune view``. A view that writes
 #: an artifact answers under that artifact's row instead (ADR-0344 §4).
-#: ``trial`` answers under ``run``'s rows, and ``run|trial --wait`` under ``wait``'s (ADR-0389).
+#: ``measure --mover arm`` answers under ``wait``'s row (ADR-0389).
 ANSWER_SCHEMAS = {
-    "catalog": "jts_tool_catalog/2",
-    "speaker-fit": "jts_speaker_fit/1",
-    "repeat --set": "jts_repeat/1",
-    "jasper-crossover-prescriber judge": "jts_prescription_judgement/4",
-    "jasper-crossover-prescriber judge --preview": "jts_prescription_preview/4",
-    "jasper-crossover-prescriber judge --preview --vary": "jts_prescription_preview_grid/5",
-    "jasper-crossover-prescriber compose": "jts_prescription_candidate/2",
-    "jasper-crossover-prescriber contract": "jts_prescription_contract/4",
-    "jasper-crossover-prescriber status": "jts_prescriber_status/6",
-    "jasper-round run": "jts_round_run/6",
-    "jasper-round run --dry-run": "jts_round_preflight/6",
-    "jasper-round placed": "jts_round_placement/1",
-    "jasper-round stop": "jts_round_stop/1",
-    "jasper-round status": "jts_round_status/4",
-    "jasper-round wait": "jts_round_wait/1",
-    "jasper-round apply": "jts_round_apply/1",
-    "jasper-round reset": "jts_round_reset/1",
-    "jasper-round list": "jts_round_list/2",
-    "jasper-round show": "jts_round_show/3",
-    "jasper-round presets": "jts_round_presets/4",
+    "view": "jts_view_list/1",
+    "repeat --set": "jts_repeat/2",
+    "schema": "jts_prescription_contract/5",
+    "check": "jts_prescription_judgement/5",
+    "check --preview": "jts_prescription_preview/4",
+    "check --preview --vary": "jts_prescription_preview_grid/6",
+    "save": "jts_prescription_candidate/3",
+    "status": "jts_tune_status/1",
+    "status --round": "jts_tune_round_status/1",
+    "status --rounds": "jts_tune_rounds/1",
+    "fit": "jts_fit/2",
+    "docs": "jts_tune_docs/1",
+    "plan": "jts_plan/1",
+    "plan --program": "jts_round_preflight/7",
+    "measure": "jts_round_run/7",
+    "wait": "jts_round_wait/2",
+    "facts": "jts_round_facts/1",
+    "apply": "jts_apply/1",
+    "setup geometry": "jts_setup_geometry/1",
+    "setup mic models": "jts_setup_mic_models/1",
+    "setup mic": "jts_setup_mic/1",
+    "setup profile": "jts_setup_profile/1",
+    "note": "jts_note/1",
 }

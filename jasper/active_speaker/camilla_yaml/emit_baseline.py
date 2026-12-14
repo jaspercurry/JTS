@@ -107,10 +107,10 @@ def emit_active_speaker_baseline_config(
       shape correction, flat rather than per-role because it describes the SUM;
       see ``_emit_baseline_pipeline`` for what that placement buys.
 
-    ``rear_calibration`` is the ``jts_rear_calibration`` electrical document for
-    this cabinet. Present, it compiles to the cardioid stage spliced straight
-    after the split mixer, upstream of every role chain, and the rear output
-    plays; absent, the rear output stays terminally muted.
+    ``rear_calibration`` is the speaker's one rear document; it drives every
+    side's cabinet (ADR-0481). Present, it compiles to the cardioid stage spliced
+    straight after the split mixer, upstream of every role chain, and the rear
+    outputs play; absent, they stay terminally muted.
 
     ``linearization`` (Layer 1a) is the per-driver stage the fit engine designs,
     in the REDUCED shape ``{role: [{biquad_type, freq, q, gain}, ...]}``. Each

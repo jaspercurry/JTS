@@ -19,9 +19,10 @@ from typing import Any, Collection, Iterable, Mapping, Sequence
 from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S, NEAR_FIELD_SILENCE_S, SWEEPS_PER_TAKE
 from jasper.audio_measurement.piston import NEAR_FIELD_MAX_DISTANCE_M, at_driver_near_field
 from jasper.audio_routes.output_topology import OutputTopology, topology_is_subless_passive_mains
-from jasper.platform.speaker_layout import cardioid_cabinet_channels, measurement_target_id, measurement_target_parts
+from jasper.platform.speaker_layout import measurement_target_id, measurement_target_parts
 
 from .measurement import active_driver_targets
+from .output_contract import topology_rear_cabinets
 from .movers import MOVER_ARM
 
 POSE_KIND_BEARING = "bearing"
@@ -181,11 +182,7 @@ def program_entries(topology: OutputTopology) -> tuple[dict[str, Any], ...]:
 
 def programs_for_topology(topology: OutputTopology) -> tuple[str, ...]:
     passive = topology_is_subless_passive_mains(topology)
-    rear = any(cardioid_cabinet_channels(
-        (channel.role, channel.output_variant, channel.physical_output_index)
-        for channel in group.channels
-        if channel.physical_output_index is not None
-    ) is not None for group in topology.speaker_groups)
+    rear = bool(topology_rear_cabinets(topology))
     return tuple(name for name in RUNNABLE_PROGRAMS
                  if not (name == PURPOSE_SPEAKER and passive or name == PURPOSE_REAR and not rear))
 
@@ -200,13 +197,14 @@ def cleared_layers(purpose: str | None, *, base: bool, regime: str) -> tuple[str
     return row.clears + (row.base_clears if base else ()) + own
 
 
-def near_field_drivers(topology: OutputTopology) -> tuple[str, ...]:
-    """The drivers a pose may play alone here: every measured driver of a mono
-    speaker, and none of a stereo pair's until #5697 (ADR-0360)."""
+def near_field_drivers(topology: OutputTopology, side: str = "") -> tuple[str, ...]:
+    """The drivers a pose may play alone here: every measured driver of the side it
+    names, or of a mono speaker. A stereo pair offers none to a pose that names no
+    side: a target id names a role on every side (ADR-0482)."""
     return tuple(sorted(
         measurement_target_id(target["role"], target.get("output_variant", "primary"))
-        for target in active_driver_targets(topology)
-        if target["speaker_group_id"] == topology.routing.mono_group_id))
+        for target in active_driver_targets(topology, side)
+        if side or target["speaker_group_id"] == topology.routing.mono_group_id))
 
 
 #: WHICH two measurement targets a :data:`REGIME_BRANCHES` take excites: the
@@ -250,6 +248,8 @@ def validated_pose_driver(pose: Pose, *, regime: str, purpose: str) -> None:
                          f"{PURPOSE_REFERENCE} evidence, not {purpose}")
     if not pose.driver and purpose == PURPOSE_REFERENCE and regime != REGIME_SUMMED:
         raise ValueError(f"a {PURPOSE_REFERENCE} {regime} pose names the one driver it plays")
+    if pose.side and not pose.driver and regime != REGIME_BRANCHES:
+        raise ValueError("a pose names a side only when it plays one driver or a branch pair (ADR-0482)")
 
 
 def validated_purposes(purposes: Sequence[str], regime: str, poses: Collection[Pose]) -> tuple[str, ...]:
@@ -368,6 +368,9 @@ class Pose:
     #: How many sweeps each driver plays in one take here; ``None`` plays the
     #: preset's (:attr:`Preset.sweeps_per_take`, ADR-0434).
     sweeps_per_take: int | None = None
+    #: The one side this pose plays (``left``, ``right``); empty plays every side
+    #: (ADR-0482).
+    side: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "azimuth_deg", validated_angle(self.azimuth_deg))
@@ -376,8 +379,8 @@ class Pose:
             raise ValueError(f"pose repeats must be a positive integer, got {self.repeats!r}")
         if self.sweeps_per_take is not None:
             validated_sweeps_per_take(self.sweeps_per_take)
-        if not all(isinstance(text, str) for text in (self.headline, self.detail, self.driver)):
-            raise ValueError("a pose's headline, detail and driver are text")
+        if not all(isinstance(text, str) for text in (self.headline, self.detail, self.driver, self.side)):
+            raise ValueError("a pose's headline, detail, driver and side are text")
         if self.kind not in POSE_KINDS:
             raise ValueError(f"a pose kind must be one of {POSE_KINDS}, got {self.kind!r}")
         if (self.seat_offset_m is not None) != (self.kind == POSE_KIND_SEAT):
@@ -400,15 +403,18 @@ class Pose:
     def place(self) -> tuple[object, ...]:
         """What distinguishes one microphone position from another; a pose at a
         driver is also that driver's, so the front and rear woofer at one distance
-        are two placements."""
-        place = (self.kind, self.azimuth_deg, self.elevation_deg, self.distance_m, self.seat_offset_m)
-        return (*place, self.driver) if self.driver else place
+        are two placements. A pose that names its side is that side's."""
+        return self._place(self.driver)
 
     @property
     def position(self) -> tuple[object, ...]:
         """Where the microphone is: its :attr:`place` less the driver, which a close
         pose keeps, since it is stated from that driver's cone."""
-        return self.place if self.kind == POSE_KIND_CLOSE or not self.driver else self.place[:-1]
+        return self._place(self.driver if self.kind == POSE_KIND_CLOSE else "")
+
+    def _place(self, driver: str) -> tuple[object, ...]:
+        place = (self.kind, self.azimuth_deg, self.elevation_deg, self.distance_m, self.seat_offset_m)
+        return (*place, *((driver,) if driver else ()), *((self.side,) if self.side else ()))
 
     @property
     def near_field(self) -> bool:
@@ -731,15 +737,16 @@ def run_preset(name: str, layout: str | None = None, poses: str | Sequence[Any] 
         for index, value in enumerate(poses)))
 
 
-def plan_poses(preset: Preset, targets: Sequence[str] = (), driver: str = "") -> tuple[Pose, ...]:
+def plan_poses(preset: Preset, targets: Sequence[str] = (), driver: str = "", side: str = "") -> tuple[Pose, ...]:
     """The poses a run walks on this speaker. A named layout's pose that names a bare
     driver role (``woofer``) plays each declared output of that role (``targets``), one
     output's poses after the other's, so a cardioid's rear woofer follows its front one
     (ADR-0366 §6); a role with no declared output keeps its name for preflight to refuse.
     A pose that names one output (``woofer:rear``), and every inline pose, plays what it
-    names. ``driver`` narrows the run to that one output."""
+    names. ``driver`` narrows the run to that one output, and ``side`` every pose to that
+    side (ADR-0482)."""
     runs = [(named, tuple(run)) for named, run in groupby(preset.poses, key=lambda pose: pose.driver)]
-    poses = tuple(replace(pose, driver=output) for named, run in runs
+    poses = tuple(replace(pose, driver=output, side=side or pose.side) for named, run in runs
                   for output in (_outputs(named, targets) if preset.layout != CUSTOM_LAYOUT else (named,))
                   for pose in run)
     if not driver:

@@ -2,27 +2,32 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Parse inter-driver delay and disclose its residual against an optional basis."""
+"""Parse inter-driver delay, advise on its declared window and disclose its residual against an optional basis."""
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, Mapping, Sequence
 
+from jasper.audio_measurement.null_walk import MAX_DSP_DELAY_US
 from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, ProgramAnalysis, half_period_us
-from jasper.audio_measurement.program_analysis.model import TIMING_NEEDS_MEASUREMENT
+from jasper.audio_measurement.program_analysis.model import TIMING_NEEDS_MEASUREMENT, fit_held_back
 from jasper.platform.json_fields import finite_float
 
 from ._prescription_common import (
     PRESCRIPTION_MALFORMED as _PRESCRIPTION_MALFORMED,
+    Advisory,
     BlendPrescriptionRefused,
+    advise,
     finite_number,
     read_artifacts,
 )
 from .contracts import POLARITY_INVERT, POLARITY_KEEP
 
 __all__ = [
+    "ALIGNMENT_ADVISORY_CODES",
     "ALIGNMENT_NO_CROSSOVER_REGION",
     "ALIGNMENT_PRESCRIPTION_KIND",
     "ALIGNMENT_PRESCRIPTION_MALFORMED",
@@ -83,8 +88,8 @@ PRESCRIPTION_FC_UNKNOWN = "prescription_fc_unknown"
 #: own reason because an unknown corner is a number to go and derive while this
 #: one never exists.
 ALIGNMENT_NO_CROSSOVER_REGION = "alignment_no_crossover_region"
-#: The preset's own declared delay window — the one bound here that does not
-#: depend on a number the operator supplied.
+#: The preset's declared delay SEARCH window (``CrossoverRegion.delay_range_ms``),
+#: a preference and not the DSP's reach: an advisory (ADR-0461).
 PRESCRIPTION_OUTSIDE_DECLARED_WINDOW = "prescription_outside_declared_window"
 #: A ``polarity`` outside the candidate's two action words. Its own reason so a
 #: misspelled basin sends the operator to the vocabulary, not to the shape.
@@ -94,9 +99,20 @@ ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     ALIGNMENT_PRESCRIPTION_MALFORMED,
     PRESCRIPTION_DELAY_INVALID,
     ALIGNMENT_NO_CROSSOVER_REGION,
-    PRESCRIPTION_OUTSIDE_DECLARED_WINDOW,
     PRESCRIPTION_POLARITY_INVALID,
     ALIGNMENT_PRESCRIPTION_SCHEMA_UNSUPPORTED,
+})
+#: The pinned delay differs from the round's fit by more than the fit's repeat spread, in us (ADR-0464).
+PRESCRIPTION_DELAY_OFF_FIT = "prescription_delay_off_fit"
+#: The pinned delay is the round's fit, which the commit rule holds back: its polarity margin against the repeat
+#: spread, in dB (ADR-0464 decision 5).
+PRESCRIPTION_FIT_HELD_BACK = "prescription_fit_held_back"
+#: The pinned polarity is not the polarity of a fit the commit rule passes; value and limit are the polarity
+#: signs, +1 keep or normal, -1 invert or inverted (ADR-0464 decision 5).
+PRESCRIPTION_POLARITY_OFF_FIT = "prescription_polarity_off_fit"
+ALIGNMENT_ADVISORY_CODES = frozenset({
+    PRESCRIPTION_OUTSIDE_DECLARED_WINDOW, PRESCRIPTION_DELAY_OFF_FIT, PRESCRIPTION_FIT_HELD_BACK,
+    PRESCRIPTION_POLARITY_OFF_FIT,
 })
 
 _PRESCRIPTION_FIELDS = frozenset({
@@ -122,6 +138,8 @@ _PRESCRIPTION_FIELDS = frozenset({
 #: so a caller's one ``except`` and the CLI's one handler cover every door.
 AlignmentPrescriptionRefused = BlendPrescriptionRefused
 
+_advise = partial(advise, "alignment")
+
 
 @dataclass(frozen=True)
 class AlignmentPrescription:
@@ -137,6 +155,7 @@ class AlignmentPrescription:
     polarity: str | None = None
     checked_at_fc_hz: float | None = None
     lobe_us: float | None = None
+    advisories: tuple[Advisory, ...] = ()
 
     @property
     def polarity_sign(self) -> int | None:
@@ -169,6 +188,7 @@ class AlignmentPrescription:
             "checked_at_fc_hz": self.checked_at_fc_hz,
             "lobe_us": self.lobe_us,
             "out_of_lobe": self.out_of_lobe,
+            "advisories": [advisory.to_dict() for advisory in self.advisories],
         }
 
 
@@ -205,6 +225,8 @@ def _parse_prescription(raw: Mapping[str, Any]) -> AlignmentPrescription:
     delay_us = finite_number(
         raw["delay_us"], reason=PRESCRIPTION_DELAY_INVALID, field="delay_us",
     )
+    if abs(delay_us) > MAX_DSP_DELAY_US:
+        raise AlignmentPrescriptionRefused(PRESCRIPTION_DELAY_INVALID, f"{delay_us:.1f} us is past the DSP delay's reach")
     basis_delay_us = finite_float(raw.get("basis_delay_us"))
     artifacts = read_artifacts(raw.get("basis_artifacts"))
     note = raw.get("basis_note", "")
@@ -246,12 +268,15 @@ def read_alignment_prescription(
     fc_hz: float | None,
     declared_bounds_us: tuple[float, float] | None,
     way_count: int | None = None,
+    fit: Mapping[str, Any] | None = None,
 ) -> AlignmentPrescription | None:
-    """Check the preset's declared delay window and disclose the optional lobe.
+    """Advise against the preset's declared delay window and the round's timing fit; disclose the optional lobe.
 
     ``declared_bounds_us`` is the preset's unsigned delay-magnitude window,
     margin-expanded by ``alignment_delay_search_bounds_us``. ``None`` means
-    the preset declares no window. A way-1 speaker has nothing to align.
+    the preset declares no window. ``fit`` is the round's timing evidence row
+    (``alignment_evidence.round_alignment``), or ``None``. A way-1 speaker has
+    nothing to align.
     """
     if raw is None:
         return None
@@ -267,19 +292,41 @@ def read_alignment_prescription(
     corner = finite_float(fc_hz)
     if corner is not None and corner <= 0.0:
         corner = None
+    advisories: tuple[Advisory, ...] = ()
     if declared_bounds_us is not None:
         lo_us, hi_us = (abs(float(b)) for b in declared_bounds_us)
         lo_us, hi_us = min(lo_us, hi_us), max(lo_us, hi_us)
         magnitude_us = abs(prescription.delay_us)
         if not (lo_us <= magnitude_us <= hi_us):
-            raise AlignmentPrescriptionRefused(
-                PRESCRIPTION_OUTSIDE_DECLARED_WINDOW,
-                f"{prescription.delay_us:.1f} us is {magnitude_us:.1f} us of "
-                f"delay, outside the preset's declared window of "
-                f"{lo_us:.1f}-{hi_us:.1f} us",
-            )
-    return replace(prescription, checked_at_fc_hz=corner,
+            advisories = (_advise(PRESCRIPTION_OUTSIDE_DECLARED_WINDOW, {"delay_us": prescription.delay_us},
+                                  magnitude_us, lo_us if magnitude_us < lo_us else hi_us, "us"),)
+    advisories += _fit_advisories(prescription, fit or {})
+    return replace(prescription, checked_at_fc_hz=corner, advisories=advisories,
                    lobe_us=half_period_us(corner) if corner is not None else None)
+
+
+def _fit_advisories(prescription: AlignmentPrescription, fit: Mapping[str, Any]) -> tuple[Advisory, ...]:
+    """A pin away from the round's fit by more than its repeat spread, else a pin on a fit the commit rule holds
+    back; and a pinned polarity against a fit the rule commits. None without a fit and its spread (ADR-0464
+    decision 5)."""
+    delay_us = prescription.delay_us
+    fit_us, spread_us = finite_float(fit.get("fit_delay_us")), finite_float(fit.get("repeat_spread_us"))
+    if fit_us is None or spread_us is None:
+        return ()
+    at = {"delay_us": delay_us, "fit_delay_us": fit_us}
+    margin_db, spread_db = finite_float(fit.get("margin_db")), finite_float(fit.get("repeat_spread_db"))
+    held = None if margin_db is None else fit_held_back(margin_db, spread_db, bool(fit.get("left_anchor_lobe")))
+    fit_sign = {"normal": 1, "inverted": -1}.get(str(fit.get("fit_polarity")))
+    advisories: tuple[Advisory, ...] = ()
+    if margin_db is not None and held is None and fit_sign and prescription.polarity_sign not in (None, fit_sign):
+        advisories += (_advise(PRESCRIPTION_POLARITY_OFF_FIT, {"polarity": prescription.polarity,
+                                                               "fit_polarity": fit["fit_polarity"]},
+                               prescription.polarity_sign, fit_sign, "sign"),)
+    if abs(delay_us - fit_us) > spread_us:
+        advisories += (_advise(PRESCRIPTION_DELAY_OFF_FIT, at, round(abs(delay_us - fit_us), 1), spread_us, "us"),)
+    elif held and margin_db is not None and spread_db is not None:
+        advisories += (_advise(PRESCRIPTION_FIT_HELD_BACK, {**at, "reason": held}, margin_db, spread_db, "dB"),)
+    return advisories
 
 
 def alignment_to_candidate_fields(
@@ -347,7 +394,8 @@ def alignment_prescription_response_format() -> dict[str, Any]:
                 "solve; absent leaves it to the objective"
             ),
         },
-        "bound": "delay_us must stay inside the preset's declared delay window",
+        "bound": f"abs(delay_us) at most {MAX_DSP_DELAY_US:g} us, the DSP delay's reach",
         "disclosures": "residual_us, lobe_us and out_of_lobe compare the optional basis at this round's corner",
         "refusals": sorted(ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS),
+        "advisory_codes": sorted(ALIGNMENT_ADVISORY_CODES),
     }

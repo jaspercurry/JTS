@@ -249,7 +249,7 @@ def bind_measurement_graph(
     from ..candidate_parts import candidate_from_design_draft  # lazy: candidate parts imports baseline compilation
 
     def emit_scoped(scope: str, candidate_id: str, branch_channels: Mapping[str, int],
-                    cleared_layers: tuple[str, ...] = ()) -> str:
+                    cleared_layers: tuple[str, ...] = (), side: str = "") -> str:
         selected = None
         if scope in CANDIDATE_SCOPES:
             selected = (reference if reference is not None and candidate_id == reference.fingerprint else
@@ -261,6 +261,7 @@ def bind_measurement_graph(
             candidate=selected,
             branch_channels=branch_channels,
             cleared_layers=cleared_layers,
+            side=side,
         ))
 
     try:

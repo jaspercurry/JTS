@@ -12,7 +12,7 @@ noise-floor proxy), and the wake-event telemetry
 (:mod:`jasper.service_state.wake_events` ``condition_class``) records it per
 fire.
 
-Stability contract — mirrors :mod:`jasper.playback_state.wake_legs`' frozen-token rule:
+Stability contract — the same frozen-name rule as the wake leg token:
 
   * Recorded data stores the condition as a plain **string**, never an index
     into this tuple. Historical rows keep their label even if this set changes.
@@ -21,7 +21,7 @@ Stability contract — mirrors :mod:`jasper.playback_state.wake_legs`' frozen-to
   * **ADD** a condition freely — old data keeps its label and new data gets
     the new one. **RENAMING**
     a condition orphans historical data labelled with the old name; treat it
-    like renaming a frozen ``wake_legs`` token — avoid it, or ship an alias.
+    like renaming a frozen wake leg token — avoid it, or ship an alias.
 """
 from __future__ import annotations
 

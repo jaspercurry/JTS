@@ -61,7 +61,7 @@ def _position(takes: list[PairTake], row: Mapping[str, Any],
               section: Mapping[str, Any]) -> dict[str, Any]:
     take = takes[0]
     grid = take.freqs_hz
-    rear, front = rear_stage_response(section, grid)
+    rear, direct = rear_stage_response(section, grid)
     coverage, pair_band = row["coverage_hz"], row["band_hz"]
     operating = rear_operating_facts(section)
     band = operating["band_hz"] if operating["band_hz"] is not None else pair_band
@@ -70,8 +70,8 @@ def _position(takes: list[PairTake], row: Mapping[str, Any],
         band = [low, high] if low < high else None
     bins = evidence_bins(grid)
     freqs = grid[bins]
-    # See ADR-0325: the reference carries this document's front chain.
-    muted = [take.front * front for take in takes]
+    # See ADR-0325 and ADR-0480: the reference carries this document's direct all-pass.
+    muted = [take.front * direct for take in takes]
     predicted = [reference + take.rear * rear for take, reference in zip(takes, muted)]
     muted_db, predicted_db = (np.mean([rear_evidence.magnitude_db(tf[bins]) for tf in repeats], axis=0)
                               for repeats in (muted, predicted))
@@ -84,10 +84,8 @@ def _position(takes: list[PairTake], row: Mapping[str, Any],
     muted_db, predicted_db = (smooth_fractional_octave(
         freqs, curve, fraction=figures.FIGURE_FRACTION) for curve in (muted_db, predicted_db))
     change = predicted_db - muted_db
-    front_db = rear_evidence.magnitude_db(front)
     bands = []
     for low, high in LEVEL_BANDS_HZ:
-        electrical = band_levels_from_magnitude(grid, front_db, [(low, high)])[0]
         covered = coverage[0] <= low and high <= coverage[1]
         muted_level = predicted_level = None
         if covered:
@@ -95,7 +93,7 @@ def _position(takes: list[PairTake], row: Mapping[str, Any],
             predicted_level = band_levels_from_magnitude(freqs, predicted_db, [(low, high)])[0]
         bands.append({"band_hz": [low, high], "muted_db": muted_level, "predicted_db": predicted_level,
                       "change_db": None if muted_level is None or predicted_level is None else predicted_level - muted_level,
-                      "front_chain_db": electrical, "reason": "" if covered else REASON_COVERAGE_SHORT})
+                      "reason": "" if covered else REASON_COVERAGE_SHORT})
     late_covered = coverage[0] <= LATE_ENERGY_BAND_HZ[0] and LATE_ENERGY_BAND_HZ[1] <= coverage[1]
     energies = [[figures.impulse_energy_figures(
         figures.band_limited_impulse(grid, tf, LATE_ENERGY_BAND_HZ),
@@ -114,8 +112,8 @@ def _position(takes: list[PairTake], row: Mapping[str, Any],
             "pose_kind": take.pose_kind, "repeats": len(takes), "figures": symptoms, "figures_band_hz": band,
             "trough_fill_db": None if dip is None else change[np.argmin(np.abs(freqs - dip["hz"]))],
             "ladder": "rear_level", "bands": bands, "late_energy": late,
-            "gradient_residual": {"db": None if not np.all(front[keep]) else rear_evidence.gradient_residual_db(
-                grid[keep], rear[keep] / front[keep], gap, pair_band),
+            "gradient_residual": {"db": rear_evidence.gradient_residual_db(
+                grid[keep], rear[keep] / direct[keep], gap, pair_band),
                 "reason": REASON_GAP_NOT_CONFIDENT if gap is None else ""},
             "curve": {"freqs_hz": freqs[display], "change_db": change[display]}}
 
