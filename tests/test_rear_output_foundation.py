@@ -320,10 +320,21 @@ def _changed_paths(now, was, path=()):
     return [] if now == was else [path]
 
 
-@pytest.mark.parametrize("layout,rears", [("mono", (2,)), ("stereo", (4, 5))])
-def test_rear_off_differs_from_on_only_in_every_rear_output_mute(layout, rears):
-    """One "rear off": the emitted off graph and the listening comparison's off are the same graph."""
+def _boosted_rear_document() -> dict:
+    """A stage whose branch sum peaks over unity, so its graph is charged."""
     document = _rear_document()
+    for branch in ("bass", "cancellation"):
+        document["rear"][branch]["filters"].append(
+            {"type": "Biquad", "parameters": {"type": "Lowshelf", "freq": 16000.0, "q": 0.7071, "gain": 3.0}})
+    return document
+
+
+@pytest.mark.parametrize("layout,rears", [("mono", (2,)), ("stereo", (4, 5))])
+@pytest.mark.parametrize("make_document", [_rear_document, _boosted_rear_document])
+def test_rear_off_differs_from_on_only_in_every_rear_output_mute(layout, rears, make_document):
+    """One "rear off": the emitted off graph and the listening comparison's off are the same graph,
+    charged as the rear on (ADR-0483)."""
+    document = make_document()
     on = _cardioid_baseline(document, layout)[2]
     off = _cardioid_baseline(rear_off(document), layout)[2]
     assert _changed_paths(yaml.safe_load(off), yaml.safe_load(on)) == [
@@ -668,12 +679,10 @@ def test_a_local_subwoofer_is_on_the_direct_path(tamper):
 @pytest.mark.parametrize("layout", ["mono", "stereo"])
 def test_the_emitted_baseline_absorbs_the_stages_peak_and_one_margin(layout):
     """The sides do not sum electrically: two stages charge what one does (ADR-0481)."""
-    boosted = _rear_document()
-    for branch in ("bass", "cancellation"):
-        boosted["rear"][branch]["filters"].append({"type": "Biquad", "parameters": {"type": "Lowshelf", "freq": 16000.0, "q": 0.7071, "gain": 3.0}})
+    boosted = _boosted_rear_document()
     audible = yaml.safe_load(_cardioid_baseline(boosted, layout)[2])
     mono = yaml.safe_load(_cardioid_baseline(boosted)[2])
     assert audible["filters"]["active_baseline_headroom"] == mono["filters"]["active_baseline_headroom"]
     assert program_peak(audible, charged=True).db == pytest.approx(-1.0, abs=0.001)
-    muted = yaml.safe_load(_cardioid_baseline(_rear_document(rear_muted=True), layout)[2])
-    assert muted["filters"]["active_baseline_headroom"]["parameters"]["gain"] == 0.0
+    muted = yaml.safe_load(_cardioid_baseline(rear_off(boosted), layout)[2])
+    assert muted["filters"]["active_baseline_headroom"] == audible["filters"]["active_baseline_headroom"]
