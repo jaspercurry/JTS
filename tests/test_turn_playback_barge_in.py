@@ -117,12 +117,10 @@ class _QueueTurn:
 
 
 def _tts(**kwargs) -> FakeTts:
-    """Playout whose flush confirms, the way a healthy socket's does."""
     return FakeTts(flush_ack=_flush_ack(), **kwargs)
 
 
 def _chunk_barge_tts(turn: _FakeTurn, **kwargs) -> FakeTts:
-    """Trips a local barge-in during the first chunk write."""
     tripped: list[str] = []
 
     def barge(method: str) -> None:
@@ -542,8 +540,6 @@ def _completed_turn(pending: int) -> BaseLiveTurn:
 
 
 class _PollClock:
-    """The monotonic clock `idle_watchdog` reads once per poll."""
-
     def __init__(self, *, step: float, on_poll=None) -> None:
         self._now = 0.0
         self._step = step

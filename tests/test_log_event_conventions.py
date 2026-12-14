@@ -83,8 +83,6 @@ ALLOWLIST: dict[str, set[str]] = dict(DEFERRED_ACTIVE_ZONE)
 
 
 class _Event(NamedTuple):
-    """One emitted event name."""
-
     name: str
     partial: bool
     path: str
@@ -94,8 +92,6 @@ class _Event(NamedTuple):
 
 
 class _Scan(NamedTuple):
-    """One file's AST pass."""
-
     violations: tuple[tuple[int, str], ...]
     events: tuple[_Event, ...]
     emit_linenos: frozenset[int]
@@ -103,7 +99,6 @@ class _Scan(NamedTuple):
 
 
 def _literal_head(arg: ast.expr) -> tuple[str, bool] | None:
-    """``(leading literal text, truncated)`` of a string/f-string arg, else None."""
     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
         return arg.value, False
     if isinstance(arg, ast.JoinedStr) and arg.values:
@@ -114,13 +109,11 @@ def _literal_head(arg: ast.expr) -> tuple[str, bool] | None:
 
 
 def _event_name(prefix: str) -> str:
-    """Extract the event name from an ``event=<name> ...`` literal prefix."""
     after = prefix[len("event="):]
     return after.split()[0] if after.split() else ""
 
 
 def _message_arg(node: ast.Call) -> ast.expr | None:
-    """The message-string arg of a logging call, or None if not a logging call."""
     func = node.func
     if not isinstance(func, ast.Attribute):
         return None
@@ -139,7 +132,6 @@ def _rel(path: Path) -> str:
 
 
 def _is_empty_literal(value: ast.expr) -> bool:
-    """True when a keyword's value is the literal empty string."""
     return isinstance(value, ast.Constant) and value.value == ""
 
 
@@ -149,7 +141,6 @@ def _named_event(
     fields: tuple[str, ...] = (),
     empty_fields: frozenset[str] = frozenset(),
 ) -> list[_Event]:
-    """The event an argument that IS the name carries (log_event's name, `event=`)."""
     head = _literal_head(arg)
     if head is None:
         return []
@@ -157,7 +148,6 @@ def _named_event(
 
 
 def _rendered_events(arg: ast.expr, rel_path: str) -> list[_Event]:
-    """The events an argument that RENDERS a whole line carries (`print`, `.write`)."""
     head = _literal_head(arg)
     if head is None:
         return []
@@ -174,7 +164,6 @@ def _rendered_events(arg: ast.expr, rel_path: str) -> list[_Event]:
 
 
 def _scan(path: Path) -> _Scan:
-    """Walk one file once: hand-written event= violations AND the vocabulary."""
     rel_path = _rel(path)
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))
@@ -227,7 +216,6 @@ def _tree_scan() -> dict[str, _Scan]:
 
 
 def _violations_in(path: Path) -> list[tuple[int, str]]:
-    """(lineno, event_name) for each hand-written event= logger call in path."""
     scan = _tree_scan().get(_rel(path)) or _scan(path)
     return list(scan.violations)
 

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for scan-health reporting in jasper.net.wifi."""
 from __future__ import annotations
 
 from jasper.net import wifi

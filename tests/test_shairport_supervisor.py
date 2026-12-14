@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.control.shairport_supervisor."""
 from __future__ import annotations
 
 import asyncio
@@ -26,8 +25,6 @@ from jasper.control.shairport_supervisor import (
 
 
 class _FakeSupervisor(ShairportSupervisor):
-    """Drives `_tick` with scripted probe/gate/restart outcomes."""
-
     def __init__(self, **kw) -> None:
         super().__init__(
             interval_sec=0.0,

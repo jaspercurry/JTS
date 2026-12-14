@@ -25,7 +25,6 @@ _STALE_MARKER = "REMAINS in place"
 
 
 def _provenance_preamble(tmp_path: Path) -> str:
-    """Point the provenance record at the tmpdir, in EVERY script this file runs."""
     return (
         f'JTS_RING_IOPLUG_PROVENANCE="{tmp_path}/ring-ioplug.provenance"\n'
         "export JTS_RING_IOPLUG_PROVENANCE"
@@ -158,7 +157,6 @@ _CAP_CHANNELS_MARKER = "channels out of range 2..=8"
 
 
 def _run_sh(tmp_path: Path, body: str) -> subprocess.CompletedProcess:
-    """Source the installer and run `body`, hermetically and under `set -u`."""
     script = f"""
 set -euo pipefail
 REPO_DIR="{tmp_path}/repo"
@@ -174,7 +172,6 @@ source "{RING_PLATFORM_SH}"
 
 
 def _fake_so(tmp_path: Path, *, markers: tuple[str, ...]) -> Path:
-    """A binary-ish file carrying the given capability marker literals."""
     so = tmp_path / "fake.so"
     blob = b"\x7fELF\x02\x01\x01\x00\x00\xff\xfe"
     for m in markers:

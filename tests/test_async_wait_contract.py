@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for bounded event waits in concurrency tests."""
-
 from __future__ import annotations
 
 import ast
@@ -60,8 +58,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _nodes_under_nested_defs(fn: ast.AsyncFunctionDef) -> set[int]:
-    """Ids of nodes belonging to functions defined inside `fn`."""
-
     nested: set[int] = set()
     for node in ast.walk(fn):
         if node is fn:
@@ -72,8 +68,6 @@ def _nodes_under_nested_defs(fn: ast.AsyncFunctionDef) -> set[int]:
 
 
 def _nodes_under_bounding_calls(fn: ast.AsyncFunctionDef) -> set[int]:
-    """Ids of nodes enclosed by a call that bounds them."""
-
     bounded: set[int] = set()
     for node in ast.walk(fn):
         if not isinstance(node, ast.Call):
@@ -85,8 +79,6 @@ def _nodes_under_bounding_calls(fn: ast.AsyncFunctionDef) -> set[int]:
 
 
 def _unbounded_waits(fn: ast.AsyncFunctionDef) -> list[int]:
-    """Line numbers of unbounded `await <event>.wait()` in `fn`'s own body."""
-
     nested = _nodes_under_nested_defs(fn)
     bounded = _nodes_under_bounding_calls(fn)
     lines: list[int] = []
@@ -130,8 +122,6 @@ def _timeout_literal(call: ast.Call) -> float | None:
 
 
 def _small_bounded_waits(fn: ast.AsyncFunctionDef) -> list[int]:
-    """Lines where `fn`'s own body bounds an event wait too tightly."""
-
     nested = _nodes_under_nested_defs(fn)
     lines: list[int] = []
     for node in ast.walk(fn):
@@ -160,8 +150,6 @@ def _small_bounded_waits(fn: ast.AsyncFunctionDef) -> list[int]:
 def _flagged_tests(
     detect: Callable[[ast.AsyncFunctionDef], list[int]],
 ) -> dict[tuple[str, str], list[int]]:
-    """Every async test under tests/ whose own body `detect` flags."""
-
     offenders: dict[tuple[str, str], list[int]] = {}
     for path in sorted((_REPO_ROOT / "tests").rglob("*.py")):
         try:
@@ -181,14 +169,10 @@ def _flagged_tests(
 
 
 def _offending_tests() -> dict[tuple[str, str], list[int]]:
-    """Every async test under tests/ with an unbounded wait in its body."""
-
     return _flagged_tests(_unbounded_waits)
 
 
 def _small_bounded_tests() -> dict[tuple[str, str], list[int]]:
-    """Every async test under tests/ bounding an event wait too tightly."""
-
     return _flagged_tests(_small_bounded_waits)
 
 

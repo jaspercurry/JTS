@@ -45,7 +45,6 @@ def _unit_text() -> str:
 
 
 def _directive_values(text: str, key: str) -> list[str]:
-    """Tokens of the last `key=` line in a unit file (systemd: last wins)."""
     vals: list[str] = []
     for line in text.splitlines():
         line = line.strip()
@@ -228,7 +227,6 @@ def _parking_daemon(
     connect_error: BaseException | None = None,
     cue_result: bool | BaseException = True,
 ):
-    """main() whose run() raises `exc` and whose cue path is spied on."""
     from jasper.voice import daemon_main
 
     async def _boom() -> None:

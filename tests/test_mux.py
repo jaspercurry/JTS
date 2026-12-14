@@ -48,8 +48,6 @@ S, A, B, U = Source.SPOTIFY, Source.AIRPLAY, Source.BLUETOOTH, Source.USBSINK
 
 
 class _FakeVolumeCoordinator:
-    """The coordinator's handoff surface; every step lands in `events`."""
-
     def __init__(self):
         self.events: list[str] = []
         self.next_result = "ok"
@@ -102,7 +100,6 @@ class _FakeVolumeCoordinator:
 
 
 def _handoff(source: Source) -> list[str]:
-    """One successful handoff's coordinator steps, as `_record_order` logs them."""
     return [
         "handoff_lease_enter",
         f"prepare:{source.value}",
@@ -140,8 +137,6 @@ def mux(tmp_path, monkeypatch):
 
 
 class _Probes:
-    """The four source probes; `play(*sources)` sets the next snapshot."""
-
     def __init__(self, mocks: dict[Source, AsyncMock]) -> None:
         self._mocks = mocks
 
@@ -164,7 +159,6 @@ def probes(monkeypatch, mux):
 
 @pytest.fixture
 def mux_clock(monkeypatch):
-    """Advanceable jasper.mux clock. The asyncio loop clock is untouched."""
     clock = FakeClock(start=1000.0)
     monkeypatch.setattr(mux_module, "time", clock)
     return clock
@@ -176,7 +170,6 @@ def _stub_pauses(mux: Mux):
 
 
 def _record_order(mux: Mux) -> list[str]:
-    """Log gate moves and losing-source cleanup into the coordinator's events."""
     events = mux._volume_coordinator.events
 
     async def select(source, **_):
@@ -395,7 +388,6 @@ def _parked(started: asyncio.Event):
 
 
 def _run(mux, monkeypatch, reconcile, *, patrol_sec, control=None, adapter=None):
-    """`mux.run()` with its I/O parked and `reconcile` standing in for policy."""
     mux.POLL_INTERVAL_SEC = patrol_sec
     mux._fanin_none_best_effort = AsyncMock()
     mux._run_control_server = control or _parked(asyncio.Event())
@@ -1565,7 +1557,6 @@ async def test_bluetooth_preempt_is_a_best_effort_avrcp_pause(
 
 
 def _daemon_main(monkeypatch, tmp_path, ready: asyncio.Event) -> asyncio.Task:
-    """Start `_amain` with its I/O stubbed, signalling `ready` on `mux.ready`."""
     real_log_event = mux_module.log_event
 
     def signalling_log_event(target, name, **kwargs):

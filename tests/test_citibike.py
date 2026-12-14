@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.transit.citibike and jasper.transit.providers.citibike."""
 from __future__ import annotations
 
 import time

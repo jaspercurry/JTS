@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Doctor integration for the shared-header ring stall alarm."""
-
 from __future__ import annotations
 
 import time

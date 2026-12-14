@@ -2,11 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper.net.avahi_service: what only the shared renderer can show.
-
-Escaping, the stray-placeholder guard and the fail-soft paths are pinned
-through ``render_control_advert`` in test_control_advert.py.
-"""
 from __future__ import annotations
 
 from pathlib import Path

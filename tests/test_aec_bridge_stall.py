@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper-aec-bridge stall-recovery."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -86,7 +85,6 @@ class _ScriptedMicQ:
 
 @pytest.fixture(autouse=True)
 def _reset_shutdown_and_stub_sd(monkeypatch):
-    """Each test gets a clean `_shutdown` and stubbed PortAudio bindings."""
     aec_bridge._shutdown.clear()
     _shutdown.clear()
     stub_sounddevice(monkeypatch)
@@ -160,8 +158,6 @@ def _run_loop(mic_script, *, chip150=None, chip210=None, raw0_q=None,
 
 
 class _Sockets:
-    """`socket.socket` substitute; finds each leg's socket by destination."""
-
     def __init__(self, monkeypatch):
         import socket as real_socket
 
@@ -405,7 +401,6 @@ _MIC_DEVICE = "test-array"
 
 
 def _arm_main(monkeypatch, tmp_path, *, mic_ok=True):
-    """Env + PortAudio stub that carry `main()` to the guard under test."""
     monkeypatch.setenv(
         "JASPER_AEC_BRIDGE_STATS_PATH", str(tmp_path / "aec_bridge_stats.json")
     )

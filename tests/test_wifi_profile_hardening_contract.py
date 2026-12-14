@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Drift guard for the NetworkManager profile-hardening contract."""
 from __future__ import annotations
 
 import re

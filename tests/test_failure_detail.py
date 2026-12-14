@@ -107,9 +107,9 @@ def test_a_prefix_less_key_redacts_only_when_passed_as_a_literal() -> None:
     assert "401" in detail
 
 
-class _FakeSupervisedConnection:
+class _FakeConnection:
     """The handful of fields `hand_off_first_connect` and
-    `request_unplanned_reopen` touch — not a full `SupervisedConnection`."""
+    `request_unplanned_reopen` touch — not a full `BaseLiveConnection`."""
 
     PROVIDER_NAME = "fake"
     _planned_rotate = False
@@ -122,12 +122,12 @@ def test_hand_off_first_connect_redacts_the_connections_own_secret(
     """A prefix-less key the caller passes as a literal reaches neither
     the journal nor `/state` from the initial-connect path either —
     `hand_off_first_connect` takes `literals` as a parameter rather than
-    reading it off `conn` so the `SupervisedConnection` Protocol stays
-    narrow; this pins that the caller's value actually gets there."""
+    reading it off `conn`; this pins that the caller's value actually gets
+    there."""
     caplog.set_level(logging.WARNING, logger="jasper.voice._supervisor")
     body = b'{"error":"bad key","key":"plainvalue123"}'
     hand_off_first_connect(
-        _FakeSupervisedConnection(),  # type: ignore[arg-type]
+        _FakeConnection(),  # type: ignore[arg-type]
         Rejected(401, body),
         literals=("plainvalue123",),
     )

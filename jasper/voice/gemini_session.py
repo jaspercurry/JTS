@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import logging
 import time as _time
+from typing import TYPE_CHECKING
 
 from google import genai
 from google.genai import types
@@ -23,6 +24,10 @@ from ._supervisor import (
     request_unplanned_reopen,
 )
 from .session import AudioOutChunk, TurnCapture
+
+if TYPE_CHECKING:
+    from jasper.config import Config
+    from .input_policy import EffectiveSpeechInputPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -300,6 +305,17 @@ class GeminiLiveConnection(BaseLiveConnection):
 
     INPUT_MIME = "audio/pcm;rate=16000"
 
+    @classmethod
+    def from_config(
+        cls, cfg: Config, speech_policy: EffectiveSpeechInputPolicy,
+    ) -> GeminiLiveConnection:
+        return cls(
+            api_key=cfg.gemini_api_key,
+            model=cfg.gemini_model,
+            voice=cfg.gemini_voice,
+            context_reset_sec=float(cfg.gemini_context_reset_sec),
+        )
+
     def __init__(
         self,
         api_key: str,
@@ -531,7 +547,6 @@ class GeminiLiveConnection(BaseLiveConnection):
         return self._rotate_after_sec
 
     async def _teardown_session(self) -> None:
-        """See `_supervisor.SupervisedConnection`."""
         t0 = _time.monotonic()
         session, cm = self._session, self._session_cm
         turn = self._active_turn

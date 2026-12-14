@@ -90,7 +90,6 @@ def _network_error_response() -> HAResponse:
 
 
 def _ha_tool(fake, **kw):
-    """The home_assistant tool (the relay + gate) — index 0."""
     return make_home_assistant_tools(fake, **kw)[0]
 
 

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.peering.state."""
 from __future__ import annotations
 
 from jasper.peering.rank import WakeReport

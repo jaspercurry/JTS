@@ -44,8 +44,6 @@ QUIET_PCM = bytes(240)
 
 
 class FrozenClock:
-    """The adapter reads only `time.monotonic()`; hold it still."""
-
     def __init__(self, now=10_000.0):
         self.now = now
 

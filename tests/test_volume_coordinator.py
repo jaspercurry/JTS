@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.audio_control.volume_coordinator."""
 from __future__ import annotations
 
 import asyncio

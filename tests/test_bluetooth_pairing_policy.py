@@ -245,13 +245,10 @@ class _FakeManagedProps:
 
 
 def _managed_reply(managed: dict):
-    """What `MessageBus.call` hands back for a GetManagedObjects call."""
     return types.SimpleNamespace(message_type=MessageType.METHOD_RETURN, body=[managed])
 
 
 class _FakeManagedBus:
-    """Enough ObjectManager to exercise untrust_unbonded's own decision."""
-
     def __init__(self, managed: dict, writes: list[tuple[str, bool]]) -> None:
         self._managed = managed
         self.writes = writes

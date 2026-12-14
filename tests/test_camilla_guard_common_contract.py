@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ownership/deploy contract for the two Camilla dead-pipe guards."""
-
 import os
 from pathlib import Path
 import subprocess

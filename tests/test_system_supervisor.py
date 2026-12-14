@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.control.system_supervisor (T5.2)."""
 from __future__ import annotations
 
 import asyncio
@@ -28,8 +27,6 @@ from tests._log_events import event_fields, event_records
 
 
 class _FakeSupervisor(SystemSupervisor):
-    """Drives `_tick` with scripted probe + reboot outcomes."""
-
     def __init__(self, **kw) -> None:
         # Never touch the real /var/lib/jasper from a unit test. A unique
         # temp path per instance keeps reboot-persistence isolated and lets

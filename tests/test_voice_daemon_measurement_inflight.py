@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""MEASURE_PAUSE's in-flight drain, and the output-episode ownership it trusts."""
 from __future__ import annotations
 
 import asyncio
@@ -64,8 +63,6 @@ class _Abort(BaseException):
 
 
 class _Hold:
-    """An awaitable step that announces it started, then waits for release."""
-
     def __init__(self, what: str) -> None:
         self.what = what
         self.started = asyncio.Event()
@@ -131,8 +128,6 @@ class _StuckGate:
 
 
 class _Content:
-    """Content-activity double counting what a turn's begin and cleanup call."""
-
     music_dbfs = None
 
     def __init__(self) -> None:
@@ -154,8 +149,6 @@ class _Content:
 
 
 class _Volume:
-    """Runs `on_measurement` for each guard change."""
-
     def __init__(self, on_measurement=None) -> None:
         self._on_measurement = on_measurement
 
@@ -198,8 +191,6 @@ class _Ducker:
 
 
 class _SpeakingCues(SpyCues):
-    """Spy whose dynamic text reaches the playout as cue PCM."""
-
     def __init__(self, tts: TtsPlayout) -> None:
         super().__init__()
         self._tts = tts
@@ -212,8 +203,6 @@ class _SpeakingCues(SpyCues):
 
 
 class _RemoteDuck:
-    """Fan-in's PROGRAM_DUCK verb on a worker thread, as the socket write runs."""
-
     def __init__(self, on_outcome: str, *, hold: bool = True) -> None:
         self._loop = asyncio.get_running_loop()
         self._on_outcome = on_outcome
@@ -285,7 +274,6 @@ def _count_failed_begin_cleanups(wl: WakeLoop, monkeypatch) -> list[None]:
 
 
 def _assert_turn_released(wl: WakeLoop, gate: _SpyGate) -> None:
-    """A failed or cancelled begin left nothing owned, released exactly once."""
     assert gate.end_calls == 1
     assert not gate.is_active
     assert wl._turns.output_episode is None

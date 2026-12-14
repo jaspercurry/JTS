@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Owner-scoped fan-in isolation and voice pause/resume contract."""
 from __future__ import annotations
 
 import asyncio
@@ -46,7 +45,6 @@ def _stub_measurement_gate(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def hold_calls(monkeypatch):
-    """Stub the third lease's transport, and hand the log to any test."""
     calls: list[tuple[str, dict]] = []
 
     async def fake_hold_command(path: str, body: dict) -> tuple[int, dict]:

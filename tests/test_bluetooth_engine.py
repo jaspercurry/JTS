@@ -254,7 +254,6 @@ def _engine(reasons: list[str]) -> BluetoothEngine:
 
 
 def _default_reconcile_engine() -> BluetoothEngine:
-    """Deliberately constructed with NO ``accessory_reconcile=``."""
     return _wire_fakes(BluetoothEngine())
 
 

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Repo-wide drift guard: env-file *values* go into awk via ENVIRON, never -v."""
 from __future__ import annotations
 
 import re

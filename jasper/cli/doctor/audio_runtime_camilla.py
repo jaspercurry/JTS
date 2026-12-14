@@ -34,7 +34,6 @@ from ._shared import (
     REASON_CAMILLA_CONFIG_UNREADABLE,
     REASON_CAMILLA_STATEFILE_UNREADABLE,
     group_writable_dir,
-    parked_ago,
     service_state_failure,
 )
 
@@ -71,7 +70,6 @@ REASON_RING_CHUNK_ABOVE_CAPACITY = "ring_chunk_above_capacity"
 
 REASON_CAMILLA_PARK_RECORD_UNREADABLE = "camilla_park_record_unreadable"
 REASON_CAMILLA_PARK_RECORD_UNINTELLIGIBLE = "camilla_park_record_unintelligible"
-REASON_CAMILLA_PARK_RECORD_STALE = "camilla_park_record_stale"
 REASON_CAMILLA_GRAPH_PARKED = "camilla_graph_parked"
 
 REASON_CAMILLA_STATEFILE_TOPOLOGY_MISMATCH = "camilla_statefile_topology_mismatch"
@@ -565,21 +563,13 @@ def check_audio_runtime_plan() -> CheckResult:
 
 @doctor_check(core=True)
 def check_camilla_recover_park() -> CheckResult:
-    """The core DSP graph is not parked by jasper-camilla-recover.
+    """The core DSP graph is not parked by ``jasper-recover`` (ADR-0487).
 
-    ``deploy/bin/jasper-camilla-recover`` parks the graph when its one bounded
-    recovery pass cannot bring it back (ADR-0175), and that park is TERMINAL for
-    the boot by design. Severity is ``fail``: the speaker emits NOTHING and no
-    automatic path recovers it. The record's own ``action=``/``re_arm=`` text is
-    surfaced verbatim rather than restated here. A park the unit's
-    ``ExecStartPost=`` already retired is named on the healthy row: the record
-    lives in ``/run``, so a graph that parked and came back would otherwise
-    leave this boot looking untroubled (R15, #4416).
-
-    A record that survives while jasper-camilla is ACTIVE reads as ``warn``
-    (stale), never ``fail``: the removal hook did not fire, but the graph
-    itself is producing sound (mirrors outputd's
-    ``check_outputd_failure_reconcile_park``).
+    A record while jasper-camilla is not active is a park: ``fail``, because
+    the speaker emits nothing. ``jasper-recover`` starts a crash park again
+    every 3 minutes and leaves a deliberate park (exit 78 or 66) alone. A
+    record while the unit is active again is ``ok``: the next sweep clears
+    it once the unit has stayed up 60 s.
     """
     label = "camilla recovery park"
 
@@ -587,24 +577,17 @@ def check_camilla_recover_park() -> CheckResult:
 
     state = camilla_recover_state.snapshot()
     status = state.get("status")
-    last_park = state.get("last_park")
+    journal = "Check journalctl -u jasper-recover@jasper-camilla.service.service."
 
     if status == "absent":
-        detail = "no core-graph recovery park this boot"
-        if isinstance(last_park, dict):
-            detail += (
-                f" (parked {parked_ago(last_park.get('parked_at'))}, since "
-                f"retired: {last_park.get('reason') or '?'})"
-            )
-        return CheckResult(label, "ok", detail)
+        return CheckResult(label, "ok", "no core-graph park this boot")
 
     if status == "unreadable":
         return CheckResult(
             label,
             "warn",
-            f"recovery park record at {state.get('path')} exists but could "
-            f"not be read ({state.get('error')}) — a park cannot be ruled "
-            "out. Check journalctl -u jasper-camilla-recover.",
+            f"park record at {state.get('path')} exists but could not be read "
+            f"({state.get('error')}) — a park cannot be ruled out. {journal}",
             reason=REASON_CAMILLA_PARK_RECORD_UNREADABLE,
         )
 
@@ -612,38 +595,24 @@ def check_camilla_recover_park() -> CheckResult:
         return CheckResult(
             label,
             "warn",
-            f"recovery park record at {state.get('path')} is present but "
-            "carries no reason (a truncated write) — a park cannot be ruled "
-            "out from it. Check journalctl -u jasper-camilla-recover.",
+            f"park record at {state.get('path')} cannot be parsed — a park "
+            f"cannot be ruled out. {journal}",
             reason=REASON_CAMILLA_PARK_RECORD_UNINTELLIGIBLE,
         )
 
     if evidence.unit_active(CAMILLA_SERVICE):
         return CheckResult(
             label,
-            "warn",
-            f"recovery park record at {state.get('path')} is stale — "
-            "jasper-camilla is running, so the unit's ExecStartPost removal "
-            "did not fire. Delete it; a later unrelated failure would "
-            "otherwise read as this park.",
-            reason=REASON_CAMILLA_PARK_RECORD_STALE,
+            "ok",
+            f"running again after a {state.get('reason')} park ({state.get('detail')})",
         )
 
     parts = [
-        f"PARKED — the core DSP graph was stopped after a failed recovery "
-        f"({state.get('reason')})",
+        f"PARKED ({state.get('reason')}) since {state.get('parked_utc')}",
+        str(state.get("detail")),
+        f"ACTION: {state.get('action')}",
+        f"RE-ARM: {state.get('re_arm')}",
     ]
-    parked_utc = state.get("parked_utc")
-    if parked_utc:
-        parts.append(f"at {parked_utc}")
-    for field, prefix in (
-        ("detail", ""),
-        ("action", "ACTION: "),
-        ("re_arm", "RE-ARM: "),
-    ):
-        value = state.get(field)
-        if value:
-            parts.append(f"{prefix}{value}")
     return CheckResult(
         label,
         "fail",

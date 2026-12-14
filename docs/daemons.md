@@ -12,7 +12,7 @@ Class `core` is the reboot class of ADR-0487 (see below); `std` is every other u
 | [`jasper-aec-bridge.service`](../deploy/systemd/jasper-aec-bridge.service) | XVF mic beam to voice daemon (†) | `jasper.cli.aec_bridge` | none (sends UDP 9876) | root | std | on-failure 5 s; 4 in 300 s; reboot at limit; watchdog 30 s |
 | [`jasper-bluetooth-web.service`](../deploy/systemd/jasper-bluetooth-web.service) | Bluetooth control page | `jasper.web.bluetooth_setup` | 127.0.0.1:8769 (socket) | jasper-web | std | on-failure 2 s; 20 in 600 s; watchdog 30 s |
 | [`jasper-camilla-crossover.service`](../deploy/systemd/jasper-camilla-crossover.service) | Second CamillaDSP, endpoint crossover | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1235 | root | std | on-failure 2 s; 5 in 60 s |
-| [`jasper-camilla.service`](../deploy/systemd/jasper-camilla.service) | Main CamillaDSP, always on | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1234 | root | std | always 2 s; 5 in 60 s, no reboot; `OnFailure=` camilla-recover |
+| [`jasper-camilla.service`](../deploy/systemd/jasper-camilla.service) | Main CamillaDSP, always on | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1234 | root | std | always 2 s; 5 in 60 s, no reboot; `OnFailure=` jasper-recover@ |
 | [`jasper-chat-web.service`](../deploy/systemd/jasper-chat-web.service) | Conversation history page | `jasper.web.chat_setup` | 127.0.0.1:8787 (socket) | jasper-web | std | on-failure 2 s; 20 in 600 s; watchdog 30 s |
 | [`jasper-control.service`](../deploy/systemd/jasper-control.service) | HTTP control API and restart broker | `jasper.control.server` | 0.0.0.0:8780 (code default); `/run/jasper-control/restart.sock` | jasper-control | std | on-failure 5 s; 4 in 300 s; reboot at limit; watchdog 30 s |
 | [`jasper-correction-web.service`](../deploy/systemd/jasper-correction-web.service) | Room correction wizard | `jasper.web.correction_setup` | 127.0.0.1:8770 (socket) | jasper-web | std | on-failure 2 s; 20 in 600 s; watchdog 30 s |
@@ -50,7 +50,6 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-aec-reconcile.service`](../deploy/systemd/jasper-aec-reconcile.service) | boot; udev, sound control add or remove | Reconcile mic and chip-AEC state |
 | [`jasper-audio-hardware-reconcile.service`](../deploy/systemd/jasper-audio-hardware-reconcile.service) | boot; udev, sound control change | Reconcile the output DAC role |
 | [`jasper-bootloop-guard.service`](../deploy/systemd/jasper-bootloop-guard.service) | boot | Disarm reboot-on-limit in a boot loop |
-| [`jasper-camilla-recover.service`](../deploy/systemd/jasper-camilla-recover.service) | `OnFailure=` of jasper-camilla | Capture evidence, recover CamillaDSP |
 | [`jasper-dac-init.service`](../deploy/systemd/jasper-dac-init.service) | boot | Pin the DAC mixer controls |
 | [`jasper-doctor-json.service`](../deploy/systemd/jasper-doctor-json.service) | on demand | Write doctor JSON for the dashboard |
 | [`jasper-fanin-coupling-auto.service`](../deploy/systemd/jasper-fanin-coupling-auto.service) | boot | Converge fan-in ring coupling |
@@ -58,6 +57,9 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-grouping-reconcile.service`](../deploy/systemd/jasper-grouping-reconcile.service) | boot | Reconcile multi-room grouping |
 | [`jasper-identity-reconcile.service`](../deploy/systemd/jasper-identity-reconcile.service) | boot; timer below | Snapshot the mDNS identity |
 | [`jasper-identity-reconcile.timer`](../deploy/systemd/jasper-identity-reconcile.timer) | 45 s after boot, then every 5 min | Starts the identity reconcile |
+| [`jasper-recover.service`](../deploy/systemd/jasper-recover.service) | timer below | Start failed units again |
+| [`jasper-recover.timer`](../deploy/systemd/jasper-recover.timer) | 5 min after boot, then every 3 min | Starts the recover sweep |
+| [`jasper-recover@.service`](../deploy/systemd/jasper-recover@.service) | `OnFailure=` of jasper-camilla | Record the park, capture ALSA evidence |
 | [`jasper-source-intent-reconcile.service`](../deploy/systemd/jasper-source-intent-reconcile.service) | boot; udev, Bluetooth adapter add | Reconcile local-source intent |
 | [`jasper-usb-network-plan.service`](../deploy/systemd/jasper-usb-network-plan.service) | boot | Gate the USB network address plan |
 | [`jasper-usbgadget.service`](../deploy/systemd/jasper-usbgadget.service) | boot | Compose the USB gadget |

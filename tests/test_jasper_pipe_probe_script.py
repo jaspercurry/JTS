@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behavior pins for scripts/jasper-pipe-probe."""
 from __future__ import annotations
 
 import importlib.machinery
@@ -27,7 +26,6 @@ RATE = 48_000
 
 
 def _load_module():
-    """Direct import for reassemble_records(), which has no CLI surface."""
     loader = importlib.machinery.SourceFileLoader("jasper_pipe_probe", str(SCRIPT))
     spec = importlib.util.spec_from_file_location("jasper_pipe_probe", str(SCRIPT), loader=loader)
     assert spec is not None and spec.loader is not None
@@ -182,7 +180,6 @@ def _record(payload: bytes) -> bytes:
 
 
 def _lo_pair(payload: bytes) -> bytes:
-    """One datagram as the AF_PACKET tap on "lo" sees it: twice."""
     return _record(payload) + _record(payload)
 
 
@@ -276,7 +273,6 @@ def test_capture_records_are_excised_against_the_tap_geometry(
 
 
 def _frame(payload: bytes, *, proto: int = 17, dport: int = 9891, frag: int = 0) -> bytes:
-    """A loopback Ethernet frame carrying `payload` to `dport`."""
     udp_len = len(payload) + 8
     ip = (
         bytes([0x45, 0x00])

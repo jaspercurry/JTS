@@ -777,7 +777,6 @@ class _SubscriptionBus:
 
 
 async def _wait_until(predicate, *, what: str, timeout: float = 5.0) -> None:
-    """Bounded wait — never spin forever if the subscription wedges."""
     deadline = time.monotonic() + timeout
     while not predicate():
         assert time.monotonic() < deadline, f"timed out waiting for {what}"

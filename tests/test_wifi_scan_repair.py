@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for Pi 5 Wi-Fi scan suppression repair helpers."""
 from __future__ import annotations
 
 import json
@@ -182,14 +181,11 @@ def test_cli_json_reports_repair_result(tmp_path, monkeypatch, capsys):
 
 
 def _nlmsg(nlmsg_type: int, payload: bytes = b"") -> bytes:
-    """Pack one netlink message of ``nlmsg_type`` with ``payload``."""
     length = 16 + len(payload)
     return struct.pack("IHHII", length, nlmsg_type, 0, 0, 0) + payload
 
 
 class _FakeNetlinkSocket:
-    """A fake AF_NETLINK socket for driving send_crit_proto_stop()."""
-
     def __init__(self, recv_frames, *, repeat_last: bool = False):
         self._frames = list(recv_frames)
         self._repeat_last = repeat_last
