@@ -7,7 +7,7 @@ The [ADR index](adr/README.md) records stable scope, and command help owns the
 supported calls and inputs.
 
 The old commissioning capture host and summed-graph lane are retired
-([ADR-0197](adr/0197-the-commissioning-capture-stack-is-deleted.md),
+([ADR-0288](adr/0288-the-v1-commissioning-lane-is-deleted.md),
 [ADR-0230](adr/0230-the-summed-graph-commissioning-lane-is-deleted.md)). Their
 records and readers do not establish a current capture route. The wired
 crossover path replaces the phone relay
