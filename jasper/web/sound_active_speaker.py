@@ -588,22 +588,26 @@ def _applied_rear_reason(section: Any) -> str:
 
 def _cardioid_compare_payload(*, cached_only: bool = False) -> dict[str, Any]:
     from jasper.active_speaker.baseline_profile import applied_layer_names, load_applied_baseline_profile_state  # lazy: numpy startup cost
+    from jasper.active_speaker.tuning_status import rear_basis_stale  # lazy: numpy startup cost
 
     applied = load_applied_baseline_profile_state()
     layers = applied_layer_names(applied)
+    rear = (applied or {}).get("recomposition_snapshot", {}).get("rear_calibration", {})
     topology = load_output_topology()
     reason = ("follower" if bonded_follower_active() else
               "no_rear_output" if not any(c.output_variant == "rear"
                   for g in topology.speaker_groups for c in g.channels) else
               "no_applied_profile" if not applied else
               "no_rear_layer" if not layers["rear"] else
-              _applied_rear_reason(applied["recomposition_snapshot"]["rear_calibration"]))
+              _applied_rear_reason(rear))
+    stale = rear_basis_stale(rear) if not reason else None
     session = audition_summary()
     if session and session["layer"] != AUDITION_LAYER_REAR_COMPARE:
         session = None
     return {"available": not reason, "reason": reason,
             "state": session["state"] if session else "normal",
             "tune": {"label": "Current tune", "layers": [k for k, v in layers.items() if v],
-                     "applied_at": (applied or {}).get("applied_at")},
+                     "applied_at": (applied or {}).get("applied_at"),
+                     **({"rear_basis_stale": stale} if stale else {})},
             "level_match": rear_compare_level(cached_only=cached_only),
             "expires_in_s": session["expires_in_s"] if session else None}

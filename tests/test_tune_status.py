@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from jasper.active_speaker import baseline_profile, candidate_parts, state_paths, tuning_status
+from jasper.active_speaker import rear_recipe as rear_recipe_mod
 from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.bundles import SESSIONS_DIR_ENV, open_bundle
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
@@ -503,6 +504,34 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     assert answer["next"][0]["person"]
     assert packet_builder == []
     assert _tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("toe_in_degrees", [0.0, 25.0])
+def test_status_discloses_a_rear_tune_fitted_to_another_cabinet_and_the_call_that_refits_it(
+        tmp_path, monkeypatch, capsys, toe_in_degrees):
+    topology = mono_output_topology()
+    group, = topology.speaker_groups
+    channel = replace(group.channels[0], output_variant="rear", physical_output_index=2)
+    topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, channel)),))
+    monkeypatch.setattr(tuning_status, "load_output_topology", lambda: topology)
+    cabinet = DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0, cabinet_width_m=0.2,
+                               cabinet_height_m=0.35, cabinet_depth_m=0.22, toe_in_degrees=0.0)
+    rear = rear_recipe_mod.rear_recipe(cabinet, sides=1, sample_rate=48000)
+    profile = _applied_anchor(layers=("speaker", "rear"))
+    _write_profile(tmp_path, monkeypatch, {**profile, "recomposition_snapshot": {
+        **profile.get("recomposition_snapshot", {}), "rear_calibration": rear}})
+    replace(cabinet, toe_in_degrees=toe_in_degrees).save(tmp_path / "geometry.json")
+
+    code, answer = _tune([], capsys)
+
+    stale = answer["tune"].get("rear_basis_stale")
+    assert code == 0
+    if not toe_in_degrees:
+        assert stale is None and not any(_local(one["call"])[:2] == ["fit", "rear"] for one in answer["next"])
+        return
+    assert stale["code"] == rear_recipe_mod.REAR_BASIS_STALE
+    assert stale["changed"] == [{"field": "toe_in_degrees", "was": 0.0, "now": toe_in_degrees}]
+    assert _local(answer["next"][0]["call"]) == ["fit", "rear", "--out", "<document.json>"]
 
 
 @pytest.mark.parametrize("count", [2, 35])

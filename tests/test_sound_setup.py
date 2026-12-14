@@ -4239,12 +4239,15 @@ def test_cardioid_compare_availability_contract(tmp_path, monkeypatch, reason):
     level = {"status": "matched", "trim_db": 1.2, "louder": "on", "reason": "",
              "round_id": "pair", "banked_at": "2026-09-20T12:00:00Z"}
     monkeypatch.setattr(sound_active_speaker, "rear_compare_level", lambda **kwargs: level)
+    stale = {"code": "rear_basis_stale"}
+    monkeypatch.setattr("jasper.active_speaker.tuning_status.rear_basis_stale", lambda document: stale)
     payload = _get_json(tmp_path, "/cardioid-compare")
     assert payload == {
         "available": not reason, "reason": reason, "state": "normal",
         "tune": {"label": "Current tune", "layers": [] if applied is None else
                  ["driver"] if reason == "no_rear_layer" else ["driver", "rear"],
-                 "applied_at": applied["applied_at"] if applied else None},
+                 "applied_at": applied["applied_at"] if applied else None,
+                 **({} if reason else {"rear_basis_stale": stale})},
         "level_match": level,
         "expires_in_s": None,
     }

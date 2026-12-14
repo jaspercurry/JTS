@@ -41,6 +41,9 @@ REAR_WALL_DIP_BELOW_BAND = "rear_wall_dip_below_band"
 REAR_CABINET_IS_A_TOWER = "rear_cabinet_is_a_tower"
 REAR_BAND_TOP_LOW = "rear_band_top_low"
 REAR_PATTERN_FACTOR_HELD = "rear_pattern_factor_held"
+REAR_BASIS_STALE = "rear_basis_stale"
+#: A declared input that differs from the applied document's by less than this is the same (m, degrees).
+BASIS_TOLERANCE = 5e-4
 #: Each brief field, and where the recipe takes it from when the brief does not set it.
 BRIEF_DEFAULTS = {
     "path_m": "cabinet_depth_m + 0.69 x sqrt(4 x cabinet_width_m x cabinet_height_m / pi)",
@@ -52,12 +55,13 @@ BRIEF_DEFAULTS = {
 BRIEF_KEYS = frozenset(BRIEF_DEFAULTS)
 _POSITIVE_BRIEF_KEYS = ("handover_hz", "top_hz", "path_m")
 _CABINET = ("cabinet_width_m", "cabinet_height_m", "cabinet_depth_m")
+#: The declared inputs each brief field is computed from when the brief does not set it.
+BRIEF_INPUTS = {"path_m": _CABINET, "r": ("toe_in_degrees", "sides")}
 
 
 def rear_recipe_undeclared(geometry: DeclaredGeometry | None, brief: Mapping[str, float] | None = None) -> list[str]:
     """Each declared field the recipe needs that ``geometry`` lacks and ``brief`` does not override."""
-    brief = brief or {}
-    needed = (() if "path_m" in brief else _CABINET) + (() if "r" in brief else ("toe_in_degrees",))
+    needed = [name for key, names in BRIEF_INPUTS.items() if key not in (brief or {}) for name in names if name != "sides"]
     return [name for name in needed if getattr(geometry, name, None) is None]
 
 
@@ -129,6 +133,28 @@ def rear_recipe_advice(basis: Mapping[str, Any], cabinet_back_wall_m: float | No
 def null_degrees(r: float) -> float | None:
     """The bearing of the pair's null off the front, degrees: where cos = -r; none outside -1 to 1."""
     return round(math.degrees(math.acos(-r)), 1) if -1.0 <= r <= 1.0 else None
+
+
+def rear_basis_changes(document: Mapping[str, Any] | None, geometry: DeclaredGeometry | None,
+                       sides: int | None) -> list[dict[str, Any]]:
+    """Each input of the recipe's ``document`` whose declared value today is not the one it was computed from.
+
+    An input feeding only a brief field the document overrode is not compared; a document whose ``basis`` lacks
+    the recipe's inputs (one the recipe did not write) has none."""
+    basis = (document or {}).get("basis") or {}
+    if not {"overridden", *(name for names in BRIEF_INPUTS.values() for name in names)} <= set(basis):
+        return []
+    now = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")} | {"sides": sides}
+    overridden = set(basis.get("overridden") or ())
+    return [{"field": name, "was": basis.get(name), "now": now[name]}
+            for key, names in BRIEF_INPUTS.items() if key not in overridden for name in names
+            if not _same(basis.get(name), now[name])]
+
+
+def _same(was: Any, now: Any) -> bool:
+    if isinstance(was, (int, float)) and isinstance(now, (int, float)):
+        return math.isclose(was, now, rel_tol=0.0, abs_tol=BASIS_TOLERANCE)
+    return was == now
 
 
 def _brief(raw: Any) -> dict[str, float]:

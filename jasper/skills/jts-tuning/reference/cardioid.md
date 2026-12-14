@@ -36,6 +36,8 @@ The null is where cos θ = −`r`. The default, cos(toe-in + seat angle) held at
 - `rear_band_top_low`: a large cabinet has a lower top. `rear_cabinet_is_a_tower`:
   the path model is for bookshelf shapes. Neither is an error.
 - `rear_pattern_factor_held`: toe-in plus seat angle is past 60°; `r` is 0.5.
+- `rear_basis_stale` (in `status`): a cabinet size or the toe-in changed since
+  `fit rear`. Run `fit rear` again; no microphone is needed.
 
 ## How exact it must be
 
