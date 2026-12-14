@@ -195,7 +195,7 @@ _apply_jts_mglru() {
 # system for changes to take effect."
 # Must equal jasper.platform.memory_policy.ZRAM_TARGET_PERCENT (and
 # deploy/rpi-swap/50-jts.conf's RamMultiplier), which jasper-doctor's
-# check_zram_size_ratio derives its warn bound from. Shell cannot import the
+# installed-settings drift row derives its warn bound from. Shell cannot import the
 # Python owner, so tests/test_memory_policy.py pins this literal to it.
 _ZRAM_TARGET_PERCENT=50
 
