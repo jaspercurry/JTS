@@ -6,79 +6,9 @@
 
 from __future__ import annotations
 
-import numpy as np
-from dataclasses import replace
-from jasper.active_speaker.crossover_v2.planning import analysis_json as _analysis_json
 from jasper.active_speaker.crossover_v2.refusal_copy import (
     REASON_REGISTRY,
 )
-from jasper.audio_measurement.program_analysis import ProgramAnalysis
-from jasper.audio_measurement.program_analysis.model import CrossoverCandidate, DriftEstimate
-from tests.crossover_v2_fixtures import (
-    _alignment,
-)
-
-
-def test_analysis_json_round_trips_trim_band_average_db():
-    """#1667 evidence round-trip: `_analysis_json`'s frozen fingerprint
-    carries `trim_band_average_db` alongside the applied `trim_db`, rounded
-    the same way, so replay/forensics can always compare the two — even
-    when the candidate predates this field (`None` passthrough)."""
-    freqs = np.linspace(100.0, 20000.0, 64)
-    cand = CrossoverCandidate(
-        trim_db={"woofer": 0.0, "tweeter": -0.0754},
-        polarity="normal", delay_us=150.0,
-        predicted_ripple_db=0.03, confidence=0.9,
-        trim_band_average_db={"woofer": 0.0, "tweeter": -9.4754},
-    )
-    analysis = ProgramAnalysis(
-        phase="measure", stimulus_id="p1", locations=(),
-        drift=DriftEstimate(
-            epsilon_ppm=1.0, max_residual_samples=0.0,
-            glitch_detected=False,
-        ),
-        alignment=_alignment(), candidate=cand,
-        predicted_sum=(freqs, np.zeros_like(freqs)),
-        glitch_detected=False,
-    )
-    evidence = _analysis_json(analysis)
-    assert evidence["trim_db"] == {"woofer": 0.0, "tweeter": -0.0754}
-    assert evidence["trim_band_average_db"] == {"woofer": 0.0, "tweeter": -9.4754}
-
-    # Legacy/pre-#1667 construction site: candidate has no evidence field.
-    legacy_cand = CrossoverCandidate(
-        trim_db={"woofer": 0.0, "tweeter": -2.211}, polarity="normal",
-        delay_us=150.0, predicted_ripple_db=0.8, confidence=0.8,
-    )
-    legacy_analysis = replace(analysis, candidate=legacy_cand)
-    legacy_evidence = _analysis_json(legacy_analysis)
-    assert legacy_evidence["trim_db"] == {"woofer": 0.0, "tweeter": -2.211}
-    assert legacy_evidence["trim_band_average_db"] is None
-
-    # **The swept drift table this fixture's verdicts come from** (R10a, #1817),
-    # kept because it is what makes the acceptance above readable. Measured by
-    # sweeping the forced drift and reading
-    # ``event=correction.crossover_v2_prediction_gate`` with the pre-2b policy,
-    # so every row is the COMMITTED SCAN being graded (baseline 0.957 dB rms in
-    # every row; the floor is 0.5 dB):
-    #
-    #   drift dB     0      1      2      3       4       5       6      7      8
-    #   improve  +0.657 +0.657 +0.657 +0.657  -0.324  -0.688  -1.087 -1.524 -1.998
-    #   verdict   accept accept accept accept  refuse  refuse  refuse refuse refuse
-    #
-    # The gate DISCRIMINATES on this fixture: a correct trim ships, a mistrim of
-    # 4 dB or more is caught as the regression it is. Under the flat target it
-    # refused at every drift including 0.0 (-0.293 dB), because the fit's own
-    # crossover-fighting cuts made even an untouched trim fail to beat its
-    # baseline — the gate could not tell a wild trim from a good one.
-    #
-    # The last two columns are what #2291 removed from the shipping path: past
-    # the 6.0 dB margin the pair no longer reaches this gate at all, because it
-    # is no longer the committed pair. The gate stays as the backstop for the
-    # 0-6 dB band, where a scan is still trusted to polish.
-
-
-# PR-L4 item 2 — spec-grade the prediction before auto-apply
 
 
 def test_the_accountability_reasons_are_gone_from_the_registry():

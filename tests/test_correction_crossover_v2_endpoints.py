@@ -42,6 +42,10 @@ from tests.active_speaker_fixtures import empty_protection, mono_output_topology
 from jasper.audio_measurement.calibration import CalibrationCurve
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import V2ConductorContext
+from jasper.active_speaker import design_draft
+from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
+from jasper.audio_routes import output_topology_store
+from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
     PHASE_MEASURE,
@@ -52,7 +56,7 @@ from jasper.active_speaker.crossover_v2.capture_plan import (
     POSITION_BATCH_SIZE_KEY,
     POSITION_BATCH_START_KEY,
 )
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams, V2RecordPublishers
+from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
 from jasper.active_speaker.run_request import RunRequest, resolve_plan
 from jasper.active_speaker import crossover_envelope_v2 as v2projection, plan_run
 from jasper.active_speaker import baseline_profile
@@ -383,7 +387,6 @@ def _rearm_conductor(session_id: str, *, index_phase_map: dict) -> Any:
         session_volume_db=SESSION_VOLUME_DB,
         seams=V2FlowSeams(
             analyze=lambda *a, **k: None,
-            records=V2RecordPublishers(check=lambda *a, **k: None),
         ),
         driver_spacing_m=0.15,
         index_phase_map=index_phase_map,
@@ -433,7 +436,6 @@ def _rearm_conductor_for_persist(session_id: str, index_phase_map: dict, **kwarg
         session_volume_db=SESSION_VOLUME_DB,
         seams=V2FlowSeams(
             analyze=lambda *a, **k: None,
-            records=V2RecordPublishers(check=lambda *a, **k: None),
         ),
         driver_spacing_m=0.15,
         index_phase_map=index_phase_map,
@@ -449,7 +451,7 @@ def test_prepare_refuses_when_volume_needs_recovery():
     v2volume.set_volume_plan_for_tests(_NeedsRecovery())
     with pytest.raises(refusal_copy.CrossoverV2Refused) as excinfo:
         v2host.prepare_v2_session(
-            _inline_body(), status={}, run_async=None, camilla_factory=None
+            _inline_body(), status={}, camilla_factory=None
         )
     assert excinfo.value.code == refusal_copy.REASON_VOLUME_UNRESOLVED
     assert correction_runtime.refusal_envelope(excinfo.value)["next_action"]["id"] == "recover_volume"
@@ -460,7 +462,7 @@ def test_prepare_refuses_when_volume_needs_recovery():
 def test_session_requires_a_request(body):
     from jasper.web.correction_runtime import refusal_envelope
     with pytest.raises(refusal_copy.CrossoverV2Refused) as caught:
-        v2host.prepare_v2_session(body, status={}, run_async=None, camilla_factory=None)
+        v2host.prepare_v2_session(body, status={}, camilla_factory=None)
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == "program_plan_shape_invalid"
     assert envelope["next_action"]
@@ -480,7 +482,7 @@ def test_session_open_refuses_the_preflight_candidate_code(monkeypatch):
     monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(plan))
     with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
         v2host.prepare_v2_session({"request": {"program": "room", "candidates": ["unbanked"]}},
-                                  status={}, run_async=None, camilla_factory=None)
+                                  status={}, camilla_factory=None)
     assert exc.value.code == "not_found"
     assert refusal_copy_for(exc.value.code)[1]
 
@@ -505,7 +507,24 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
         lambda *_: pytest.fail("bundle opened before protection preflight"),
     )
     with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
-        v2host.prepare_v2_session(_inline_body(), status={}, run_async=None, camilla_factory=None)
+        v2host.prepare_v2_session(_inline_body(), status={}, camilla_factory=None)
+    assert refused.value.code == "driver_protection_invalid"
+    assert correction_runtime.refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
+
+
+def test_prepare_refuses_two_sides_with_different_floors_before_bundle(monkeypatch):
+    """ADR-0477: through the real context, before the bundle opens and before anything plays."""
+    class _Ready:
+        needs_recovery = False
+
+    topology, view, status = stereo_declaration(floors=(3500.0, 2500.0))
+    v2volume.set_volume_plan_for_tests(_Ready())
+    monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
+    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
+    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
+    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda *_: pytest.fail("bundle opened"))
+    with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+        v2host.prepare_v2_session(_inline_body(), status=status, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
     assert correction_runtime.refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
 
@@ -1085,7 +1104,7 @@ def _linearization_summary(linearization=None, *, analysis=None):
             or {
                 "alignment_confidence": 0.9,
                 "predicted_ripple_db": 1.1,
-                "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4},
+                "trim_db": {"woofer": 0.0, "tweeter": -12.4},
             },
             source_preset=_preset(),
             role_attenuations_db={"woofer": 0.0, "tweeter": -2.0},
@@ -1458,7 +1477,7 @@ def _run6_measured_candidate(preset):
         ),
         analysis={"epsilon_ppm": 29.924, "predicted_ripple_db": 29.6952,
               "alignment_confidence": 0.82,
-              "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4}},
+              "trim_db": {"woofer": 0.0, "tweeter": -12.4}},
         source_preset=preset,
         role_attenuations_db={"tweeter": -13.0327, "woofer": 0.0},
         alignment=MeasuredCrossoverAlignment(
@@ -2006,7 +2025,7 @@ def _prior_measured_candidate(preset):
         program_id="prog-prior-1",
         analysis={"epsilon_ppm": 5.0, "predicted_ripple_db": 1.2,
               "alignment_confidence": 0.82,
-              "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4}},
+              "trim_db": {"woofer": 0.0, "tweeter": -12.4}},
         source_preset=preset,
         role_attenuations_db={"tweeter": -2.0, "woofer": 0.0},
         alignment=MeasuredCrossoverAlignment(
@@ -2130,80 +2149,6 @@ def test_v2_session_start_refuses_by_name_when_draft_cannot_produce_a_ready_prev
 
     with pytest.raises(refusal_copy.CrossoverV2Refused, match="not ready for measurement"):
         ensure_crossover_preview_ready()
-
-
-class _RecordingEvidenceStore:
-    """Minimal stand-in for the commissioning evidence store."""
-
-    session_id = "bundle-session"
-
-    def __init__(self) -> None:
-        self.published: list[tuple[str, dict]] = []
-
-    def publish_json_artifact(self, relpath, payload):
-        self.published.append((relpath, payload))
-        return SimpleNamespace(fingerprint="fp-check", byte_size=0)
-
-    def identify_artifact(self, relpath):
-        return SimpleNamespace(relative_path=relpath, fingerprint="fp-check")
-
-
-def test_check_evidence_artifact_carries_the_per_role_level_solve():
-    """`check.json` is the session's durable record of what MEASURE was about
-    to be played at."""
-    from jasper.audio_measurement.program_analysis import GainPlan
-    from jasper.audio_measurement.program_analysis.model import RoleGainSolve
-
-    store = _RecordingEvidenceStore()
-    publish_check, refs = v2evidence.bind_evidence_publishers(
-        store, "capture-session", asyncio.run
-    )
-    plan = GainPlan(
-        gain_db={"woofer": -19.0, "tweeter": -31.0},
-        predicted_peak_dbfs=-19.0,
-        snr_floor_ok=True,
-        role_solves={
-            "tweeter": RoleGainSolve(
-                role="tweeter", gain_db=-31.0, flat_target_gain_db=-13.0,
-                bound_by="room_snr", band_hz=(1500.0, 20000.0),
-                ambient_dbfs=-72.0, required_snr_db=41.0,
-                required_capture_dbfs=-31.0,
-            ),
-        },
-    )
-    publish_check(plan, {"bands": [{"band_id": "mid", "level_dbfs": -72.0}]})
-
-    assert refs["check_artifact"] == "fp-check"
-    (relpath, raw_payload), = store.published
-    assert relpath == "crossover_v2/capture-session/check.json"
-    # Round-trips as JSON — the evidence store re-opens what it writes.
-    payload = json.loads(json.dumps(raw_payload))
-    assert payload["gain_plan_db"] == {"woofer": -19.0, "tweeter": -31.0}
-    tweeter = payload["role_solves"]["tweeter"]
-    assert tweeter["bound_by"] == "room_snr"
-    assert tweeter["reduction_db"] == pytest.approx(18.0)
-    assert tweeter["ambient_dbfs"] == pytest.approx(-72.0)
-    assert tweeter["band_hz"] == [1500.0, 20000.0]
-
-
-def test_check_evidence_artifact_tolerates_a_plan_without_solves():
-    """A legacy plan carries no ``role_solves``; the artifact publishes an
-    empty map rather than failing — and an empty map is "no derivation
-    published", never a claim that nothing moved."""
-    from jasper.audio_measurement.program_analysis import GainPlan
-
-    store = _RecordingEvidenceStore()
-    publish_check, _refs = v2evidence.bind_evidence_publishers(
-        store, "capture-session", asyncio.run
-    )
-    publish_check(
-        GainPlan(
-            gain_db={"woofer": -11.0}, predicted_peak_dbfs=-11.0, snr_floor_ok=True,
-        ),
-        {"bands": []},
-    )
-    (_relpath, payload), = store.published
-    assert payload["role_solves"] == {}
 
 
 def _bank_candidate(monkeypatch, tmp_path, candidate) -> None:
@@ -2393,7 +2338,7 @@ def _inline_prepared(monkeypatch, tmp_path, body=None):
     v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
     store = _bundle_store(tmp_path)
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _: (store, store.session_id))
-    return v2host.prepare_v2_session(body or _inline_body(), status={}, run_async=_bg_run_async, camilla_factory=None), store
+    return v2host.prepare_v2_session(body or _inline_body(), status={}, camilla_factory=None), store
 
 
 def test_a_branch_pair_this_box_never_declared_refuses_by_name(monkeypatch, tmp_path):
@@ -2438,17 +2383,48 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
     body = {"request": {"program": "room/seat", "layout": "room_quick"}, **word}
 
     if code is None:
-        prepared = v2host.prepare_v2_session(body, status={}, run_async=_bg_run_async, camilla_factory=None)
+        prepared = v2host.prepare_v2_session(body, status={}, camilla_factory=None)
         assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION and opened
         return
     with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
-        v2host.prepare_v2_session(body, status={}, run_async=_bg_run_async, camilla_factory=None)
+        v2host.prepare_v2_session(body, status={}, camilla_factory=None)
     assert (exc.value.code, exc.value.next_action) == (code, REASON_REGISTRY[code].next_action)
     assert not opened
 
 
+def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monkeypatch, tmp_path):
+    """ADR-0465: the plan reads the declared tune without a write; the door banks it, so the run finds it by id."""
+    from jasper.active_speaker import preflight_live
+    from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
+    from jasper.active_speaker.candidate_parts import tuning_base
+    from jasper.audio_routes.output_topology_store import save_output_topology
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.test_preflight import ready_facts
+
+    save_output_topology(mono_output_topology(), tmp_path / "output_topology.json")
+    (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
+    for name, path in (("JASPER_OUTPUT_TOPOLOGY_PATH", "output_topology.json"),
+                       ("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", "sessions"),
+                       ("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", "applied.json"),
+                       ("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", "draft.json")):
+        monkeypatch.setenv(name, str(tmp_path / path))
+    declared = tuning_base(bank=False)[0]
+    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
+        plan, declared_target_ids=tuple(kwargs["context"].role_targets), roles_bands=kwargs["context"].roles_bands,
+        candidates={declared.fingerprint: declared.candidate}))
+    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
+    v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
+    store = _bundle_store(tmp_path / "bundle")
+    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _: (store, store.session_id))
+    with pytest.raises(CandidateBankRefusal):
+        find_banked_candidate(declared.fingerprint)
+    v2host.prepare_v2_session({"request": {**_inline_body()["request"], "candidates": ["base", declared.fingerprint]}},
+                              status={}, camilla_factory=None)
+    assert find_banked_candidate(declared.fingerprint).candidate == declared.candidate
+
+
 @pytest.mark.parametrize("prior_capture", [None, {"status": "complete", "kind": "crossover_v2:session"}])
-def test_inline_session_creation_persists_the_plan_and_holds_nothing(monkeypatch, tmp_path, prior_capture):
+def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capture):
     from jasper.web import correction_capture
 
     monkeypatch.setattr(correction_capture, "_capture_slot", prior_capture)
@@ -2456,7 +2432,7 @@ def test_inline_session_creation_persists_the_plan_and_holds_nothing(monkeypatch
     monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", lambda: pytest.fail("live mic admission before join"))
     monkeypatch.setattr("jasper.active_speaker.crossover_v2.door._measurement_claim", lambda: pytest.fail("claim before join"))
     before = v2state.load_v2_state()
-    prepared, store = _inline_prepared(monkeypatch, tmp_path)
+    prepared, _ = _inline_prepared(monkeypatch, tmp_path)
     kind = correction_capture.CaptureKind(
         label=prepared.label, open=prepared.open, run_and_consume=prepared.run_and_consume,
         position_gate=prepared.position_gate, session_id=prepared.session_id,
@@ -2480,9 +2456,7 @@ def test_inline_session_creation_persists_the_plan_and_holds_nothing(monkeypatch
     })
     assert env["round_lines"]
     assert env["capture"]["join"] == result["join"]
-    plan = store.reopen_json_artifact(store.identify_artifact(f"evidence/v1/artifacts/crossover_v2/{prepared.session_id}/plan.json"))
-    resolved = resolve_plan(RunRequest.from_mapping(_inline_body()["request"]), targets=lambda: ())
-    assert plan == json.loads(json.dumps(resolved.to_dict()))
+    plan = resolve_plan(RunRequest.from_mapping(_inline_body()["request"]), targets=lambda side: ()).to_dict()
     # A saved level sets no level: the run finds its own (ADR-0403 §4).
     assert (plan["level"]["level_db"], plan["level_source"]) == (None, "program_default")
     assert v2state.load_v2_state() == before
@@ -2506,7 +2480,7 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     from tests.test_correction_crossover_v2_wired import _device
     from tests.test_preflight import ready_facts
 
-    prepared, store = _inline_prepared(monkeypatch, tmp_path)
+    prepared, _ = _inline_prepared(monkeypatch, tmp_path)
     _own_the_fader(monkeypatch, _FakeVolCam(-30))
     from jasper.active_speaker.session_volume_plan import SessionVolumePlan
 
@@ -2524,8 +2498,6 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     opened = prepared.open()
     assert opened.pi_session.session_id == prepared.session_id
     assert not bound["door"].is_open
-    assert json.loads(json.dumps(bound["request"].to_dict())) == store.reopen_json_artifact(
-        store.identify_artifact(f"evidence/v1/artifacts/crossover_v2/{prepared.session_id}/plan.json"))
     assert prepared.join_spec.capture_plan.capture_target == len(bound["captures"])
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 
@@ -2714,7 +2686,7 @@ def test_document_apply_keeps_timing_only_when_alignment_is_inherited(monkeypatc
     profile_path.write_text(json.dumps(profile))
     base = candidate_from_applied_profile(topology, load_applied_baseline_profile_state())
     sections = {"driver": {}, **({"alignment": {}} if clear_alignment else {})}
-    document = {"kind": "jts_prescription", "schema": 1, "base": "saved",
+    document = {"kind": "jts_prescription", "schema": 1,
                 "sections": sections, "rationale": "Reset driver tuning."}
     candidate = judge_prescription_document(
         document, base=BankedCandidate(base, "", "", profile_path),
@@ -2752,7 +2724,7 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
             exc.code = None
             raise exc
         if fault == "malformed":
-            monkeypatch.setattr("jasper.active_speaker.measurement_emit.confirmed_protection_sections", refuse)
+            monkeypatch.setattr("jasper.active_speaker.branch_chain.confirmed_protection_sections", refuse)
         else:
             monkeypatch.setattr(v2apply, "compile_tuning_graph", refuse)
     if fault in {"live_floor", "identity"}:

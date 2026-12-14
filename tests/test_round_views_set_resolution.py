@@ -10,9 +10,10 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.crossover_v2 import room_views
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.active_speaker.crossover_v2.room_prescription import read_room_median
 from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
 from jasper.active_speaker.bundles import mark_state
@@ -26,7 +27,8 @@ from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
 from jasper.audio_measurement.program import stimulus_shape_id
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.cli._report import render_report
-from jasper.cli.round_views import build_parser, main, run_bookkeeping
+from jasper.cli import tune
+from jasper.cli.round_views import run_bookkeeping
 from jasper.cli.round_views._common import RoundSetRefused, resolve_set
 from tests.crossover_v2_banked_round import bank_seat_round, SEAT_GRID_HZ
 from tests.crossover_v2_fixtures import bank_capture_round
@@ -68,7 +70,7 @@ def test_set_selects_manifest_takes_and_files_its_own_artifact(two_sets, capsys,
     assert selected.capture_basis == group["capture_basis"]
     assert selected.takes == tuple(group["takes"])
     assert selected.selected_ids == tuple(take["take_id"] for take in group["takes"] if take["selected"])
-    assert main(["room", str(root), "--set", group["set_id"]]) == 0
+    assert tune.main(["view", "room", "--round", str(root), "--set", group["set_id"]]) == 0
     answer, document = artifact_answer(capsys)
     doc = document["median"]
     assert answer["out"] == str(root / f"room-{group['set_id'][:12]}.json")
@@ -76,7 +78,7 @@ def test_set_selects_manifest_takes_and_files_its_own_artifact(two_sets, capsys,
     # Each graph's set levels itself, so its evidence names the stimulus's shape too (ADR-0423).
     played, = {stimulus_shape_id(record["program"]) for _, record in measurement_documents(round_inputs(root).session_dir)}
     assert doc["evidence"]["basis"] == {**group["capture_basis"], "stimulus_shape_id": played}
-    assert main(["room-grade", str(root), "--set", group["set_id"]]) == 0
+    assert tune.main(["view", "room-grade", "--round", str(root), "--set", group["set_id"]]) == 0
     _, grade = artifact_answer(capsys)
     assert grade["room"] == answer["out"]
     assert grade["evidence"] == doc["evidence"]
@@ -100,13 +102,15 @@ def test_manifest_refusals_keep_registry_codes(two_sets, capsys, case, reason):
         manifest["finalized"] = False
         path.write_text(json.dumps(manifest))
     flag = [] if case == "ambiguous" else ["--set", "unknown" if case == "unknown" else manifest["sets"][0]["set_id"]]
-    assert main(["room", str(root), *flag]) == 1
+    assert tune.main(["view", "room", "--round", str(root), *flag]) == 1
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["status"], answer["reason"]) == ("refused", reason)
+    assert (answer["status"], answer["code"]) == ("refused", reason)
     assert reason in REASON_REGISTRY
+    if case in ("unknown", "ambiguous"):
+        assert answer["next"][0]["call"] == tune_call("facts", "--round", root.name, installed=True)
     assert not list(root.glob("room*.json"))
     if case == "ambiguous":
-        assert answer["detail"]["sets"] == [
+        assert answer["evidence"]["sets"] == [
             {"set_id": group["set_id"], "candidate_id": group["capture_basis"].get("candidate_id"),
              "role": group["capture_basis"]["role"], "take_count": sum(take["selected"] for take in group["takes"])}
             for group in manifest["sets"]
@@ -121,7 +125,7 @@ def test_finalized_one_set_needs_no_selector(tmp_path, capsys, status):
     manifest["status"] = status
     (directory / RUN_MANIFEST_FILENAME).write_text(json.dumps(manifest))
     assert resolve_set(round_inputs(root)).set_id == manifest["sets"][0]["set_id"]
-    assert main(["room", str(root)]) == 0
+    assert tune.main(["view", "room", "--round", str(root)]) == 0
     answer, _ = artifact_answer(capsys)
     assert Path(answer["out"]).name == "room.json"
 
@@ -135,16 +139,15 @@ _SPEAKER = {"directivity", "delay-landscape", "distortion", "classify-features"}
     ("room", {"room", "room-grade"} | _BASS, _SPEAKER),
     ("bass", _BASS, _SPEAKER | {"room", "room-grade"}),
 ])
-def test_catalog_lists_a_rounds_views_for_its_programs_only(tmp_path, capsys, program, listed, excluded):
-    """A round's catalog lists the views of its own programs: a speaker round
+def test_the_view_list_names_a_rounds_views_for_its_programs_only(tmp_path, capsys, program, listed, excluded):
+    """A round's view list names the views of its own programs: a speaker round
     keeps no room sweep, so no room view reads it (ADR-0400); the in-room round
     serves room and bass (ADR-0429)."""
     root = bank_seat_round(tmp_path)
     write_manifest(root, program=program)
 
-    assert main(["catalog", str(root)]) == 0
-    views = {tool["tool"].split()[1] for tool in json.loads(capsys.readouterr().out)["tools"]
-             if tool["tool"].startswith("jasper-round-views ")}
+    assert tune.main(["view", "--round", str(root)]) == 0
+    views = {name.split()[0] for name in json.loads(capsys.readouterr().out)["views"]}
 
     assert listed <= views and views.isdisjoint(excluded)
 
@@ -160,19 +163,19 @@ def test_catalog_lists_a_rounds_views_for_its_programs_only(tmp_path, capsys, pr
 ])
 def test_retired_verbs_and_selectors_are_unknown(argv):
     with pytest.raises(SystemExit) as exc:
-        build_parser().parse_args(argv)
+        tune.build_parser().parse_args(["view", *argv])
     assert exc.value.code == 2
 
 
 @pytest.mark.parametrize("argv", [
-    ["directivity", "round"],
-    ["repeat", "a", "b"], ["delay-landscape", "bundle", "--fc-hz", "1800"],
+    ["directivity", "--round", "round"],
+    ["repeat", "--round", "a", "b"], ["delay-landscape", "--round", "bundle", "--fc-hz", "1800"],
     ["dsp-replay", "graph", "stimulus", "--main-db", "-30"],
     ["dsp-levels", "manifest.json", "--raw", "output.f64le", "--window-s", "0", "1"],
 ])
 def test_stdout_cannot_replace_an_artifact(argv):
     with pytest.raises(SystemExit) as exc:
-        build_parser().parse_args([*argv, "--out", "-"])
+        tune.build_parser().parse_args(["view", *argv, "--out", "-"])
     assert exc.value.code == 2
 
 
@@ -182,9 +185,9 @@ def test_take_sweep_uses_the_same_record_and_artifact_bytes(tmp_path, capsys, ta
     impulse[100] = 1.0
     root = bank_capture_round(tmp_path, [impulse])
     expected = window_view(root, capture_id="cloud_verify_00", rungs_ms=[5, 20])
-    assert main(["sweep", str(root), "--scope", "take", "--take", take_id, "--rungs-ms", "5", "20"]) == code
+    assert tune.main(["view", "sweep", "--round", str(root), "--scope", "take", "--take", take_id, "--rungs-ms", "5", "20"]) == code
     if code:
-        assert json.loads(capsys.readouterr().out)["reason"] == "round_take_unknown"
+        assert json.loads(capsys.readouterr().out)["code"] == "round_take_unknown"
     else:
         answer, _ = artifact_answer(capsys)
         assert Path(answer["out"]).read_bytes() == (render_report(expected) + "\n").encode()
@@ -233,9 +236,9 @@ def test_room_views_select_one_measured_set_and_count_physical_poses(tmp_path, c
                             (record.get("take_id", "").endswith("_second") == (candidate is second))],
                            set_id="second" if candidate is second else "first") for candidate in (original, second)]
     write_manifest(round_dir, program="room", groups=groups)
-    assert main(["room", str(round_dir)]) == 1
+    assert tune.main(["view", "room", "--round", str(round_dir)]) == 1
     refused = json.loads(capsys.readouterr().out)
-    assert refused["reason"] == "set_required"
+    assert refused["code"] == "set_required"
     assert not (round_dir / "room.json").exists()
 
     for record, level in [(original, -30.0), (second, -20.0)]:
@@ -243,11 +246,10 @@ def test_room_views_select_one_measured_set_and_count_physical_poses(tmp_path, c
         out = round_dir / f"room-{set_id}.json"
         legacy = select_seat_takes(root, capture_id=record["take_id"])
         answer = _run(capsys, [
-            "room", str(round_dir), "--set", set_id,
+            "room", "--round", str(round_dir), "--set", set_id,
         ])
         document = json.loads(out.read_text())
         doc = document["median"]
-        assert document["persistence"]["n_positions"] == doc["n_positions"]
         assert doc["median_db"] == room_views.room_median(
             legacy.takes, room_views.room_ceiling(None),
         )["median_db"]
@@ -259,7 +261,7 @@ def test_room_views_select_one_measured_set_and_count_physical_poses(tmp_path, c
         assert median.band_hz == (30.0, 200.0)
         assert median.evidence == doc["evidence"]
         assert median.evidence["basis"]["stimulus_shape_id"] == stimulus_shape_id(record["program"])
-        grade = _run(capsys, ["room-grade", str(round_dir), "--set", set_id])
+        grade = _run(capsys, ["room-grade", "--round", str(round_dir), "--set", set_id])
         assert grade["evidence"] == doc["evidence"]
         assert grade["graph_scopes"] == [record["graph_scope"]]
         if record is original:
@@ -269,19 +271,8 @@ def test_room_views_select_one_measured_set_and_count_physical_poses(tmp_path, c
 
 
 def _run(capsys, argv):
-    assert main(argv) == 0
+    assert tune.main(["view", *argv]) == 0
     return json.loads(capsys.readouterr().out)
-
-
-def test_single_take_views_refuse_an_ambiguous_set(two_sets, capsys):
-    root, manifest = two_sets
-    first, second = (group["set_id"] for group in manifest["sets"])
-    argv = ["compare", str(root), str(root), "--a-set", second, "--b-set", first]
-    assert main(argv) == 1
-    answer = json.loads(capsys.readouterr().out)
-    assert answer["reason"] == "round_take_selection_required"
-    assert answer["detail"]["set_id"] == first
-    assert answer["reason"] in REASON_REGISTRY
 
 
 def test_a_take_names_the_set_that_holds_it_kept_or_not(two_sets):
@@ -322,10 +313,11 @@ def test_a_take_no_set_holds_is_unknown_and_the_refusal_lists_the_kept_takes(two
     ([(0, 0), (15, 0)], [True, True], None, "take-0"),
     ([(15, 0), (0, 0)], [True, True], None, "take-1"),
     ([(0, 0), (15, 0)], [True, True], "take-1", "take-1"),
-    ([(0, 10), (15, 0)], [True, True], None, "round_take_selection_required"),
-    ([(0, 0), (0, 0)], [True, True], None, "round_take_selection_required"),
-    ([(None, None), (None, None)], [True, True], None, "round_take_selection_required"),
-    ([(0, 0), (15, 0), (30, 0)], [False, True, True], None, "round_take_selection_required"),
+    ([(0, 10), (15, 0)], [True, True], None, "take-1"),
+    ([(0, 0), (0, 0)], [True, True], None, "take-1"),
+    ([(None, None), (None, None)], [True, True], None, "take-1"),
+    ([(0, 0), (15, 0), (30, 0)], [False, True, True], None, "take-2"),
+    ([(0, 0), (15, 0)], [False, False], None, "round_take_selection_required"),
     ([(0, 0), (15, 0)], [False, True], "take-0", "round_take_not_kept"),
     ([(0, 0), (15, 0)], [True, True], "missing", "round_take_unknown"),
 ])
@@ -363,7 +355,7 @@ def test_a_joined_timing_take_is_no_take_of_its_set(two_sets):
     assert group["takes"][0]["take_id"] not in joined.selected_ids
 
 
-@pytest.mark.parametrize("reader", ["kept_measurements", "bank", "room", "catalog"])
+@pytest.mark.parametrize("reader", ["kept_measurements", "bank", "room", "--round"])
 def test_a_round_banked_before_pointer_rows_refuses_by_that_field(tmp_path, capsys, reader):
     """A manifest banked before the rows became pointers names its preset
     ``program`` and each record under ``artifacts``, and no reader reads that
@@ -380,10 +372,10 @@ def test_a_round_banked_before_pointer_rows_refuses_by_that_field(tmp_path, caps
     old = {"program" if key == "preset" else key: value for key, value in manifest.items()}
     path.write_text(json.dumps({**old, "schema_version": 2}))
 
-    if reader in ("room", "catalog"):
-        assert main([reader, str(root)]) == EXIT_REFUSED
+    if reader in ("room", "--round"):
+        assert tune.main(["view", *([reader] if reader == "room" else []), "--round", str(root)]) == EXIT_REFUSED
         answer = json.loads(capsys.readouterr().out)
-        refusal = answer["reason"], answer["detail"]["field"]
+        refusal = answer["code"], answer["evidence"]["field"]
     else:
         with pytest.raises(RoundSetRefused) as refused:
             if reader == "bank":

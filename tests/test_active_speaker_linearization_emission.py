@@ -15,7 +15,6 @@ import yaml
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from jasper.platform.biquad import SHELF_Q, PeqFilter
-from jasper.active_speaker.camilla_yaml.filters import MAX_LINEARIZATION_FILTERS_PER_DRIVER
 from jasper.active_speaker import program_headroom
 from jasper.active_speaker.graph_safety import GraphFilter, GraphView
 from jasper.active_speaker.camilla_names import (
@@ -23,7 +22,6 @@ from jasper.active_speaker.camilla_names import (
     driver_linearization_taper_name, room_peq_name,
 )
 from jasper.active_speaker.graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
-from jasper.active_speaker.linearization_fit import MAX_FILTERS_PER_DRIVER
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.platform.biquad import PEAK_EPS_DB
 from jasper.active_speaker.runtime_contract import (
@@ -86,19 +84,6 @@ def _pipeline_names(text: str, *, channel: int) -> list[str]:
         if step.get("channels") == [channel]:
             return list(step["names"])
     raise AssertionError(f"no pipeline step for channel {channel}")
-
-
-# --------------------------------------------------------------------------- #
-# constants pinning
-# --------------------------------------------------------------------------- #
-
-
-def test_max_linearization_filters_matches_fit_engine_cap():
-    """LOCKSTEP pin (camilla_yaml.py's own comment): the emitter's count cap
-    must equal the fit engine's own MAX_FILTERS_PER_DRIVER, or a legitimate
-    fit-engine-produced candidate could be silently rejected by the emitter's
-    independent re-validation."""
-    assert MAX_LINEARIZATION_FILTERS_PER_DRIVER == MAX_FILTERS_PER_DRIVER
 
 
 # --------------------------------------------------------------------------- #
@@ -534,25 +519,16 @@ def test_linearization_rejects_non_positive_or_non_finite_q(bad_q):
         )
 
 
-def test_linearization_count_cap_raises():
+def test_linearization_emits_every_filter_past_the_fit_budget():
+    """The filter count is advised at the driver door, never capped here (ADR-0461)."""
     preset = _preset()
-    filters = [_peak(1000.0 + 100.0 * i, -0.5) for i in range(MAX_LINEARIZATION_FILTERS_PER_DRIVER + 1)]
-    with pytest.raises(ActiveSpeakerConfigError, match="exceeds"):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"woofer": filters},
-        )
-
-
-def test_linearization_at_exactly_the_cap_is_allowed():
-    preset = _preset()
-    filters = [_peak(1000.0 + 100.0 * i, -0.5) for i in range(MAX_LINEARIZATION_FILTERS_PER_DRIVER)]
+    filters = [_peak(1000.0 + 100.0 * i, -0.5) for i in range(9)]
     text = emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM,
         linearization={"woofer": filters},
     )
     names = _pipeline_names(text, channel=0)
-    assert sum(1 for n in names if "linearization_peak" in n) == MAX_LINEARIZATION_FILTERS_PER_DRIVER
+    assert sum(1 for n in names if "linearization_peak" in n) == 9
 
 
 def test_linearization_non_list_filters_raises():

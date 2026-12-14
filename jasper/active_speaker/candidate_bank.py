@@ -9,7 +9,6 @@ Candidate integrity belongs to MeasuredCrossoverCandidate.from_mapping.
 
 from __future__ import annotations
 
-import heapq
 import json
 import logging
 import os
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
 from jasper.active_speaker import state_paths
+from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
@@ -27,9 +27,6 @@ logger = logging.getLogger(__name__)
 #: id (``bundles.open_bundle``'s 12-hex session id); second is the MINTING capture session
 #: id -- distinct namespaces, do not conflate.
 CANDIDATE_ARTIFACT_GLOB = "*/evidence/v1/artifacts/crossover_v2/*/candidate.json"
-
-#: Bound the discovery listing, not exact retrieval.
-MAX_CANDIDATE_ARTIFACTS_SCANNED = 64
 
 #: Largest candidate.json this reader will parse (input ceiling, not a contract -- the
 #: publisher's own artifact budget is smaller).
@@ -83,11 +80,6 @@ def _iter_candidate_paths(root: Path) -> Iterator[Path]:
                 yield from bundle.glob(CANDIDATE_ARTIFACT_GLOB.split("/", 1)[1])
 
 
-def candidate_artifact_paths(root: Path) -> list[Path]:
-    """A bounded lexical listing; exact retrieval uses the streaming iterator."""
-    return sorted(heapq.nlargest(MAX_CANDIDATE_ARTIFACTS_SCANNED, _iter_candidate_paths(root)))
-
-
 def _bank_root(root: Path | None) -> Path:
     """Where the bank IS, defaulting to the on-box bundle store both readers scan."""
     from jasper.active_speaker.bundles import sessions_dir  # lazy: import cost — jasper-control loads this module
@@ -109,6 +101,12 @@ def _candidate_roots(root: Path) -> tuple[Path, ...]:
     return (root, root.parent / paired) if paired else (root,)
 
 
+def campaign_root(root: Path | None = None) -> Path:
+    """The campaign store beside the bank root ``root``, this speaker's by default."""
+    stores = _candidate_roots(_bank_root(root))
+    return next((store for store in stores if store.name == state_paths.DEFAULT_CAMPAIGN_ROOT.name), stores[0])
+
+
 def load_applied_candidate(
     fingerprint: str, *, applied_profile: Mapping[str, Any],
 ) -> BankedCandidate:
@@ -123,8 +121,26 @@ def load_applied_candidate(
 
 
 def banked_candidates(*, root: Path | None = None) -> list[BankedCandidate]:
-    """The bounded discovery listing, with each candidate verified."""
-    return _verified_candidates(candidate_artifact_paths(_bank_root(root)))
+    """Every banked tune that loads, one per fingerprint, newest first: the same full scan
+    :func:`find_banked_candidate` resolves a base over. Raises ``OSError`` when a store
+    exists but cannot be read, so an unreadable bank never reads as an empty one."""
+    bank_root = _bank_root(root)
+    for store in _candidate_roots(bank_root):
+        try:
+            os.scandir(store).close()
+        except FileNotFoundError:
+            continue
+    found: dict[str, BankedCandidate] = {}
+    for path in _iter_candidate_paths(bank_root):
+        for row in _verified_candidates([path]):
+            found.setdefault(row.fingerprint, row)
+
+    def modified(row: BankedCandidate) -> float:
+        try:
+            return row.path.stat().st_mtime
+        except OSError:
+            return 0.0
+    return sorted(found.values(), key=modified, reverse=True)
 
 
 def _verified_candidates(paths: list[Path]) -> list[BankedCandidate]:
@@ -170,9 +186,7 @@ def publish_authored_candidate(candidate: Any, *, root: Path | None = None) -> B
     if candidate.analysis.get("measurement_status") != "unmeasured":
         raise CandidateBankRefusal("authored_status_required", "an authored candidate must be unmeasured")
     bundle_id = f"authored-{candidate.fingerprint}"
-    stores = _candidate_roots(_bank_root(root))
-    destination = next((store for store in stores if store.name == state_paths.DEFAULT_CAMPAIGN_ROOT.name), stores[0])
-    path = destination / CANDIDATE_ARTIFACT_GLOB.replace("*", bundle_id, 1).replace("*", "authored", 1)
+    path = campaign_root(root) / CANDIDATE_ARTIFACT_GLOB.replace("*", bundle_id, 1).replace("*", "authored", 1)
     bundle = path.parents[5]
     existing = load_candidate_artifact(path) if path.exists() else None
     if existing is not None:
@@ -232,12 +246,34 @@ def load_candidate_artifact(path: Path) -> Any | None:
         return None
 
 
+def named_candidate_fingerprint(typed: str, *, root: Path | None = None) -> str:
+    """The full fingerprint of the one verified banked candidate that ``typed``
+    names (:func:`~jasper.platform.id_prefix.ids_named`), for an edge where an
+    id is typed. Refuses ``fingerprint_required``, ``not_found`` or
+    :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS`."""
+    wanted = str(typed or "").strip()
+    if not wanted:
+        raise CandidateBankRefusal("fingerprint_required", "a candidate fingerprint is required")
+    named = ids_named(wanted, {row.fingerprint for path in _iter_candidate_paths(_bank_root(root))
+                               for row in _verified_candidates([path])})
+    if len(named) > 1:
+        shown = ambiguity(named)
+        raise CandidateBankRefusal(
+            ID_AMBIGUOUS, f"{wanted} starts {len(named)} banked candidate fingerprints: {', '.join(shown['matches'])}",
+            evidence=shown,
+        )
+    if not named:
+        raise CandidateBankRefusal("not_found", f"no banked candidate fingerprint starts {wanted}")
+    return named[0]
+
+
 def find_banked_candidate(
     fingerprint: str, *, root: Path | None = None
 ) -> BankedCandidate:
-    """The one banked candidate with this fingerprint, or a typed refusal:
-    ``fingerprint_required`` or ``not_found`` (no artifact both matches and
-    verifies).
+    """The one banked candidate with exactly this fingerprint, or a typed
+    refusal: ``fingerprint_required`` or ``not_found`` (no artifact both
+    matches and verifies). An edge where a fingerprint is typed expands a
+    start with :func:`named_candidate_fingerprint` before it calls this.
 
     Copies that carry the same fingerprint are the same candidate, not an
     ambiguity: the fingerprint hashes every field
@@ -253,10 +289,7 @@ def find_banked_candidate(
             "fingerprint_required", "a candidate fingerprint is required"
         )
     bank_root = _bank_root(root)
-    campaign_root = next(
-        (store for store in _candidate_roots(bank_root) if store.name == state_paths.DEFAULT_CAMPAIGN_ROOT.name),
-        None,
-    )
+    campaign = campaign_root(root)
 
     matches: list[BankedCandidate] = []
     examined = unverified = 0
@@ -273,7 +306,7 @@ def find_banked_candidate(
             "not_found", f"no banked candidate matches ({examined} examined; {unverified} unverified)",
         )
 
-    campaign_copies = [m for m in matches if campaign_root is not None and m.path.is_relative_to(campaign_root)]
+    campaign_copies = [m for m in matches if m.path.is_relative_to(campaign)]
     found = (campaign_copies or matches)[-1]
     log_event(
         logger,

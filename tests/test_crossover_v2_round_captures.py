@@ -169,7 +169,7 @@ def test_a_capture_keys_its_driver_pose_as_its_record_does(tmp_path: Path) -> No
         (
             lambda root: root,
             round_captures.REFUSE_NO_CAPTURES,
-            {"looked_for": "evidence/v1/artifacts/crossover_v2/*/positions/*.json"},
+            {"captures": 0},
         ),
         # Nothing is rebuilt from a recording (#5928 TB7b).
         (

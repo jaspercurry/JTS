@@ -22,7 +22,6 @@ from scipy.io import wavfile
 
 from jasper.active_speaker import commission_wiring, design_draft
 from jasper.active_speaker.camilla_yaml.decorate_rear import _mute_unfitted_rear_outputs
-from jasper.active_speaker.camilla_names import driver_baseline_gain_name
 from jasper.active_speaker.commission_wiring import resolve_capture_preset
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, effective_preset
@@ -74,6 +73,7 @@ from jasper.active_speaker.graph.bass_extension import (
 )
 from jasper.bass_extension.dynamic import DynamicBassDescriptor, dynamic_bass_gain_reserve_db
 from jasper.audio_routes.camilla_emit import emit_gain_filter, emit_linkwitz_riley
+from jasper.audio_measurement.branch_program import build_branch_program
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import (
     KIND_SUMMED_SWEEP,
@@ -88,13 +88,14 @@ from jasper.audio_measurement.program import (
 )
 from tests._log_events import event_field_maps, event_fields, event_records
 from tests.active_speaker_fixtures import (
-    empty_protection, full_band_rear_document, mono_output_topology, isolated_candidate_bank as isolated_candidate_bank,
-    snapshot_candidate,
+    _active_topology, _full_range_stereo, empty_protection, full_band_rear_document, mono_output_topology,
+    isolated_candidate_bank as isolated_candidate_bank, snapshot_candidate,
 )
 from tests.test_active_speaker_audition import ACTIVE_PCM, _applied_profile
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION, _trial_candidate
 from tests.test_crossover_v2_session_graph import FakeCam, _entry, _graph as _session_graph
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
+from tests.test_active_speaker_profile import _two_way_preset
 from tests.crossover_v2_fixtures import SESSION_VOLUME_DB, _preset
 
 
@@ -115,9 +116,9 @@ def _profile_and_targets(
     """Asymmetric caps by default (woofer 0.0, tweeter -65): the realistic
     2-way shape whose ~65 dB spread is exactly what the (fixed) session-volume
     derivation must handle — symmetric fixtures masked the min/max inversion."""
-    topology = _rear_pair(layout)[1] if rear else mono_output_topology(
+    topology = (_rear_pair(layout)[1] if rear else mono_output_topology(
         mode="full_range_passive" if passive else "active_2_way",
-    )
+    ) if layout == "mono" else _full_range_stereo() if passive else _active_topology(layout, "active_2_way"))
 
     def _limits(peak):
         return {
@@ -1077,24 +1078,6 @@ def test_cardioid_timing_graph_plays_only_the_front_drivers_at_the_candidate_lev
         assert reference is not None and reference.unmodelled_targets == unmodelled
 
 
-def test_a_front_boost_its_candidate_netted_makes_the_timing_take_quieter_never_louder():
-    """ADR-0385: the take folds its candidate's whole charge into the trims, and its own graph charges
-    the front-chain boost the candidate's woofer cut netted, so it plays quieter, never louder."""
-    topology, safety, targets = _profile_and_targets(
-        rear=True, woofer_floor=30, woofer_upper=4000, tweeter_peak=0, max_sweep_duration_s=4)
-    profile = MeasurementGraphProfile(_rear_pair("mono")[0], topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-                                      protection_sections_by_role=confirmed_protection_sections(safety, targets))
-    front = {**_rear_document()["front"], "gain_db": -2.0, "filters": [
-        {"type": "Biquad", "parameters": {"type": "Peaking", "freq": 60.0, "q": 1.0, "gain": 3.0}}]}
-    candidate = replace(_trial_candidate(profile), blend_correction=(), rear_calibration=_rear_document(rear_muted=True, front=front),
-                        linearization={"woofer": {"filters": [{"biquad_type": "Peaking", "freq": 60.0, "q": 1.0, "gain": -3.0}]}})
-    graphs = [yaml.safe_load(compile_tuning_graph(profile, candidate, scope=scope)) for scope in ("timing", "candidate")]
-    levels = [[graph["filters"][driver_baseline_gain_name(role)]["parameters"]["gain"]
-               + graph["filters"]["active_baseline_headroom"]["parameters"]["gain"] for role in ("woofer", "tweeter")]
-              for graph in graphs]
-    assert [timing - household for timing, household in zip(*levels)] == [pytest.approx(-2.0, abs=1e-3)] * 2
-
-
 def test_cardioid_composer_respects_the_rear_target_cap(tmp_path, monkeypatch):
     topology, safety, targets = _profile_and_targets(
         rear=True, woofer_peak=-30, tweeter_peak=-30,
@@ -1486,19 +1469,138 @@ def test_a_graph_that_feeds_a_parked_target_is_refused(tmp_path):
     assert ProgramAdmissionRefusal.GRAPH_NOT_PROVEN in admission.refusals
 
 
-def test_a_stereo_cabinet_pair_cannot_be_admitted_through_one_group_map(tmp_path):
-    """Group-relative keys cannot address six targets: a stereo 2-way with rears
-    declares six physical targets whose ids collapse to three, so admission
-    refuses rather than reading one cabinet's map as covering both."""
-    _preset, topology = _rear_pair("stereo")
-    physical = active_driver_targets(topology)
-    assert len(physical) == 6
-    assert len({measurement_target_id(t["role"], t.get("output_variant") or "primary")
-                for t in physical}) == 3
-    _targets, _program, admission = _admit_rear_take(
-        tmp_path, CROSSOVER_TAKE, layout="stereo",
+def _two_sided_take(shape, *, branches=False, layout="stereo"):
+    """A whole-speaker take, by default on a speaker with two sides. ``role_targets``
+    names one output of each role, as the session's map does."""
+    topology, safety, targets = _profile_and_targets(
+        rear=shape == "cardioid", passive=shape == "passive", layout=layout,
+        woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4,
     )
-    assert ProgramAdmissionRefusal.TARGET_NOT_MAPPED in admission.refusals
+    preset = (_rear_pair(layout)[0] if shape == "cardioid" else resolve_capture_preset(topology)
+              if shape == "passive" else ActiveSpeakerPreset.from_mapping(_two_way_preset(layout)))
+    roles = {"full_range": 0} if shape == "passive" else CROSSOVER_TAKE
+    profile = MeasurementGraphProfile(preset, topology, {} if branches else roles, ACTIVE_PCM,
+                                      protection_sections_by_role=confirmed_protection_sections(safety, targets))
+    candidate = (MeasuredCrossoverCandidate(program_id="way1", analysis={"source": "prescribed"},
+                                            source_preset=preset, role_attenuations_db={"full_range": 0.0})
+                 if shape == "passive" else _trial_candidate(profile))
+    graph = compile_tuning_graph(profile, scope="candidate_branches" if branches else "candidate",
+                                 candidate=candidate, branch_channels=roles if branches else None)
+    bands = (RoleBand("full_range", 0, FrequencyBand(20, 20000)),) if shape == "passive" else tuple(_roles())
+    excitation = SessionExcitation(
+        roles=bands, caps_dbfs={"full_range": 0} if shape == "passive" else {"woofer": 0, "tweeter": -65},
+        session_volume_db=-20, fc_hz=None if shape == "passive" else 1600,
+        sweep_duration_limits_s=dict.fromkeys(roles, 4), summed_sweep_band_hz=(20, 20000),
+    )
+    program = (build_branch_program(excitation.verify_program(courtesy_prelude=False), roles) if branches
+               else excitation.verify_program(courtesy_prelude=True))
+    return topology, safety, targets, graph if branches else park_muted_outputs(graph), program
+
+
+def _admit_summed(tmp_path, topology, safety, targets, graph, program):
+    wav = tmp_path / "take.wav"
+    write_program_wav(wav, program)
+    return readmit_summed_program_from_wav(program, wav, graph_yaml=graph, topology=topology,
+                                           safety_profile=safety, role_targets=targets, session_volume_db=-20)
+
+
+def _with_pipeline(graph, change):
+    payload = yaml.safe_load(graph)
+    change(payload)
+    header = "\n".join(line for line in graph.splitlines() if line.startswith("#"))
+    return header + "\n" + yaml.safe_dump(payload, sort_keys=False)
+
+
+@pytest.mark.parametrize("shape, branches", [
+    ("active", False), ("active", True), ("passive", False), ("cardioid", False), ("cardioid", True),
+])
+def test_a_two_sided_speaker_is_admitted_output_by_output(tmp_path, shape, branches):
+    """A map naming one output of each role admits a take on both sides, and the
+    record names every output it judged (ADR-0478)."""
+    take = _two_sided_take(shape, branches=branches)
+    admission = _admit_summed(tmp_path, *take)
+    assert admission.allowed, admission.to_dict()
+    fronts = {t["target_id"] for t in active_driver_targets(take[0]) if t.get("output_variant", "primary") == "primary"}
+    assert len(fronts) == (2 if shape == "passive" else 4)
+    assert {segment.role for segment in admission.segments} == fronts
+    left, right = ({(s.role.partition(":")[2], s.segment_id) for s in admission.segments if s.role.startswith(side)}
+                   for side in ("left:", "right:"))
+    assert left == right
+
+
+_OWN_NUMBERS = {
+    "band": lambda target: target.update(hard_excitation_band_hz=[2000.0, 20000.0]),
+    "cap": lambda target: target["level_duration_limits"].update(max_effective_peak_dbfs=-70.0),
+    "sweep": lambda target: target["level_duration_limits"].update(max_sweep_duration_s=2.0),
+    "filter": lambda target: target["required_protection_filters"][0].update(cutoff_hz=2000.0),
+}
+
+
+def _drop_own_highpass(output):
+    def change(payload):
+        step = next(step for step in payload["pipeline"] if output in step.get("channels", ())
+                    and any(name.endswith("_hp") for name in step["names"]))
+        step["channels"] = [channel for channel in step["channels"] if channel != output]
+        payload["pipeline"].append({"type": "Filter", "channels": [output],
+                                    "names": [name for name in step["names"] if not name.endswith("_hp")]})
+    return change
+
+
+def _feed_from_woofer_channel(output):
+    def change(payload):
+        entry, = [entry for name, mixer in payload["mixers"].items() if name.startswith("split_active_")
+                  for entry in mixer["mapping"] if entry["dest"] == output]
+        entry["sources"][0]["channel"] = CROSSOVER_TAKE["woofer"]
+    return change
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("fault, code", [
+    ("band", ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS),
+    ("cap", ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS),
+    ("sweep", ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS),
+    ("filter", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
+    ("chain", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
+    ("chain_past_the_door", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
+    ("routing", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
+])
+def test_one_output_outside_its_own_numbers_refuses_the_take(tmp_path, monkeypatch, side, fault, code):
+    """Each output is judged on its own driver data and its own place in the graph:
+    the map names the right side, and either side failing refuses the take. The graph
+    door refuses a chain that differs by side first; past it, the admission still does."""
+    if fault == "chain_past_the_door":
+        monkeypatch.setattr("jasper.active_speaker.program_admission.desired_graph_approved", lambda _graph: True)
+    topology, safety, targets, graph, program = _two_sided_take("active", branches=fault == "routing")
+    tweeter, = [t for t in active_driver_targets(topology) if t["target_id"] == f"{side}:tweeter"]
+    assert (targets["tweeter"] == tweeter["target_fingerprint"]) is (side == "right")
+    if fault in _OWN_NUMBERS:
+        _OWN_NUMBERS[fault](next(t for t in safety["targets"]
+                                 if t["target_fingerprint"] == tweeter["target_fingerprint"]))
+    else:
+        change = _feed_from_woofer_channel if fault == "routing" else _drop_own_highpass
+        graph = _with_pipeline(graph, change(tweeter["output_index"]))
+    admission = _admit_summed(tmp_path, topology, safety, targets, graph, program)
+    assert not admission.allowed
+    assert code in admission.refusals
+
+
+_MAPS = {
+    "missing_role": lambda t: {"woofer": t["woofer"]},
+    "stray_fingerprint": lambda t: {**t, "tweeter": "0" * 64},
+    "stray_entry": lambda t: {**t, "extra": "0" * 64},
+    "misnamed_entry_first": lambda t: {"x": t["woofer"], **t},
+    "misnamed_entry_after": lambda t: {"woofer": t["woofer"], "x": t["woofer"], "tweeter": t["tweeter"]},
+}
+
+
+@pytest.mark.parametrize("layout", ["stereo", "mono"])
+@pytest.mark.parametrize("change", sorted(_MAPS))
+def test_a_map_names_every_role_and_only_outputs_of_this_speaker_under_their_own_role(tmp_path, layout, change):
+    """Complete in both directions (ADR-0478 decision 2): on one side the misnamed entry
+    first was admitted and the stray entry raised before; both now refuse."""
+    topology, safety, targets, graph, program = _two_sided_take("active", layout=layout)
+    admission = _admit_summed(tmp_path, topology, safety, _MAPS[change](targets), graph, program)
+    assert admission.refusals == (ProgramAdmissionRefusal.TARGET_NOT_MAPPED,)
 
 
 @pytest.mark.parametrize("names_the_rear", [True, False])
@@ -1859,7 +1961,9 @@ async def test_take_composer_uses_installed_scope_gain_and_all_programs_remain_a
         gain = scope_gains_db(graphs[scope], graphs["candidate"], excitation.roles, topology=topology)
         expected = {"drivers": {"woofer": 5.774908 if rear else 1.826408,
                                 "tweeter": 7.076369 if rear else 3.127869},
-                    "timing": {"woofer": 0.542875, "tweeter": 0.081768},
+                    # The timing graph charges the muted rear stage as if it plays (ADR-0483).
+                    "timing": {"woofer": -2.072925 if rear else 0.542875,
+                               "tweeter": -2.534032 if rear else 0.081768},
                     "candidate": {"woofer": 0.0, "tweeter": 0.0}}[scope]
         if rear and scope != "candidate":
             expected["woofer:rear"] = 0.0

@@ -3,17 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Guard the jasper-doctor registry's ordering and output contracts.
-
-Ordering (ADR-0233 rule 4): a check registers from the module of the subsystem
-it observes, and `MODULE_ROSTER` alone decides display position, so the run
-sequence must follow the roster, the roster must name exactly the modules that
-register checks, a module the roster does not name must be rejected at
-registration, and async / exclusive-lane metadata must be explicit.
-
-Output (ADR-0233 rule 3): a status outside the closed set is rejected, every
-warn/fail row carries a machine-stable `reason` drawn from its module's
-REASON_* constants, and the rows the harness itself produces (crash, timeout,
-profile skip, config error) share one shape and carry a harness reason.
+See ADR-0233.
 """
 from __future__ import annotations
 
@@ -70,9 +60,7 @@ def test_core_modules_are_exactly_the_modules_holding_core_checks():
 
 def test_the_live_hearing_ceiling_check_runs_on_every_deploy():
     """Non-negotiable #1's live half is only proved where `--core` runs: the
-    deploy gate. `CORE_MODULES` already holds `audio_runtime_camilla` for
-    another check, so dropping this one's `core=True` would leave the whole
-    suite green while the deploy stopped reading the running graph back."""
+    deploy gate."""
     core_names = {c.func.__name__ for c in registered_checks(core_only=True)}
     assert "check_camilla_live_volume_limit" in core_names
     assert "check_camilla_volume_limit" in core_names
@@ -206,10 +194,7 @@ def _module_tree(module_name: str) -> ast.Module:
 
 def _doctor_check_modules() -> list[str]:
     """Every doctor module that CONSTRUCTS a CheckResult — the subjects of the
-    reason contract.
-
-    Derived from the source, not from the registry, so a module that builds
-    rows outside a registered check is still bound by the contract."""
+    reason contract."""
     names = []
     for path in sorted(_DOCTOR_PKG_DIR.glob("*.py")):
         if path.stem in _NON_DOMAIN_MODULES:
@@ -256,10 +241,7 @@ def _is_symbolic(node: ast.expr | None) -> bool:
 @functools.cache
 def _reason_names_imported_elsewhere() -> frozenset[str]:
     """REASON_* names one doctor module imports from another.
-
-    A code homed with its reader (ADR-0233 rule 1) is legitimately unused in
-    the module that declares it, so the unused-constant check has to see the
-    consumers."""
+    See ADR-0233."""
     names: set[str] = set()
     for path in sorted(_DOCTOR_PKG_DIR.glob("*.py")):
         tree = _module_tree(f"jasper.cli.doctor.{path.stem}")
@@ -350,8 +332,7 @@ def _declared_reason_codes(tree: ast.Module) -> dict[str, str]:
 def test_a_reason_code_is_declared_in_exactly_one_module():
     """One code, one home. A code two domain modules each declare is a
     vocabulary that has already forked: the next edit changes one copy, and
-    a consumer branching on the code sees two meanings behind one string.
-    The shared ones belong in `_shared.py`, which the domain modules import."""
+    a consumer branching on the code sees two meanings behind one string."""
     homes: dict[str, list[str]] = collections.defaultdict(list)
     for module_name in _doctor_check_modules():
         for code, const in _declared_reason_codes(_module_tree(module_name)).items():
@@ -401,9 +382,7 @@ def test_a_check_that_overruns_its_timeout_becomes_a_reasoned_fail():
 
 def test_harness_rows_carry_a_harness_reason():
     """Crash, timeout, profile-skip and the config-error payload are rows no
-    check produced. `check_row` is the one row builder, so the shape needs no
-    pinning here; what does need pinning is that each carries a reason of its
-    own rather than an empty string."""
+    check produced."""
     rows = [
         _harness._crashed_check_result("boom", RuntimeError("synthetic")),
         _timed_out_row(),

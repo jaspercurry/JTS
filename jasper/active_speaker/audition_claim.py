@@ -38,7 +38,7 @@ def clear_audition_state(path: str | Path | None = None) -> None:
         return
     except OSError as exc:
         # The graph is already back; a stranded record only mis-reports. Loud
-        # rather than silent, because `jasper-audition status` would keep
+        # rather than silent, because `/state` and doctor would keep
         # claiming an audition.
         log_event(
             logger,

@@ -40,19 +40,12 @@ from jasper.active_speaker.measured_crossover_candidate import (
     prove_candidate_config,
 )
 from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, MeasurementPriors, half_period_us
+from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, half_period_us
 from jasper.audio_measurement.program_analysis.model import (
-    REALIZED_LEVEL_MATCH_TOLERANCE_DB,
     AlignmentEstimate,
 )
 
 from tests.test_active_speaker_profile import _two_way_preset
-from tests.test_audio_measurement_program_analysis import (
-    SR,
-    _band_impulse,
-    _roles,
-    _synthesize,
-)
 
 # --------------------------------------------------------------------------- #
 # The series-2 rig, as the banked state records it.
@@ -270,12 +263,6 @@ def test_every_refusal_reason_is_in_the_closed_vocabulary():
         with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
             _read(body, fc_hz=fc_hz)
         raised.add(excinfo.value.reason)
-    # The declared-window refusal needs a NARROWER preset than tonight's to
-    # fire at all, which is exactly why it is the one bound here an
-    # operator-supplied basis cannot talk its way past.
-    with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
-        _read(_arm(-450.0), declared_bounds_us=HORN_WINDOW_US)
-    raised.add(excinfo.value.reason)
     # The way-1 refusal is the other bound no request body can reach.
     with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
         _read(_arm(-450.0), way_count=1)
@@ -349,37 +336,20 @@ def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
     assert ap._PINNABLE_POLARITIES == mcc._POLARITY_VALUES
 
 
-def test_the_presets_declared_window_is_asked_at_the_tap_not_ten_minutes_later():
-    """The one bound here that does not rest on a requester-supplied number."""
-    horn_verdicts = {}
-    for arm_us in ARMS_US:
-        try:
-            _read(_arm(arm_us), declared_bounds_us=HORN_WINDOW_US)
-            horn_verdicts[arm_us] = "accepted"
-        except AlignmentPrescriptionRefused as exc:
-            horn_verdicts[arm_us] = exc.reason
-    assert horn_verdicts == {
-        0.0: "accepted",
-        -250.0: "accepted",
-        -350.0: "accepted",
-        -450.0: PRESCRIPTION_OUTSIDE_DECLARED_WINDOW,
-        -550.0: PRESCRIPTION_OUTSIDE_DECLARED_WINDOW,
+def test_the_declared_window_advises_and_the_dsp_reach_refuses():
+    """ADR-0461: the window is a search preference, so a delay past it is
+    accepted with its number; past the DSP delay's reach is shape."""
+    advisories = {arm_us: _read(_arm(arm_us), declared_bounds_us=HORN_WINDOW_US).to_dict()["advisories"]
+                  for arm_us in ARMS_US}
+    assert {arm_us: [(a["code"], a["value"], a["limit"]) for a in rows] for arm_us, rows in advisories.items()} == {
+        0.0: [], -250.0: [], -350.0: [],
+        -450.0: [(PRESCRIPTION_OUTSIDE_DECLARED_WINDOW, 450.0, 400.0)],
+        -550.0: [(PRESCRIPTION_OUTSIDE_DECLARED_WINDOW, 550.0, 400.0)],
     }
-
-    # Tonight's rig: the window is not what is doing any work.
-    tonight = {
-        arm_us: _read(_arm(arm_us)).delay_us
-        for arm_us in ARMS_US if arm_us != 0.0
-    }
-    assert tonight == {-250.0: -250.0, -350.0: -350.0, -450.0: -450.0, -550.0: -550.0}
-
-
-def test_the_declared_window_refuses_and_the_lobe_discloses():
-    both_wrong = _arm(-900.0)
+    assert advisories[-450.0][0]["section"] == "alignment"
     with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
-        _read(both_wrong, declared_bounds_us=HORN_WINDOW_US)
-    assert excinfo.value.reason == PRESCRIPTION_OUTSIDE_DECLARED_WINDOW
-    assert _read(both_wrong, declared_bounds_us=None).to_dict()["out_of_lobe"] is True
+        _read(_arm(-20_000.1), declared_bounds_us=HORN_WINDOW_US)
+    assert excinfo.value.reason == PRESCRIPTION_DELAY_INVALID
 
 
 def test_a_preset_that_declares_no_window_discloses_the_lobe():
@@ -430,69 +400,6 @@ def test_the_old_unprefixed_names_colliding_with_blend_prescription_are_gone():
     assert not hasattr(ap, "PRESCRIPTION_REFUSAL_REASONS")
     assert ap.ALIGNMENT_PRESCRIPTION_MALFORMED == "prescription_malformed"
     assert "prescription_provenance_missing" not in ap.ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS
-
-
-# --------------------------------------------------------------------------- #
-# 4. The analysis publishes the selection's own answer
-# --------------------------------------------------------------------------- #
-
-
-def _analyzed():
-    """A REAL published :class:`ProgramAnalysis`."""
-    from jasper.audio_measurement.program import build_measure_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        analyze_program_capture,
-    )
-
-    program = build_measure_program(
-        {"woofer": -11.0, "tweeter": -13.0}, _roles(),
-        sweep_durations={"woofer": 0.8, "tweeter": 0.6},
-    )
-    capture = _synthesize(
-        program,
-        woofer_ir=_band_impulse(200, 150.0, 6000.0, 1.0),
-        tweeter_ir=_band_impulse(225, 300.0, 20000.0, -0.7),
-        epsilon=0.0,
-    )
-    return analyze_program_capture(
-        program, capture, SR,
-        priors=MeasurementPriors(crossover_fc_hz=2000.0),
-        geometry=MeasurementGeometry(),
-    )
-
-
-def test_the_publish_site_carries_the_selections_answer_not_its_own():
-    """The two-owner defect, pinned where it actually lived."""
-    automatic = _analyzed()
-    assert automatic.alignment.polarity_agrees_with_sum is not None
-    assert (
-        automatic.alignment.polarity_agrees_with_sum
-        is automatic.candidate.polarity_agrees_with_sum
-    )
-
-
-def test_a_rejected_ripple_polish_reaches_the_durable_candidate_evidence(monkeypatch):
-    """The disclosure's second hop, on the REAL analysis."""
-    from jasper.active_speaker.crossover_v2.planning import analysis_json
-    from jasper.audio_measurement import program_analysis as _pa
-
-    # A polish beyond the coupled bound, so the guard rejects it.
-    excursion_db = REALIZED_LEVEL_MATCH_TOLERANCE_DB + 1.0
-    monkeypatch.setattr(
-        _pa.dispatch, "solve_ripple_optimal_trim",
-        lambda *a, **kw: (kw["seed_trim_db"] + excursion_db, 0.0, kw["seed_trim_db"]),
-    )
-    analysis = _analyzed()
-    rejected = analysis.candidate.ripple_polish_rejected_delta_db
-    # Asserted, never skipped-if-absent: this fixture's ripple band straddles Fc
-    # so the polish genuinely runs, and a conditional skip here would turn a
-    # future fixture change into silent lost coverage.
-    assert rejected is not None, "the polish did not run — fixture no longer straddles Fc"
-    assert rejected == pytest.approx(excursion_db)
-    assert analysis_json(analysis)["ripple_polish_rejected_delta_db"] == pytest.approx(
-        excursion_db
-    )
 
 
 # --------------------------------------------------------------------------- #

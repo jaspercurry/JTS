@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from jasper.audio_routes.output_topology import OutputTopology, SpeakerChannel, SpeakerGroup
-from jasper.platform.speaker_layout import LOWEST_DRIVER_ROLE_BY_MAIN_MODE, cardioid_cabinet_channels
+from jasper.platform.speaker_layout import LOWEST_DRIVER_ROLE_BY_MAIN_MODE, CardioidCabinet, cardioid_cabinets
 
 from jasper.audio_routes.camilla_emit import FLAT_PROGRAM_WIDTH
 from jasper.platform.json_fields import issue as _issue
@@ -173,15 +173,23 @@ def _main_layout(groups: Iterable[SpeakerGroup]) -> str:
     return "unknown"
 
 
-def rear_cabinet_channels(contract: OutputContract) -> tuple[int, int, int] | None:
-    """``(front woofer, rear woofer, tweeter)`` of the one mono cabinet a rear
-    calibration document describes, from the SAVED topology rather than a preset."""
-    roleful = [
-        (item.role, item.output_variant, int(item.physical_output_index))
-        for item in contract.roleful_assignments
+def rear_cabinets(contract: OutputContract) -> dict[str, CardioidCabinet]:
+    """Each side's cardioid cabinet from the SAVED topology rather than a
+    preset, or ``{}`` (ADR-0481)."""
+    return _cabinets(contract.assignments)
+
+
+def topology_rear_cabinets(topology: OutputTopology) -> dict[str, CardioidCabinet]:
+    """:func:`rear_cabinets` of ``topology``, without classifying the rest of it."""
+    return _cabinets(_assignments(topology))
+
+
+def _cabinets(assignments: Iterable[OutputAssignment]) -> dict[str, CardioidCabinet]:
+    return cardioid_cabinets(
+        (item.speaker_group_id, item.role, item.output_variant, int(item.physical_output_index))
+        for item in assignments
         if item.physical_output_index is not None
-    ]
-    return cardioid_cabinet_channels(roleful) if len(roleful) == 3 else None
+    )
 
 
 def classify_output_contract(topology: OutputTopology) -> OutputContract:

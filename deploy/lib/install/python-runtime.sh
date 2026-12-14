@@ -213,15 +213,6 @@ install_jasper() {
         "${REPO_DIR}/pyproject.toml" \
         "${staging}/"
 
-    # ADR-0204: install the operator docs without the development corpus.
-    install -d -m 0755 "${staging}/docs"
-    install -m 0644 \
-        "${REPO_DIR}/docs/tuning-playbook.md" \
-        "${REPO_DIR}/docs/tuning-methodology.md" \
-        "${REPO_DIR}/docs/tuning-operator-runbook.md" \
-        "${REPO_DIR}/docs/measurement-loop-doctrine.md" \
-        "${staging}/docs/"
-
     if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
         python3 -m venv "${INSTALL_DIR}/.venv"
     fi

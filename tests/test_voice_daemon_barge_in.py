@@ -1,19 +1,4 @@
-"""In-session barge-in detection (the provider-agnostic spine, PR-2).
-
-These pin the felt behaviour without hardware: while the assistant is
-speaking (``_input_ended`` set), a sustained run of speech on the
-AEC-cleaned mic leg flushes local TTS via the turn's interrupt event.
-
-The safety contract under test:
-
-  * DEFAULT OFF => byte-identical to the old "drop the mic during
-    playback" behaviour: no VAD scoring, no interrupt, no audio forward.
-  * Flag ON => synthetic high-Silero frames trip ``request_local_interrupt``
-    once a sustained run accumulates, and only then.
-  * Self-interrupt guard: barge-in requested on a profile with no AEC
-    reference (direct_mic) hard-disables for the turn and WARNs once,
-    rather than self-trip on un-cancelled TTS bleed.
-"""
+"""In-session barge-in detection (the provider-agnostic spine, PR-2)."""
 from __future__ import annotations
 
 import asyncio
@@ -36,11 +21,9 @@ class _SpyTurn:
         self,
         *,
         continuous_input: bool = False,
-        owns_interruption: bool = False,
         chunks_pending: int = 0,
     ) -> None:
         self.continuous_input = continuous_input
-        self.owns_interruption = owns_interruption
         self._chunks_pending = chunks_pending
         self._interrupt_event = asyncio.Event()
         self._interrupted = False
@@ -220,21 +203,17 @@ def test_flag_on_threshold_respected():
     assert wl._turns.input.speech.run_started_at == 0.0
 
 
-# --- The provider that owns interruption gets no host flush ------------
+# --- A continuous turn gets no host flush ------------------------------
 
 
-def _continuous_loop(*, owns_interruption: bool, score: float = 0.9, ref_ok: bool = True):
+def _continuous_loop(*, score: float = 0.9, ref_ok: bool = True):
     """A WakeLoop mid-turn on a continuous-input provider that is speaking."""
     from jasper.voice.turn_lifecycle import State
 
     wl = wake_loop_for_tests()
     wl._turns.state = State.SESSION
-    wl._turns.turn = _SpyTurn(
-        continuous_input=True,
-        owns_interruption=owns_interruption,
-        # Assistant audio still queued => the daemon reads the turn as speaking.
-        chunks_pending=1,
-    )
+    # Assistant audio still queued => the daemon reads the turn as speaking.
+    wl._turns.turn = _SpyTurn(continuous_input=True, chunks_pending=1)
     wl._vad = _FixedVad(score)
     wl._turns.bg_tasks = set()
     wl._turns.barge_in_active = True
@@ -251,7 +230,7 @@ async def _drive_sustained_speech(wl) -> None:
 
 
 def test_continuous_barge_in_uses_capture_time(monkeypatch):
-    wl = _continuous_loop(owns_interruption=False)
+    wl = _continuous_loop()
     monkeypatch.setattr("jasper.voice_daemon.time.monotonic", lambda: 100.0)
 
     async def drive() -> None:
@@ -265,15 +244,12 @@ def test_continuous_barge_in_uses_capture_time(monkeypatch):
     assert wl._turns.turn.local_interrupt_calls == 1
 
 
-@pytest.mark.parametrize("owns_interruption, settle", [
-    (False, None), (True, None), (True, "confirmed"), (True, "expired"),
-])
-def test_continuous_barge_in_on_a_live_turn_counts_only_a_confirm(caplog, owns_interruption, settle):
+@pytest.mark.parametrize("settle", [None, "confirmed", "expired"])
+def test_continuous_barge_in_on_a_live_turn_measures_and_counts_nothing(caplog, settle):
     """A provider that stops itself on the user's voice is only armed by the
-    host's detector, which also scores the assistant's echo: it counts as a
-    barge-in once the turn confirms, never on the arm alone. One that does
-    not stop itself is flushed and counted at once."""
-    wl = _continuous_loop(owns_interruption=owns_interruption)
+    host's detector, which also scores the assistant's echo: the arm and its
+    outcome are logged, and nothing is flushed or counted."""
+    wl = _continuous_loop()
     turn = wl._turns.turn
 
     with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
@@ -287,11 +263,10 @@ def test_continuous_barge_in_on_a_live_turn_counts_only_a_confirm(caplog, owns_i
                 held_audible_ms=90 if confirmed else None,
             )
 
-    counted = int(not owns_interruption or settle == "confirmed")
     assert turn.local_interrupt_calls == 1
-    assert turn._interrupt_event.is_set() is (not owns_interruption)
-    assert wl.session_status()["barge_in_count_session"] == counted
-    assert len(event_records(caplog, "barge.detected")) == counted
+    assert not turn._interrupt_event.is_set()
+    assert wl.session_status()["barge_in_count_session"] == 0
+    assert not event_records(caplog, "barge.detected")
     talkovers = event_records(caplog, "barge.live_talkover")
     assert len(talkovers) == int(settle is not None)
     if settle is not None:
@@ -310,7 +285,7 @@ def test_continuous_barge_in_on_a_live_turn_counts_only_a_confirm(caplog, owns_i
 
 @pytest.mark.parametrize("active, ref_ok", [(False, True), (True, False)])
 def test_live_talkover_never_arms_without_barge_in_or_reference(active, ref_ok):
-    wl = _continuous_loop(owns_interruption=True, ref_ok=ref_ok)
+    wl = _continuous_loop(ref_ok=ref_ok)
     wl._turns.barge_in_active = active
 
     asyncio.run(_drive_sustained_speech(wl))
@@ -318,10 +293,9 @@ def test_live_talkover_never_arms_without_barge_in_or_reference(active, ref_ok):
     assert wl._turns.turn.local_interrupt_calls == 0
 
 
-def test_continuous_barge_in_reports_the_same_fields_as_the_playback_path(caplog):
-    """One vocabulary for both endpointer paths, so /state and the journal
-    describe a barge-in the same way whichever path detected it."""
-    wl = _continuous_loop(owns_interruption=False)
+def test_barge_in_reports_its_fields(caplog):
+    """/state and the journal describe a barge-in with one vocabulary."""
+    wl = _playback_loop(score=0.9, active=True)
 
     with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
         asyncio.run(_drive_sustained_speech(wl))
@@ -336,22 +310,17 @@ def test_continuous_barge_in_reports_the_same_fields_as_the_playback_path(caplog
     assert isinstance(status["barge_in_last_at"], str) and status["barge_in_last_at"]
 
 
-@pytest.mark.parametrize("owns_interruption", [False, True])
-def test_unreferenced_speech_reaches_a_turn_that_owns_interruption(
-    owns_interruption,
-):
-    """On a profile with no AEC reference the host substitutes digital
-    silence so its own endpointer cannot score the echo. A turn whose
-    provider owns interruption has no other stop path, so it gets the real
-    room audio instead — otherwise the answer cannot be interrupted at all."""
-    wl = _continuous_loop(owns_interruption=owns_interruption, ref_ok=False)
+def test_unreferenced_speech_reaches_a_continuous_turn():
+    """With no AEC reference the host cannot score the echo, but the
+    provider's VAD is the turn's only stop path, so it gets the real room."""
+    wl = _continuous_loop(ref_ok=False)
     frame = silent_frame()
     frame[:8] = 1000
 
     asyncio.run(wl._handle_session_frame(frame))
 
     (sent,) = wl._turns.turn.sent
-    assert sent == (frame.tobytes() if owns_interruption else bytes(frame.nbytes))
+    assert sent == frame.tobytes()
 
 
 # --- Self-interrupt-loop guard -----------------------------------------

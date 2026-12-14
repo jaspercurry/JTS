@@ -30,6 +30,7 @@ from jasper.platform.json_fields import finite_float
 from .graph_safety import GraphView, view_from_emitted_text
 from .graph_transfer import GraphTransferError, complex_channel_transfer, mixer_mapping
 from .profile import ActiveSpeakerConfigError
+from .rear_calibration import rear_output_gains
 
 PROGRAM_HEADROOM_FILTER = "active_baseline_headroom"
 
@@ -81,9 +82,13 @@ def program_peak(graph: Mapping[str, Any], *, charged: bool = False) -> ProgramP
     and numpy is not imported (ADR-0226): the peak is then at most 0 dB, returned
     as ``(0.0, None, nan)``. A graph that plays nothing peaks at ``-inf``.
 
+    A rear stage's muted output is read as playing, so a rear that is off is
+    charged as the same rear on (ADR-0483).
+
     Raises :class:`~.graph_transfer.GraphTransferError` when the graph has no
     exactly modelled transfer.
     """
+    graph = _rear_outputs_playing(graph)
     pipeline = _evaluated_pipeline(graph.get("pipeline"), charged=charged)
     filters = graph.get("filters")
     filters = filters if isinstance(filters, Mapping) else {}
@@ -135,6 +140,22 @@ def charge_db(graph: Mapping[str, Any], *, output_trim_db: float = 0.0) -> float
     except GraphTransferError as exc:
         raise ProgramHeadroomUnreadable(f"the graph's program peak cannot be evaluated: {exc}") from exc
     return headroom_charge_db(peak) + max(0.0, output_trim_db)
+
+
+def _rear_outputs_playing(graph: Mapping[str, Any]) -> Mapping[str, Any]:
+    filters = graph.get("filters")
+    try:
+        count = _channel_count(graph, "playback")
+    except GraphTransferError:
+        return graph
+    if not isinstance(filters, Mapping):
+        return graph
+    opened = {
+        name: {**spec, "parameters": {**spec["parameters"], "mute": False}}
+        for name, spec in rear_output_gains(filters, count).items()
+        if isinstance(spec, Mapping) and isinstance(spec.get("parameters"), Mapping) and spec["parameters"].get("mute") is True
+    }
+    return {**graph, "filters": {**filters, **opened}} if opened else graph
 
 
 def _names(step: Mapping[str, Any]) -> list[str]:

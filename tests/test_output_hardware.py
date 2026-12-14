@@ -17,10 +17,12 @@ from jasper.audio_routes.output_hardware import (
 )
 
 from jasper.audio_hardware import dac
-from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
+from jasper.audio_hardware.dac import (
+    APPLE_USB_C_DONGLE_ID,
+    DUAL_APPLE_USB_C_DAC_4CH_ID,
+)
 from jasper.audio_hardware.usb_port_role import UsbPortRoleState
 from jasper.audio_routes.output_hardware import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
@@ -36,7 +38,7 @@ def test_detected_hardware_adoption_requires_ready_usable_state() -> None:
         physical_output_count=0,
     ))
     ready = detected_hardware_adoption_precondition(OutputHardwareState(
-        profile_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter", status="ready",
         physical_output_count=2,
     ))
@@ -87,7 +89,7 @@ def test_output_hardware_state_from_mapping_tolerates_bad_numeric_fields() -> No
                 },
                 {
                     "card_id": "A",
-                    "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                    "device_id": APPLE_USB_C_DONGLE_ID,
                 },
             ],
         }
@@ -111,7 +113,7 @@ def test_output_hardware_state_round_trips_usb_data_role() -> None:
         management_transport_available=False,
     )
     original = OutputHardwareState(
-        profile_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter",
         status="ready",
         physical_output_count=2,
@@ -129,7 +131,7 @@ def test_output_hardware_state_round_trips_usb_data_role() -> None:
 def test_output_hardware_state_rejects_malformed_usb_data_role_fail_closed() -> None:
     state = OutputHardwareState.from_mapping(
         {
-            "profile_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+            "profile_id": APPLE_USB_C_DONGLE_ID,
             "status": "ready",
             "physical_output_count": 2,
             "usb_data_role": {
@@ -165,14 +167,14 @@ def test_classify_single_apple_as_valid_two_channel_profile() -> None:
     state = classify_output_cards([
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="DWH00000000000001",
             busnum="1",
             controller="xhci-hcd.0",
         )
     ])
 
-    assert state.profile_id == APPLE_USB_C_DONGLE_DEVICE_ID
+    assert state.profile_id == APPLE_USB_C_DONGLE_ID
     assert state.status == "ready"
     assert state.physical_output_count == 2
     assert state.selected_card_id == "A"
@@ -208,7 +210,7 @@ def test_classify_registered_single_dac_uses_profile_contract(monkeypatch) -> No
         ),
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
         ),
     ])
 
@@ -236,14 +238,14 @@ def test_classify_dual_apple_blocks_wrong_usb_bus() -> None:
     state = classify_output_cards([
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="one",
             busnum="1",
             controller="xhci-hcd.0",
         ),
         OutputCardFact(
             card_id="A_1",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="two",
             busnum="3",
             controller="xhci-hcd.1",
@@ -261,14 +263,14 @@ def test_classify_dual_apple_blocks_missing_usb_topology_facts() -> None:
     state = classify_output_cards([
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="one",
             busnum="1",
             controller="xhci-hcd.0",
         ),
         OutputCardFact(
             card_id="A_1",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="two",
         ),
     ])
@@ -304,14 +306,14 @@ def test_dual_apple_same_bus_gate_follows_the_composite_profile_field(
     state = classify_output_cards([
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="one",
             busnum="1",
             controller="xhci-hcd.0",
         ),
         OutputCardFact(
             card_id="A_1",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="two",
             busnum="3",
             controller="xhci-hcd.1",
@@ -358,7 +360,7 @@ def test_classify_unregistered_usb_playback_card_as_generic_stereo(
 
 _APPLE_CARD = OutputCardFact(
     card_id="A",
-    device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+    device_id=APPLE_USB_C_DONGLE_ID,
     serial="DWH00000000000001",
     usb_path="usb1/1-2",
     busnum="1",
@@ -394,9 +396,9 @@ def test_a_registered_dac_wins_over_an_unregistered_usb_card(
 
 def test_classify_more_than_two_apple_dacs_is_not_auto_promoted() -> None:
     state = classify_output_cards([
-        OutputCardFact(card_id="A", device_id=APPLE_USB_C_DONGLE_DEVICE_ID),
-        OutputCardFact(card_id="A_1", device_id=APPLE_USB_C_DONGLE_DEVICE_ID),
-        OutputCardFact(card_id="A_2", device_id=APPLE_USB_C_DONGLE_DEVICE_ID),
+        OutputCardFact(card_id="A", device_id=APPLE_USB_C_DONGLE_ID),
+        OutputCardFact(card_id="A_1", device_id=APPLE_USB_C_DONGLE_ID),
+        OutputCardFact(card_id="A_2", device_id=APPLE_USB_C_DONGLE_ID),
     ])
 
     assert state.profile_id == "unknown"
@@ -427,33 +429,33 @@ def test_active_dac_profile_id_reads_only_the_reconciler_record(
     # OBSERVED does not care; the record already names the hardware it saw.
     write_state(
         OutputHardwareState(
-            profile_id=APPLE_USB_C_DONGLE_DEVICE_ID, profile_label="Apple",
+            profile_id=APPLE_USB_C_DONGLE_ID, profile_label="Apple",
             status="ready", physical_output_count=2,
         ),
         path,
     )
     assert active_dac_profile_id(path) is None
-    assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_DEVICE_ID
+    assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_ID
     write_state(
         OutputHardwareState(
-            profile_id=APPLE_USB_C_DONGLE_DEVICE_ID, profile_label="Apple",
+            profile_id=APPLE_USB_C_DONGLE_ID, profile_label="Apple",
             status="ready", physical_output_count=2, selected_card_id="A",
         ),
         path,
     )
-    assert active_dac_profile_id(path) == APPLE_USB_C_DONGLE_DEVICE_ID
-    assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_DEVICE_ID
+    assert active_dac_profile_id(path) == APPLE_USB_C_DONGLE_ID
+    assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_ID
     # The reconciler's rule: a single DAC counts as ACTIVE only while ready;
     # OBSERVED does not care — the record still names the hardware it saw.
     write_state(
         OutputHardwareState(
-            profile_id=APPLE_USB_C_DONGLE_DEVICE_ID, profile_label="Apple",
+            profile_id=APPLE_USB_C_DONGLE_ID, profile_label="Apple",
             status="partial", physical_output_count=2, selected_card_id="A",
         ),
         path,
     )
     assert active_dac_profile_id(path) is None
-    assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_DEVICE_ID
+    assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_ID
     # The dual-Apple composite counts as ACTIVE as soon as it is named, parked
     # or not, so observed and active agree here.
     write_state(

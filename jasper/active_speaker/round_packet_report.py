@@ -16,8 +16,9 @@ from jasper.platform.json_fields import finite_float
 from .crossover_v2.round_frequency_view import position_label
 from .crossover_v2.round_inputs import PACKET_FILENAME
 from .measurement_programs import POSE_KIND_BEHIND, POSE_KIND_CLOSE
-from .round_catalog import catalog_command, round_calls
+from .round_catalog import round_calls
 from .round_copy import pose_name
+from .tuning_calls import tune_call
 
 
 def gate_fields(curve: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -25,27 +26,6 @@ def gate_fields(curve: Mapping[str, Any] | None) -> dict[str, Any]:
     window = finite_float(curve.get("gate_window_ms"))
     return {**{key: curve.get(key) for key in ("gate_window_ms", "validity_floor_hz", "floor_source")},
             "trusted_floor_hz": finite_float(f_trusted_floor_hz(window / 1000)) if window is not None else None}
-
-
-def _decision(contract: Mapping[str, Any]) -> str:
-    schema = contract.get("schema", {})
-    fields: dict[str, Any] = {}
-
-    def visit(node: Mapping[str, Any], path: str) -> None:
-        constraints = {key: node[key] for key in ("enum", "const", "minimum", "maximum", "maxItems") if key in node}
-        if constraints:
-            fields[path] = constraints
-        for name, child in node.get("properties", {}).items():
-            visit(child, f"{path}.{name}" if path else name)
-        for key, suffix in (("items", "[]"), ("additionalProperties", ".*")):
-            if isinstance(node.get(key), Mapping):
-                visit(node[key], path + suffix)
-
-    visit(schema, "")
-    bounds = {key: value if len(json.dumps(value)) < 350 else "see packet.json limits"
-              for key, value in contract.get("bounds", {}).items()}
-    return json.dumps({"required": schema.get("required", []), "fields": fields, "bounds": bounds}, separators=(",", ":"))
-
 
 
 def _pose_token(pose: Mapping[str, Any]) -> str:
@@ -113,16 +93,8 @@ def rear_lines(entries: Sequence[Mapping[str, Any]]) -> list[str]:
 
 def packet_index(packet: Mapping[str, Any], target: Path, manifest: Mapping[str, Any]) -> str:
     """The round's readable index; its tools are :func:`~.round_catalog.round_calls` that need nothing else."""
-    commands = [catalog_command(target), *(shlex.join(call["argv"]) for call in round_calls(target, manifest)
+    commands = [tune_call("view", "--round", str(target)), *(shlex.join(call["argv"]) for call in round_calls(target, manifest)
                                            if not call["needs"])]
-    decisions: dict[str, dict[str, list[str]]] = {}
-    for set_id, limits in packet["limits"].items():
-        if limits.get("status") == "unavailable" and "schema" not in limits:
-            decisions.setdefault("unavailable", {}).setdefault(limits["reason"], []).append(set_id)
-        sections = {"decision": limits} if "schema" in limits else limits
-        for name, contract in sections.items():
-            if isinstance(contract, Mapping) and "schema" in contract:
-                decisions.setdefault(name, {}).setdefault(_decision(contract), []).append(set_id)
     # A take whose program never played has no record, so no pose (ADR-0395 §7).
     poses = list(dict.fromkeys(_pose_token(t["pose"]) for group in packet["sets"] for t in group["takes"] if t["pose"]))
     lines = [f"# {packet['round_id']} · {packet['preset']}",
@@ -136,8 +108,13 @@ def packet_index(packet: Mapping[str, Any], target: Path, manifest: Mapping[str,
             parallax += " (driver spacing undeclared)"
         lines += [f"timing: {'/'.join(pair['roles'])} · {pair['take_id']} · {_pose_token(pair['pose'])}",
                   f"  {pair['objective']}; delay {pair['committed']['delay_us']} us; polarity {pair['committed']['polarity']}",
+                  "  " + "; ".join(f"{key} {pair[key]}" for key in ("fit_delay_us", "fit_polarity", "fit_band_hz", "fit_minus_saved_us")),
                   "  " + "; ".join(f"{key} {pair[key]}" for key in ("residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us", "repeat_count")),
-                  f"  parallax {parallax}", f"  refinement_delta_us {pair['refinement_delta_us']}; epsilon_ppm {pair['epsilon_ppm']}; flatness_improvement_db {pair['flatness_improvement_db']}"]
+                  "  repeat_fits " + ", ".join(f"{fit['delay_us']:g}/{fit['prefers_polarity']}" for fit in pair["repeat_fits"] or ()),
+                  f"  parallax {parallax}", f"  refinement_delta_us {pair['refinement_delta_us']}; epsilon_ppm {pair['epsilon_ppm']}"]
+        if pair["timing_needs"]:
+            lines.append(f"  timing_needs {json.dumps(pair['timing_needs'])}"
+                         + (f"; measure: {pair['measure']['call']}" if "measure" in pair else ""))
         for role, snr in pair["snr"].items():
             level = pair.get("levels", {}).get(role, {})
             snr_fields = [f"  {role} SNR {snr['verdict']}"]
@@ -160,9 +137,6 @@ def packet_index(packet: Mapping[str, Any], target: Path, manifest: Mapping[str,
     lines += list(dict.fromkeys(f"retakes: {take['take_id']} {fault}"
                                for group in packet["sets"] for take in group["takes"]
                                if not take["selected"] and (fault := take["fault"])))
-    lines.append("## Decisions")
-    lines += [f"{name}: " + "; ".join(f"sets {', '.join(ids)}: {summary}" for summary, ids in values.items())
-              for name, values in decisions.items()]
     takes = {(group["set_id"], take["take_id"], take["role"]): take for group in packet["sets"]
              for take in group["takes"] if take["selected"]}
     by_role: dict[str, list[Mapping[str, Any]]] = {}

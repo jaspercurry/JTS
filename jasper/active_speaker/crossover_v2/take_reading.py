@@ -215,7 +215,7 @@ class PreviewSide:
 
 
 def read_preview(document: Any) -> PreviewSide:
-    """The forecast inside ``jasper-crossover-prescriber judge --preview`` output, or the bare record."""
+    """The forecast inside ``jts-tune check --preview`` output, or the bare record."""
     preview = document.get("preview", document) if isinstance(document, dict) else None
     try:
         if not isinstance(preview, dict) or preview.get("kind") != CAPTURE_PREDICTION_KIND:

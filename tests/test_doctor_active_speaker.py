@@ -3,9 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for the jasper-doctor active-speaker domain.
-
-Every assertion pins ``status`` and ``reason`` — never ``detail`` prose
-(ADR-0233 rule 3). ``active_speaker.REASON_*`` is the closed vocabulary.
+See ADR-0233.
 """
 
 import json
@@ -281,15 +279,7 @@ def test_active_speaker_runtime_graph_names_the_blockers_it_is_parked_over(
 
 
 def test_active_speaker_runtime_graph_exits_are_capability_aware(monkeypatch, tmp_path):
-    """The doctor detail must resolve the exits through the OWNED helper.
-
-    The one deliberate `detail` assertion in this file: which of two equal-status
-    strings the line carries is the whole finding, and no structured field can
-    express it. On an ordinary DAC `parked_muted_exits(topology) ==
-    PARKED_MUTED_EXITS`, so only a DAC that declares NO active outputd lane
-    separates them — there "finish crossover preview" can never succeed, so the
-    helper drops it and the bare constant still offers it.
-    """
+    """The doctor detail must resolve the exits through the OWNED helper."""
     from jasper.active_speaker.graph_selector import (
         PARKED_MUTED_EXITS,
         parked_muted_exits,
@@ -422,6 +412,24 @@ def test_check_sound_profile_accepts_every_jts_generated_active_name(
     assert r.reason == ""
 
 
+@pytest.mark.parametrize("baseline, status, reason", [
+    (True, "ok", ""),
+    (False, "warn", active_speaker.REASON_SOUND_PROFILE_NOT_ACTIVE),
+])
+def test_check_sound_profile_follows_the_active_graph_carrier(monkeypatch, tmp_path, baseline, status, reason):
+    from tests.test_active_speaker_runtime_contract import _active_baseline_yaml, _active_yaml
+
+    profile = tmp_path / "sound_profile.json"
+    profile.write_text(json.dumps(_SAVED_SOUND_PROFILE))
+    text = _active_baseline_yaml("mono", 2) if baseline else _active_yaml("mono", 2, {1})
+    _point_at_config(monkeypatch, tmp_path, text, name="active_speaker_baseline_candidate_abc123def456.yml")
+    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(profile))
+
+    r = active_speaker.check_sound_profile()
+
+    assert (r.status, r.reason) == (status, reason)
+
+
 @pytest.mark.parametrize("content", ["{not json", json.dumps({"simple_eq": {"bass_db": 1.0}})])
 def test_check_sound_profile_fails_on_an_unreadable_profile(monkeypatch, tmp_path, content):
     profile = tmp_path / "sound_profile.json"
@@ -529,9 +537,7 @@ def test_active_speaker_baseline_canonical_ok_when_not_applicable(
     """A live config that is not a baseline candidate at all (a plain
     stereo/flat topology's own generated config), and a statefile that cannot
     be read, are both outside this check's scope — never a false warning on the
-    majority of the fleet that has no active baseline commissioned. A missing
-    statefile is already a real failure at
-    `check_active_speaker_runtime_graph`, which owns it."""
+    majority of the fleet that has no active baseline commissioned."""
     live = None
     if live_name is not None:
         live = tmp_path / live_name
@@ -683,11 +689,7 @@ def test_active_speaker_setup_notices_renders_only_non_blockers(
 def test_active_speaker_applied_graph_discloses_never_gates(
     monkeypatch, payload, status, reason,
 ):
-    """Blind-run finding F-6 had no surface that named the disagreement.
-
-    WARN, never FAIL, and the two states that legitimately differ — a grouped
-    active runtime, a staged/commissioning anchor — must not read as drift.
-    """
+    """Blind-run finding F-6 had no surface that named the disagreement."""
     monkeypatch.setattr(
         setup_status_mod,
         "read_active_speaker_setup_status",

@@ -12,11 +12,9 @@ safety = "safe-ci"
 code = [
   ".github/workflows/tests.yml",
   ".github/actions/**",
-  # The executable test lanes and the PR lane classifier. AGENTS.md's "Agent
-  # test routing" names these scripts as the source of truth for what a lane
-  # runs ("update the script first, then adjust this short routing note and
-  # .github/CONTRIBUTING.md"), so a lane change here is exactly the case that must
-  # scan those two docs.
+  # The executable test lanes and the PR lane classifier. .github/CONTRIBUTING.md
+  # says what each lane runs and AGENTS.md's "Build, test, deploy" points there,
+  # so a lane change here must scan those two docs.
   "scripts/test-fast",
   "scripts/test-merge",
   "scripts/_test_lane.sh",
@@ -539,16 +537,8 @@ code = [
   "docs/active-crossover-information-design.md",
 ]
 docs = [
-  "docs/measurement-loop-doctrine.md",
   "docs/active-crossover-information-design.md",
   "docs/active-speaker-tuning-layers-design.md",
-  "docs/tuning-playbook.md",
-  # Entry route, generated tool menu, artifact effects, and diagnostic access.
-  "docs/tuning-operator-runbook.md",
-  # Optional science: evidence limits, interpretation, and measurement traps.
-  "docs/tuning-methodology.md",
-  # Rear calibration document field reference (ADR-0316/0317/0318/0322).
-  "docs/rear-calibration-tuning-fields.md",
 ]
 
 [[subsystem]]

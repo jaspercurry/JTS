@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.playback_state import wake_legs
+from jasper.service_state.wake_ports import ON_LEG
 from jasper.runtime.mic_capture import InputDeviceUnavailable
 from jasper.voice import daemon_main
 
@@ -242,7 +242,7 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
 
     # --- resources opened inside the stack ---
     patch("configured_wake_legs", lambda *a, **k: [
-        (wake_legs.by_token("on"), "udp:9876"),
+        (ON_LEG, "udp:9876"),
     ])
     patch("make_mic_capture", lambda device, **k: _traced_cm(trace, "mic"))
     patch("TtsPlayout", lambda **k: _traced_cm(trace, "tts"))

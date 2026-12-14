@@ -105,20 +105,17 @@ for (const [source, values, drivers, shown] of [
   assert.deepEqual(row.children.map(text), ['Usable range', shown]);
 });
 
-test('a cardioid speaker saves its woofer spacing with the details and its placement on its own', async () => {
+test('a cardioid speaker saves its placement on its own', async () => {
   const initial = state('tune');
   initial.layout.choices = {...initial.layout.choices, channels: 3, cardioid: true};
   const ui = setup(initial, async () => ({setup: initial}));
   await flush();
   const type = (label, value) => nodes(ui.root).find(n => n.tag === 'label' && text(n) === label)
     .children.find(n => n.tag === 'input').on.input({target: {value}});
-  type('Front-to-rear woofer spacing (mm)', '330');
-  await ui.button('Save details').click();
   type('Cabinet back to wall (m)', '0.2');
   await ui.button('Save placement').click();
-  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details', './setup/geometry']);
-  assert.equal(ui.requests[0].body.manual_settings.rear_woofer_spacing_mm, 330);
-  assert.deepEqual(ui.requests[1].body, {speaker_height_m: 1, cabinet_back_wall_m: 0.2});
+  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/geometry']);
+  assert.deepEqual(ui.requests[0].body, {speaker_height_m: 1, cabinet_back_wall_m: 0.2});
 });
 
 for (const [stage, issue] of [

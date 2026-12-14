@@ -17,7 +17,7 @@ from .movers import MOVER_HUMAN
 
 @dataclass(frozen=True)
 class RunRequest:
-    """What a run asks for, keyed by the ``jasper-round run`` flags' names.
+    """What a run asks for, keyed by the ``jts-tune measure`` flags' names.
 
     ``program`` is a preset id, or a program name for its first preset.
     ``layout`` names a layout the preset offers; ``poses`` is instead an inline
@@ -28,6 +28,7 @@ class RunRequest:
     layout: str | None = None
     poses: str | tuple[Any, ...] | None = None
     driver: str = ""
+    side: str = ""
     candidates: tuple[str, ...] = ()
     repeats: int | None = None
     mover: str | None = None
@@ -38,8 +39,8 @@ class RunRequest:
         if not isinstance(doc, Mapping) or set(doc) - set(REQUEST_KEYS):
             raise ValueError(f"a run request is an object of {', '.join(REQUEST_KEYS)}")
         values = {key: value for key, value in doc.items() if value is not None}
-        if not all(isinstance(values.get(key, ""), str) for key in ("program", "layout", "driver", "mover")):
-            raise ValueError("program, layout, driver and mover are text")
+        if not all(isinstance(values.get(key, ""), str) for key in ("program", "layout", "driver", "side", "mover")):
+            raise ValueError("program, layout, driver, side and mover are text")
         if "layout" in values and "poses" in values:
             raise ValueError("a request names a layout or its own poses, not both")
         poses = values.get("poses")
@@ -63,13 +64,13 @@ def run_mover(source: RunRequest, preset: Preset | None = None) -> str:
     return source.mover or (preset or run_preset(source.program, source.layout, source.poses)).mover or MOVER_HUMAN
 
 
-def resolve_plan(source: RunRequest, *, targets: Callable[[], Sequence[str]]) -> AngleCaptureRequest:
+def resolve_plan(source: RunRequest, *, targets: Callable[[str], Sequence[str]]) -> AngleCaptureRequest:
     """The plan a request runs.
 
     A request plays its preset's poses with each driver role expanded to
-    ``targets``, the outputs this speaker plays alone, its candidates (a rear
-    pair's parent is the applied base, ADR-0386), and at its stated level, or at
-    the level its run finds (ADR-0403 §4)."""
+    ``targets``, the outputs this speaker plays alone on the request's side, its
+    candidates (a rear pair's parent is the applied base, ADR-0386), and at its
+    stated level, or at the level its run finds (ADR-0403 §4)."""
     preset = run_preset(source.program, source.layout, source.poses)
     if source.repeats is not None:
         try:
@@ -79,7 +80,8 @@ def resolve_plan(source: RunRequest, *, targets: Callable[[], Sequence[str]]) ->
     level, level_source = ((LevelPolicy(level_db=source.level_db), "operator") if source.level_db is not None
                            else (LevelPolicy(), "program_default"))
     return request_for_preset(preset, candidates=source.candidates, level=level, level_source=level_source,
-                              mover=run_mover(source, preset), targets=targets(), driver=source.driver)
+                              mover=run_mover(source, preset), targets=targets(source.side), driver=source.driver,
+                              side=source.side)
 
 
 def _shared(values: Iterable[Any]) -> Any:
@@ -95,4 +97,5 @@ def run_envelope(plan: AngleCaptureRequest) -> tuple[dict[str, Any], dict[str, A
     return ({"candidate_ids": list(plan.candidates)} if plan.candidates else {},
             {"program": plan.program, "layout": plan.layout, "mover": plan.mover, "level_db": plan.level.level_db,
              "repeats": _shared(takes.values()),
-             "driver": _shared(stop.pose.driver for stop in plan.stops if stop.pose.driver)})
+             "driver": _shared(stop.pose.driver for stop in plan.stops if stop.pose.driver),
+             **({"side": side} if (side := _shared(stop.pose.side for stop in plan.stops if stop.pose.side)) else {})})

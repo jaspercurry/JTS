@@ -47,8 +47,6 @@ from jasper.platform.paths import (
 SCHEMA_VERSION = 1
 OUTPUT_HARDWARE_STATE_KIND = "jts_output_hardware_state"
 
-APPLE_USB_C_DONGLE_DEVICE_ID = APPLE_USB_C_DONGLE_ID
-
 APPLE_USB_VENDOR_ID, APPLE_USB_PRODUCT_ID = APPLE_USB_C_DONGLE.usb_ids[0].split(
     ":",
     1,
@@ -173,7 +171,7 @@ class OutputCardFact:
 
 
 def _is_apple_output_card(card: OutputCardFact) -> bool:
-    return card.device_id == APPLE_USB_C_DONGLE_DEVICE_ID or (
+    return card.device_id == APPLE_USB_C_DONGLE_ID or (
         (card.vendor_id or "").lower() == APPLE_USB_VENDOR_ID
         and (card.product_id or "").lower() == APPLE_USB_PRODUCT_ID
     )

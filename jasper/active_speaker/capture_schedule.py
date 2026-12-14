@@ -56,7 +56,7 @@ def prepare_plan_captures(
                                vertical_deg=stop.pose.elevation_deg, stimulus=stop.stimulus,
                                pose_prompts=(prompt.text,),
                                branch_target_ids=(stop.pose.driver,) if stop.pose.driver else (),
-                               sweeps_per_take=stop.sweeps_per_take)
+                               sweeps_per_take=stop.sweeps_per_take, side=stop.pose.side)
         captures.append(PlanCapture(stop, replace(spec, program_phase=(
             PHASE_MEASURE if stop.regime == REGIME_PER_DRIVER and not stop.pose.driver else PHASE_LATERAL
         ))))

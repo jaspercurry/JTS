@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import rear_stage_response
+from jasper.active_speaker.branch_chain import camilla_filter_response, rear_stage_response
 from jasper.active_speaker.candidate_bank import BankedCandidate
 from jasper.active_speaker.crossover_v2 import rear_preview
 from jasper.active_speaker.crossover_v2.pose_curve import lateral_pose_curve
@@ -26,10 +26,10 @@ from jasper.audio_measurement.analysis import band_levels_from_magnitude, smooth
 from jasper.audio_measurement.band_ladders import LATE_ENERGY_BAND_HZ, LEVEL_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, REASON_GAP_NOT_CONFIDENT
 from jasper.audio_measurement.rear_evidence import confident_arrival_gap_s, gradient_residual_db, magnitude_db
-from jasper.cli import crossover_prescriber
+from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_UNREADABLE
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
-from tests.active_speaker_fixtures import _active_topology, full_band_rear_document, rear_seed_document
+from tests.active_speaker_fixtures import _active_topology, full_band_rear_document, rear_recipe_document
 from tests.test_prescription_document import document
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_round_views_rear import (
@@ -44,30 +44,31 @@ __all__ = ["banked_candidates"]
 def cardioid_box(monkeypatch):
     """The declared layout a rear preview compiles its stage at: one mono
     cabinet of front woofer 0, tweeter 1 and rear woofer 2, and its applied
-    tune, the ``saved`` base a preview composes its document on."""
+    tune, the base a preview composes its document on when it names none."""
     preset, topology = _rear_pair("mono")
-    monkeypatch.setattr(crossover_prescriber, "load_output_topology", lambda: topology)
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: topology)
     saved = BankedCandidate(_candidate(preset=preset, rear_calibration=_rear_document()), "", "", Path())
-    monkeypatch.setattr(crossover_prescriber, "saved_base", lambda: (saved, None))
+    monkeypatch.setattr(tune_document, "unnamed_base", lambda: (saved, None))
 
 
 def _preview(tmp_path, capsys, sections, root=None, extra=()):
     path = tmp_path / "document.json"
-    path.write_text(json.dumps(document("saved", sections)))
-    status = crossover_prescriber.main([
-        "judge", "--preview", str(path), *(["--round", str(root)] if root else []), *extra,
+    path.write_text(json.dumps(document(None, sections)))
+    status = tune.main([
+        "check", str(path), "--preview", *(["--round", str(root)] if root else []), *extra,
     ])
     answer = json.loads(capsys.readouterr().out)
     assert (status == 0) == ("status" not in answer)
     assert not {"ok", "error"} & answer.keys()
     if answer.get("code") == "evidence_unreadable":
         assert status == EXIT_UNREADABLE
-    return answer
+    # One preview's whole body is its file; a grid's are its variants' files.
+    return {**json.loads(Path(answer["out"]).read_text()), **answer} if answer.get("out") else answer
 
 
 def test_grid_writes_complete_documents_and_full_previews(tmp_path, capsys):
     root = pair_round(tmp_path)
-    section = rear_seed_document()
+    section = rear_recipe_document()
     paths = [f"rear_calibration.rear.{branch}.gain_db" for branch in ("bass", "cancellation")]
     delay = "rear_calibration.rear.cancellation.delay_ms"
     directory = tmp_path / "proposals"
@@ -80,14 +81,14 @@ def test_grid_writes_complete_documents_and_full_previews(tmp_path, capsys):
         path = Path(row["out"])
         assert path == directory / f"variant-{index:02d}.json"
         variant = read_prescription_document(json.loads(path.read_text()))
-        assert variant["sections"]["rear_calibration"]["assumptions"] == section["assumptions"]
-        assert variant["rationale"] == document("saved")["rationale"]
+        assert variant["sections"]["rear_calibration"]["basis"] == section["basis"]
+        assert variant["rationale"] == document(None)["rationale"]
         assert set(row["values"]) == {*paths, delay}
         for branch, axis_path in zip(("bass", "cancellation"), paths):
             assert variant["sections"]["rear_calibration"]["rear"][branch]["gain_db"] == row["values"][axis_path]
         full = json.loads(path.with_suffix(".preview.json").read_text())
         single = _preview(tmp_path, capsys, variant["sections"], root)
-        assert full == {key: value for key, value in single.items() if key not in ("view", "subject", "parameters")}
+        assert full == {key: single[key] for key in full}
         assert row["program_charge_db"] == full["program_charge_db"]
         for key, position in row["positions"].items():
             source = full["preview"]["positions"][key]
@@ -104,7 +105,7 @@ def test_grid_writes_complete_documents_and_full_previews(tmp_path, capsys):
 
 
 def test_grid_continues_after_a_refused_variant_without_writing_it(tmp_path, capsys):
-    section = rear_seed_document()
+    section = rear_recipe_document()
     section["rear"]["bass"]["filters"] = [{"type": "Biquad", "parameters": {
         "type": "Peaking", "freq": 120, "q": 1, "gain": 3}}]
     directory = tmp_path / "proposals"
@@ -122,29 +123,26 @@ def test_grid_continues_after_a_refused_variant_without_writing_it(tmp_path, cap
 
 def test_bad_grid_path_refuses_the_call_without_writing(tmp_path, capsys):
     directory = tmp_path / "proposals"
-    answer = _preview(tmp_path, capsys, {"rear_calibration": rear_seed_document()}, extra=(
+    answer = _preview(tmp_path, capsys, {"rear_calibration": rear_recipe_document()}, extra=(
         "--vary", "rear_calibration.rear_muted=true,false", "--vary", "rear_calibration.missing=1,2",
         "--out-dir", str(directory)))
-    assert (answer["status"], answer["code"], answer["detail"]["section"]) == ("refused", "prescription_malformed", "rear_calibration")
+    assert (answer["status"], answer["code"], answer["evidence"]["section"]) == ("refused", "prescription_malformed", "rear_calibration")
     assert not directory.exists()
 
 
 @pytest.mark.parametrize("extra", [["--preview"], ["--out-dir", "proposals"]])
 def test_grid_requires_preview_and_out_dir(extra):
     with pytest.raises(SystemExit) as caught:
-        crossover_prescriber.main(["judge", "seed.json", "--vary", "room.gain=1,2", *extra])
+        tune.main(["check", "seed.json", "--vary", "room.gain=1,2", *extra])
     assert caught.value.code == 2
 
 
-@pytest.mark.parametrize("front_gain,filter_gain", [(0.0, 0.0), (-0.51, -6.36), (0.0, 4.0)])
-def test_muted_document_is_exactly_zero(tmp_path, capsys, banked_candidates, front_gain, filter_gain):
+@pytest.mark.parametrize("sections", [[], [{"freq": 100.0, "q": 0.7071}, {"freq": 338.0, "q": 0.7071}]])
+def test_muted_document_is_exactly_zero(tmp_path, capsys, banked_candidates, sections):
     root = pair_round(tmp_path, behind_gap_ms=-0.5)
     pair = packet_of(root)[0]["rear"][0]["pair"]
-    section = rear_seed_document(rear_muted=True)
+    section = rear_recipe_document(rear_muted=True, direct_allpass=sections)
     section["rear"]["cancellation"]["filters"] = []
-    section["front"]["gain_db"] = front_gain
-    section["front"]["filters"] = [{"type": "Biquad", "parameters": {
-        "type": "Peaking", "freq": 190.14, "q": 0.996, "gain": filter_gain}}]
     answer = _preview(tmp_path, capsys, {"rear_calibration": section}, root)
     assert (answer["section"], answer["adopted"], answer["banked"]) == ("rear_calibration", False, False)
     assert answer["sections"] == ["rear_calibration"]
@@ -169,26 +167,34 @@ def test_muted_document_is_exactly_zero(tmp_path, capsys, banked_candidates, fro
             else:
                 assert band["change_db"] == 0
                 assert band["muted_db"] == band["predicted_db"]
-        assert any(band["front_chain_db"] != 0 for band in row["bands"]) == bool(front_gain or filter_gain)
 
 
 @pytest.mark.parametrize("boost_db", [0.0, 4.0])
-def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path, capsys, boost_db):
+def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path, capsys, monkeypatch, boost_db):
     root = pair_round(tmp_path)
-    section = rear_seed_document(common_delay_ms=0.0)
-    section["front"]["gain_db"] = _PAIR_LEVEL_GAP_DB
+    # A room notch both woofers see, so the front-only reference has a dip to fill.
+    room = [{"type": "Biquad", "parameters": {"type": "Peaking", "freq": 190.0, "q": 3.0, "gain": -12.0}}]
+    unnotched = rear_preview.pair_takes
+
+    def notched(records):
+        return [replace(take, front=take.front * (notch := camilla_filter_response(room, take.freqs_hz)),
+                        rear=take.rear * notch) for take in unnotched(records)]
+
+    monkeypatch.setattr(rear_preview, "pair_takes", notched)
+    # The cancellation branch carries the direct path's all-pass twin and the pair's level gap, so the
+    # inverted rear nulls the front where the arrival gap is half a period.
+    twin = {"freq": 150.0, "q": 0.7071}
+    section = rear_recipe_document(direct_allpass=[twin])
     section["rear"]["bass"]["muted"] = True
     section["rear"]["cancellation"].update(gain_db=0.0, delay_ms=0.0)
-    notch = {"type": "Biquad", "parameters": {
-        "type": "Peaking", "freq": 190.0, "q": 3.0, "gain": -12.0}}
-    section["front"]["filters"] = [notch]
-    section["rear"]["cancellation"]["filters"] = [notch]
+    section["rear"]["cancellation"]["filters"] = [
+        {"type": "Biquad", "parameters": {"type": "Allpass", **twin}}, {"type": "Biquad", "parameters": {"type": "Lowshelf", "freq": 16000.0, "q": 0.7071, "gain": -_PAIR_LEVEL_GAP_DB}}]
     if boost_db:
         section["rear"]["cancellation"]["filters"].append({"type": "Biquad", "parameters": {
             "type": "Lowshelf", "freq": 100.0, "q": 0.7, "gain": boost_db}})
     preview = _preview(tmp_path, capsys, {"rear_calibration": section}, root)["preview"]
     assert set(preview["stage"]) == {*rear_operating_facts(section), "round_id", "pair_candidate_id"}
-    takes = pair_takes(record for _, record in purpose_take_records(round_inputs(root).session_dir, purpose="rear"))
+    takes = notched(record for _, record in purpose_take_records(round_inputs(root).session_dir, purpose="rear"))
     for take in takes:
         row = preview["positions"][take.pose_key]
         rear, front = rear_stage_response(section, take.freqs_hz)
@@ -224,7 +230,7 @@ def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path
             if not band["reason"]:
                 level, = band_levels_from_magnitude(sampled.freqs_hz, display_db, [band["band_hz"]])
                 assert band["predicted_db"] == pytest.approx(level, abs=0.0005)
-                assert band["change_db"] == pytest.approx(band["predicted_db"] - band["muted_db"], abs=0.001)
+                assert band["change_db"] == pytest.approx(band["predicted_db"] - band["muted_db"], abs=0.0015)  # three 3-dp roundings
         muted, predicted_energy = [figures.impulse_energy_figures(
             figures.band_limited_impulse(take.freqs_hz, tf, LATE_ENERGY_BAND_HZ),
             sample_rate_hz=take.sample_rate_hz,
@@ -242,27 +248,33 @@ def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path
     ("no_rear_output", "rear_calibration_topology_unsupported"),
 ])
 def test_preview_refusals(tmp_path, capsys, monkeypatch, case, code):
-    section = rear_seed_document()
+    section = rear_recipe_document()
     sections = {"rear_calibration": section}
     if case == "both":
         sections["room"] = {}
     if case == "invalid":
         section["sample_rate_hz"] = 44100
     if case == "no_rear_output":
-        monkeypatch.setattr(crossover_prescriber, "load_output_topology",
+        monkeypatch.setattr(tune_document, "load_output_topology",
                             lambda: _active_topology("mono", "active_2_way"))
     root = None if case in ("both", "no_round") else (
         rear_round(tmp_path) if case == "summed" else pair_round(tmp_path))
     answer = _preview(tmp_path, capsys, sections, root)
-    assert (answer["code"], answer["detail"]["section"]) == (code, "rear_calibration")
+    assert (answer["code"], answer["evidence"]["section"]) == (code, "rear_calibration")
 
 
-def test_the_preview_compiles_the_stage_at_the_declared_cabinet(tmp_path, capsys):
-    """The stage lands on the declared rear output, with the front chain on the
-    declared front woofer; the seed's rear output plays."""
-    stage = _preview(tmp_path, capsys, {"rear_calibration": rear_seed_document()}, pair_round(tmp_path))["compiled_stage"]
-    assert stage["filters"]["rear_out2_output_gain"]["parameters"]["mute"] is False
-    assert [step["channels"] for step in stage["pipeline"] if step.get("type") == "Filter"][0] == [0]
+@pytest.mark.parametrize("layout,cabinets", [("mono", ((0, 2, 1),)), ("stereo", ((0, 4, 1), (2, 5, 3)))])
+def test_the_preview_compiles_the_stage_at_every_declared_cabinet(tmp_path, capsys, monkeypatch, layout, cabinets):
+    """Each side's stage lands on its declared rear output, with the direct all-pass on
+    its declared front woofer and tweeter; the recipe's rear outputs play (ADR-0481)."""
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: _rear_pair(layout)[1])
+    section = rear_recipe_document(direct_allpass=[{"freq": 100.0, "q": 0.7071}])
+    stage = _preview(tmp_path, capsys, {"rear_calibration": section}, pair_round(tmp_path))["compiled_stage"]
+    direct = [step["channels"] for step in stage["pipeline"]
+              if step.get("type") == "Filter" and "direct_allpass" in step["names"][0]]
+    assert direct == [[front, tweeter] for front, _, tweeter in cabinets]
+    for _, rear, _ in cabinets:
+        assert stage["filters"][f"rear_out{rear}_output_gain"]["parameters"]["mute"] is False
 
 
 @pytest.mark.parametrize("rear_muted", [True, False])
@@ -271,9 +283,10 @@ def test_the_preview_answers_the_program_charge_judge_answers(tmp_path, capsys, 
     root = pair_round(tmp_path)
     document = full_band_rear_document({}, {"gain_db": -0.84, "inverted": True, "delay_ms": 1.14})
     preview = _preview(tmp_path, capsys, {"rear_calibration": {**document, "rear_muted": rear_muted}}, root)
-    assert crossover_prescriber.main(["judge", str(tmp_path / "document.json"), "--round", str(root)]) == 0
+    assert tune.main(["check", str(tmp_path / "document.json"), "--round", str(root)]) == 0
     assert preview["program_charge_db"] == json.loads(capsys.readouterr().out)["program_charge_db"]
-    assert (preview["program_charge_db"] > 0) == (not rear_muted)
+    # A muted rear stage is charged as if it plays (ADR-0483).
+    assert preview["program_charge_db"] > 0
 
 
 def test_pair_takes_share_a_window_and_remove_each_clock_shift():
@@ -296,7 +309,7 @@ def test_pair_takes_share_a_window_and_remove_each_clock_shift():
 
 def test_short_coverage_discloses_missing_acoustics(tmp_path, capsys):
     root = pair_round(tmp_path, swept_hz=(20.0, 20.1))
-    preview = _preview(tmp_path, capsys, {"rear_calibration": rear_seed_document()}, root)["preview"]
+    preview = _preview(tmp_path, capsys, {"rear_calibration": rear_recipe_document()}, root)["preview"]
     for row in preview["positions"].values():
         assert row["figures"]["predicted"]["reason"] == REASON_COVERAGE_SHORT
         assert row["late_energy"]["reason"] == REASON_COVERAGE_SHORT
@@ -308,7 +321,7 @@ def test_short_coverage_discloses_missing_acoustics(tmp_path, capsys):
                                                ([400.0, 500.0], None)])
 def test_figures_band_and_gradient_reason_are_independent(tmp_path, capsys, monkeypatch, declared, expected):
     root = pair_round(tmp_path)
-    section = rear_seed_document()
+    section = rear_recipe_document()
     section["rear"]["cancellation"]["filters"] = [
         {"type": "BiquadCombo", "parameters": {"type": kind, "freq": hz, "order": 2}}
         for kind, hz in zip(("ButterworthHighpass", "ButterworthLowpass"), declared or ())
@@ -328,7 +341,7 @@ def test_repeats_use_mean_magnitudes_and_median_per_take_energy(tmp_path, capsys
     original = pair_takes(record for _, record in purpose_take_records(round_inputs(root).session_dir, purpose="rear"))[0]
     takes = [replace(original, front=sign * original.front, rear=sign * gain * original.rear)
              for sign, gain in ((1, 0.2), (-1, 1), (1, 4))]
-    section = rear_seed_document()
+    section = rear_recipe_document()
     section["rear"]["bass"]["muted"] = True
     singles = []
     for take in takes:

@@ -24,9 +24,10 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,7 @@ def analytic_signal(x: np.ndarray) -> np.ndarray:
     """scipy's Hilbert transform. The module's only ``scipy`` import site, kept out of module
     scope for the socket-activated wizard. :func:`analytic_envelope` is this function's
     magnitude; a caller that also needs the PHASE uses this one."""
+    import numpy as np  # lazy: import cost
     from scipy.signal import hilbert
 
     return hilbert(np.asarray(x, dtype=np.float64))
@@ -138,6 +140,8 @@ def analytic_signal(x: np.ndarray) -> np.ndarray:
 
 def analytic_envelope(x: np.ndarray) -> np.ndarray:
     """Analytic-signal magnitude envelope (the ETC magnitude) of ``x``."""
+    import numpy as np  # lazy: import cost
+
     return np.abs(analytic_signal(x))
 
 
@@ -193,6 +197,8 @@ def build_gate_window(
     head would make the fade edge itself a spectral feature). Raises ``ValueError`` when the
     window would not fit inside ``n`` rather than silently truncating.
     """
+    import numpy as np  # lazy: import cost
+
     end = peak_idx + span
     if span <= 0 or peak_idx < 0 or end >= n:
         raise ValueError(
@@ -229,6 +235,8 @@ def gated_segment(
     """``ir`` through :func:`build_gate_window` at a forced ``gate_ms`` span, led by
     ``lead_ms``. Returns ``(segment, lead)``: the segment starts ``lead`` samples
     before ``peak_idx``."""
+    import numpy as np  # lazy: import cost
+
     span = int(round(gate_ms * 1e-3 * sample_rate))
     lead = int(round(lead_ms * 1e-3 * sample_rate))
     start = max(0, peak_idx - lead)
@@ -268,6 +276,8 @@ def gate_impulse_response(
     span after the peak is returned unchanged, with every fragment field except
     ``direct_peak_ms`` ``None``.
     """
+    import numpy as np  # lazy: import cost
+
     ir_arr = np.asarray(ir)
     n = ir_arr.shape[0] if ir_arr.ndim == 1 else 0
     ab = np.abs(np.asarray(ir_arr, dtype=np.float64))
@@ -314,6 +324,8 @@ def exempt_gating_block(
     """A near-field capture is too close for a room reflection to contaminate it, so it is
     never gated. ``direct_peak_ms`` is still recorded so a gating block is persisted whenever
     an IR exists."""
+    import numpy as np  # lazy: import cost
+
     ir_arr = np.asarray(ir)
     n = ir_arr.shape[0] if ir_arr.ndim == 1 else 0
     peak_idx = int(np.argmax(np.abs(ir_arr))) if n else 0

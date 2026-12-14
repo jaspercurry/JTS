@@ -2,12 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bound one reverse-null delay walk, and state the bars it is read against.
+"""Bound one reverse-null offset walk.
 
-Decision content only: it plays nothing, mutates no graph, and applies no
-delay. The method of record is compute-then-confirm
-(:mod:`jasper.active_speaker.crossover_v2.delay_landscape`), which is what
-consumes both the spec and the depth bars below.
+It plays nothing, mutates no graph, and applies no delay. The landscape view
+(:mod:`jasper.active_speaker.crossover_v2.delay_landscape`) consumes the spec
+below; it is a prediction, not the delay estimator (ADR-0464).
 
 The grid, its scoring and its selection stay in
 :mod:`jasper.audio_measurement.null_walk`; the null-depth number is
@@ -21,19 +20,6 @@ from jasper.audio_measurement.null_walk import (
     NullWalkSpec,
     geometry_seed_us,
 )
-
-# Both bars are docs/tuning-methodology.md's, and both are depths in dB re the
-# Fc/2 and 2*Fc shoulder mean — the one canonical null-depth definition. They
-# ask whether the null that formed is deep enough to trust the DELAY it implies.
-ROBUST_NULL_DEPTH_DB = 20.0
-# When NO coordinate the sweep measured reaches this, the residual at Fc is not
-# a timing residual at all — it is axis or lobing. Disclosed as a verdict,
-# never raised as an error.
-USABLE_NULL_DEPTH_DB = 15.0
-
-VERDICT_ROBUST = "delay_resolved_robust"
-VERDICT_WEAK = "delay_resolved_weak"
-VERDICT_AXIS_LIMITED = "axis_or_lobing_limited"
 
 
 def sweep_spec(
@@ -64,10 +50,5 @@ def sweep_spec(
 
 
 __all__ = [
-    "ROBUST_NULL_DEPTH_DB",
-    "USABLE_NULL_DEPTH_DB",
-    "VERDICT_AXIS_LIMITED",
-    "VERDICT_ROBUST",
-    "VERDICT_WEAK",
     "sweep_spec",
 ]

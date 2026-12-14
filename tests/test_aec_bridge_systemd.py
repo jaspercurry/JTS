@@ -20,15 +20,7 @@ RECONCILER_PATH = REPO / "deploy" / "bin" / "jasper-aec-reconcile"
 INSTALL_UNITS_PATH = REPO / "deploy" / "lib" / "install" / "systemd-units.sh"
 
 def test_bridge_camilla_dependency_is_startup_only_not_lifecycle_coupled() -> None:
-    """Regression guard for #1264.
-
-    A USB combo change deliberately pauses Camilla around a fan-in restart.
-    The bridge's current inputs are the XVF mic plus outputd's final-reference
-    UDP stream (or the pre-Camilla ALSA diagnostic fallback), so stopping it
-    with Camilla only removes voice's UDP mic producer and causes a 30-second
-    voice watchdog ABRT. Keep Camilla as soft startup ordering, while
-    jasper-aec-reconcile remains the bridge lifecycle owner.
-    """
+    """Regression guard for #1264."""
     unit = UNIT_PATH.read_text()
     assert "jasper-camilla.service" in _values_for(unit, "After")
     assert "jasper-camilla.service" in _values_for(unit, "Wants")
@@ -42,9 +34,7 @@ def test_bridge_does_not_elect_process_wide_rt_to_avoid_rttime_startup_kill() ->
     CPU-heavy startup (a model load then ran >200 ms) hit the RTTIME
     hard limit while scheduled FIFO and was SIGKILLed (status=9/KILL) in a crash
     loop. jts3 has no XVF mic, so process-wide bridge RT was never exercised
-    pre-merge. The bridge must run SCHED_OTHER (it keeps Nice=-10 + realtime IO).
-    A future RT election must set the policy on the steady-state audio thread
-    AFTER model load, never process-wide via systemd."""
+    pre-merge."""
     unit = UNIT_PATH.read_text()
     assert _value_for(unit, "CPUSchedulingPolicy") is None, (
         "the AEC bridge must NOT set a process-wide RT policy — FIFO RTTIME-kills "
@@ -78,14 +68,7 @@ def test_bridge_sources_usb_mic_env_after_system_env() -> None:
 
 
 def test_bridge_gates_on_the_reconciler_published_ready_marker() -> None:
-    """ADR-0224. The verdict is a file the reconciler publishes, read by PID 1
-    for the cost of a stat — not an ExecCondition= that re-runs the reconciler
-    (and ~38 MB of CPython) inside every start job, spending a StartLimitBurst
-    slot on its way to StartLimitAction=reboot.
-
-    The path literal is duplicated across the unit, the bash writer and the
-    Python readers; this is the drift pin.
-    """
+    """ADR-0224."""
     unit = UNIT_PATH.read_text()
     marker = aec_ready.DEFAULT_AEC_BRIDGE_READY_MARKER
 

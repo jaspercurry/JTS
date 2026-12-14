@@ -151,7 +151,6 @@ class ToolCall:
 class BaseLiveTurn:
     """Shared state for `session.LiveTurn`; adapters supply `session.ProviderTurn`."""
 
-    owns_interruption = False
     continuous_input = False
     backend_pending = False
     backend_completed_at = 0.0

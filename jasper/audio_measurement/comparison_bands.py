@@ -16,6 +16,7 @@ __all__ = [
     "branch_snr_band_hz",
     "crossover_region_band_hz",
     "overlap_band_hz",
+    "timing_fit_band_hz",
     "verify_tracking_band_hz",
 ]
 
@@ -42,6 +43,22 @@ def overlap_band_hz(
     if woofer_sweep_hi_hz is not None:
         hi = min(hi, float(woofer_sweep_hi_hz))
     return lo, hi
+
+
+def timing_fit_band_hz(
+    fc_hz: float,
+    *,
+    tweeter_sweep_lo_hz: float | None,
+    woofer_sweep_hi_hz: float | None,
+    trusted_bands_hz: tuple[tuple[float, float], ...],
+) -> tuple[float, float] | None:
+    """The band the measured-sum timing fit reads (ADR-0464): the overlap band,
+    cut to the band each compared capture is trusted over. ``None`` when the cut
+    band does not hold the corner: above the corner the sum is one driver."""
+    lo, hi = overlap_band_hz(fc_hz, tweeter_sweep_lo_hz=tweeter_sweep_lo_hz, woofer_sweep_hi_hz=woofer_sweep_hi_hz)
+    lo = max([lo, *(float(band[0]) for band in trusted_bands_hz)])
+    hi = min([hi, *(float(band[1]) for band in trusted_bands_hz)])
+    return (lo, hi) if lo < fc_hz < hi else None
 
 
 def branch_snr_band_hz(

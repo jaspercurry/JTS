@@ -9,10 +9,11 @@ from pathlib import Path
 import pytest
 
 from jasper.cli import round_views
+from jasper.cli import tune
 from jasper.audio_measurement.evidence_reasons import REASON_NO_SHARED_MARK_TAKES
 from jasper.active_speaker import plan_run
 from jasper.active_speaker.crossover_v2.capture_provenance import analysis_blocks
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.crossover_v2.planning import analysis_json
 from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
@@ -42,7 +43,6 @@ def repeated_round(tmp_path):
     root = bank_measure_round(tmp_path)
     takes = [{**_mark_take(f"take-{i}", 0.5 * i),
               "analysis": {"delay_us": 100.0 + i, "polarity": "normal",
-                           "trim_db": {"woofer": 0.0, "tweeter": -3.0 + i * 0.1},
                            "predicted_ripple_db": 1.0 + i * 0.05}} for i in range(2)]
     group = {"set_id": "mark", "capture_basis": {"role": "woofer"}, "takes": takes}
     return root, group
@@ -57,40 +57,37 @@ def test_repeat_spreads_selected_take_values_and_their_mark_pairs(repeated_round
     off_axis.update(take_id="off-axis", pose={**off_axis["pose"], "azimuth_deg": 20}, analysis={}, curves=[_curve(9.0)])
     group["takes"].append(off_axis)
     write_manifest(root, groups=[group])
-    assert round_views.main(["repeat", str(root), "--set", "mark"]) == 0
+    assert tune.main(["view", "repeat", "--round", str(root), "--set", "mark"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["take_ids"] == ["take-0", "take-1"]
-    assert all(set(metrics) == {"trim_db"} for metrics in result["roles"].values())
-    for metrics in [result["take"], *result["roles"].values()]:
-        for summary in metrics.values():
-            a, b = summary["values"]
-            assert summary["n"] == 2
-            assert summary["spread"] == pytest.approx(abs(a - b))
-            assert summary["median"] == pytest.approx((a + b) / 2)
+    assert "roles" not in result
+    for summary in result["take"].values():
+        a, b = summary["values"]
+        assert summary["n"] == 2
+        assert summary["spread"] == pytest.approx(abs(a - b))
+        assert summary["median"] == pytest.approx((a + b) / 2)
     assert result["floor"]["n_repeats"] == 2
-    assert result["floor"]["metrics"]["tweeter_trim_db"]["pairwise_abs_delta_p95_db"] == pytest.approx(
-        result["roles"]["tweeter"]["trim_db"]["spread"])
+    assert result["floor"]["metrics"]["ripple_db"]["pairwise_abs_delta_p95_db"] == pytest.approx(
+        result["take"]["ripple_db"]["spread"])
     assert result["mark_pairs"] == {"band_hz": [300.0, 12000.0], "repeat_spread_db": pytest.approx(0.5),
                                     "n_pairs": 1, "repeat_basis": "mark_pairs_max_rms", "reason": None}
 
 
-@pytest.mark.parametrize("bad", ["one", "no_analysis", "missing_role", "moved", "nonfinite"])
+@pytest.mark.parametrize("bad", ["one", "no_analysis", "moved", "nonfinite"])
 def test_repeat_refuses_unusable_takes_by_code(repeated_round, bad, capsys):
     root, group = repeated_round
     if bad == "one":
         group["takes"].pop()
     elif bad == "no_analysis":
         group["takes"][1].pop("analysis")
-    elif bad == "missing_role":
-        group["takes"][1]["analysis"]["trim_db"].pop("tweeter")
     elif bad == "moved":
         group["takes"][1]["pose"]["distance_m"] = 1.1
     else:
         group["takes"][1]["analysis"]["delay_us"] = float("nan")
     write_manifest(root, groups=[group])
-    assert round_views.main(["repeat", str(root), "--set", "mark"]) == round_views.EXIT_REFUSED
+    assert tune.main(["view", "repeat", "--round", str(root), "--set", "mark"]) == round_views.EXIT_REFUSED
     result = json.loads(capsys.readouterr().out)
-    assert (result["status"], result["reason"]) == ("refused", round_views.REASON_REFUSED)
+    assert (result["status"], result["code"]) == ("refused", round_views.REASON_REFUSED)
 
 
 def test_executor_keeps_each_takes_scalar_analysis(monkeypatch, tmp_path, capsys):
@@ -121,7 +118,7 @@ def test_executor_keeps_each_takes_scalar_analysis(monkeypatch, tmp_path, capsys
         take_artifact_path(round_inputs(root).session_dir, f"rec-{number}").write_text(json.dumps(record))
     groups = result.to_dict()["sets"]
     write_manifest(root, groups=groups)
-    assert round_views.main(["repeat", str(root), "--set", groups[0]["set_id"]]) == 0
+    assert tune.main(["view", "repeat", "--round", str(root), "--set", groups[0]["set_id"]]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["take"]["ripple_db"]["values"] == [1.0, 2.0]
 
@@ -133,7 +130,7 @@ def test_repeat_spreads_all_takes(repeated_round, capsys):
     third["analysis"]["delay_us"] = 150.0
     group["takes"].append(third)
     write_manifest(root, groups=[group])
-    assert round_views.main(["repeat", str(root), "--set", "mark"]) == 0
+    assert tune.main(["view", "repeat", "--round", str(root), "--set", "mark"]) == 0
     result = json.loads(capsys.readouterr().out)
     summary = result["take"]["delay_us"]
     assert summary == {"values": [100.0, 101.0, 150.0], "median": 101.0,
@@ -157,10 +154,10 @@ def test_repeat_compares_each_drivers_mark_takes_within_and_between_rounds(tmp_p
             for role, values in levels.items()])
         roots.append(str(root))
 
-    code = round_views.main(["repeat", *roots])
+    code = tune.main(["view", "repeat", "--round", *roots])
     answer = json.loads(capsys.readouterr().out)
     if drivers is None:
-        assert (code, answer["reason"]) == (round_views.EXIT_REFUSED, REASON_NO_SHARED_MARK_TAKES)
+        assert (code, answer["code"]) == (round_views.EXIT_REFUSED, REASON_NO_SHARED_MARK_TAKES)
         return
     assert code == round_views.EXIT_OK
     assert answer["rounds"] == roots

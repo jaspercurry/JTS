@@ -27,6 +27,7 @@ filled-in figure, and nothing here reads which mover placed the microphone.
 from __future__ import annotations
 
 import math
+import statistics
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -54,8 +55,10 @@ from jasper.audio_measurement.evidence_reasons import (
     unavailable,
 )
 from ..measurement_programs import BRANCH_PAIR_FRONT_REAR, POSE_KIND_BEARING, POSE_KIND_BEHIND, PURPOSE_REAR
+from jasper.active_speaker.rear_recipe import REAR_TAKE_GAP_UNREAD, REAR_TAKE_NOT_OPEN_SPACE, MeasuredCabinet
 from jasper.active_speaker.rear_calibration import (
-    changed_section_paths, rear_operating_facts, section_change_family,
+    REAR_CALIBRATION_INVALID, RearCalibrationError, changed_section_paths, read_rear_calibration, rear_is_silent,
+    rear_operating_facts, section_change_family,
 )
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.audio_measurement import impulse_reading
@@ -75,6 +78,7 @@ from jasper.audio_measurement.seat_figures import (
 from jasper.audio_measurement.series_stats import band_change_db
 from jasper.platform.json_fields import finite_float
 
+from ._prescription_common import Advisory, advise
 from .contracts import on_design_axis
 from .evidence_packet.incumbent import applied_profile_source
 from .measure_spec import branch_target_ids_for
@@ -156,12 +160,12 @@ def _rear_sections(
     recomposes from. Every other candidate is a fingerprint, read from the
     candidate bank rooted at this round's bank.
     """
-    snapshot = (profile or {}).get("recomposition_snapshot") or {}
     bank = banked_round_of(inputs.session_dir)
     found: dict[str, tuple[Mapping[str, Any], str]] = {}
     for candidate in candidates:
         if candidate == base:
-            found[candidate] = (snapshot.get("rear_calibration") or {}, profile_reason)
+            section, reason = _saved_rear_section(profile)
+            found[candidate] = (section, reason or profile_reason)
             continue
         try:
             banked = find_banked_candidate(candidate, root=bank.parent if bank else None)
@@ -170,6 +174,18 @@ def _rear_sections(
             continue
         found[candidate] = (dict(banked.candidate.rear_calibration), "")
     return found
+
+
+def _saved_rear_section(profile: Mapping[str, Any] | None) -> tuple[Mapping[str, Any], str]:
+    """The applied profile's rear section, read; a section in another shape reads as none, with
+    ``rear_calibration_invalid``."""
+    section = ((profile or {}).get("recomposition_snapshot") or {}).get("rear_calibration") or {}
+    if not section:
+        return {}, ""
+    try:
+        return read_rear_calibration(section), ""
+    except RearCalibrationError:
+        return {}, REAR_CALIBRATION_INVALID
 
 
 def _level_facts(observed: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -470,7 +486,7 @@ def rear_document(
 
     # A set that plays no rear stage plays its rear output muted (ADR-0436).
     muted = sorted(name for name, (section, reason) in sections.items()
-                   if not reason and (not section or section.get("rear_muted") is True))
+                   if not reason and (not section or rear_is_silent(section)))
     reference_id = next((name for name in muted if name != incumbent_id), incumbent_id)
     reference_muted = reference_id in muted
     zeros: dict[str, tuple[np.ndarray, np.ndarray]] = {}
@@ -746,9 +762,9 @@ def _pair_document(
         })
     profile, _profile_reason = applied_profile_source(inputs.applied_profile_path)
     ceiling = room_ceiling(profile)
-    section = ((profile or {}).get("recomposition_snapshot") or {}).get("rear_calibration") or {}
+    section, _reason = _saved_rear_section(profile)
     stage = rear_operating_facts(section)
-    # The arrival gap reads no band narrower than its minimum, as the computed seed's can be. See ADR-0438.
+    # The arrival gap reads no band narrower than its minimum, as the recipe's can be. See ADR-0438.
     gap_band = stage["band_hz"] if stage["band_hz"] and (
         stage["band_hz"][1] - stage["band_hz"][0] >= ARRIVAL_GAP_MIN_BAND_HZ) else None
     positions: dict[str, Any] = {}
@@ -770,15 +786,15 @@ def _pair_document(
     # One document-level figure, so it reads the MEDIAN of the BEARING
     # positions' gaps that may be built on: a non-bearing position (e.g. a mic
     # behind the cabinet) measures a different physical quantity and must not
-    # blend into this median. With none of them confident, and with no
-    # electrical chain to evaluate, it is simply absent.
+    # blend into this median. With none of them confident, or with no
+    # section, it is simply absent.
     held = [gap for key, row in positions.items()
             if take_pose_kind(records[key][0]) == POSE_KIND_BEARING
             and (gap := confident_arrival_gap_s(row["arrival_gap"])) is not None]
     ratio = None
-    if grids and section.get("case") == "electrical_dsp":
-        summed, front = rear_stage_response(section, grids[0])
-        ratio = None if not np.all(front) else summed / front
+    if grids and section:
+        summed, direct = rear_stage_response(section, grids[0])
+        ratio = summed / direct
     geometry, _walls, geometry_reason = _declared_geometry(inputs)
     set_id = pair_set.get("set_id")
     return {
@@ -810,3 +826,32 @@ def _pair_document(
         "geometry_reason": geometry_reason,
         "stack": _applied_stack(profile),
     }
+
+
+#: A pair take gives the cabinet's own path and level only with every declared wall this far or more, m:
+#: nearer, the wall's image arrives inside the gap's window (ADR-0479).
+OPEN_SPACE_WALL_M = 1.0
+
+
+def measured_cabinet(pair_view: Mapping[str, Any], round_id: str) -> tuple[MeasuredCabinet | None, list[Advisory]]:
+    """The cabinet's numbers from a pair round's rear view, or ``None`` and an advisory with the numbers.
+
+    The gap is the median of the on-axis positions' confident arrival gaps; the walls are the round's own
+    declared geometry. A take with a wall nearer than :data:`OPEN_SPACE_WALL_M`, or none declared, gives none.
+    """
+    positions = {key: row for key, row in (pair_view.get("pair") or {}).get("positions", {}).items()
+                 if key.startswith(ON_AXIS_KEY_PREFIX)}
+    gaps = [gap * 1e3 for row in positions.values() if (gap := confident_arrival_gap_s(row["arrival_gap"])) and gap > 0]
+    if not gaps:
+        return None, [advise("rear", REAR_TAKE_GAP_UNREAD, {"round_id": round_id, "positions": sorted(positions)},
+                             0, 1, "positions")]
+    gap_ms = round(statistics.median(gaps), 4)
+    geometry = pair_view.get("geometry") or {}
+    walls = {name: geometry.get(name) for name in ("cabinet_back_wall_m", "side_wall_m")}
+    nearest = min((wall for wall in walls.values() if wall is not None), default=0.0)
+    if walls["cabinet_back_wall_m"] is None or nearest < OPEN_SPACE_WALL_M:
+        return None, [advise("rear", REAR_TAKE_NOT_OPEN_SPACE, {"round_id": round_id, "gap_ms": gap_ms, **walls},
+                             nearest, OPEN_SPACE_WALL_M, "m")]
+    bands = tuple((band["band_hz"][0], band["band_hz"][1], band["level_gap_db"])
+                  for row in positions.values() for band in row["bands"])
+    return MeasuredCabinet(round_id, gap_ms, bands), []
