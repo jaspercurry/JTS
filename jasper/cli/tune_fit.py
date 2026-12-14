@@ -804,11 +804,9 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return failed(EXIT_UNREADABLE, DECLARED_GEOMETRY_UNREADABLE, str(exc), code=DECLARED_GEOMETRY_UNREADABLE,
                       next_call=((TUNE, "setup", "geometry", "set", "--help"), "the flags that declare it again"))
-    measured, take_advice = None, []
-    if args.round:
-        inputs = round_inputs(Path(args.round))
-        measured, take_advice = measured_cabinet(rear_document(inputs, manifest=read_run_manifest(inputs)),
-                                                 Path(args.round).name)
+    measured, take_advice = (None, []) if not args.round else measured_cabinet(
+        rear_document(inputs := round_inputs(Path(args.round)), manifest=read_run_manifest(inputs)),
+        Path(args.round).name)
     try:
         recipe = rear_recipe(geometry, sides=sides, sample_rate=DEFAULT_SAMPLE_RATE, brief=raw_brief,
                              measured=measured)

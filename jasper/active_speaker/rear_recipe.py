@@ -86,6 +86,10 @@ class MeasuredCabinet:
     gap_ms: float
     level_bands: tuple[tuple[float, float, float], ...]
 
+    @property
+    def path_m(self) -> float:
+        return DEFAULT_SOUND_SPEED_M_S * self.gap_ms / 1e3
+
 
 def measured_cabinet(pair_view: Mapping[str, Any], round_id: str) -> tuple[MeasuredCabinet | None, list[Advisory]]:
     """The cabinet's numbers from a pair round's rear view, or ``None`` and an advisory with the numbers.
@@ -123,7 +127,7 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     brief = _brief({} if brief is None else brief)
     seat_deg = DEFAULT_SEAT_ANGLE_DEGREES[sides] if sides is not None else None
     computed_path_m = _declared_path_m(geometry)
-    measured_path_m = None if measured is None else DEFAULT_SOUND_SPEED_M_S * measured.gap_ms / 1e3
+    measured_path_m = None if measured is None else measured.path_m
     path_m = brief["path_m"] if "path_m" in brief else measured_path_m or computed_path_m
     r = brief["r"] if "r" in brief else _declared_r(geometry, seat_deg)
     if path_m is None or r is None:
@@ -161,12 +165,11 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
 def _measured_basis(measured: MeasuredCabinet, used: list[str], level_db: float | None,
                     computed_path_m: float | None) -> dict[str, Any]:
     """What the take measured beside what the cabinet computes, and which of the two the document took."""
-    path_m = DEFAULT_SOUND_SPEED_M_S * measured.gap_ms / 1e3
     return {"round_id": measured.round_id, "gap_ms": measured.gap_ms, "used": used,
-            "path_m": round(path_m, 4), "level_db": level_db,
+            "path_m": round(measured.path_m, 4), "level_db": level_db,
             "computed_path_m": None if computed_path_m is None else round(computed_path_m, 4),
             "difference_pct": None if computed_path_m is None
-            else round(100.0 * (path_m - computed_path_m) / computed_path_m, 1)}
+            else round(100.0 * (measured.path_m - computed_path_m) / computed_path_m, 1)}
 
 
 def _band_median_db(bands: Sequence[tuple[float, float, float]], low_hz: float, high_hz: float) -> float | None:
