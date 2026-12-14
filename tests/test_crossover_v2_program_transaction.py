@@ -558,7 +558,7 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
         return SimpleNamespace(returncode=0)
 
     def readmit(*args, **kwargs):
-        assert "graph_yaml" not in kwargs
+        assert kwargs["graph_yaml"] == graph
         assert scope == "drivers"
         return SimpleNamespace(allowed=True)
 
