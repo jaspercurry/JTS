@@ -22,6 +22,7 @@ from jasper.active_speaker.alignment_evidence import (
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass_fit import (
     BASS_BRIEF, BASS_CHOICES, BassRefused, bass_brief, bass_cost, bass_enclosures, bass_ladder, bass_section, bass_source,
+    rear_excess,
 )
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
 from jasper.active_speaker.candidate_parts import program_charge_db
@@ -72,6 +73,7 @@ from jasper.active_speaker.measurement_programs import (
     PURPOSE_BASS, PURPOSE_REFERENCE, PURPOSE_SPEAKER, available_presets, preset,
 )
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
+from jasper.active_speaker.rear_calibration import RearCalibrationError
 from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_advisories
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
 from jasper.active_speaker.run_manifest import view_sets
@@ -503,7 +505,8 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     advisories = sealed_advisories(enclosures)
     written: dict[str, Any] = {}
-    out = section = None
+    out = section = excess = None
+    line = ""
     if needs:
         given = [f"{_compact(key)}:{_compact(value)}" for key, value in (raw_brief or {}).items()]
         typed = "{" + ",".join([*given, *(f'"{key}":{_BASS_PLACEHOLDERS[key]}' for key in needs)]) + "}"
@@ -517,22 +520,36 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
                                                   ("delta_highpass_hz", BASS_BRIEF["delta_highpass_hz"][1].source))
                     if key not in brief}
     else:
-        section = proposed
         base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+        held = _held(args)
+        # The rear stage the written document composes: its own section, else the base's (ADR-0480).
+        origin = "document" if held is not None and "rear_calibration" in held["sections"] else "base"
+        rear = held["sections"]["rear_calibration"] if origin == "document" else base.candidate.rear_calibration
+        try:
+            excess = {**rear_excess(rear, proposed["detector_lowpass_hz"]), "from": origin if rear else None}
+        except RearCalibrationError as exc:
+            raise PrescriptionDocumentRefused("rear_calibration_invalid", "rear_calibration", str(exc)) from exc
+        typed_threshold = proposed["compressor_threshold_dbfs"]
+        section = ({**proposed, "compressor_threshold_dbfs": round(typed_threshold - excess["db"], 2)}
+                   if excess["db"] else proposed)
+        line = (f"threshold {typed_threshold:g} dBFS less the rear woofer's excess {excess['db']:g} dB at "
+                f"{excess['at_hz']:g} Hz ({origin}'s rear stage): {section['compressor_threshold_dbfs']:g} dBFS"
+                if excess["db"] else f"threshold {typed_threshold:g} dBFS: no rear excess")
         document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
                                     "rationale": f"{TUNE} fit bass, brief {_compact(brief)}", "sections": {"bass": section}}
         candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
         advisories = [*candidate.analysis["evidence"]["prescriptions"]["bass"].get("advisories", []), *advisories]
-        out, written = _write_out(args, document, "bass")
+        out, written = _write_out(args, document, "bass", held)
         follow = ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
                   [_next("fit", "bass", *_again(args), "--brief", _compact(raw_brief), "--out", "<document.json>",
                          why="write the fitted document, then check it")])
     fields: dict[str, Any] = {"stage": "bass", "brief": brief, "source": source, "bass": section, "cost": cost,
+                              "rear_excess": excess,
                               "table": {"columns": ["target_hz", "reserve_db"], "rows": table,
                                         **({"stopped": stopped} if stopped else {})},
                               "advisories": advisories, **({"needs": needs, "optional": optional} if needs else {}),
                               "next": follow}
-    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
+    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line=line,
                   parameters={"stage": "bass"}, **fields, **written)
 
 
@@ -822,7 +839,8 @@ _STAGE_NOTES = {
     "bass": ("Without both target_hz and threshold_dbfs the answer is the price list: the source and the table, "
              "no section. Table rows [target_hz, reserve_db] run from the source corner down in thirds of an octave, "
              "each with the brief's source, target_q and corners, every other field at its default. The door judges the section; "
-             "a source or target it refuses exits 1."),
+             "a source or target it refuses exits 1. The section's threshold is threshold_dbfs less rear_excess: the rear "
+             "woofer's peak over the front below the detector corner, from the --out document's rear stage, else the base's."),
     "topology": ("Without fc_hz the answer is the table, no section; with fc_hz it prices that corner and the base, "
                  "and --out writes the topology section. A row is the tune fit driver makes at the corner (default brief, "
                  "solved trims) with the base's timing; linear, at the mark, on axis. error is this model against the timing take's measured sum. "

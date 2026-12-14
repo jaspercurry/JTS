@@ -54,12 +54,12 @@ woofer output. Set it from the amplifier, not by ear.
 
 1. Start from the lower of the limiter level (−1 dBFS) and the amplifier's
    clip point, both in dBFS.
-2. Subtract the rear path's excess over the front in the deep bass, on a
-   speaker with a rear woofer (the detector reads the front).
-3. Subtract a margin for the envelope and the compressor's slope.
-4. Check by a time-domain run of the bass block (`view dsp-replay`).
+2. Subtract a margin for the envelope and the compressor's slope.
+3. Check by a time-domain run of the bass block (`view dsp-replay`).
 
-The number goes into the brief as `threshold_dbfs`.
+The number goes into the brief as `threshold_dbfs`. On a speaker with a rear
+woofer, `fit bass` takes the rear woofer's excess over the front off it and
+shows it as `rear_excess`.
 
 Reference points from one build at 36 V: a bridged board (two amplifier chips)
 started at about −15 dBFS; a single-ended board (one chip, clipping near
