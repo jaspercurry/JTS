@@ -1581,11 +1581,15 @@ def _feed_from_woofer_channel(output):
     ("sweep", ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS),
     ("filter", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
     ("chain", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
+    ("chain_past_the_door", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
     ("routing", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
 ])
-def test_one_output_outside_its_own_numbers_refuses_the_take(tmp_path, side, fault, code):
+def test_one_output_outside_its_own_numbers_refuses_the_take(tmp_path, monkeypatch, side, fault, code):
     """Each output is judged on its own driver data and its own place in the graph:
-    the map names the right side, and either side failing refuses the take."""
+    the map names the right side, and either side failing refuses the take. The graph
+    door refuses a chain that differs by side first; past it, the admission still does."""
+    if fault == "chain_past_the_door":
+        monkeypatch.setattr("jasper.active_speaker.program_admission.desired_graph_approved", lambda _graph: True)
     topology, safety, targets, graph, program = _two_sided_take("active", branches=fault == "routing")
     tweeter, = [t for t in active_driver_targets(topology) if t["target_id"] == f"{side}:tweeter"]
     assert (targets["tweeter"] == tweeter["target_fingerprint"]) is (side == "right")
@@ -1593,7 +1597,7 @@ def test_one_output_outside_its_own_numbers_refuses_the_take(tmp_path, side, fau
         _OWN_NUMBERS[fault](next(t for t in safety["targets"]
                                  if t["target_fingerprint"] == tweeter["target_fingerprint"]))
     else:
-        change = _drop_own_highpass if fault == "chain" else _feed_from_woofer_channel
+        change = _feed_from_woofer_channel if fault == "routing" else _drop_own_highpass
         graph = _with_pipeline(graph, change(tweeter["output_index"]))
     admission = _admit_summed(tmp_path, topology, safety, targets, graph, program)
     assert not admission.allowed
