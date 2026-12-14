@@ -97,40 +97,43 @@ def _verdict(counts: dict) -> tuple[int, str, str]:
 
 def _header(results: list[CheckResult]) -> dict:
     """What is deployed and what (re)started when. Reads the run's memo, so
-    it costs no probe a check already made. See ADR-0488."""
-    # systemd's *Monotonic stamps are CLOCK_MONOTONIC usec, time.monotonic()'s clock.
-    boot_at = time.time() - time.monotonic()
-    units = {
-        name: {
-            "active_since_epoch": (
-                round(boot_at + mono / 1e6, 3)
-                if (mono := rec.get("active_enter_timestamp_monotonic")) else None
-            ),
-            "n_restarts": rec.get("n_restarts") or 0,
-        }
-        for name, rec in (evidence.unit_states() or {}).items()
-    }
-    return {
-        "sha": read_build_info().get("JASPER_GIT_SHA") or None,
-        "boot_at_epoch": round(boot_at, 3),
-        "units": units,
+    it costs no probe a check already made. Never raises: a source that
+    fails leaves its value null. See ADR-0488."""
+    header: dict = {
+        "sha": None, "boot_at_epoch": None, "units": {},
         "verdict": _verdict(summarize(results))[2],
     }
+    try:
+        # systemd's *Monotonic stamps are CLOCK_MONOTONIC usec, time.monotonic()'s clock.
+        boot_at = time.time() - time.monotonic()
+        header["boot_at_epoch"] = round(boot_at, 3)
+        header["units"] = {
+            name: {
+                "active_since_epoch": (
+                    round(boot_at + mono / 1e6, 3)
+                    if (mono := rec.get("active_enter_timestamp_monotonic")) else None
+                ),
+                "n_restarts": rec.get("n_restarts") or 0,
+            }
+            for name, rec in (evidence.unit_states() or {}).items()
+        }
+        header["sha"] = read_build_info().get("JASPER_GIT_SHA") or None
+    except Exception:  # noqa: BLE001 — the header must not cost the report its verdict
+        pass
+    return header
 
 
-def _clock(epoch: float) -> str:
+def _clock(epoch: float | None) -> str:
+    if epoch is None:
+        return "?"
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch))
 
 
 def render(
     results: list[CheckResult], *, core: bool = False, failing: bool = False,
 ) -> int:
-    header = _header(results)
     print()
-    print(
-        f"{BOLD}jasper-doctor{RESET} {DIM}sha={header['sha'] or '?'} "
-        f"booted={_clock(header['boot_at_epoch'])}{RESET}\n"
-    )
+    print(f"{BOLD}jasper-doctor{RESET}\n")
     counts = summarize(results)
     fails, warns, silent = (
         counts["fails"], counts["warns"], counts["speaker_silent"],
@@ -146,6 +149,11 @@ def render(
         }))
     exit_code, color, verdict = _verdict(counts)
     print(f"{color}{verdict}{RESET}")
+    header = _header(results)
+    print(
+        f"{DIM}sha={header['sha'] or '?'} "
+        f"booted={_clock(header['boot_at_epoch'])}{RESET}"
+    )
     started = sorted(
         ((u["active_since_epoch"], name, u["n_restarts"])
          for name, u in header["units"].items() if u["active_since_epoch"]),
