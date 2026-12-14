@@ -44,16 +44,6 @@ def rear_recipe_document(**overrides) -> dict:
     return {**rear_recipe(REAR_RECIPE_GEOMETRY, sides=1, sample_rate=48000), **overrides}
 
 
-def schema_one_rear_document() -> dict:
-    """The recipe as a schema-1 section, the shape a tune applied before ADR-0480 stored."""
-    document = rear_recipe_document()
-    del document["direct_allpass"], document["basis"]
-    return {**document, "schema": 1, "case": "electrical_dsp", "phase_convention": "positive_delay_has_negative_phase",
-            "common_delay_ms": 0.0, "front": {**document["rear"]["bass"], "filters": []},
-            "boundary": {"front": [], "rear": []}, "included_stages": {"front": [], "rear": []},
-            "rear": {"mode": "branches", **document["rear"]}}
-
-
 def full_band_rear_document(bass: dict, cancellation: dict) -> dict:
     """A rear stage whose branches carry no filter, so their sum can peak over unity: each branch at
     0 dB, in phase and undelayed, with ``bass`` and ``cancellation`` set on top, and no direct all-pass."""

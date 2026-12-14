@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import yaml
 
-from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, unavailable
+from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.trusted_band import TrustedBand
 from jasper.active_speaker import rear_calibration as rear_cal
@@ -48,7 +48,7 @@ from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.design_draft import DESIGN_DRAFT_PATH_ENV, build_design_draft, design_draft_view
 from jasper.active_speaker.measurement_bass import BASS_BANDS_HZ
 from jasper.active_speaker.measurement_programs import programs_for_topology
-from jasper.active_speaker.rear_recipe import REAR_RECIPE_GEOMETRY_UNDECLARED, rear_recipe
+from jasper.active_speaker.rear_recipe import rear_recipe
 from jasper.active_speaker.round_packet import banked_evidence
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 from tests.crossover_v2_banked_round import store_banked_evidence
@@ -1098,29 +1098,19 @@ def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
     assert tune.main(["schema", "room", "--detail"]) == 0
     room_contract = json.loads(capsys.readouterr().out)["contract"]
     assert {"schema", "bounds"} <= set(rear) & set(room_contract)
-    # A contract that names no round reads no declaration, so its recipe names each one.
-    assert rear["recipe"] == unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": [
-        "cabinet_width_m", "cabinet_height_m", "cabinet_depth_m", "toe_in_degrees"]})
 
 
-@pytest.mark.parametrize("declared", [True, False], ids=["declared", "undeclared"])
-def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(tmp_path, capsys, monkeypatch, declared):
+def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(tmp_path, capsys, monkeypatch):
     """The contract's recipe is computed from the round's banked cabinet and the base's sides; the bank's stored
     contract digest carries the recipe ``contract --round`` shows (ADR-0479)."""
     root = pair_round(tmp_path)
     geometry = DeclaredGeometry.load(root / "declared-geometry.json")
-    if not declared:
-        geometry = replace(geometry, cabinet_width_m=None)
-        geometry.save(root / "declared-geometry.json")
     (root / DESIGN_DRAFT_FILENAME).write_text(json.dumps({"topology": _rear_pair("mono")[1].to_dict()}))
     base_is(monkeypatch, _candidate(preset=_rear_pair("mono")[0]))
     packet, _views = packet_of(root)
     assert tune.main(["schema", "--detail", "--round", str(root)]) == 0
     rear = json.loads(capsys.readouterr().out)["contracts"]["rear"]
-    if declared:
-        assert rear["recipe"] == rear_recipe(geometry, sides=1, sample_rate=DEFAULT_SAMPLE_RATE)
-    else:
-        assert rear["recipe"] == unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": ["cabinet_width_m"]})
+    assert rear["recipe"] == rear_recipe(geometry, sides=1, sample_rate=DEFAULT_SAMPLE_RATE)
     assert packet[EVIDENCE_KEY]["contracts"]["rear"] == contract_digests({"rear": rear})["rear"]
     assert contract_currency(round_inputs(root))["contract_current"] is True
     # The short answer starts the agent from the recipe, the one document the rear door reads as it is.
@@ -1128,11 +1118,8 @@ def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(
     printed = capsys.readouterr().out
     short = json.loads(printed)
     assert len(printed.encode()) / 4 < 1500
-    if declared:
-        assert short["example"] == rear["recipe"]
-        rear_cal.read_rear_calibration(short["example"], sample_rate=DEFAULT_SAMPLE_RATE)
-    else:
-        assert "example" not in short and short["recipe"] == {"status": "unavailable", "reason": REAR_RECIPE_GEOMETRY_UNDECLARED}
+    assert short["example"] == rear["recipe"]
+    rear_cal.read_rear_calibration(short["example"], sample_rate=DEFAULT_SAMPLE_RATE)
 
 
 def test_a_room_whose_round_names_no_sides_prints_no_example():

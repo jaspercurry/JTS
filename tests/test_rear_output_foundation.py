@@ -36,7 +36,7 @@ from tests.test_active_speaker_profile import _two_way_preset
 from tests.test_active_speaker_runtime_contract import (
     _classify_staged_active, _dynamic_bass_descriptor, _staged_metadata, classify_camilla_graph,
 )
-from tests.active_speaker_fixtures import _active_topology, rear_recipe_document, schema_one_rear_document
+from tests.active_speaker_fixtures import _active_topology, rear_recipe_document
 from tests.test_active_speaker_staging import _crossover_preview
 
 
@@ -301,16 +301,15 @@ def test_every_output_of_the_cardioid_graph_has_a_finite_exact_transfer(channel)
     assert np.isfinite(response).all()
 
 
-def test_a_stored_schema_one_section_is_a_coded_refusal_at_the_emitter():
-    """A tune applied before ADR-0480 stored a schema-1 section: the emitter refuses it with a code and writes
-    no graph. A graph with no stage and its rear muted is not refused for that section."""
+def test_an_invalid_stored_section_is_a_coded_refusal_at_the_emitter():
+    """The emitter refuses an invalid section with a code and writes no graph. A graph with no stage and its
+    rear muted is not refused for that section."""
     preset, topology = _rear_pair("mono")
     with pytest.raises(ActiveSpeakerConfigError) as caught:
-        emit.emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM, rear_calibration=schema_one_rear_document())
+        emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, rear_calibration={"schema": 1})
     assert caught.value.code == "rear_calibration_invalid"
     text = emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
-    assert _classify(topology, text, document=schema_one_rear_document()).allowed
+    assert _classify(topology, text, document={"schema": 1}).allowed
 
 
 def _changed_paths(now, was, path=()):

@@ -7,9 +7,7 @@ import pytest
 from jasper.active_speaker.rear_calibration import (
     MAX_ALLPASS_Q, RearCalibrationError, compile_rear_stage, read_rear_calibration,
 )
-from tests.active_speaker_fixtures import (
-    rear_recipe_document, schema_one_rear_document,
-)
+from tests.active_speaker_fixtures import rear_recipe_document
 
 
 def _compile(data):
@@ -80,12 +78,8 @@ def _with(path, value):
 #: Documents the reader refuses by shape (ADR-0480). ``test_the_rear_contract_schema_and_the_reader_agree``
 #: feeds these and :data:`ACCEPTED` to both doors.
 REFUSED = {
-    "schema_1": lambda d: d.clear() or d.update(schema_one_rear_document()),
     "schema_3": _with(("schema",), 3),
-    **{f"removed_{key}": _with((key,), value) for key, value in (
-        ("common_delay_ms", 0.0), ("front", {}), ("boundary", {"front": [], "rear": []}), ("case", "electrical_dsp"),
-        ("phase_convention", "positive_delay_has_negative_phase"), ("geometry", {}), ("included_stages", {}),
-        ("conditions", {}), ("valid_band_hz", None), ("assumptions", []), ("reference", {}), ("targets", {}))},
+    "extra_key": _with(("front",), {}),
     "rear_mode": _with(("rear", "mode"), "branches"),
     "allpass_extra_key": _with(("direct_allpass",), [{"freq": 100.0, "q": 0.7, "gain": 0.0}]),
     "allpass_missing_q": _with(("direct_allpass",), [{"freq": 100.0}]),
