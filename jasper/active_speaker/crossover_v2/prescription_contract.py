@@ -556,7 +556,7 @@ def _rear(geometry: DeclaredGeometry | None, preset: ActiveSpeakerPreset | None)
         "document_section": _REAR_SECTION,
         "schema": _rear_calibration_schema(),
         # At the rate the door binds a rear section to.
-        "seed": rear_recipe(geometry, sides=sides, sample_rate=DEFAULT_SAMPLE_RATE),
+        "recipe": rear_recipe(geometry, sides=sides, sample_rate=DEFAULT_SAMPLE_RATE),
         "bounds": {
             "freq_hz_upper_bound_rule": (
                 "every filter's and all-pass section's freq must stay strictly below the document's own "
