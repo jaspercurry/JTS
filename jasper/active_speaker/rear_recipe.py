@@ -11,15 +11,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import unavailable
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry, load_declared_geometry
+from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S
-from jasper.audio_routes.output_topology_store import load_output_topology
-from jasper.platform.speaker_layout import cardioid_cabinets
 
 from .crossover_v2._prescription_common import Advisory, advise
 from .crossover_v2.room_fit import BriefRefused
 from .rear_calibration import KIND, SCHEMA, chain, combo
-from .tuning_calls import tune_call
 
 #: The path around a box is ``depth + BAFFLE_FACTOR x sqrt(4 x width x height / pi)``, m (panel model).
 BAFFLE_FACTOR = 0.69
@@ -142,35 +139,16 @@ def rear_basis_changes(document: Mapping[str, Any] | None, geometry: DeclaredGeo
                        sides: int | None) -> list[dict[str, Any]]:
     """Each input of the recipe's ``document`` whose declared value today is not the one it was computed from.
 
-    An input feeding only a brief field the document overrode is not compared; a document the recipe did not
-    write has no inputs."""
+    An input feeding only a brief field the document overrode is not compared; a document whose ``basis`` lacks
+    the recipe's inputs (one the recipe did not write) has none."""
     basis = (document or {}).get("basis") or {}
-    if basis.get("source") != "geometry":
+    if not {"overridden", *(name for names in BRIEF_INPUTS.values() for name in names)} <= set(basis):
         return []
     now = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")} | {"sides": sides}
     overridden = set(basis.get("overridden") or ())
     return [{"field": name, "was": basis.get(name), "now": now[name]}
             for key, names in BRIEF_INPUTS.items() if key not in overridden for name in names
             if not _same(basis.get(name), now[name])]
-
-
-def rear_basis_stale(document: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """The advisory that the applied rear ``document`` no longer fits today's declared cabinet, or ``None``.
-
-    Disclosure only (ADR-0101, ADR-0461): ``fit rear`` computes the document again with no microphone. A
-    declaration that cannot be read is reported by its own owner, not here."""
-    if ((document or {}).get("basis") or {}).get("source") != "geometry":
-        return None
-    try:
-        geometry, topology = load_declared_geometry(), load_output_topology()
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    sides = sum(bool(cardioid_cabinets(
-        (group.id, channel.role, channel.output_variant, channel.physical_output_index)
-        for channel in group.channels if channel.physical_output_index is not None)) for group in topology.speaker_groups)
-    changed = rear_basis_changes(document, geometry, sides or None)
-    return {"code": REAR_BASIS_STALE, "changed": changed,
-            "call": tune_call("fit", "rear", "--out", "<document.json>", installed=True)} if changed else None
 
 
 def _same(was: Any, now: Any) -> bool:

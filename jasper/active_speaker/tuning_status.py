@@ -43,8 +43,8 @@ from .crossover_v2.round_inputs import (
 from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
 from .driver_safety import driver_passbands_from_safety_profile
 from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_ROOM, first_plan
-from .output_contract import classify_output_contract
-from .rear_recipe import rear_basis_stale
+from .output_contract import classify_output_contract, topology_rear_cabinets
+from .rear_recipe import REAR_BASIS_STALE, rear_basis_changes
 from .round_bank import RoundBankError, list_rounds, resolve_round
 from .session_volume_plan import MAX_WALL_CLOCK_CEILING_S
 from .tuning_calls import program_call, tune_call
@@ -263,6 +263,22 @@ def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[Banke
         return {**base, "banked": [], "n_banked": None, "error": error["reason"]}, [], error
     base.update(banked=[tune.fingerprint for tune in tunes[:MAX_BASES]], n_banked=len(tunes))
     return base, tunes, None
+
+
+def rear_basis_stale(document: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The advisory that the applied rear ``document`` no longer fits today's declared cabinet, or ``None``.
+
+    Disclosure only (ADR-0101, ADR-0461): ``fit rear`` computes the document again with no microphone. A
+    declaration that cannot be read is reported by its own owner, not here."""
+    if not document:
+        return None
+    try:
+        geometry, topology = load_declared_geometry(), load_output_topology()
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    changed = rear_basis_changes(document, geometry, len(topology_rear_cabinets(topology)) or None)
+    return {"code": REAR_BASIS_STALE, "changed": changed,
+            "call": tune_call("fit", "rear", "--out", "<document.json>", installed=True)} if changed else None
 
 
 def _needs_round(program: str, why: str) -> dict[str, str]:

@@ -514,7 +514,6 @@ def test_status_discloses_a_rear_tune_fitted_to_another_cabinet_and_the_call_tha
     channel = replace(group.channels[0], output_variant="rear", physical_output_index=2)
     topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, channel)),))
     monkeypatch.setattr(tuning_status, "load_output_topology", lambda: topology)
-    monkeypatch.setattr(rear_recipe_mod, "load_output_topology", lambda: topology)
     cabinet = DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0, cabinet_width_m=0.2,
                                cabinet_height_m=0.35, cabinet_depth_m=0.22, toe_in_degrees=0.0)
     rear = rear_recipe_mod.rear_recipe(cabinet, sides=1, sample_rate=48000)
