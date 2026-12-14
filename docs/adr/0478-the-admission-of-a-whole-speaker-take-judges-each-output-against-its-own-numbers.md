@@ -46,8 +46,8 @@ room take it cannot get one.
    graph.
 2. **The map names roles; the admission finds the outputs.** The session's map does not change: it has one
    entry for each driver role. The admission is complete when every physical output of the speaker has a
-   role that the map names, and every entry of the map names a physical output of the speaker. If not, the
-   take is refused with `program_target_not_mapped`, as before.
+   role that the map names, and every entry of the map names a physical output of the speaker under that
+   output's own role. If not, the take is refused with `program_target_not_mapped`.
 3. **One output fails, the take is refused,** with the code that this fault has today. No number is merged
    from two outputs, and no output is judged with the numbers of another output.
 4. **Nothing else changes.** The admission of a take that plays one driver role, the session's map, the
@@ -63,7 +63,8 @@ room take it cannot get one.
 - A declared limit belongs to one driver. The admission is the last test before sound, so it reads the
   limit of the driver that it admits. It does not rely on the test at the opening of a session (ADR-0477)
   for that.
-- A speaker with one output for each role gets the same answer as before, in every case.
+- A speaker with one output for each role gets the same answer as before, for every map that a session
+  makes.
 
 Not chosen:
 
@@ -78,7 +79,14 @@ Not chosen:
 
 ## Consequences
 
-- A speaker with one output for each role sees no change.
+- A speaker with one output for each role sees no change: the answer and the admission's record are as
+  before.
+- Decision 2 moves two results for maps that no session makes. An entry with a wrong role name, beside the
+  correct entry for the same output, was admitted before when the wrong entry came first in the map (the
+  output was judged two times); it is now refused in both orders. An entry that names no physical output
+  gave an untyped error before; it is now refused with `program_target_not_mapped`.
+- On a speaker with two sides the admission's record names each output of a role by its physical name. The
+  record's shape does not change.
 - On a speaker with two sides, a take that plays the whole speaker can now be admitted. Before, each such
   take was refused. This is a change to what a hard limit admits; the owner gave the go.
 - On a speaker with two sides, a take in which one output does not stay inside its own numbers, or does not
@@ -86,5 +94,6 @@ Not chosen:
 - A take that plays one driver role on a speaker with two sides is still judged with the numbers of one
   output of the role (issue #5697). ADR-0477 makes sure that the two outputs give the session the same
   numbers when the session opens.
-- No session with two sides ran to such a take in a test before. One test does now, in process.
+- No test took a speaker with two sides to such a take before. A test now composes every such take of a
+  speaker with two sides and admits it, in process.
 - Not proved on a speaker. The first session on a speaker with two sides is in issue #6407.
