@@ -44,6 +44,7 @@ from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
 from .driver_safety import driver_passbands_from_safety_profile
 from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_ROOM, first_plan
 from .output_contract import classify_output_contract
+from .rear_recipe import rear_basis_stale
 from .round_bank import RoundBankError, list_rounds, resolve_round
 from .session_volume_plan import MAX_WALL_CLOCK_CEILING_S
 from .tuning_calls import program_call, tune_call
@@ -352,6 +353,9 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
            if newest.get("state") == "open"
            and now - started_at_s(newest) <= MAX_WALL_CLOCK_CEILING_S else None)
     wait = [_call("wait", "--timeout", "0", why="a run is open: tells a live run from one a restart cut")] if run else []
+    rear = rear_basis_stale(((speaker.profile or {}).get("recomposition_snapshot") or {}).get("rear_calibration"))
+    refit = [{"call": rear["call"], "why": "the declared cabinet changed since the rear was fitted; no microphone"}] \
+        if rear else []
     answer: dict[str, Any] = {
         "speaker": {"name": identity.name, "hostname": identity.hostname, "topology": speaker.topology,
                     "programs": list(speaker.programs)},
@@ -360,6 +364,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
             "id": (applied_identity(speaker.profile) or {}).get("candidate"),
             "applied_at": (applied_identity(speaker.profile) or {}).get("applied_at"),
             "layers": [name for name, on in applied_layer_names(speaker.profile).items() if on],
+            **({"rear_basis_stale": rear} if rear else {}),
             **({"previous": {"tune": str(speaker.previous["tune"])[:12], "at": speaker.previous.get("at")}}
                if speaker.previous else {})},
         "base": speaker.base,
@@ -368,7 +373,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
         **({"context_error": context_error} if context_error else {}),
         **({"run": run} if run else {}),
         "notes": read_notes(NOTES_SHOWN_DETAIL if detail else NOTES_SHOWN),
-        "next": [*wait, *speaker.next(setup_calls)][:MAX_NEXT],
+        "next": [*wait, *refit, *speaker.next(setup_calls)][:MAX_NEXT],
     }
     if not detail:
         return answer

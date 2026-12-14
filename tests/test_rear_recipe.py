@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -17,7 +18,7 @@ from jasper.active_speaker.crossover_v2.room_fit import BriefRefused
 from jasper.active_speaker.rear_calibration import read_rear_calibration
 from jasper.active_speaker.rear_recipe import (
     REAR_BAND_TOP_LOW, REAR_CABINET_IS_A_TOWER, REAR_PATTERN_FACTOR_HELD, REAR_RECIPE_GEOMETRY_UNDECLARED,
-    REAR_WALL_DIP_BELOW_BAND, rear_recipe, rear_recipe_advice,
+    REAR_WALL_DIP_BELOW_BAND, rear_basis_changes, rear_recipe, rear_recipe_advice,
 )
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
@@ -142,3 +143,19 @@ def test_the_advice_states_each_cost_with_its_numbers(geometry, sides, back_wall
     basis = rear_recipe(geometry, sides=sides, sample_rate=RATE)["basis"]
     assert [(one.code, dict(one.at), one.value, one.limit, one.unit)
             for one in rear_recipe_advice(basis, back_wall_m)] == expected
+
+
+@pytest.mark.parametrize("brief, geometry, sides, changed", [
+    (None, _CABINET, 1, []),
+    (None, replace(_CABINET, cabinet_depth_m=0.22 + 1e-4), 1, []),
+    (None, replace(_CABINET, toe_in_degrees=20.0), 1, [("toe_in_degrees", 0.0, 20.0)]),
+    (None, replace(_CABINET, cabinet_height_m=0.40), 2, [("cabinet_height_m", 0.35, 0.40), ("sides", 1, 2)]),
+    ({"r": 0.8}, replace(_CABINET, toe_in_degrees=20.0), 2, []),
+    ({"path_m": 0.4}, replace(_CABINET, cabinet_width_m=0.30, toe_in_degrees=10.0), 1, [("toe_in_degrees", 0.0, 10.0)]),
+    (None, replace(_CABINET, toe_in_degrees=20.0), 1, "hand-written"),
+])
+def test_a_changed_declared_input_names_itself_unless_the_brief_overrode_its_number(brief, geometry, sides, changed):
+    document = rear_recipe(_CABINET, sides=1, sample_rate=RATE, brief=brief)
+    if changed == "hand-written":
+        document, changed = {**document, "basis": {"source": "hand"}}, []
+    assert [(row["field"], row["was"], row["now"]) for row in rear_basis_changes(document, geometry, sides)] == changed
