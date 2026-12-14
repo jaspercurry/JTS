@@ -84,7 +84,7 @@ def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict
             # Posted as the request, which the door resolves (#5737).
             door = run_door(plan)
             try:
-                request = resolve_plan(RunRequest.from_mapping(door["body"]["request"]), targets=lambda: targets)
+                request = resolve_plan(RunRequest.from_mapping(door["body"]["request"]), targets=lambda _side: targets)
                 context = resolve_conductor_context(status)
             except LateralWalkRefused as exc:
                 choice.update(code=exc.reason, lines=[refusal_copy_for(exc.reason)[0]])

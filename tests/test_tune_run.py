@@ -247,7 +247,7 @@ def door(monkeypatch):
 def _posted_plan(opener):
     """The plan the request the CLI posted resolves to, on a two-way speaker."""
     request = json.loads(opener.posted_to(wc.SESSION_PATH)[0].data)["request"]
-    return resolve_plan(RunRequest.from_mapping(request), targets=lambda: ("tweeter", "woofer"))
+    return resolve_plan(RunRequest.from_mapping(request), targets=lambda side: ("tweeter", "woofer"))
 
 
 #: A staged run as the session door answers one, for a test whose door is not under test.
@@ -879,7 +879,7 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
     monkeypatch.setattr(plan_run, "preview_schedule", spy)
     body = next(c for c in measurement_view.round_choices({}, choice_id) if c["id"] == choice_id)["action"]["body"]
     (_, priced, _), page = previewed[0][0], previewed[0][1]
-    request = resolve_plan(RunRequest.from_mapping(body["request"]), targets=lambda: near_field_drivers(topology))
+    request = resolve_plan(RunRequest.from_mapping(body["request"]), targets=lambda side: near_field_drivers(topology, side))
     captures = plan_run.prepare_plan_captures(request, roles_bands=context.roles_bands)
     assert [capture.stop for capture in priced] == [capture.stop for capture in captures]
     one = preview(request, captures, context)
@@ -1147,7 +1147,7 @@ def test_a_plan_prices_the_run_it_resolves(monkeypatch, capsys, admitted):
         assert output.err == f"refused ({answered['code']}): {issue['detail']}\n"
         assert _calls(answered) == [tune_call("plan", "--program", "room", installed=True)]
     assert (body["subject"], body["parameters"]["program"], body["parameters"]["level_db"]) == ({}, "room/seat", None)
-    plan = resolve_plan(RunRequest(program="room"), targets=lambda: ())
+    plan = resolve_plan(RunRequest(program="room"), targets=lambda side: ())
     run = plan_run.prepare_plan_captures(plan, roles_bands=context.roles_bands)
     seats = len(run_preset("room").poses)
     assert body["price"] == {"captures": seats, "mic_moves": seats,

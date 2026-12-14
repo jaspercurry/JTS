@@ -177,14 +177,16 @@ def compile_tuning_graph(
     output_trim_db: float = 0.0,
     branch_channels: Mapping[str, int] | None = None,
     cleared_layers: tuple[str, ...] = (),
+    side: str = "",
 ) -> str:
     """Compile and prove the candidate at the requested layer.
 
     ``branch_channels`` names the two measurement targets a
     ``candidate_branches`` take excites and the stereo program channel each
-    rides (:func:`~.crossover_v2.measure_spec.branch_channels_for`). Every
-    other scope states none. ``cleared_layers`` are the candidate layers the
-    take's purpose plays emptied (:func:`played_candidate`).
+    rides (:func:`~.crossover_v2.measure_spec.branch_channels_for`), on
+    ``side`` alone when it names one (ADR-0482). Every other scope states
+    neither. ``cleared_layers`` are the candidate layers the take's purpose
+    plays emptied (:func:`played_candidate`).
     """
     if scope not in CANDIDATE_SCOPES:
         raise MeasurementGraphRefused("measurement_scope_invalid", scope)
@@ -230,7 +232,7 @@ def compile_tuning_graph(
     _judge_boosts_with_todays_floors(candidate)
     if scope == "candidate_branches":
         mixers = yaml.safe_load(candidate_text)["mixers"]
-        mixers.update(yaml.safe_load(camilla_yaml._emit_role_routed_mixer(candidate.source_preset, branches)))
+        mixers.update(yaml.safe_load(camilla_yaml._emit_role_routed_mixer(candidate.source_preset, branches, side)))
         return _with_mixers(candidate_text, mixers)
     return candidate_text
 
@@ -260,6 +262,7 @@ def park_muted_outputs(text: str) -> str:
 def emit_measurement_graph(
     profile: MeasurementGraphProfile,
     excited_channels: Mapping[str, int] | None = None,
+    side: str = "",
 ) -> str:
     """Compile the protected neutral graph for separate driver analysis.
 
@@ -267,8 +270,9 @@ def emit_measurement_graph(
 
     ``excited_channels`` is one take's own choice of target, keyed by
     measurement target id (:func:`~.crossover_v2.measure_spec.branch_channels_for`):
-    that take routes exactly those targets and parks every other declared one.
-    ``None`` routes the session's :attr:`MeasurementGraphProfile.role_channels`.
+    that take routes exactly those targets, on ``side`` alone when it names one
+    (ADR-0482), and parks every other declared one. ``None`` routes the
+    session's :attr:`MeasurementGraphProfile.role_channels`.
     """
     if excited_channels:
         profile = replace(
@@ -283,4 +287,5 @@ def emit_measurement_graph(
         protection_sections_by_role=profile.protection_sections_by_role,
         **devices.emit_kwargs(),
         parked_target_ids=profile.parked_target_ids,
+        side=side,
     )

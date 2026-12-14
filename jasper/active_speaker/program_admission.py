@@ -557,21 +557,40 @@ def readmit_program_from_wav(
     safety_profile: Mapping[str, Any],
     role_targets: Mapping[str, str],
     session_volume_db: float,
+    side: str = "",
+    graph_yaml: str = "",
 ) -> ProgramAdmission:
     """Re-admit a program from its rendered WAV bytes (a path or a binary stream).
 
     The play-time gate: reads the actual WAV, not the in-memory program, and
     re-runs the whole evaluation, so tampered bytes are caught before playback.
-    A shape/rate/channel mismatch refuses fail-closed.
+    A shape/rate/channel mismatch refuses fail-closed. A take that plays one
+    ``side`` is judged with that side's outputs' own numbers, and ``graph_yaml``
+    must route exactly those outputs (ADR-0482).
     """
     _validate_program(program)
     pcm = _read_program_pcm(program, wav)
     if pcm is None:
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.RENDER_SHAPE_MISMATCH)
+    if side:
+        on_side = {measurement_target_id(target["role"], target.get("output_variant") or "primary"): target
+                   for target in active_driver_targets(topology) if target["speaker_group_kind"] == side}
+        role_targets = {target_id: target["target_fingerprint"] for target_id, target in on_side.items()}
+        judged = {on_side[segment.role]["output_index"] for segment in program.stimulus_segments()
+                  if segment.role in on_side}
+        if _routed_outputs(graph_yaml) != judged:
+            return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN)
     return _evaluate_program(
         program, pcm, topology=topology, safety_profile=safety_profile,
         role_targets=role_targets, session_volume_db=session_volume_db,
     )
+
+
+def _routed_outputs(graph_yaml: str) -> set[int]:
+    """The outputs a graph's split mixer feeds a source; none for a graph that does not parse."""
+    payload = yaml.safe_load(graph_yaml or "{}") or {}
+    return {entry["dest"] for name, mixer in (payload.get("mixers") or {}).items() if name.startswith("split_active_")
+            for entry in mixer.get("mapping") or () if entry.get("sources")}
 
 
 def _read_program_pcm(program: ExcitationProgram, wav: str | Path | BinaryIO) -> Any:
@@ -632,6 +651,7 @@ def readmit_summed_program_from_wav(
     role_targets: Mapping[str, str],
     session_volume_db: float,
     graph_evidence: Mapping[str, Any] | None = None,
+    side: str = "",
 ) -> ProgramAdmission:
     """Admit a mono summed artifact through its complete protected tuning graph.
 
@@ -639,6 +659,8 @@ def readmit_summed_program_from_wav(
     declared high-pass must cover a segment below a high-frequency driver's
     floor; its full emitted band stays in evidence. The caller must prove
     this exact graph live while holding the DSP writer lock through playback.
+    A branch take that plays one ``side`` judges that side's outputs, and every
+    other output must carry no source (ADR-0482).
     """
     branches = isinstance(program, ExcitationProgram) and is_branch_program(program)
     if not branches and (
@@ -682,6 +704,13 @@ def readmit_summed_program_from_wav(
     excited = frozenset(
         target_id for target_id, channel in channels.items() if channel is not None
     )
+
+    def parked(fingerprint: str) -> bool:
+        return (channels.get(keys[fingerprint]) is None
+                or bool(side) and physical[fingerprint]["speaker_group_kind"] != side)
+
+    if side and not excited <= {keys[fingerprint] for fingerprint in physical if not parked(fingerprint)}:
+        return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
     graph = prove_desired_graph(
         topology, graph_yaml, snapshot=graph_evidence or {},
         # This take's own targets, in memory: a rear it excites on its own
@@ -709,7 +738,7 @@ def readmit_summed_program_from_wav(
             if len(entries) != 1 or entries[0].get("mute", False):
                 return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN)
             sources = entries[0]["sources"] or []
-            if channels[target_id] is None:
+            if parked(fingerprint):
                 if sources:
                     return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN)
                 continue
@@ -735,7 +764,7 @@ def readmit_summed_program_from_wav(
             target["role"], frozenset()) | {target["output_index"]}
     for target_id, fingerprint, label in outputs:
         branch_channel = channels.get(target_id) if branches else None
-        if branches and branch_channel is None:
+        if branches and parked(fingerprint):
             continue  # parked for this take: no source reaches this output
         if not branches and _summed_take_parks(payload, view, physical[fingerprint]["output_index"]):
             continue

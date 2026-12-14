@@ -71,7 +71,7 @@ class _Graph:
     scopes: list = field(default_factory=list)
     cleared_layers: list = field(default_factory=list)
 
-    def select_scope(self, scope, candidate_id="", branch_channels=None, cleared_layers=()):
+    def select_scope(self, scope, candidate_id="", branch_channels=None, cleared_layers=(), side=""):
         self.scopes.append((scope, candidate_id))
         self.cleared_layers.append(tuple(cleared_layers))
 

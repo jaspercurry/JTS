@@ -2,10 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from jasper.active_speaker.angle_capture import LevelPolicy, request_for_preset
 from jasper.active_speaker.branch_chain import confirmed_protection_sections
@@ -78,13 +80,13 @@ def speaker(request, tmp_path_factory):
         preset = (_rear_pair(layout)[0] if cardioid else ActiveSpeakerPreset.from_mapping(
             _two_way_preset('stereo')) if name == 'two_way_active-stereo' else resolve_capture_preset(topology))
     roles = required_driver_roles(preset.way_count)
-    bands, caps, durations = [], {}, {}
-    for channel, role in enumerate(roles):
-        band, caps[role] = resolve_driver_excitation_ceilings(
-            safety, targets[role], program_admission=True,
+    target_bands, caps, durations = {}, {}, {}
+    for target, fingerprint in targets.items():
+        target_bands[target], caps[target] = resolve_driver_excitation_ceilings(
+            safety, fingerprint, program_admission=True,
         )
-        bands.append(RoleBand(role, channel, band))
-        durations[role] = effective_sweep_duration_limit_s(safety, targets[role])
+        durations[target] = effective_sweep_duration_limit_s(safety, fingerprint)
+    bands = [RoleBand(role, channel, target_bands[role]) for channel, role in enumerate(roles)]
     profile = MeasurementGraphProfile(
         preset, topology, {role: channel for channel, role in enumerate(roles)}, 'hw:CARD=DAC8x,DEV=0',
         protection_sections_by_role=confirmed_protection_sections(safety, targets),
@@ -95,18 +97,20 @@ def speaker(request, tmp_path_factory):
                         linearization={roles[0]: candidate.linearization['woofer']}, blend_correction=(),
                         rear_calibration=_rear_document() if name.startswith('cardioid') else {})
     excitation = SessionExcitation(tuple(bands), caps, LEVEL_DB,
-                                   preset.crossover_regions[0].fc_hz if preset.crossover_regions else None, durations)
+                                   preset.crossover_regions[0].fc_hz if preset.crossover_regions else None, durations,
+                                   target_bands=target_bands)
     return SimpleNamespace(
         name=name, topology=topology, safety_profile=safety, role_targets=targets, profile=profile,
-        candidate=candidate, roles_bands=tuple(bands), graphs={}, rendered={}, directory=tmp_path_factory.mktemp(name),
+        candidate=candidate, roles_bands=tuple(bands), graphs={}, rendered={}, admitted={}, directory=tmp_path_factory.mktemp(name),
         conductor=SimpleNamespace(excitation=excitation, gain_plan_db=dict.fromkeys(roles, BASE_STIMULUS_PEAK_DBFS),
                                   set_program=lambda *args: None),
     )
 
 
-def _outcome(speaker, selected, candidates, mover=None):
+def _outcome(speaker, selected, candidates, mover=None, side='', safety_profile=None):
     request = request_for_preset(
         selected, mover=mover or selected.mover or 'human', level=LevelPolicy(level_db=LEVEL_DB), candidates=candidates,
+        targets=near_field_drivers(speaker.topology, side), side=side,
     )
     report = preflight(request, ready_facts(
         request, candidates={speaker.candidate.fingerprint: speaker.candidate},
@@ -122,13 +126,14 @@ def _outcome(speaker, selected, candidates, mover=None):
         try:
             program = compose_plan_program(speaker.conductor, spec, None)
             stage = 'graph'
-            branches = branch_channels_for(spec) if spec.graph_scope == 'candidate_branches' else {}
-            key = (spec.graph_scope, tuple(sorted(branches.items())))
+            branches = branch_channels_for(spec)
+            key = (spec.graph_scope, tuple(sorted(branches.items())), spec.side)
             if key not in speaker.graphs:
                 speaker.graphs[key] = (
-                    emit_measurement_graph(speaker.profile) if spec.graph_scope == 'drivers' else
+                    emit_measurement_graph(speaker.profile, branches or None, spec.side)
+                    if spec.graph_scope == 'drivers' else
                     compile_tuning_graph(speaker.profile, speaker.candidate, scope=spec.graph_scope,
-                                         branch_channels=branches or None)
+                                         branch_channels=branches or None, side=spec.side)
                 )
             stage = 'render'
             if program.stimulus_id not in speaker.rendered:
@@ -136,13 +141,15 @@ def _outcome(speaker, selected, candidates, mover=None):
                 write_program_wav(wav, program)
                 speaker.rendered[program.stimulus_id] = wav
             stage = 'admit'
-            kwargs = dict(topology=speaker.topology, safety_profile=speaker.safety_profile,
-                          role_targets=speaker.role_targets, session_volume_db=LEVEL_DB)
+            kwargs = dict(topology=speaker.topology, safety_profile=safety_profile or speaker.safety_profile,
+                          role_targets=speaker.role_targets, session_volume_db=LEVEL_DB, side=spec.side)
             wav = speaker.rendered[program.stimulus_id]
-            admission = (readmit_program_from_wav(program, wav, **kwargs) if spec.graph_scope == 'drivers' else
+            admission = (readmit_program_from_wav(program, wav, graph_yaml=speaker.graphs[key], **kwargs)
+                         if spec.graph_scope == 'drivers' else
                          readmit_summed_program_from_wav(program, wav, graph_yaml=speaker.graphs[key],
                              graph_evidence=measurement_graph_evidence(scope=spec.graph_scope, candidate=speaker.candidate),
                              **kwargs))
+            speaker.admitted[key] = admission
             if not admission.allowed:
                 failures.add(('admit_refused', tuple(code.value for code in admission.refusals),
                               spec.program_phase, spec.graph_scope))
@@ -199,3 +206,47 @@ def test_a_document_trials_its_own_program_through_the_composer(speaker, program
     selected = trial_preset(prescription_sections(program), mover)
     assert selected is not None and (selected.preset, selected.layout) == trials[program]
     assert _outcome(speaker, selected, ('base', speaker.candidate.fingerprint), mover) == {('pass',)}
+
+
+@pytest.mark.parametrize('speaker', ['cardioid-stereo'], indirect=True)
+@pytest.mark.parametrize('program', ['rear/pair', 'nearfield/each'])
+@pytest.mark.parametrize('side,muted', [('left', None), ('right', None), ('left', 'right'), ('right', 'right')])
+def test_a_take_of_one_side_plays_that_cabinet_alone_on_its_own_numbers(speaker, program, side, muted):
+    """ADR-0482: a take that names a side routes that cabinet's woofers alone, parks every other output,
+    and is admitted on the numbers of the outputs that play. ``muted`` sets one side's woofer caps far
+    under the take: only that side's takes are refused."""
+    assert near_field_drivers(speaker.topology) == ()
+    assert near_field_drivers(speaker.topology, side) == ('tweeter', 'woofer', 'woofer:rear')
+    safety = deepcopy(speaker.safety_profile)
+    for target in safety['targets']:
+        if target['role'] == 'woofer' and target['speaker_group_id'] == muted:
+            target['level_duration_limits']['max_effective_peak_dbfs'] = -150.0
+    fingerprint = speaker.candidate.fingerprint
+    outcome = _outcome(speaker, run_preset(program), (fingerprint,) if program == 'rear/pair' else (),
+                       side=side, safety_profile=safety)
+    assert (outcome == {('pass',)}) is (side != muted)
+    cabinet = {'left': {0, 4}, 'right': {2, 5}}[side]
+    played = {key: {entry['dest'] for entry in yaml.safe_load(text)['mixers']['split_active_2way']['mapping']
+                    if entry['sources']} for key, text in speaker.graphs.items() if key[2] == side}
+    assert played and all(outputs and outputs <= cabinet for outputs in played.values())
+    if program == 'rear/pair' and side != muted:
+        judged = {segment.role for key, admission in speaker.admitted.items() if key[0] == 'candidate_branches'
+                  and key[2] == side for segment in admission.segments}
+        assert judged == {f'{side}:woofer', f'{side}:woofer:rear'}
+
+
+@pytest.mark.parametrize('speaker', ['cardioid-stereo'], indirect=True)
+@pytest.mark.parametrize('program', ['rear/pair', 'nearfield/each'])
+def test_a_take_of_one_side_refuses_a_graph_that_routes_the_other_cabinet(speaker, program):
+    """ADR-0482: a preset whose sides are swapped against the topology routes the left cabinet for a
+    right take; the admission judges the outputs the graph routes, so the take is refused."""
+    raw = speaker.profile.preset.to_dict()
+    for output in raw['channel_map']['outputs']:
+        output['side'] = {'left': 'right', 'right': 'left'}[output['side']]
+    swapped = SimpleNamespace(**{**vars(speaker), 'graphs': {}, 'admitted': {}, 'profile': replace(
+        speaker.profile, preset=ActiveSpeakerPreset.from_mapping(raw))})
+    fingerprint = speaker.candidate.fingerprint
+    outcome = _outcome(swapped, run_preset(program), (fingerprint,) if program == 'rear/pair' else (), side='right')
+    assert ('pass',) not in outcome
+    if program == 'nearfield/each':
+        assert {failure[1] for failure in outcome} == {('program_graph_not_proven',)}

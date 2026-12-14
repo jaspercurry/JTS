@@ -2456,7 +2456,7 @@ def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capt
     })
     assert env["round_lines"]
     assert env["capture"]["join"] == result["join"]
-    plan = resolve_plan(RunRequest.from_mapping(_inline_body()["request"]), targets=lambda: ()).to_dict()
+    plan = resolve_plan(RunRequest.from_mapping(_inline_body()["request"]), targets=lambda side: ()).to_dict()
     # A saved level sets no level: the run finds its own (ADR-0403 §4).
     assert (plan["level"]["level_db"], plan["level_source"]) == (None, "program_default")
     assert v2state.load_v2_state() == before
