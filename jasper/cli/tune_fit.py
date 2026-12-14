@@ -62,7 +62,6 @@ from jasper.active_speaker.crossover_v2.driver_fit import (
     WHOLE_BRIEF_FIELDS, brief_defaults, driver_brief, role_answers, role_trims,
 )
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_MEASUREMENT_PROGRAM_NOT_OFFERED
 from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
     DESIGN_DRAFT_FILENAME, RoundSetRefused, RoundViewsError, banked_packet, default_take, named_set_id,
@@ -789,6 +788,10 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "topology"}, **fields, **written)
 
 
+#: A speaker with no cabinet of one front woofer, one rear woofer and one tweeter: the rear stage has no outputs.
+REAR_TOPOLOGY_UNSUPPORTED = "rear_calibration_topology_unsupported"
+
+
 def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
     """The rear document from the declared cabinet: every number is the recipe's (ADR-0479); the door judges it."""
     topology = load_output_topology()
@@ -796,8 +799,8 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
         (group.id, channel.role, channel.output_variant, channel.physical_output_index)
         for channel in group.channels if channel.physical_output_index is not None)) for group in topology.speaker_groups)
     if not sides:
-        return failed(EXIT_REFUSED, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, "this speaker has no cardioid cabinet",
-                      code=REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, next_call=((TUNE, "status"), "the programs this speaker offers"))
+        return failed(EXIT_REFUSED, REAR_TOPOLOGY_UNSUPPORTED, "this speaker has no cardioid cabinet",
+                      code=REAR_TOPOLOGY_UNSUPPORTED, next_call=((TUNE, "status"), "the programs this speaker offers"))
     try:
         geometry = load_declared_geometry()
     except (OSError, ValueError, KeyError, TypeError) as exc:

@@ -24,7 +24,6 @@ from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_
 from jasper.active_speaker.candidate_parts import program_charge_db
 from jasper.active_speaker.crossover_v2.prescription_contract import room_analysis_bounds
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_MEASUREMENT_PROGRAM_NOT_OFFERED
 from jasper.active_speaker.crossover_v2.driver_fit import HELP_VOCABULARY, brief_defaults, driver_brief
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import (
@@ -432,7 +431,7 @@ def test_a_brief_field_replaces_the_recipes_number_and_says_so(capsys, tmp_path,
     pytest.param(replace(_CABINET, cabinet_width_m=None), None, None,
                  (1, REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": ["cabinet_width_m"]}), id="cabinet_width_undeclared"),
     pytest.param(_CABINET, _active_topology("mono", "active_2_way"), None,
-                 (1, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, {}), id="not_a_cardioid_speaker"),
+                 (1, tune_fit.REAR_TOPOLOGY_UNSUPPORTED, {}), id="not_a_cardioid_speaker"),
     pytest.param(_CABINET, None, '{"top_hz": 0}', (2, "fit_brief_malformed", {"field": "top_hz"}), id="brief_malformed"),
 ])
 def test_fit_rear_refuses_by_code(capsys, tmp_path, monkeypatch, geometry, topology, brief, expected):
