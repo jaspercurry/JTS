@@ -1051,7 +1051,6 @@ pub(crate) mod tests {
 
     const TEST_HOOKS: DaemonHooks = DaemonHooks {
         event_prefix: "outputd",
-        writer_stack_bytes: 0,
         info: |_| {},
         warn: |_| {},
         error: |_| {},

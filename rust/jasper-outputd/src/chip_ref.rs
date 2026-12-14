@@ -123,6 +123,8 @@ pub fn spawn_chip_ref_writer(
     state: Arc<OutputdState>,
 ) -> Result<SyncSender<ChipRefPacket>> {
     let (tx, rx) = mpsc::sync_channel(REF_OUTPUT_QUEUE_CAPACITY);
+    // Not `spawn_helper`: this thread feeds a hardware PCM, so it keeps the
+    // playout loop's real-time policy.
     thread::Builder::new()
         .name("outputd-chip-ref".to_string())
         .stack_size(crate::HELPER_STACK_BYTES)

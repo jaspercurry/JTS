@@ -54,7 +54,6 @@ enum ContentSource {
 /// is stderr: this daemon installs no `log` implementation.
 const HOOKS: DaemonHooks = DaemonHooks {
     event_prefix: "outputd",
-    writer_stack_bytes: jasper_outputd::HELPER_STACK_BYTES,
     info: |message| eprintln!("{message}"),
     warn: |message| eprintln!("{message}"),
     error: |message| eprintln!("{message}"),
@@ -1104,15 +1103,12 @@ fn spawn_state_server(
     shutdown: Arc<AtomicBool>,
 ) -> Result<()> {
     let server = StateServer::bind(path, state, HOOKS)?;
-    thread::Builder::new()
-        .name("outputd-state".to_string())
-        .stack_size(jasper_outputd::HELPER_STACK_BYTES)
-        .spawn(move || {
-            if let Err(e) = server.run(&shutdown) {
-                eprintln!("event=outputd.state_server.failed detail={e:#}");
-            }
-        })
-        .context("spawning outputd state thread")?;
+    jasper_daemon::spawn_helper("outputd-state".into(), move || {
+        if let Err(e) = server.run(&shutdown) {
+            eprintln!("event=outputd.state_server.failed detail={e:#}");
+        }
+    })
+    .context("spawning outputd state thread")?;
     Ok(())
 }
 

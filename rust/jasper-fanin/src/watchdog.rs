@@ -107,10 +107,7 @@ impl Heartbeat {
     /// lifetime even if main drops its handle.
     pub fn spawn(self: &Arc<Self>) {
         let me = Arc::clone(self);
-        std::thread::Builder::new()
-            .name("fanin-heartbeat".into())
-            .stack_size(crate::HELPER_STACK_BYTES)
-            .spawn(move || me.run())
+        jasper_daemon::spawn_helper("fanin-heartbeat".into(), move || me.run())
             // PANIC-AUDITED: startup-time spawn before READY=1; systemd restarts the unit
             .expect("heartbeat thread spawn failed");
     }
