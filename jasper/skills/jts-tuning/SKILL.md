@@ -30,8 +30,9 @@ status → plan → measure (with the person) → wait → facts (view for one q
        → apply (the person says yes first) → the person listens → apply --undo if worse
 ```
 
-Read `docs measurement` before the first take, and the stage's page
-(`docs speaker|room|bass|cardioid`) before you write that stage's section.
+Read `docs measurement` before the first take and when you doubt a take, a
+spread or a floor. Read the stage's page (`docs speaker|room|bass|cardioid`)
+before you write that stage's section.
 
 - Start every session with `status`. It reads the speaker's records and says
   where each stage stands and what to call next. Keep nothing in your head
@@ -47,8 +48,7 @@ Read `docs measurement` before the first take, and the stage's page
 - Write the document's rationale. Keep prediction, measurement and
   interpretation apart in it, and say why you kept each advisory choice.
 
-**Predict what is linear. Measure what is not.** The first run gives driver
-filters, trims, timing. After a `branches/express` take of a saved tune,
+**Predict what is linear. Measure what is not.** After a `branches/express` take of a saved tune,
 `check --preview` predicts a filter set there, no new sound. Take a real measurement for three things only: what changes with
 loudness (cone travel, clipping, distortion, the bass limiter); a spot that has
 no take yet; one confirm take of the final tune. Before each new take, ask:
@@ -112,12 +112,19 @@ Code holds these. Never try to work around one; tell the person instead.
 | `note` | Append one line to the session log on the speaker; `status` shows the last notes | No |
 | `docs` | Print a page of this Skill | No |
 
-## The order of stages
+## Two kinds of speaker, and the order of stages
 
-1. **Setup** (once): the microphone's calibration, the placement geometry and
-   the driver details: the person's data, through `setup` or the speaker's page.
-2. **Speaker**: driver linearization, crossover and timing, trims. Settle
-   structure before response.
+`status.speaker.topology` and `programs` name the kind. The person picks it
+(Speaker setup page, "Speaker layout"); you do not.
+
+- **Normal** (`normal_*`; programs `bass`, `room`): a finished speaker. No
+  driver data, no Speaker stage: go to the room program.
+- **Active** (`active_*`; has `speaker`): JTS is the crossover.
+
+1. **Setup** (once): the microphone's calibration, the placement geometry and,
+   on an active speaker, the driver details (`setup` or the speaker's page).
+2. **Speaker** (active only): driver linearization, crossover, timing,
+   trims. Settle structure before response.
 3. **Cardioid** rear stage (`rear` in calls), only when the speaker has a
    rear woofer: `fit rear` computes it from the declared cabinet.
 4. **Room**, with the optional **bass** boost designed on the same seat takes.
@@ -140,7 +147,9 @@ costs the person far more than a take.
 - Use plain words. Explain a term the first time you use it. Say each
   microphone move in one sentence: where, how high, which way it points.
 - Ask before any sound and before any apply. Say what will play, how long
-  and how loud, or what will change.
+  and how loud, or what will change. Normal speaker, no declared cap: the
+  probe steps up from -60 dBFS (-12 at most) until the seat reads 74 dB SPL;
+  the run stops at 85 dB SPL.
 - Ask for quiet during a take. They say when the microphone is placed. If
   they must leave mid-run, stop the run.
 - After an apply, ask them to listen to music they know, at their normal
@@ -166,12 +175,3 @@ costs the person far more than a take.
   for the goal.
 - Stop a stage when the measured result meets the goal within the evidence's
   spread, or when the person is happy.
-
-## Reference pages
-
-- `measurement`: before the first take, and when you doubt a take, a spread or
-  a floor. Where the person puts the microphone.
-- `speaker`: crossover, timing, trims, linearization.
-- `room`: the room stage, at the seat.
-- `bass`: the bass boost and its limiter.
-- `cardioid`: a speaker with a rear woofer.

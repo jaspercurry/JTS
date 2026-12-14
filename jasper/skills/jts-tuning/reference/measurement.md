@@ -12,16 +12,16 @@ depth, cabinet width, cabinet height, ceiling height, nearest side wall, toe-in.
 declared bounce. A missing field is unknown, not zero, and it costs you
 trusted bandwidth.
 
-Ask the person for the driver facts only they can read off a datasheet: the
-tweeter's type, the maker's minimum crossover and slope, each driver's
+On an active speaker, ask for the driver facts only the person can read off
+a datasheet: the tweeter's type, the maker's minimum crossover and slope, each driver's
 sensitivity at 2.83 V / 1 m. A 4 ohm driver rated at 1 W / 1 m: add 3 dB.
 A pad's attenuation is entered apart. The tweeter's type must be saved on the
 speaker page before the datasheet research is pasted: with no type, the page
 refuses a low minimum crossover. Ask for the
-woofer-to-tweeter spacing too (acoustic centre to acoustic centre): it is the
-timing's parallax correction. The page takes it under "Details and custom
-settings" as `driver_spacing_mm`. A reset of the speaker setup clears the placement: enter every
-field again before the next run.
+woofer-to-tweeter spacing (acoustic centre to acoustic centre), the timing's
+parallax correction: `driver_spacing_mm` under "Details and custom settings".
+A normal speaker needs none of this. A reset of the speaker setup clears the
+placement: enter every field again before the next run.
 
 Absolute SPL needs a valid microphone calibration at the capture gain it was
 made for. Without one, say that the level is relative.
