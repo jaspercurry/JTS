@@ -93,8 +93,8 @@ gains nothing.
 - 30 to 100 Hz: at or above rear-muted plus the in-phase lift. Do not spend it.
 - 200 to 300 Hz: within about ±1 dB. Leakage or over-cancellation shows here
   first.
-- 350 Hz to 5 kHz: within about 0.4 dB of rear-muted. Never use the front chain
-  as a level lever; front cuts showed as a 2 to 8 dB hole from 350 Hz up.
+- 350 Hz to 5 kHz: within about 0.4 dB of rear-muted. The rear document has no
+  front level lever: its direct path is all-pass only (ADR-0480).
 - Distance from an ideal gradient pair: hardware cardioids read below about
   −6 dB at every bearing. A reading of −2 to −4 dB with a long delay is fill;
   with a delay shorter than `T` it is a supercardioid, which the seat preferred.
@@ -102,7 +102,7 @@ gains nothing.
 **Recipe: read a prediction as a trial.** Program headroom is the headroom a
 document spends; it plays as a cut ahead of every driver. A trial plays each
 document at its own program headroom spend. Subtract the rise of the document's
-spend over the rear-off reference's. When two tunes' front chains differ, their
+spend over the rear-off reference's. When two tunes' direct all-passes differ, their
 early-to-late changes have different zeros: compare the absolute values each
 one carries.
 
@@ -122,9 +122,9 @@ pair take. Use the seed's filter shapes:
    end of the band, shape it with a low shelf, not a flat cut.
 5. Below 1 / (4·`T`), put the same Peaking boost on both rear branches to pay
    back the lost forward level. Program headroom pays for it.
-6. Keep the bass branch in phase. Carry any filter that flattens the front
-   woofer itself on all three chains, so the rear-to-front ratio stays the one
-   you fitted.
+6. Keep the bass branch in phase. The direct path takes only all-pass sections,
+   the same on the front woofer and the tweeter (ADR-0480). A filter that
+   flattens the front woofer belongs to linearization, not here.
 
 Where the rear is short of level in part of the band, use a narrow Peaking lift
 (Q 2 to 3). One wide bell spoils its neighbours.
