@@ -247,6 +247,14 @@ def _run_reconcile(
                 recorded_converge,
             )
         )
+        # The listing in process: the probe's 2 s spawn bound is
+        # tests/test_output_probe.py's subject, and a loaded box trips it.
+        stack.enter_context(
+            mock.patch(
+                "jasper.audio_hardware.output_probe.probe_aplay_listing",
+                lambda _aplay: listing,
+            )
+        )
         for target, replacement in (patches or {}).items():
             stack.enter_context(mock.patch(target, replacement))
         err = stack.enter_context(_captured_events())
