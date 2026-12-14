@@ -1129,27 +1129,16 @@ mod tests {
         }
     }
 
+    /// The fixture's every lane shape, unselected and selected, is what the
+    /// committed contract the Python STATUS readers check against is derived from.
     #[test]
-    fn snapshot_json_contains_expected_top_level_keys() {
+    fn status_contract_is_committed() {
         let server = make_test_server();
-        let j = server.snapshot_json();
-        for key in &[
-            "uptime_seconds",
-            "selection_mode",
-            "selected_input",
-            "inputs",
-            "sched_policy",
-            "output",
-            "tts",
-            "watchdog",
-        ] {
-            assert!(
-                j.contains(&format!(r#""{}":"#, key)),
-                "missing top-level key {} in snapshot: {}",
-                key,
-                j,
-            );
-        }
+        let unselected = server.snapshot_json();
+        let selected = server.select_input_json("airplay");
+        let derived =
+            jasper_daemon::json::status_contract([unselected.as_str(), selected.as_str()]).unwrap();
+        assert_eq!(derived, include_str!("../status-contract.json"));
     }
 
     #[test]

@@ -249,6 +249,33 @@ impl OutputdState {
         buf.push(',');
     }
 
+    /// How many updates each real-time thread skipped because a non-real-time
+    /// thread held the lock it `try_lock`s. Each skip costs one STATUS
+    /// observation, never audio.
+    pub(super) fn rt_lock_skips_json(&self, buf: &mut String) {
+        buf.push_str(r#""rt_lock_skips":{"#);
+        push_kv_u64(
+            buf,
+            "chip_ref_writes",
+            self.chip_ref_writes_lock_skips.load(Ordering::Relaxed),
+        );
+        buf.push(',');
+        push_kv_u64(
+            buf,
+            "sro_estimator",
+            self.sro_estimator_lock_skips.load(Ordering::Relaxed),
+        );
+        buf.push(',');
+        push_kv_u64(
+            buf,
+            "tts_loudness",
+            self.tts
+                .get()
+                .map_or(0, |(_, m)| m.loudness.publish_skips()),
+        );
+        buf.push_str("},");
+    }
+
     pub(super) fn tts_json(&self, buf: &mut String) {
         // Bonded-member TTS lane — daemon truth for /state +
         // doctor. enabled:false when the lane is off (solo: fanin owns
@@ -299,10 +326,7 @@ impl OutputdState {
                 // through the shared writer so the two /state shapes cannot
                 // drift (pinned by ASSISTANT_LOUDNESS_STATUS_KEYS on both).
                 buf.push_str(r#""assistant_loudness":"#);
-                jasper_tts_protocol::loudness::render_assistant_loudness(
-                    buf,
-                    &m.loudness_snapshot(),
-                );
+                jasper_tts_protocol::loudness::render_assistant_loudness(buf, &m.loudness.read());
             }
             None => {
                 push_kv_bool(buf, "enabled", false);

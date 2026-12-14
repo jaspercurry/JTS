@@ -107,6 +107,7 @@ def _profile_and_targets(
     woofer_peak: float = 0.0,
     tweeter_peak: float = -65.0,
     max_sweep_duration_s: float = 6,
+    declared: bool = True,
     woofer_floor: float = 500,
     woofer_measurement_floor: float | None = None,
     woofer_highpass: float | None = None,
@@ -182,7 +183,7 @@ def _profile_and_targets(
     settings = {"drivers": drivers, "crossover_candidates": []}
     profile = compute_driver_safety_profile(
         topology,
-        manual_settings=settings,
+        manual_settings=settings if declared else None,
         driver_research=None,
     )
     targets = {measurement_target_id(t["role"], t.get("output_variant") or "primary"):
@@ -1178,7 +1179,7 @@ def test_a_tweeter_that_cannot_derive_its_cap_refuses_naming_what_to_fix(figures
         "woofer": {"cap_dbfs": 0.0, "cap_source": "declared"},
         "tweeter": {"cap_dbfs": None, "cap_source": None, "reason": REASON_DRIVER_SENSITIVITY_UNDECLARED}}),
     (dict(passive=True, woofer_peak=None, woofer_floor=30, woofer_highpass=30), {
-        "full_range": {"cap_dbfs": -65.0, "cap_source": "class_default"}}),
+        "full_range": {"cap_dbfs": 0.0, "cap_source": "class_default"}}),
 ], ids=["derived", "declared", "refused", "full-range"])
 def test_each_driver_publishes_its_cap_and_where_it_came_from(shape, caps):
     _topology, safety, targets = _profile_and_targets(**shape)
@@ -1469,12 +1470,12 @@ def test_a_graph_that_feeds_a_parked_target_is_refused(tmp_path):
     assert ProgramAdmissionRefusal.GRAPH_NOT_PROVEN in admission.refusals
 
 
-def _two_sided_take(shape, *, branches=False, layout="stereo"):
+def _two_sided_take(shape, *, branches=False, layout="stereo", declared=True):
     """A whole-speaker take, by default on a speaker with two sides. ``role_targets``
     names one output of each role, as the session's map does."""
     topology, safety, targets = _profile_and_targets(
         rear=shape == "cardioid", passive=shape == "passive", layout=layout,
-        woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4,
+        woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4, declared=declared,
     )
     preset = (_rear_pair(layout)[0] if shape == "cardioid" else resolve_capture_preset(topology)
               if shape == "passive" else ActiveSpeakerPreset.from_mapping(_two_way_preset(layout)))
@@ -1526,6 +1527,16 @@ def test_a_two_sided_speaker_is_admitted_output_by_output(tmp_path, shape, branc
     left, right = ({(s.role.partition(":")[2], s.segment_id) for s in admission.segments if s.role.startswith(side)}
                    for side in ("left:", "right:"))
     assert left == right
+
+
+@pytest.mark.parametrize("layout, judged", [
+    ("stereo", {"left:full_range", "right:full_range"}), ("mono", {"full_range"}),
+])
+def test_a_normal_speaker_with_nothing_declared_is_admitted_on_every_output(tmp_path, layout, judged):
+    """ADR-0485: a full-range side declares nothing; its whole-speaker take is admitted, each output judged."""
+    admission = _admit_summed(tmp_path, *_two_sided_take("passive", layout=layout, declared=False))
+    assert admission.allowed, admission.to_dict()
+    assert {segment.role for segment in admission.segments} == judged
 
 
 _OWN_NUMBERS = {

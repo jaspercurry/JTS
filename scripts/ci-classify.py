@@ -59,9 +59,6 @@ DOCS_PROSE_FILES = frozenset((
     "README.md",
     "SECURITY.md",
 ))
-# Prose routing data, so it rides the docs lane; the lane runs
-# docs-impact.py --validate-only, which is what constrains it.
-DOCS_ROUTING_MAP = "docs/doc-map.toml"
 # Bundle members whose document read tests/test_ci_classifier.py's AST
 # discovery structurally cannot see: a generic `rglob("*")` sweep, or a read
 # in a child process.  The value is the reason, held as data so the guard can
@@ -79,7 +76,6 @@ DOCS_HAND_REGISTERED_READERS = {
 DOCS_TEST_FILES = (
     "tests/test_build_and_ci_contracts.py",
     "tests/test_ci_classifier.py",
-    "tests/test_docs_impact.py",
     "tests/test_docs_linkcheck.py",
     "tests/test_launch_blocker_docs_exist.py",
     "tests/test_tune_docs.py",
@@ -93,7 +89,7 @@ DOCS_COMPANION_TEST_FILES = frozenset(DOCS_TEST_FILES) - DOCS_POLICY_TEST_FILES
 
 
 def is_docs_subject(path: str) -> bool:
-    if path in DOCS_PROSE_FILES or path == DOCS_ROUTING_MAP:
+    if path in DOCS_PROSE_FILES:
         return True
     return path.startswith("docs/") and path.endswith(".md")
 

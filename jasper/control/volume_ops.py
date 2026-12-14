@@ -8,12 +8,9 @@ from __future__ import annotations
 import logging
 import os
 import threading
-import time
-from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from jasper.playback_state import librespot_state
-from jasper.service_state.accounts import legacy_cache_path, registry_path
 from jasper.audio_control.camilla import CamillaController
 from jasper.audio_control.renderer import RendererClient
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
@@ -24,24 +21,19 @@ from jasper.service_state.volume_persistence import (
 )
 from jasper.audio_control.volume_state import VolumeState
 
+if TYPE_CHECKING:
+    from jasper.service_state.spotify_router import Router
+
 # Every `# lazy: import cost` below defers for one reason: jasper-control is
 # resident, so the coordinator/actuator graph (~16 modules, ~1.5 MB) must stay
 # off the resident set of a box that never reaches those endpoints.
 
 logger = logging.getLogger(__name__)
 
-_SPOTIFY_EMPTY_ROUTER_CACHE_TTL_SEC = 30.0
-
-
-@dataclass
-class _SpotifyEmptyRouterCache:
-    fingerprint: tuple
-    expires_at: float
-    reason: str
-
-
-_spotify_empty_router_cache: _SpotifyEmptyRouterCache | None = None
-_spotify_empty_router_cache_lock = threading.Lock()
+# jasper-control's one router: the shared `build_router_or_none`, built on first
+# use. Its `refresh_if_empty` rate-limits retries while no account works.
+_spotify_router: "Router | None" = None
+_spotify_router_lock = threading.Lock()
 
 
 def read_volume_state() -> "VolumeState":
@@ -55,73 +47,22 @@ def read_volume_state() -> "VolumeState":
     return VolumeState.from_record(persistence.load())
 
 
-def _spotify_account_cache_fingerprint(registry) -> tuple:
-    entries = []
-    for account in registry.accounts:
-        cache_path = account.cache_path or ""
-        try:
-            st = os.stat(cache_path)
-            stamp = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            stamp = (-1, -1)
-        entries.append((account.name, cache_path, stamp))
-    return tuple(entries)
-
-
-def build_spotify_router_or_none():
-    """Build a multi-account Spotify router for accessory-driven volume.
-    Returns None if SPOTIFY_CLIENT_ID isn't set or no accounts have
-    been authorized — volume_push_sources.push_spotify_volume treats None
-    as "skip Spotify dispatch", logging a no-op."""
-    client_id = os.environ.get("SPOTIFY_CLIENT_ID", "")
-    if not client_id:
-        return None
+async def spotify_router_or_none() -> "Router | None":
+    """The router when an account is authorized, else None, which
+    volume_push_sources.push_spotify_volume treats as "skip Spotify"."""
+    global _spotify_router
     try:
-        from jasper.service_state.spotify_router import build_router, load_registry  # lazy: import cost, see module header
+        from jasper.service_state.spotify_router import build_router_or_none  # lazy: import cost, see module header
 
-        accounts_path = registry_path()
-        cache_path = legacy_cache_path()
-        redirect_uri = resolved_spotify_redirect_uri()
-        registry = load_registry(accounts_path, cache_path)
-        fingerprint = (
-            client_id,
-            redirect_uri,
-            accounts_path,
-            cache_path,
-            registry.default_name,
-            _spotify_account_cache_fingerprint(registry),
-        )
-        global _spotify_empty_router_cache
-        now = time.monotonic()
-        with _spotify_empty_router_cache_lock:
-            cached = _spotify_empty_router_cache
-        if (
-            cached is not None
-            and cached.fingerprint == fingerprint
-            and now < cached.expires_at
-        ):
-            logger.debug(
-                "control daemon spotify router empty build suppressed for %.1fs "
-                "(%s)",
-                cached.expires_at - now,
-                cached.reason,
-            )
-            return None
-        router = build_router(
-            client_id=client_id, redirect_uri=redirect_uri, registry=registry,
-        )
-        if not router.clients:
-            reason = ",".join(sorted({s.state for s in router.statuses}))
-            reason = reason or "no_accounts"
-            with _spotify_empty_router_cache_lock:
-                _spotify_empty_router_cache = _SpotifyEmptyRouterCache(
-                    fingerprint=fingerprint,
-                    expires_at=now + _SPOTIFY_EMPTY_ROUTER_CACHE_TTL_SEC,
-                    reason=reason,
+        with _spotify_router_lock:
+            if _spotify_router is None:
+                _spotify_router = build_router_or_none(
+                    client_id=os.environ.get("SPOTIFY_CLIENT_ID", ""),
+                    redirect_uri=resolved_spotify_redirect_uri(),
                 )
+            router = _spotify_router
+        if router is None or not await router.refresh_if_empty():
             return None
-        with _spotify_empty_router_cache_lock:
-            _spotify_empty_router_cache = None
         return router
     except Exception as e:  # noqa: BLE001
         logger.debug("control daemon spotify router build failed: %s", e)
@@ -148,7 +89,7 @@ async def with_coordinator(
         ),
         # Web API because librespot 0.8.0 has no local HTTP control; None
         # (no client id / no authorized account) makes Spotify a no-op.
-        spotify_router=build_spotify_router_or_none(),
+        spotify_router=await spotify_router_or_none(),
         volume_owner=volume_owner(),
     )
     # Nothing here is closable: RendererClient is a stateless probe wrapper
@@ -159,12 +100,10 @@ async def with_coordinator(
 async def dispatch_transport(
     action: str,
     *,
-    spotify_router_factory: Callable[[], Any] = build_spotify_router_or_none,
+    spotify_router_factory: Callable[[], Awaitable[Any]] = spotify_router_or_none,
 ) -> dict:
     """Dispatch one transport action against clients built in this loop.
-
-    Rebuilt per request because httpx's AsyncClient is loop-bound; ~50 ms, and
-    remote presses are rare. `action` is "toggle", "next" or "previous"."""
+    `action` is "toggle", "next" or "previous"."""
     from jasper.audio_control.renderer import RendererClient  # lazy: test patch boundary (tests/test_control_server_volume.py)
     from ..tools.transport import make_transport_dispatcher  # lazy: import cost (rapidfuzz), see module header; test patch boundary (tests/test_control_server_volume.py)
 
@@ -172,5 +111,5 @@ async def dispatch_transport(
         librespot_state_path=librespot_state.configured_path(),
     )
 
-    dispatch = make_transport_dispatcher(renderer, spotify_router_factory())
+    dispatch = make_transport_dispatcher(renderer, await spotify_router_factory())
     return await dispatch(action)

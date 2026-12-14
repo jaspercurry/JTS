@@ -1133,9 +1133,8 @@ def test_init_reports_missing_xvf_control_dependency(monkeypatch, caplog) -> Non
 
 REFERENCE_PCM = "hw:CARD=Array,DEV=0"
 DAC_RATE = 48_000
-# What outputd's ring holds (rust/jasper-outputd/src/state.rs
-# CHIP_REF_RECENT_WRITES). Restated here because these tests stand in for
-# outputd; tests/test_wire_contracts.py pins the two together.
+# outputd's chip_ref_writer.recent_writes_capacity; tests/test_wire_contracts.py
+# pins it to the STATUS snapshot outputd's own test commits.
 RING_CAPACITY = 256
 
 

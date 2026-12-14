@@ -157,12 +157,15 @@ def test_check_result_redacts_a_credential_left_in_its_own_detail():
         "some check", "warn",
         "found OPENAI_API_KEY=sk-live-abc123 in environment",
         reason="some_reason",
+        evidence={"env_line": "OPENAI_API_KEY=sk-live-abc123", "age_ms": 5},
     )
 
     assert result.status == "warn"
     assert result.reason == "some_reason"
     assert "sk-live-abc123" not in result.detail
     assert "<redacted>" in result.detail
+    assert "sk-live-abc123" not in result.evidence["env_line"]
+    assert result.evidence["age_ms"] == 5
 
 
 def test_streambox_doctor_skips_the_wake_module_and_keeps_web(monkeypatch):
@@ -924,6 +927,27 @@ def test_failing_flag_keeps_the_full_run_summary(capsys):
         "status": "fail", "fail": "1", "warn": "1", "rows": "3",
         "speaker_silent": "false",
     }
+
+
+def test_a_header_source_that_raises_keeps_the_deploy_verdict(
+    monkeypatch, capsys,
+):
+    """The deploy reads `event=deploy.health` as its verdict (ADR-0248); a
+    broken header source must not take that line or the exit code with it."""
+    def broken():
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
+
+    monkeypatch.setattr(_cli, "read_build_info", broken)
+    results = [CheckResult("c", "fail", "down", reason="c_down")]
+
+    code = doctor.render(list(results), core=True)
+
+    assert code == 1
+    assert any(
+        line.startswith("event=deploy.health status=fail ")
+        for line in capsys.readouterr().out.splitlines()
+    )
+    assert _cli._header(results)["sha"] is None
 
 
 def test_failing_flag_hides_skipped_rows(capsys):

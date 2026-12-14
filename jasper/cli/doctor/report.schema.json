@@ -11,7 +11,7 @@
       "additionalProperties": false,
       "properties": {
         "sha": {"type": ["string", "null"]},
-        "boot_at_epoch": {"type": "number"},
+        "boot_at_epoch": {"type": ["number", "null"]},
         "units": {
           "type": "object",
           "additionalProperties": {
