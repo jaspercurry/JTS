@@ -263,13 +263,18 @@ def test_preview_refusals(tmp_path, capsys, monkeypatch, case, code):
     assert (answer["code"], answer["evidence"]["section"]) == (code, "rear_calibration")
 
 
-def test_the_preview_compiles_the_stage_at_the_declared_cabinet(tmp_path, capsys):
-    """The stage lands on the declared rear output, with the direct all-pass on the
-    declared front woofer and tweeter; the seed's rear output plays."""
+@pytest.mark.parametrize("layout,cabinets", [("mono", ((0, 2, 1),)), ("stereo", ((0, 4, 1), (2, 5, 3)))])
+def test_the_preview_compiles_the_stage_at_every_declared_cabinet(tmp_path, capsys, monkeypatch, layout, cabinets):
+    """Each side's stage lands on its declared rear output, with the direct all-pass on
+    its declared front woofer and tweeter; the recipe's rear outputs play (ADR-0481)."""
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: _rear_pair(layout)[1])
     section = rear_recipe_document(direct_allpass=[{"freq": 100.0, "q": 0.7071}])
     stage = _preview(tmp_path, capsys, {"rear_calibration": section}, pair_round(tmp_path))["compiled_stage"]
-    assert stage["filters"]["rear_out2_output_gain"]["parameters"]["mute"] is False
-    assert [step["channels"] for step in stage["pipeline"] if step.get("type") == "Filter"][0] == [0, 1]
+    direct = [step["channels"] for step in stage["pipeline"]
+              if step.get("type") == "Filter" and "direct_allpass" in step["names"][0]]
+    assert direct == [[front, tweeter] for front, _, tweeter in cabinets]
+    for _, rear, _ in cabinets:
+        assert stage["filters"][f"rear_out{rear}_output_gain"]["parameters"]["mute"] is False
 
 
 @pytest.mark.parametrize("rear_muted", [True, False])

@@ -48,7 +48,7 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     subject,
 )
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
-from jasper.active_speaker.output_contract import classify_output_contract, rear_cabinet_channels
+from jasper.active_speaker.output_contract import classify_output_contract, rear_cabinets
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT
 from jasper.active_speaker.round_facts import sealed_advisories
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
@@ -202,11 +202,11 @@ def _preview_document(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The preview, and the :func:`subject` of the round, set and take it read."""
     kind = preview_kind(document)
-    selected, capture_id, cabinet = None, None, None
+    selected, capture_id, cabinets = None, None, {}
     try:
         base, _ = _document_base(document, Path(args.root) if args.root else None)
         if kind == "rear_calibration":
-            cabinet = rear_cabinet_channels(classify_output_contract(load_output_topology()))
+            cabinets = rear_cabinets(classify_output_contract(load_output_topology()))
         else:
             selected = _document_set(args, document, inputs)
         evidence = _document_evidence(args, document, inputs)
@@ -216,7 +216,7 @@ def _preview_document(
             selected = selected or resolve_set(inputs, args.set, take=args.take)
             capture_id = selected.with_records(inputs.session_dir, every_take=args.take is not None).take_id(args.take)
         result = preview_prescription_document(document, round_dir=Path(args.round) if args.round else None,
-                                               base=base, evidence=evidence, capture_id=capture_id, cabinet=cabinet)
+                                               base=base, evidence=evidence, capture_id=capture_id, cabinets=cabinets.values())
     except (RoundSetRefused, EvidenceUnavailable) as exc:
         detail = {**exc.detail, "base": base.fingerprint} if exc.reason in _NO_BRANCH_TAKE else exc.detail
         raise PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=detail) from exc

@@ -31,6 +31,7 @@ from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.bass_extension.dynamic import as_dynamic_bass_descriptor, expected_boost_db
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.json_fields import finite_float
+from jasper.platform.speaker_layout import CardioidCabinet
 from .._common import MeasurementGraphRefused
 from ._prescription_common import PRESCRIPTION_MALFORMED, advise, refuse
 
@@ -362,10 +363,10 @@ def preview_kind(document: Mapping[str, Any]) -> str:
 def preview_prescription_document(
     document: Mapping[str, Any], *, round_dir: Path | None, base: BankedCandidate,
     evidence: PrescriptionEvidence, capture_id: str | None = None,
-    cabinet: tuple[int, int, int] | None = None,
+    cabinets: Collection[CardioidCabinet] = (),
 ) -> dict[str, Any]:
-    """``cabinet`` is the declared ``(front woofer, rear woofer, tweeter)``
-    outputs a rear preview compiles its stage at; without one it refuses."""
+    """``cabinets`` are the declared cardioid sides a rear preview compiles its
+    stage at, one per side (ADR-0481); without one it refuses."""
     kind = preview_kind(document)
     sections = document["sections"]
     payload: Any = document
@@ -374,7 +375,7 @@ def preview_prescription_document(
     extra: dict[str, Any] = {}
     try:
         if kind == "rear_calibration":
-            if cabinet is None:
+            if not cabinets:
                 raise PrescriptionDocumentRefused(
                     "rear_calibration_topology_unsupported", kind,
                     "the declared layout has no cabinet of one front woofer, one rear woofer and one tweeter")
@@ -395,12 +396,10 @@ def preview_prescription_document(
                 preview_function = _preview_emitted_graph
                 kwargs = {"round_dir": round_dir, "base": base, "evidence": evidence, "capture_id": capture_id}
         preview = preview_function(payload, **kwargs)
-        if cabinet is not None and kind == "rear_calibration":
-            front, rear, tweeter = cabinet
+        if kind == "rear_calibration":
             validated = rear_calibration.read_rear_calibration(payload, sample_rate=DEFAULT_SAMPLE_RATE)
-            extra["compiled_stage"] = rear_calibration.compile_rear_stage(
-                validated, front_channel=front, rear_channel=rear, tweeter_channel=tweeter,
-                channel_count=max(cabinet) + 1)
+            extra["compiled_stage"] = rear_calibration.compile_rear_stages(
+                validated, cabinets, channel_count=max(max(cabinet) for cabinet in cabinets) + 1)
             extra["program_charge_db"] = program_charge_db(judge_prescription_document(document, base=base, evidence=evidence))
     except room.RoomPrescriptionRefused as exc:
         raise PrescriptionDocumentRefused(exc.reason, kind, exc.detail, evidence=exc.evidence) from exc
