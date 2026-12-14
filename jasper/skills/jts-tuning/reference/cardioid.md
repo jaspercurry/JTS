@@ -16,6 +16,13 @@ plays both rear woofers from it.
 3. `check`, `save`, `apply` (the person's yes), then refit the room. They
    listen; then measure at the seat, rear on against a fair "off".
 
+Optional, once per cabinet design and never per room: one `rear/pair` take with
+the cabinet 1 m or more from every wall (declare the gaps) and the microphone on
+axis in front. `fit rear --round <pair round> --out <document.json>` then takes
+the path from the rear's arrival gap and the level (0 dB or lower) from the rear
+over the front. Nearer a wall it only advises (`rear_take_not_open_space`); a
+path more than 10 % off the model advises `rear_measured_path_differs`.
+
 ## The pattern factor `r`
 
 | `r` | Pattern | Null at | Low-frequency level sent straight back |
