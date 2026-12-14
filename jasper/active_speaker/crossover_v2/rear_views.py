@@ -55,7 +55,7 @@ from jasper.audio_measurement.evidence_reasons import (
 )
 from ..measurement_programs import BRANCH_PAIR_FRONT_REAR, POSE_KIND_BEARING, POSE_KIND_BEHIND, PURPOSE_REAR
 from jasper.active_speaker.rear_calibration import (
-    changed_section_paths, rear_operating_facts, section_change_family,
+    RearCalibrationError, changed_section_paths, read_rear_calibration, rear_operating_facts, section_change_family,
 )
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.audio_measurement import impulse_reading
@@ -156,12 +156,12 @@ def _rear_sections(
     recomposes from. Every other candidate is a fingerprint, read from the
     candidate bank rooted at this round's bank.
     """
-    snapshot = (profile or {}).get("recomposition_snapshot") or {}
     bank = banked_round_of(inputs.session_dir)
     found: dict[str, tuple[Mapping[str, Any], str]] = {}
     for candidate in candidates:
         if candidate == base:
-            found[candidate] = (snapshot.get("rear_calibration") or {}, profile_reason)
+            section, reason = _saved_rear_section(profile)
+            found[candidate] = (section, reason or profile_reason)
             continue
         try:
             banked = find_banked_candidate(candidate, root=bank.parent if bank else None)
@@ -170,6 +170,18 @@ def _rear_sections(
             continue
         found[candidate] = (dict(banked.candidate.rear_calibration), "")
     return found
+
+
+def _saved_rear_section(profile: Mapping[str, Any] | None) -> tuple[Mapping[str, Any], str]:
+    """The applied profile's rear section, read; a section in another shape (a schema-1 section stored
+    before ADR-0480) reads as none, with ``rear_calibration_invalid``."""
+    section = ((profile or {}).get("recomposition_snapshot") or {}).get("rear_calibration") or {}
+    if not section:
+        return {}, ""
+    try:
+        return read_rear_calibration(section), ""
+    except RearCalibrationError:
+        return {}, "rear_calibration_invalid"
 
 
 def _level_facts(observed: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -746,7 +758,7 @@ def _pair_document(
         })
     profile, _profile_reason = applied_profile_source(inputs.applied_profile_path)
     ceiling = room_ceiling(profile)
-    section = ((profile or {}).get("recomposition_snapshot") or {}).get("rear_calibration") or {}
+    section, _reason = _saved_rear_section(profile)
     stage = rear_operating_facts(section)
     # The arrival gap reads no band narrower than its minimum, as the computed seed's can be. See ADR-0438.
     gap_band = stage["band_hz"] if stage["band_hz"] and (
@@ -776,9 +788,9 @@ def _pair_document(
             if take_pose_kind(records[key][0]) == POSE_KIND_BEARING
             and (gap := confident_arrival_gap_s(row["arrival_gap"])) is not None]
     ratio = None
-    if grids and section.get("case") == "electrical_dsp":
-        summed, front = rear_stage_response(section, grids[0])
-        ratio = None if not np.all(front) else summed / front
+    if grids and section:
+        summed, direct = rear_stage_response(section, grids[0])
+        ratio = summed / direct
     geometry, _walls, geometry_reason = _declared_geometry(inputs)
     set_id = pair_set.get("set_id")
     return {

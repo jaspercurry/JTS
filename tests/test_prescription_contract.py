@@ -76,7 +76,7 @@ from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_p
 from jasper.active_speaker.candidate_bank import BankedCandidate, publish_authored_candidate
 from tests.test_rear_calibration import ACCEPTED, REFUSED
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
-from tests.test_round_views_rear import _CABINET, _PAIR_LEVEL_GAP_DB, packet_of, pair_round
+from tests.test_round_views_rear import _PAIR_LEVEL_GAP_DB, packet_of, pair_round
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.crossover_v2_fixtures import _one_way_preset
 from tests.active_speaker_fixtures import _active_topology

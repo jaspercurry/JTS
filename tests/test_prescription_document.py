@@ -73,9 +73,11 @@ from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.web.correction_runtime import refusal_envelope
 from tests.test_crossover_declaration import _preset as _floor_preset, _region as _floor_region
-from tests.active_speaker_fixtures import bank_applied_fixture, empty_protection, mono_output_topology
+from tests.active_speaker_fixtures import (
+    bank_applied_fixture, empty_protection, mono_output_topology, schema_one_rear_document,
+)
 from tests.test_active_speaker_measured_crossover_candidate import (
-    _acoustic_rear_document, _candidate, _rear_document, _room_correction,
+    _candidate, _rear_document, _room_correction,
 )
 from tests.test_rear_output_foundation import _rear_pair
 from tests.test_active_speaker_local_subwoofer import _stereo_topology
@@ -1291,7 +1293,7 @@ def test_clearing_the_rear_calibration_restores_the_base_absence(bank, rear_base
 
 
 @pytest.mark.parametrize("section,code", [
-    (_acoustic_rear_document, "rear_calibration_case_unsupported"),
+    (schema_one_rear_document, "rear_calibration_invalid"),
     (lambda: {**_rear_document(), "sample_rate_hz": 44100}, "rear_calibration_invalid"),
 ])
 def test_a_refused_rear_calibration_names_its_section(rear_base, section, code):

@@ -32,7 +32,7 @@ from tests.test_active_speaker_profile import _two_way_preset
 from tests.test_active_speaker_runtime_contract import (
     _classify_staged_active, _dynamic_bass_descriptor, _staged_metadata, classify_camilla_graph,
 )
-from tests.active_speaker_fixtures import _active_topology, rear_seed_document
+from tests.active_speaker_fixtures import _active_topology, rear_seed_document, schema_one_rear_document
 from tests.test_active_speaker_staging import _crossover_preview
 
 
@@ -200,8 +200,12 @@ ACTIVE_PCM = "jts_ring_active_playback"
 
 
 def _rear_document(**overrides) -> dict:
-    """The computed seed, audible unless a case asks otherwise."""
-    return rear_seed_document(**overrides)
+    """The computed seed, audible unless a case asks otherwise; its cancellation branch is delayed 1 ms
+    unless the case sets ``rear``."""
+    document = rear_seed_document(**overrides)
+    if "rear" not in overrides:
+        document["rear"]["cancellation"]["delay_ms"] = 1.0
+    return document
 
 
 def _cardioid_baseline(document: dict | None = None, **kwargs) -> tuple[ActiveSpeakerPreset, OutputTopology, str]:
@@ -290,6 +294,18 @@ def test_every_output_of_the_cardioid_graph_has_a_finite_exact_transfer(channel)
     assert np.isfinite(response).all()
 
 
+def test_a_stored_schema_one_section_is_a_coded_refusal_at_the_emitter():
+    """A tune applied before ADR-0480 stored a schema-1 section: the emitter refuses it with a code, no graph,
+    and the verifier holds the running graph's rear output to its mute."""
+    preset, topology = _rear_pair("mono")
+    with pytest.raises(ActiveSpeakerConfigError) as caught:
+        emit.emit_active_speaker_baseline_config(
+            preset, playback_device=ACTIVE_PCM, rear_calibration=schema_one_rear_document())
+    assert caught.value.code == "rear_calibration_invalid"
+    text = emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
+    assert _classify(topology, text, document=schema_one_rear_document()).allowed
+
+
 def test_muted_rear_keeps_the_stage_but_silences_its_output_gain():
     payload = yaml.safe_load(_cardioid_baseline(_rear_document(rear_muted=True))[2])
     assert payload["filters"]["rear_out2_output_gain"]["parameters"]["mute"] is True
@@ -370,12 +386,12 @@ def test_runtime_refuses_a_stage_that_is_not_the_saved_document_recompiled(tampe
     if tamper == "branch_gain":
         payload["filters"]["rear_out2_bass_gain"]["parameters"]["gain"] = 3.0
     elif tamper == "boosting_filter":
-        payload["filters"]["rear_out2_front_gain"] = {
+        payload["filters"]["rear_out2_bass_0"] = {
             "type": "Biquad",
             "parameters": {"type": "Peaking", "freq": 60.0, "q": 4.0, "gain": 40.0},
         }
     elif tamper == "repointed_channel":
-        _retarget(payload, "rear_out2_front_gain", 1)
+        _retarget(payload, "rear_out2_output_gain", 1)
     elif tamper == "subsample":
         delay = next(name for name, spec in payload["filters"].items()
                      if name.startswith("rear_out2_") and spec["type"] == "Delay")
