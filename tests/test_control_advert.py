@@ -64,6 +64,7 @@ def test_hostile_values_yield_valid_xml_and_round_trip(template, tmp_path):
 
     assert "<b>" not in text
     assert "&lt;b&gt;" in text
+    assert "&amp;" in text
     # Both parsers raise on malformed XML.
     assert _txt_records(text) == ["name=" + HOSTILE, "peer_id=" + HOSTILE]
     root = ET.fromstring(text)
