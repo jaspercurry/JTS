@@ -46,13 +46,12 @@ pub const S16LE_BYTES_PER_SAMPLE: usize = 2;
 /// one both daemons that link this crate read instead of spelling their own.
 ///
 /// A compile-time constant with no env override: fan-in always creates Ring A
-/// with it (`jasper_fanin::config::RING_SLOT_FRAMES` re-exports this), outputd's
-/// dac-content lane takes its `period_frames` from it, the C ioplug's
+/// with it (`jasper_fanin::config::RING_SLOT_FRAMES` re-exports this), outputd
+/// takes its `period_frames` from it, the C ioplug's
 /// `JTS_RING_DEFAULT_PERIOD` (`c/jts-ring-ioplug/pcm_jts_ring.c`) is the same
 /// number, and the shipped `deploy/alsa/conf.d` blocks declare it. The Python
 /// declaration `jasper.dsp_control.fanin_coupling.RING_SLOT_FRAMES` is what every remaining
-/// spelling is pinned against, by the Python contract tests. Making the slot
-/// derivable from a DAC's declared floor is issue #2147.
+/// spelling is pinned against, by the Python contract tests.
 pub const RING_SLOT_FRAMES: u32 = 128;
 
 /// The one sample rate a JTS ring runs at, and the only place it is spelled for

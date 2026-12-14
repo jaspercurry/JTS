@@ -11,7 +11,6 @@ import pytest
 from jasper.platform.control_client import PEER_DETAIL_MAX_CHARS, ControlResponse
 from jasper.control.grouping_supervisor import (
     GroupingSupervisor,
-    snapshot,
 )
 from jasper.control.grouping_supervisor import logger as _gs_logger
 from jasper.multiroom.config import GroupingConfig
@@ -468,13 +467,6 @@ async def test_snapshot_keys_and_values():
         "attempt_total", "failed_total", "last_attempt_at", "last_ok",
         "last_detail",
     }
-
-
-def test_module_snapshot_when_disabled():
-    """`snapshot()` returns enabled=False when no supervisor has been
-    started — the /state default for fresh installs and for
-    JASPER_GROUPING_SUPERVISOR=disabled."""
-    assert snapshot() == {"enabled": False}
 
 
 class _FakeErrorBodyClient:

@@ -36,7 +36,7 @@ REASON_WAKE_RECENCY_FRESH = "wake_recency_fresh"
 REASON_WAKE_RECENCY_NO_WAKE_SINCE_START = "wake_recency_no_wake_since_start"
 REASON_WAKE_RECENCY_UNKNOWN = "wake_recency_unknown"
 
-@doctor_check(label="openWakeWord models", needs_cfg=True)
+@doctor_check(label="openWakeWord models", needs_cfg=True, probe=True)
 def check_openwakeword_model(cfg: Config) -> CheckResult:
     # Must precede the openwakeword import; see jasper/service_state/openwakeword_guard.py.
     # jasper-doctor never imports jasper.service_state.wake, so without this the check pays

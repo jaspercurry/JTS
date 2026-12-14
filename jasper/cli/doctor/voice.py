@@ -261,6 +261,7 @@ _IMPORT_PROBE_MARGIN_SEC = 5.0
 # unserialized probe could trip that threshold itself.
 @doctor_check(
     exclusive_group="memory-sample", timeout_s=_IMPORT_PROBE_ROW_GUARD_SEC,
+    probe=True,
 )
 def check_provider_importable() -> CheckResult:
     """Check that the *configured* voice provider's adapter and its
@@ -714,7 +715,7 @@ def check_bus(cfg: Config) -> CheckResult:
     )
 
 
-@doctor_check(label="Google OAuth", needs_cfg=True)
+@doctor_check(label="Google OAuth", needs_cfg=True, probe=True)
 def check_google_tokens(cfg: Config) -> CheckResult:
     """Verify Google OAuth state is healthy.
 
@@ -822,7 +823,7 @@ def check_google_routes(cfg: Config) -> CheckResult:
     )
 
 
-@doctor_check(label="Home Assistant", needs_cfg=True)
+@doctor_check(label="Home Assistant", needs_cfg=True, probe=True)
 def check_home_assistant(cfg: Config) -> CheckResult:
     """Verify Home Assistant connectivity for the home_assistant voice tool.
 
@@ -880,7 +881,7 @@ def check_home_assistant(cfg: Config) -> CheckResult:
         reason=REASON_HOME_ASSISTANT_CONNECTED,
     )
 
-@doctor_check(label="Citi Bike", needs_cfg=True)
+@doctor_check(label="Citi Bike", needs_cfg=True, probe=True)
 def check_citibike(cfg: Config) -> CheckResult:
     """Verify Citi Bike GBFS reachability + saved-station resolution.
 

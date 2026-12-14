@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from jasper.control.fanin_view import FaninView
 from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
-from tests.test_airplay_health import _fanin_status, _ring, _sampler
+from tests.test_airplay_health import _fanin_status, _sampler
 
 
 def _ignore_events(*_args, **_kwargs) -> None:
@@ -92,24 +92,6 @@ def test_fanin_ring_and_tts_absent_stay_none() -> None:
     assert fanin["output"]["ring"] is None
     assert fanin["inputs"]["airplay"]["xruns_per_sec"] is None
     assert fanin["tts"] is None
-
-
-def test_ring_block_surfaces_empty_reads_rate_and_silent_ms() -> None:
-    now = 1000.0
-    statuses = [
-        _fanin_status(selected_input="airplay", ring=_ring(empty_reads=1000)),
-        _fanin_status(selected_input="airplay", ring=_ring(empty_reads=1100)),
-    ]
-    view = FaninView(probe=lambda: statuses.pop(0))
-
-    view.sample(now, record_event=_ignore_events)
-    now += 5.0
-    view.sample(now, record_event=_ignore_events)
-
-    airplay_obs = view.current["inputs"]["airplay"]
-    assert airplay_obs["ring"]["empty_reads"] == 1100
-    assert airplay_obs["empty_reads_per_sec"] == 20.0
-    assert airplay_obs["silent_ms_per_sec"] == 106.7
 
 
 def test_airplay_collector_exposes_fixed_declared_inputs_and_host_clock() -> None:

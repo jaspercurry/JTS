@@ -21,7 +21,6 @@ from jasper.service_state.audio_runtime_settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     FANIN_USB_DIRECT_PERIOD_KEY,
     OUTPUTD_DAC_BUFFER_KEY,
-    OUTPUTD_PERIOD_KEY,
     ROUTE_CORRECTED_48K,
     ROUTE_USB_LOW_LATENCY_48K,
 )
@@ -115,7 +114,6 @@ def test_outputd_latency_floor_actions_set_profile_floor_when_no_operator_env():
     assert [(a.action, a.key, a.value) for a in actions] == [
         ("unset", "JASPER_CAMILLA_CHUNKSIZE", ""),
         ("unset", "JASPER_CAMILLA_TARGET_LEVEL", ""),
-        ("set", "JASPER_OUTPUTD_PERIOD_FRAMES", "128"),
         ("set", "JASPER_OUTPUTD_DAC_BUFFER_FRAMES", "256"),
     ]
 
@@ -124,7 +122,7 @@ def test_validate_outputd_env_reads_the_override_store(tmp_path):
     base_env = tmp_path / "jasper.env"
     base_env.write_text("", encoding="utf-8")
     outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text(f"{OUTPUTD_DAC_BUFFER_KEY}=1536\n", encoding="utf-8")
+    outputd_env.write_text(f"{OUTPUTD_DAC_BUFFER_KEY}=200\n", encoding="utf-8")
     store = tmp_path / "audio_runtime_overrides.json"
     store.write_text(
         json.dumps(
@@ -133,9 +131,9 @@ def test_validate_outputd_env_reads_the_override_store(tmp_path):
                 "schema_version": 1,
                 "overrides": {
                     OUTPUTD_DAC_BUFFER_KEY: {
-                        "value": "1536",
+                        "value": "200",
                         "created_at": "2026-07-02T00:00:00Z",
-                        "reason": "latency-tuning-outputd-dac-buffer-1536-verified-floor",
+                        "reason": "latency-tuning-outputd-dac-buffer-200-verified-floor",
                     }
                 },
             }
@@ -156,7 +154,7 @@ def test_validate_outputd_env_reads_the_override_store(tmp_path):
     assert "minimum ALSA jitter margin" in printed
     assert str(store) in printed
     assert "created_at=2026-07-02T00:00:00Z" in printed
-    assert "reason=latency-tuning-outputd-dac-buffer-1536-verified-floor" in printed
+    assert "reason=latency-tuning-outputd-dac-buffer-200-verified-floor" in printed
 
 
 def test_validate_outputd_env_accepts_a_parked_box(tmp_path):
@@ -206,13 +204,12 @@ def test_audio_runtime_plan_import_does_not_load_runtime_contract():
 def test_outputd_latency_floor_actions_unset_when_operator_env_owns_key():
     actions = outputd_latency_floor_actions(
         profile_id=APPLE_USB_C_DONGLE_ID,
-        base_env={OUTPUTD_PERIOD_KEY: "512"},
-        outputd_env={OUTPUTD_PERIOD_KEY: "128"},
+        base_env={OUTPUTD_DAC_BUFFER_KEY: "512"},
+        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "256"},
     )
 
     by_key = {action.key: action for action in actions}
-    assert by_key[OUTPUTD_PERIOD_KEY].action == "unset"
-    assert by_key[OUTPUTD_DAC_BUFFER_KEY].action == "set"
+    assert by_key[OUTPUTD_DAC_BUFFER_KEY].action == "unset"
 
 
 def test_outputd_latency_floor_actions_unset_for_an_unrecognized_dac():
@@ -232,7 +229,7 @@ def test_outputd_latency_floor_actions_unset_for_an_unrecognized_dac():
 
 def test_outputd_latency_floor_actions_set_the_dac8x_soak_floor():
     # The R7a hardware-validated floor reaches outputd.env through the same
-    # writer-side policy the Apple dongle uses: period 128 / dac_buffer 256.
+    # writer-side policy the Apple dongle uses: dac_buffer 256.
     actions = outputd_latency_floor_actions(
         profile_id=HIFIBERRY_DAC8X_ID,
         base_env={},
@@ -240,8 +237,7 @@ def test_outputd_latency_floor_actions_set_the_dac8x_soak_floor():
     )
 
     by_key = {action.key: action for action in actions}
-    assert by_key[OUTPUTD_PERIOD_KEY].action == "set"
-    assert by_key[OUTPUTD_PERIOD_KEY].value == "128"
+    assert by_key[OUTPUTD_DAC_BUFFER_KEY].action == "set"
     assert by_key[OUTPUTD_DAC_BUFFER_KEY].value == "256"
 
 
@@ -328,19 +324,19 @@ def test_a_setting_is_never_attributed_to_the_grouping_env_layer(tmp_path):
     grouping layer happened to carry can never be reported as coming from the
     file an operator would go and edit."""
 
-    def period(**kw):
+    def buffer(**kw):
         return audio_plan.build_audio_runtime_plan(
             profile_id="hifiberry_dac8x",
-            outputd_env={"JASPER_OUTPUTD_PERIOD_FRAMES": "128"},
+            outputd_env={OUTPUTD_DAC_BUFFER_KEY: "256"},
             outputd_env_label="/var/lib/jasper/outputd.env",
             **kw,
-        ).setting(audio_settings.OUTPUTD_PERIOD_KEY)
+        ).setting(OUTPUTD_DAC_BUFFER_KEY)
 
-    alone = period()
-    with_grouping = period(grouping_outputd_env={"JASPER_OUTPUTD_PERIOD_FRAMES": "999"})
+    alone = buffer()
+    with_grouping = buffer(grouping_outputd_env={OUTPUTD_DAC_BUFFER_KEY: "999"})
 
     assert alone == with_grouping
-    assert with_grouping.value == 128
+    assert with_grouping.value == 256
     assert "999" not in str(with_grouping)
 
 
@@ -391,7 +387,7 @@ def test_usb_low_latency_route_identity_carries_direct_capture_and_resampler():
         "min_buffer_frames": 768,
         "buffer_period_aligned": True,
     }
-    assert identity["outputd_config"]["JASPER_OUTPUTD_PERIOD_FRAMES"] == 128
+    assert identity["outputd_config"][OUTPUTD_DAC_BUFFER_KEY] == 256
     assert identity["uac2_gadget_attrs"]["c_sync"] == "async"
 
 

@@ -169,11 +169,6 @@ def _control_route_allowed_for_install_profile(
 CONTROL_MAX_POST_BYTES = bounded_env_int(
     "JASPER_CONTROL_MAX_POST_BYTES", 4096, lo=1, hi=sys.maxsize,
 )
-# Listen socket refused (address in use, unreachable bind host, privileged
-# port). Listed in jasper-control.service's SuccessExitStatus +
-# RestartPreventExitStatus so the daemon parks instead of climbing
-# StartLimitBurst into StartLimitAction=reboot. See ADR-0251.
-CONTROL_BIND_FAILED_EXIT = os.EX_CONFIG
 CONTROL_MAX_WORKERS = 8
 CONTROL_REQUEST_QUEUE_SIZE = 16
 CONTROL_REQUEST_TIMEOUT_SEC = 5.0
@@ -319,9 +314,9 @@ class _ControlHandler(
     def log_request(  # noqa: A003
         self, code: int | str = "-", size: int | str = "-",
     ) -> None:
-        # The supervisor polls its own /healthz every few seconds
-        # (system_supervisor.py); a 200 there is a liveness no-op, not
-        # an event, and was ~45% of this daemon's idle journal volume.
+        # The deploy and onboard checks poll /healthz
+        # (scripts/deploy-to-pi.sh, scripts/onboard.sh); a 200 there is a
+        # liveness no-op, not an event.
         # /system/snapshot gets the same treatment: the dashboard polls
         # it every 5s per open tab (main.js POLL_MS), pure read, no
         # state change. Every other response, and any non-200 on
@@ -819,21 +814,18 @@ def _start_companion_services() -> Any:
     # pick up the new mode.
     start_peering_daemon_if_enabled()
     # Protocol-level liveness probe so a wedged shairport-sync AP2 control
-    # plane recovers without manual intervention. Off via
-    # JASPER_SHAIRPORT_SUPERVISOR=disabled in /etc/jasper/jasper.env.
+    # plane recovers without manual intervention.
     shairport_supervisor.start_supervisor()
     # Userspace-liveness supervisor for the case where PID 1 still pats the
-    # kernel watchdog but userspace is dead. Probes the sshd banner, our own
-    # HTTP /healthz, and /proc/loadavg; clean `systemctl reboot` after 3
-    # consecutive failures, rate-limited to 1 reboot per 24 hours.
-    # Off via JASPER_SYSTEM_SUPERVISOR=disabled.
+    # kernel watchdog but userspace is dead. Probes the sshd banner and
+    # /proc/loadavg; clean `systemctl reboot` after 3 consecutive failures,
+    # rate-limited to 1 reboot per 24 hours.
     system_supervisor.start_supervisor()
     # Bonded-member runtime liveness between grouping reconciles: sustained
     # dac_content starvation kicks the reconciler (rate-limited), and the
     # leader's snapcast group→stream bindings are read-repaired every poll.
-    # Costs one grouping.env read per 30 s when solo. Off via
-    # JASPER_GROUPING_SUPERVISOR=disabled.
-    grouping_supervisor.start_supervisor()
+    # Runs only on an active bond member; a solo speaker schedules nothing.
+    grouping_supervisor.sync_supervisor()
     return restart_broker_server
 
 
@@ -866,24 +858,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     audio_health_sampler.start()
 
-    try:
-        server = build_server(
-            args.host, args.port,
-            args.camilla_host, args.camilla_port,
-            args.voice_socket,
-            sampler=sampler,
-            audio_health_sampler=audio_health_sampler,
-        )
-    except OSError as exc:
-        # A refused listen socket does not heal on a restart, so park rather
-        # than spend the burst that ends in StartLimitAction=reboot.
-        log_event(
-            logger, "control.bind_failed",
-            level=logging.ERROR,
-            host=args.host, port=args.port,
-            errno=exc.errno, error=exc.strerror or str(exc),
-        )
-        return CONTROL_BIND_FAILED_EXIT
+    server = build_server(
+        args.host, args.port,
+        args.camilla_host, args.camilla_port,
+        args.voice_socket,
+        sampler=sampler,
+        audio_health_sampler=audio_health_sampler,
+    )
     restart_broker_server = _start_companion_services()
     # systemd watchdog (Type=notify + WatchdogSec in the unit). READY=1 goes
     # out here; serve_forever()'s poll loop bumps the progress sentinel via

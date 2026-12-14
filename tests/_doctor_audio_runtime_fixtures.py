@@ -188,8 +188,8 @@ def _outputd_status_payload(
             "speaker_reference_channels": 2,
             "chip_ref_pcm": None,
             "chip_ref_sample_rate": 16000,
-            "chip_ref_period_frames": 320,
-            "chip_ref_buffer_frames": 1280,
+            "chip_ref_period_frames": 128,
+            "chip_ref_buffer_frames": 256,
             "udp_target": None,
         },
         # `mode` alone: the fill/ppm/lock counters beside it belonged to the

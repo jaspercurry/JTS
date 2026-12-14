@@ -19,7 +19,11 @@ from dataclasses import dataclass
 
 from jasper.service_state import tts_routing as _tts_routing
 from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
-from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV, OUTPUTD_CONTENT_BRIDGE_ENV_VAR
+from jasper.dsp_control.fanin_coupling import (
+    DAC_CONTENT_LANE_ENV,
+    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
+    RING_SLOT_FRAMES,
+)
 from jasper.platform.log_event import log_event
 from . import config
 from .config import GroupingConfig
@@ -293,30 +297,5 @@ def is_active_speaker_box() -> bool:
 
 
 def box_outputd_period_frames() -> int | None:
-    """The outputd period THIS box will LOAD, or ``None`` if unresolved.
-
-    :func:`jasper.audio_control.audio_runtime_plan.outputd_period_frames_as_loaded`, never the
-    plan's policy resolver: the slot gate has to match the value outputd's own
-    ``env_u32_positive_or_bail`` reads off its three EnvironmentFile= layers,
-    and the two differ exactly where guessing is fatal (a DAC floor of 128 with
-    a stale 1024 still in ``outputd.env``; an operator ``jasper.env`` value the
-    reconciler has not applied).
-
-    Fail-soft to ``None``, which
-    :func:`~jasper.multiroom.dac_content_ring.dac_content_ring_servable` reads
-    as "do not arm": a wrong guess parks outputd and the speaker goes silent.
-
-    Lazy import: same ADR-0226 import-cost tree as the topology probes above.
-    """
-    try:
-        from jasper.audio_control.audio_runtime_plan import outputd_period_frames_as_loaded  # lazy: import cost — same ADR-0226 tree as the topology probes above
-
-        return outputd_period_frames_as_loaded()
-    except Exception as e:  # noqa: BLE001 - an unresolved period must not raise
-        log_event(
-            logger,
-            "multiroom.grouping_env.outputd_period_unresolved",
-            error=e,
-            level=logging.WARNING,
-        )
-        return None
+    """The outputd period THIS box runs: always the ring slot."""
+    return RING_SLOT_FRAMES

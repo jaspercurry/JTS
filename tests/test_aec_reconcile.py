@@ -526,8 +526,6 @@ def test_reconcile_enables_udp_aec_when_array_is_6_channel(tmp_path: Path) -> No
     assert "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=ready" in body
     assert "JASPER_OUTPUTD_CHIP_REF_PCM=hw:CARD=Array,DEV=0" in body
     assert "JASPER_OUTPUTD_REFERENCE_UDP_TARGET=127.0.0.1:9891" in body
-    assert "JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES=128" in body
-    assert "JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES=256" in body
     commands = _systemctl_log(tmp_path)
     assert "enable jasper-aec-init.service jasper-aec-bridge.service" in commands
     assert "reset-failed jasper-aec-init.service" in commands
@@ -1918,9 +1916,6 @@ def test_chip_aec_sets_the_carrier_and_the_reference_producer(tmp_path: Path) ->
     assert "JASPER_AEC_OUTPUTD_REF_UDP_PORT=9891" in body
     assert "JASPER_OUTPUTD_CHIP_REF_PCM=hw:CARD=Array,DEV=0" in body
     assert "JASPER_OUTPUTD_REFERENCE_UDP_TARGET=127.0.0.1:9891" in body
-    assert "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE=16000" in body
-    assert "JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES=128" in body
-    assert "JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES=256" in body
     assert f"JASPER_MIC_DEVICE=udp:{DEFAULT_AEC_ON_PORT}" in body
     commands = _systemctl_log(tmp_path)
     assert "restart jasper-outputd.service" in commands
@@ -2135,9 +2130,6 @@ def test_live_commission_marker_arm_reason_pass_arms_reference_vector_only(
     assert values["JASPER_OUTPUTD_CHIP_REF_PCM"] == "hw:CARD=Array,DEV=0"
     assert values["JASPER_OUTPUTD_REFERENCE_UDP_TARGET"] == "''"
     assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "1"
-    assert values["JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE"] == "16000"
-    assert values["JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES"] == "128"
-    assert values["JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES"] == "256"
     # Mutual exclusion holds for everything but the vector: the voice mic,
     # the state cache, and every unit except outputd are untouched.
     assert values["JASPER_MIC_DEVICE"] == "Array"

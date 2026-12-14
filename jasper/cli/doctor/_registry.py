@@ -32,12 +32,17 @@ can run.
   check's function name). When a needed row fails, the harness reports the
   dependent as ``skipped`` instead of running it (ADR-0488). A ``core``
   check takes no ``needs``, so ``--core`` runs every one of its checks.
+
+- **``probe=True`` keeps a check out of the default run** (ADR-0488
+  decision 6): it starts a process, opens an ALSA device, reads the
+  journal, imports a heavy module or calls off the box. ``--probe`` runs
+  it; ``--core`` runs its own probes whatever the flags say.
 """
 from __future__ import annotations
 
 import importlib
-from dataclasses import dataclass
-from typing import Awaitable, Callable, TypeVar
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Literal, TypeVar
 
 from ._shared import CheckResult, REASON_MODULE_IMPORT_FAILED, redacted_detail
 
@@ -135,6 +140,7 @@ class RegisteredCheck:
     timeout_s: float = 0.0
     core: bool = False
     needs: tuple[str, ...] = ()
+    probe: bool = False
 
     @property
     def id(self) -> str:
@@ -142,6 +148,44 @@ class RegisteredCheck:
 
 
 _REGISTRY: list[RegisteredCheck] = []
+@dataclass(frozen=True)
+class GateVerdict:
+    """What a module gate read (ADR-0488 decision 8). ``off`` needs positive
+    evidence: the owner read the state cleanly and it says off. ``unknown``
+    (the state could not be read) runs the module under one ``warn`` row."""
+
+    state: Literal["on", "off", "unknown"]
+    reason: str = ""
+    evidence: dict[str, str | int | float | bool | None] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ModuleGate:
+    fn: Callable[[], GateVerdict]
+    runs_when_off: frozenset[str]
+
+
+_MODULE_GATES: dict[str, ModuleGate] = {}
+
+
+def doctor_module_gate(
+    *, runs_when_off: tuple[str, ...] = (),
+) -> Callable[[Callable[[], GateVerdict]], Callable[[], GateVerdict]]:
+    """Register the decorated function as its module's gate. When it says
+    ``off``, one ``skipped`` row stands in for the module's checks, except
+    the check ids in ``runs_when_off``: rows that can find a leftover of the
+    on state on an off box."""
+
+    def register(fn: Callable[[], GateVerdict]) -> Callable[[], GateVerdict]:
+        module = fn.__module__.rsplit(".", 1)[-1]
+        _MODULE_GATES[module] = ModuleGate(fn, frozenset(runs_when_off))
+        return fn
+
+    return register
+
+
+def module_gate(module: str) -> ModuleGate | None:
+    return _MODULE_GATES.get(module)
 
 
 def doctor_check(
@@ -153,6 +197,7 @@ def doctor_check(
     timeout_s: float = 0.0,
     core: bool = False,
     needs: tuple[str, ...] = (),
+    probe: bool = False,
 ) -> Callable[[F], F]:
     """Register a doctor check and return it unchanged.
 
@@ -183,6 +228,8 @@ def doctor_check(
         needs: ids of rows that must not have failed for this check to
             run. Each must precede this check in roster order; one that
             does not, or is absent from the run, is not waited on.
+        probe: True iff only ``--probe`` (or ``--core``, for a core
+            check) runs this check.
     """
 
     def _register(fn: F) -> F:
@@ -214,6 +261,7 @@ def doctor_check(
                 timeout_s=timeout_s,
                 core=core,
                 needs=needs,
+                probe=probe,
             )
         )
         return fn

@@ -44,6 +44,8 @@ UNIT_SHOW_TIMEOUT_SECONDS = 10.0
 
 DOCTOR_MAX_CONCURRENCY = 8
 DOCTOR_CHECK_TIMEOUT_SECONDS = 15.0
+# Memo key: how many probe checks the run left out, for the report header.
+PROBES_NOT_RUN = "probes_not_run"
 
 _LOOPBACK_STATUS_GLOB = "/proc/asound/Loopback/pcm0p/sub*/status"
 

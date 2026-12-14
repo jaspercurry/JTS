@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Runs the registered jasper-doctor checks — crash isolation (so one
-crashing check cannot abort the run), profile skips, bounded concurrency,
-exclusive lanes and the per-row timeout — and returns the results in
-registry order.
+crashing check cannot abort the run), profile skips, the probe filter,
+bounded concurrency, exclusive lanes and the per-row timeout — and returns
+the results in registry order.
 
 Check membership and order are owned by
 :mod:`~jasper.cli.doctor._registry`."""
@@ -29,11 +29,14 @@ from jasper.playback_state.install_profile import (
 from ._evidence import (
     DOCTOR_CHECK_TIMEOUT_SECONDS,
     DOCTOR_MAX_CONCURRENCY,
+    PROBES_NOT_RUN,
     evidence,
 )
 from ._registry import (
     STREAMBOX_OMITTED_DOCTOR_CHECKS,
     STREAMBOX_OMITTED_DOCTOR_MODULES,
+    GateVerdict,
+    module_gate,
     registered_checks,
 )
 from ._shared import (
@@ -95,10 +98,39 @@ class _RunnableDoctorCheck:
     is_async: bool = False
     exclusive_group: str = ""
     timeout_s: float = 0.0
+    probe: bool = False
 
 
 def _already_decided(result: CheckResult) -> CheckResult:
     return result
+
+
+def _module_verdict(module: str) -> tuple[GateVerdict, frozenset[str]]:
+    """The module gate's verdict; a gate that raises is ``unknown``, so the
+    module runs under one warn row."""
+    gate = module_gate(module)
+    if gate is None:
+        return GateVerdict("on"), frozenset()
+    try:
+        return gate.fn(), gate.runs_when_off
+    except Exception as exc:  # noqa: BLE001
+        return (
+            GateVerdict("unknown", "module_gate_failed", {"error": type(exc).__name__}),
+            gate.runs_when_off,
+        )
+
+
+def _gate_row(module: str, verdict: GateVerdict) -> _RunnableDoctorCheck:
+    off = verdict.state == "off"
+    row = CheckResult(
+        module, "skipped" if off else "warn",
+        "switched off" if off else "on/off state could not be read",
+        reason=verdict.reason, evidence=verdict.evidence,
+    )
+    return _RunnableDoctorCheck(
+        module, partial(_already_decided, row),
+        id=f"check_{module}_module", module=module,
+    )
 
 
 def _build_doctor_checks(
@@ -109,6 +141,7 @@ def _build_doctor_checks(
     only: str | None = None,
 ) -> list[_RunnableDoctorCheck]:
     checks: list[_RunnableDoctorCheck] = []
+    gates: dict[str, tuple[GateVerdict, frozenset[str]]] = {}
     for entry in registered_checks(core_only=core_only, only=only):
         name = _registered_check_name(entry)
         skip_detail = _doctor_skip_detail(entry, install_profile)
@@ -118,6 +151,13 @@ def _build_doctor_checks(
                 name, partial(_already_decided, skipped),
                 id=entry.id, module=entry.module,
             ))
+            continue
+        if entry.module not in gates:
+            gates[entry.module] = _module_verdict(entry.module)
+            if gates[entry.module][0].state != "on":
+                checks.append(_gate_row(entry.module, gates[entry.module][0]))
+        verdict, runs_when_off = gates[entry.module]
+        if verdict.state == "off" and entry.id not in runs_when_off:
             continue
         checks.append(
             _RunnableDoctorCheck(
@@ -129,6 +169,7 @@ def _build_doctor_checks(
                 is_async=entry.is_async,
                 exclusive_group=entry.exclusive_group,
                 timeout_s=entry.timeout_s,
+                probe=entry.probe,
             )
         )
     return checks
@@ -235,6 +276,7 @@ async def run_async(
     *,
     core_only: bool = False,
     only: str | None = None,
+    probe: bool = False,
     max_concurrency: int = DOCTOR_MAX_CONCURRENCY,
     check_timeout: float = DOCTOR_CHECK_TIMEOUT_SECONDS,
 ) -> list[CheckResult]:
@@ -247,13 +289,18 @@ async def run_async(
     row's hang guard; a check registered with ``timeout_s=`` runs under the
     longer of the two. ``only``, when given, restricts the run to that one
     module (see ``registered_checks``). A check waits on the rows it
-    ``needs=`` that come before it in registry order.
+    ``needs=`` that come before it in registry order. A ``probe=True``
+    check runs only with ``probe``, ``core_only`` (whose checks are all core)
+    or ``only`` (a named module runs all its rows); the count left out is
+    the run's ``probes_not_run`` memo.
     """
     evidence.reset()
     install_profile = read_install_profile()
-    checks = _build_doctor_checks(
+    built = _build_doctor_checks(
         cfg, install_profile, core_only=core_only, only=only,
     )
+    checks = [c for c in built if probe or core_only or only or not c.probe]
+    evidence.seed(PROBES_NOT_RUN, len(built) - len(checks))
     semaphore = asyncio.Semaphore(max_concurrency)
     exclusive_locks = {
         c.exclusive_group: asyncio.Lock()

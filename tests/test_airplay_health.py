@@ -30,7 +30,6 @@ def _fanin_status(
     input_buffer_frames: int = 4096,
     progress_age_ms: int = 0,
     selected_input: str | None = None,
-    ring: dict | None = None,
 ) -> dict:
     airplay_input = {
         "label": "airplay",
@@ -38,8 +37,6 @@ def _fanin_status(
         "frames_read": airplay_frames,
         "xrun_count": airplay_xruns,
     }
-    if ring is not None:
-        airplay_input["ring"] = ring
     return {
         "input_buffer_frames": input_buffer_frames,
         "selected_input": selected_input,
@@ -644,23 +641,6 @@ def _playing_sampler(now, *, reader, **kw) -> AirPlayHealthSampler:
     return _sampler(journal_reader=reader, **kw)
 
 
-def _ring(**overrides) -> dict:
-    ring = {
-        "attached": True,
-        "writer_alive": True,
-        "writer_pid": 1,
-        "occupancy": 1,
-        "empty_reads": 1000,
-        "startup_empty_reads": 0,
-        "epoch_resets": 0,
-        "slot_frames": 256,
-        "n_slots": 8,
-        "detach_reason": "none",
-    }
-    ring.update(overrides)
-    return ring
-
-
 def test_link_counters_read_iface_and_snmp_fields(tmp_path, monkeypatch) -> None:
     wireless = tmp_path / "wireless"
     wireless.write_text(
@@ -757,15 +737,12 @@ def test_link_probe_counter_deltas_become_per_second_rates() -> None:
     assert link["tcp_in_segs_per_sec"] == 50.0
 
 
-def test_link_baseline_resets_on_ring_epoch_change() -> None:
+def test_link_baseline_resets_when_the_source_leaves_airplay() -> None:
     now = [1000.0]
     statuses = [
-        _fanin_status(selected_input="airplay", airplay_frames=0, ring=_ring()),
-        _fanin_status(selected_input="airplay", airplay_frames=5000, ring=_ring()),
-        _fanin_status(
-            selected_input="airplay", airplay_frames=5000,
-            ring=_ring(epoch_resets=1),
-        ),
+        _fanin_status(selected_input="airplay", airplay_frames=0),
+        _fanin_status(selected_input="airplay", airplay_frames=5000),
+        _fanin_status(selected_input="spotify", airplay_frames=5000),
     ]
     rx_bytes = iter([10000, 15000, 15000])
     sampler = _sampler(
@@ -787,20 +764,3 @@ def test_link_baseline_resets_on_ring_epoch_change() -> None:
     now[0] += 5.0
     sampler._tick()
     assert sampler.snapshot()["current"]["link"]["rx_bytes_per_sec_baseline"] is None
-
-
-def test_receiver_is_none_when_pid_comm_does_not_match_shairport() -> None:
-    # writer_pid can outlive shairport-sync (SIGKILL) and be recycled by an
-    # unrelated process; comm must gate before any counter is trusted.
-    sampler = _sampler(
-        fanin_probe=lambda: _fanin_status(selected_input="airplay", ring=_ring()),
-        receiver_probe=lambda pid: {
-            "pid": pid, "comm": "some-recycled-proc",
-            "state": "S", "majflt": 5, "cpu_ticks": 100,
-        },
-        time_fn=lambda: 1000.0,
-    )
-
-    sampler._tick()
-
-    assert sampler.snapshot()["current"]["link"]["receiver"] is None

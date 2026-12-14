@@ -22,7 +22,6 @@ from typing import Any
 from jasper.platform.atomic_io import atomic_write_text, read_regular_bytes_nofollow
 from jasper.platform.log_event import log_event
 from ._health_fields import duration_label, finite_number, mapping
-from .audio_attribution import ATTRIBUTION_VERDICTS
 
 logger = logging.getLogger(__name__)
 
@@ -51,29 +50,24 @@ _INCIDENT_NUMBER_FIELDS = frozenset({
     "observed_seconds",
 })
 
-_ATTRIBUTION_MAX_DETAILS = 5
-_ATTRIBUTION_FIELD_MAX_LEN = 160
+# The AirPlay link rates frozen with an AirPlay incident: airplay_health's
+# `link` block.
+LINK_EVIDENCE_FIELDS = (
+    "rx_bytes_per_sec",
+    "rx_bytes_per_sec_baseline",
+    "udp_in_datagrams_per_sec",
+    "udp_rcvbuf_errors_delta",
+)
+_HOST_EVIDENCE_FIELDS = ("throttled_now", "throttled_history", "mem_psi_some_avg60")
 
 
-def _clean_attribution(raw: Any) -> dict[str, Any] | None:
-    """Bounded, allowlisted like the rest of the freeze frame: an unknown
-    or corrupt verdict token is dropped rather than rendered."""
-    attribution = mapping(raw)
-    verdict = attribution.get("verdict")
-    if verdict not in ATTRIBUTION_VERDICTS:
-        return None
-    details_raw = attribution.get("details")
-    details: list[dict[str, str]] = []
-    if isinstance(details_raw, list):
-        for row in details_raw[:_ATTRIBUTION_MAX_DETAILS]:
-            row = mapping(row)
-            label, value = row.get("label"), row.get("value")
-            if isinstance(label, str) and isinstance(value, str):
-                details.append({
-                    "label": label[:_ATTRIBUTION_FIELD_MAX_LEN],
-                    "value": value[:_ATTRIBUTION_FIELD_MAX_LEN],
-                })
-    return {"verdict": verdict, "details": details}
+def _finite_fields(raw: Any, fields: tuple[str, ...]) -> dict[str, Any]:
+    block = mapping(raw)
+    return {
+        name: value
+        for name, value in ((name, finite_number(block.get(name))) for name in fields)
+        if value is not None
+    }
 
 
 def _clean_freeze_frame(raw: Any) -> dict[str, Any]:
@@ -91,19 +85,10 @@ def _clean_freeze_frame(raw: Any) -> dict[str, Any]:
     )
     if delay is not None:
         out["output"] = {"snd_pcm_delay_ms": delay}
-    attribution = _clean_attribution(context.get("attribution"))
-    if attribution is not None:
-        out["attribution"] = attribution
-    host = {
-        field: value
-        for field, value in (
-            (name, finite_number(mapping(context.get("host")).get(name)))
-            for name in ("throttled_now", "throttled_history", "mem_psi_some_avg60")
-        )
-        if value is not None
-    }
-    if host:
-        out["host"] = host
+    for key, fields in (("link", LINK_EVIDENCE_FIELDS), ("host", _HOST_EVIDENCE_FIELDS)):
+        block = _finite_fields(context.get(key), fields)
+        if block:
+            out[key] = block
     return out
 
 

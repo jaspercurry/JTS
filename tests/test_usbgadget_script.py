@@ -214,8 +214,7 @@ def test_up_hardware_unavailable_tears_down_without_composing(tmp_path):
 
 
 def test_up_killswitch_case_insensitive(tmp_path):
-    """The kill switch matches `disabled` case-insensitively (mirrors
-    JASPER_SHAIRPORT_SUPERVISOR)."""
+    """The kill switch matches `disabled` case-insensitively."""
     proc, cfg = _run(UP, tmp_path, network="DISABLED", audio_intent=TRUE, audio_gate=TRUE)
     assert proc.returncode == 0, proc.stderr
     assert "network=0 audio=1" in proc.stderr
@@ -232,7 +231,7 @@ def test_up_unset_network_defaults_enabled(tmp_path):
 
 def test_up_unknown_network_value_warns_and_stays_enabled(tmp_path):
     """Any value other than the exact literal `disabled` logs a warning and
-    STAYS enabled (mirrors JASPER_SHAIRPORT_SUPERVISOR)."""
+    STAYS enabled."""
     proc, cfg = _run(UP, tmp_path, network="off", audio_intent=FALSE)
     assert proc.returncode == 0, proc.stderr
     assert "not 'enabled'/'disabled'; staying enabled" in proc.stderr

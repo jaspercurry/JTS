@@ -39,9 +39,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use jasper_daemon::DaemonHooks;
 use jasper_tts_protocol::assistant_reference;
+use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
+use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use log::{error, info, warn};
 
-use crate::config::{Config, INPUT_LANES};
+use crate::config::{
+    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, TTS_CUE_DUCK_DB, TTS_SOCKET_PATH,
+};
 use crate::mixer::Mixer;
 use crate::state::{sched_policy_name, StateServer, StateServerConfig};
 use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
@@ -149,59 +153,47 @@ fn run() -> Result<()> {
     let shutdown = Arc::new(AtomicBool::new(false));
     install_signal_handlers(&shutdown)?;
 
-    let (tts_input, tts_metrics, assistant_reference_writer) =
-        if let Some(socket_path) = &config.tts_socket_path {
-            let assistant_reference = assistant_reference::load(
-                std::path::Path::new(&config.assistant_reference_path),
-                HOOKS,
-            );
-            let (assistant_reference_tx, assistant_reference_writer) =
-                match assistant_reference::spawn_writer(
-                    PathBuf::from(&config.assistant_reference_path),
-                    assistant_reference,
-                    HOOKS,
-                ) {
-                    Ok((tx, handle)) => (Some(tx), Some(handle)),
-                    Err(error) => {
-                        warn!(
-                            "event=fanin.assistant_reference.writer_unavailable path={} detail={}",
-                            config.assistant_reference_path, error
-                        );
-                        (None, None)
-                    }
-                };
-            let (tts_tx, tts_rx, tts_flush_tx, tts_flush_rx, metrics, epoch) =
-                tts_channels(config.tts_max_pending_frames);
-            spawn_tts_server(
-                PathBuf::from(socket_path),
-                tts_tx,
-                tts_flush_tx,
-                epoch,
-                metrics.clone(),
-            )?;
-            (
-                Some(TtsInput {
-                    rx: tts_rx,
-                    flush_rx: tts_flush_rx,
-                    metrics: metrics.clone(),
-                    max_pending_frames: config.tts_max_pending_frames,
-                    program_duck_db: config.tts_program_duck_db,
-                    cue_duck_db: config.tts_cue_duck_db,
-                    assistant_loudness: config.assistant_loudness,
-                    assistant_reference,
-                    assistant_reference_tx,
-                    // `Mixer::new` overrides this with the real
-                    // `fanin-ring-log` sender (issue #4787) — main.rs never
-                    // sees that channel, which does not exist until then.
-                    log_tx: None,
-                }),
-                Some(metrics),
-                assistant_reference_writer,
-            )
-        } else {
-            info!("event=fanin.tts_socket.disabled");
-            (None, None, None)
+    let assistant_reference =
+        assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), HOOKS);
+    let (assistant_reference_tx, assistant_reference_writer) =
+        match assistant_reference::spawn_writer(
+            PathBuf::from(ASSISTANT_REFERENCE_PATH),
+            assistant_reference,
+            HOOKS,
+        ) {
+            Ok((tx, handle)) => (Some(tx), Some(handle)),
+            Err(error) => {
+                warn!(
+                    "event=fanin.assistant_reference.writer_unavailable path={} detail={}",
+                    ASSISTANT_REFERENCE_PATH, error
+                );
+                (None, None)
+            }
         };
+    let (tts_tx, tts_rx, tts_flush_tx, tts_flush_rx, tts_metrics, epoch) =
+        tts_channels(MAX_PENDING_FRAMES);
+    spawn_tts_server(
+        PathBuf::from(TTS_SOCKET_PATH),
+        tts_tx,
+        tts_flush_tx,
+        epoch,
+        tts_metrics.clone(),
+    )?;
+    let tts_input = TtsInput {
+        rx: tts_rx,
+        flush_rx: tts_flush_rx,
+        metrics: tts_metrics.clone(),
+        max_pending_frames: MAX_PENDING_FRAMES,
+        program_duck_db: config.tts_program_duck_db,
+        cue_duck_db: TTS_CUE_DUCK_DB,
+        assistant_loudness: AssistantLoudnessConfig::default(),
+        assistant_reference,
+        assistant_reference_tx,
+        // `Mixer::new` overrides this with the real
+        // `fanin-ring-log` sender (issue #4787) — main.rs never
+        // sees that channel, which does not exist until then.
+        log_tx: None,
+    };
 
     let mut mixer = Mixer::new(&config, tts_input).context("opening ALSA PCMs")?;
     info!(
@@ -259,8 +251,7 @@ fn run() -> Result<()> {
             u64::from(config.input_resampler_target_frames)
                 + u64::from(config.input_resampler_warmup_cushion_frames)
         });
-    let host_clock_config =
-        crate::host_clock::build_config(host_clock_enabled_effective, config.host_clock_probe_ppm);
+    let host_clock_config = crate::host_clock::build_config(host_clock_enabled_effective);
     let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::host_clock::initial_fragment(
         host_clock_config,
     )));
@@ -279,7 +270,7 @@ fn run() -> Result<()> {
             let hc_shutdown = Arc::clone(&shutdown);
             info!(
                 "event=fanin.host_clock.armed probe_ppm={} correction_probe_secs={} setpoint_frames={}",
-                config.host_clock_probe_ppm,
+                crate::host_clock::PROBE_PPM,
                 jasper_host_clock::CORRECTION_PROBE_STEP_SECS,
                 host_clock_setpoint,
             );
@@ -303,7 +294,7 @@ fn run() -> Result<()> {
             // rendering, or `/state.fanin.host_clock.enabled` would read `true`
             // forever while nothing runs (review N4). Build a disabled config
             // with the same knobs so only `enabled` flips.
-            let disabled = crate::host_clock::build_config(false, config.host_clock_probe_ppm);
+            let disabled = crate::host_clock::build_config(false);
             *host_clock_fragment
                 .lock()
                 .unwrap_or_else(|p| p.into_inner()) = crate::host_clock::initial_fragment(disabled);
@@ -346,7 +337,7 @@ fn run() -> Result<()> {
             sample_rate: config.sample_rate,
             period_frames: config.period_frames,
             input_buffer_frames: config.input_buffer_frames,
-            tts_metrics,
+            tts_metrics: Some(tts_metrics),
             host_clock_fragment: Arc::clone(&host_clock_fragment),
             sched_policy,
         },

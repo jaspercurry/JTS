@@ -75,24 +75,10 @@ RING_CONF_N_SLOTS_PCMS = (RING_B_CONF_PCM, RING_ACTIVE_CONF_PCM)
 
 # The ring's slot geometry IS fixed at ``RING_SLOT_FRAMES`` (128). jasper-fanin
 # creates Ring A with that COMPILE-TIME constant
-# (rust/jasper-ring/src/layout.rs, no env override) and every conf.d PCM block
-# shares one period value, so the conf.d period is pinned to it too — this file
-# is not free to follow a DAC. Making the slot derivable is issue #2147.
-#
-# The mismatch this parser exists to catch is the OTHER side: the
-# ``jts_ring_playback`` ioplug opens Ring B with the conf.d's ``period_frames``,
-# and jasper-outputd's ``ShmRingSource`` attaches with
-# ``JASPER_OUTPUTD_PERIOD_FRAMES`` (one slot per DAC period — see
-# rust/jasper-outputd/src/config.rs). A geometry mismatch against an existing
-# ring is a hard ``open()`` error in the C ioplug. On a box whose resolved
-# outputd period is not 128 (the packaged default is 1024; a DAC declaring a
-# 128-frame latency floor lowers it, and so does an operator
-# ``JASPER_OUTPUTD_PERIOD_FRAMES`` in ``/etc/jasper/jasper.env``, which outranks
-# the reconciler's floor-derived value), CamillaDSP's ring open would fail and
-# the arm would roll back with a confusing daemon-level error — so the coupling
-# reconciler PREFLIGHTs the match and refuses to arm with a crisp reason
-# instead. The fix is always to bring the OUTPUTD period to the slot, never to
-# raise this file.
+# (rust/jasper-ring/src/layout.rs, no env override), jasper-outputd reads Ring B
+# with it as its period, and every conf.d PCM block shares one period value, so
+# the conf.d period is pinned to it too. A geometry mismatch against an existing
+# ring is a hard ``open()`` error in the C ioplug.
 #
 # :func:`render_ring_conf_wire`'s PERIOD axis therefore has exactly one live
 # job: converging a conf.d that has drifted OFF ``RING_SLOT_FRAMES`` (a hand
@@ -420,9 +406,7 @@ def render_ring_conf_wire(
     expect a geometry fan-in never builds — a hard ``RING_ATTACH_FATAL``
     ("ring header does not match expected geometry") that CRASHES shm_ring at
     arm rather than refusing it. Asking for a different period is therefore a
-    caller bug and raises; making the slot floor-derived across fan-in, the
-    ioplug, the CamillaDSP emitter and the negotiation model is issue #2147.
-    This guard is defence in depth behind the caller's own floor gate.
+    caller bug and raises.
 
     **Write-on-change only.** When the conf already declares exactly this wire
     the file is left GENUINELY untouched — no rewrite, no mtime churn. A box on
@@ -459,7 +443,7 @@ def render_ring_conf_wire(
             f"period_frames must equal RING_SLOT_FRAMES ({RING_SLOT_FRAMES}), "
             f"got {period_frames}: Ring A's slot size is fan-in's compile-time "
             "constant, so any other conf.d period fails the ioplug attach. "
-            "Refuse the render instead (see issue #2147)"
+            "Refuse the render instead"
         )
     path = conf_d
     with open(path, encoding="utf-8") as fh:

@@ -269,17 +269,15 @@ def test_incident_store_drops_oldest_records_to_stay_readable(tmp_path) -> None:
     ]
 
 
-def test_attribution_survives_incident_store_round_trip_and_drops_bad_token(
+def test_link_evidence_survives_incident_store_round_trip_and_drops_bad_value(
     tmp_path,
 ) -> None:
     path = tmp_path / "incidents.json"
     store = IncidentStore(str(path))
     airplay = _airplay_link(
-        ring={"attached": True}, rx_bytes_per_sec=100.0,
-        rx_bytes_per_sec_baseline=1000.0,
+        rx_bytes_per_sec=100.0, rx_bytes_per_sec_baseline=None,
     )
     context = audio_health_sampler._incident_context(airplay, None, "airplay")
-    assert context["attribution"]["verdict"] == "network"
 
     record = {
         "key": "airplay.input_unavailable",
@@ -300,15 +298,19 @@ def test_attribution_survives_incident_store_round_trip_and_drops_bad_token(
         **record,
         "key": "second",
         "context": {
-            "started": {**context, "attribution": {"verdict": "bogus", "details": []}},
+            "started": {**context, "link": {"rx_bytes_per_sec": "bogus"}},
         },
     }
 
     store.save([record, corrupted])
     loaded = store.load()
 
-    assert loaded[0]["context"]["started"]["attribution"]["verdict"] == "network"
-    assert "attribution" not in loaded[1].get("context", {}).get("started", {})
+    assert loaded[0]["context"]["started"]["link"] == {
+        "rx_bytes_per_sec": 100.0,
+        "udp_in_datagrams_per_sec": 128.0,
+        "udp_rcvbuf_errors_delta": 0,
+    }
+    assert "link" not in loaded[1].get("context", {}).get("started", {})
 
 
 def test_incident_store_rejects_bad_version_symlink_and_oversize(tmp_path) -> None:

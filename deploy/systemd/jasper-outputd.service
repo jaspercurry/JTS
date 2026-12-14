@@ -64,11 +64,11 @@ RuntimeDirectoryMode=0750
 EnvironmentFile=/etc/jasper/jasper.env
 Environment="JASPER_OUTPUTD_BACKEND=alsa"
 Environment="JASPER_OUTPUTD_DAC_PCM=outputd_dac"
-# NO Environment= FOR JASPER_OUTPUTD_PERIOD_FRAMES / _DAC_BUFFER_FRAMES: a
-# literal here wins over /etc/jasper/jasper.env above it (later line wins),
-# shadowing the documented operator seam. Absent, outputd resolves both against
-# its own compile-time defaults (rust/jasper-outputd/src/config.rs), which is
-# the bottom layer jasper.audio_control.audio_runtime_plan models.
+# NO Environment= FOR JASPER_OUTPUTD_DAC_BUFFER_FRAMES: a literal here wins
+# over /etc/jasper/jasper.env above it (later line wins), shadowing the
+# documented operator seam. Absent, outputd resolves it against its own
+# compile-time default (rust/jasper-outputd/src/config.rs), which is the bottom
+# layer jasper.audio_control.audio_runtime_plan models.
 # JASPER_OUTPUTD_CONTENT_BRIDGE is deliberately UNSET: undeclared IS the one
 # transport (ADR-0100).
 Environment="JASPER_OUTPUTD_CONTROL_SOCKET=/run/jasper-outputd/control.sock"

@@ -734,13 +734,14 @@ def _fetch_playlist_name_via_share_page(playlist_id: str) -> str | None:
     """Last-resort name lookup: scrape `og:title` from the public
     open.spotify.com share page. Used when the Web API returns 404 for
     algorithmic personalised playlists."""
+    import urllib.error
     import urllib.request
     url = f"https://open.spotify.com/playlist/{playlist_id}"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=_SHARE_PAGE_TIMEOUT_SEC) as r:
             body = r.read(50_000).decode("utf-8", errors="replace")
-    except (urllib.request.URLError, OSError, TimeoutError) as e:
+    except (urllib.error.URLError, OSError, TimeoutError) as e:
         logger.info("share-page fetch failed for %s: %s", playlist_id, e)
         return None
     m = _OG_TITLE_RE.search(body)

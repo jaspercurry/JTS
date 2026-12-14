@@ -42,7 +42,7 @@ from jasper.active_speaker.measurement_programs import Pose, run_preset
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, RunManifest
 from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
-from jasper.active_speaker.crossover_v2.program_transaction import ProgramPlaybackTransaction
+from jasper.active_speaker.crossover_v2.program_transaction import ProgramPlaybackTransaction, StimulusCaptureStopped
 from jasper.active_speaker import plan_run
 from tests.test_active_speaker_measurement_door import box as box
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
@@ -67,6 +67,7 @@ from jasper.audio_measurement.wired_capture import (
     WiredMicDevice,
     WiredMicMissing,
     WiredRecorder,
+    WiredSplCeilingExceeded,
     WiredSplMonitor,
     decode_wav_to_mono,
     encode_wav_s32,
@@ -656,24 +657,32 @@ def test_plan_host_controls_drain_the_session(monkeypatch, tmp_path, box, signal
     assert manifest.finalized
 
 
-@pytest.mark.parametrize("reason, detail, code", [
-    ("unregistered_capture_reason", "", "internal_error"),
-    ("unregistered_capture_reason", "capture=4", "internal_error"),
-    ("retries_spent", "", "retries_spent"),
+_SPL = WiredSplCeilingExceeded(87.1, 85.0)
+_SPL_STOP = StimulusCaptureStopped(_SPL.code, str(_SPL), None)
+
+
+@pytest.mark.parametrize("reason, detail, code, kept", [
+    ("unregistered_capture_reason", "capture=4", "internal_error", ("capture=4",)),
+    ("spl_ceiling_exceeded", refusal_copy.exception_detail(_SPL_STOP), "spl_ceiling_exceeded",
+     (f"{_SPL.observed_db_spl:.1f}", f"{_SPL.ceiling_db_spl:.1f}")),
 ])
-def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, detail, code):
+def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, detail, code, kept):
+    """A person reads the code's sentence, then what the run recorded, never a class name; the stored
+    failure keeps the run's detail as it was."""
     runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
     manifest.reason, manifest.detail = reason, detail
     monkeypatch.setattr(plan_run, "run_plan", AsyncMock(return_value=manifest))
     failures = []
-    monkeypatch.setattr(v2state, "persist_terminal_failure", lambda conductor, code, **kw: failures.append(code))
+    monkeypatch.setattr(v2state, "persist_terminal_failure",
+                        lambda conductor, code, **kw: failures.append((code, kw["detail"])))
     with pytest.raises(refusal_copy.CrossoverV2Refused) as caught:
         asyncio.run(runner(session))
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == code
-    copy = detail or refusal_copy.REASON_REGISTRY[code].message
-    assert envelope["error"] == (copy if code == reason else f"{reason}: {copy}")
-    assert failures == [code]
+    assert envelope["error"].startswith(refusal_copy.REASON_REGISTRY[code].message)
+    assert type(_SPL_STOP).__name__ not in envelope["error"]
+    assert all(value in envelope["error"] for value in kept)
+    assert failures == [(code, detail)]
 
 
 @pytest.mark.parametrize("code", ["voice_status_unavailable", "voice_pause_failed", "voice_lease_lost"])
