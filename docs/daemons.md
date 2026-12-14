@@ -9,7 +9,7 @@ Class `core` is the reboot class of ADR-0487 (see below); `std` is every other u
 | Unit | Does | Code | Listens on | Runs as | Class | Restart |
 |---|---|---|---|---|---|---|
 | [`bt-agent.service`](../deploy/systemd/bt-agent.service) | Bluetooth no-code pairing agent | `jasper.bluetooth.no_code_agent` | see unit | root | std | always 5 s; 20 in 600 s |
-| [`jasper-aec-bridge.service`](../deploy/systemd/jasper-aec-bridge.service) | XVF mic beam to voice daemon (†) | `jasper.cli.aec_bridge` | none (sends UDP 9876) | root | std | on-failure 5 s; 4 in 300 s, no reboot; watchdog 30 s |
+| [`jasper-aec-bridge.service`](../deploy/systemd/jasper-aec-bridge.service) | XVF mic beam to voice daemon (†) | `jasper.cli.aec_bridge` | none (sends UDP 9876) | root | std | on-failure 5 s; 4 in 300 s, no reboot; watchdog 30 s; `OnFailure=` jasper-recover@ |
 | [`jasper-bluetooth-web.service`](../deploy/systemd/jasper-bluetooth-web.service) | Bluetooth control page | `jasper.web.bluetooth_setup` | 127.0.0.1:8769 (socket) | jasper-web | std | on-failure 2 s; 20 in 600 s; watchdog 30 s |
 | [`jasper-camilla-crossover.service`](../deploy/systemd/jasper-camilla-crossover.service) | Second CamillaDSP, endpoint crossover | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1235 | root | std | on-failure 2 s; 5 in 60 s |
 | [`jasper-camilla.service`](../deploy/systemd/jasper-camilla.service) | Main CamillaDSP, always on | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1234 | root | std | always 2 s; 5 in 60 s, no reboot; `OnFailure=` jasper-recover@ |
@@ -59,7 +59,7 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-identity-reconcile.timer`](../deploy/systemd/jasper-identity-reconcile.timer) | 45 s after boot, then every 5 min | Starts the identity reconcile |
 | [`jasper-recover.service`](../deploy/systemd/jasper-recover.service) | timer below | Start failed units again |
 | [`jasper-recover.timer`](../deploy/systemd/jasper-recover.timer) | 5 min after boot, then every 3 min | Starts the recover sweep |
-| [`jasper-recover@.service`](../deploy/systemd/jasper-recover@.service) | `OnFailure=` of jasper-camilla, jasper-voice | Record the park; capture ALSA evidence (camilla) or play the park cue (voice) |
+| [`jasper-recover@.service`](../deploy/systemd/jasper-recover@.service) | `OnFailure=` of jasper-camilla, jasper-voice, jasper-aec-bridge | Record the park; capture ALSA evidence (camilla) or play the park cue (voice, bridge) |
 | [`jasper-source-intent-reconcile.service`](../deploy/systemd/jasper-source-intent-reconcile.service) | boot; udev, Bluetooth adapter add | Reconcile local-source intent |
 | [`jasper-usb-network-plan.service`](../deploy/systemd/jasper-usb-network-plan.service) | boot | Gate the USB network address plan |
 | [`jasper-usbgadget.service`](../deploy/systemd/jasper-usbgadget.service) | boot | Compose the USB gadget |

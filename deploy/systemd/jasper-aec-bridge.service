@@ -32,11 +32,14 @@ Wants=jasper-fanin.service jasper-camilla.service jasper-outputd.service jasper-
 # edge would deadlock both jobs until its TimeoutStartSec.
 ConditionPathExists=/run/jasper-aec-reconcile/aec-bridge-ready
 
-# A spent burst ends in `failed`; the box does not reboot. jasper-recover's
-# timer starts the unit again every 3 minutes. See ADR-0487.
+# A spent burst ends in `failed`; the box does not reboot. The hook plays
+# voice's park cue once per park (a parked bridge leaves voice deaf), and
+# jasper-recover's timer starts the unit again every 3 minutes.
+# See ADR-0487, ADR-0491.
 StartLimitIntervalSec=300
 StartLimitBurst=4
 StartLimitAction=none
+OnFailure=jasper-recover@%n.service
 
 # Stage 2 audio-protection: assign to jts-mic.slice with
 # MemorySwapMax=0 — bounds VmSwap accumulation under sustained

@@ -102,15 +102,16 @@ json_string() {
     printf '"%s"' "${s//\"/\\\"}"
 }
 
+# cue: none, owed (the park cue has not played yet) or played.
 write_record() {
-    local unit="$1" parked_utc="$2" result="$3" exit_status="$4" kind="$5" retries="$6"
+    local unit="$1" parked_utc="$2" result="$3" exit_status="$4" kind="$5" retries="$6" cue="$7"
     local path tmp
     path="$(record_path "$unit")"
     tmp="${path}.tmp.$$"
     mkdir -p -- "$PARK_DIR" 2>/dev/null
-    if printf '{"unit":%s,"parked_utc":"%s","result":%s,"exit_status":%d,"kind":"%s","retries":%d}\n' \
+    if printf '{"unit":%s,"parked_utc":"%s","result":%s,"exit_status":%d,"kind":"%s","retries":%d,"cue":"%s"}\n' \
             "$(json_string "$unit")" "$parked_utc" "$(json_string "$result")" \
-            "$exit_status" "$kind" "$retries" >"$tmp" 2>/dev/null \
+            "$exit_status" "$kind" "$retries" "$cue" >"$tmp" 2>/dev/null \
         && mv -f -- "$tmp" "$path" 2>/dev/null; then
         return 0
     fi
@@ -124,10 +125,10 @@ write_record() {
 # Sets REC_<key> from a record this script wrote.
 read_record() {
     local text field
-    REC_parked_utc="" REC_kind="" REC_retries=0
+    REC_parked_utc="" REC_kind="" REC_retries=0 REC_cue=""
     [[ -f "$1" && -r "$1" ]] || return 1
     text="$(<"$1")"
-    for field in parked_utc kind; do
+    for field in parked_utc kind cue; do
         [[ "$text" =~ \"${field}\":\"([^\"]*)\" ]] && printf -v "REC_${field}" '%s' "${BASH_REMATCH[1]}"
     done
     [[ "$text" =~ \"retries\":([0-9]+) ]] && REC_retries="${BASH_REMATCH[1]}"
@@ -185,37 +186,50 @@ capture_alsa_evidence() {
     capture "$unit" service_state systemctl --no-pager --plain --full status -- "$unit"
 }
 
+# A crash park of voice, or of the bridge that feeds it, leaves the speaker
+# deaf (non-negotiable 6). A deliberate exit stays silent (ADR-0340).
+# See ADR-0491.
+owes_cue() {
+    case "$1" in
+        jasper-voice.service|jasper-aec-bridge.service) [[ "$KIND" == crash ]] ;;
+        *) return 1 ;;
+    esac
+}
+
 # Voice cannot play its own cue while it is down, so the cue goes straight to
-# fan-in's TTS socket (the normal output path). Non-negotiable 6.
-play_park_cue() {
+# fan-in's TTS socket (the normal output path). A cue that fails stays owed
+# for the next pass.
+play_owed_cue() {
     local unit="$1" rc
     timeout "$CUE_TIMEOUT_SEC" jasper-cues park "$PARK_CUE_SLUG" >/dev/null 2>&1
     rc=$?
-    (( rc == 0 )) || log "cue_failed unit=${unit} rc=${rc}"
-}
-
-# Runs once per park: park() calls it only when it opens a new record.
-class_action() {
-    case "$1" in
-        jasper-camilla.service) capture_alsa_evidence "$1" ;;
-        jasper-voice.service) [[ "$KIND" == crash ]] && play_park_cue "$1" ;;
-    esac
+    if (( rc != 0 )); then
+        log "cue_failed unit=${unit} rc=${rc} cue=owed"
+        return 0
+    fi
+    CUE=played
+    write_record "$unit" "$PARKED_UTC" "$PROP_Result" "${PROP_ExecMainStatus:-0}" "$KIND" "$RETRIES" "$CUE"
+    log "cue unit=${unit} cue=played"
 }
 
 # Record a failed unit under its current kind. A record of another kind, or
 # none, starts a fresh park: new stamp, retries 0, the class action again.
-# Sets KIND, PARKED_UTC and RETRIES.
+# A park's cue plays once, on the first pass that can play it.
+# Sets KIND, PARKED_UTC, RETRIES and CUE.
 park() {
     local unit="$1"
     KIND="$(current_kind)"
     if read_record "$(record_path "$unit")" && [[ "$REC_kind" == "$KIND" ]]; then
-        PARKED_UTC="$REC_parked_utc" RETRIES="$REC_retries"
+        PARKED_UTC="$REC_parked_utc" RETRIES="$REC_retries" CUE="${REC_cue:-none}"
+        [[ "$CUE" == owed ]] && play_owed_cue "$unit"
         return 0
     fi
-    PARKED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)" RETRIES=0
-    write_record "$unit" "$PARKED_UTC" "$PROP_Result" "${PROP_ExecMainStatus:-0}" "$KIND" 0
-    log "parked unit=${unit} result=${PROP_Result} exit=${PROP_ExecMainStatus}"
-    class_action "$unit"
+    PARKED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)" RETRIES=0 CUE=none
+    owes_cue "$unit" && CUE=owed
+    write_record "$unit" "$PARKED_UTC" "$PROP_Result" "${PROP_ExecMainStatus:-0}" "$KIND" 0 "$CUE"
+    log "parked unit=${unit} result=${PROP_Result} exit=${PROP_ExecMainStatus} cue=${CUE}"
+    [[ "$unit" == jasper-camilla.service ]] && capture_alsa_evidence "$unit"
+    [[ "$CUE" == owed ]] && play_owed_cue "$unit"
 }
 
 retry() {
@@ -227,7 +241,7 @@ retry() {
         return 0
     fi
     RETRIES=$((RETRIES + 1))
-    write_record "$unit" "$PARKED_UTC" "$PROP_Result" "${PROP_ExecMainStatus:-0}" crash "$RETRIES"
+    write_record "$unit" "$PARKED_UTC" "$PROP_Result" "${PROP_ExecMainStatus:-0}" crash "$RETRIES" "$CUE"
     log "retry unit=${unit} retries=${RETRIES}"
 }
 
@@ -254,13 +268,12 @@ retire_recovered() {
     done
 }
 
-# One run at a time, so the edge and the sweep never park one unit twice. An
-# unusable directory or a lock held too long does not stop recovery.
+# One run at a time, so the edge and the sweep never park one unit twice.
+# Without the lock the sweep goes on (recovery must not stop) and the edge
+# leaves the park to the sweep.
 take_lock() {
     mkdir -p -- "$PARK_DIR" 2>/dev/null
-    if ! { exec 8>"${PARK_DIR}/.lock"; } 2>/dev/null || ! flock -w "$LOCK_WAIT_SEC" 8 2>/dev/null; then
-        log "lock_unavailable dir=${PARK_DIR}"
-    fi
+    { exec 8>"${PARK_DIR}/.lock"; } 2>/dev/null && flock -w "$LOCK_WAIT_SEC" 8 2>/dev/null
 }
 
 sweep() {
@@ -268,7 +281,7 @@ sweep() {
         log "sweep_skipped reason=install_in_progress"
         return 0
     fi
-    take_lock
+    take_lock || log "lock_unavailable dir=${PARK_DIR}"
     retire_recovered
     local unit _rest
     while read -r unit _rest; do
@@ -283,7 +296,10 @@ sweep() {
 
 edge() {
     local unit="$1"
-    take_lock
+    if ! take_lock; then
+        log "edge_skipped unit=${unit} reason=lock_unavailable"
+        return 0
+    fi
     read_unit "$unit"
     # OnFailure= also fires on each crash the restart burst absorbs.
     [[ "$PROP_ActiveState" == failed ]] || return 0

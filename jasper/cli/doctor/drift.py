@@ -84,7 +84,10 @@ _UNIT_DIRECTIVES: dict[str, dict[str, str]] = {
         # hadn't caught up.
         "jasper-fanin": "reboot",
     },
-    "OnFailure": {"jasper-camilla": "jasper-recover@jasper-camilla.service.service"},
+    "OnFailure": {
+        u: f"jasper-recover@{u}.service.service"
+        for u in ("jasper-camilla", "jasper-voice", "jasper-aec-bridge")
+    },
 }
 
 # systemd reports OnFailure as a space-separated unit LIST, so its row is

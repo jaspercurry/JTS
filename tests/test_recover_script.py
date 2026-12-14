@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "bin" / "jasper-recover"
 CAMILLA = "jasper-camilla.service"
 VOICE = "jasper-voice.service"
+BRIDGE = "jasper-aec-bridge.service"
 PARK_CUE = "park voice_assets_missing"
 MUX = "jasper-mux.service"
 UPTIME_S = 10_000
@@ -306,36 +307,38 @@ def test_reader_does_not_trust_a_partial_record(box: Box):
     assert camilla_recover_state.snapshot()["status"] == "unintelligible"
 
 
-def test_voice_plays_the_park_cue_once_per_park(box: Box):
+@pytest.mark.parametrize("unit", [VOICE, BRIDGE])
+def test_a_deaf_park_plays_the_park_cue_once_per_park(box: Box, unit: str):
     # Every crash the burst absorbs fires the hook too; only `failed` parks.
-    box.unit(VOICE, "activating")
-    box.run(VOICE)
+    box.unit(unit, "activating")
+    box.run(unit)
     assert box.cues() == []
 
-    box.unit(VOICE, "failed")
-    box.run(VOICE)
+    box.unit(unit, "failed")
+    box.run(unit)
     box.run("--sweep")
     box.run("--sweep")
     assert box.cues() == [PARK_CUE]
-    assert box.record(VOICE)["retries"] == 2
+    assert (box.record(unit)["retries"], box.record(unit)["cue"]) == (2, "played")
 
     # Up for a minute retires the park; the next spent burst is a new park.
-    box.unit(VOICE, "active", active_for_s=60)
+    box.unit(unit, "active", active_for_s=60)
     box.run("--sweep")
-    box.unit(VOICE, "failed")
-    box.run(VOICE)
+    box.unit(unit, "failed")
+    box.run(unit)
     assert box.cues() == [PARK_CUE] * 2
 
 
+@pytest.mark.parametrize("unit", [VOICE, BRIDGE])
 @pytest.mark.parametrize(
     ("state", "status"), [("inactive", 66), ("inactive", 78), ("failed", 66), ("failed", 78)],
 )
-def test_a_deliberate_voice_park_is_silent(box: Box, state: str, status: int):
-    # SuccessExitStatus=66 78 leaves voice inactive, so no hook fires and the
-    # sweep skips it; a failed unit with those exits is still deliberate.
-    box.unit(VOICE, state, status=status)
+def test_a_deliberate_deaf_park_is_silent(box: Box, unit: str, state: str, status: int):
+    # SuccessExitStatus=66 78 leaves the unit inactive, so no hook fires and
+    # the sweep skips it; a failed unit with those exits is still deliberate.
+    box.unit(unit, state, status=status)
 
-    box.run(VOICE)
+    box.run(unit)
     box.run("--sweep")
 
     assert box.cues() == []
@@ -348,8 +351,34 @@ def test_a_failed_cue_never_blocks_the_retry(box: Box):
 
     result = box.run("--sweep")
 
-    assert f"event=recovery.cue_failed unit={VOICE} rc=124" in result.stderr
+    assert f"event=recovery.cue_failed unit={VOICE} rc=124 cue=owed" in result.stderr
     assert box.starts() == [f"start -- {VOICE}"]
+
+
+def test_an_owed_cue_plays_on_the_next_sweep_exactly_once(box: Box):
+    box.env["FAKE_CUE_RC"] = "1"
+    box.unit(BRIDGE, "failed")
+    box.run(BRIDGE)
+    assert box.record(BRIDGE)["cue"] == "owed"
+
+    box.env["FAKE_CUE_RC"] = "0"
+    box.run("--sweep")
+    box.run("--sweep")
+
+    assert box.cues() == [PARK_CUE] * 2  # the failed try, then the one that played
+    assert box.record(BRIDGE)["cue"] == "played"
+
+
+def test_an_edge_without_the_lock_leaves_the_park_to_the_sweep(box: Box):
+    flock = box.root / "bin" / "flock"
+    flock.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    box.unit(VOICE, "failed")
+
+    result = box.run(VOICE)
+
+    assert f"event=recovery.edge_skipped unit={VOICE} reason=lock_unavailable" in result.stderr
+    assert box.cues() == []
+    assert box.record(VOICE) is None
 
 
 @pytest.mark.parametrize(
@@ -357,8 +386,8 @@ def test_a_failed_cue_never_blocks_the_retry(box: Box):
     [
         (CAMILLA, ("jasper-recover@%n.service",)),
         (VOICE, ("jasper-recover@%n.service",)),
+        (BRIDGE, ("jasper-recover@%n.service",)),
         ("jasper-control.service", ()),
-        ("jasper-aec-bridge.service", ()),
     ],
 )
 def test_only_a_unit_with_a_class_action_carries_the_hook(unit: str, hook: tuple):
