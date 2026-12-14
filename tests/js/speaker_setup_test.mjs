@@ -150,6 +150,18 @@ for (const [stage, programs, offered] of [
   assert.deepEqual(navigations.splice(0), ['crossover/']);
 });
 
+for (const kind of ['normal', 'active']) test(`a ${kind} speaker's page draws the cards its view sends`, async () => {
+  const initial = state('tune');
+  if (kind === 'normal') Object.assign(initial, {kind, draft: {operator_inputs: {}, manual_settings: {}, targets: []}, base_preview: {}});
+  const ui = setup(initial);
+  await flush();
+  const cards = nodes(ui.root).filter(n => n.tag === 'details' && n.className === 'disclosure')
+    .map(card => text(card.children.find(n => n.tag === 'summary')));
+  assert.deepEqual(cards, kind === 'normal' ? ['1. Speaker layout', '2. Tuning']
+    : ['1. Speaker layout', '2. Driver details', '3. Starting configuration', '4. Tuning']);
+  assert.equal(ui.button('Save to speaker') === undefined, kind === 'normal');
+});
+
 for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', true, 1, 1], ['apply', false, 0, 1]]) test(
   `save to speaker in the ${stage} stage asks ${asked} time(s) and applies ${applied} time(s)`, async () => {
     let asks = 0;
