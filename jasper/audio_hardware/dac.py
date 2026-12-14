@@ -16,8 +16,6 @@ import re
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
-
 from .hat_eeprom import HatEeprom
 
 
@@ -115,12 +113,10 @@ class LatencyFloor:
     outputd_dac_buffer_frames: int
 
     def __post_init__(self) -> None:
-        # Two periods minimum, so the writer is never one short read from an
-        # underrun (outputd's own min-buffer rule, rust/jasper-outputd/src/config.rs).
-        if self.outputd_dac_buffer_frames < 2 * RING_SLOT_FRAMES:
+        if self.outputd_dac_buffer_frames <= 0:
             raise ValueError(
-                "outputd_dac_buffer_frames must be >= 2 x RING_SLOT_FRAMES "
-                f"({2 * RING_SLOT_FRAMES}), got {self.outputd_dac_buffer_frames}"
+                "outputd_dac_buffer_frames must be > 0, got "
+                f"{self.outputd_dac_buffer_frames}"
             )
 
 

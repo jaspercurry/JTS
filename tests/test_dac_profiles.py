@@ -549,10 +549,27 @@ def test_registry_children_reference_known_profiles() -> None:
 # --- #27 per-DAC latency floor ------------------------------------------------
 
 
-@pytest.mark.parametrize("frames", [0, 255])
-def test_latency_floor_rejects_dac_buffer_below_two_ring_slots(frames: int) -> None:
+def test_latency_floor_rejects_a_nonpositive_dac_buffer() -> None:
     with pytest.raises(ValueError):
-        LatencyFloor(outputd_dac_buffer_frames=frames)
+        LatencyFloor(outputd_dac_buffer_frames=0)
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [p for p in dac.all_profiles() if p.latency_floor is not None],
+    ids=lambda p: p.id,
+)
+def test_every_declared_floor_passes_outputd_buffer_rule(profile) -> None:
+    from jasper.service_state.audio_runtime_settings import (
+        outputd_dac_buffer_pair_error,
+    )
+
+    assert (
+        outputd_dac_buffer_pair_error(
+            dac_buffer_frames=profile.latency_floor.outputd_dac_buffer_frames
+        )
+        is None
+    )
 
 
 def test_apple_dongle_declares_the_measured_floors() -> None:
