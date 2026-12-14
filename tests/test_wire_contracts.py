@@ -706,6 +706,7 @@ DASHBOARD_METRICS_CURRENT_KEYS = {
     "mem_total_mb", "temp_c", "throttled_now", "throttled_history",
     "fan_present", "fan_rpm", "fan_pwm", "disk_used_pct", "disk_total_gb",
     "uptime_sec", "net_rx_bytes", "net_tx_bytes", "per_core_cpu_pct",
+    "mem_tone", "mem_psi_tone", "disk_tone",
 }
 
 
