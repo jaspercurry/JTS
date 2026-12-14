@@ -6,10 +6,13 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any, Mapping
 
 from jasper.audio_resources import audio_validation_artifacts as artifacts
+from jasper.mics.xvf3800 import (
+    SQUARE_FIXED_150_210_PLAN,
+    chip_aec_fixed_profile_values,
+)
 from jasper.platform.service_units import (
     CAMILLA_SERVICE,
     FANIN_SERVICE,
@@ -314,22 +317,12 @@ def _bridge_counter_window_check(
     )
 
 
-def _expected_chip_readback(system_env: Mapping[str, str]) -> dict[str, list[int]]:
-    raw_delay = (
-        system_env.get("JASPER_AEC_CHIP_SYS_DELAY")
-        or os.environ.get("JASPER_AEC_CHIP_SYS_DELAY")
-        or "12"
-    )
-    try:
-        sys_delay = int(raw_delay)
-    except ValueError:
-        sys_delay = 12
+def _expected_chip_readback() -> dict[str, list[int | float]]:
+    fixed = chip_aec_fixed_profile_values(SQUARE_FIXED_150_210_PLAN)
     return {
-        "SHF_BYPASS": [0],
-        "AUDIO_MGR_SYS_DELAY": [sys_delay],
-        "AEC_ASROUTONOFF": [1],
-        "AEC_FIXEDBEAMSONOFF": [1],
-        "AEC_FIXEDBEAMSGATING": [1],
+        key: fixed[key]
+        for key in CHIP_AEC_PROFILE_READBACK_COMMANDS
+        if key in fixed
     }
 
 
@@ -371,11 +364,10 @@ def _values_equal(
 def _chip_profile_readback_check(
     readback: Mapping[str, Any] | None,
     *,
-    system_env: Mapping[str, str],
     skipped: bool,
     skip_reason: str = "",
 ) -> dict[str, artifacts.JsonValue]:
-    expected = _expected_chip_readback(system_env)
+    expected = _expected_chip_readback()
     if skipped:
         return _check(
             "not_run",

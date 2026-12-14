@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+from unittest.mock import AsyncMock
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -710,91 +711,59 @@ def test_source_availability_probe_runs_outside_cache_lock(monkeypatch):
     assert not errors
 
 
-# --- Regression tests for the BuildResult return-shape change ---
-
-
-def test_make_spotify_router_consumes_build_result_correctly(tmp_path, monkeypatch):
-    """Pin the BuildResult shape consumption for control/volume_ops.py's
-    build_spotify_router_or_none."""
+@pytest.mark.parametrize("state", ["ok", "revoked"])
+async def test_control_builds_one_router_and_hides_an_empty_one(
+    tmp_path, monkeypatch, state,
+):
+    """One router per daemon, built through the shared owner: an authorized
+    one is returned and reused, an empty one reads as None and its retry is
+    left to `Router.refresh_if_empty`'s rate limit."""
     from unittest.mock import patch, MagicMock
-    from jasper.control.volume_ops import build_spotify_router_or_none
+    from jasper.control import volume_ops
     from jasper.service_state.spotify_router import (
-        ACCOUNT_OK, AccountClient, AccountStatus, BuildResult, Router,
+        ACCOUNT_OK, ACCOUNT_REVOKED, AccountClient, AccountStatus, BuildResult,
     )
     from jasper.service_state.accounts import Account
 
-    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "a" * 32)
-    monkeypatch.setenv(
-        "JASPER_SPOTIFY_ACCOUNTS_PATH", str(tmp_path / "accounts.json"),
-    )
-    (tmp_path / "accounts.json").write_text(
-        '{"accounts": [{"name": "jasper", "cache_path": "/nope"}], '
-        '"default": "jasper"}'
-    )
-
-    fake_client = AccountClient(
-        account=Account(name="jasper", cache_path="/nope"),
-        sp=MagicMock(),
-    )
-
-    def fake_build_clients(_registry, *, client_id, redirect_uri):
-        return BuildResult(
-            clients={"jasper": fake_client},
-            statuses=[AccountStatus(name="jasper", state=ACCOUNT_OK)],
-            default_name="jasper",
-        )
-
-    with patch("jasper.service_state.spotify_router.build_clients", side_effect=fake_build_clients):
-        router = build_spotify_router_or_none()
-
-    assert isinstance(router, Router)
-    assert isinstance(router.clients, dict)
-    assert "jasper" in router.clients
-    assert router.statuses[0].state == ACCOUNT_OK
-
-
-def test_make_spotify_router_caches_empty_build_until_account_cache_changes(
-    tmp_path, monkeypatch,
-):
-    """Control builds a per-request coordinator for `/volume` and transport
-    requests."""
-    from unittest.mock import patch
-    from jasper.control import volume_ops
-    from jasper.control.volume_ops import build_spotify_router_or_none
-    from jasper.service_state.spotify_router import (
-        ACCOUNT_REVOKED, AccountStatus, BuildResult,
-    )
-
-    cache_path = tmp_path / "jasper-cache.json"
-    cache_path.write_text("revoked-v1")
+    monkeypatch.setattr(volume_ops, "_spotify_router", None)
     monkeypatch.setenv("SPOTIFY_CLIENT_ID", "a" * 32)
     monkeypatch.setenv(
         "JASPER_SPOTIFY_ACCOUNTS_PATH", str(tmp_path / "accounts.json"),
     )
     monkeypatch.setenv("SPOTIFY_CACHE_PATH", str(tmp_path / "legacy.json"))
-    monkeypatch.setattr(volume_ops, "_spotify_empty_router_cache", None)
     (tmp_path / "accounts.json").write_text(
-        '{"accounts": [{"name": "jasper", "cache_path": "'
-        + str(cache_path)
-        + '"}], "default": "jasper"}'
+        '{"accounts": [{"name": "jasper", "cache_path": "/nope"}], '
+        '"default": "jasper"}'
+    )
+    client = AccountClient(
+        account=Account(name="jasper", cache_path="/nope"), sp=MagicMock(),
     )
     calls = {"n": 0}
 
     def fake_build_clients(_registry, *, client_id, redirect_uri):
         calls["n"] += 1
+        ok = state == "ok"
         return BuildResult(
-            clients={},
-            statuses=[AccountStatus(name="jasper", state=ACCOUNT_REVOKED)],
+            clients={"jasper": client} if ok else {},
+            statuses=[AccountStatus(
+                name="jasper", state=ACCOUNT_OK if ok else ACCOUNT_REVOKED,
+            )],
             default_name="jasper",
         )
 
-    with patch("jasper.service_state.spotify_router.build_clients", side_effect=fake_build_clients):
-        assert build_spotify_router_or_none() is None
-        assert build_spotify_router_or_none() is None
-        cache_path.write_text("revoked-v2-but-file-changed")
-        assert build_spotify_router_or_none() is None
+    with patch(
+        "jasper.service_state.spotify_router.build_clients",
+        side_effect=fake_build_clients,
+    ):
+        first = await volume_ops.spotify_router_or_none()
+        second = await volume_ops.spotify_router_or_none()
 
-    assert calls["n"] == 2
+    if state == "ok":
+        assert first is second and first.clients == {"jasper": client}
+        assert calls["n"] == 1
+    else:
+        assert first is None and second is None
+        assert calls["n"] == 2  # the build, then one rate-limited refresh
 
 
 async def test_dispatch_transport_reuses_spotify_router_helper(monkeypatch):
@@ -820,7 +789,7 @@ async def test_dispatch_transport_reuses_spotify_router_helper(monkeypatch):
         return dispatch
 
     monkeypatch.setattr(
-        volume_ops_mod, "build_spotify_router_or_none", lambda: router,
+        volume_ops_mod, "spotify_router_or_none", AsyncMock(return_value=router),
     )
     monkeypatch.setattr(renderer_mod, "RendererClient", FakeRendererClient)
     monkeypatch.setattr(

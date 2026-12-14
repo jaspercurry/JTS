@@ -763,9 +763,13 @@ def load_design_draft(
     topology: OutputTopology | None = None,
     computed: bool = True,
 ) -> dict[str, Any]:
-    """Load declared values and compute the safety profile, which ``computed=False`` skips."""
+    """Load declared values and compute the safety profile, which ``computed=False`` skips.
+
+    With nothing saved the profile is computed from no declaration against
+    ``topology`` (ADR-0485); an unreadable draft gets none.
+    """
     raw = _read_design_draft(_design_draft_path(path))
-    if raw["status"] in ("not_saved", "unreadable"):
+    if raw["status"] == "unreadable" or (raw["status"] == "not_saved" and topology is None):
         return raw
     return design_draft_view(raw, topology=topology) if computed else raw
 

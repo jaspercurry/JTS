@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Any
+from typing import Any, Callable
 
 from jasper.playback_state import librespot_state
 from jasper.platform.busctl import system_busctl
@@ -69,8 +69,11 @@ class RendererClient:
         self,
         *,
         librespot_state_path: str = librespot_state.DEFAULT_PATH,
+        selected_source: Callable[[], str] | None = None,
     ) -> None:
         self._librespot_state_path = librespot_state_path
+        # Mux passes its own answer: it is the process that decides it.
+        self._selected_in_process = selected_source
 
     # ------------------------------------------------------------------
     # State queries — read-only, fail-soft. None of these methods raise
@@ -100,8 +103,7 @@ class RendererClient:
 
     async def _mux_status(self) -> dict[str, Any]:
         try:
-            # Seconds, TOTAL deadline. One bounded exchange per observer tick;
-            # mux STATUS is a synchronous snapshot on the daemon's side.
+            # Seconds, TOTAL deadline. Mux STATUS is a synchronous snapshot.
             return await mux_socket_command(wire.STATUS, timeout=1.0)
         except (OSError, RuntimeError, ValueError) as e:
             logger.debug("mux STATUS unavailable: %s", e)
@@ -118,6 +120,8 @@ class RendererClient:
         Fail-soft: an unreachable mux, an unparseable reply, or a STATUS
         without the field all return ``None``.
         """
+        if self._selected_in_process is not None:
+            return self._selected_in_process()
         effective = (await self._mux_status()).get("active_source")
         return effective if isinstance(effective, str) else None
 

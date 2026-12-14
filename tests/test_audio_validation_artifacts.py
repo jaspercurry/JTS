@@ -123,7 +123,7 @@ def test_write_artifact_cleans_temp_file_on_replace_error(tmp_path, monkeypatch)
     def fail_replace(_src, _dst):
         raise OSError("replace failed")
 
-    monkeypatch.setattr(artifacts.os, "replace", fail_replace)
+    monkeypatch.setattr("os.replace", fail_replace)
 
     with pytest.raises(OSError, match="replace failed"):
         write_artifact(artifact, directory=tmp_path)

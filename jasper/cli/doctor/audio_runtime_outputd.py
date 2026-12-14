@@ -924,7 +924,7 @@ def check_outputd_dac_render() -> CheckResult:
     return CheckResult(label, "ok", f"pcm.{dac_pcm} type {rendered.group(1)}")
 
 
-@doctor_check()
+@doctor_check(needs=("check_outputd_service",))
 def check_aec_clock_drift() -> CheckResult:
     """Surface the passive chip-AEC clock-drift estimate (Layer 0).
 
