@@ -409,6 +409,11 @@ function sessionBusy(env) {
   return captureIsActive(env.capture) || Boolean(env.busy);
 }
 
+function pollDelay(env) {
+  const passive = env.screen === 'awaiting_plan' || env.screen === 'finished';
+  return sessionBusy(env) || passive ? POLL_MS : IDLE_POLL_MS;
+}
+
 // Keep the action row stable across polls so a tap cannot lose its target.
 let lastActionRowKey = null;
 
@@ -473,13 +478,12 @@ function render(env, key = JSON.stringify(env)) {
   renderApplied(env.applied);
   renderSteps(env.steps);
   renderNudges(env.nudges);
-  const passive = env.screen === 'awaiting_plan' || env.screen === 'finished';
   renderCapture(env.capture, {
     suppressConnectAffordance: screenOwnsLiveControl(env),
     round: env.pending,
   });
   renderActionRow(env);
-  schedulePoll(sessionBusy(env) || passive ? POLL_MS : IDLE_POLL_MS);
+  schedulePoll(pollDelay(env));
 }
 
 async function stopCapture() {
@@ -602,7 +606,7 @@ async function runRefreshQueue() {
     const env = await getJSON('/sound/speaker/crossover/envelope?program=' + encodeURIComponent(els.roundSelect?.value || new URLSearchParams(window.location.search).get('program') || ''));
     const key = JSON.stringify(env);
     if (epoch !== renderEpoch) continue;
-    if (key === renderedKey) schedulePoll(lastPollDelayMs);
+    if (key === renderedKey) schedulePoll(pollDelay(env));
     else render(env, key);
   } while (refreshQueued);
 }
