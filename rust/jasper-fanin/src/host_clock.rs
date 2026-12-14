@@ -63,14 +63,20 @@ pub struct HostClockSignals {
     pub timing_failed: Arc<AtomicBool>,
 }
 
-/// Build the validated shared [`HostClockConfig`] for the fan-in ladder from the
-/// parsed config knobs. `enabled` here is the ALREADY-RESOLVED effective flag
+/// The per-session compliance probe's commanded pitch step (ppm). It clears the
+/// ~163 ppm Windows usbaudio2.sys reaction deadband (a probe at or below it
+/// would falsely fail every session) and stays inside the ±1000 ppm validity
+/// window.
+pub const PROBE_PPM: u32 = 300;
+
+/// Build the validated shared [`HostClockConfig`] for the fan-in ladder.
+/// `enabled` here is the ALREADY-RESOLVED effective flag
 /// (the direct-off gate is applied by the caller in `main`, so an `enabled` +
 /// direct-off box passes `false` here and the ladder is inert).
-pub fn build_config(enabled: bool, probe_ppm: u32) -> HostClockConfig {
+pub fn build_config(enabled: bool) -> HostClockConfig {
     HostClockConfig {
         enabled,
-        probe_ppm: probe_ppm as f64,
+        probe_ppm: PROBE_PPM as f64,
         // Combo mode runs the CORRECTION-ppm observable: a lane resampler sits
         // between the gadget ring and the mix and absorbs the host clock, so the
         // fill slope is structurally dead (the resampler flattens it). The probe
@@ -525,7 +531,7 @@ mod tests {
 
     #[test]
     fn build_config_threads_the_probe_ppm_and_log_prefix() {
-        let cfg = build_config(true, 300);
+        let cfg = build_config(true);
         assert_eq!(cfg.probe_ppm, 300.0);
         assert_eq!(cfg.log_prefix, "fanin");
         assert!(cfg.enabled);
@@ -535,7 +541,7 @@ mod tests {
     fn build_config_threads_the_resolved_enabled_flag() {
         // The direct-off gate is resolved by the caller; a false here yields an
         // inert config.
-        let cfg = build_config(false, 300);
+        let cfg = build_config(false);
         assert!(!cfg.enabled);
     }
 

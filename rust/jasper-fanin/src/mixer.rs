@@ -37,8 +37,8 @@ use jasper_ring::{Geometry, RingWriter, SAMPLE_FORMAT_S32LE};
 use jasper_resampler::RMS_DBFS_FLOOR;
 
 use crate::config::{
-    periods_for_ms, Config, DEFAULT_PERIOD_FRAMES, DEFAULT_SAMPLE_RATE, INPUT_LANES,
-    MEASUREMENT_LANE, RING_SLOT_FRAMES, USB_DIRECT_LANE,
+    periods_for_ms, Config, DEFAULT_SAMPLE_RATE, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES,
+    RING_SLOT_FRAMES, TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
 };
 use crate::lane_resampler::{LaneResampler, LaneResamplerObservability};
 use crate::log_writer::{
@@ -202,7 +202,7 @@ const DRAIN_STATS_LOG_EVERY: u64 = 1 << 15;
 /// INDEPENDENT of `config.period_frames`: the lane's `read_buf` is
 /// `period_frames × CHANNELS` (the render-period contract), and reusing it for
 /// the chunk read would slice out of bounds whenever `period_frames <
-/// DIRECT_PERIOD_FRAMES` (e.g. `JASPER_FANIN_PERIOD_FRAMES=128`). That OOB is a
+/// DIRECT_PERIOD_FRAMES`. That OOB is a
 /// `panic=abort` in the hot loop → the `jasper-fanin` `StartLimitAction=reboot`
 /// ladder, so the chunk scratch is deliberately its own fixed buffer.
 const fn direct_narrow_scratch_samples() -> usize {
@@ -212,20 +212,15 @@ const fn direct_narrow_scratch_samples() -> usize {
 /// Millisecond intent of the direct lane's two ~2 s recovery cadences, and of
 /// the ~1 s liveness probe below. Each is COUNTED in render periods so the hot
 /// loop never reads a wall clock; the conversion happens once, here, at the
-/// default render geometry. A box overriding `JASPER_FANIN_PERIOD_FRAMES` or
-/// `_SAMPLE_RATE` drifts the wall time these span — harmless, because all three
-/// are detection latency, not correctness.
+/// render geometry.
 const DIRECT_RECOVERY_MS: u64 = 2_000;
 const DIRECT_LIVENESS_PROBE_MS: u64 = 1_000;
 
 /// USB DIRECT reopen retry cadence, in render PERIODS. While the gadget is
 /// Absent, the lane attempts a reopen at most once per this many periods it
 /// renders.
-const DIRECT_REOPEN_RETRY_PERIODS: u64 = periods_for_ms(
-    DIRECT_RECOVERY_MS,
-    DEFAULT_PERIOD_FRAMES,
-    DEFAULT_SAMPLE_RATE,
-);
+const DIRECT_REOPEN_RETRY_PERIODS: u64 =
+    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, DEFAULT_SAMPLE_RATE);
 
 /// Consecutive zero-avail drains that mark a ZOMBIE capture handle. When the
 /// gadget function is REBUILT underneath fan-in (a UDC rebind / usbsink
@@ -240,11 +235,8 @@ const DIRECT_REOPEN_RETRY_PERIODS: u64 = periods_for_ms(
 /// is no longer feeding this handle at all: either a zombie (reopen fixes it) or
 /// a clean host-stream-stop (reopen re-establishes an identical handle, harmless
 /// since no audio was flowing).
-const DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS: u64 = periods_for_ms(
-    DIRECT_RECOVERY_MS,
-    DEFAULT_PERIOD_FRAMES,
-    DEFAULT_SAMPLE_RATE,
-);
+const DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS: u64 =
+    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, DEFAULT_SAMPLE_RATE);
 
 /// Pure zombie-handle predicate. Both conditions must hold: frames have
 /// actually flowed on this handle since the last open, AND the zero-avail run
@@ -321,11 +313,8 @@ pub(crate) fn direct_health_str_from_obs(d: &DirectObservability) -> &'static st
 /// `snd_pcm_status(2)` ioctl on the open capture handle. The probe is a real
 /// syscall (unlike the mmap-served `avail_update`), so it rides the drain-stats
 /// housekeeping cadence rather than the per-period hot path.
-const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 = periods_for_ms(
-    DIRECT_LIVENESS_PROBE_MS,
-    DEFAULT_PERIOD_FRAMES,
-    DEFAULT_SAMPLE_RATE,
-);
+const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 =
+    periods_for_ms(DIRECT_LIVENESS_PROBE_MS, PERIOD_FRAMES, DEFAULT_SAMPLE_RATE);
 
 /// Pure handle-liveness decision: map the result of one `snd_pcm_status` ioctl
 /// on the open capture handle to "is this handle dead (force a reopen) or live
@@ -685,14 +674,8 @@ impl Mixer {
                 })
             }),
             program_duck_current: 1.0,
-            program_duck_attack_step: duck_step_per_frame(
-                config.tts_duck_attack_ms,
-                config.sample_rate,
-            ),
-            program_duck_release_step: duck_step_per_frame(
-                config.tts_duck_release_ms,
-                config.sample_rate,
-            ),
+            program_duck_attack_step: duck_step_per_frame(TTS_DUCK_ATTACK_MS, config.sample_rate),
+            program_duck_release_step: duck_step_per_frame(TTS_DUCK_RELEASE_MS, config.sample_rate),
             ring_observability,
             ring_stall_log_writer: Some(ring_stall_log_writer),
             // Init to the inert state (not-l0, 0 ppm) so decay never leaves the
