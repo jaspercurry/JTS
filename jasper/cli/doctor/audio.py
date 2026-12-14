@@ -576,7 +576,7 @@ def _apple_dongle_cards_from_state(
     ]
 
 
-@doctor_check()
+@doctor_check(needs=("check_output_hardware_state",))
 def check_dac_usb_sync_mode() -> CheckResult:
     """Classify the speaker DAC's USB sync mode as an advisory clock-coherence
     observation for chip-AEC.
@@ -776,7 +776,9 @@ def _mixer_pin_problem(card_id: str, control: MixerControl) -> str | None:
     return None
 
 
-@doctor_check(exclusive_group="audio-probe")
+@doctor_check(
+    exclusive_group="audio-probe", needs=("check_output_hardware_state",),
+)
 def check_dac_mixer_pins() -> CheckResult:
     """Every mixer control the observed output DAC's profile declares must sit
     at its declared pin. JTS owns gain in CamillaDSP (main_volume), so a

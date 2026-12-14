@@ -47,12 +47,11 @@ use crate::state::{sched_policy_name, StateServer, StateServerConfig};
 use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
 use crate::watchdog::Heartbeat;
 
-pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG, HELPER_STACK_BYTES};
+pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
 
 /// Fan-in's voice for shared code that emits on its behalf.
 const HOOKS: DaemonHooks = DaemonHooks {
     event_prefix: "fanin",
-    writer_stack_bytes: HELPER_STACK_BYTES,
     info: |message| info!("{message}"),
     warn: |message| warn!("{message}"),
     error: |message| error!("{message}"),
@@ -220,13 +219,10 @@ fn run() -> Result<()> {
         .map(|signals| {
             let mux_socket = PathBuf::from("/run/jasper-mux/control.sock");
             let notify_shutdown = Arc::clone(&shutdown);
-            std::thread::Builder::new()
-                .name("fanin-source-notify".into())
-                .stack_size(HELPER_STACK_BYTES)
-                .spawn(move || {
-                    crate::source_notify::run(signals, &mux_socket, notify_shutdown);
-                })
-                .context("spawning fanin-source-notify thread")
+            jasper_daemon::spawn_helper("fanin-source-notify".into(), move || {
+                crate::source_notify::run(signals, &mux_socket, notify_shutdown);
+            })
+            .context("spawning fanin-source-notify thread")
         })
         .transpose()?;
 
@@ -288,19 +284,16 @@ fn run() -> Result<()> {
                 host_clock_setpoint,
             );
             Some(
-                std::thread::Builder::new()
-                    .name("fanin-host-clock".into())
-                    .stack_size(HELPER_STACK_BYTES)
-                    .spawn(move || {
-                        crate::host_clock::run_host_clock_thread(
-                            host_clock_config,
-                            signals,
-                            ctl_card,
-                            hc_fragment,
-                            hc_shutdown,
-                        );
-                    })
-                    .context("spawning fanin-host-clock thread")?,
+                jasper_daemon::spawn_helper("fanin-host-clock".into(), move || {
+                    crate::host_clock::run_host_clock_thread(
+                        host_clock_config,
+                        signals,
+                        ctl_card,
+                        hc_fragment,
+                        hc_shutdown,
+                    );
+                })
+                .context("spawning fanin-host-clock thread")?,
             )
         }
         (true, None) => {
@@ -364,15 +357,12 @@ fn run() -> Result<()> {
     )
     .context("spawning output clock watcher")?;
     let state_server_shutdown = Arc::clone(&shutdown);
-    let state_thread = std::thread::Builder::new()
-        .name("fanin-state-server".into())
-        .stack_size(HELPER_STACK_BYTES)
-        .spawn(move || {
-            if let Err(e) = state_server.run(&state_server_shutdown) {
-                error!("event=fanin.state_server.failed detail={:#}", e);
-            }
-        })
-        .context("spawning state-server thread")?;
+    let state_thread = jasper_daemon::spawn_helper("fanin-state-server".into(), move || {
+        if let Err(e) = state_server.run(&state_server_shutdown) {
+            error!("event=fanin.state_server.failed detail={:#}", e);
+        }
+    })
+    .context("spawning state-server thread")?;
 
     heartbeat.notify_ready();
 
