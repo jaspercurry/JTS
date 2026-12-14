@@ -130,15 +130,15 @@ def rear_compare_yaml(applied_yaml: str, *, rear_muted: bool, trim_db: float) ->
     graph = load_graph_yaml(applied_yaml)
     try:
         filters = graph["filters"]
-        names = [rear_stage_gain_name(i, "output")
-                 for i in range(graph["devices"]["playback"]["channels"])
-                 if rear_stage_gain_name(i, "output") in filters]
-        if len(names) != 1 or filters[names[0]]["type"] != "Gain":
-            raise AuditionRefused(REFUSE_NO_REAR_STAGE, "The applied graph needs one fitted rear stage.")
-        rear = filters[names[0]]["parameters"]
-        if rear["mute"]:
+        # One stage per side, all from one document (ADR-0481): Off mutes every side.
+        rears = [filters[name] for i in range(graph["devices"]["playback"]["channels"])
+                 if (name := rear_stage_gain_name(i, "output")) in filters]
+        if not rears or any(rear["type"] != "Gain" for rear in rears):
+            raise AuditionRefused(REFUSE_NO_REAR_STAGE, "The applied graph needs a fitted rear stage.")
+        if any(rear["parameters"]["mute"] for rear in rears):
             raise AuditionRefused(REFUSE_REAR_MUTED, "The applied tune already mutes the rear output.")
-        rear["mute"] = rear_muted
+        for rear in rears:
+            rear["parameters"]["mute"] = rear_muted
         filters["active_baseline_headroom"]["parameters"]["gain"] -= trim_db
     except (KeyError, TypeError) as exc:
         raise AuditionRefused(REFUSE_MALFORMED_GRAPH, "The applied graph is malformed.") from exc

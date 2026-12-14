@@ -457,22 +457,24 @@ def test_a_restore_that_raises_outside_the_old_tuple_is_still_a_refusal(
     assert read_audition_state() is not None
 
 
+@pytest.mark.parametrize("layout,rears", [("mono", (2,)), ("stereo", (4, 5))])
 @pytest.mark.parametrize("muted,trim,method", [(False, 0.0, "unchanged"), (True, 1.5, "parameters")])
-def test_rear_compare_changes_only_two_parameters(muted, trim, method):
+def test_rear_compare_changes_only_the_rear_mutes_and_the_headroom(muted, trim, method, layout, rears):
+    """Off mutes the rear stage of every side; On plays every side (ADR-0481)."""
     from jasper.active_speaker.audition import rear_compare_yaml
     from jasper.active_speaker.rear_calibration import rear_stage_gain_name
     from jasper.sound.live_edit import plan_live_edit
     from tests.test_rear_output_foundation import _cardioid_baseline
 
-    applied = _cardioid_baseline()[2]
+    applied = _cardioid_baseline(layout=layout)[2]
     wanted = rear_compare_yaml(applied, rear_muted=muted, trim_db=trim)
     before, after = yaml_lib.safe_load(applied), yaml_lib.safe_load(wanted)
     assert plan_live_edit(applied, wanted).method == method
-    rear = rear_stage_gain_name(2, "output")
-    assert after["filters"][rear]["parameters"]["mute"] is muted
     gain = before["filters"]["active_baseline_headroom"]["parameters"]["gain"]
     assert after["filters"]["active_baseline_headroom"]["parameters"]["gain"] == gain - trim
-    after["filters"][rear]["parameters"]["mute"] = False
+    for rear in (rear_stage_gain_name(index, "output") for index in rears):
+        assert after["filters"][rear]["parameters"]["mute"] is muted
+        after["filters"][rear]["parameters"]["mute"] = False
     after["filters"]["active_baseline_headroom"]["parameters"]["gain"] = gain
     assert after == before
     assert after["devices"]["volume_limit"] == 0.0
@@ -501,8 +503,8 @@ def test_rear_compare_trim_bounds(trim):
         rear_compare_yaml(_cardioid_baseline()[2], rear_muted=True, trim_db=trim)
 
 
-@pytest.mark.parametrize("case,code", [("missing", "audition_no_rear_stage"), ("muted", "audition_rear_muted_in_tune"), ("multiple", "audition_no_rear_stage")])
-def test_rear_compare_requires_one_audible_rear(case, code):
+@pytest.mark.parametrize("case,code", [("missing", "audition_no_rear_stage"), ("muted", "audition_rear_muted_in_tune")])
+def test_rear_compare_requires_an_audible_rear_stage(case, code):
     from jasper.active_speaker.audition import rear_compare_yaml
     from jasper.active_speaker.rear_calibration import rear_stage_gain_name
     from tests.test_rear_output_foundation import _cardioid_baseline, _rear_document
@@ -510,8 +512,6 @@ def test_rear_compare_requires_one_audible_rear(case, code):
     graph = yaml_lib.safe_load(_cardioid_baseline(_rear_document(rear_muted=case == "muted"))[2])
     if case == "missing":
         del graph["filters"][rear_stage_gain_name(2, "output")]
-    elif case == "multiple":
-        graph["filters"][rear_stage_gain_name(1, "output")] = graph["filters"][rear_stage_gain_name(2, "output")]
     with pytest.raises(AuditionRefused) as exc:
         rear_compare_yaml(yaml_lib.safe_dump(graph), rear_muted=True, trim_db=0.0)
     assert exc.value.reason == code
