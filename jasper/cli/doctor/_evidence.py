@@ -249,8 +249,7 @@ class Evidence:
 
     def mem_total_kb(self) -> int | None:
         """``MemTotal``, in KiB, read once regardless of how many of
-        ``check_ram``, ``check_memory_headroom``, and
-        ``check_zram_size_ratio`` consume it — safe to memoize because it is
+        ``check_memory_headroom`` and the drift table's zram row consume it — safe to memoize because it is
         a boot-time constant. ``None`` when ``/proc/meminfo`` is unreadable.
 
         ``MemAvailable`` must NOT be memoized here: it moves second to
@@ -258,7 +257,7 @@ class Evidence:
         ``memory-sample`` exclusive lane specifically so it is never
         observed while ``voice.check_provider_importable`` (the same lane)
         is transiently depressing it — a value captured here by an unlaned
-        caller (``check_ram``) could already be stale by the time that
+        caller (the drift table) could already be stale by the time that
         lane's turn comes.
         """
         from jasper.platform.memory_policy import meminfo_kb
