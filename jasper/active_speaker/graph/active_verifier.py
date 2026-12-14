@@ -277,8 +277,8 @@ def _rear_stage_evidence(
 
     Every side's stage is proved by RECOMPILING it from the saved document
     (ADR-0481) and requiring the graph's leading post-split fragment to EQUAL
-    the result: filters by name
-    AND value, both branch mixers, the step order, and each step's channels. A
+    the result: filters by name AND value, both branch mixers, the step order,
+    and each step's channels. A
     name pattern proves nothing — the channel a step is pointed at, a filter's
     parameters and the branch routing are all outside it.
 
