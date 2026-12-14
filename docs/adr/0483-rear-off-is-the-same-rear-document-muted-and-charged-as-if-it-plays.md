@@ -53,5 +53,9 @@ applied graph in place and keeps its headroom gain.
 - The charge of a peaking rear-off graph moves, so its emitted bytes move. No speaker holds one.
 - An applied rear-off tune plays at the level of the same tune with the rear on. Turning the rear
   back on changes no level.
-- The timing take keeps its level: the candidate's charge already moves into the driver trims, and
-  those trims reach the rear output too, so the timing graph still charges nothing.
+- The timing take charges its muted rear stage as if it plays too, and the take composer's scope
+  gain plays the front drivers at the tune's level. The recipe's document peaks under 0 dB, so its
+  timing graph does not move. A hand-written stage that peaks again once the take drops the other
+  layers makes the timing graph quieter (-2.07 dB on the woofer and -2.53 dB on the tweeter for the
+  full-band test document, where they were +0.54 and +0.08 dB). That costs a little signal-to-noise;
+  one rule with no exception is worth more.

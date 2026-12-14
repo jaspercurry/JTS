@@ -1961,7 +1961,9 @@ async def test_take_composer_uses_installed_scope_gain_and_all_programs_remain_a
         gain = scope_gains_db(graphs[scope], graphs["candidate"], excitation.roles, topology=topology)
         expected = {"drivers": {"woofer": 5.774908 if rear else 1.826408,
                                 "tweeter": 7.076369 if rear else 3.127869},
-                    "timing": {"woofer": 0.542875, "tweeter": 0.081768},
+                    # The timing graph charges the muted rear stage as if it plays (ADR-0483).
+                    "timing": {"woofer": -2.072925 if rear else 0.542875,
+                               "tweeter": -2.534032 if rear else 0.081768},
                     "candidate": {"woofer": 0.0, "tweeter": 0.0}}[scope]
         if rear and scope != "candidate":
             expected["woofer:rear"] = 0.0
