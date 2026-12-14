@@ -108,7 +108,7 @@ def tts_envelope_lufs_for_level(level: int | float | None) -> float:
     measured program loudness plus the ordinary assistant offset.
     """
     try:
-        pct = float(level)
+        pct = 50.0 if level is None else float(level)
     except (TypeError, ValueError):
         pct = 50.0
     pct = max(0.0, min(100.0, pct))

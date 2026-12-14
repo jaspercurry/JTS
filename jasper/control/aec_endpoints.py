@@ -234,7 +234,7 @@ def _fresh_bridge_usb_mic_source(
     if payload is None:
         return None
     try:
-        updated = float(payload.get("updated_epoch_sec"))
+        updated = float(payload.get("updated_epoch_sec", ""))
     except (TypeError, ValueError):
         return None
     age = (time.time() if now is None else now) - updated
