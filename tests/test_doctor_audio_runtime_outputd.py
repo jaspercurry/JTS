@@ -11,10 +11,9 @@ import pytest
 
 from jasper.audio_control import audio_runtime_plan
 from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
-from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
+from jasper.cli.doctor import audio_runtime_outputd
 
 from ._doctor_audio_runtime_fixtures import (
-    _fanin_status_payload,
     _outputd_status_payload,
     _patch_status_reader,
     _seed_units,
