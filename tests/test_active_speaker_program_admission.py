@@ -74,6 +74,7 @@ from jasper.active_speaker.graph.bass_extension import (
 )
 from jasper.bass_extension.dynamic import DynamicBassDescriptor, dynamic_bass_gain_reserve_db
 from jasper.audio_routes.camilla_emit import emit_gain_filter, emit_linkwitz_riley
+from jasper.audio_measurement.branch_program import build_branch_program
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import (
     KIND_SUMMED_SWEEP,
@@ -1490,8 +1491,6 @@ def test_a_graph_that_feeds_a_parked_target_is_refused(tmp_path):
 def _two_sided_take(shape, *, branches=False, layout="stereo"):
     """A whole-speaker take, by default on a speaker with two sides. ``role_targets``
     names one output of each role, as the session's map does."""
-    from jasper.audio_measurement.branch_program import build_branch_program
-
     topology, safety, targets = _profile_and_targets(
         rear=shape == "cardioid", passive=shape == "passive", layout=layout,
         woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4,
