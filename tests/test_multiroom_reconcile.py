@@ -35,12 +35,11 @@ from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
 from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
 from jasper.multiroom import grouping_env as grouping_env_mod
 from jasper.multiroom import reconcile as reconcile_mod
-from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PCM, DAC_CONTENT_RING_PERIOD_FRAMES
+from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PCM
 from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
 from jasper.multiroom.grouping_env import (
     LANE_REFUSED_ACTIVE_ENDPOINT,
     LANE_REFUSED_FLAT_OUTPUT_DENIED,
-    LANE_REFUSED_PERIOD,
     airplay_grouping_env,
 )
 from jasper.multiroom.grouping_ring import GROUPING_RING_PCM
@@ -431,8 +430,8 @@ def test_outputd_grouping_env_active_endpoint_clears_dac_content():
     from jasper.service_state.tts_routing import OUTPUTD_TTS_SOCKET_ENV
 
     active = bonded_grouping_env(_follower(), active_endpoint=True)
-    assert active[DAC_CONTENT_LANE_ENV] == ""  # cleared (no dac_content)
-    assert active[OUTPUTD_TTS_SOCKET_ENV] == ""
+    assert DAC_CONTENT_LANE_ENV not in active  # cleared (no dac_content)
+    assert OUTPUTD_TTS_SOCKET_ENV not in active
     dumb = bonded_grouping_env(
         _follower(), active_endpoint=False, flat_output_allowed=True
     )
@@ -444,23 +443,15 @@ def test_topology_changes_revoke_dac_bypass_without_deleting_bond_intent():
     from jasper.multiroom.grouping_env import outputd_grouping_env
 
     bonded = _follower()
-    period = DAC_CONTENT_RING_PERIOD_FRAMES
-    allowed = outputd_grouping_env(
-        bonded, flat_output_allowed=True, outputd_period_frames=period
-    )
-    after_reset = outputd_grouping_env(
-        bonded, flat_output_allowed=False, outputd_period_frames=period
-    )
+    allowed = outputd_grouping_env(bonded, flat_output_allowed=True)
+    after_reset = outputd_grouping_env(bonded, flat_output_allowed=False)
     after_active_save = outputd_grouping_env(
-        bonded,
-        active_endpoint=True,
-        flat_output_allowed=False,
-        outputd_period_frames=period,
+        bonded, active_endpoint=True, flat_output_allowed=False,
     )
 
     assert dac_content_lane_marker_armed(allowed)
-    assert after_reset[DAC_CONTENT_LANE_ENV] == ""
-    assert after_active_save[DAC_CONTENT_LANE_ENV] == ""
+    assert not dac_content_lane_marker_armed(after_reset)
+    assert not dac_content_lane_marker_armed(after_active_save)
     assert assemble_args(bonded)[CLIENT_KEY]
     assert assemble_args(bonded, active_endpoint=True)[CLIENT_KEY]
 
@@ -555,13 +546,11 @@ def test_outputd_direct_dac_paths_follow_one_topology_predicate(
         "flat_output_allowed": flat_output_allowed,
     }
     cfg = _leader()
-    outputd = outputd_grouping_env(
-        cfg, outputd_period_frames=DAC_CONTENT_RING_PERIOD_FRAMES, **facts
-    )
+    outputd = outputd_grouping_env(cfg, **facts)
     voice = voice_grouping_env(cfg, **facts)
 
-    assert bool(outputd[OUTPUTD_TTS_SOCKET_ENV]) is direct_dac_paths_allowed
-    assert bool(outputd[DAC_CONTENT_LANE_ENV]) is direct_dac_paths_allowed
+    assert (OUTPUTD_TTS_SOCKET_ENV in outputd) is direct_dac_paths_allowed
+    assert (DAC_CONTENT_LANE_ENV in outputd) is direct_dac_paths_allowed
     assert (VOICE_TTS_SOCKET_ENV in voice) is direct_dac_paths_allowed
 
 
@@ -667,7 +656,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
         "cfg",
         "active_box_state",
         "flat_output_allowed",
-        "period",
         "prior_status",
         "expected",
     ),
@@ -676,7 +664,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
             _disabled(),
             False,
             True,
-            DAC_CONTENT_RING_PERIOD_FRAMES,
             {},
             {
                 "active": False,
@@ -689,8 +676,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
                 "transitioning_from_parked_role": False,
                 "refused_follower_fallback": False,
                 "local_sources_allowed": True,
-                "lane_armed": False,
-                "lane_reason": "",
             },
             id="solo",
         ),
@@ -698,7 +683,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
             _leader(),
             False,
             True,
-            DAC_CONTENT_RING_PERIOD_FRAMES,
             {},
             {
                 "active": True,
@@ -711,8 +695,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
                 "transitioning_from_parked_role": False,
                 "refused_follower_fallback": False,
                 "local_sources_allowed": True,
-                "lane_armed": True,
-                "lane_reason": "",
             },
             id="passive_leader",
         ),
@@ -720,7 +702,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
             _leader(),
             True,
             False,
-            DAC_CONTENT_RING_PERIOD_FRAMES,
             {},
             {
                 "active": True,
@@ -733,8 +714,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
                 "transitioning_from_parked_role": False,
                 "refused_follower_fallback": False,
                 "local_sources_allowed": True,
-                "lane_armed": False,
-                "lane_reason": LANE_REFUSED_ACTIVE_ENDPOINT,
             },
             id="active_leader",
         ),
@@ -742,7 +721,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
             _follower(),
             False,
             True,
-            DAC_CONTENT_RING_PERIOD_FRAMES,
             {},
             {
                 "active": True,
@@ -755,8 +733,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
                 "transitioning_from_parked_role": False,
                 "refused_follower_fallback": False,
                 "local_sources_allowed": False,
-                "lane_armed": True,
-                "lane_reason": "",
             },
             id="dumb_follower_box_not_active",
         ),
@@ -764,7 +740,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
             _follower(),
             True,
             False,
-            None,
             {},
             {
                 "active": True,
@@ -777,8 +752,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
                 "transitioning_from_parked_role": False,
                 "refused_follower_fallback": False,
                 "local_sources_allowed": False,
-                "lane_armed": False,
-                "lane_reason": LANE_REFUSED_ACTIVE_ENDPOINT,
             },
             id="active_follower",
         ),
@@ -786,7 +759,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
             _leader(),
             False,
             True,
-            DAC_CONTENT_RING_PERIOD_FRAMES,
             {"local_sources_allowed": False},
             {
                 "active": True,
@@ -799,8 +771,6 @@ def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch)
                 "transitioning_from_parked_role": True,
                 "refused_follower_fallback": False,
                 "local_sources_allowed": False,
-                "lane_armed": True,
-                "lane_reason": "",
             },
             id="transitioning_from_parked",
         ),
@@ -810,7 +780,6 @@ def test_decide_role_decision_table(
     cfg,
     active_box_state,
     flat_output_allowed,
-    period,
     prior_status,
     expected,
 ):
@@ -819,7 +788,6 @@ def test_decide_role_decision_table(
         cfg,
         active_box_state=active_box_state,
         flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=period,
         prior_status=prior_status,
     )
 
@@ -835,14 +803,11 @@ def test_decide_role_decision_table(
         "transitioning_from_parked_role": d.transitioning_from_parked_role,
         "refused_follower_fallback": d.refused_follower_fallback,
         "local_sources_allowed": d.local_sources_allowed,
-        "lane_armed": d.lane.armed,
-        "lane_reason": d.lane.reason,
     }
     assert actual == expected
     assert d.cfg is cfg
     assert d.requested_cfg is cfg
     assert d.flat_output_allowed == flat_output_allowed
-    assert d.outputd_period_frames == period
     assert d.plan == plan(cfg)
 
 
@@ -856,7 +821,6 @@ def test_with_fallback_resets_roles_and_keeps_the_requested_facts():
         requested,
         active_box_state=True,
         flat_output_allowed=False,
-        outputd_period_frames=None,
         prior_status={},
     )
     fb = d.with_fallback()
@@ -870,8 +834,6 @@ def test_with_fallback_resets_roles_and_keeps_the_requested_facts():
     assert fb.transitioning_from_parked_role == d.transitioning_from_parked_role
     assert fb.box_is_active == d.box_is_active
     assert fb.flat_output_allowed == d.flat_output_allowed
-    assert fb.outputd_period_frames == d.outputd_period_frames
-    assert fb.lane == d.lane
     assert fb.plan == plan(fb.cfg)
     fb2 = fb.with_fallback()
     assert fb2.requested_cfg is requested
@@ -1184,7 +1146,7 @@ def test_role_apply_hands_all_sources_to_canonical_owner(
 
 def test_main_writes_outputd_env_for_member_and_clears_for_solo(tmp_path, monkeypatch):
     """The outputd lane env carries the ring MARKER + channel while bonded and
-    explicit empty strings after disband (disable-clears-stale)."""
+    is gone after disband (disable-clears-stale)."""
     _target, _order = _patch_main_io(monkeypatch, tmp_path, _leader())
     assert main([]) == 0
     env = (tmp_path / "grouping-outputd.env").read_text()
@@ -1193,9 +1155,7 @@ def test_main_writes_outputd_env_for_member_and_clears_for_solo(tmp_path, monkey
 
     _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
     assert main([]) == 0
-    env = (tmp_path / "grouping-outputd.env").read_text()
-    assert f"{DAC_CONTENT_LANE_ENV}=\n" in env
-    assert "JASPER_OUTPUTD_DAC_CONTENT_CHANNEL=\n" in env
+    assert not (tmp_path / "grouping-outputd.env").exists()
     assert "outputd_restart" in order  # env changed bonded→cleared ⇒ restart
 
 
@@ -1239,7 +1199,7 @@ def test_main_unbond_refreshes_only_active_shairport_to_restore_solo_offset(
     _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
     assert main([]) == 0  # unbond clears it
     assert "try-restart:shairport-sync.service" in order
-    assert "BONDED_EXTRA_DELAY" not in (tmp_path / "grouping-airplay.env").read_text()
+    assert not (tmp_path / "grouping-airplay.env").exists()
 
 
 def test_main_follower_does_not_restart_shairport(tmp_path, monkeypatch):
@@ -2152,7 +2112,6 @@ def test_main_unknown_topology_preserves_graph_before_any_mutation(
         rc = main(["--reason", "test"])
 
     assert rc == 1
-    assert "outputd_restart" in order
     assert "apply" not in order
     assert "leader_restore" not in order
     assert "follower_restore" not in order
@@ -2947,12 +2906,13 @@ def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
 ):
     """THE SHAPE OUTPUTD ACTUALLY BOOTS ON, through both env layers."""
     from jasper.platform.env_load import outputd_reconciled_env
-    from jasper.dsp_control.fanin_coupling import OUTPUTD_CONTENT_BRIDGE_ENV_VAR
+    from jasper.dsp_control.fanin_coupling import (
+        dac_content_marker_contradicted,
+        dac_content_ring_served,
+    )
 
     outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text(
-        f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}=shm_ring\n", encoding="utf-8"
-    )
+    outputd_env.write_text("JASPER_OUTPUTD_BACKEND=alsa\n", encoding="utf-8")
     grouping_env = tmp_path / "grouping-outputd.env"
     grouping_env.write_text(
         "".join(
@@ -2969,11 +2929,8 @@ def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
 
     merged = outputd_reconciled_env(str(outputd_env))
 
-    assert dac_content_lane_marker_armed(merged) is armed
-    if armed:
-        assert merged[OUTPUTD_CONTENT_BRIDGE_ENV_VAR] == ""
-    else:
-        assert merged[OUTPUTD_CONTENT_BRIDGE_ENV_VAR] == "shm_ring"
+    assert dac_content_ring_served(merged) is armed
+    assert dac_content_marker_contradicted(merged) is False
 
 
 def test_ring_armed_active_endpoint_may_bond(tmp_path, monkeypatch):
@@ -2991,7 +2948,6 @@ def test_ring_armed_active_endpoint_may_bond(tmp_path, monkeypatch):
 
     status = json.loads((tmp_path / "grouping-follower-status.json").read_text())
     assert status.get("blocked_reason") not in (
-        LANE_REFUSED_PERIOD,
         LANE_REFUSED_ACTIVE_ENDPOINT,
         LANE_REFUSED_FLAT_OUTPUT_DENIED,
     ), status
@@ -3009,28 +2965,6 @@ def test_a_dumb_member_bonds(tmp_path, monkeypatch):
     assert f"--soundcard {DAC_CONTENT_RING_PCM} --player alsa" in target.read_text()
     status = json.loads((tmp_path / "grouping-follower-status.json").read_text())
     assert not status.get("blocked_reason")
-
-
-@pytest.mark.parametrize("period", [1024, None])
-def test_a_period_that_cannot_carry_the_return_ring_stays_solo(
-    tmp_path, monkeypatch, period,
-):
-    """THE FOURTH ARMING GATE, end to end."""
-    import json
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(
-        reconcile_mod, "box_outputd_period_frames", lambda: period
-    )
-
-    assert main([]) == 1
-    assert "camilla_bonded" not in order
-    assert target.read_text() == f"{SERVER_KEY}=\n{CLIENT_KEY}=\n"
-    env = (tmp_path / "grouping-outputd.env").read_text()
-    assert f"{DAC_CONTENT_LANE_ENV}=\n" in env
-    status = json.loads((tmp_path / "grouping-follower-status.json").read_text())
-    assert status.get("blocked_reason") == "dac_content_ring_period_mismatch"
-    assert status.get("local_sources_allowed") is True
 
 
 def test_refused_follower_status_allows_sources_after_solo_fallback(

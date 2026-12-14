@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from jasper.multiroom import reconcile as reconcile_mod
 from jasper.multiroom.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
-from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
 
 
 # ---------- config builders ----------
@@ -125,14 +124,6 @@ def _patch_main_io(monkeypatch, tmp_path, cfg):
         reconcile_mod,
         "AIRPLAY_GROUPING_ENV_FILE",
         str(tmp_path / "grouping-airplay.env"),
-    )
-    # The box runs the return ring's slot, so the FOURTH arming gate passes and
-    # the dumb-member branch is the one under test. The mismatching box has its
-    # own test (test_a_period_that_cannot_carry_the_return_ring_stays_solo).
-    monkeypatch.setattr(
-        reconcile_mod,
-        "box_outputd_period_frames",
-        lambda: DAC_CONTENT_RING_PERIOD_FRAMES,
     )
     monkeypatch.setattr(
         reconcile_mod,

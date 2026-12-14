@@ -501,7 +501,7 @@ def reconcile_coupling(
             ok=ok,
             changed=False,
             reconciled_camilla=ok,
-            detail="" if ok else detail,
+            detail=_operator_detail(ok, detail),
         )
 
     # THE ORDERED SPINE. Each step is a precondition of the next — outputd must
@@ -541,18 +541,19 @@ def reconcile_coupling(
         restarted_fanin=fan_ok,
         restarted_outputd=out_ok,
         reconciled_camilla=cam_ok,
-        # The camilla step has three success shapes and the operator's stdout
-        # line prints ``detail`` only when non-empty: an ORDINARY re-emit stays
-        # silent there, the anchor and parked acceptances say so.
-        detail=(
-            detail
-            or (
-                cam_detail
-                if cam_detail in (CAMILLA_ANCHOR_CONVERGED_DETAIL, CAMILLA_PARKED_DETAIL)
-                else ""
-            )
-        ),
+        detail=detail or _operator_detail(cam_ok, cam_detail),
     )
+
+
+def _operator_detail(ok: bool, camilla_detail: str) -> str:
+    """The camilla step has three success shapes and the operator's stdout
+    line prints ``detail`` only when non-empty: an ORDINARY re-emit stays
+    silent there, the anchor and parked acceptances say so."""
+    if not ok or camilla_detail in (
+        CAMILLA_ANCHOR_CONVERGED_DETAIL, CAMILLA_PARKED_DETAIL
+    ):
+        return camilla_detail
+    return ""
 
 
 @dataclass(frozen=True)

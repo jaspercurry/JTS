@@ -380,8 +380,13 @@ def ring_wire_declarations(
             end="outputd (Ring B reader)",
             source=str(OUTPUTD_ENV_PATH),
             ring=RING_B,
-            sample_format=outputd_format,
+            sample_format=outputd_format if outputd_text.strip() else None,
             channels=outputd_channels,
+            note=(
+                ""
+                if outputd_text.strip()
+                else "no hardware reconcile has written outputd.env yet"
+            ),
         ),
         *(graph_wire_declarations(graph) if graph is not None else ()),
     )

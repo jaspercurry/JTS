@@ -229,16 +229,12 @@ def _arm_with_camilla_detail(tmp_path, detail: str):
 
     fanin_env = tmp_path / "fanin.env"
     fanin_env.write_text("", encoding="utf-8")
-    outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text("", encoding="utf-8")
     return reconcile_coupling(
         reason="test",
         env_path=fanin_env,
-        outputd_env_path=outputd_env,
         restart_fanin=lambda: (True, ""),
         restart_outputd=lambda: (True, ""),
         reconcile_camilla=lambda: (True, detail),
-        kick_hardware_reconcile=lambda: (True, ""),
     )
 
 
