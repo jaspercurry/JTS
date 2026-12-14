@@ -22,47 +22,31 @@ _TWO_SIBLINGS = (
 
 
 @pytest.mark.parametrize(
-    "body, status, reason",
+    "file_text, state, file_status",
     [
-        # Absent file: peering is off by design, the default.
-        (None, "ok", peering.REASON_PEERING_OFF),
-        ("JASPER_PEERING=off\n", "ok", peering.REASON_PEERING_OFF),
-        (
-            "JASPER_PEERING=on\nJASPER_PEER_ROOM=kitchen\n",
-            "ok",
-            peering.REASON_PEERING_ON,
-        ),
-        # A typo (JASPER_PEERING=banana) resolves to off; silence would leave
-        # the operator believing peering is on.
-        ("JASPER_PEERING=banana\n", "warn", peering.REASON_PEERING_MODE_UNKNOWN),
-        # Unbalanced quote: only a matching pair is stripped, so the doctor
-        # reports the same value peering.config.load_config resolves.
-        ("JASPER_PEERING='on\n", "warn", peering.REASON_PEERING_MODE_UNKNOWN),
+        (None, "off", "missing"),
+        ("JASPER_PEERING=off\n", "off", "loaded"),
+        ("JASPER_PEERING=banana\n", "off", "loaded"),
+        ("JASPER_PEERING=on\n", "on", None),
+        ("DIR", "unknown", "unreadable"),
     ],
-    ids=["absent", "off", "on", "malformed", "unbalanced-quote"],
+    ids=["missing", "off", "unknown-value", "on", "unreadable"],
 )
-def test_check_peering_mode_verdicts(monkeypatch, tmp_path, body, status, reason):
+def test_peering_gate_says_off_only_on_positive_evidence(
+    monkeypatch, tmp_path, file_text, state, file_status,
+):
+    monkeypatch.delenv("JASPER_PEERING", raising=False)
     env = tmp_path / "peering.env"
-    if body is not None:
-        env.write_text(body)
-    monkeypatch.setattr(peering, "PEERING_ENV_PATH", str(env))
-
-    r = peering.check_peering_mode()
-
-    assert r.status == status
-    assert r.reason == reason
-
-
-def test_check_peering_mode_reports_unreadable_env(monkeypatch, tmp_path):
-    env = tmp_path / "peering.env"
-    env.mkdir()  # reading a directory as text raises OSError
-
-    monkeypatch.setattr(peering, "PEERING_ENV_PATH", str(env))
-
-    r = peering.check_peering_mode()
-
-    assert r.status == "warn"
-    assert r.reason == peering.REASON_PEERING_ENV_UNREADABLE
+    if file_text == "DIR":
+        env.mkdir()
+    elif file_text is not None:
+        env.write_text(file_text)
+    monkeypatch.setattr(peering, "PEERING_ENV_FILE", str(env))
+    verdict = peering.peering_gate()
+    assert verdict.state == state
+    if file_status is not None:
+        assert verdict.evidence["gate"] == "peering"
+        assert verdict.evidence["file_status"] == file_status
 
 
 @pytest.mark.parametrize(

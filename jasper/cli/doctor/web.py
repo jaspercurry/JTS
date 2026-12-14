@@ -109,7 +109,7 @@ def check_web_design_assets() -> CheckResult:
 NGINX_SITE = Path("/etc/nginx/sites-enabled/jasper.conf")
 MANAGEMENT_PROBE_URL = "http://127.0.0.1/system/data.json"
 
-# Shared with check_usbnet_management_probe (jasper/cli/doctor/network.py),
+# Shared with the "USB management network" row (jasper/cli/doctor/network.py),
 # which probes the same /system/ chain over the USB fallback address.
 MANAGEMENT_502_HINT = (
     " — two hops produce this identically: the socket-activated "
