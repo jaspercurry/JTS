@@ -26,9 +26,10 @@ from jasper.platform.biquad import (
     FilterSpec,
     filter_response_complex, freq_trig, headroom_charge_db,
 )
+from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
 
 from .crossover_section import CrossoverSection
-from .rear_calibration import BRANCHES as REAR_BRANCHES, direct_allpass_filters, rear_is_silent
+from .rear_calibration import BRANCHES as REAR_BRANCHES, direct_allpass_filters, read_rear_calibration, rear_is_silent
 
 # How far down its own crossover a driver is still considered RADIATING, dB (#1809). An
 # ATTENUATION threshold, not Fc: at Fc an LR4 branch is already 6 dB down. 3 dB
@@ -492,6 +493,20 @@ def rear_stage_response(
             summed = summed + rear_stage_chain_response(document["rear"][name], freqs)
     direct = camilla_filter_response(direct_allpass_filters(document), freqs)
     return summed, direct
+
+
+def rear_excess(rear: Mapping[str, Any] | None, detector_hz: float, floor_hz: float) -> dict[str, Any]:
+    """How far the rear woofer's output runs over the front's, from ``floor_hz`` to the detector's corner: its
+    peak in dB, never below 0, and where. The detector reads the front and the amplifier clips on the louder
+    channel, so the bass threshold gives this much up. ``None`` or an empty ``rear`` is no rear stage; a rear
+    document in any other shape raises :class:`~.rear_calibration.RearCalibrationError`. See ADR-0480."""
+    if not rear:
+        return {"db": 0.0, "at_hz": None}
+    freqs = np.geomspace(floor_hz, max(floor_hz, detector_hz), 64)
+    summed, direct = rear_stage_response(read_rear_calibration(rear, sample_rate=DEFAULT_SAMPLE_RATE), freqs)
+    level = 20.0 * np.log10(np.maximum(np.abs(summed), 1e-12) / np.abs(direct))
+    peak = int(np.argmax(level))
+    return {"db": round(max(0.0, float(level[peak])), 2), "at_hz": round(float(freqs[peak]), 1)}
 
 
 def branch_chain_peak_db(

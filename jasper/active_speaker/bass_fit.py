@@ -20,10 +20,8 @@ from jasper.bass_extension.dynamic import (
     COMPRESSOR_THRESHOLD_DBFS_MAX, LINKWITZ_SOURCE_HZ_MAX, OPTIONAL_FIELDS, DynamicBassDescriptor,
     DynamicBassDescriptorError, as_dynamic_bass_descriptor, dynamic_bass_gain_reserve_db, expected_boost_db,
 )
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.speaker_layout import measurement_target_id
 
-from .branch_chain import rear_stage_response
 from .crossover_v2.bass_prescription import ADVISED_RANGES
 from .crossover_v2.position_cycle import curve_band, measured_curve_band
 from .crossover_v2._prescription_common import BriefRefused
@@ -31,7 +29,6 @@ from .crossover_v2.room_fit import From
 from .design_inputs import declared_by_target
 from .measurement_bass import qualified_bins
 from .output_contract import bass_extension_output_indexes, classify_output_contract
-from .rear_calibration import read_rear_calibration
 
 #: The one enclosure :func:`sealed_fit`'s model describes.
 SEALED = "sealed"
@@ -207,21 +204,6 @@ def bass_section(source: Mapping[str, Any], brief: Mapping[str, Any]) -> dict[st
             "delta_highpass_hz": brief.get("delta_highpass_hz", round(target / _THIRD_OCTAVE, 1)),
             "compressor_threshold_dbfs": brief.get("threshold_dbfs"),
             **{field.name: field.default for field in fields(DynamicBassDescriptor) if field.name in OPTIONAL_FIELDS}}
-
-
-def rear_excess(rear: Mapping[str, Any] | None, detector_hz: float) -> dict[str, Any]:
-    """How far the rear woofer's output runs over the front's, from the lowest bass band's floor to the detector's
-    corner: its peak in dB, never below 0, and where. The detector reads the front and the amplifier clips on the
-    louder channel, so the threshold gives this much up. ``None`` or an empty ``rear`` is no rear stage; a rear
-    document in any other shape raises :class:`RearCalibrationError`. See ADR-0480."""
-    if not rear:
-        return {"db": 0.0, "at_hz": None}
-    floor = BASS_BANDS_HZ[0][0]
-    freqs = np.geomspace(floor, max(floor, detector_hz), 64)
-    summed, direct = rear_stage_response(read_rear_calibration(rear, sample_rate=DEFAULT_SAMPLE_RATE), freqs)
-    level = 20.0 * np.log10(np.maximum(np.abs(summed), 1e-12) / np.abs(direct))
-    peak = int(np.argmax(level))
-    return {"db": round(max(0.0, float(level[peak])), 2), "at_hz": round(float(freqs[peak]), 1)}
 
 
 class BassRefused(ValueError):

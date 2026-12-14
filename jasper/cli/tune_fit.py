@@ -22,7 +22,6 @@ from jasper.active_speaker.alignment_evidence import (
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass_fit import (
     BASS_BRIEF, BASS_CHOICES, BassRefused, bass_brief, bass_cost, bass_enclosures, bass_ladder, bass_section, bass_source,
-    rear_excess,
 )
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
 from jasper.active_speaker.candidate_parts import program_charge_db
@@ -55,7 +54,7 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
     DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, base_contracts, judge_prescription_document,
     judge_topology, read_prescription_document, section_contract,
 )
-from jasper.active_speaker.branch_chain import radiating_band_hz
+from jasper.active_speaker.branch_chain import radiating_band_hz, rear_excess
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_BRIEF_FIELDS
 from jasper.active_speaker.crossover_v2.driver_fit import (
@@ -88,6 +87,7 @@ from jasper.active_speaker.speaker_fit import (
     briefed_fit, corner_tunes, corners, design_clouds, few_position_boosts, kept_driver_takes, solved_trims, take_fit_terms,
 )
 from jasper.active_speaker.tuning_calls import TUNE
+from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
@@ -540,7 +540,7 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         rear = kept["rear_calibration"] if origin == "document" else base.candidate.rear_calibration
         section = dict(proposed or {})
         try:
-            found = rear_excess(rear, section["detector_lowpass_hz"])
+            found = rear_excess(rear, section["detector_lowpass_hz"], BASS_BANDS_HZ[0][0])
         except RearCalibrationError as exc:
             raise PrescriptionDocumentRefused(REAR_CALIBRATION_INVALID, "rear_calibration", str(exc)) from exc
         excess = {**found, "from": origin if rear else None}
