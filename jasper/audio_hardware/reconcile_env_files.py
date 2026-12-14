@@ -52,6 +52,11 @@ def repair_generated_env_permissions(run: Pass) -> None:
 
 # -- the outputd.env stage ---------------------------------------------------
 
+OUTPUTD_ENV_HEADER = (
+    "# Single writer: jasper-audio-hardware-reconcile "
+    "(jasper/audio_hardware/reconcile_outputd_lane.py). Read by jasper-outputd.\n"
+)
+
 
 def stage_outputd_env(run: Pass) -> None:
     directory = Path(run.outputd_env_file).parent
@@ -87,7 +92,11 @@ def stage_outputd_env(run: Pass) -> None:
     run.outputd_env_stage = stage
     if Path(run.outputd_env_file).is_file():
         shutil.copy2(run.outputd_env_file, stage)
+        text = Path(stage).read_text(encoding="utf-8")
+        if not text.startswith(OUTPUTD_ENV_HEADER):
+            Path(stage).write_text(OUTPUTD_ENV_HEADER + text, encoding="utf-8")
     else:
+        Path(stage).write_text(OUTPUTD_ENV_HEADER, encoding="utf-8")
         try:
             os.chown(stage, -1, directory.stat().st_gid)
         except OSError:

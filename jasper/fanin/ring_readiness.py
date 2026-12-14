@@ -43,7 +43,6 @@ from jasper.dsp_control.camilla_config_contract import (
 from jasper.platform.env_file import env_value, read_value
 from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH, OUTPUTD_ENV_PATH
 from jasper.dsp_control.fanin_coupling import (
-    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     OUTPUTD_CONTENT_FORMAT_ENV_VAR,
     OUTPUTD_DEFAULT_CONTENT_FORMAT,
     RING_A_CHANNELS,
@@ -91,9 +90,8 @@ def read_snapshot(path: str | Path) -> EnvSnapshot:
 
 
 # outputd's own declarations, from the reconciler-owned outputd.env. The FORMAT
-# key is written by jasper-audio-hardware-reconcile, not by this reconciler,
-# which is why the width gate compares it only on a reconciled box. The CHANNELS
-# key is the DacProfile's active-lane width.
+# key is the ring wire jasper-audio-hardware-reconcile writes on every pass. The
+# CHANNELS key is the DacProfile's active-lane width.
 #
 # BOTH keys DECLARE A DEFAULT when absent rather than being indeterminate, and
 # the defaults are the daemon's own (``config.rs``: an unset CONTENT_FORMAT
@@ -307,13 +305,6 @@ def ring_wire_declarations(
 ) -> tuple[RingWireDeclaration, ...]:
     """What each of the ring's declaring ends says the wire is.
 
-    The outputd FORMAT axis is compared only once the coupling reconciler has
-    written ``outputd.env`` at all (its bridge key is present), because
-    ``JASPER_OUTPUTD_CONTENT_FORMAT`` is written by
-    ``jasper-audio-hardware-reconcile``, not by this reconciler: on a box neither
-    pass has touched, the value is whatever the LAST hardware reconcile rendered,
-    and comparing it would refuse every box mid-convergence.
-
     ``graph`` adds the loaded CamillaDSP graph's own ring lanes
     (:func:`graph_wire_declarations`). Omitting it is legal (an env-only
     comparison); the caller is what refuses to CLAIM the graph agreed when it was
@@ -337,9 +328,6 @@ def ring_wire_declarations(
         )
     except ValueError:
         outputd_channels = None
-    reconciled = bool(
-        (read_value(outputd_text, OUTPUTD_CONTENT_BRIDGE_ENV_VAR) or "").strip()
-    )
     outputd_format_raw = read_value(outputd_text, OUTPUTD_CONTENT_FORMAT_ENV_VAR)
     outputd_format = (
         outputd_format_raw.strip()
@@ -392,18 +380,8 @@ def ring_wire_declarations(
             end="outputd (Ring B reader)",
             source=str(OUTPUTD_ENV_PATH),
             ring=RING_B,
-            sample_format=outputd_format if reconciled else None,
+            sample_format=outputd_format,
             channels=outputd_channels,
-            note=(
-                ""
-                if reconciled
-                else (
-                    f"{OUTPUTD_CONTENT_FORMAT_ENV_VAR} still declares "
-                    "whatever the hardware reconciler last rendered until it "
-                    "re-emits on arm, so the format axis is not compared "
-                    "before arming"
-                )
-            ),
         ),
         *(graph_wire_declarations(graph) if graph is not None else ()),
     )
@@ -452,7 +430,7 @@ def ring_edge_width_ready(
       emit", which catches ``capture_kwargs_for_coupling`` ever stopping forcing
       the ring's own format (the emit would then fall back to the box-wide
       program-lane default and mis-transcode every sample);
-    - **outputd** — its declared content format (once reconciled) and its
+    - **outputd** — its declared content format and its
       active-lane channel width;
     - **the LOADED CamillaDSP graph** — the config the statefile points at, for
       each lane whose device IS a ring PCM. The counterfactual stanza end answers

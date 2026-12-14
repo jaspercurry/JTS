@@ -187,24 +187,13 @@ _CAMILLA_START_TIMEOUT_SEC = (
     + _DAEMON_OP_CLIENT_MARGIN_SEC
 )
 
-# How long a blocking start of the audio-hardware reconciler may take. The two
-# callers have different stakes, so they pass different bounds.
-#
-# The ENDPOINT-CONVERGENCE kick (``jasper.fanin.converge``) keeps 15 s — the
-# same bound the topology save/reset wizard surfaces use
-# (``jasper.runtime.output_topology_runtime.trigger_reconcile``) — because a timeout
-# there costs only a delayed marker re-derivation, which the next
+# How long the ENDPOINT-CONVERGENCE kick (``jasper.fanin.converge``) may wait
+# on a blocking start of the audio-hardware reconciler: the same bound the
+# topology save/reset wizard surfaces use
+# (``jasper.runtime.output_topology_runtime.trigger_reconcile``), because a
+# timeout there costs only a delayed marker re-derivation, which the next
 # udev/boot/deploy event converges anyway.
-#
-# The CONTENT-FORMAT converge gets 60 s, roughly four times a full reconciler
-# pass on a Pi Zero 2 W, because a timeout there refuses the whole convergence
-# (see :func:`~jasper.fanin.coupling_reconcile._converge_ring`). Its caller
-# ``deploy/systemd/jasper-fanin-coupling-auto.service`` owns the ceiling, which is
-# :data:`COUPLING_AUTO_TIMEOUT_START_SEC` below and carries this converge as an
-# enumerated term.
 _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
-_KICK_ACCEPT_TIMEOUT_SEC = 5.0  # `--no-block` returns in ms; bounds the accept.
-_CONTENT_FORMAT_CONVERGE_TIMEOUT_SEC = 60.0
 
 
 # --- The outer ceiling one `--auto` pass needs -------------------------------
@@ -231,11 +220,11 @@ _CONTENT_FORMAT_CONVERGE_TIMEOUT_SEC = 60.0
 
 # Entry-lock wait (10 s), convergence gate/graph/applied-record reads (4 s),
 # the anchor-branch re-emit (25 s: staged-anchor lock 15 s + camilladsp --check
-# 10 s), and three :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
-# (10 s each: the combo write and the fanin and outputd writes) — the in-process
-# figures jasper-fanin-coupling-auto.service's own tally carries, which no broker
+# 10 s), and two :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
+# (10 s each: the combo write and the fanin write) — the in-process figures
+# jasper-fanin-coupling-auto.service's own tally carries, which no broker
 # multiplier touches.
-_COUPLING_AUTO_NON_DAEMON_WORK_SEC = 69.0
+_COUPLING_AUTO_NON_DAEMON_WORK_SEC = 59.0
 
 
 def _coupling_auto_pass_ceiling_sec(*, broker_dead: bool) -> float:
@@ -255,8 +244,7 @@ def _coupling_auto_pass_ceiling_sec(*, broker_dead: bool) -> float:
         )
 
     spine = (
-        op(_CONTENT_FORMAT_CONVERGE_TIMEOUT_SEC, False)
-        + op(8.0, True)  # outputd restart
+        op(8.0, True)  # outputd restart
         + op(8.0, True)  # fan-in restart
     )
     combo = (
@@ -269,7 +257,6 @@ def _coupling_auto_pass_ceiling_sec(*, broker_dead: bool) -> float:
         + op(_HARDWARE_RECONCILE_TIMEOUT_SEC, False)  # endpoint-convergence kick
         + spine
         + combo
-        + op(_KICK_ACCEPT_TIMEOUT_SEC, False)  # grouping re-bake kick
     )
 
 

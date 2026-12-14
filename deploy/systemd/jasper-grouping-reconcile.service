@@ -26,13 +26,13 @@ StateDirectoryMode=0755
 # restart broker's worst reset-then-verb round trip (a reset-failed leg plus
 # the verb leg, each waiting `timeout + 5 s` on the broker socket -- see
 # jasper.platform.source_intent_units.operation_ceiling_sec), one-time provisioning
-# (apt update + install), up to two 2732 s source-coordinator starts (drain a
+# (apt update + install), up to two 2562 s source-coordinator starts (drain a
 # prior activation, then synchronously converge the completed role), manager
 # probes, and a final margin. The handoff uses `start`, never restart, so an
 # ordered source transition is not cut in half; grouping succeeds only after
-# source park/restore does. Tests derive this 6534 s value from the child
+# source park/restore does. Tests derive this 6194 s value from the child
 # bounds.
-TimeoutStartSec=6534
+TimeoutStartSec=6194
 EnvironmentFile=-/etc/jasper/jasper.env
 # grouping.env is wizard-owned data, not a process environment. The Python
 # reconciler parses that fixed file itself; importing it here would let a
