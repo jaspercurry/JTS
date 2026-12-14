@@ -23,8 +23,10 @@ on issue #6485. Closes #2147 ("make the slot derivable") as not planned.
 
 ## Decision
 
-1. **outputd's period is `RING_SLOT_FRAMES`.** It is not read from the environment and Python does not
-   write it. There is no period setting, no period default and no per-DAC period floor.
+1. **outputd's content period is `RING_SLOT_FRAMES`** on every ring path. It is not read from the
+   environment and Python does not write it. There is no period setting and no per-DAC period floor.
+   The fake backend (the parked arm for an unrecognized DAC: no ring, no DAC) keeps its own tick
+   constant.
 2. **The DAC buffer stays a setting** (`JASPER_OUTPUTD_DAC_BUFFER_FRAMES`, with its per-DAC floor),
    because hardware varies there. Its rule is: at least two ring slots.
 3. **Python reads the slot size from one owner** (`jasper.dsp_control.fanin_coupling.RING_SLOT_FRAMES`,
