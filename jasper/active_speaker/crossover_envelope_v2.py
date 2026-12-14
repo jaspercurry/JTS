@@ -228,7 +228,7 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
     if live:
         pass
     elif code := _daemon_failure(status) or ("" if capture else stored):
-        verdict = _failure_verdict(code, status)
+        verdict, shown = _failure_verdict(code, status), None
     elif capture.get("status") == CAPTURE_FAILED:
         code = str(capture.get("code") or REASON_INTERNAL_ERROR)
         verdict, shown = str(capture.get("error") or _failure_verdict(code, status)), None

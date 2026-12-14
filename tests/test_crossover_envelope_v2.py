@@ -25,8 +25,11 @@ from jasper.active_speaker.crossover_v2.refusal_copy import (
     REASON_GRAPH_RESTORE_FAILED,
     REASON_LOCATE_FAILED,
     REASON_REGISTRY,
+    exception_detail,
     reason_message,
 )
+from jasper.active_speaker.crossover_v2.program_transaction import StimulusCaptureStopped
+from jasper.audio_measurement.wired_capture import WiredSplCeilingExceeded
 from jasper.active_speaker.round_copy import RUN_ENDED, RUN_UNDER_WAY, round_lines
 
 V2_STEP_IDS = ("speaker_setup", "microphone_check", "measure", "done")
@@ -180,6 +183,25 @@ def test_the_daemons_graph_restore_failure_leads_once_no_run_is_live(active, cap
     assert (env["next_action"] or {}).get("id") == "restart_session"
     assert env["verdict_text"].startswith(REASON_REGISTRY[REASON_GRAPH_RESTORE_FAILED].message)
     assert env["nudges"] == []
+
+
+@pytest.mark.parametrize("capture, failure", [
+    ({"status": "failed", "code": REASON_LOCATE_FAILED, "error": "e"}, None),
+    ({"status": "complete"}, {"code": REASON_GRAPH_RESTORE_FAILED, "scope": FAILURE_SCOPE_DAEMON})])
+def test_a_normal_speaker_serves_no_capture_beside_a_failure(capture, failure):
+    """The failure is the verdict; the capture's status line would say it a second time."""
+    env = build_crossover_envelope_v2({"active": False, "capture": capture, "crossover_v2": {"failure": failure}})
+    assert (env["capture"], bool(env["next_action"])) == (None, True)
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_a_stored_failures_recorded_detail_reaches_the_verdict_without_its_type(active):
+    stop = WiredSplCeilingExceeded(87.1, 85.0)
+    failure = {"code": stop.code, "detail": exception_detail(StimulusCaptureStopped(stop.code, str(stop), None))}
+    env = build_crossover_envelope_v2({**_status(failure=failure), "active": active})
+    assert f"{stop.observed_db_spl:.1f}" in env["verdict_text"]
+    assert f"{stop.ceiling_db_spl:.1f}" in env["verdict_text"]
+    assert StimulusCaptureStopped.__name__ not in env["verdict_text"]
 
 
 @pytest.mark.parametrize("capture, action_id", [(None, "reset"), ({"status": "complete"}, None), (LIVE, None)])

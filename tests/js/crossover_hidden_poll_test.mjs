@@ -19,17 +19,19 @@ globalThis.clearTimeout = (id) => {
   if (idx !== -1) timers.splice(idx, 1);
 };
 
-const { schedulePoll, render } = await crossoverMainModule({
+let served = {};
+let fetches = 0;
+const { schedulePoll, render, refresh, elements } = await crossoverMainModule({
   documentOptions: {
     addEventListener(name, fn) {
       if (name === "visibilitychange") visibilityListeners.push(fn);
     },
   },
   extraStubs: {
-    getJSON: async () => ({}),
+    getJSON: async () => { fetches += 1; return structuredClone(served); },
     postJSON: async () => ({}),
   },
-  exportNames: ["schedulePoll", "render"],
+  exportNames: ["schedulePoll", "render", "refresh"],
 });
 
 schedulePoll(1500);
@@ -60,10 +62,27 @@ document.visibilityState = "visible";
 schedulePoll(null);
 assert.equal(timers.length, 0, "null intent means no polling regardless of visibility");
 
-for (const screen of ["awaiting_plan", "finished"]) {
+// No run in flight: a slow cadence while visible, none while hidden.
+for (const screen of ["awaiting_plan", "finished", "not_applicable"]) {
   render({screen});
   assert.equal(timers.length, 1);
-  assert.equal(timers[0].delay, 1500);
+  assert.equal(timers[0].delay, 5000);
 }
+document.visibilityState = "hidden";
+visibilityListeners[0]();
+assert.equal(timers.length, 0, "an idle hidden page does not poll");
+document.visibilityState = "visible";
 
-console.log(JSON.stringify({ ok: true, passed: 12 }));
+// An unchanged envelope renders nothing; a changed one renders.
+served = {screen: "not_applicable", active: false, verdict_text: "one", steps: [], nudges: []};
+await refresh();
+elements.get("crossover-verdict").textContent = "touched";
+await refresh();
+assert.equal(elements.get("crossover-verdict").textContent, "touched", "same envelope: no render");
+assert.equal(timers.length, 1, "same envelope keeps the cadence");
+served = {...served, verdict_text: "two"};
+await refresh();
+assert.equal(elements.get("crossover-verdict").textContent, "two", "changed envelope renders");
+assert.equal(fetches, 3);
+
+console.log(JSON.stringify({ ok: true, passed: 18 }));

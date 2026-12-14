@@ -49,10 +49,15 @@ let refreshQueued = false;
 let renderEpoch = 0;
 let pollTimer = null;
 let lastPollDelayMs = null;
+// The last envelope rendered, as JSON: a fetch that returns it again renders nothing.
+let renderedKey = null;
 
 const POLL_MS = 1500;
 const RETRY_MS = 5000;
-// While the tab is hidden (screen off), poll far less often instead of
+// ms between fetches while no run is in flight, only while the tab is visible: a run an
+// agent starts reaches an open page, and a stale page offers no old action.
+const IDLE_POLL_MS = 5000;
+// While the tab is hidden (screen off), a run polls far less often instead of
 // stopping outright — a stopped poller can't auto-advance the wizard when the
 // measurement finishes. Normal cadence resumes on visibilitychange (and on
 // the next render() call after that).
@@ -457,7 +462,8 @@ function screenOwnsLiveControl(env) {
   return Boolean(env && !env.pending && env.next_action && env.next_action.show_during_capture);
 }
 
-function render(env) {
+function render(env, key = JSON.stringify(env)) {
+  renderedKey = key;
   envelope = env;
   envelopeStale = false;
   if (takeAcknowledged && (humanHold(env.capture, env.pending) || !sessionBusy(env))) setStatus('');
@@ -467,13 +473,12 @@ function render(env) {
   renderApplied(env.applied);
   renderSteps(env.steps);
   renderNudges(env.nudges);
-  const passive = env.screen === 'awaiting_plan' || env.screen === 'finished';
   renderCapture(env.capture, {
     suppressConnectAffordance: screenOwnsLiveControl(env),
     round: env.pending,
   });
   renderActionRow(env);
-  schedulePoll(sessionBusy(env) || passive ? POLL_MS : null);
+  schedulePoll(sessionBusy(env) ? POLL_MS : IDLE_POLL_MS);
 }
 
 async function stopCapture() {
@@ -481,6 +486,7 @@ async function stopCapture() {
   busy = true;
   stopInFlight = true;
   renderEpoch += 1;
+  renderedKey = null;
   els.captureStop.disabled = true;
   setStatus('Stopping safely…');
   try {
@@ -510,6 +516,7 @@ async function runAction(action, button) {
   // An older envelope fetch may already be in flight. Invalidate its render;
   // the serialized refresh queued after this mutation is the new authority.
   renderEpoch += 1;
+  renderedKey = null;
   button.disabled = true;
   setStatus('Working…');
   let captureStarted = false;
@@ -573,12 +580,14 @@ function schedulePoll(delayMs) {
     clearTimeout(pollTimer);
     pollTimer = null;
   }
-  if (delayMs === null) return;
   const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  if (delayMs === null || (hidden && delayMs === IDLE_POLL_MS)) return;
   const effectiveDelay = hidden ? Math.max(delayMs, HIDDEN_POLL_MS) : delayMs;
   pollTimer = setTimeout(() => {
     pollTimer = null;
     refresh().catch((error) => {
+      // Idle: keep the page as it is and try again at the next cadence.
+      if (delayMs === IDLE_POLL_MS) return schedulePoll(IDLE_POLL_MS);
       setStatus(error.message, 'bad');
       schedulePoll(RETRY_MS);
     });
@@ -590,7 +599,10 @@ async function runRefreshQueue() {
     refreshQueued = false;
     const epoch = renderEpoch;
     const env = await getJSON('/sound/speaker/crossover/envelope?program=' + encodeURIComponent(els.roundSelect?.value || new URLSearchParams(window.location.search).get('program') || ''));
-    if (epoch === renderEpoch) render(env);
+    const key = JSON.stringify(env);
+    if (epoch !== renderEpoch) continue;
+    if (key === renderedKey) schedulePoll(lastPollDelayMs);
+    else render(env, key);
   } while (refreshQueued);
 }
 
@@ -610,6 +622,7 @@ if (typeof document !== 'undefined') {
   els.roundSelect?.addEventListener('change', () => {
     renderRoundChoice();
     renderEpoch += 1;
+    renderedKey = null;
     refresh().catch(error => setStatus(error.message, 'bad'));
   });
   // Page-local units preference (#3629, #1941 Q2): a static toggle, wired
