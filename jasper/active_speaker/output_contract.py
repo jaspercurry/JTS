@@ -176,9 +176,18 @@ def _main_layout(groups: Iterable[SpeakerGroup]) -> str:
 def rear_cabinets(contract: OutputContract) -> dict[str, CardioidCabinet]:
     """Each side's cardioid cabinet from the SAVED topology rather than a
     preset, or ``{}`` (ADR-0481)."""
+    return _cabinets(contract.assignments)
+
+
+def topology_rear_cabinets(topology: OutputTopology) -> dict[str, CardioidCabinet]:
+    """:func:`rear_cabinets` of ``topology``, without classifying the rest of it."""
+    return _cabinets(_assignments(topology))
+
+
+def _cabinets(assignments: Iterable[OutputAssignment]) -> dict[str, CardioidCabinet]:
     return cardioid_cabinets(
         (item.speaker_group_id, item.role, item.output_variant, int(item.physical_output_index))
-        for item in contract.roleful_assignments
+        for item in assignments
         if item.physical_output_index is not None
     )
 

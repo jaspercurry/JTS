@@ -19,9 +19,10 @@ from typing import Any, Collection, Iterable, Mapping, Sequence
 from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S, NEAR_FIELD_SILENCE_S, SWEEPS_PER_TAKE
 from jasper.audio_measurement.piston import NEAR_FIELD_MAX_DISTANCE_M, at_driver_near_field
 from jasper.audio_routes.output_topology import OutputTopology, topology_is_subless_passive_mains
-from jasper.platform.speaker_layout import cardioid_cabinets, measurement_target_id, measurement_target_parts
+from jasper.platform.speaker_layout import measurement_target_id, measurement_target_parts
 
 from .measurement import active_driver_targets
+from .output_contract import topology_rear_cabinets
 from .movers import MOVER_ARM
 
 POSE_KIND_BEARING = "bearing"
@@ -181,11 +182,7 @@ def program_entries(topology: OutputTopology) -> tuple[dict[str, Any], ...]:
 
 def programs_for_topology(topology: OutputTopology) -> tuple[str, ...]:
     passive = topology_is_subless_passive_mains(topology)
-    rear = bool(cardioid_cabinets(
-        (group.id, channel.role, channel.output_variant, channel.physical_output_index)
-        for group in topology.speaker_groups for channel in group.channels
-        if channel.physical_output_index is not None
-    ))
+    rear = bool(topology_rear_cabinets(topology))
     return tuple(name for name in RUNNABLE_PROGRAMS
                  if not (name == PURPOSE_SPEAKER and passive or name == PURPOSE_REAR and not rear))
 

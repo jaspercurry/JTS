@@ -68,10 +68,13 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     named_take_id, prescription_sources,
     read_run_manifest, round_inputs, with_records,
 )
-from jasper.active_speaker.measured_crossover_candidate import ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError
+from jasper.active_speaker.measured_crossover_candidate import (
+    REAR_TOPOLOGY_UNSUPPORTED, ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError,
+)
 from jasper.active_speaker.measurement_programs import (
     PURPOSE_BASS, PURPOSE_REFERENCE, PURPOSE_SPEAKER, available_presets, preset,
 )
+from jasper.active_speaker.output_contract import topology_rear_cabinets
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.rear_calibration import RearCalibrationError
 from jasper.active_speaker.rear_recipe import BRIEF_DEFAULTS, null_degrees, rear_recipe, rear_recipe_advice
@@ -89,7 +92,6 @@ from jasper.audio_measurement.timing_verification import timing_needs_hint
 from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
-from jasper.platform.speaker_layout import cardioid_cabinets
 
 from ._refusal import (
     _ROUND_DIR_HELP, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answer, failed, help_from_rows, read_source_bytes, round_ref,
@@ -788,16 +790,9 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "topology"}, **fields, **written)
 
 
-#: A speaker with no cabinet of one front woofer, one rear woofer and one tweeter: the rear stage has no outputs.
-REAR_TOPOLOGY_UNSUPPORTED = "rear_calibration_topology_unsupported"
-
-
 def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
     """The rear document from the declared cabinet: every number is the recipe's (ADR-0479); the door judges it."""
-    topology = load_output_topology()
-    sides = sum(bool(cardioid_cabinets(
-        (group.id, channel.role, channel.output_variant, channel.physical_output_index)
-        for channel in group.channels if channel.physical_output_index is not None)) for group in topology.speaker_groups)
+    sides = len(topology_rear_cabinets(load_output_topology()))
     if not sides:
         return failed(EXIT_REFUSED, REAR_TOPOLOGY_UNSUPPORTED, "this speaker has no cardioid cabinet",
                       code=REAR_TOPOLOGY_UNSUPPORTED, next_call=((TUNE, "status"), "the programs this speaker offers"))

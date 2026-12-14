@@ -34,7 +34,7 @@ from jasper.active_speaker.crossover_v2.room_analysis import room_composition
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs
 from jasper.active_speaker.graph.bass_extension import desired_graph_approved, prove_desired_graph
 from jasper.active_speaker.measured_crossover_candidate import (
-    candidate_room_peqs, compile_candidate_config, prove_candidate_config,
+    REAR_TOPOLOGY_UNSUPPORTED, candidate_room_peqs, compile_candidate_config, prove_candidate_config,
 )
 from jasper.active_speaker.measurement_emit import compile_tuning_graph
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT
@@ -60,7 +60,7 @@ from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_mani
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_crossover_v2_room_prescription import _room_median
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION
-from tests.test_rear_output_foundation import _rear_pair
+from tests.test_rear_output_foundation import _one_sided_stereo_cardioid, _rear_pair
 
 SEATS = 5
 
@@ -431,7 +431,9 @@ def test_a_brief_field_replaces_the_recipes_number_and_says_so(capsys, tmp_path,
     pytest.param(replace(_CABINET, cabinet_width_m=None), None, None,
                  (1, REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": ["cabinet_width_m"]}), id="cabinet_width_undeclared"),
     pytest.param(_CABINET, _active_topology("mono", "active_2_way"), None,
-                 (1, tune_fit.REAR_TOPOLOGY_UNSUPPORTED, {}), id="not_a_cardioid_speaker"),
+                 (1, REAR_TOPOLOGY_UNSUPPORTED, {}), id="not_a_cardioid_speaker"),
+    pytest.param(_CABINET, _one_sided_stereo_cardioid()[1], None,
+                 (1, REAR_TOPOLOGY_UNSUPPORTED, {}), id="one_side_not_a_cabinet"),
     pytest.param(_CABINET, None, '{"top_hz": 0}', (2, "fit_brief_malformed", {"field": "top_hz"}), id="brief_malformed"),
 ])
 def test_fit_rear_refuses_by_code(capsys, tmp_path, monkeypatch, geometry, topology, brief, expected):
