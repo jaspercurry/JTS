@@ -19,7 +19,8 @@ from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.path_safety import staged_target_signature, topology_target_signature
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, SpeakerBaselineProfile
 from jasper.active_speaker.rear_calibration import rear_stage_mixer_names
-from jasper.active_speaker.output_contract import active_ring_channels_for_topology
+from jasper.active_speaker.measurement_programs import PURPOSE_REAR, programs_for_topology
+from jasper.active_speaker.output_contract import active_ring_channels_for_topology, classify_output_contract, rear_cabinets
 from jasper.active_speaker.safe_playback import playback_target_signature
 from jasper.bass_extension.dynamic_graph import validated_base_graph
 from jasper.platform.speaker_layout import cardioid_cabinets
@@ -102,7 +103,9 @@ _CABINET = (("woofer", "primary"), ("tweeter", "primary"), ("woofer", "rear"))
       for i, (role, variant) in enumerate(_CABINET)], {"left": (0, 2, 1), "right": (3, 5, 4)}),
     ([("mono", "woofer", "primary", 0), ("mono", "tweeter", "primary", 1)], {}),
     ([("mono", role, variant, i) for i, (role, variant) in enumerate(_CABINET)]
-     + [("sub", "subwoofer", "primary", 3)], {}),
+     + [("sub", "subwoofer", "primary", 3)], {"mono": (0, 2, 1)}),
+    ([("left", role, variant, i) for i, (role, variant) in enumerate(_CABINET)]
+     + [("right", "woofer", "primary", 3), ("right", "tweeter", "primary", 4)], {}),
     ([("mono", "woofer", "primary", 0), ("mono", "woofer", "rear", 2)], {}),
     ([], {}),
 ])
@@ -208,8 +211,9 @@ def _rear_document(**overrides) -> dict:
     return document
 
 
-def _cardioid_baseline(document: dict | None = None, **kwargs) -> tuple[ActiveSpeakerPreset, OutputTopology, str]:
-    preset, topology = _rear_pair("mono")
+def _cardioid_baseline(document: dict | None = None, layout: str = "mono",
+                       **kwargs) -> tuple[ActiveSpeakerPreset, OutputTopology, str]:
+    preset, topology = _rear_pair(layout)
     return preset, topology, emit.emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM, rear_calibration=document or _rear_document(), **kwargs,
     )
@@ -306,10 +310,49 @@ def test_a_stored_schema_one_section_is_a_coded_refusal_at_the_emitter():
     assert _classify(topology, text, document=schema_one_rear_document()).allowed
 
 
-def test_muted_rear_keeps_the_stage_but_silences_its_output_gain():
-    payload = yaml.safe_load(_cardioid_baseline(_rear_document(rear_muted=True))[2])
-    assert payload["filters"]["rear_out2_output_gain"]["parameters"]["mute"] is True
-    assert payload["filters"]["rear_out2_bass_gain"]["parameters"]["mute"] is False
+@pytest.mark.parametrize("layout,rears", [("mono", (2,)), ("stereo", (4, 5))])
+def test_muted_rear_keeps_the_stage_but_silences_its_output_gain(layout, rears):
+    payload = yaml.safe_load(_cardioid_baseline(_rear_document(rear_muted=True), layout)[2])
+    for rear in rears:
+        assert payload["filters"][f"rear_out{rear}_output_gain"]["parameters"]["mute"] is True
+        assert payload["filters"][f"rear_out{rear}_bass_gain"]["parameters"]["mute"] is False
+
+
+_STEREO_CABINETS = {"left": (0, 4, 1), "right": (2, 5, 3)}
+
+
+def _side_stage(payload: dict, rear: int) -> tuple[dict, list]:
+    """One side's stage filters, renamed to a common prefix, and its pipeline steps."""
+    prefix = f"rear_out{rear}_"
+    filters = {name.removeprefix(prefix): spec for name, spec in payload["filters"].items()
+               if name.startswith(prefix)}
+    steps = [step for step in payload["pipeline"]
+             if any(str(name).startswith(prefix) for name in [step.get("name"), *step.get("names", [])])]
+    return filters, steps
+
+
+def test_a_stereo_cardioid_plays_one_stage_per_side_from_one_document():
+    """ADR-0481: each side's stage acts on that side's front woofer, rear woofer and
+    tweeter only, the two stages are equal in parameters, and both rears play."""
+    document = _rear_document(direct_allpass=[{"freq": 120.0, "q": 0.7}])
+    preset, topology, text = _cardioid_baseline(document, "stereo")
+    payload = yaml.safe_load(text)
+    view = gs.view_from_yaml_dict(payload)
+    width = len(preset.channel_map.outputs)
+    stages = {}
+    for side, (front, rear, tweeter) in _STEREO_CABINETS.items():
+        filters, steps = _side_stage(payload, rear)
+        stages[side] = filters
+        assert {channel for step in steps if step["type"] == "Filter" for channel in step["channels"]} == {
+            front, rear, tweeter, width}
+        assert not gs.output_terminally_muted(
+            payload, view, rear, mute_name=f"as_out{rear}_rear_pending_mute", mute_gain_db=-120.0)
+        chain = [[name for name in _post_split_names(payload, channel) if not name.startswith("rear_out")]
+                 for channel in (front, rear)]
+        assert chain[0] == chain[1] and chain[0]
+    assert stages["left"] == stages["right"] and stages["left"]
+    assert _mixer_names(payload) == ["split_active_2way", *rear_stage_mixer_names(4), *rear_stage_mixer_names(5)]
+    assert payload["devices"]["playback"]["channels"] == width
 
 
 @pytest.mark.parametrize("layout, swap, groups", [
@@ -325,10 +368,10 @@ def test_dynamic_bass_owns_both_woofers_and_leaves_the_stage_alone(layout, swap,
         for output in raw["channel_map"]["outputs"]:
             output["index"] = {0: 2, 2: 0}.get(output["index"], output["index"])
         preset = ActiveSpeakerPreset.from_mapping(raw)
-    kwargs = {"rear_calibration": _rear_document()} if layout == "mono" else {}
-    base = yaml.safe_load(emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, **kwargs))
+    base = yaml.safe_load(emit.emit_active_speaker_baseline_config(
+        preset, playback_device=ACTIVE_PCM, rear_calibration=_rear_document()))
     decorated = yaml.safe_load(emit.emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, bass_extension=descriptor, **kwargs,
+        preset, playback_device=ACTIVE_PCM, bass_extension=descriptor, rear_calibration=_rear_document(),
     ))
     owners = tuple(sorted(owner for group in groups for owner in group))
     assert validated_base_graph(decorated, descriptor, owners, groups) == base
@@ -519,11 +562,94 @@ def test_a_take_that_names_the_rear_lifts_only_its_mute():
             if "as_out2_rear_pending_mute" not in (step.get("names") or [])] == take["pipeline"]
 
 
-def test_the_emitted_baseline_absorbs_the_stages_peak_and_one_margin():
+@pytest.mark.parametrize("tamper", [None, "missing", "differs"])
+def test_the_verifier_proves_each_sides_stage(tamper):
+    """A stereo graph passes only when both sides carry the stage the one document compiles to."""
+    _, topology, text = _cardioid_baseline(layout="stereo")
+    payload = yaml.safe_load(text)
+    if tamper == "missing":
+        _, steps = _side_stage(payload, 5)
+        payload["pipeline"] = [step for step in payload["pipeline"] if step not in steps]
+    elif tamper == "differs":
+        payload["filters"]["rear_out5_bass_gain"]["parameters"]["gain"] = -1.0
+    result = _classify(topology, _reserialized(text, payload), document=_rear_document())
+    assert result.allowed == (tamper is None), result.issues
+    if tamper:
+        assert "rear_stage_unproven" in {issue["code"] for issue in result.issues}
+
+
+def _rear_pair_with_sub() -> tuple[ActiveSpeakerPreset, OutputTopology]:
+    preset, topology = _rear_pair("mono")
+    raw, saved = preset.to_dict(), topology.to_dict()
+    raw["local_subwoofer"] = {"physical_output_index": 3, "label": "Sub"}
+    saved["speaker_groups"].append({"id": "sub", "label": "Subwoofer", "kind": "subwoofer", "mode": "subwoofer",
+                                    "channels": [{"role": "subwoofer", "physical_output_index": 3}]})
+    saved["routing"]["subwoofer_group_ids"] = ["sub"]
+    return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(saved)
+
+
+def _one_sided_stereo_cardioid() -> tuple[ActiveSpeakerPreset, OutputTopology]:
+    preset, topology = _rear_pair("stereo")
+    raw, saved = preset.to_dict(), topology.to_dict()
+    raw["channel_map"]["outputs"] = [output for output in raw["channel_map"]["outputs"]
+                                     if (output["side"], output.get("output_variant")) != ("right", "rear")]
+    for group in saved["speaker_groups"]:
+        group["channels"] = [channel for channel in group["channels"]
+                             if (group["id"], channel.get("output_variant")) != ("right", "rear")]
+    return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(saved)
+
+
+@pytest.mark.parametrize("pair,cardioid", [
+    (lambda: _rear_pair("mono"), True), (lambda: _rear_pair("stereo"), True), (_rear_pair_with_sub, True),
+    (_one_sided_stereo_cardioid, False),
+    (lambda: (ActiveSpeakerPreset.from_mapping(_two_way_preset("stereo")), _active_topology("stereo", "active_2_way")),
+     False),
+])
+def test_the_stage_and_the_rear_program_answer_one_question(pair, cardioid):
+    """The rear program is offered exactly where every side's stage can play (ADR-0481)."""
+    preset, topology = pair()
+    assert bool(emit._rear_stage_channels(preset)) is cardioid
+    assert bool(rear_cabinets(classify_output_contract(topology))) is cardioid
+    assert (PURPOSE_REAR in programs_for_topology(topology)) is cardioid
+
+
+_WORKED_ALLPASS = [{"freq": 100.0, "q": 0.707}, {"freq": 340.0, "q": 0.707}]
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_a_local_subwoofer_is_on_the_direct_path(tamper):
+    """A subwoofer is not a side, and it takes the direct all-pass once, so its relation to
+    the front woofer stays as the other layers set it (ADR-0481). An all-pass charges nothing."""
+    preset, topology = _rear_pair_with_sub()
+    document = _rear_document(direct_allpass=_WORKED_ALLPASS)
+    text = emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, rear_calibration=document)
+    payload = yaml.safe_load(text)
+    direct = [f"rear_out2_direct_allpass_{i}" for i in range(len(_WORKED_ALLPASS))]
+    for channel in (0, 1, 3):
+        assert [name for name in _post_split_names(payload, channel) if "direct_allpass" in name] == direct
+    assert not [name for name in _post_split_names(payload, 2) if "direct_allpass" in name]
+    plain = yaml.safe_load(emit.emit_active_speaker_baseline_config(
+        preset, playback_device=ACTIVE_PCM, rear_calibration=_rear_document()))
+    assert payload["filters"]["active_baseline_headroom"] == plain["filters"]["active_baseline_headroom"]
+    if tamper:
+        step = next(step for step in payload["pipeline"] if step.get("names") == direct)
+        step["channels"].remove(3)
+        text = _reserialized(text, payload)
+    result = _classify(topology, text, document=document)
+    assert result.allowed is not tamper, result.issues
+    if tamper:
+        assert "rear_stage_unproven" in {issue["code"] for issue in result.issues}
+
+
+@pytest.mark.parametrize("layout", ["mono", "stereo"])
+def test_the_emitted_baseline_absorbs_the_stages_peak_and_one_margin(layout):
+    """The sides do not sum electrically: two stages charge what one does (ADR-0481)."""
     boosted = _rear_document()
     for branch in ("bass", "cancellation"):
         boosted["rear"][branch]["filters"].append({"type": "Biquad", "parameters": {"type": "Lowshelf", "freq": 16000.0, "q": 0.7071, "gain": 3.0}})
-    audible = yaml.safe_load(_cardioid_baseline(boosted)[2])
+    audible = yaml.safe_load(_cardioid_baseline(boosted, layout)[2])
+    mono = yaml.safe_load(_cardioid_baseline(boosted)[2])
+    assert audible["filters"]["active_baseline_headroom"] == mono["filters"]["active_baseline_headroom"]
     assert program_peak(audible, charged=True).db == pytest.approx(-1.0, abs=0.001)
-    muted = yaml.safe_load(_cardioid_baseline(_rear_document(rear_muted=True))[2])
+    muted = yaml.safe_load(_cardioid_baseline(_rear_document(rear_muted=True), layout)[2])
     assert muted["filters"]["active_baseline_headroom"]["parameters"]["gain"] == 0.0

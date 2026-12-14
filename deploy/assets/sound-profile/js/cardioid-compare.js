@@ -50,7 +50,7 @@ export function initCardioidCompare(nowPlaying) {
       onclick: () => select(value)
     }, label);
     const status = [];
-    if (state === 'off') status.push('Rear woofer muted.');
+    if (state === 'off') status.push('Rear muted.');
     if (match.status === 'matched') {
       const bankedDate = match.banked_at && new Date(match.banked_at).toLocaleDateString('en-US', {
         year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'
@@ -67,7 +67,7 @@ export function initCardioidCompare(nowPlaying) {
       h('div.segmented', {role: 'group', 'attr:aria-label': 'Cardioid'},
         button('on', 'On', 'segmented__btn'), button('off', 'Off', 'segmented__btn')),
       h('p.form-hint', {role: 'status'}, status.join(' ')),
-      h('p.form-hint', {}, 'The rear woofer also changes the bass in front of the speaker, so Off changes the bass tone too.'),
+      h('p.form-hint', {}, 'The rear also changes the bass in front, so Off changes the bass tone too.'),
       ...(active ? [button('normal', 'Done', 'btn btn--ghost')] : [])
     );
   }

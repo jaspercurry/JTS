@@ -215,7 +215,7 @@ function baseSummary() {
     view.base_preview.crossovers.map(c => h('p', {},
       `${(c.between_roles || []).join(' / ')}: ${c.proposed_frequency_hz ?? '—'} Hz`)),
     view.base_preview.trims.map(trim => h('p', {}, `${trim.role}: ${trim.gain_db} dB · ${trim.source}`)),
-    view.base_preview.rear_muted && h('p.form-hint', {}, 'Rear output stays muted until cardioid tuning is applied.'));
+    view.base_preview.rear_muted && h('p.form-hint', {}, 'Rear stays muted until cardioid tuning is applied.'));
 }
 
 function advancedSettings() {
