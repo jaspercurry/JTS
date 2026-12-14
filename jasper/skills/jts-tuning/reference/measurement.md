@@ -103,6 +103,12 @@ Put the capsule on the dust-cap axis, its tip level with a ruler laid across
 the surround, at the distances `plan` names. A near-field take is reference
 evidence for the woofer and its box only.
 
+**One side of a pair.** On a speaker with two sides, a near-field take and a
+woofer pair take (`rear/pair`) name the side: `--side left` or `--side right`.
+Only that cabinet plays; put the microphone at that cabinet. Without a side, a
+pair refuses a driver's pose, and a pair take plays both cabinets into one
+reading.
+
 **The seat.** Where the person listens. Spread the seat spots around it.
 Three seat spots 0.3 m apart act almost as one point below about 150 Hz, so their
 agreement there is weak evidence. When a boost depends on that agreement,
