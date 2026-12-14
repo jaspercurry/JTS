@@ -14,7 +14,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.audio_hardware.dac import LatencyFloor
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.cli.doctor import _evidence, audio_runtime_outputd, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence
@@ -117,11 +116,8 @@ def test_the_arm_waypoint_is_reported_once_by_the_check_that_owns_it(
 # ===========================================================================
 # check_ring_conf_floor_render
 #
-# Compares two facts, each read from its owner: the active DAC profile's
-# DECLARED LatencyFloor (the DAC registry) and the period_frames the ring
-# conf.d pins (the file). The ring slot IS one outputd DAC period, so a box
-# whose DAC declares a floor should have that floor rendered into its conf.d
-# by jasper-audio-hardware-reconcile.
+# A box whose DAC declares a LatencyFloor gets its ring conf.d rendered by
+# jasper-audio-hardware-reconcile, and the rendered period is the ring slot.
 # ===========================================================================
 
 SHIPPED_RING_CONF = (
@@ -150,13 +146,6 @@ def _conf_text(period_frames):
     )
 
 
-def _synthetic_floor(period_frames):
-    return LatencyFloor(
-        outputd_period_frames=period_frames,
-        outputd_dac_buffer_frames=4 * period_frames,
-    )
-
-
 def _stage_no_active_dac(monkeypatch, tmp_path):
     """No reconciler record at all. The env's JASPER_AUDIO_DAC_ID is NOT
     consulted, so there is no declared floor to read (the missing record is
@@ -174,20 +163,6 @@ def _stage_partial_record(monkeypatch, tmp_path):
     _stage_floor_conf(
         monkeypatch, tmp_path, dac_id="apple_usb_c_dongle", status="partial"
     )
-
-
-def _stage_floor_above_the_slot(monkeypatch, tmp_path):
-    """Ring A's slot is fan-in's COMPILE-TIME RING_SLOT_FRAMES, so a DAC whose
-    floor is not exactly that never gets a rendered conf.d. A documented product
-    boundary, not drift."""
-    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
-
-    monkeypatch.setattr(
-        audio_runtime_ring,
-        "latency_floor_for",
-        lambda _id: _synthetic_floor(2 * RING_SLOT_FRAMES),
-    )
-    _stage_floor_conf(monkeypatch, tmp_path, dac_id="hifiberry_dac8x")
 
 
 def _stage_conf_absent(monkeypatch, tmp_path):
@@ -216,19 +191,13 @@ def _stage_conf_absent(monkeypatch, tmp_path):
             "skipped",
             audio_runtime_ring.REASON_RING_FLOOR_NO_ACTIVE_DAC,
         ),
-        # The golden Apple case: the declared floor IS the shipped period.
+        # The golden Apple case: the shipped conf.d declares the slot.
         (
             lambda mp, tp: _stage_floor_conf(mp, tp, dac_id="apple_usb_c_dongle"),
             "ok",
             audio_runtime_ring.REASON_RING_FLOOR_RENDERED,
         ),
-        (
-            _stage_floor_above_the_slot,
-            "ok",
-            audio_runtime_ring.REASON_RING_FLOOR_NOT_RENDERABLE,
-        ),
-        # Real drift: a renderable floor this box's conf.d was never rendered
-        # to. Warn, not fail — an unrendered conf.d is inert until something
+        # Real drift: a conf.d off the ring slot. Warn, not fail — an unrendered conf.d is inert until something
         # arms shm_ring against it.
         (
             lambda mp, tp: _stage_floor_conf(
@@ -273,8 +242,7 @@ def _stage_conf_absent(monkeypatch, tmp_path):
         "partial_record",
         "unregistered_dac",
         "conf_matches_floor",
-        "floor_above_the_slot",
-        "conf_diverges_from_floor",
+        "conf_off_the_slot",
         "conf_torn",
         "conf_has_no_period",
         "conf_absent",

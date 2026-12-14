@@ -13,7 +13,6 @@ import os
 
 import pytest
 
-from jasper.service_state.audio_runtime_settings import resolve_outputd_period_setting
 from jasper.audio_control.ring_assets import (
     RING_ACTIVE_CONTENT_FILE,
     RING_WRITER_LOCK_SUFFIX,
@@ -33,7 +32,6 @@ from tests.multiroom_reconcile_fixtures import (
 
 from jasper.platform import systemd_probe
 from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
-from jasper.audio_hardware import dac as _dac
 from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
 from jasper.multiroom import grouping_env as grouping_env_mod
 from jasper.multiroom import reconcile as reconcile_mod
@@ -2943,61 +2941,6 @@ def _refuse_follower_bond(monkeypatch):
     monkeypatch.setattr(fc_mod, "restore_active_follower_solo_sync", lambda: None)
 
 
-@pytest.mark.parametrize(
-    "base_env,outputd_env,expect_armed",
-    [
-        # CASE A — the drift the plan's policy resolver cannot see: the DAC
-        # floor says 128, but outputd.env still carries the packaged 1024 that
-        # its own "rerun audio hardware reconcile" warning is about. outputd
-        # LOADS 1024 and would bail on the ring's 128-frame slot, so the gate
-        # must refuse.
-        pytest.param("", "JASPER_OUTPUTD_PERIOD_FRAMES=1024\n", False, id="case_a"),
-        # CASE B — an operator pin in jasper.env that the reconciler has already
-        # superseded in outputd.env. outputd loads the LATER layer, 128, and
-        # plays; a gate reading policy precedence would refuse a healthy box.
-        pytest.param(
-            "JASPER_OUTPUTD_PERIOD_FRAMES=256\n",
-            "JASPER_OUTPUTD_PERIOD_FRAMES=128\n",
-            True,
-            id="case_b",
-        ),
-        # A value outputd would refuse outright: it never starts, so nothing may
-        # be armed on it.
-        pytest.param("", "JASPER_OUTPUTD_PERIOD_FRAMES=nope\n", False, id="unparseable"),
-        # Blank/absent everywhere is outputd's packaged default (1024).
-        pytest.param("", "", False, id="packaged_default"),
-    ],
-)
-def test_the_period_gate_reads_what_outputd_loads_not_what_policy_intends(
-    tmp_path, monkeypatch, base_env, outputd_env, expect_armed,
-):
-    """THE GATE'S INPUT IS THE DAEMON'S, layer for layer."""
-    from jasper.audio_control.audio_runtime_plan import outputd_period_frames_as_loaded
-    from jasper.multiroom.dac_content_ring import dac_content_ring_servable
-
-    base = tmp_path / "jasper.env"
-    base.write_text(base_env, encoding="utf-8")
-    outputd = tmp_path / "outputd.env"
-    outputd.write_text(outputd_env, encoding="utf-8")
-    grouping = tmp_path / "grouping-outputd.env"
-    grouping.write_text("", encoding="utf-8")
-    monkeypatch.setattr("jasper.platform.env_load.BASE_ENV_PATH", str(base))
-    monkeypatch.setattr("jasper.platform.env_load.OUTPUTD_ENV_PATH", str(outputd))
-    monkeypatch.setattr(
-        "jasper.platform.env_load.OUTPUTD_GROUPING_ENV_FILE", str(grouping)
-    )
-
-    period = reconcile_mod.box_outputd_period_frames()
-    assert period == outputd_period_frames_as_loaded()
-    assert dac_content_ring_servable(period) is expect_armed
-    assert (
-        reconcile_mod.member_lane_decision(
-            _follower(), flat_output_allowed=True, outputd_period_frames=period
-        ).armed
-        is expect_armed
-    )
-
-
 @pytest.mark.parametrize("armed", [True, False], ids=["armed", "unarmed"])
 def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
     tmp_path, monkeypatch, armed,
@@ -3031,48 +2974,6 @@ def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
         assert merged[OUTPUTD_CONTENT_BRIDGE_ENV_VAR] == ""
     else:
         assert merged[OUTPUTD_CONTENT_BRIDGE_ENV_VAR] == "shm_ring"
-
-
-@pytest.mark.parametrize(
-    "profile_id",
-    [p.id for p in _dac.all_profiles()],
-    ids=[p.id for p in _dac.all_profiles()],
-)
-def test_every_dac_profile_arms_the_return_ring_exactly_when_its_period_fits(
-    profile_id,
-):
-    """THE DAC-PROFILE x MARKER MATRIX (#3656)."""
-
-    from jasper.multiroom.grouping_env import outputd_grouping_env
-
-    period = int(
-        resolve_outputd_period_setting(
-            base_env={},
-            override_env={},
-            generated_env={},
-            base_label="base.env",
-            override_label="overrides.json",
-            generated_label="outputd.env",
-            profile_id=profile_id,
-        ).value
-    )
-    fits = period == DAC_CONTENT_RING_PERIOD_FRAMES
-
-    cfg = _follower()
-    dumb = outputd_grouping_env(
-        cfg,
-        active_endpoint=False,
-        flat_output_allowed=True,
-        outputd_period_frames=period,
-    )
-    assert dac_content_lane_marker_armed(dumb) is fits
-
-    # ...and the snapclient this box actually gets. A refused member is the
-    # DISABLED cfg `fall_back_to_solo` installs, which is why the argv flips
-    # with the marker rather than independently of it.
-    bonded = cfg if fits else dataclasses.replace(cfg, enabled=False)
-    client = assemble_args(bonded)[CLIENT_KEY]
-    assert (DAC_CONTENT_RING_PCM in client) is fits
 
 
 def test_ring_armed_active_endpoint_may_bond(tmp_path, monkeypatch):

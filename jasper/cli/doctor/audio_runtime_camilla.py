@@ -540,8 +540,7 @@ def check_audio_runtime_plan() -> CheckResult:
             if emitted is not None
             else "camilla_emitted=unread, "
         )
-        + f"outputd={plan.setting('JASPER_OUTPUTD_PERIOD_FRAMES').value}/"
-        f"{plan.setting('JASPER_OUTPUTD_DAC_BUFFER_FRAMES').value}, "
+        + f"outputd_dac_buffer={plan.setting('JASPER_OUTPUTD_DAC_BUFFER_FRAMES').value}, "
         f"fanin={plan.setting('JASPER_FANIN_INPUT_BUFFER_FRAMES').value}"
     )
     if plan.errors:

@@ -10,23 +10,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Sequence, TypedDict
 
-from jasper.audio_hardware.dac import latency_floor_for
 from jasper.audio_routes.audio_runtime_overrides import (
     DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
     RuntimeOverrideEntry,
 )
 from jasper.device_probe.usbgadget import UAC2_CARD_NAME
+from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
 
 
-OUTPUTD_PERIOD_KEY = "JASPER_OUTPUTD_PERIOD_FRAMES"
 OUTPUTD_DAC_BUFFER_KEY = "JASPER_OUTPUTD_DAC_BUFFER_FRAMES"
 OUTPUTD_MIN_BUFFER_PERIOD_MULTIPLIER = 2
-DEFAULT_OUTPUTD_PERIOD_FRAMES = 1024
 DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES = 3072
-# How the two defaults above are NAMED to an operator: nothing writes them, so
-# there is no file to edit — they are outputd's own compile-time defaults
+# How the default above is NAMED to an operator: nothing writes it, so there is
+# no file to edit — it is outputd's own compile-time default
 # (rust/jasper-outputd/src/config.rs, pinned equal by
-# test_packaged_outputd_defaults_match_the_rust_daemon).
+# test_packaged_outputd_default_matches_the_rust_daemon).
 PACKAGED_OUTPUTD_DEFAULT_SOURCE = "packaged outputd default"
 FANIN_INPUT_BUFFER_KEY = "JASPER_FANIN_INPUT_BUFFER_FRAMES"
 DEFAULT_FANIN_INPUT_BUFFER_FRAMES = 4096
@@ -50,7 +48,6 @@ DEFAULT_USB_LOW_LATENCY_RESAMPLER_RING_FRAMES = 4096
 OUTPUTD_LATENCY_KEYS = (
     "JASPER_CAMILLA_CHUNKSIZE",
     "JASPER_CAMILLA_TARGET_LEVEL",
-    OUTPUTD_PERIOD_KEY,
     OUTPUTD_DAC_BUFFER_KEY,
 )
 AUDIO_RUNTIME_OVERRIDE_KEYS = frozenset(
@@ -177,104 +174,57 @@ class RuntimeEnvAction:
         return out
 
 
-def minimum_outputd_buffer_frames(period_frames: int) -> int:
-    """Minimum outputd ALSA buffer for one period, matching Rust validation."""
+def outputd_dac_buffer_pair_error(*, dac_buffer_frames: int) -> str | None:
+    """outputd's DAC-buffer rule (exit 78 on violation), in Rust's words.
 
-    return period_frames * OUTPUTD_MIN_BUFFER_PERIOD_MULTIPLIER
+    outputd's period is the ring slot, so the buffer must hold two slots.
+    """
 
-
-def outputd_buffer_pair_error(
-    *,
-    buffer_name: str,
-    buffer_frames: int,
-    period_name: str,
-    period_frames: int,
-) -> str | None:
-    """Return Rust-shaped detail when an outputd buffer/period pair is invalid."""
-
-    min_buffer_frames = minimum_outputd_buffer_frames(period_frames)
-    if buffer_frames >= min_buffer_frames:
+    if dac_buffer_frames >= OUTPUTD_MIN_BUFFER_PERIOD_MULTIPLIER * RING_SLOT_FRAMES:
         return None
     return (
-        f"{buffer_name}={buffer_frames} must be >= "
-        f"{OUTPUTD_MIN_BUFFER_PERIOD_MULTIPLIER} x {period_name}={period_frames} "
+        f"{OUTPUTD_DAC_BUFFER_KEY}={dac_buffer_frames} must be >= "
+        f"{OUTPUTD_MIN_BUFFER_PERIOD_MULTIPLIER} x RING_SLOT_FRAMES={RING_SLOT_FRAMES} "
         "(minimum ALSA jitter margin)"
-    )
-
-
-def outputd_dac_buffer_pair_error(
-    *,
-    period_frames: int,
-    dac_buffer_frames: int,
-) -> str | None:
-    """Return the DAC-buffer invariant error that maps to outputd exit 78."""
-
-    return outputd_buffer_pair_error(
-        buffer_name=OUTPUTD_DAC_BUFFER_KEY,
-        buffer_frames=dac_buffer_frames,
-        period_name=OUTPUTD_PERIOD_KEY,
-        period_frames=period_frames,
     )
 
 
 OUTPUTD_ENV_LAYER = 1
 
 
-def _pair_provenance(
+def _buffer_provenance(
     *,
-    buffer_key: str,
     buffer_frames: int,
     buffer_layer: int | None,
-    period_frames: int,
-    period_layer: int | None,
     labels: tuple[str, str],
     override_entries: Mapping[str, RuntimeOverrideEntry],
     override_label: str,
 ) -> str:
-    """Name where each half of a failing buffer/period pair actually came from.
+    """Name the layer a failing DAC buffer came from, so the refusal is an action.
 
-    The Rust-shaped detail names the two KEYS, which is enough for the daemon
-    (it reads one merged environment) and not enough for an operator, who has to
-    edit one of several layers. Naming the layer is what turns the refusal into
-    an action, and it matters most in the two cases that read as a
-    contradiction:
+    Two cases read as a contradiction without it:
 
-    - the reconciler UNSETS a key from ``outputd.env`` whenever ``jasper.env``
+    - the reconciler UNSETS the key from ``outputd.env`` whenever ``jasper.env``
       owns it, so an operator told only "this key is wrong" looks in the
       reconciler-owned file, finds the key absent, and is stuck;
     - a value the LAB OVERRIDE STORE owns is WRITTEN INTO ``outputd.env`` by the
-      latency-floor pass (``outputd_latency_floor_actions`` emits ``set`` when
-      the store holds the key), so deleting that line is futile — the next
-      reconcile writes it straight back. Naming only the file would send an
-      operator into exactly that loop.
-
-    Neither is hypothetical: the second is jts.local's live #2489 state, whose
-    store entry carries its own ``created_at`` and ``reason``. Those are quoted
-    here because they are the self-explanation that resolves the case on sight.
+      latency-floor pass, so deleting that line is futile — the next reconcile
+      writes it straight back. The store entry's ``created_at`` and ``reason``
+      are quoted because they resolve the case on sight (#2489).
     """
 
-    def store_entry(
-        key: str, frames: int, layer: int | None
-    ) -> RuntimeOverrideEntry | None:
-        """The store entry that EXPLAINS this value, or None.
-
-        Attribution requires the value to match: a store entry that disagrees
-        with what is on disk describes a DIFFERENT value, and claiming it as the
-        origin would be a wrong attribution rather than a missing one.
-        """
-        if layer != OUTPUTD_ENV_LAYER:
-            return None
-        entry = override_entries.get(key)
-        if entry is None or entry.value.strip() != str(frames):
-            return None
-        return entry
-
-    def where(key: str, frames: int, layer: int | None) -> str:
-        if layer is None:
-            return PACKAGED_OUTPUTD_DEFAULT_SOURCE
-        entry = store_entry(key, frames, layer)
-        if entry is None:
-            return labels[layer]
+    entry: RuntimeOverrideEntry | None = None
+    if buffer_layer == OUTPUTD_ENV_LAYER:
+        # Attribution requires the value to match: a store entry that disagrees
+        # with what is on disk describes a DIFFERENT value.
+        candidate = override_entries.get(OUTPUTD_DAC_BUFFER_KEY)
+        if candidate is not None and candidate.value.strip() == str(buffer_frames):
+            entry = candidate
+    if buffer_layer is None:
+        where = PACKAGED_OUTPUTD_DEFAULT_SOURCE
+    elif entry is None:
+        where = labels[buffer_layer]
+    else:
         fields = ", ".join(
             f"{name}={value}"
             for name, value in (
@@ -283,41 +233,22 @@ def _pair_provenance(
             )
             if value
         )
-        # The store path the caller ACTUALLY read, never the production
-        # constant: naming a file that was not consulted is the wrong-origin
-        # failure this provenance exists to prevent.
+        # The store path the caller ACTUALLY read, never the production constant.
         origin = (
-            f"{labels[layer]}, written there from the override store {override_label}"
+            f"{labels[buffer_layer]}, written there from the override store "
+            f"{override_label}"
         )
-        return f"{origin} ({fields})" if fields else origin
-
-    halves = (
-        (buffer_key, buffer_frames, buffer_layer),
-        (OUTPUTD_PERIOD_KEY, period_frames, period_layer),
-    )
-    detail = ", ".join(
-        f"{key}={frames} comes from {where(key, frames, layer)}"
-        for key, frames, layer in halves
-    )
-    # At least one half is always layer-owned, because the packaged defaults are
-    # mutually coherent by contract
-    # (test_packaged_outputd_buffer_defaults_are_mutually_coherent) — so there is
-    # always a named source here, and no "this is a build defect" branch to carry
-    # at runtime.
-    stored = [key for key, frames, layer in halves if store_entry(key, frames, layer)]
-    if stored:
-        # Name the actual key(s), not a `<key>` placeholder the operator has to
-        # translate — the remediation should be runnable as printed.
-        clear = " && ".join(
-            f"jasper-audio-config overrides-clear {key}" for key in stored
-        )
+        where = f"{origin} ({fields})" if fields else origin
+    detail = f"{OUTPUTD_DAC_BUFFER_KEY}={buffer_frames} comes from {where}"
+    if entry is not None:
         return (
             f"{detail}; clearing the {labels[OUTPUTD_ENV_LAYER]} line alone is undone by "
-            f"the next reconcile — clear the override with `{clear}`"
+            "the next reconcile — clear the override with "
+            f"`jasper-audio-config overrides-clear {OUTPUTD_DAC_BUFFER_KEY}`"
         )
     return (
-        f"{detail}; correct or remove the losing line in the file named above — "
-        "the reconciler will refuse to write this candidate until the pair is coherent"
+        f"{detail}; correct or remove that line in the file named above — "
+        "the reconciler will refuse to write this candidate until it is coherent"
     )
 
 
@@ -330,43 +261,22 @@ def outputd_env_buffer_pair_error(
     override_entries: Mapping[str, RuntimeOverrideEntry] | None = None,
     override_label: str = DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
 ) -> str | None:
-    """Validate effective outputd buffer/period pairs for env-file writers.
+    """Validate the effective outputd DAC buffer for env-file writers.
 
-    Precedence mirrors the service contract: packaged defaults, then
+    Precedence mirrors the service contract: packaged default, then
     ``/etc/jasper/jasper.env``, then the reconciler-owned ``outputd.env``.
-    The check order mirrors Rust's outputd config validator so logs name the
-    same first failing pair the daemon would reject with EX_CONFIG.
 
     Pass BOTH ``base_label`` and ``outputd_label`` — the paths the two mappings
-    were read from — to append :func:`_pair_provenance`, which names the layer
-    each half of the failing pair came from. With either omitted the returned
-    string stays the bare Rust mirror, byte for byte, which is what
-    ``test_python_outputd_buffer_contract_matches_rust_validator`` compares
-    against the daemon's own message. Callers that HAVE the paths should always
-    pass them: the mirror alone cannot tell an operator which file to edit.
+    were read from — to append :func:`_buffer_provenance`. With either omitted
+    the returned string stays the bare Rust mirror.
 
-    ``override_entries`` (the lab override store, keyed by env key) is what lets
-    the provenance distinguish a line an operator wrote in ``outputd.env`` from
-    one the latency-floor pass copied there out of the store. The store is NOT a
-    precedence layer here — outputd never reads it — but it is the ORIGIN of
-    some values that reach ``outputd.env``, and only naming it makes the refusal
-    actionable.
+    ``override_entries`` (the lab override store, keyed by env key) lets the
+    provenance tell a line an operator wrote in ``outputd.env`` from one the
+    latency-floor pass copied there out of the store. outputd never reads the
+    store; it is only the ORIGIN of some values that reach ``outputd.env``.
     """
 
     values = [dict(base_env or {}), dict(outputd_env or {})]
-    labels = (
-        (base_label, outputd_label)
-        if base_label is not None and outputd_label is not None
-        else None
-    )
-    entries = dict(override_entries or {})
-    period_frames, period_error, period_layer = _effective_outputd_positive_int(
-        OUTPUTD_PERIOD_KEY,
-        default=DEFAULT_OUTPUTD_PERIOD_FRAMES,
-        layers=values,
-    )
-    if period_error is not None:
-        return period_error
     dac_buffer_frames, dac_error, dac_layer = _effective_outputd_positive_int(
         OUTPUTD_DAC_BUFFER_KEY,
         default=DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES,
@@ -374,56 +284,15 @@ def outputd_env_buffer_pair_error(
     )
     if dac_error is not None:
         return dac_error
-    detail = outputd_dac_buffer_pair_error(
-        period_frames=period_frames,
-        dac_buffer_frames=dac_buffer_frames,
-    )
-    if detail is None or labels is None:
+    detail = outputd_dac_buffer_pair_error(dac_buffer_frames=dac_buffer_frames)
+    if detail is None or base_label is None or outputd_label is None:
         return detail
-    return f"{detail}; " + _pair_provenance(
-        buffer_key=OUTPUTD_DAC_BUFFER_KEY,
+    return f"{detail}; " + _buffer_provenance(
         buffer_frames=dac_buffer_frames,
         buffer_layer=dac_layer,
-        period_frames=period_frames,
-        period_layer=period_layer,
-        labels=labels,
-        override_entries=entries,
+        labels=(base_label, outputd_label),
+        override_entries=dict(override_entries or {}),
         override_label=override_label,
-    )
-
-
-def resolve_outputd_period_setting(
-    *,
-    base_env: Mapping[str, str],
-    override_env: Mapping[str, str],
-    generated_env: Mapping[str, str],
-    base_label: str,
-    override_label: str,
-    generated_label: str,
-    profile_id: str,
-) -> RuntimeSetting:
-    """THE outputd period derivation: operator env, lab override, DAC floor.
-
-    One derivation with two callers — :func:`build_audio_runtime_plan`'s
-    settings list and the lab-override/floor explain paths — so a consumer that
-    only needs the plan's INTENDED period cannot answer it differently. What
-    outputd will actually load is :func:`outputd_period_frames_as_loaded`.
-    """
-    return resolve_profile_floor_int(
-        key=OUTPUTD_PERIOD_KEY,
-        default=DEFAULT_OUTPUTD_PERIOD_FRAMES,
-        floor_value=getattr(
-            latency_floor_for(profile_id) if profile_id else None,
-            "outputd_period_frames",
-            None,
-        ),
-        base_env=base_env,
-        override_env=override_env,
-        generated_env=generated_env,
-        base_label=base_label,
-        override_label=override_label,
-        generated_label=generated_label,
-        profile_id=profile_id,
     )
 
 
