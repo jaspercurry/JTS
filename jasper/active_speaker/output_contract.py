@@ -173,16 +173,14 @@ def _main_layout(groups: Iterable[SpeakerGroup]) -> str:
     return "unknown"
 
 
-def rear_cabinet_channels(contract: OutputContract) -> CardioidCabinet | None:
-    """The one cabinet a rear calibration document describes, from the SAVED
-    topology rather than a preset."""
-    cabinets = cardioid_cabinets(
+def rear_cabinets(contract: OutputContract) -> dict[str, CardioidCabinet]:
+    """Each side's cardioid cabinet from the SAVED topology rather than a
+    preset, or ``{}`` (ADR-0481)."""
+    return cardioid_cabinets(
         (item.speaker_group_id, item.role, item.output_variant, int(item.physical_output_index))
         for item in contract.roleful_assignments
         if item.physical_output_index is not None
     )
-    # ADR-0318: one document, one mono cabinet.
-    return next(iter(cabinets.values())) if len(cabinets) == 1 else None
 
 
 def classify_output_contract(topology: OutputTopology) -> OutputContract:

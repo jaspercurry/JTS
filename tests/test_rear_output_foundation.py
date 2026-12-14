@@ -561,6 +561,44 @@ def test_a_take_that_names_the_rear_lifts_only_its_mute():
             if "as_out2_rear_pending_mute" not in (step.get("names") or [])] == take["pipeline"]
 
 
+@pytest.mark.parametrize("tamper", [None, "missing", "differs"])
+def test_the_verifier_proves_each_sides_stage(tamper):
+    """A stereo graph passes only when both sides carry the stage the one document compiles to."""
+    _, topology, text = _cardioid_baseline(layout="stereo")
+    payload = yaml.safe_load(text)
+    if tamper == "missing":
+        _, steps = _side_stage(payload, 5)
+        payload["pipeline"] = [step for step in payload["pipeline"] if step not in steps]
+    elif tamper == "differs":
+        payload["filters"]["rear_out5_bass_gain"]["parameters"]["gain"] = -1.0
+    result = _classify(topology, _reserialized(text, payload), document=_rear_document())
+    assert result.allowed == (tamper is None), result.issues
+    if tamper:
+        assert "rear_stage_unproven" in {issue["code"] for issue in result.issues}
+
+
+def _rear_pair_with_sub() -> tuple[ActiveSpeakerPreset, OutputTopology]:
+    preset, topology = _rear_pair("mono")
+    raw, saved = preset.to_dict(), topology.to_dict()
+    raw["local_subwoofer"] = {"physical_output_index": 3, "label": "Sub"}
+    saved["speaker_groups"].append({"id": "sub", "label": "Subwoofer", "kind": "subwoofer", "mode": "subwoofer",
+                                    "channels": [{"role": "subwoofer", "physical_output_index": 3}]})
+    saved["routing"]["subwoofer_group_ids"] = ["sub"]
+    return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(saved)
+
+
+def test_a_local_subwoofer_does_not_stop_the_rear_stage():
+    """A subwoofer is not a side (ADR-0481): the cabinet's stage plays and the verifier proves it."""
+    preset, topology = _rear_pair_with_sub()
+    text = emit.emit_active_speaker_baseline_config(
+        preset, playback_device=ACTIVE_PCM, rear_calibration=_rear_document())
+    payload = yaml.safe_load(text)
+    assert _mixer_names(payload)[-2:] == list(rear_stage_mixer_names(2))
+    assert "as_out2_rear_pending_mute" not in payload["filters"]
+    result = _classify(topology, text, document=_rear_document())
+    assert result.allowed, result.issues
+
+
 @pytest.mark.parametrize("layout", ["mono", "stereo"])
 def test_the_emitted_baseline_absorbs_the_stages_peak_and_one_margin(layout):
     """The sides do not sum electrically: two stages charge what one does (ADR-0481)."""
