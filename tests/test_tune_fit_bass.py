@@ -16,7 +16,7 @@ import pytest
 
 from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME
 from jasper.active_speaker.measurement_programs import PURPOSE_REFERENCE, preset
-from jasper.active_speaker.rear_calibration import KIND, SCHEMA, chain, combo, flat_shelf
+from jasper.active_speaker.rear_calibration import KIND, SCHEMA, chain, combo
 from jasper.cli import tune
 
 from tests.active_speaker_fixtures import _full_range_stereo
@@ -109,7 +109,8 @@ def _rear(bass_gain_db: float, *, muted: bool = False) -> dict[str, Any]:
     """A rear stage whose bass branch is in phase, ``bass_gain_db`` by a flat shelf, under a 114 Hz LR4 low-pass; the
     cancellation branch muted. Far below 114 Hz the rear woofer's channel runs ``bass_gain_db`` over the front's."""
     return {"kind": KIND, "schema": SCHEMA, "sample_rate_hz": 48000, "direct_allpass": [{"freq": 300.0, "q": 0.7}],
-            "rear": {"bass": chain(0.0, 0.0, [combo("LinkwitzRileyLowpass", 114.0, 4), flat_shelf(bass_gain_db)]),
+            "rear": {"bass": chain(0.0, 0.0, [combo("LinkwitzRileyLowpass", 114.0, 4), {"type": "Biquad", "parameters": {
+                "type": "Lowshelf", "freq": 16000.0, "q": 0.7071, "gain": bass_gain_db}}]),
                      "cancellation": {**chain(0.0, 1.0, [], inverted=True), "muted": True}},
             "rear_muted": muted, "basis": {}}
 
