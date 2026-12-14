@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 from ...transit.bus import parse_bus_stops
 from ...config import Config
-from jasper.platform.env_load import parse_bool_value
+from jasper.platform.env_load import bounded_env_int, parse_bool_value
+from jasper.platform.paths import WAKE_EVENTS_DIR
+from jasper.service_state.wake_events import DEFAULT_MAX_AUDIO_BYTES
 from ...transit._mta_stations import stations_by_id
 from ...voice.catalog import (
     PROVIDER_IDS_MANIFEST_FILE,
@@ -61,6 +63,13 @@ REASON_WAKE_STORAGE_UNAVAILABLE = "wake_event_storage_unavailable"
 REASON_WAKE_STORAGE_DISABLED = "wake_event_storage_disabled"
 REASON_WAKE_STORAGE_DEGRADED = "wake_event_storage_degraded"
 REASON_WAKE_STORAGE_HEALTHY = "wake_event_storage_healthy"
+REASON_WAKE_STORAGE_OVER_CAP = "wake_event_storage_over_cap"
+
+# Headroom over the audio cap for the SQLite DB (~9 MB/year) and overshoot
+# before a retention sweep; past it the ring's reaper is stuck.
+_WAKE_EVENTS_DB_ALLOWANCE_BYTES = 300 * 1024 * 1024
+# Bounds the doctor's walk of a pathological directory.
+_WAKE_EVENTS_WALK_MAX_ENTRIES = 50_000
 
 REASON_SPEND_CAP_DISABLED = "spend_cap_disabled"
 REASON_SPEND_CAP_NO_USAGE = "spend_cap_no_usage_recorded"
@@ -399,19 +408,54 @@ def _voice_tool_packs_runtime() -> list[dict] | None:
     return packs if isinstance(packs, list) else None
 
 
+def _wake_events_disk_bytes(root: Path) -> int:
+    """Bytes of the files directly under ``root`` (the ring is flat), over at
+    most ``_WAKE_EVENTS_WALK_MAX_ENTRIES`` entries; 0 when absent."""
+    total = 0
+    try:
+        with os.scandir(root) as entries:
+            for n, entry in enumerate(entries):
+                if n >= _WAKE_EVENTS_WALK_MAX_ENTRIES:
+                    break
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return total
+
+
 @doctor_check(label="wake-event storage")
 def check_wake_event_storage() -> CheckResult:
     label = "wake-event storage"
     if (skip := _voice_gated_skip(label)) is not None:
         return skip
+    cap = bounded_env_int(
+        "JASPER_WAKE_EVENTS_MAX_AUDIO_BYTES", DEFAULT_MAX_AUDIO_BYTES, lo=1, hi=2**62,
+    )
+    on_disk = _wake_events_disk_bytes(
+        Path(os.environ.get("JASPER_WAKE_EVENTS_DIR", WAKE_EVENTS_DIR)),
+    )
+    disk: dict[str, str | int | float | bool | None] = {
+        "on_disk_bytes": on_disk,
+        "warn_bytes": cap + _WAKE_EVENTS_DB_ALLOWANCE_BYTES,
+    }
+    if on_disk >= cap + _WAKE_EVENTS_DB_ALLOWANCE_BYTES:
+        return CheckResult(
+            label, "warn", "Wake-event storage is well past its audio cap.",
+            reason=REASON_WAKE_STORAGE_OVER_CAP, evidence=disk,
+            remedy="Check the ring reaper: journalctl -u jasper-voice (wake_events lines).",
+        )
     voice = _voice_runtime()
     if voice is None or "wake_event_store" not in voice:
         return CheckResult(label, "skipped", "Runtime status unavailable.",
-                           reason=REASON_WAKE_STORAGE_UNAVAILABLE)
+                           reason=REASON_WAKE_STORAGE_UNAVAILABLE, evidence=disk)
     store = voice["wake_event_store"]
     if not isinstance(store, dict) or not store.get("accepting"):
         return CheckResult(label, "warn", "Wake events are not being recorded.",
-                           reason=REASON_WAKE_STORAGE_DISABLED)
+                           reason=REASON_WAKE_STORAGE_DISABLED, evidence=disk)
     discarded = store["discarded_work"]
     errors = store["write_errors"]
     pending, size = store["pending_work"], store["pending_bytes"]
@@ -423,6 +467,7 @@ def check_wake_event_storage() -> CheckResult:
         label, "warn" if degraded else "ok",
         f"{pending} pending ({size} bytes); {discarded} discarded; {errors} storage errors.",
         reason=REASON_WAKE_STORAGE_DEGRADED if degraded else REASON_WAKE_STORAGE_HEALTHY,
+        evidence=disk,
     )
 
 
