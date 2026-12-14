@@ -105,7 +105,9 @@ APPLIED_TUNE = {"active": True, "status": "ready", "applied_crossover": {"valid"
     pytest.param(_status({"status": "complete", "run": {"status": "complete"}}), "finished",
                  ["done", "done", "done", "active"], id="finished_run"),
     pytest.param(_status({"status": "failed", "run": {"fault": "clipped"}}), "finished",
-                 ["done", "done", "done", "active"], id="failed_run"),
+                 ["done", "done", "active", "pending"], id="failed_run"),
+    pytest.param(_status({"status": "complete", "run": {"status": "partial", "fault": REASON_LOCATE_FAILED}}),
+                 "finished", ["done", "done", "active", "pending"], id="unfinished_round"),
     pytest.param(_status({**LIVE, "run": {"fault": "agc_behavioral_fail"}}), "finished",
                  ["done", "done", "active", "pending"], id="live_run_with_a_fault"),
     pytest.param(_status({**LIVE, "run": {"fault": "capture_overrun"}}), "finished",
@@ -270,7 +272,7 @@ def test_retaking_a_failure_requires_a_live_run(capture_status, expected_action)
     assert action.get("id") == expected_action
     assert env["terminal_status"] == (None if expected_action else "failed")
     assert env["capture"] == (capture if expected_action else None)
-    assert [nudge["code"] for nudge in env["nudges"]] == ([] if expected_action else ["run_ended"])
+    assert [nudge["code"] for nudge in env["nudges"]] == ([] if expected_action else ["run_failed"])
 
 
 @pytest.mark.parametrize("terminal, fault", [

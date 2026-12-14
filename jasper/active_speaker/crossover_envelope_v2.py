@@ -200,10 +200,9 @@ def _failure_envelope(code: str, status: Mapping[str, Any]) -> dict[str, Any]:
     capture = as_mapping(status.get("capture"))
     live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
     return _envelope(
-        screen="finished", active_step="measure" if live else "done", terminal_status=None if live else CAPTURE_FAILED,
+        screen="finished", active_step="measure", terminal_status=None if live else CAPTURE_FAILED,
         verdict=_failure_verdict(code, status),
-        nudges=[] if live else [{"code": "run_ended", "severity": "info", "text":
-            RUN_ENDED}],
+        nudges=[] if live else [{"code": "run_failed", "severity": "info", "text": ROUND_UNFINISHED}],
         next_action=_failure_action(code, live), status=status, advertise_capture=live,
     )
 
