@@ -923,18 +923,16 @@ _CAMILLA_PARK_RECORD = (
         (None, "inactive", "ok", ""),
         (_CAMILLA_PARK_RECORD, "inactive",
          "fail", audio_runtime_camilla.REASON_CAMILLA_GRAPH_PARKED),
-        (_CAMILLA_PARK_RECORD, "active",
-         "warn", audio_runtime_camilla.REASON_CAMILLA_PARK_RECORD_STALE),
+        (_CAMILLA_PARK_RECORD, "active", "ok", ""),
     ],
-    ids=["no-record", "parked-unit-inactive", "stale-unit-active"],
+    ids=["no-record", "parked-unit-inactive", "recovering-unit-active"],
 )
 def test_camilla_recover_park_verdicts(
     tmp_path, monkeypatch, record, active, status, reason,
 ):
-    """The three cells record-present crossed with unit-active: no record is
-    healthy; a record while camilla is NOT active is a real park (fail); a
-    record that survives while camilla IS active is stale (warn), mirroring
-    outputd's ``check_outputd_failure_reconcile_park`` (#4930)."""
+    """No record is healthy; a record while camilla is NOT active is a park
+    (fail); a record while camilla IS active is a recovery the next sweep
+    clears (ok)."""
     result = _camilla_recover_park_check(
         monkeypatch, tmp_path, record=record, active=active,
     )

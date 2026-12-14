@@ -620,8 +620,8 @@ def camilla_stopped_verdict(raw_state: Any) -> tuple[str, str] | None:
     `check_camilla_service`, which fails on the same fact.
 
     Reads :func:`jasper.platform.service_units.unit_not_running`, wider than a bare
-    `failed` check on purpose: a clean stop and a jasper-camilla-recover park
-    (#2163, ADR-0175) both count, because CamillaDSP — unlike jasper-outputd's
+    `failed` check on purpose: a clean stop and a park (#2163, ADR-0487)
+    both count, because CamillaDSP — unlike jasper-outputd's
     missing-DAC `ExecCondition` or jasper-voice's `voice-input-absent` marker —
     has no `Condition*`/`ExecCondition` of its own and runs `Restart=always`.
 

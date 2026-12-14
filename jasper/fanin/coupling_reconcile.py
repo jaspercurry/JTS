@@ -223,8 +223,7 @@ def _stop_camilla(reason: str) -> tuple[bool, str]:
 def _start_camilla(reason: str) -> tuple[bool, str]:
     """Start jasper-camilla through the broker after fan-in is back up. (ok, detail).
 
-    Mirrors the fan-in -> camilla order ``jasper-camilla-recover`` uses: fan-in's
-    ring/pipe writer must be re-attached before CamillaDSP re-opens its capture,
+    Fan-in's ring/pipe writer must be re-attached before CamillaDSP re-opens its capture,
     so this runs AFTER the ``Type=notify`` fan-in restart has returned.
 
     Bounded by :data:`source_intent_units._CAMILLA_START_TIMEOUT_SEC`, which

@@ -16,8 +16,7 @@
 #   - File sink path ABSENT (snapserver stopped; its RuntimeDirectory
 #     reaped) -> "Playback error: No such file or directory" + CLEAN
 #     exit 0. With Restart=always + RestartSec=2 + StartLimitBurst=5/60s,
-#     that would exhaust the burst and invoke the bounded non-rebooting
-#     jasper-camilla-recover path repeatedly as operators retry the graph.
+#     that would exhaust the burst and park the unit failed.
 #   - FIFO present, NO reader -> camilladsp blocks in open(2) and the
 #     blocked open is not interrupted by SIGTERM (alive-but-silent).
 #

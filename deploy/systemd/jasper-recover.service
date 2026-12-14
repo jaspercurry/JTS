@@ -1,13 +1,13 @@
 [Unit]
 Description=Record and start again every failed JTS unit of interest (ADR-0487)
-# The installer stops and starts units itself.
-ConditionPathExists=!/run/jasper-install/in_progress
+# No ConditionPathExists= on the install marker: a run a condition skips never
+# becomes active, so OnUnitActiveSec= may not re-arm. The script checks it.
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/jasper-recover --sweep
-# 4 evidence captures x 5 s, plus one systemctl call per unit.
-TimeoutStartSec=60
+# Up to 15 s per failed unit's start, plus 4 evidence captures x 5 s.
+TimeoutStartSec=5min
 CPUWeight=20
 Nice=10
 IOSchedulingClass=idle

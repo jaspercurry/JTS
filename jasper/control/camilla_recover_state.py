@@ -22,14 +22,14 @@ UNIT = "jasper-camilla.service"
 def snapshot() -> dict[str, Any]:
     """Fail-soft verdict: ``absent``, ``unreadable``, ``unintelligible`` or
     ``present`` (``parked: True``, with ``reason``/``detail``/``action``/
-    ``re_arm``/``parked_utc``/``parked_at``). ``last_park`` is always ``None``:
-    a recovered unit's record is deleted and its journal line is the history.
+    ``re_arm``/``parked_utc``/``parked_at``). A recovered unit's record is
+    deleted; its ``event=recovery.recovered`` journal line is the history.
 
     Never raises.
     """
     record = park_record.read_unit(UNIT)
     if record["status"] != "present":
-        return {**record, "last_park": None}
+        return record
     kind = record["kind"]
     if kind == "deliberate":
         action = (
@@ -57,5 +57,4 @@ def snapshot() -> dict[str, Any]:
         "re_arm": re_arm,
         "parked_utc": parked_utc,
         "parked_at": parse_utc_iso(parked_utc) if parked_utc else None,
-        "last_park": None,
     }

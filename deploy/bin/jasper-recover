@@ -13,6 +13,10 @@
 #                            of interest; retire the record of a unit that has
 #                            stayed active for RECOVERED_AFTER_SEC.
 #
+# The park kind is derived from the unit's current exit on every pass; the
+# record only reports what the last pass saw, and recovery never depends on
+# being able to write it.
+#
 # Never calls reset-failed: a plain start succeeds once the start-limit window
 # has passed, and a refused start is retried by the next sweep. That also keeps
 # fan-in's and outputd's start-rate counts intact (ADR-0409). Always exits 0,
@@ -24,15 +28,22 @@ PARK_DIR="${JASPER_PARK_DIR:-/run/jasper-park}"
 PROC_UPTIME="${JASPER_PROC_UPTIME:-/proc/uptime}"
 ASOUND_ROOT="${JASPER_ASOUND_ROOT:-/proc/asound}"
 DEV_SND_ROOT="${JASPER_DEV_SND_ROOT:-/dev/snd}"
+INSTALL_MARKER="${JASPER_INSTALL_IN_PROGRESS_MARKER:-/run/jasper-install/in_progress}"
+# A unit this install placed or changed has its file or a drop-in here.
+INSTALL_UNIT_DIR=/etc/systemd/system/
 RECOVERED_AFTER_SEC=60
+# Seconds: a start still running after this counts as a retry (exit 124).
+START_TIMEOUT_SEC=15
+LOCK_WAIT_SEC=30
 # Per evidence capture: seconds, and journal lines.
 CAPTURE_TIMEOUT_SEC=5
 CAPTURE_MAX_LINES=200
 
-# Third-party daemons JTS ships a unit or a restart drop-in for.
-THIRD_PARTY_UNITS=" shairport-sync.service nqptp.service librespot.service bt-agent.service bluealsa.service bluealsa-aplay.service nginx.service "
-# jasper-* oneshots that are idempotent observe-plan-apply passes.
+# The only oneshots swept: idempotent observe-plan-apply passes that leave
+# every source or remote mic off when a boot pass fails.
 REPEATABLE_ONESHOTS=" jasper-source-intent-reconcile.service jasper-accessory-reconcile.service "
+
+WRITE_FAILED_LOGGED=0
 
 log() {
     echo "event=recovery.$*" >&2
@@ -41,25 +52,39 @@ log() {
 # `systemctl show` for one unit into the PROP_<Name> variables.
 read_unit() {
     PROP_ActiveState="" PROP_Result="" PROP_ExecMainStatus="" PROP_Type=""
-    PROP_ActiveEnterTimestampMonotonic=""
+    PROP_ActiveEnterTimestampMonotonic="" PROP_LoadState="" PROP_FragmentPath=""
+    PROP_DropInPaths=""
     local key value
     while IFS='=' read -r key value; do
         case "$key" in
-            ActiveState|Result|ExecMainStatus|Type|ActiveEnterTimestampMonotonic)
+            ActiveState|Result|ExecMainStatus|Type|ActiveEnterTimestampMonotonic|LoadState|FragmentPath|DropInPaths)
                 printf -v "PROP_${key}" '%s' "$value" ;;
         esac
     done < <(systemctl show -p ActiveState -p Result -p ExecMainStatus -p Type \
-        -p ActiveEnterTimestampMonotonic -- "$1" 2>/dev/null)
+        -p ActiveEnterTimestampMonotonic -p LoadState -p FragmentPath \
+        -p DropInPaths -- "$1" 2>/dev/null)
 }
 
-# Units the sweep owns. Its own units are oneshots and never match.
+# A loaded unit this install placed or changed. Masked and retired (not-found)
+# units are skipped, and so are this script's own units.
 eligible() {
-    local unit="$1"
-    case "$THIRD_PARTY_UNITS$REPEATABLE_ONESHOTS" in *" $unit "*) return 0 ;; esac
-    case "$unit" in
-        jasper-recover*) return 1 ;;
-        jasper-*.service) [[ "$PROP_Type" != oneshot ]] ;;
-        *) return 1 ;;
+    local unit="$1" path
+    [[ "$PROP_LoadState" == loaded ]] || return 1
+    case "$unit" in jasper-recover*) return 1 ;; esac
+    if [[ "$PROP_Type" == oneshot ]]; then
+        case "$REPEATABLE_ONESHOTS" in *" $unit "*) ;; *) return 1 ;; esac
+    fi
+    for path in "$PROP_FragmentPath" $PROP_DropInPaths; do
+        [[ "$path" == "$INSTALL_UNIT_DIR"* ]] && return 0
+    done
+    return 1
+}
+
+# 78 config refusal, 66 no input (ADR-0340): not retried until the exit changes.
+current_kind() {
+    case "$PROP_ExecMainStatus" in
+        78|66) echo deliberate ;;
+        *) echo crash ;;
     esac
 }
 
@@ -67,32 +92,40 @@ record_path() {
     printf '%s/%s.json' "$PARK_DIR" "$1"
 }
 
+json_string() {
+    local s="${1//\\/\\\\}"
+    printf '"%s"' "${s//\"/\\\"}"
+}
+
 write_record() {
     local unit="$1" parked_utc="$2" result="$3" exit_status="$4" kind="$5" retries="$6"
     local path tmp
     path="$(record_path "$unit")"
     tmp="${path}.tmp.$$"
-    mkdir -p -- "$PARK_DIR" 2>/dev/null || true
-    if ! printf '{"unit":"%s","parked_utc":"%s","result":"%s","exit_status":%d,"kind":"%s","retries":%d}\n' \
-            "$unit" "$parked_utc" "$result" "$exit_status" "$kind" "$retries" >"$tmp" 2>/dev/null \
-        || ! mv -f -- "$tmp" "$path" 2>/dev/null; then
-        rm -f -- "$tmp" 2>/dev/null
-        log record_write_failed "unit=${unit}"
+    mkdir -p -- "$PARK_DIR" 2>/dev/null
+    if printf '{"unit":%s,"parked_utc":"%s","result":%s,"exit_status":%d,"kind":"%s","retries":%d}\n' \
+            "$(json_string "$unit")" "$parked_utc" "$(json_string "$result")" \
+            "$exit_status" "$kind" "$retries" >"$tmp" 2>/dev/null \
+        && mv -f -- "$tmp" "$path" 2>/dev/null; then
+        return 0
+    fi
+    rm -f -- "$tmp" 2>/dev/null
+    if (( WRITE_FAILED_LOGGED == 0 )); then
+        WRITE_FAILED_LOGGED=1
+        log "record_write_failed unit=${unit}"
     fi
 }
 
 # Sets REC_<key> from a record this script wrote.
 read_record() {
     local text field
-    REC_parked_utc="" REC_result="" REC_exit_status=0 REC_kind="" REC_retries=0
-    [[ -r "$1" ]] || return 1
+    REC_parked_utc="" REC_kind="" REC_retries=0
+    [[ -f "$1" && -r "$1" ]] || return 1
     text="$(<"$1")"
-    for field in parked_utc result kind; do
+    for field in parked_utc kind; do
         [[ "$text" =~ \"${field}\":\"([^\"]*)\" ]] && printf -v "REC_${field}" '%s' "${BASH_REMATCH[1]}"
     done
-    for field in exit_status retries; do
-        [[ "$text" =~ \"${field}\":([0-9]+) ]] && printf -v "REC_${field}" '%s' "${BASH_REMATCH[1]}"
-    done
+    [[ "$text" =~ \"retries\":([0-9]+) ]] && REC_retries="${BASH_REMATCH[1]}"
     return 0
 }
 
@@ -153,27 +186,33 @@ class_action() {
     esac
 }
 
-# A failed unit with no record: record it, then run its class action.
+# Record a failed unit under its current kind. A record of another kind, or
+# none, starts a fresh park: new stamp, retries 0, the class action again.
+# Sets KIND, PARKED_UTC and RETRIES.
 park() {
-    local unit="$1" kind=crash
-    case "$PROP_ExecMainStatus" in
-        # 78 config refusal, 66 no input (ADR-0340): retried only when the cause changes.
-        78|66) kind=deliberate ;;
-    esac
-    write_record "$unit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PROP_Result" \
-        "${PROP_ExecMainStatus:-0}" "$kind" 0
+    local unit="$1"
+    KIND="$(current_kind)"
+    if read_record "$(record_path "$unit")" && [[ "$REC_kind" == "$KIND" ]]; then
+        PARKED_UTC="$REC_parked_utc" RETRIES="$REC_retries"
+        return 0
+    fi
+    PARKED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)" RETRIES=0
+    write_record "$unit" "$PARKED_UTC" "$PROP_Result" "${PROP_ExecMainStatus:-0}" "$KIND" 0
     log "parked unit=${unit} result=${PROP_Result} exit=${PROP_ExecMainStatus}"
     class_action "$unit"
 }
 
 retry() {
-    local unit="$1" path
-    path="$(record_path "$unit")"
-    read_record "$path" || return 0
-    [[ "$REC_kind" == crash ]] || return 0
-    systemctl start --no-block -- "$unit" >/dev/null 2>&1
-    write_record "$unit" "$REC_parked_utc" "$REC_result" "$REC_exit_status" crash $((REC_retries + 1))
-    log "retry unit=${unit} retries=$((REC_retries + 1))"
+    local unit="$1" rc
+    timeout "$START_TIMEOUT_SEC" systemctl start -- "$unit" >/dev/null 2>&1
+    rc=$?
+    if (( rc != 0 && rc != 124 )); then
+        log "retry_refused unit=${unit} rc=${rc}"
+        return 0
+    fi
+    RETRIES=$((RETRIES + 1))
+    write_record "$unit" "$PARKED_UTC" "$PROP_Result" "${PROP_ExecMainStatus:-0}" crash "$RETRIES"
+    log "retry unit=${unit} retries=${RETRIES}"
 }
 
 retire_recovered() {
@@ -193,7 +232,21 @@ retire_recovered() {
     done
 }
 
+# One run at a time, so the edge and the sweep never park one unit twice. An
+# unusable directory or a lock held too long does not stop recovery.
+take_lock() {
+    mkdir -p -- "$PARK_DIR" 2>/dev/null
+    if ! { exec 8>"${PARK_DIR}/.lock"; } 2>/dev/null || ! flock -w "$LOCK_WAIT_SEC" 8 2>/dev/null; then
+        log "lock_unavailable dir=${PARK_DIR}"
+    fi
+}
+
 sweep() {
+    if [[ -e "$INSTALL_MARKER" ]]; then
+        log "sweep_skipped reason=install_in_progress"
+        return 0
+    fi
+    take_lock
     retire_recovered
     local unit _rest
     while read -r unit _rest; do
@@ -201,17 +254,18 @@ sweep() {
         read_unit "$unit"
         [[ "$PROP_ActiveState" == failed ]] || continue
         eligible "$unit" || continue
-        [[ -e "$(record_path "$unit")" ]] || park "$unit"
-        retry "$unit"
+        park "$unit"
+        [[ "$KIND" == crash ]] && retry "$unit"
     done < <(systemctl list-units --state=failed --type=service --plain --no-legend --no-pager 2>/dev/null)
 }
 
 edge() {
     local unit="$1"
+    take_lock
     read_unit "$unit"
     # OnFailure= also fires on each crash the restart burst absorbs.
     [[ "$PROP_ActiveState" == failed ]] || return 0
-    [[ -e "$(record_path "$unit")" ]] || park "$unit"
+    park "$unit"
 }
 
 case "${1:-}" in
