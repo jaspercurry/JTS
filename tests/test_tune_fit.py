@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jts-tune fit room``: code fits room filters to the model's brief; ``check`` judges what it wrote."""
+"""``jts-tune fit room`` and ``fit rear``: code fits a stage to the model's brief; ``check`` judges what it wrote."""
 
 from __future__ import annotations
 
@@ -34,15 +34,19 @@ from jasper.active_speaker.crossover_v2.room_analysis import room_composition
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs
 from jasper.active_speaker.graph.bass_extension import desired_graph_approved, prove_desired_graph
 from jasper.active_speaker.measured_crossover_candidate import (
-    candidate_room_peqs, compile_candidate_config, prove_candidate_config,
+    REAR_TOPOLOGY_UNSUPPORTED, candidate_room_peqs, compile_candidate_config, prove_candidate_config,
 )
 from jasper.active_speaker.measurement_emit import compile_tuning_graph
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT
+from jasper.active_speaker.rear_calibration import read_rear_calibration
+from jasper.active_speaker.rear_recipe import REAR_RECIPE_GEOMETRY_UNDECLARED
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
+from jasper.audio_measurement import measurement_geometry
+from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.room_limits import admit_boost
-from jasper.cli import tune
+from jasper.cli import tune, tune_document, tune_fit
 from jasper.cli.tune_fit import ALIGNMENT_BRIEF, _alignment_brief
 from jasper.platform.biquad import PeqFilter, total_positive_boost_db
 
@@ -56,6 +60,7 @@ from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_mani
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_crossover_v2_room_prescription import _room_median
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION
+from tests.test_rear_output_foundation import _one_sided_stereo_cardioid, _rear_pair
 
 SEATS = 5
 
@@ -374,3 +379,70 @@ def test_a_dip_judged_at_another_dips_bottom_names_that_bottom(capsys, tmp_path,
     _, schema = _run(capsys, "schema", "room", "--round", str(bank))
     rows = {row["freq_hz"]: row["evaluated_at_hz"] for row in schema["advisory_thresholds"]["admit_boost"]}
     assert rows == {deep_hz: deep_hz, shallow_hz: deep_hz}
+
+
+#: The worked cabinet of ADR-0479: 0.20 m wide, 0.35 m high, 0.22 m deep, no toe-in, 0.3 m from the wall.
+_CABINET = DeclaredGeometry(speaker_height_m=0.84, mic_height_m=0.84, distance_m=2.0, cabinet_width_m=0.2,
+                            cabinet_height_m=0.35, cabinet_depth_m=0.22, toe_in_degrees=0.0, cabinet_back_wall_m=0.3)
+
+
+def _declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, geometry: DeclaredGeometry | None = _CABINET,
+              topology: Any = None) -> None:
+    """A mono cardioid speaker (or ``topology``) whose declared rig is ``geometry``, its declared tune the base."""
+    preset, cardioid = _rear_pair("mono")
+    for module in (tune_fit, tune_document):
+        monkeypatch.setattr(module, "load_output_topology", lambda: topology or cardioid)
+    base_is(monkeypatch, _candidate(preset=preset))
+    path = tmp_path / "measurement_geometry.json"
+    monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(path))
+    if geometry is not None:
+        geometry.save(path)
+
+
+def test_fit_rear_writes_the_cabinets_recipe_that_check_accepts(capsys, tmp_path, monkeypatch):
+    """No round, no microphone, no hand edit: the declared cabinet gives the brief, the section, and a verdict."""
+    _declared(tmp_path, monkeypatch)
+    out = tmp_path / "tune.json"
+    code, fitted = _run(capsys, "fit", "rear", "--out", str(out))
+    assert code == 0
+    assert {key: one["value"] for key, one in fitted["brief"].items()} == {
+        "path_m": 0.426, "r": 1.0, "handover_hz": 100.0, "top_hz": 335.4851, "level_db": 0.0}
+    assert "brief" not in {one["from"] for one in fitted["brief"].values()}
+    assert (fitted["sides"], fitted["delay"], fitted["null_degrees"], fitted["advisories"]) == (
+        1, {"ms": 1.25, "samples": 60}, 180.0, [])
+    section = json.loads(out.read_text())["sections"]["rear_calibration"]
+    assert section == fitted["rear_calibration"]
+    read_rear_calibration(section, sample_rate=section["sample_rate_hz"])
+    code, verdict = _run(capsys, "check", str(out))
+    assert (code, verdict["sections"]["rear_calibration"]["status"]) == (0, "accepted")
+
+
+def test_a_brief_field_replaces_the_recipes_number_and_says_so(capsys, tmp_path, monkeypatch):
+    _declared(tmp_path, monkeypatch)
+    code, fitted = _run(capsys, "fit", "rear", "--brief", '{"r": 0.6}')
+    assert code == 0
+    assert fitted["brief"]["r"] == {"value": 0.6, "from": "brief"}
+    assert fitted["brief"]["path_m"]["from"] != "brief"
+    assert (fitted["brief"]["top_hz"]["value"], fitted["delay"], fitted["null_degrees"]) == (
+        400.0, {"ms": 0.75, "samples": 36}, 126.9)
+
+
+@pytest.mark.parametrize("geometry,topology,brief,expected", [
+    pytest.param(replace(_CABINET, cabinet_width_m=None), None, None,
+                 (1, REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": ["cabinet_width_m"]}), id="cabinet_width_undeclared"),
+    pytest.param(_CABINET, _active_topology("mono", "active_2_way"), None,
+                 (1, REAR_TOPOLOGY_UNSUPPORTED, {}), id="not_a_cardioid_speaker"),
+    pytest.param(_CABINET, _one_sided_stereo_cardioid()[1], None,
+                 (1, REAR_TOPOLOGY_UNSUPPORTED, {}), id="one_side_not_a_cabinet"),
+    pytest.param(_CABINET, None, '{"top_hz": 0}', (2, "fit_brief_malformed", {"field": "top_hz"}), id="brief_malformed"),
+])
+def test_fit_rear_refuses_by_code(capsys, tmp_path, monkeypatch, geometry, topology, brief, expected):
+    _declared(tmp_path, monkeypatch, geometry, topology)
+    code, refused = _run(capsys, "fit", "rear", *(("--brief", brief) if brief else ()))
+    assert (code, refused["code"]) == expected[:2]
+    assert refused.get("evidence", {}).items() >= expected[2].items()
+    if expected[1] == REAR_RECIPE_GEOMETRY_UNDECLARED:
+        # set replaces the whole file: the call keeps each declared value and asks for the missing one.
+        words = shlex.split(refused["next"][0]["call"])
+        assert words[words.index("--cabinet-width-mm") + 1] == "<mm>"
+        assert words[words.index("--cabinet-depth-mm") + 1] == "220"

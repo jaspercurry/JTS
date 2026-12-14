@@ -760,7 +760,7 @@ def _pair_document(
     ceiling = room_ceiling(profile)
     section, _reason = _saved_rear_section(profile)
     stage = rear_operating_facts(section)
-    # The arrival gap reads no band narrower than its minimum, as the computed seed's can be. See ADR-0438.
+    # The arrival gap reads no band narrower than its minimum, as the recipe's can be. See ADR-0438.
     gap_band = stage["band_hz"] if stage["band_hz"] and (
         stage["band_hz"][1] - stage["band_hz"][0] >= ARRIVAL_GAP_MIN_BAND_HZ) else None
     positions: dict[str, Any] = {}

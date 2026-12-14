@@ -87,9 +87,9 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 @pytest.mark.parametrize("layout,rear,digest", [
     ("mono", False, "0b489e3e6d9b093db6bbefb77079db2cf6d72322b32b9aaa5960a5fb12d8dbbd"),
-    ("mono", True, "711865f3c04c971bb806f5806bee0f190a57e977c04fc69c6ae9e32bcc00311c"),
+    ("mono", True, "4eaf2b23606f018262d5fd7c5d2ec648a39e3295a44a916dde309b77e6bc2265"),
     ("stereo", False, "5d42b0acaede7c5bb0108e94f247dd4c77b6fb7add9c386293dd5e758fc1610a"),
-    ("stereo", True, "caf589866a24696054106f856c1c4c1b43e693c2c0809429e84db2dbe1f67618"),
+    ("stereo", True, "cac86baabab62c87eb21cd9a212077b2ac751c420b7e1bad4ac24fac79cbc895"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -1036,7 +1036,7 @@ def _gain(value):
     return lambda d: d["rear"]["bass"].update(gain_db=value)
 
 
-# Nyquist at the seed's 48 kHz; freq must stay strictly below it, a rule the schema cannot state.
+# Nyquist at the recipe's 48 kHz; freq must stay strictly below it, a rule the schema cannot state.
 _NYQUIST_HZ = 24000.0
 _HIGHPASS = {"type": "Highpass", "q": 0.7}
 
@@ -1098,15 +1098,15 @@ def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
     assert tune.main(["schema", "room", "--detail"]) == 0
     room_contract = json.loads(capsys.readouterr().out)["contract"]
     assert {"schema", "bounds"} <= set(rear) & set(room_contract)
-    # A contract that names no round reads no declaration, so its seed names each one.
-    assert rear["seed"] == unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": [
+    # A contract that names no round reads no declaration, so its recipe names each one.
+    assert rear["recipe"] == unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": [
         "cabinet_width_m", "cabinet_height_m", "cabinet_depth_m", "toe_in_degrees"]})
 
 
 @pytest.mark.parametrize("declared", [True, False], ids=["declared", "undeclared"])
 def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(tmp_path, capsys, monkeypatch, declared):
-    """The seed is the recipe of the round's banked cabinet and the base's sides; the bank's stored contract
-    digest carries the seed ``contract --round`` shows (ADR-0479)."""
+    """The contract's recipe is computed from the round's banked cabinet and the base's sides; the bank's stored
+    contract digest carries the recipe ``contract --round`` shows (ADR-0479)."""
     root = pair_round(tmp_path)
     geometry = DeclaredGeometry.load(root / "declared-geometry.json")
     if not declared:
@@ -1118,21 +1118,21 @@ def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(
     assert tune.main(["schema", "--detail", "--round", str(root)]) == 0
     rear = json.loads(capsys.readouterr().out)["contracts"]["rear"]
     if declared:
-        assert rear["seed"] == rear_recipe(geometry, sides=1, sample_rate=DEFAULT_SAMPLE_RATE)
+        assert rear["recipe"] == rear_recipe(geometry, sides=1, sample_rate=DEFAULT_SAMPLE_RATE)
     else:
-        assert rear["seed"] == unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": ["cabinet_width_m"]})
+        assert rear["recipe"] == unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": ["cabinet_width_m"]})
     assert packet[EVIDENCE_KEY]["contracts"]["rear"] == contract_digests({"rear": rear})["rear"]
     assert contract_currency(round_inputs(root))["contract_current"] is True
-    # The short answer starts the agent from the seed, the one document the rear door reads as it is.
+    # The short answer starts the agent from the recipe, the one document the rear door reads as it is.
     assert tune.main(["schema", "rear_calibration", "--round", str(root)]) == 0
     printed = capsys.readouterr().out
     short = json.loads(printed)
     assert len(printed.encode()) / 4 < 1500
     if declared:
-        assert short["example"] == rear["seed"]
+        assert short["example"] == rear["recipe"]
         rear_cal.read_rear_calibration(short["example"], sample_rate=DEFAULT_SAMPLE_RATE)
     else:
-        assert "example" not in short and short["seed"] == {"status": "unavailable", "reason": REAR_RECIPE_GEOMETRY_UNDECLARED}
+        assert "example" not in short and short["recipe"] == {"status": "unavailable", "reason": REAR_RECIPE_GEOMETRY_UNDECLARED}
 
 
 def test_a_room_whose_round_names_no_sides_prints_no_example():

@@ -11,8 +11,8 @@ Example: [`docs/examples/rear_calibration_electrical_example.json`](examples/rea
 
 ## Authoring path
 
-A document enters as the `rear_calibration` section of a `jts_prescription`
-document. `jts-tune save` banks it onto the document's `base` (a fingerprint;
+`jts-tune fit rear --out <document.json>` writes the `rear_calibration` section
+of a `jts_prescription` document from the declared cabinet. `jts-tune save` banks it onto the document's `base` (a fingerprint;
 left out, the tuning base); the existing baseline-profile apply
 (`jts-tune apply <fingerprint>`) is the only path that carries a banked
 candidate onto the box. See [ADR-0322](adr/0322-rear-calibration-is-a-candidate-section.md).
@@ -35,12 +35,12 @@ A pure delay of τ seconds at frequency f Hz has phase `-360 · f · τ` degrees
 **OPERATIONAL** (live code): document validation (`read_rear_calibration`);
 stage compile (`compile_rear_stage`), reachable via `jts-tune check <doc>
 --preview --round <pair round>` at the declared cabinet's outputs
-(`compiled_stage`); the seed in `jts-tune schema rear_calibration --round
-<round> --detail` (`seed`). The seed is computed from that round's declared
-cabinet size and toe-in (`rear_recipe.py`, ADR-0479).
+(`compiled_stage`); the recipe (`rear_recipe.py`, ADR-0479), which `fit rear`
+computes from the declared cabinet size and toe-in, and `jts-tune schema
+rear_calibration --round <round> --detail` shows as `recipe` for that round's.
 
-**PROVISIONAL** (computed, not measured): the seed. Its path constant comes from
-models; no real cabinet has confirmed it yet (ADR-0479).
+**PROVISIONAL** (computed, not measured): the recipe. Its path constant comes
+from models; no real cabinet has confirmed it yet (ADR-0479).
 
 **MEASURED:** the front/rear/both pair take reports `rear_polarity` and
 `arrival_gap` in `crossover_v2/rear_views.py`. See the Skill's

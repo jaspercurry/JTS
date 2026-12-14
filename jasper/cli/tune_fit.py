@@ -68,12 +68,16 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     named_take_id, prescription_sources,
     read_run_manifest, round_inputs, with_records,
 )
-from jasper.active_speaker.measured_crossover_candidate import ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError
+from jasper.active_speaker.measured_crossover_candidate import (
+    REAR_TOPOLOGY_UNSUPPORTED, ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError,
+)
 from jasper.active_speaker.measurement_programs import (
     PURPOSE_BASS, PURPOSE_REFERENCE, PURPOSE_SPEAKER, available_presets, preset,
 )
+from jasper.active_speaker.output_contract import topology_rear_cabinets
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.rear_calibration import RearCalibrationError
+from jasper.active_speaker.rear_recipe import BRIEF_DEFAULTS, null_degrees, rear_recipe, rear_recipe_advice
 from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_advisories
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
 from jasper.active_speaker.run_manifest import view_sets
@@ -82,13 +86,17 @@ from jasper.active_speaker.speaker_fit import (
 )
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
+from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
 from jasper.audio_measurement.timing_verification import timing_needs_hint
+from jasper.audio_routes.output_topology_store import load_output_topology
+from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 
 from ._refusal import (
     _ROUND_DIR_HELP, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answer, failed, help_from_rows, read_source_bytes, round_ref,
 )
+from .declare_geometry import set_words
 from .round_views._common import add_set_argument
 from .tune_document import (
     _BASE_HELP, _bound_room_median, _document_base, _document_evidence, _document_failure, _next, _on,
@@ -782,11 +790,61 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "topology"}, **fields, **written)
 
 
-#: Each stage's fitter, by the document section it fills; a stage adds its brief reader and fitter here, never a
+def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
+    """The rear document from the declared cabinet: every number is the recipe's (ADR-0479); the door judges it."""
+    sides = len(topology_rear_cabinets(load_output_topology()))
+    if not sides:
+        return failed(EXIT_REFUSED, REAR_TOPOLOGY_UNSUPPORTED, "this speaker has no cardioid cabinet",
+                      code=REAR_TOPOLOGY_UNSUPPORTED, next_call=((TUNE, "status"), "the programs this speaker offers"))
+    try:
+        geometry = load_declared_geometry()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return failed(EXIT_UNREADABLE, DECLARED_GEOMETRY_UNREADABLE, str(exc), code=DECLARED_GEOMETRY_UNREADABLE,
+                      next_call=((TUNE, "setup", "geometry", "set", "--help"), "the flags that declare it again"))
+    try:
+        recipe = rear_recipe(geometry, sides=sides, sample_rate=DEFAULT_SAMPLE_RATE, brief=raw_brief)
+    except BriefRefused as exc:
+        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
+                      evidence={"field": exc.field, **exc.failed},
+                      next_call=((TUNE, "fit", "rear", *_again(args)), "the recipe from the declared cabinet alone"))
+    if not is_available(recipe):
+        missing = recipe["detail"]["missing"]
+        return failed(EXIT_REFUSED, recipe["reason"], f"declare {', '.join(missing)}: the recipe computes from them",
+                      code=recipe["reason"], evidence=recipe["detail"],
+                      next_call=(set_words(geometry, missing), "declares the cabinet; set keeps each value shown"))
+    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+    basis = recipe["basis"]
+    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
+                                "rationale": f"{TUNE} fit rear, brief {_compact(raw_brief or {})}",
+                                "sections": {"rear_calibration": recipe}}
+    candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, None))
+    receipt = candidate.analysis["evidence"]["prescriptions"]["rear_calibration"]
+    out, written = _write_out(args, document, "rear_calibration")
+    delay_ms = recipe["rear"]["cancellation"]["delay_ms"]
+    root = ("--root", args.root) if args.root else ()
+    fields: dict[str, Any] = {
+        "stage": "rear", "sides": sides,
+        "brief": {key: {"value": basis[key], "from": "brief" if key in basis["overridden"] else source}
+                  for key, source in BRIEF_DEFAULTS.items()},
+        "delay": {"ms": delay_ms, "samples": round(delay_ms * recipe["sample_rate_hz"] / 1e3)},
+        "null_degrees": null_degrees(basis["r"]),
+        "rear_calibration": recipe,
+        "cost": {"program_charge_db": program_charge_db(candidate)},
+        "advisories": [*(one.to_dict() for one in rear_recipe_advice(basis, getattr(geometry, "cabinet_back_wall_m", None))),
+                       *receipt.get("advisories", [])],
+        "next": ([_next("check", str(out), *root, why="its verdict: check the fitted document")] if out else
+                 [_next("fit", "rear", *_again(args), *(("--brief", args.brief) if args.brief else ()),
+                        "--out", "<document.json>", why="write the fitted document, then check it")]),
+    }
+    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={}, out=out, line="", parameters={"stage": "rear"},
+                  **fields, **written)
+
+
+#: Each stage's fitter, by the stage it fits; a stage adds its brief reader and fitter here, never a
 #: second verb.
 STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room, "driver": _fit_driver,
                                                                "alignment": _fit_alignment, "bass": _fit_bass,
-                                                               "topology": _fit_topology}
+                                                               "topology": _fit_topology, "rear": _fit_rear}
 
 
 def _cmd_fit(args: argparse.Namespace) -> int:
@@ -827,6 +885,8 @@ _FIT_ROWS = {
                        question="How deep may the box play, what does each target cost, and what section does it make?"),
     "topology": CatalogRow(argv=_FIT_ARGV, avoid="a rank: the table has no best row; check judges the section",
                            question="What does each crossover corner cost, predicted from this round's driver curves?"),
+    "rear": CatalogRow(argv=_FIT_ARGV[2:], avoid="editing the rear document by hand; the brief sets the recipe's inputs",
+                       question="What rear stage does the declared cabinet give, and what do the cabinet and the wall cost it?"),
 }
 _BRIEF_NOTE = "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."
 _STAGE_NOTES = {
@@ -847,6 +907,9 @@ _STAGE_NOTES = {
                  "and --out writes the topology section. A row is the tune fit driver makes at the corner (default brief, "
                  "solved trims) with the base's timing; linear, at the mark, on axis. error is this model against the timing take's measured sum. "
                  "A corner below the floor exits 1. To write the section by hand: schema topology."),
+    "rear": ("No round and no microphone: the recipe computes the rear_calibration section from the declared cabinet "
+             "(setup geometry) and the speaker's sides. A brief field replaces that number. An undeclared cabinet "
+             "field exits 1 and names the setup call. Advisories never change the exit."),
 }
 
 
@@ -864,6 +927,8 @@ def _brief_lines(stage: str) -> str:
         head += ")"
     elif stage == "topology":
         rows, head = list(TOPOLOGY_BRIEF), head + ")"
+    elif stage == "rear":
+        rows, head = [(name, "number", From(source)) for name, source in BRIEF_DEFAULTS.items()], head + ")"
     else:
         defaults = brief_defaults()
         rows = [*((name, " | ".join(values), defaults[name]) for name, values in WHOLE_BRIEF_FIELDS.items()),
@@ -890,8 +955,9 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
     stages = command.add_subparsers(dest="stage", required=True, metavar="<stage>")
     for stage in STAGES:
         child = stages.add_parser(stage, help=f"fit {stage} filters; its --help lists the brief's fields")
-        child.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
-        if stage != "bass":
+        if stage != "rear":
+            child.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
+        if stage not in ("bass", "rear"):
             add_set_argument(child)
         if stage == "driver":
             child.add_argument("--take", help="the kept take to fit (a unique start of its id); default: the last kept take")
@@ -899,9 +965,9 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
         child.add_argument("--base", metavar="FINGERPRINT", help=_BASE_HELP)
         child.add_argument("--root", help="tune bank root")
         child.add_argument("--out", metavar="FILE", help="write the whole document here, for check")
-        if stage != "bass":
+        if stage not in ("bass", "rear"):
             child.add_argument("--detail", action="store_true", help="add the curves: before, after, target, seat spread")
-        child.set_defaults(func=_cmd_fit, command="fit", take=None, set=None, detail=False)
+        child.set_defaults(func=_cmd_fit, command="fit", round=None, take=None, set=None, detail=False)
         help_from_rows(child, {f"{TUNE} fit {stage}": _FIT_ROWS[stage]}, note=f"{_STAGE_NOTES[stage]} {_BRIEF_NOTE}")
         child.epilog = f"{_brief_lines(stage)}\n\n{child.epilog}"
     command.set_defaults(func=_cmd_fit, command="fit")

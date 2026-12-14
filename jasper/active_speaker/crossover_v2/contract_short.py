@@ -185,7 +185,7 @@ def _floor_limit(bound: Mapping[str, Any]) -> dict[str, Any]:
 def short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
     """Section ``section``'s contract, short: what refuses and what only advises, its fields and a starting
     example. An unavailable section keeps only why: its status, reason and detail. The example is the
-    contract's seed when it has one; a seed it cannot build, or a part the round's bounds do not name,
+    contract's recipe when it has one; a recipe it cannot build, or a part the round's bounds do not name,
     gives no example and a line that says what is missing."""
     if not is_available(contract):
         return {key: contract[key] for key in ("status", "reason", "detail") if key in contract}
@@ -204,13 +204,13 @@ def short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
         short["program_headroom"] = {"charged": "bass_extension" in contract["shared_headroom"]["charged_layers"],
                                      "receipt_field": "bass_reserve_db"}
     short.update(fields=fields, **({"parts": parts} if parts else {}))
-    seed = contract.get("seed")
-    if isinstance(seed, Mapping) and is_available(seed):
-        # Whole, not rounded: the seed is a document the door already reads.
-        return {**_rounded(short), "example": seed}
-    if isinstance(seed, Mapping):
-        short["seed"] = {key: seed[key] for key in ("status", "reason") if key in seed}
-        short["no_example"] = f"the seed is {section_line(seed)}"
+    recipe = contract.get("recipe")
+    if isinstance(recipe, Mapping) and is_available(recipe):
+        # Whole, not rounded: the recipe is a document the door already reads.
+        return {**_rounded(short), "example": recipe}
+    if isinstance(recipe, Mapping):
+        short["recipe"] = {key: recipe[key] for key in ("status", "reason") if key in recipe}
+        short["no_example"] = f"the recipe is {section_line(recipe)}"
     else:
         try:
             short["example"] = _example(authored, {**(contract.get(ADVISORY_THRESHOLDS_KEY) or {}), **bounds})

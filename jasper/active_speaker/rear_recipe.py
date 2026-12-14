@@ -41,7 +41,15 @@ REAR_WALL_DIP_BELOW_BAND = "rear_wall_dip_below_band"
 REAR_CABINET_IS_A_TOWER = "rear_cabinet_is_a_tower"
 REAR_BAND_TOP_LOW = "rear_band_top_low"
 REAR_PATTERN_FACTOR_HELD = "rear_pattern_factor_held"
-BRIEF_KEYS = frozenset({"handover_hz", "top_hz", "r", "path_m", "level_db"})
+#: Each brief field, and where the recipe takes it from when the brief does not set it.
+BRIEF_DEFAULTS = {
+    "path_m": "cabinet_depth_m + 0.69 x sqrt(4 x cabinet_width_m x cabinet_height_m / pi)",
+    "r": "cos(toe_in_degrees + seat_angle_degrees), held at 0.5 or more",
+    "handover_hz": f"{DEFAULT_HANDOVER_HZ:g}",
+    "top_hz": f"min({MAX_TOP_HZ:g}, c / ({TOP_FACTOR:g} x path_m x (1 + r)))",
+    "level_db": "0",
+}
+BRIEF_KEYS = frozenset(BRIEF_DEFAULTS)
 _POSITIVE_BRIEF_KEYS = ("handover_hz", "top_hz", "path_m")
 _CABINET = ("cabinet_width_m", "cabinet_height_m", "cabinet_depth_m")
 
@@ -60,7 +68,7 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     ``brief`` overrides any of :data:`BRIEF_KEYS`; ``level_db`` is the cancellation branch's gain.
     A brief of the wrong shape raises :class:`BriefRefused`.
     """
-    brief = _brief(brief or {})
+    brief = _brief({} if brief is None else brief)
     seat_deg = DEFAULT_SEAT_ANGLE_DEGREES[sides] if sides is not None else None
     path_m = brief["path_m"] if "path_m" in brief else _declared_path_m(geometry)
     r = brief["r"] if "r" in brief else _declared_r(geometry, seat_deg)
@@ -118,8 +126,15 @@ def rear_recipe_advice(basis: Mapping[str, Any], cabinet_back_wall_m: float | No
     return advice
 
 
-def _brief(raw: Mapping[str, Any]) -> dict[str, float]:
+def null_degrees(r: float) -> float | None:
+    """The bearing of the pair's null off the front, degrees: where cos = -r; none outside -1 to 1."""
+    return round(math.degrees(math.acos(-r)), 1) if -1.0 <= r <= 1.0 else None
+
+
+def _brief(raw: Any) -> dict[str, float]:
     """Each brief value a finite real number, and a path or corner above 0; nothing else is judged (ADR-0461)."""
+    if not isinstance(raw, Mapping):
+        raise BriefRefused("brief", "a brief must be a JSON object")
     if unknown := sorted(set(raw) - BRIEF_KEYS):
         raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}",
                            {"valid": sorted(BRIEF_KEYS)})

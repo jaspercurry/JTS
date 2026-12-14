@@ -20,7 +20,9 @@ from jasper.active_speaker.path_safety import staged_target_signature, topology_
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, SpeakerBaselineProfile
 from jasper.active_speaker.rear_calibration import rear_stage_mixer_names
 from jasper.active_speaker.measurement_programs import PURPOSE_REAR, programs_for_topology
-from jasper.active_speaker.output_contract import active_ring_channels_for_topology, classify_output_contract, rear_cabinets
+from jasper.active_speaker.output_contract import (
+    active_ring_channels_for_topology, classify_output_contract, rear_cabinets, topology_rear_cabinets,
+)
 from jasper.active_speaker.safe_playback import playback_target_signature
 from jasper.bass_extension.dynamic_graph import validated_base_graph
 from jasper.platform.speaker_layout import cardioid_cabinets
@@ -609,7 +611,8 @@ def test_the_stage_and_the_rear_program_answer_one_question(pair, cardioid):
     """The rear program is offered exactly where every side's stage can play (ADR-0481)."""
     preset, topology = pair()
     assert bool(emit._rear_stage_channels(preset)) is cardioid
-    assert bool(rear_cabinets(classify_output_contract(topology))) is cardioid
+    assert rear_cabinets(classify_output_contract(topology)) == topology_rear_cabinets(topology)
+    assert bool(topology_rear_cabinets(topology)) is cardioid
     assert (PURPOSE_REAR in programs_for_topology(topology)) is cardioid
 
 

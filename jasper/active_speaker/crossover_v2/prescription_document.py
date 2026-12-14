@@ -21,7 +21,7 @@ from jasper.active_speaker.candidate_parts import (
     COMPOSITION_INVALID, compose_candidate, program_charge_db, resolve_alignment, tuning_base,
 )
 from ..measured_crossover_candidate import (
-    MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
+    REAR_TOPOLOGY_UNSUPPORTED, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
 from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
 from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS, PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER, prescription_sections
@@ -377,7 +377,7 @@ def preview_prescription_document(
         if kind == "rear_calibration":
             if not cabinets:
                 raise PrescriptionDocumentRefused(
-                    "rear_calibration_topology_unsupported", kind,
+                    REAR_TOPOLOGY_UNSUPPORTED, kind,
                     "not every side of the declared layout is a cabinet of one front woofer, one rear woofer and one tweeter")
             if round_dir is None:
                 raise PrescriptionDocumentRefused(REASON_UNREADABLE, kind, "a rear preview needs --round <pair round>")

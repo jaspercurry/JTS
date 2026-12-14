@@ -89,6 +89,8 @@ ROOM_MEDIAN_FIELD = "room_median_sha256"
 _ROOM_BASIS_KEYS = frozenset({"round_id", ROOM_MEDIAN_FIELD, "admitted_boosts_hz"})
 _ROOM_FILTER_KEYS = frozenset({"freq", "q", "gain"})
 _ROOM_INVALID = "room_correction_invalid"
+#: A rear section on a speaker where not every side is a cardioid cabinet (ADR-0481).
+REAR_TOPOLOGY_UNSUPPORTED = "rear_calibration_topology_unsupported"
 
 
 def linearization_filters_by_role(
@@ -147,7 +149,7 @@ def _validated_rear_calibration(
     """
     if not _rear_stage_channels(preset):
         _refuse(
-            "rear_calibration_topology_unsupported",
+            REAR_TOPOLOGY_UNSUPPORTED,
             "rear calibration needs every side to be a cabinet of one front woofer, "
             "one rear woofer and one tweeter",
         )
