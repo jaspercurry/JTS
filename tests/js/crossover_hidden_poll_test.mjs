@@ -62,12 +62,21 @@ document.visibilityState = "visible";
 schedulePoll(null);
 assert.equal(timers.length, 0, "null intent means no polling regardless of visibility");
 
-// No run in flight: a slow cadence while visible, none while hidden.
-for (const screen of ["awaiting_plan", "finished", "not_applicable"]) {
+// A passive screen keeps the run cadence, and the hidden cadence while hidden.
+for (const screen of ["awaiting_plan", "finished"]) {
   render({screen});
   assert.equal(timers.length, 1);
-  assert.equal(timers[0].delay, 5000);
+  assert.equal(timers[0].delay, 1500);
+  document.visibilityState = "hidden";
+  visibilityListeners[0]();
+  assert.ok(timers.length === 1 && timers[0].delay >= 8000, "a hidden passive page still polls");
+  document.visibilityState = "visible";
 }
+
+// Any other screen with no run in flight: a slow cadence while visible, none while hidden.
+render({screen: "not_applicable"});
+assert.equal(timers.length, 1);
+assert.equal(timers[0].delay, 5000);
 document.visibilityState = "hidden";
 visibilityListeners[0]();
 assert.equal(timers.length, 0, "an idle hidden page does not poll");
@@ -85,4 +94,4 @@ await refresh();
 assert.equal(elements.get("crossover-verdict").textContent, "two", "changed envelope renders");
 assert.equal(fetches, 3);
 
-console.log(JSON.stringify({ ok: true, passed: 18 }));
+console.log(JSON.stringify({ ok: true, passed: 21 }));

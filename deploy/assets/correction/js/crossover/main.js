@@ -54,10 +54,10 @@ let renderedKey = null;
 
 const POLL_MS = 1500;
 const RETRY_MS = 5000;
-// ms between fetches while no run is in flight, only while the tab is visible: a run an
+// ms between fetches on any other screen with no run in flight, only while visible: a run an
 // agent starts reaches an open page, and a stale page offers no old action.
 const IDLE_POLL_MS = 5000;
-// While the tab is hidden (screen off), a run polls far less often instead of
+// While the tab is hidden (screen off), poll far less often instead of
 // stopping outright — a stopped poller can't auto-advance the wizard when the
 // measurement finishes. Normal cadence resumes on visibilitychange (and on
 // the next render() call after that).
@@ -473,12 +473,13 @@ function render(env, key = JSON.stringify(env)) {
   renderApplied(env.applied);
   renderSteps(env.steps);
   renderNudges(env.nudges);
+  const passive = env.screen === 'awaiting_plan' || env.screen === 'finished';
   renderCapture(env.capture, {
     suppressConnectAffordance: screenOwnsLiveControl(env),
     round: env.pending,
   });
   renderActionRow(env);
-  schedulePoll(sessionBusy(env) ? POLL_MS : IDLE_POLL_MS);
+  schedulePoll(sessionBusy(env) || passive ? POLL_MS : IDLE_POLL_MS);
 }
 
 async function stopCapture() {
