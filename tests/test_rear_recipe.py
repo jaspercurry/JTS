@@ -18,7 +18,7 @@ from jasper.active_speaker.crossover_v2.room_fit import BriefRefused
 from jasper.active_speaker.rear_calibration import read_rear_calibration
 from jasper.active_speaker.rear_recipe import (
     REAR_BAND_TOP_LOW, REAR_CABINET_IS_A_TOWER, REAR_PATTERN_FACTOR_HELD, REAR_RECIPE_GEOMETRY_UNDECLARED,
-    REAR_WALL_DIP_BELOW_BAND, rear_basis_changes, rear_recipe, rear_recipe_advice,
+    REAR_WALL_DIP_BELOW_BAND, MeasuredCabinet, rear_basis_changes, rear_recipe, rear_recipe_advice,
 )
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
@@ -152,13 +152,14 @@ def test_the_advice_states_each_cost_with_its_numbers(geometry, sides, back_wall
     (None, replace(_CABINET, cabinet_height_m=0.40), 2, [("cabinet_height_m", 0.35, 0.40), ("sides", 1, 2)]),
     ({"r": 0.8}, replace(_CABINET, toe_in_degrees=20.0), 2, []),
     ({"path_m": 0.4}, replace(_CABINET, cabinet_width_m=0.30, toe_in_degrees=10.0), 1, [("toe_in_degrees", 0.0, 10.0)]),
-    ({"path_m": 0.4}, replace(_CABINET, cabinet_width_m=0.30, toe_in_degrees=10.0), 1, "measured"),
+    (None, replace(_CABINET, cabinet_width_m=0.30, toe_in_degrees=10.0), 1, "measured"),
     (None, replace(_CABINET, toe_in_degrees=20.0), 1, "hand-written"),
 ])
 def test_a_changed_declared_input_names_itself_unless_the_brief_overrode_its_number(brief, geometry, sides, changed):
-    document = rear_recipe(_CABINET, sides=1, sample_rate=RATE, brief=brief)
+    measured = MeasuredCabinet("pair-round", 1.24, ((112.0, 141.0, -2.0),)) if changed == "measured" else None
+    document = rear_recipe(_CABINET, sides=1, sample_rate=RATE, brief=brief, measured=measured)
     if changed == "measured":
-        document = {**document, "basis": {**document["basis"], "source": "measured"}}
+        assert (document["basis"]["overridden"], document["basis"]["measured"]["used"]) == ([], ["path_m", "level_db"])
         changed = [("toe_in_degrees", 0.0, 10.0)]
     if changed == "hand-written":
         document, changed = {**document, "basis": {"source": "hand", "note": "by ear"}}, []

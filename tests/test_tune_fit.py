@@ -432,6 +432,7 @@ def test_a_brief_field_replaces_the_recipes_number_and_says_so(capsys, tmp_path,
 
 @pytest.mark.parametrize("gap_ms,back_wall_m,brief,path,level,codes", [
     pytest.param(1.24, 1.2, None, (0.4253, "measured"), (-2.0, "measured"), [], id="open_space"),
+    pytest.param(1.24, 1.2, "no_cabinet", (0.4253, "measured"), (-2.0, "measured"), [], id="no_cabinet_sizes"),
     pytest.param(0.8, 1.2, None, (0.2744, "measured"), (-2.0, "measured"), [REAR_MEASURED_PATH_DIFFERS],
                  id="open_space_path_differs"),
     pytest.param(1.24, 0.3, None, (0.426, "computed"), (0.0, "computed"), [REAR_TAKE_NOT_OPEN_SPACE], id="wall_0_3_m"),
@@ -441,7 +442,9 @@ def test_an_open_space_pair_round_replaces_the_computed_path_and_level(
     capsys, tmp_path, monkeypatch, gap_ms, back_wall_m, brief, path, level, codes,
 ):
     """The rear woofer, inverted and 2 dB down, arrives ``gap_ms`` after the front at the on-axis microphone."""
-    _declared(tmp_path, monkeypatch)
+    sizes = {name: None for name in ("cabinet_width_m", "cabinet_height_m", "cabinet_depth_m")}
+    _declared(tmp_path, monkeypatch, replace(_CABINET, **sizes) if brief == "no_cabinet" else _CABINET)
+    brief = None if brief == "no_cabinet" else brief
     monkeypatch.setattr(test_round_views_rear, "_PAIR_GAP_MS", gap_ms)
     pair = test_round_views_rear.pair_round(tmp_path)
     replace(_CABINET, cabinet_back_wall_m=back_wall_m).save(pair / "declared-geometry.json")
@@ -459,7 +462,8 @@ def test_an_open_space_pair_round_replaces_the_computed_path_and_level(
         assert "measured" not in fitted
         assert fitted["advisories"][0]["at"]["gap_ms"] == pytest.approx(gap_ms, abs=0.02)
     else:
-        assert (fitted["measured"]["round_id"], fitted["measured"]["computed_path_m"]) == (pair.name, 0.426)
+        assert (fitted["measured"]["round_id"], fitted["measured"]["computed_path_m"]) == (
+            pair.name, None if basis["cabinet_width_m"] is None else 0.426)
         assert fitted["measured"]["gap_ms"] == pytest.approx(gap_ms, abs=0.02)
         assert fitted["delay"]["ms"] == pytest.approx(basis["r"] * basis["path_m"] / 0.343, abs=0.03)
 

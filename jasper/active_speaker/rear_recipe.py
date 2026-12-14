@@ -219,15 +219,15 @@ def rear_basis_changes(document: Mapping[str, Any] | None, geometry: DeclaredGeo
                        sides: int | None) -> list[dict[str, Any]]:
     """Each input of the recipe's ``document`` whose declared value today is not the one it was computed from.
 
-    An input feeding only a brief field the document overrode is not compared; a document whose ``basis`` lacks
+    An input feeding only a number the brief set or a take measured is not compared; a document whose ``basis`` lacks
     the recipe's inputs (one the recipe did not write) has none."""
     basis = (document or {}).get("basis") or {}
     if not {"overridden", *(name for names in BRIEF_INPUTS.values() for name in names)} <= set(basis):
         return []
     now = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")} | {"sides": sides}
-    overridden = set(basis.get("overridden") or ())
+    not_declared = {*(basis.get("overridden") or ()), *(basis.get("measured") or {}).get("used", ())}
     return [{"field": name, "was": basis.get(name), "now": now[name]}
-            for key, names in BRIEF_INPUTS.items() if key not in overridden for name in names
+            for key, names in BRIEF_INPUTS.items() if key not in not_declared for name in names
             if not _same(basis.get(name), now[name])]
 
 
