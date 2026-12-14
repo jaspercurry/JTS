@@ -366,3 +366,18 @@ def test_only_a_unit_with_a_class_action_carries_the_hook(unit: str, hook: tuple
 
     assert values_for(text, "OnFailure") == hook
     assert values_for(text, "StartLimitAction") == ("none",)
+
+
+def test_a_failed_record_rewrite_does_not_replay_the_cue(box: Box):
+    box.unit(VOICE, "failed")
+    box.run(VOICE)
+    park_dir = box.root / "park"
+    park_dir.chmod(0o555)
+    try:
+        box.run("--sweep")
+        box.run("--sweep")
+    finally:
+        park_dir.chmod(0o755)
+
+    assert box.cues() == [PARK_CUE]
+    assert len(box.starts()) == 2

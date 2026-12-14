@@ -98,8 +98,8 @@ def test_systemd_settings_match_when_host_is_healthy():
     [
         ({"oom": {"jasper-camilla": "0"}},
          "jasper-camilla OOMScoreAdjust", "0", _OOM_WANT["jasper-camilla"]),
-        ({"actions": {"jasper-voice": "reboot-force"}},
-         "jasper-voice StartLimitAction", "reboot-force", "reboot"),
+        ({"actions": {"jasper-voice": "reboot"}},
+         "jasper-voice StartLimitAction", "reboot", "none"),
         ({"actions": {"jasper-camilla": "reboot"}},
          "jasper-camilla StartLimitAction", "reboot", "none"),
         ({"on_failure": {"jasper-camilla": ""}},

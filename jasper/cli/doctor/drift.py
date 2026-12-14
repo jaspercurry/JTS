@@ -65,13 +65,8 @@ class DriftItem:
 
 
 # systemd directives install.sh writes into the unit files, keyed by the
-# property name `systemctl show` reports. Without the reboot ladder a box is
-# back to Tier 5's "PID 1 alive but userspace dead" gap.
-#
-# jasper-camilla is the one unit off that ladder: restart-limit exhaustion
-# runs a forensics/recovery oneshot instead, because its observed failure
-# class is ALSA ownership churn where holder evidence matters and the Pi
-# should stay reachable.
+# property name `systemctl show` reports. Only fan-in and outputd reboot at a
+# spent burst; every other unit ends `failed` for jasper-recover. See ADR-0487.
 #
 # StartLimitAction/OnFailure expectations are the shipped unit-file values,
 # hand-copied; sourcing them from each unit's FragmentPath on the box is the
@@ -81,9 +76,9 @@ _UNIT_DIRECTIVES: dict[str, dict[str, str]] = {
     "StartLimitAction": {
         "jasper-outputd": "reboot",
         "jasper-camilla": "none",
-        "jasper-aec-bridge": "reboot",
-        "jasper-voice": "reboot",
-        "jasper-control": "reboot",
+        "jasper-aec-bridge": "none",
+        "jasper-voice": "none",
+        "jasper-control": "none",
         # R22 (#4416): the reboot-ladder unit test_bootloop_guard_script.py's
         # own grep for the shipped units already covers; this table just
         # hadn't caught up.
