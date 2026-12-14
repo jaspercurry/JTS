@@ -51,6 +51,8 @@ let pollTimer = null;
 let lastPollDelayMs = null;
 // The last envelope rendered, as JSON: a fetch that returns it again renders nothing.
 let renderedKey = null;
+// The last envelope rendered waits at the idle cadence: no fetch while hidden, a failed fetch stays quiet.
+let renderedIdle = false;
 
 const POLL_MS = 1500;
 const RETRY_MS = 5000;
@@ -409,9 +411,12 @@ function sessionBusy(env) {
   return captureIsActive(env.capture) || Boolean(env.busy);
 }
 
+function idle(env) {
+  return !sessionBusy(env) && env.screen !== 'awaiting_plan' && env.screen !== 'finished';
+}
+
 function pollDelay(env) {
-  const passive = env.screen === 'awaiting_plan' || env.screen === 'finished';
-  return sessionBusy(env) || passive ? POLL_MS : IDLE_POLL_MS;
+  return idle(env) ? IDLE_POLL_MS : POLL_MS;
 }
 
 // Keep the action row stable across polls so a tap cannot lose its target.
@@ -469,6 +474,7 @@ function screenOwnsLiveControl(env) {
 
 function render(env, key = JSON.stringify(env)) {
   renderedKey = key;
+  renderedIdle = idle(env);
   envelope = env;
   envelopeStale = false;
   if (takeAcknowledged && (humanHold(env.capture, env.pending) || !sessionBusy(env))) setStatus('');
@@ -586,13 +592,13 @@ function schedulePoll(delayMs) {
     pollTimer = null;
   }
   const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-  if (delayMs === null || (hidden && delayMs === IDLE_POLL_MS)) return;
+  if (delayMs === null || (hidden && renderedIdle)) return;
   const effectiveDelay = hidden ? Math.max(delayMs, HIDDEN_POLL_MS) : delayMs;
   pollTimer = setTimeout(() => {
     pollTimer = null;
     refresh().catch((error) => {
       // Idle: keep the page as it is and try again at the next cadence.
-      if (delayMs === IDLE_POLL_MS) return schedulePoll(IDLE_POLL_MS);
+      if (renderedIdle) return schedulePoll(IDLE_POLL_MS);
       setStatus(error.message, 'bad');
       schedulePoll(RETRY_MS);
     });

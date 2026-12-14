@@ -118,4 +118,47 @@ for (const [env, cadence] of [
   assert.equal(timers[0].delay, cadence);
 }
 
-console.log(JSON.stringify({ ok: true, passed: 24 }));
+// The kind of wait comes from the rendered envelope, never from the pending delay.
+const LIVE = {screen: "measure", busy: true, steps: [], nudges: []};
+const tone = () => elements.get("capture-status").dataset.tone;
+const hide = (state) => { document.visibilityState = state; visibilityListeners[0](); };
+// 1. A failed fetch on a run or a passive screen, then a hide: the hidden cadence.
+for (const env of [LIVE, {screen: "finished", steps: [], nudges: []}]) {
+  served = env;
+  await refresh();
+  failing = true;
+  await fire();
+  hide("hidden");
+  assert.equal(timers.length, 1);
+  assert.ok(timers[0].delay >= 10000);
+  failing = false;
+  hide("visible");
+  await fire();
+}
+// 2. Two failed fetches in a row during a run: each arms the retry delay with the status line.
+served = LIVE;
+await refresh();
+failing = true;
+for (let i = 0; i < 2; i += 1) {
+  elements.get("capture-status").dataset.tone = "";
+  await fire();
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, 5000);
+  assert.equal(tone(), "bad");
+}
+failing = false;
+await fire();
+// 3. An idle screen: a failed fetch, then a hide: no timer; shown again: one fetch at once.
+served = {screen: "not_applicable", steps: [], nudges: []};
+await refresh();
+failing = true;
+await fire();
+failing = false;
+hide("hidden");
+assert.equal(timers.length, 0);
+const before = fetches;
+hide("visible");
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(fetches - before, 1);
+
+console.log(JSON.stringify({ ok: true, passed: 33 }));
