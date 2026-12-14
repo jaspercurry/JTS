@@ -171,7 +171,7 @@ def check_microphone() -> CheckResult:
     return CheckResult("microphone", "ok", mp.summary)
 
 
-@doctor_check(label="mic ALSA card", needs_cfg=True)
+@doctor_check(label="mic ALSA card", needs_cfg=True, probe=True)
 def check_mic_card_matches_config(cfg: Config) -> CheckResult:
     """Validate the card configured in JASPER_MIC_DEVICE is actually present.
 
@@ -234,7 +234,7 @@ def check_mic_card_matches_config(cfg: Config) -> CheckResult:
         check_alsa_card(card, "arecord", f"mic ALSA card ({card})"), presence,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_loopback() -> CheckResult:
     """snd-aloop must be loaded — on both couplings, hence `fail`.
 
@@ -259,7 +259,7 @@ def _jasper_voice_active() -> bool:
     """True if jasper-voice.service reports active."""
     return evidence.unit_active(JASPER_VOICE_SERVICE) is True
 
-@doctor_check(label="mic capture", needs_cfg=True, exclusive_group="audio-probe")
+@doctor_check(label="mic capture", needs_cfg=True, exclusive_group="audio-probe", probe=True)
 def check_mic_capture(cfg: Config) -> CheckResult:
     """Probe-open the mic device to confirm it produces non-silent audio.
 
@@ -659,7 +659,7 @@ def check_dac_usb_sync_mode() -> CheckResult:
     )
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_apple_dongle_audio() -> CheckResult:
     """Apple's USB-C → 3.5mm adapter exposes its USB Audio class interface only
     when something is plugged into the analog jack, so with no analog load
@@ -778,6 +778,7 @@ def _mixer_pin_problem(card_id: str, control: MixerControl) -> str | None:
 
 @doctor_check(
     exclusive_group="audio-probe", needs=("check_output_hardware_state",),
+    probe=True,
 )
 def check_dac_mixer_pins() -> CheckResult:
     """Every mixer control the observed output DAC's profile declares must sit

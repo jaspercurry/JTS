@@ -1,5 +1,5 @@
 [Unit]
-Description=Capture jasper-doctor --json for the /system dashboard (root fidelity)
+Description=Capture jasper-doctor --probe --json for the /system dashboard (root fidelity)
 # Root, because jasper-doctor runs aplay/amixer probes, reads the journal, and
 # `sudo -u <renderer> aplay`; run as the non-root jasper-control instead, ~7
 # hardware checks fail on permissions and the dashboard shows false red.
@@ -28,7 +28,7 @@ TimeoutStartSec=600
 MemoryMax=256M
 # `--out` makes the doctor exit 0 even when checks fail (the failures are in
 # the JSON), so a "report with failures" never flips this unit to `failed`.
-ExecStart=/opt/jasper/.venv/bin/jasper-doctor --json --out /run/jasper-control/doctor-result.json
+ExecStart=/opt/jasper/.venv/bin/jasper-doctor --probe --json --out /run/jasper-control/doctor-result.json
 StandardOutput=journal
 StandardError=journal
 # Started on demand by /system/diagnostics, never enabled — hence no [Install].
