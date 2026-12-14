@@ -33,4 +33,4 @@ assert.equal(elements.get("crossover-action").children.length, 1);
 render({ ...base, capture: null });
 assert.equal(elements.get("crossover-run").hidden, true, "no run and nothing to do hides the run card");
 
-console.log("crossover failure line: ok");
+console.log(JSON.stringify({ ok: true, passed: 5 }));
