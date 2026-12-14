@@ -30,9 +30,9 @@ from ..platform.status_socket import (
 )
 from ..platform.uds import mux_socket_command
 from jasper.audio_routes.source_intent import read_source_intents
+from jasper.playback_state.music_sources import Source
 from .airplay_health import AirPlayHealthSampler, SAMPLE_INTERVAL_SEC
 from ._health_fields import MONITOR_ERRORS, mapping
-from .audio_attribution import input_attribution
 from .audio_health import (
     RESTART_WATCH_UNITS,
     compose_audio_health,
@@ -45,7 +45,7 @@ from .audio_health_events import (
 )
 from .audio_incident_view import present_incident
 from . import transport_eligibility
-from .audio_incidents import IncidentStore, IssueTracker, SessionRollup
+from .audio_incidents import LINK_EVIDENCE_FIELDS, IncidentStore, IssueTracker, SessionRollup
 from .audio_route_claim import read_route_claim
 from .audio_signal_path import (
     fanin_selected_source,
@@ -111,9 +111,9 @@ def _incident_context(
             "mem_psi_some_avg60": host.get("mem_psi_some_avg60"),
         },
     }
-    attribution = input_attribution(airplay, active_source)
-    if attribution is not None:
-        context["attribution"] = attribution
+    if active_source == Source.AIRPLAY.value:
+        link = mapping(current.get("link"))
+        context["link"] = {field: link.get(field) for field in LINK_EVIDENCE_FIELDS}
     return context
 
 
