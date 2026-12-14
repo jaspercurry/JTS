@@ -157,11 +157,9 @@ def render(
             for at, name, n in started
         ) + RESET)
     print()
-    rows = (
-        [r for r in results if r.status in ("fail", "warn")]
-        if failing else results
-    )
-    for r in _worst_first(rows):
+    for r in _worst_first(results):
+        if failing and r.status not in ("fail", "warn"):
+            continue
         if r.status == "ok":
             color, mark = GREEN, "✓"
         elif r.status == "skipped":
