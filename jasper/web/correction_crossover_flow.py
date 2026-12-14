@@ -28,7 +28,7 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
     )
     body = f"""
 {header}
-<main class="page correction-measurement" data-required-sr="48000" data-active-title="Active speaker">
+<main class="page correction-measurement" data-required-sr="48000">
   <section class="info-card info-card--accent">
     <p class="eyebrow" data-active-only hidden>Speaker layer</p>
     <h2 class="section__title" data-active-only hidden>Calibrate the active crossover</h2>
@@ -87,8 +87,8 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
 </main>
 <script type="module" src="/assets/correction/js/crossover/main.js"></script>
 """
-    # The shell is neutral until the envelope names the speaker's kind; the
-    # page script then shows the active-only parts and `data-active-title`.
+    # The page script shows the `data-active-only` parts once the envelope
+    # says the speaker has an active crossover.
     return canonical_page(
         "Measurement",
         body,

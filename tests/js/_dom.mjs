@@ -186,7 +186,6 @@ export function installFixedDocument(ids, { factory = element, ...extra } = {}) 
     createElement: (tag) => factory(tag),
     createElementNS: (_ns, tag) => new FakeElement(tag),
     getElementById: (id) => elements.get(id),
-    querySelector: (selector) => factory(selector),
     querySelectorAll: () => [],
     ...extra,
   };
