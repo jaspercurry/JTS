@@ -321,7 +321,7 @@ Notes:
   prefix, because the voice loop is what ducked); fan-in owns where the
   attenuation happens, logs its own
   transitions as `event=fanin.program_duck`, and takes the depth from
-  `JASPER_FANIN_TTS_PROGRAM_DUCK_DB` (cues: `JASPER_FANIN_TTS_CUE_DUCK_DB`).
+  `JASPER_DUCK_DB` (cues: a fixed -6 dB).
 - `listening_level` is the canonical user-facing volume in the
   VolumeCoordinator. It maps to `main_volume` for IDLE, AirPlay, and
   USB; for Spotify and BT, `main_volume` stays pinned at 0 dB and
@@ -391,23 +391,13 @@ release (Gemini) still trains. Cue PCM sends a one-shot `source_profile` with
 advisory: missing or malformed, fan-in falls back to conservative built-in
 source loudness/peak values and still applies the peak cap and gain floor.
 
-Fan-in reads these retunes from `/var/lib/jasper/fanin.env`. Outputd reads the
-same keys from its own env files, not from this one:
-
-```
-JASPER_FANIN_ASSISTANT_OFFSET_LU=1.5
-JASPER_FANIN_ASSISTANT_MAX_PEAK_DBFS=-3.0
-JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_LUFS=-24.0
-JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS=-6.0
-JASPER_FANIN_ASSISTANT_DEFAULT_TTS_ENVELOPE_LUFS=-41.0
-JASPER_FANIN_ASSISTANT_ENVELOPE_OFFSET_LIMIT_LU=8
-JASPER_FANIN_ASSISTANT_REFERENCE_PATH=/var/lib/jasper/assistant_volume_reference.json
-JASPER_FANIN_CONTENT_SILENCE_LUFS=-60.0
-JASPER_FANIN_HELD_CONTENT_TTL_SEC=600
-```
+The loudness policy values (offset, -3 dBFS peak ceiling, fallback source
+loudness, held-content TTL) are compiled defaults of
+`AssistantLoudnessConfig` in `jasper-tts-protocol`, shared by both daemons; no
+env key retunes them.
 
 A cue, chirp or assistant segment arriving with no prepared wake-turn context
-and no measurable content uses `JASPER_FANIN_ASSISTANT_DEFAULT_TTS_ENVELOPE_LUFS`
+and no measurable content uses the default TTS envelope (-41 LUFS)
 as its final quiet-room speaker target, keeping no-context feedback sounds on
 the same profile and peak-cap path as live speech.
 

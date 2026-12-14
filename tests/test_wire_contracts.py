@@ -17,6 +17,7 @@ from jasper import mux as mux_module
 from jasper.audio_control.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
 from jasper.cli.aec_init import RECENT_WRITES_KEY, _reference_writes
+from jasper.mics import xvf3800
 from jasper.mux import _CONTROL_VERBS
 
 from ._status_contract import contract_at, contract_key_names
@@ -26,6 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 FANIN_STATE_RS = REPO / "rust" / "jasper-fanin" / "src" / "state.rs"
 FANIN_CONFIG_RS = REPO / "rust" / "jasper-fanin" / "src" / "config.rs"
 FANIN_MAIN_RS = REPO / "rust" / "jasper-fanin" / "src" / "main.rs"
+OUTPUTD_CONFIG_RS = REPO / "rust" / "jasper-outputd" / "src" / "config.rs"
 
 
 # ---------------------------------------------------------------------------
@@ -337,6 +339,20 @@ def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
     snapshot = json.loads((REPO / "tests/fixtures/outputd-snapshots.jsonl").read_text().splitlines()[0])
     capacity = snapshot["reference_outputs"]["chip_ref_writer"]["recent_writes_capacity"]
     assert capacity == RING_CAPACITY
+
+
+@pytest.mark.parametrize("rust_name, python_value", [
+    ("CHIP_REF_SAMPLE_RATE", xvf3800.CHIP_AEC_REFERENCE_SAMPLE_RATE_HZ),
+    ("CHIP_REF_PERIOD_FRAMES", xvf3800.CHIP_AEC_REFERENCE_PERIOD_FRAMES),
+    ("CHIP_REF_BUFFER_FRAMES", xvf3800.CHIP_AEC_REFERENCE_BUFFER_FRAMES),
+])
+def test_outputd_chip_ref_geometry_matches_the_xvf_profile(rust_name, python_value):
+    """outputd opens the chip reference at the geometry aec-init expects."""
+    match = re.search(
+        rf"pub const {rust_name}: u32 = ([0-9_]+);", OUTPUTD_CONFIG_RS.read_text(),
+    )
+    assert match is not None, rust_name
+    assert int(match.group(1).replace("_", "")) == python_value
 
 
 
