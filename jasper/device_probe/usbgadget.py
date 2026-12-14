@@ -53,9 +53,8 @@ def network_wanted() -> bool:
     """Return whether the USB management network is wanted.
 
     Unless ``JASPER_USB_NETWORK`` is the exact literal ``disabled``
-    (case-insensitive) the network is wanted — the same convention as
-    ``JASPER_SHAIRPORT_SUPERVISOR`` / ``JASPER_SYSTEM_SUPERVISOR``. The value is
-    NOT stripped, matching the raw comparison in the shell truth table
+    (case-insensitive) the network is wanted. The value is NOT stripped,
+    matching the raw comparison in the shell truth table
     (``deploy/usbsink/jasper-usbgadget-compose.sh``): a whitespace-decorated
     ``" disabled"`` stays enabled on both sides, because a stray space must
     never silently drop the fallback network. Read from ``os.environ`` on every

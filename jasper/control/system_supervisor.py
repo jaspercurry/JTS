@@ -18,15 +18,13 @@ What this supervisor does
 Runs inside `jasper-control` on one dedicated daemon thread and asyncio
 event loop (no new process or systemd unit). Every 30 s ± jitter, probes:
 
-  1. TCP connect to 127.0.0.1:22 (sshd accepting connections), skipped
-     when systemd reports ssh/sshd disabled, masked, or absent. Set
-     `JASPER_SYSTEM_SUPERVISOR_SSHD_PORT=0` for an explicit sshd-probe
-     off switch on non-standard installs.
-  2. HTTP GET 127.0.0.1:8780/healthz (jasper-control itself — yes,
-     we probe ourselves; this catches the "we're hung in asyncio
-     but systemd thinks we're alive" case)
-  3. Read `/proc/loadavg` within 1 s (catches kernel I/O stall —
+  1. The sshd banner on 127.0.0.1:22, skipped when systemd reports
+     ssh/sshd disabled, masked, or absent.
+  2. Read `/proc/loadavg` within 1 s (catches kernel I/O stall —
      even at heavy thrash, /proc reads should return)
+
+A hung jasper-control is not probed here: its own progress-gated
+`WatchdogSec=` heartbeat covers that (ADR-0487 decision 5).
 
 After `failure_threshold` consecutive cycles where ANY probe fails,
 rate-limited at 1 reboot per 24 hours, we issue `systemctl reboot`
@@ -49,18 +47,12 @@ Why not session-gated like ShairportSupervisor
 A live voice session implies functioning mic capture + audio
 playback + LLM session. `_run_all_probes` returns on the FIRST
 failing probe (any-fail, not all-fail), so a cycle counts as failed
-the moment any one of sshd / jasper-control / loadavg is unhealthy.
+the moment either sshd or loadavg is unhealthy.
 By the time even one probe has failed for 3 consecutive cycles, the
 box is wedged badly enough that no live session is going through
 anyway. The 24-hour rate-limit is the defensive guardrail; a
 per-session gate would add complexity for no realistic payoff in
 the failure-mode this supervisor targets.
-
-Disable knob
-------------
-Set `JASPER_SYSTEM_SUPERVISOR=disabled` in /etc/jasper/jasper.env
-and restart `jasper-control`. Mirrors the
-`JASPER_SHAIRPORT_SUPERVISOR=disabled` pattern.
 
 Design rationale
 ----------------
@@ -71,7 +63,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import time
 from pathlib import Path
 from typing import Any
@@ -79,11 +70,9 @@ from typing import Any
 from jasper.platform.log_event import log_event
 
 from jasper.platform.atomic_io import atomic_write_text, read_json_mapping
-from ..platform.control_client import CONTROL_PORT
 from jasper.platform.systemd_probe import async_unit_probe
 from . import restart_broker
 from .supervisor_runtime import (
-    resolve_env_mode,
     run_supervisor_loop,
     snapshot_or_disabled,
     spawn_on_control_loop,
@@ -108,24 +97,10 @@ SSHD_ENABLED_STATUSES = {
 SSHD_SKIP_STATUSES = {"disabled", "masked", "not-found"}
 
 
-def _control_health_response_alive(data: bytes) -> bool:
-    """True when jasper-control answered enough to prove process liveness."""
-    return (
-        data.startswith(b"HTTP/1.0 200")
-        or data.startswith(b"HTTP/1.1 200")
-        # jasper-control sheds overload with 429 before dispatching a
-        # request worker. That is degraded service, but it proves the
-        # accept loop is alive; counting it as dead would let an overload
-        # guard manufacture a T5.2 reboot.
-        or data.startswith(b"HTTP/1.0 429")
-        or data.startswith(b"HTTP/1.1 429")
-    )
-
-
 class SystemSupervisor:
     """Probes userspace liveness; clean-reboots on confident wedge.
 
-    Override `probe_sshd`, `probe_jasper_control`, `probe_loadavg`, or
+    Override `probe_sshd`, `probe_loadavg`, or
     `reboot_system` to inject test doubles. The policy in `_tick` is
     the unit under test."""
 
@@ -141,8 +116,6 @@ class SystemSupervisor:
         *,
         sshd_host: str = "127.0.0.1",
         sshd_port: int = 22,
-        control_host: str = "127.0.0.1",
-        control_port: int | None = None,
         interval_sec: float = DEFAULT_INTERVAL_SEC,
         jitter_sec: float = DEFAULT_JITTER_SEC,
         probe_timeout_sec: float = DEFAULT_PROBE_TIMEOUT_SEC,
@@ -152,9 +125,7 @@ class SystemSupervisor:
         reboot_state_path: Path | str = DEFAULT_REBOOT_STATE_PATH,
     ) -> None:
         self._sshd_host = sshd_host
-        self._sshd_port = _sshd_port_from_env(sshd_port)
-        self._control_host = control_host
-        self._control_port = control_port or CONTROL_PORT
+        self._sshd_port = sshd_port
         self._interval = interval_sec
         self._jitter = jitter_sec
         self._probe_timeout = probe_timeout_sec
@@ -293,7 +264,6 @@ class SystemSupervisor:
         """Return on the first failed probe, preserving its reason code."""
         for name, probe in (
             ("sshd", self.probe_sshd),
-            ("jasper_control", self.probe_jasper_control),
             ("loadavg", self.probe_loadavg),
         ):
             if name == "sshd" and not await self.should_probe_sshd():
@@ -324,9 +294,6 @@ class SystemSupervisor:
         absent. The check is cached for an hour so the steady-state loop
         does not spawn systemctl every 30 seconds.
         """
-        if self._sshd_port == 0:
-            self._log_sshd_probe_skipped("port_disabled")
-            return False
         now = self._now()
         if (
             self._sshd_probe_cache is not None
@@ -384,8 +351,7 @@ class SystemSupervisor:
         """TCP connect to localhost sshd within timeout. We don't
         complete the SSH handshake — that requires a key + would
         leave a lingering audit trail. Just "can sshd accept the
-        TCP connection." Banner exchange failure won't show here
-        but probe_jasper_control catches a related failure shape."""
+        TCP connection" and write its banner."""
         try:
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(self._sshd_host, self._sshd_port),
@@ -408,45 +374,6 @@ class SystemSupervisor:
                 await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
             except (OSError, asyncio.TimeoutError):
                 pass
-
-    async def probe_jasper_control(self) -> bool:
-        """HTTP GET /healthz on localhost jasper-control. We're
-        probing ourselves — yes, intentionally. This catches the case
-        where our event loop is wedged (e.g. blocked in a sync
-        operation holding the loop) while systemd still sees us as
-        alive."""
-        try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(self._control_host, self._control_port),
-                timeout=self._probe_timeout,
-            )
-        except (OSError, asyncio.TimeoutError):
-            return False
-        try:
-            writer.write(
-                b"GET /healthz HTTP/1.0\r\n"
-                b"Host: 127.0.0.1\r\n"
-                b"User-Agent: jasper-control/system_supervisor\r\n"
-                b"\r\n"
-            )
-            await asyncio.wait_for(
-                writer.drain(), timeout=self._probe_timeout,
-            )
-            data = await asyncio.wait_for(
-                reader.read(64), timeout=self._probe_timeout,
-            )
-        except (OSError, asyncio.TimeoutError):
-            return False
-        finally:
-            try:
-                writer.close()
-                await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
-            except (OSError, asyncio.TimeoutError):
-                pass
-        # 200 OK from healthz, or 429 from jasper-control's overload
-        # admission gate. Timeouts / half-closed connections remain
-        # failures.
-        return _control_health_response_alive(data)
 
     async def probe_loadavg(self) -> bool:
         """Bound /proc/loadavg reads to catch kernel I/O stalls from zram thrash."""
@@ -504,29 +431,6 @@ def _read_loadavg() -> str:
         return f.read()
 
 
-def _sshd_port_from_env(default: int) -> int:
-    raw = os.environ.get("JASPER_SYSTEM_SUPERVISOR_SSHD_PORT")
-    if raw is None or not raw.strip():
-        return default
-    try:
-        port = int(raw)
-    except ValueError:
-        logger.warning(
-            "JASPER_SYSTEM_SUPERVISOR_SSHD_PORT=%r unrecognized; "
-            "using default %d. Use 0 to disable the sshd probe.",
-            raw, default,
-        )
-        return default
-    if port < 0 or port > 65535:
-        logger.warning(
-            "JASPER_SYSTEM_SUPERVISOR_SSHD_PORT=%r out of range; "
-            "using default %d. Use 0 to disable the sshd probe.",
-            raw, default,
-        )
-        return default
-    return port
-
-
 def _read_reboot_state(path: Path) -> float | None:
     """Return the persisted wall-clock last-reboot time, or None.
 
@@ -567,16 +471,16 @@ def _write_reboot_state(path: Path, last_reboot_at: float) -> None:
         )
 
 
-# Module-level supervisor instance, set by start_supervisor() when
-# enabled. snapshot() reads it; the HTTP handler thread is read-only
-# wrt the instance and Python attribute reads are atomic at the
-# snapshot dict's resolution.
+# Module-level supervisor instance, set by start_supervisor().
+# snapshot() reads it; the HTTP handler thread is read-only wrt the
+# instance and Python attribute reads are atomic at the snapshot dict's
+# resolution.
 _supervisor: SystemSupervisor | None = None
 
 
 def snapshot() -> dict[str, Any]:
-    """Read-only state for /state. Returns `{"enabled": False}` when
-    the supervisor is disabled or not yet running."""
+    """Read-only state for /state. Returns `{"enabled": False}` until
+    the supervisor is running."""
     return snapshot_or_disabled(
         None if _supervisor is None else _supervisor.snapshot,
     )
@@ -584,22 +488,11 @@ def snapshot() -> dict[str, Any]:
 
 def start_supervisor() -> None:
     """Start the supervisor on jasper-control's shared background loop.
-    No-op when `JASPER_SYSTEM_SUPERVISOR=disabled` (exact match, case-
-    insensitive). Idempotent under sequential calls — the sole
-    caller is `jasper-control`'s single-threaded `main()`."""
+    Idempotent under sequential calls — the sole caller is
+    `jasper-control`'s single-threaded `main()`."""
     global _supervisor
     if _supervisor is not None:
         return
-    mode = resolve_env_mode("JASPER_SYSTEM_SUPERVISOR")
-    if mode == "disabled":
-        log_event(logger, "system_supervisor.disabled")
-        return
-    if mode != "auto":
-        logger.warning(
-            "JASPER_SYSTEM_SUPERVISOR=%r unrecognized; "
-            "treating as 'auto'. Use 'disabled' to turn the supervisor off.",
-            mode,
-        )
     _supervisor = SystemSupervisor()
     spawn_on_control_loop(
         target=_supervisor.run,

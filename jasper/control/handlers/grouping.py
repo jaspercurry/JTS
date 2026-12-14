@@ -603,6 +603,7 @@ class GroupingRoutes(ControlHandlerMixin):
                 roster=roster_str,
             )
             after_grouping = load_grouping_config(GROUPING_ENV_FILE)
+            grouping_supervisor.sync_supervisor(after_grouping)
             if enabled and trim_db is not None and before_grouping == after_grouping:
                 live_apply_payload = {
                     "applied": True,

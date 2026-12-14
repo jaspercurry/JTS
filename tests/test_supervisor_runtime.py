@@ -120,27 +120,6 @@ async def test_run_loop_does_not_swallow_cancellation(
     assert events == ["example.start"]
 
 
-@pytest.mark.parametrize(
-    ("environ", "expected"),
-    [
-        ({}, "auto"),
-        ({"TEST_SUPERVISOR": "AUTO"}, "auto"),
-        ({"TEST_SUPERVISOR": "DiSaBlEd"}, "disabled"),
-        ({"TEST_SUPERVISOR": "ON"}, "on"),
-        ({"TEST_SUPERVISOR": " disabled "}, " disabled "),
-        ({"TEST_SUPERVISOR": ""}, ""),
-    ],
-)
-def test_resolve_env_mode_preserves_existing_exact_match_contract(
-    environ: dict[str, str],
-    expected: str,
-) -> None:
-    assert supervisor_runtime.resolve_env_mode(
-        "TEST_SUPERVISOR",
-        environ=environ,
-    ) == expected
-
-
 def test_snapshot_or_disabled_returns_common_fallback() -> None:
     assert supervisor_runtime.snapshot_or_disabled(None) == {"enabled": False}
 
