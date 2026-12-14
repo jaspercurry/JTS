@@ -184,10 +184,10 @@ def test_ensure_seed_profile_passes_bounded_retry_options(tmp_path, monkeypatch)
         "_build_active_seed_backend",
         fake_build_backend,
     )
+    settings = {"model": "gpt-realtime-2", "voice": "marin"}
     cfg = SimpleNamespace(
         voice_provider="openai",
-        openai_model="gpt-realtime-2",
-        openai_voice="marin",
+        provider_setting=lambda _provider, field: settings[field],
     )
 
     profile = ensure_seed_profile(

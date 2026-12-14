@@ -90,15 +90,13 @@ class AssistantLoudnessProfile:
 def active_voice_identity(cfg: Any) -> tuple[str, str, str]:
     """Return the active provider/model/voice tuple from Config-like cfg."""
     provider = getattr(cfg, "voice_provider", "")
-    if provider == "openai_live":
-        return provider, getattr(cfg, "openai_live_model", ""), getattr(cfg, "openai_live_voice", "")
-    if provider == "openai":
-        return provider, getattr(cfg, "openai_model", ""), getattr(cfg, "openai_voice", "")
-    if provider == "gemini":
-        return provider, getattr(cfg, "gemini_model", ""), getattr(cfg, "gemini_voice", "")
-    if provider == "grok":
-        return provider, getattr(cfg, "grok_model", ""), getattr(cfg, "grok_voice", "")
-    return provider, "", ""
+    if not provider:
+        return "", "", ""
+    return (
+        provider,
+        cfg.provider_setting(provider, "model"),
+        cfg.provider_setting(provider, "voice"),
+    )
 
 
 def tts_envelope_lufs_for_level(level: int | float | None) -> float:
