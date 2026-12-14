@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.config import Config
+from jasper.voice.config import Config
 from jasper.cues.factory import build_cue_tts_backend
 from jasper.voice.catalog import (
     PROVIDERS,

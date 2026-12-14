@@ -582,7 +582,7 @@ async def test_a_window_restores_the_mute_choice_the_user_holds_at_release(
         writes.append(muted)
         write_mic_muted(path, muted)
 
-    monkeypatch.setattr("jasper.voice_daemon.write_mic_muted", spy_write)
+    monkeypatch.setattr("jasper.voice.wake_loop.write_mic_muted", spy_write)
     wl = wake_loop_for_tests(cues=SpyCues())
     wl._cfg.mic_mute_state_path = str(tmp_path / "mute.env")
     if muted_before:

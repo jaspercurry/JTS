@@ -171,7 +171,7 @@ async def test_play_cue_prepares_loudness_context_before_duck_and_play() -> None
 
 async def test_dynamic_text_prepares_loudness_context_before_duck_and_speak() -> None:
     from jasper.runtime_config.assistant_loudness import tts_envelope_lufs_for_level
-    from jasper.voice_daemon import FanInDucker
+    from jasper.voice.wake_loop import FanInDucker
 
     events: list[str] = []
     tts = FakeTts(on_call=events.append)

@@ -28,7 +28,7 @@ from jasper.runtime_config.assistant_loudness import (
 )
 from jasper.audio_control.assistant_volume import resolved_route_consumes_volume_context
 from jasper.runtime.tts_playout import TtsPlayout
-from ..config import Config
+from .config import Config
 from ..cues import AudioCueManager, registry
 from ..cues.manager import (
     REASON_BUSY,

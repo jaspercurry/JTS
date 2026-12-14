@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 # httpx is imported lazily inside `_client()` and the request methods —
 # this provider module is imported by `jasper.transit` (and therefore by
-# `jasper.config`'s parse helpers) in every process, including the
+# `jasper.voice.config`'s parse helpers) in every process, including the
 # socket-activated wizards and jasper-doctor, which must stay light.
 # This is the documented provider convention; the top-level import here
 # was the one violation that dragged httpx onto config's import chain.

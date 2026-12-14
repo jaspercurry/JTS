@@ -19,7 +19,7 @@ from functools import partial
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from ...config import Config
+from ...voice.config import Config
 from jasper.platform.doctor_contract import REASON_BLOCKED
 from jasper.playback_state.install_profile import (
     is_streambox_install_profile,

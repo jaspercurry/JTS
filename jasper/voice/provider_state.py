@@ -26,7 +26,7 @@ process lifetime. Only ``jasper-voice`` is restarted on a provider
 switch, so any other process reading ``os.environ`` shows the previous
 provider until it happens to restart.
 
-``jasper.config.Config.from_env`` remains the resolver for the
+``jasper.voice.config.Config.from_env`` remains the resolver for the
 *running* daemon (``jasper-voice``), whose environment is always fresh
 because it is restarted on every switch. This module is for the
 processes that are **not** restarted.

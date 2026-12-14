@@ -551,18 +551,18 @@ def test_doctor_core_scope_imports_only_its_own_modules() -> None:
 def test_voice_daemon_import_does_not_load_heavy_optional_dependency(
     sys_modules_name: str, result_key: str,
 ) -> None:
-    """Importing jasper.voice_daemon must not eagerly load a heavy
+    """Importing jasper.voice.wake_loop must not eagerly load a heavy
     optional dependency."""
     probe = (
         "import sys\n"
-        "import jasper.voice_daemon  # noqa: F401\n"
+        "import jasper.voice.wake_loop  # noqa: F401\n"
         f"loaded = {sys_modules_name!r} in sys.modules\n"
         f"print('{result_key}=' + str(loaded).lower())\n"
     )
     result = _run_probe(probe)
     assert result.get(result_key) is False, (
         f"{sys_modules_name} was loaded into sys.modules just by importing "
-        "jasper.voice_daemon. Heavy optional dependencies must stay lazy, "
+        "jasper.voice.wake_loop. Heavy optional dependencies must stay lazy, "
         "inside the path that actually needs them."
     )
 
@@ -573,7 +573,7 @@ def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> No
         "import sys\n"
         "for name in ('httpx', 'rapidfuzz', 'sounddevice'):\n"
         "    sys.modules[name] = None\n"
-        "import jasper.voice_daemon  # noqa: F401\n"
+        "import jasper.voice.wake_loop  # noqa: F401\n"
         "print('voice_daemon_imported=true')\n"
     )
     result = _run_probe(probe)
@@ -608,7 +608,7 @@ def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> No
             id="jasper-aec-bridge",
         ),
         pytest.param(
-            "jasper.voice_daemon",
+            "jasper.voice.wake_loop",
             (
                 "dbus_next",
                 "yaml",

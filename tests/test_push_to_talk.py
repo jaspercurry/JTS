@@ -75,7 +75,7 @@ def _shipped_idle_timeout_default() -> int:
     import os
     from unittest import mock
 
-    from jasper.config import Config
+    from jasper.voice.config import Config
 
     env = {
         k: v

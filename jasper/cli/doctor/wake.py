@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from ...config import Config, local_mic_present_from_env
+from ...voice.config import Config, local_mic_present_from_env
 from jasper.platform.json_fields import sha256_file
 from jasper.service_state.openwakeword_guard import ensure_openwakeword_import_safe
 from ._evidence import evidence

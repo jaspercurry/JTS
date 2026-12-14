@@ -26,7 +26,7 @@ from jasper.platform import doctor_contract
 from jasper.cli.doctor import CheckResult, render_json
 from jasper.cli.doctor import voice as doctor_voice
 from jasper.cli.doctor._registry import RegisteredCheck
-from jasper.config import Config, VoiceProviderNotConfigured
+from jasper.voice.config import Config, VoiceProviderNotConfigured
 from jasper.control.restart_broker import MANAGED_UNITS
 from jasper.audio_control.mic_presence import MicPresence
 

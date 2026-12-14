@@ -28,7 +28,7 @@ from jasper.service_state.accounts import legacy_cache_path, registry_path
 from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
 from jasper.playback_state.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
 from jasper.service_state.volume_persistence import configured_path as volume_state_path
-from ...config import Config
+from ...voice.config import Config
 from jasper.platform.env_load import (
     bounded_env_int,
     load_env_files as _load_env_files,

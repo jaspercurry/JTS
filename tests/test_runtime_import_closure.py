@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = (
     "jasper.web",
     "jasper.control",
-    "jasper.voice_daemon",
+    "jasper.voice.wake_loop",
     "jasper.mux",
     "jasper.audio_control.camilla",
 )

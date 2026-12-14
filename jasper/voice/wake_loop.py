@@ -20,7 +20,7 @@ from jasper.audio_control.audio_buffer import AudioBuffer
 from jasper.runtime.mic_capture import InputDeviceUnavailable, MicCapture
 from jasper.runtime.tts_playout import TtsPlayout
 from jasper.service_state.wake_events import WakeEventStore
-from .cues import AudioCueManager
+from ..cues import AudioCueManager
 from jasper.service_state.vad import SpeechVAD
 from .config import Config
 from jasper.runtime.conversation_history import ConversationStore
@@ -30,47 +30,47 @@ from jasper.service_state.usage import (
     SpendCap,
     UsageStore,
 )
-from .voice.session import LiveConnection
-from .voice.content_activity import ContentActivityTracker
-from .voice.conversation_capture import ConversationCapture
-from .voice.catalog import InterruptReconcile, resolve_interrupt_reconcile
-from .voice.speech_activity import (
+from .session import LiveConnection
+from .content_activity import ContentActivityTracker
+from .conversation_capture import ConversationCapture
+from .catalog import InterruptReconcile, resolve_interrupt_reconcile
+from .speech_activity import (
     END_OF_UTTERANCE_SPEECH_THRESHOLD,
 )
-from .voice._base import SESSION_CLOSE_TIMEOUT_SEC
-from .voice._tasks import cancel_tracked_tasks, capture_cleanup_error, track_task
-from .voice.input_policy import contract_from_config
-from .voice.measurement_hold import MeasurementHold
-from .voice.peering_client import PeeringClient
-from .voice.wake_detect import (
+from ._base import SESSION_CLOSE_TIMEOUT_SEC
+from ._tasks import cancel_tracked_tasks, capture_cleanup_error, track_task
+from .input_policy import contract_from_config
+from .measurement_hold import MeasurementHold
+from .peering_client import PeeringClient
+from .wake_detect import (
     WAKE_REFRACTORY_SEC,
     LegRuntime,
     WakeLegs,
 )
-from .voice.turn_timeline import TurnTimeline
-from .voice.turn_lifecycle import (
+from .turn_timeline import TurnTimeline
+from .turn_lifecycle import (
     InputAdmissionClosed,
     State,
     TurnInput,
     TurnLifecycle,
 )
-from .voice.push_to_talk import (
+from .push_to_talk import (
     PTT_KEEPALIVE_INTERVAL_SEC,
     ManualMicRuntime,
     PushToTalk,
     keepalive_ticks,
 )
-from .voice.wake_telemetry import WakeTelemetry
-from .voice.assistant_output import (
+from .wake_telemetry import WakeTelemetry
+from .assistant_output import (
     INTERNAL_ERROR_CUE_SLUG,
     AssistantOutput,
     FanInDucker,
 )
-from .voice.output_gate import AssistantOutputGate
+from .output_gate import AssistantOutputGate
 from jasper.audio_control.volume_coordinator import VolumeCoordinator
 from jasper.service_state.mic_mute_persistence import read_mic_muted, write_mic_muted
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("jasper.voice_daemon")
 EX_CONFIG_EXIT = 78
 VOICE_PROVIDER_NOT_CONFIGURED_EXIT = EX_CONFIG_EXIT
 VOICE_STARTUP_CONFIG_ERROR_EXIT = EX_CONFIG_EXIT
@@ -1447,12 +1447,3 @@ class WakeLoop:
             raise InputAdmissionClosed("MEASURING")
         if input_epoch != self._input_admit_after:
             raise InputAdmissionClosed(self._input_invalidation_reason)
-
-
-def main() -> None:
-    from .voice.daemon_main import main as impl  # lazy: composition root imports WakeLoop
-    impl()
-
-
-if __name__ == "__main__":
-    main()

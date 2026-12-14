@@ -66,7 +66,7 @@ def _make_wake_loop(peering_enabled: bool):
     """Construct a minimal WakeLoop with stubs for everything except
     cfg. Only the peering attrs and a few common ones matter for the
     methods under test."""
-    from jasper.config import Config
+    from jasper.voice.config import Config
 
     if peering_enabled:
         os.environ["JASPER_PEERING"] = "on"

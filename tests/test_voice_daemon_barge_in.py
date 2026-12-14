@@ -6,7 +6,7 @@ import logging
 
 import pytest
 
-from jasper.config import Config
+from jasper.voice.config import Config
 from jasper.voice.speech_activity import SUSTAINED_SPEECH_TO_ARM_SEC
 
 from tests._live_turn_fake import silent_frame
@@ -224,7 +224,7 @@ async def _drive_sustained_speech(wl) -> None:
 
 def test_continuous_barge_in_uses_capture_time(monkeypatch):
     wl = _continuous_loop()
-    monkeypatch.setattr("jasper.voice_daemon.time.monotonic", lambda: 100.0)
+    monkeypatch.setattr("jasper.voice.wake_loop.time.monotonic", lambda: 100.0)
 
     async def drive() -> None:
         await wl._handle_session_frame(silent_frame(), captured_at=10.0)

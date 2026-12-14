@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 from jasper.playback_state.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
 from ...bluetooth.rfkill import read_bluetooth_rfkill_state
-from ...config import Config
+from ...voice.config import Config
 from jasper.playback_state.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
 from jasper.playback_state.music_sources import MUSIC_SOURCES, Source
 from jasper.audio_routes.source_intent import source_intent_enabled

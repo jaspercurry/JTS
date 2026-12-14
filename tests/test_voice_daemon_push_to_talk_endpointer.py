@@ -987,7 +987,7 @@ def test_silero_is_built_only_where_a_turn_can_ever_read_it(
     push-to-talk-only daemon must not pay for the model at all —
     constructing `SpeechVAD` is what pulls openwakeword + onnxruntime into
     a 415 MB box's resident set."""
-    from jasper import voice_daemon as vd
+    from jasper.voice import wake_loop as vd
     from tests._manual_mics import remote_mic
 
     built: list[object] = []
@@ -1093,7 +1093,7 @@ async def test_silence_window_includes_the_first_silent_frame(monkeypatch, captu
     wl._turns.input.started_at = 100.0
     wl._turns.input.speech_seen = True
     now = 100.08
-    monkeypatch.setattr("jasper.voice_daemon.time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr("jasper.voice.wake_loop.time", SimpleNamespace(monotonic=lambda: now))
 
     for frame_end, expected_closes in ((100.08, 0), (100.799, 0), (100.801, 1)):
         now = frame_end + (5.0 if capture_timestamp else 0.0)

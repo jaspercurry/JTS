@@ -16,7 +16,7 @@ import pytest
 from jasper.voice._base import BaseLiveConnection
 from jasper.voice._supervisor import CANT_CONNECT_CUE_SLUG
 from jasper.voice.turn_lifecycle import State
-from jasper.voice_daemon import WakeLoop
+from jasper.voice.wake_loop import WakeLoop
 
 from tests._live_turn_fake import FakeLiveTurn
 from tests._log_events import event_field_maps

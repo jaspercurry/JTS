@@ -10,7 +10,7 @@ import os
 import pytest
 import pytest_asyncio
 
-from jasper.config import Config
+from jasper.voice.config import Config
 
 
 #: Seconds per collected test item; parametrized trials have separate budgets.

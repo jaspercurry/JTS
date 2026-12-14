@@ -17,7 +17,7 @@ import pytest
 
 from jasper.accessories import status as accessory_status
 from jasper.voice._supervisor import CANT_CONNECT_CUE_SLUG
-from jasper.voice_daemon import INTERNAL_ERROR_CUE_SLUG
+from jasper.voice.wake_loop import INTERNAL_ERROR_CUE_SLUG
 
 from ._async_wait import wait_signalled
 from ._manual_mics import publish_remote_ready
@@ -150,7 +150,7 @@ async def test_manual_start_refused_when_paused_asks_for_an_early_retry(
     """A press during a real outage still refuses — with a cue, because a
     press that produces nothing is unexplainable — and shortens the
     supervisor's wait (issue #3855)."""
-    from jasper import voice_daemon
+    from jasper.voice import wake_loop as voice_daemon
 
     monkeypatch.setattr(voice_daemon, "PAUSED_CONNECTION_WAIT_SEC", 0.2)
     conn = _paused_connection(paused_for_sec=99.0)
@@ -246,7 +246,7 @@ async def test_manual_refusal_cue_does_not_hold_up_the_reply():
 async def test_manual_start_waits_out_a_planned_rotation(monkeypatch):
     """A press landing inside a planned session rotation gets its turn
     once the fresh session is up, instead of a dead PAUSED."""
-    from jasper import voice_daemon
+    from jasper.voice import wake_loop as voice_daemon
 
     monkeypatch.setattr(voice_daemon, "PAUSED_CONNECTION_WAIT_SEC", 1.2)
     wl = _make_wake_loop(connection=_paused_connection(paused_for_sec=0.3))

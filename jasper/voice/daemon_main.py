@@ -32,7 +32,7 @@ from jasper.audio_control.camilla import (
     CamillaController,
     set_canonical_target_db_provider,
 )
-from ..config import Config, VoiceConfigError, VoiceProviderNotConfigured
+from .config import Config, VoiceConfigError, VoiceProviderNotConfigured
 from jasper.runtime.conversation_history import (
     ConversationStore,
     read_settings as read_conversation_settings,
@@ -86,7 +86,7 @@ from jasper.service_state.wake import WakeWordDetector
 from jasper.service_state.wake_events import WakeEventStore
 from jasper.platform.watchdog import Heartbeat
 from jasper.service_state.weather import WeatherClient
-from ..voice_daemon import (
+from .wake_loop import (
     VOICE_MIC_UNAVAILABLE_EXIT,
     VOICE_PROVIDER_NOT_CONFIGURED_EXIT,
     VOICE_STARTUP_CONFIG_ERROR_EXIT,

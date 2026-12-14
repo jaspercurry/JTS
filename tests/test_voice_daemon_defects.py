@@ -361,7 +361,7 @@ def test_session_status_surfaces_usage_tracking_degraded():
 def test_session_status_reports_the_fanin_duck():
     from types import SimpleNamespace
 
-    from jasper.voice_daemon import FanInDucker
+    from jasper.voice.wake_loop import FanInDucker
 
     async def program_duck(_on: bool) -> bool:
         return True

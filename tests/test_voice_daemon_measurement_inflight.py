@@ -40,7 +40,7 @@ from jasper.voice.measurement_hold import (
 )
 from jasper.voice.output_gate import AssistantOutputGate
 from jasper.voice.turn_lifecycle import State
-from jasper.voice_daemon import FanInDucker, WakeLoop
+from jasper.voice.wake_loop import FanInDucker, WakeLoop
 
 from ._async_wait import settle, wait_signalled
 from ._cue_spy import SpyCues

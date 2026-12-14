@@ -12,7 +12,7 @@ import json
 import logging
 import os
 
-from ..voice_daemon import WakeLoop
+from .wake_loop import WakeLoop
 
 logger = logging.getLogger("jasper.voice_daemon")
 
