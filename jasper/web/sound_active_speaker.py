@@ -206,10 +206,10 @@ def _refuse_undrivable_layout(topology: OutputTopology) -> None:
         reason = "dac_no_active_lane"
         message = (
             f"{gap.device_label} does not support the active speaker lane. Active "
-            "crossover and subwoofer layouts need an active-capable DAC; choose a "
-            "passive speaker layout for this hardware (passive sends full-range "
-            "audio to every output — only safe when the speaker has its own "
-            "built-in passive crossover), or attach an active-capable DAC."
+            "crossover and subwoofer layouts need an active-capable DAC; choose "
+            "\"Normal speaker\" for this hardware (a normal speaker gets the whole "
+            "signal on every output — only safe when the speaker has its own "
+            "crossover), or attach an active-capable DAC."
         )
     else:
         blocker = next((issue for issue in route.issues if issue["severity"] == "blocker"), None)

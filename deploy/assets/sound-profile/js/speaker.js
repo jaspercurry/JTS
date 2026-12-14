@@ -96,9 +96,9 @@ function layoutCard() {
   const choices = layout.choices;
   const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: JSON.stringify(layout.topology, null, 2), 'aria-label': 'Custom output layout' });
   return section('1. Speaker layout', view.stage === 'layout',
-    field('Crossover', choices.crossover, value => changeLayout('crossover', value), { options: [
-      { value: 'passive', label: 'Passive — crossover inside the speaker' },
-      { value: 'active', label: 'Active — one amplifier channel per driver' }] }),
+    field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
+      { value: 'passive', label: 'Normal speaker — a finished speaker, passive or powered. JTS sends it the whole signal.' },
+      { value: 'active', label: 'Active speaker — JTS is the crossover. One amplifier channel for each driver.' }] }),
     choices.crossover === 'active' && field('Amplifier channels per speaker', choices.channels,
       value => changeLayout('channels', Number(value)), { options: [
         { value: 2, label: 'Two' }, { value: 3, label: 'Three' }] }),
@@ -262,10 +262,10 @@ function placementForm() {
 }
 
 function tuningCard() {
-  return section('4. Tuning', view.stage === 'tune', placementForm(),
+  return section(view.kind === 'normal' ? '2. Tuning' : '4. Tuning', view.stage === 'tune', placementForm(),
     h('div', {}, h('h3', {}, 'Tune with an AI assistant'),
       h('p', {}, 'Connect to this Pi from an AI coding assistant such as Claude or Codex. Copy a program’s prompt into that session. The assistant will guide you and provide a link to take measurements.')),
-    // The measurement page measures an active crossover: a passive speaker has no speaker program.
+    // The measurement page measures an active crossover: a normal speaker has no speaker program.
     // A button, not a link: `.disclosure__body a` (app.css) sets the text color of an anchor, so a primary anchor shows green on green.
     view.programs.some(program => program.id === 'speaker') && button('Take measurements', () => location.assign('crossover/'), true),
     view.programs.map(program =>
@@ -276,7 +276,8 @@ function tuningCard() {
 
 function render() {
   root.replaceChildren(...[
-    h('p', {}, view.stage === 'tune' ? 'Speaker setup is active. Tuning is optional.' : 'Set up the speaker, load starting values, then save.'),
+    h('p', {}, view.kind === 'normal' ? 'This is a normal speaker. JTS needs no driver data for it. Tuning is optional.' :
+      view.stage === 'tune' ? 'Speaker setup is active. Tuning is optional.' : 'Set up the speaker, load starting values, then save.'),
     layoutCard(),
     view.draft.targets.length > 0 && detailsCard(),
     view.draft.targets.length > 0 && startingCard(),
