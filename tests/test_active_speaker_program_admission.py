@@ -1487,17 +1487,17 @@ def test_a_graph_that_feeds_a_parked_target_is_refused(tmp_path):
     assert ProgramAdmissionRefusal.GRAPH_NOT_PROVEN in admission.refusals
 
 
-def _two_sided_take(shape, *, branches=False):
-    """A whole-speaker take on a speaker with two sides. ``role_targets`` names one
-    output of each role, as the session's map does."""
+def _two_sided_take(shape, *, branches=False, layout="stereo"):
+    """A whole-speaker take, by default on a speaker with two sides. ``role_targets``
+    names one output of each role, as the session's map does."""
     from jasper.audio_measurement.branch_program import build_branch_program
 
     topology, safety, targets = _profile_and_targets(
-        rear=shape == "cardioid", passive=shape == "passive", layout="stereo",
+        rear=shape == "cardioid", passive=shape == "passive", layout=layout,
         woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4,
     )
-    preset = (_rear_pair("stereo")[0] if shape == "cardioid" else resolve_capture_preset(topology)
-              if shape == "passive" else ActiveSpeakerPreset.from_mapping(_two_way_preset("stereo")))
+    preset = (_rear_pair(layout)[0] if shape == "cardioid" else resolve_capture_preset(topology)
+              if shape == "passive" else ActiveSpeakerPreset.from_mapping(_two_way_preset(layout)))
     roles = {"full_range": 0} if shape == "passive" else CROSSOVER_TAKE
     profile = MeasurementGraphProfile(preset, topology, {} if branches else roles, ACTIVE_PCM,
                                       protection_sections_by_role=confirmed_protection_sections(safety, targets))
@@ -1604,11 +1604,22 @@ def test_one_output_outside_its_own_numbers_refuses_the_take(tmp_path, monkeypat
     assert code in admission.refusals
 
 
-@pytest.mark.parametrize("change", ["missing_role", "stray_fingerprint"])
-def test_a_two_sided_map_names_every_role_and_only_outputs_of_this_speaker(tmp_path, change):
-    topology, safety, targets, graph, program = _two_sided_take("active")
-    targets = {"woofer": targets["woofer"]} if change == "missing_role" else {**targets, "tweeter": "0" * 64}
-    admission = _admit_summed(tmp_path, topology, safety, targets, graph, program)
+_MAPS = {
+    "missing_role": lambda t: {"woofer": t["woofer"]},
+    "stray_fingerprint": lambda t: {**t, "tweeter": "0" * 64},
+    "stray_entry": lambda t: {**t, "extra": "0" * 64},
+    "misnamed_entry_first": lambda t: {"x": t["woofer"], **t},
+    "misnamed_entry_after": lambda t: {"woofer": t["woofer"], "x": t["woofer"], "tweeter": t["tweeter"]},
+}
+
+
+@pytest.mark.parametrize("layout", ["stereo", "mono"])
+@pytest.mark.parametrize("change", sorted(_MAPS))
+def test_a_map_names_every_role_and_only_outputs_of_this_speaker_under_their_own_role(tmp_path, layout, change):
+    """Complete in both directions (ADR-0478 decision 2): on one side the misnamed entry
+    first was admitted and the stray entry raised before; both now refuse."""
+    topology, safety, targets, graph, program = _two_sided_take("active", layout=layout)
+    admission = _admit_summed(tmp_path, topology, safety, _MAPS[change](targets), graph, program)
     assert admission.refusals == (ProgramAdmissionRefusal.TARGET_NOT_MAPPED,)
 
 
