@@ -1187,6 +1187,23 @@ def test_main_solo_writes_no_airplay_offset_and_skips_shairport_restart(
     assert not p.exists() or "BONDED_EXTRA_DELAY" not in p.read_text()
 
 
+@pytest.mark.parametrize(
+    ("consumer", "changed"), [("outputd", False), ("voice", True)]
+)
+def test_dropping_a_blank_key_is_a_change_only_where_blank_is_not_unset(
+    tmp_path, consumer, changed,
+):
+    """outputd reads a blank grouping key as unset; voice reads a set-empty
+    socket as a real path, so removing it must restart voice."""
+    path = tmp_path / f"grouping-{consumer}.env"
+    path.write_text("JASPER_SOME_TTS_SOCKET=\n", encoding="utf-8")
+
+    result = reconcile_mod._write_derived_env({}, path=str(path), consumer=consumer)
+
+    assert result == (changed, True)
+    assert not path.exists()
+
+
 def test_main_unbond_refreshes_only_active_shairport_to_restore_solo_offset(
     tmp_path,
     monkeypatch,

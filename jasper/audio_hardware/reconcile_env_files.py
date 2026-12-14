@@ -54,7 +54,7 @@ def repair_generated_env_permissions(run: Pass) -> None:
 
 OUTPUTD_ENV_HEADER = (
     "# Single writer: jasper-audio-hardware-reconcile "
-    "(jasper/audio_hardware/reconcile_outputd_lane.py). Read by jasper-outputd.\n"
+    "(jasper/audio_hardware/reconcile_env_files.py). Read by jasper-outputd.\n"
 )
 
 

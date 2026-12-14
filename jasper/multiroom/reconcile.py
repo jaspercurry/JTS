@@ -630,9 +630,11 @@ def _write_derived_env(
     reconcile from restarting its consumer; the caller refreshes the consumer
     only on ``changed and ok``, because ``EnvironmentFile=`` is read at unit
     start and a content change without a restart would silently not apply.
-    ``changed`` compares the non-blank assignments only: every consumer reads
-    a blank value as unset, so tidying blank lines away restarts nothing. No
-    keys means no file. Fail-soft; carries no secrets (mode 0644)."""
+    For the outputd consumer ``changed`` compares the non-blank assignments
+    only: outputd reads each grouping key's blank as unset, so tidying blank
+    lines away restarts nothing. For every other consumer any rewrite is a
+    change: voice reads a set-empty socket as a real, invalid path. No keys
+    means no file. Fail-soft; carries no secrets (mode 0644)."""
     body = "".join(f"{k}={v}\n" for k, v in keys.items())
     old, _ = read_env_file_text(path)
     if old == body or (old is None and not body):
@@ -655,6 +657,8 @@ def _write_derived_env(
             level=logging.WARNING,
         )
         return (True, False)
+    if consumer != "outputd":
+        return (True, True)
     return (assigned(old or "") != assigned(body), True)
 
 
