@@ -434,7 +434,7 @@ class HAClient:
         log_event(
             logger,
             "ha.call",
-            **{
+            fields={
                 "outcome": outcome,
                 "response_type": rtype or "-",
                 "error_code": error_code or "-",

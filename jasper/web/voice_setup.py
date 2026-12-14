@@ -574,8 +574,8 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         handler: BaseHTTPRequestHandler, form: dict[str, str],
     ) -> None:
         models, as_of, err = apply_pricing_paste(form.get("payload") or "")
-        if err is not None:
-            send_see_other(handler, _costs_location(form), flash=err)
+        if models is None:
+            send_see_other(handler, _costs_location(form), flash=err or "")
             return
         # MERGE into existing overrides (like the per-provider editor):
         # pasted models overlay, models the paste omitted are preserved.

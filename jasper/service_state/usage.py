@@ -441,7 +441,9 @@ class UsageStore:
             self._note_write_failed(e)
             return UNRECORDED_SESSION
         self._note_write_ok()
-        return int(cur.lastrowid)
+        if cur.lastrowid is None:
+            return UNRECORDED_SESSION
+        return cur.lastrowid
 
     def _new_row_id(self) -> int | None:
         return None
