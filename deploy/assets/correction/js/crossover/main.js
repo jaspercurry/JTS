@@ -31,6 +31,10 @@ const els = {
   captureStatus: document.getElementById('crossover-capture-status'),
   captureStop: document.getElementById('crossover-capture-stop'),
   status: document.getElementById('capture-status'),
+  runCard: document.getElementById('crossover-run'),
+  activeOnly: document.querySelectorAll('[data-active-only]'),
+  page: document.querySelector('main'),
+  title: document.querySelector('.app-header__title'),
 };
 
 let envelope = null;
@@ -129,14 +133,17 @@ function renderRound(env) {
   renderRoundChoice();
 }
 
-// A speaker with no active crossover (`screen: not_applicable`) gets the
-// envelope's title and no crossover parts; its run card shows only for a run.
+// The served shell is neutral, with the active-only parts hidden. A speaker
+// with no active crossover (`screen: not_applicable`) keeps them hidden and
+// shows the run card only for a run.
 function renderKind(env) {
-  if (env.active !== false) return;
-  for (const node of document.querySelectorAll('[data-active-only]')) node.hidden = true;
-  document.getElementById('crossover-run').hidden = !env.capture;
-  document.title = env.title;
-  document.querySelector('.app-header__title').textContent = env.title;
+  const active = env.active !== false;
+  for (const node of els.activeOnly) node.hidden = !active;
+  els.runCard.hidden = !active && !env.capture;
+  if (active) {
+    document.title = els.page.dataset.activeTitle;
+    els.title.textContent = els.page.dataset.activeTitle;
+  }
 }
 
 function renderSteps(steps) {

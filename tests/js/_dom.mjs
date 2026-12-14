@@ -47,6 +47,7 @@ export const CROSSOVER_IDS = [
   "crossover-capture-status",
   "crossover-capture-stop",
   "capture-status",
+  "crossover-run",
 ];
 
 // #3629: crossover/main.js wires the walk's per-position picture and units
@@ -185,6 +186,8 @@ export function installFixedDocument(ids, { factory = element, ...extra } = {}) 
     createElement: (tag) => factory(tag),
     createElementNS: (_ns, tag) => new FakeElement(tag),
     getElementById: (id) => elements.get(id),
+    querySelector: (selector) => factory(selector),
+    querySelectorAll: () => [],
     ...extra,
   };
   return elements;

@@ -32,7 +32,6 @@ CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION = 20
 
 # A speaker with no active crossover still holds its measurement runs on this
 # page: the page names the run, not the crossover.
-NOT_APPLICABLE_TITLE = "Measurement"
 NOT_APPLICABLE_LIVE = "Measurement running. Follow the card below for each microphone position."
 NOT_APPLICABLE_IDLE = "No measurement is running. Your AI assistant starts one and gives you this link."
 
@@ -212,7 +211,6 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
             "flow": "v2",
             "screen": "not_applicable",
             "active": False,
-            "title": NOT_APPLICABLE_TITLE,
             "steps": [],
             "verdict_text": NOT_APPLICABLE_LIVE if live else NOT_APPLICABLE_IDLE,
             "nudges": [],

@@ -25,6 +25,10 @@
 .crossover-card__footer .form-hint {
   margin: 0;
 }
+/* With the eyebrow and heading hidden, the verdict opens the card. */
+[data-active-only][hidden] + [data-active-only][hidden] + #crossover-verdict {
+  margin-top: 0;
+}
 
 /* Step indicator (crossover/main.js renderSteps()) is app.css's shared
    .wizard-steps; this flow's step reads .active —

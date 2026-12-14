@@ -12,7 +12,6 @@ from jasper.active_speaker.crossover_envelope_v2 import (
     CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
     NOT_APPLICABLE_IDLE,
     NOT_APPLICABLE_LIVE,
-    NOT_APPLICABLE_TITLE,
     build_crossover_envelope_v2,
 )
 from jasper.active_speaker.measurement_programs import PROGRAM_ROWS, preset
@@ -139,16 +138,12 @@ def test_inactive_speaker_gets_not_applicable(capture, verdict):
     """A normal speaker's room or bass run holds on this page: the page names the run and passes the
     capture through for the walk card."""
     env = build_crossover_envelope_v2({"active": False, "capture": capture})
-    assert (env["screen"], env["active"], env["title"]) == ("not_applicable", False, NOT_APPLICABLE_TITLE)
+    assert (env["screen"], env["active"]) == ("not_applicable", False)
     assert (env["verdict_text"], env["capture"], env["steps"]) == (verdict, capture, [])
     # Nothing to do on this speaker from this flow, so it mints no action
     # rather than a link into a subsystem that does not apply to it.
     assert env["next_action"] is None
     assert env["alternate_actions"] == []
-
-
-def test_an_active_speaker_keeps_the_page_title():
-    assert "title" not in build_crossover_envelope_v2({**_status(), "capture": LIVE})
 
 
 @pytest.mark.parametrize("floor_declared,screen", [(False, "speaker_setup"), (True, "awaiting_plan")])
