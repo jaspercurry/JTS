@@ -88,13 +88,14 @@ from jasper.audio_measurement.program import (
 )
 from tests._log_events import event_field_maps, event_fields, event_records
 from tests.active_speaker_fixtures import (
-    empty_protection, full_band_rear_document, mono_output_topology, isolated_candidate_bank as isolated_candidate_bank,
-    snapshot_candidate,
+    _active_topology, _full_range_stereo, empty_protection, full_band_rear_document, mono_output_topology,
+    isolated_candidate_bank as isolated_candidate_bank, snapshot_candidate,
 )
 from tests.test_active_speaker_audition import ACTIVE_PCM, _applied_profile
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION, _trial_candidate
 from tests.test_crossover_v2_session_graph import FakeCam, _entry, _graph as _session_graph
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
+from tests.test_active_speaker_profile import _two_way_preset
 from tests.crossover_v2_fixtures import SESSION_VOLUME_DB, _preset
 
 
@@ -115,9 +116,9 @@ def _profile_and_targets(
     """Asymmetric caps by default (woofer 0.0, tweeter -65): the realistic
     2-way shape whose ~65 dB spread is exactly what the (fixed) session-volume
     derivation must handle — symmetric fixtures masked the min/max inversion."""
-    topology = _rear_pair(layout)[1] if rear else mono_output_topology(
+    topology = (_rear_pair(layout)[1] if rear else mono_output_topology(
         mode="full_range_passive" if passive else "active_2_way",
-    )
+    ) if layout == "mono" else _full_range_stereo() if passive else _active_topology(layout, "active_2_way"))
 
     def _limits(peak):
         return {
@@ -1486,19 +1487,125 @@ def test_a_graph_that_feeds_a_parked_target_is_refused(tmp_path):
     assert ProgramAdmissionRefusal.GRAPH_NOT_PROVEN in admission.refusals
 
 
-def test_a_stereo_cabinet_pair_cannot_be_admitted_through_one_group_map(tmp_path):
-    """Group-relative keys cannot address six targets: a stereo 2-way with rears
-    declares six physical targets whose ids collapse to three, so admission
-    refuses rather than reading one cabinet's map as covering both."""
-    _preset, topology = _rear_pair("stereo")
-    physical = active_driver_targets(topology)
-    assert len(physical) == 6
-    assert len({measurement_target_id(t["role"], t.get("output_variant") or "primary")
-                for t in physical}) == 3
-    _targets, _program, admission = _admit_rear_take(
-        tmp_path, CROSSOVER_TAKE, layout="stereo",
+def _two_sided_take(shape, *, branches=False):
+    """A whole-speaker take on a speaker with two sides. ``role_targets`` names one
+    output of each role, as the session's map does."""
+    from jasper.audio_measurement.branch_program import build_branch_program
+
+    topology, safety, targets = _profile_and_targets(
+        rear=shape == "cardioid", passive=shape == "passive", layout="stereo",
+        woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4,
     )
-    assert ProgramAdmissionRefusal.TARGET_NOT_MAPPED in admission.refusals
+    preset = (_rear_pair("stereo")[0] if shape == "cardioid" else resolve_capture_preset(topology)
+              if shape == "passive" else ActiveSpeakerPreset.from_mapping(_two_way_preset("stereo")))
+    roles = {"full_range": 0} if shape == "passive" else CROSSOVER_TAKE
+    profile = MeasurementGraphProfile(preset, topology, {} if branches else roles, ACTIVE_PCM,
+                                      protection_sections_by_role=confirmed_protection_sections(safety, targets))
+    candidate = (MeasuredCrossoverCandidate(program_id="way1", analysis={"source": "prescribed"},
+                                            source_preset=preset, role_attenuations_db={"full_range": 0.0})
+                 if shape == "passive" else _trial_candidate(profile))
+    graph = compile_tuning_graph(profile, scope="candidate_branches" if branches else "candidate",
+                                 candidate=candidate, branch_channels=roles if branches else None)
+    bands = (RoleBand("full_range", 0, FrequencyBand(20, 20000)),) if shape == "passive" else tuple(_roles())
+    excitation = SessionExcitation(
+        roles=bands, caps_dbfs={"full_range": 0} if shape == "passive" else {"woofer": 0, "tweeter": -65},
+        session_volume_db=-20, fc_hz=None if shape == "passive" else 1600,
+        sweep_duration_limits_s=dict.fromkeys(roles, 4), summed_sweep_band_hz=(20, 20000),
+    )
+    program = (build_branch_program(excitation.verify_program(courtesy_prelude=False), roles) if branches
+               else excitation.verify_program(courtesy_prelude=True))
+    return topology, safety, targets, graph if branches else park_muted_outputs(graph), program
+
+
+def _admit_summed(tmp_path, topology, safety, targets, graph, program):
+    wav = tmp_path / "take.wav"
+    write_program_wav(wav, program)
+    return readmit_summed_program_from_wav(program, wav, graph_yaml=graph, topology=topology,
+                                           safety_profile=safety, role_targets=targets, session_volume_db=-20)
+
+
+def _with_pipeline(graph, change):
+    payload = yaml.safe_load(graph)
+    change(payload)
+    header = "\n".join(line for line in graph.splitlines() if line.startswith("#"))
+    return header + "\n" + yaml.safe_dump(payload, sort_keys=False)
+
+
+@pytest.mark.parametrize("shape, branches", [
+    ("active", False), ("active", True), ("passive", False), ("cardioid", False), ("cardioid", True),
+])
+def test_a_two_sided_speaker_is_admitted_output_by_output(tmp_path, shape, branches):
+    """A map naming one output of each role admits a take on both sides, and the
+    record names every output it judged (ADR-0478)."""
+    take = _two_sided_take(shape, branches=branches)
+    admission = _admit_summed(tmp_path, *take)
+    assert admission.allowed, admission.to_dict()
+    fronts = {t["target_id"] for t in active_driver_targets(take[0]) if t.get("output_variant", "primary") == "primary"}
+    assert len(fronts) == (2 if shape == "passive" else 4)
+    assert {segment.role for segment in admission.segments} == fronts
+    left, right = ({(s.role.partition(":")[2], s.segment_id) for s in admission.segments if s.role.startswith(side)}
+                   for side in ("left:", "right:"))
+    assert left == right
+
+
+_OWN_NUMBERS = {
+    "band": lambda target: target.update(hard_excitation_band_hz=[2000.0, 20000.0]),
+    "cap": lambda target: target["level_duration_limits"].update(max_effective_peak_dbfs=-70.0),
+    "sweep": lambda target: target["level_duration_limits"].update(max_sweep_duration_s=2.0),
+    "filter": lambda target: target["required_protection_filters"][0].update(cutoff_hz=2000.0),
+}
+
+
+def _drop_own_highpass(output):
+    def change(payload):
+        step = next(step for step in payload["pipeline"] if output in step.get("channels", ())
+                    and any(name.endswith("_hp") for name in step["names"]))
+        step["channels"] = [channel for channel in step["channels"] if channel != output]
+        payload["pipeline"].append({"type": "Filter", "channels": [output],
+                                    "names": [name for name in step["names"] if not name.endswith("_hp")]})
+    return change
+
+
+def _feed_from_woofer_channel(output):
+    def change(payload):
+        entry, = [entry for name, mixer in payload["mixers"].items() if name.startswith("split_active_")
+                  for entry in mixer["mapping"] if entry["dest"] == output]
+        entry["sources"][0]["channel"] = CROSSOVER_TAKE["woofer"]
+    return change
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("fault, code", [
+    ("band", ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS),
+    ("cap", ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS),
+    ("sweep", ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS),
+    ("filter", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
+    ("chain", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
+    ("routing", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
+])
+def test_one_output_outside_its_own_numbers_refuses_the_take(tmp_path, side, fault, code):
+    """Each output is judged on its own driver data and its own place in the graph:
+    the map names the right side, and either side failing refuses the take."""
+    topology, safety, targets, graph, program = _two_sided_take("active", branches=fault == "routing")
+    tweeter, = [t for t in active_driver_targets(topology) if t["target_id"] == f"{side}:tweeter"]
+    assert (targets["tweeter"] == tweeter["target_fingerprint"]) is (side == "right")
+    if fault in _OWN_NUMBERS:
+        _OWN_NUMBERS[fault](next(t for t in safety["targets"]
+                                 if t["target_fingerprint"] == tweeter["target_fingerprint"]))
+    else:
+        change = _drop_own_highpass if fault == "chain" else _feed_from_woofer_channel
+        graph = _with_pipeline(graph, change(tweeter["output_index"]))
+    admission = _admit_summed(tmp_path, topology, safety, targets, graph, program)
+    assert not admission.allowed
+    assert code in admission.refusals
+
+
+@pytest.mark.parametrize("change", ["missing_role", "stray_fingerprint"])
+def test_a_two_sided_map_names_every_role_and_only_outputs_of_this_speaker(tmp_path, change):
+    topology, safety, targets, graph, program = _two_sided_take("active")
+    targets = {"woofer": targets["woofer"]} if change == "missing_role" else {**targets, "tweeter": "0" * 64}
+    admission = _admit_summed(tmp_path, topology, safety, targets, graph, program)
+    assert admission.refusals == (ProgramAdmissionRefusal.TARGET_NOT_MAPPED,)
 
 
 @pytest.mark.parametrize("names_the_rear", [True, False])

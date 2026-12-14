@@ -659,19 +659,18 @@ def readmit_summed_program_from_wav(
     except ExcitationSafetyPlanError:
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.MEASUREMENT_INPUTS_INVALID)
     physical = {target["target_fingerprint"]: target for target in active_driver_targets(topology)}
-    # ``role_targets`` is keyed group-relatively (crossover-v2 measures ONE
-    # speaker group), so completeness is judged over the FULL physical target
-    # ids: a stereo topology's six targets share three group-relative ids, and
-    # comparing those would read one cabinet's map as covering both (ADR-0316).
-    admitted = {
-        physical[fingerprint]["target_id"]: target_id
-        for target_id, fingerprint in role_targets.items() if fingerprint in physical
-    }
-    if not role_targets or set(admitted) != {t["target_id"] for t in physical.values()} or any(
-        measurement_target_id(t["role"], t.get("output_variant") or "primary")
-        != admitted[t["target_id"]] for t in physical.values()
+    keys = {fingerprint: measurement_target_id(target["role"], target.get("output_variant") or "primary")
+            for fingerprint, target in physical.items()}
+    # ``role_targets`` names one output of each role; a speaker with two sides has
+    # two outputs per key, and each is judged on its own fingerprint (ADR-0478).
+    if not role_targets or not set(keys.values()) <= set(role_targets) or any(
+        keys.get(fingerprint) != target_id for target_id, fingerprint in role_targets.items()
     ):
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
+    shared = list(keys.values())
+    outputs = [(target_id, fingerprint, target["target_id"] if shared.count(target_id) > 1 else target_id)
+               for target_id in role_targets for fingerprint, target in physical.items()
+               if keys[fingerprint] == target_id]
     # A branch identity is a measurement target id, exactly as the emitting
     # mixer keys its sources. A target the take does not name is parked: its
     # dest carries no source at all, which is silence.
@@ -705,7 +704,7 @@ def readmit_summed_program_from_wav(
                    if name.startswith("split_active_") for entry in mixer["mapping"]]
         if {channel for channel in channels.values() if channel is not None} != {0, 1}:
             return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
-        for target_id, fingerprint in role_targets.items():
+        for target_id, fingerprint, _label in outputs:
             entries = [entry for entry in mapping if entry["dest"] == physical[fingerprint]["output_index"]]
             if len(entries) != 1 or entries[0].get("mute", False):
                 return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN)
@@ -734,7 +733,7 @@ def readmit_summed_program_from_wav(
     for target in physical.values():
         role_outputs[target["role"]] = role_outputs.get(
             target["role"], frozenset()) | {target["output_index"]}
-    for target_id, fingerprint in role_targets.items():
+    for target_id, fingerprint, label in outputs:
         branch_channel = channels.get(target_id) if branches else None
         if branches and branch_channel is None:
             continue  # parked for this take: no source reaches this output
@@ -755,10 +754,10 @@ def readmit_summed_program_from_wav(
                                        mute_gain_db=STARTUP_MUTE_GAIN_DB)
                for name in _terminal_mute_names(output)):
             log_event(logger, "active_speaker.program_graph_refused", level=logging.WARNING,
-                      stimulus_id=program.stimulus_id, role=target_id, output_index=output,
+                      stimulus_id=program.stimulus_id, role=label, output_index=output,
                       result="excited_output_muted")
             return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN,
-                                    muted_output={"target_id": target_id, "output_index": output})
+                                    muted_output={"target_id": label, "output_index": output})
         # The bass boost plays in full at every volume (ADR-0359); reserve its lift.
         boost_db = bass_boost_db if output in bass_channels else 0.0
         input_caps.append(cap - boost_db)
@@ -768,7 +767,7 @@ def readmit_summed_program_from_wav(
                 view, output_index=output, allowed_channels=same_role_outputs, requirement=requirement,
             ):
                 log_event(logger, "active_speaker.program_graph_refused", level=logging.WARNING,
-                          stimulus_id=program.stimulus_id, role=target_id, output_index=output,
+                          stimulus_id=program.stimulus_id, role=label, output_index=output,
                           required_protection=requirement)
                 return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN)
         for segment in program.stimulus_segments():
@@ -789,7 +788,7 @@ def readmit_summed_program_from_wav(
             reasons = (ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS.value, *failed) if failed else ()
             assert segment.channel is not None
             segments.append(SegmentAdmission(
-                segment.segment_id, target_id, segment.channel, (low, high), peak, not failed, reasons,
+                segment.segment_id, label, segment.channel, (low, high), peak, not failed, reasons,
                 refusal_detail=detail,
             ))
             if failed:
