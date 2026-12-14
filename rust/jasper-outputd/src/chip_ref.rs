@@ -6,7 +6,7 @@
 //! degrades this leg (background retry, STATUS counters), never the DAC path.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -127,21 +127,25 @@ impl ChipRefLink {
         }
         let frames = (self.spare.len() / (CHANNELS as usize)) as u64;
         self.state.mark_chip_ref_queue_admitted(frames);
-        // `Err(disconnected)`. Every buffer but `spare` is free, queued or being
-        // written, so an empty free list is a full queue and `try_send` cannot
-        // find the queue full.
-        let sent = match self.free.try_recv() {
-            Ok(next) => {
-                let samples = std::mem::replace(&mut self.spare, next);
-                self.tx
-                    .try_send(ChipRefPacket {
-                        samples,
-                        reference_sequence,
-                    })
-                    .map_err(|e| matches!(e, mpsc::TrySendError::Disconnected(_)))
+        let samples = std::mem::take(&mut self.spare);
+        let sent = match self.tx.try_send(ChipRefPacket {
+            samples,
+            reference_sequence,
+        }) {
+            Ok(()) => {
+                // The pool is one buffer larger than the queue plus the one
+                // being written, so a successful send always leaves one free.
+                self.spare = self.free.try_recv().unwrap_or_default();
+                Ok(())
             }
-            Err(TryRecvError::Empty) => Err(false),
-            Err(TryRecvError::Disconnected) => Err(true),
+            Err(mpsc::TrySendError::Full(packet)) => {
+                self.spare = packet.samples;
+                Err(false)
+            }
+            Err(mpsc::TrySendError::Disconnected(packet)) => {
+                self.spare = packet.samples;
+                Err(true)
+            }
         };
         match sent {
             Ok(()) => {
@@ -196,9 +200,11 @@ pub fn spawn_chip_ref_writer(
     let period_frames = config.chip_ref_period_frames;
     let buffer_frames = config.chip_ref_buffer_frames;
     let (tx, rx) = mpsc::sync_channel(REF_OUTPUT_QUEUE_CAPACITY);
-    let (free_tx, free) = mpsc::sync_channel(REF_OUTPUT_QUEUE_CAPACITY);
+    // Every buffer but the link's spare: the queue's plus the one being written.
+    let pool = REF_OUTPUT_QUEUE_CAPACITY + 1;
+    let (free_tx, free) = mpsc::sync_channel(pool);
     let capacity = downsampler.output_capacity(config.period_frames as usize);
-    for _ in 0..REF_OUTPUT_QUEUE_CAPACITY {
+    for _ in 0..pool {
         let _ = free_tx.try_send(Vec::with_capacity(capacity));
     }
     let writer_state = Arc::clone(&state);
@@ -737,13 +743,13 @@ mod tests {
         }))
     }
 
-    /// Publishing reuses the pool's buffers, and an empty pool drops the period
-    /// as a full queue does.
+    /// Publishing reuses the pool's buffers, and a full queue drops the period
+    /// without losing one.
     #[test]
-    fn chip_ref_link_recycles_its_buffers_and_drops_when_none_is_free() {
+    fn chip_ref_link_recycles_its_buffers_and_drops_on_a_full_queue() {
         let state = chip_ref_state();
-        let (tx, packets) = mpsc::sync_channel(4);
-        let (free, free_rx) = mpsc::sync_channel(4);
+        let (tx, packets) = mpsc::sync_channel(1);
+        let (free, free_rx) = mpsc::sync_channel(2);
         let queue = WriterQueue { packets, free };
         queue.free.send(Vec::with_capacity(4)).unwrap();
         let mut link = ChipRefLink {

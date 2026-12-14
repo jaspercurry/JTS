@@ -29,9 +29,9 @@ pub const HELPER_STACK_BYTES: usize = 512 * 1024;
 /// Spawn a non-audio helper thread that runs its body at the normal
 /// (`SCHED_OTHER`) policy. The units start each daemon `SCHED_FIFO` and a new
 /// thread inherits its creator's policy, but only the audio threads need it.
-/// No audio thread waits on a lock a helper holds (they `try_lock`), so a
-/// preempted helper cannot stall audio. A failed lower logs once per process
-/// and the body runs anyway.
+/// Audio threads only `try_lock` a lock a helper shares, except the stderr lock
+/// (edge-event logs) and the std `mpsc` waker mutex (channel hand-offs), which
+/// can still wait briefly. A failed lower logs once per process.
 pub fn spawn_helper<F, T>(name: String, body: F) -> std::io::Result<JoinHandle<T>>
 where
     F: FnOnce() -> T + Send + 'static,
