@@ -79,7 +79,8 @@ class DeclaredGeometry:
     undeclared ceiling or wall then has no bounce in :meth:`first_bounce_s`'s
     minimum, and an undeclared wall is absent from :func:`boundary_prior`.
     ``cabinet_back_wall_m`` is perpendicular from rear-panel centre to the wall
-    behind it. Depth joins rear/front panel centres; toe-in is relative to the
+    behind it. Depth joins rear/front panel centres; width and height are the
+    cabinet's outside sizes across the front panel; toe-in is relative to the
     wall normal (zero faces straight away). ``side_wall_m`` is speaker to the
     nearest side wall. See ADR-0317 and ADR-0388.
     """
@@ -91,6 +92,8 @@ class DeclaredGeometry:
     side_wall_m: float | None = None
     cabinet_back_wall_m: float | None = None
     cabinet_depth_m: float | None = None
+    cabinet_width_m: float | None = None
+    cabinet_height_m: float | None = None
     toe_in_degrees: float | None = None
 
     def __post_init__(self) -> None:
@@ -101,10 +104,13 @@ class DeclaredGeometry:
             _require_range("side_wall_m", self.side_wall_m, MIN_WALL_M, MAX_WALL_M)
         if self.cabinet_back_wall_m is not None:
             _require_range("cabinet_back_wall_m", self.cabinet_back_wall_m, 0.0, MAX_WALL_M)
-        if self.cabinet_depth_m is not None:
-            _require_range("cabinet_depth_m", self.cabinet_depth_m, 0.0, math.inf)
-            if self.cabinet_depth_m == 0.0:
-                raise GeometryFieldError("cabinet_depth_m", "cabinet depth must be positive")
+        for name in ("cabinet_depth_m", "cabinet_width_m", "cabinet_height_m"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            _require_range(name, value, 0.0, math.inf)
+            if value == 0.0:
+                raise GeometryFieldError(name, f"{name} must be positive")
         if self.toe_in_degrees is not None:
             _require_range("toe_in_degrees", self.toe_in_degrees, -90.0, 90.0, "degrees")
         if self.ceiling_height_m is None:

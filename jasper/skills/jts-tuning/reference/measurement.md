@@ -8,7 +8,7 @@ type is context, not a diagnosis.
 
 Get every placement field from the person before the first run: speaker
 height, microphone height, speaker to microphone, cabinet back to wall, cabinet
-depth, ceiling height, nearest side wall, toe-in. The gate ends at the earliest
+depth, cabinet width, cabinet height, ceiling height, nearest side wall, toe-in. The gate ends at the earliest
 declared bounce. A missing field is unknown, not zero, and it costs you
 trusted bandwidth.
 

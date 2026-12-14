@@ -38,6 +38,8 @@ def _cmd_set(args: argparse.Namespace) -> int:
             ceiling_height_m=unit_pair_meters(args, "ceiling-height"),
             cabinet_back_wall_m=unit_pair_meters(args, "cabinet-back-wall", metric=MILLIMETRES),
             cabinet_depth_m=unit_pair_meters(args, "cabinet-depth", metric=MILLIMETRES),
+            cabinet_width_m=unit_pair_meters(args, "cabinet-width", metric=MILLIMETRES),
+            cabinet_height_m=unit_pair_meters(args, "cabinet-height", metric=MILLIMETRES),
             toe_in_degrees=args.toe_in_degrees,
             side_wall_m=unit_pair_meters(args, "side-wall"),
         )
@@ -78,6 +80,10 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                   label="perpendicular rear-panel centre to the wall behind the speaker (optional)")
     add_unit_pair(set_parser, "cabinet-depth", required=False, metric=MILLIMETRES,
                   label="rear-to-front panel centre distance (optional)")
+    add_unit_pair(set_parser, "cabinet-width", required=False, metric=MILLIMETRES,
+                  label="cabinet outside width (optional)")
+    add_unit_pair(set_parser, "cabinet-height", required=False, metric=MILLIMETRES,
+                  label="cabinet outside height (optional)")
     set_parser.add_argument("--toe-in-degrees", type=float, default=None,
                             help="angle from wall normal; 0 faces straight away (optional)")
     add_unit_pair(set_parser, "side-wall", required=False, label="speaker to the nearest side wall (optional)")
