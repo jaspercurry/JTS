@@ -1100,11 +1100,15 @@ def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
     assert {"schema", "bounds"} <= set(rear) & set(room_contract)
 
 
-def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("declared", [True, False], ids=["declared", "undeclared"])
+def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(tmp_path, capsys, monkeypatch, declared):
     """The contract's recipe is computed from the round's banked cabinet and the base's sides; the bank's stored
     contract digest carries the recipe ``contract --round`` shows (ADR-0479)."""
     root = pair_round(tmp_path)
     geometry = DeclaredGeometry.load(root / "declared-geometry.json")
+    if not declared:
+        geometry = replace(geometry, cabinet_width_m=None)
+        geometry.save(root / "declared-geometry.json")
     (root / DESIGN_DRAFT_FILENAME).write_text(json.dumps({"topology": _rear_pair("mono")[1].to_dict()}))
     base_is(monkeypatch, _candidate(preset=_rear_pair("mono")[0]))
     packet, _views = packet_of(root)
@@ -1118,8 +1122,11 @@ def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(
     printed = capsys.readouterr().out
     short = json.loads(printed)
     assert len(printed.encode()) / 4 < 1500
-    assert short["example"] == rear["recipe"]
-    rear_cal.read_rear_calibration(short["example"], sample_rate=DEFAULT_SAMPLE_RATE)
+    if declared:
+        assert short["example"] == rear["recipe"]
+        rear_cal.read_rear_calibration(short["example"], sample_rate=DEFAULT_SAMPLE_RATE)
+    else:
+        assert "example" not in short and short["recipe"] == {key: rear["recipe"][key] for key in ("status", "reason")}
 
 
 def test_a_room_whose_round_names_no_sides_prints_no_example():
