@@ -412,6 +412,24 @@ def test_check_sound_profile_accepts_every_jts_generated_active_name(
     assert r.reason == ""
 
 
+@pytest.mark.parametrize("baseline, status, reason", [
+    (True, "ok", ""),
+    (False, "warn", active_speaker.REASON_SOUND_PROFILE_NOT_ACTIVE),
+])
+def test_check_sound_profile_follows_the_active_graph_carrier(monkeypatch, tmp_path, baseline, status, reason):
+    from tests.test_active_speaker_runtime_contract import _active_baseline_yaml, _active_yaml
+
+    profile = tmp_path / "sound_profile.json"
+    profile.write_text(json.dumps(_SAVED_SOUND_PROFILE))
+    text = _active_baseline_yaml("mono", 2) if baseline else _active_yaml("mono", 2, {1})
+    _point_at_config(monkeypatch, tmp_path, text, name="active_speaker_baseline_candidate_abc123def456.yml")
+    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(profile))
+
+    r = active_speaker.check_sound_profile()
+
+    assert (r.status, r.reason) == (status, reason)
+
+
 @pytest.mark.parametrize("content", ["{not json", json.dumps({"simple_eq": {"bass_db": 1.0}})])
 def test_check_sound_profile_fails_on_an_unreadable_profile(monkeypatch, tmp_path, content):
     profile = tmp_path / "sound_profile.json"
