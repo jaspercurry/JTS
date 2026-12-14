@@ -117,7 +117,7 @@ lens decides what's "there":
 - **Full inventory.** `git ls-files` grouped by language/area/size; LOC per
   subsystem; the largest files (complexity hotspots); the oldest-untouched
   files (`git log -1 --format=%ci` per file → staleness candidates).
-- **Edges of the map.** Top-level dirs/files **not mentioned** in `AGENTS.md`,
+- **Edges of the map.** Top-level dirs/files **not mentioned** in `AGENTS.md`
   or `README.md`; `experiments/`, `archive/`, `scratch/`,
   `spike`, `wip`, `tmp`, vendored trees, anything that looks abandoned.
 - **Orphans.** Modules with **no importer**; functions/classes with **no
