@@ -31,7 +31,7 @@ from jasper.audio_routes.output_hardware import detected_hardware_adoption_preco
 from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch
 from ..fanin.status import DIRECT_HEALTH_BROKEN
 from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
-from ..platform.status_socket import FANIN_STALE_MS, OUTPUTD_STALE_MS
+from ..platform.status_socket import outputd_backend, work_loop_progress
 from jasper.platform.service_units import CAMILLA_SERVICE, unit_not_running
 from ._health_fields import (
     DIAGNOSTICS_REMEDY,
@@ -271,8 +271,7 @@ def classify_signal_path(
         }
 
     outputd_map = mapping(outputd)
-    backend = outputd_map.get("backend")
-    if backend is not None and backend != "alsa":
+    if outputd_backend(outputd_map).state == "other":
         return {
             "code": "output_backend_inactive",
             "status": "issue",
@@ -282,11 +281,7 @@ def classify_signal_path(
                 f"will play. {RESTART_REMEDY} {DIAGNOSTICS_REMEDY}"
             ),
         }
-    outputd_watchdog = mapping(outputd_map.get("watchdog"))
-    outputd_progress_age = as_int(
-        outputd_watchdog.get("last_progress_age_ms"),
-    )
-    if outputd_watchdog and outputd_progress_age > OUTPUTD_STALE_MS:
+    if work_loop_progress(outputd_map, "outputd").state == "stale":
         return {
             "code": "output_stalled",
             "status": "issue",
@@ -298,8 +293,7 @@ def classify_signal_path(
         }
 
     fanin = mapping(fanin_raw)
-    watchdog = mapping(fanin.get("watchdog"))
-    if as_int(watchdog.get("last_progress_age_ms")) > FANIN_STALE_MS:
+    if work_loop_progress(fanin, "fanin").state == "stale":
         return {
             "code": "path_stalled",
             "status": "issue",

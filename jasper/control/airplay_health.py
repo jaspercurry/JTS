@@ -43,6 +43,7 @@ from jasper.control.camilla_health import CamillaHealth
 from jasper.control.fanin_view import FaninView
 from jasper.platform.json_fields import as_float
 from jasper.platform.service_units import SHAIRPORT_SYNC_SERVICE, JournalctlUnavailable, run_journalctl_json
+from jasper.platform.status_socket import work_loop_progress
 from jasper.playback_state.source_state import airplay_playing
 
 logger = logging.getLogger(__name__)
@@ -674,11 +675,8 @@ class AirPlayHealthSampler:
         if as_int(fanin.get("input_buffer_frames")) < MIN_AIRPLAY_INPUT_BUFFER_FRAMES:
             return "issue", "fan-in input buffer below 4096 frames"
 
-        watchdog = fanin.get("watchdog", {})
-        if isinstance(watchdog, dict):
-            progress_age = as_int(watchdog.get("last_progress_age_ms"))
-            if progress_age > 5000:
-                return "issue", "fan-in watchdog stale"
+        if work_loop_progress(fanin, "fanin").state == "stale":
+            return "issue", "fan-in watchdog stale"
 
         if (
             summary_5m["shairport_packet_drops"] > 0

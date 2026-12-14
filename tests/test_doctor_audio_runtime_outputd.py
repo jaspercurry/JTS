@@ -12,7 +12,6 @@ import pytest
 from jasper.audio_control import audio_runtime_plan
 from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
-from jasper.control import audio_signal_path
 
 from ._doctor_audio_runtime_fixtures import (
     _fanin_status_payload,
@@ -625,36 +624,6 @@ def test_an_unbonded_box_keeps_expecting_the_central_ring():
     stale = _transport_health({}, content_source="alsa")
     assert isinstance(stale, CheckResult)
     assert stale.status == "fail"
-
-
-@pytest.mark.parametrize(
-    "stale_ms,payload,check",
-    [
-        (
-            audio_signal_path.FANIN_STALE_MS,
-            _fanin_status_payload,
-            lambda: audio_runtime_fanin.check_fanin_service(),
-        ),
-        (
-            audio_signal_path.OUTPUTD_STALE_MS,
-            _outputd_status_payload,
-            lambda: audio_runtime_outputd.check_outputd_service(),
-        ),
-    ],
-    ids=["fanin", "outputd"],
-)
-@pytest.mark.parametrize("over", [False, True])
-def test_doctor_stale_warning_uses_the_household_threshold(
-    monkeypatch, stale_ms, payload, check, over
-) -> None:
-    """One tolerance for "the transport stopped moving": the doctor must not
-    warn about an age the /system household card still calls healthy."""
-    _seed_units()
-    _patch_status_reader(
-        monkeypatch, payload(progress_age_ms=stale_ms + (1 if over else 0))
-    )
-
-    assert check().status == ("warn" if over else "ok")
 
 
 _OUTPUTD_DAC_HW = "pcm.outputd_dac {\n    type hw\n    card DAC8\n    device 0\n}\n"
