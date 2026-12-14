@@ -4,10 +4,10 @@ What the fields of the `jts_rear_calibration` document mean
 (`jasper/active_speaker/rear_calibration.py`, `read_rear_calibration`).
 Decisions live in [ADR-0316](adr/0316-rear-woofer-outputs-have-a-physical-variant-identity.md),
 [ADR-0322](adr/0322-rear-calibration-is-a-candidate-section.md),
-[ADR-0425](adr/0425-the-rear-seed-is-computed-from-the-declared-geometry.md)
+[ADR-0479](adr/0479-the-cardioid-is-computed-from-the-cabinet.md)
 and [ADR-0480](adr/0480-the-rear-document-holds-only-what-the-stage-plays.md).
 Example: [`docs/examples/rear_calibration_electrical_example.json`](examples/rear_calibration_electrical_example.json)
-(the seed for woofers 330 mm apart, with the front panel 0.5 m from the wall).
+(the recipe for a cabinet 0.20 m wide, 0.35 m high and 0.22 m deep, with one side).
 
 ## Authoring path
 
@@ -37,11 +37,10 @@ stage compile (`compile_rear_stage`), reachable via `jts-tune check <doc>
 --preview --round <pair round>` at the declared cabinet's outputs
 (`compiled_stage`); the seed in `jts-tune schema rear_calibration --round
 <round> --detail` (`seed`). The seed is computed from that round's declared
-rear woofer spacing and wall gap, and its trim from the round's pair take at
-the mark (ADR-0425).
+cabinet size and toe-in (`rear_recipe.py`, ADR-0479).
 
-**PROVISIONAL** (computed, not measured): the seed, a two-point-source design
-that the seat trial judges.
+**PROVISIONAL** (computed, not measured): the seed. Its path constant comes from
+models; no real cabinet has confirmed it yet (ADR-0479).
 
 **MEASURED:** the front/rear/both pair take reports `rear_polarity` and
 `arrival_gap` in `crossover_v2/rear_views.py`. See the Skill's

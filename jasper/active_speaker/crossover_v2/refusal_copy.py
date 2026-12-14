@@ -228,25 +228,17 @@ def driver_sensitivity_undeclared_message(undeclared: Sequence[str], disagreeing
                               "declared driver sensitivities."])
 
 
-#: Each rear seed input, by the part of the speaker page that declares it (ADR-0425).
-_REAR_SEED_INPUTS = {
-    "Driver details": {"rear_woofer_spacing_mm": "front-to-rear woofer spacing"},
-    "Speaker and microphone placement": {"cabinet_back_wall_m": "cabinet back to wall",
-                                         "cabinet_depth_m": "cabinet depth", "toe_in_degrees": "toe-in"},
-}
+#: Each rear recipe input, as the speaker page's placement part names it (ADR-0479).
+_REAR_RECIPE_INPUTS = {"cabinet_width_m": "cabinet width", "cabinet_height_m": "cabinet height",
+                       "cabinet_depth_m": "cabinet depth", "toe_in_degrees": "toe-in"}
 
 
-def rear_seed_undeclared_message(missing: Iterable[str]) -> str:
-    """``rear_seed_geometry_undeclared``'s sentence naming each speaker-page field a woofer pair take needs."""
-    missing = set(missing)
-
-    def listed(names: Sequence[str]) -> str:
-        return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-
-    places = [f"the {listed(names)} under {part}" for part, inputs in _REAR_SEED_INPUTS.items()
-              if (names := [name for key, name in inputs.items() if key in missing])]
-    return (f"Declare {' and '.join(places)} on the speaker page, then measure the woofer pair: "
-            "its round computes the rear seed from the declarations it was measured with.")
+def rear_recipe_undeclared_message(missing: Iterable[str]) -> str:
+    """``rear_recipe_geometry_undeclared``'s sentence naming each speaker-page field a woofer pair take needs."""
+    names = [name for key, name in _REAR_RECIPE_INPUTS.items() if key in set(missing)]
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return (f"Declare the {listed} under Speaker and microphone placement on the speaker page, then measure "
+            "the woofer pair: its round computes the rear recipe from the declarations it was measured with.")
 
 
 @dataclass(frozen=True)
@@ -696,15 +688,9 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     ("add_api_key", "Add the provider's API key on the voice page", "/assistant/voice/"): {
         "key_unset": "The voice provider has no API key set.",
     },
-    ("speaker_setup", "Declare the rear woofer spacing and the placement", "/sound/speaker/"): {
-        "rear_seed_geometry_undeclared": "The rear seed needs the rear woofer spacing and the cabinet's wall gap, "
-                                         "depth and toe-in; the detail names the missing ones.",
-        "rear_seed_band_empty": "The front of the cabinet is too near the wall for the declared rear woofer "
-                                "spacing, so the woofer pair cannot cancel the wall bounce. Check the spacing, "
-                                "or move the speaker out until its front is more than two thirds of the spacing "
-                                "from the wall and declare the new placement. Then measure the woofer pair "
-                                "again: a round keeps the spacing and placement it was measured with. Or tune "
-                                "without the cardioid.",
+    ("speaker_setup", "Declare the cabinet's size and toe-in", "/sound/speaker/"): {
+        "rear_recipe_geometry_undeclared": "The rear recipe needs the cabinet's width, height and depth and its "
+                                           "toe-in; the detail names the missing ones.",
     },
 }
 

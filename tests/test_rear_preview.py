@@ -19,7 +19,7 @@ from jasper.active_speaker.crossover_v2.prescription_document import read_prescr
 from jasper.active_speaker.crossover_v2.rear_views import pair_takes
 from jasper.active_speaker.crossover_v2.room_selection import purpose_take_records
 from jasper.active_speaker.crossover_v2.round_inputs import read_run_manifest, round_inputs
-from jasper.active_speaker.rear_calibration import MAX_CHAIN_BOOST_DB, flat_shelf, rear_operating_facts
+from jasper.active_speaker.rear_calibration import MAX_CHAIN_BOOST_DB, rear_operating_facts
 from jasper.active_speaker.rear_compare import rear_compare_level
 from jasper.audio_measurement import seat_figures as figures
 from jasper.audio_measurement.analysis import band_levels_from_magnitude, smooth_fractional_octave
@@ -29,7 +29,7 @@ from jasper.audio_measurement.rear_evidence import confident_arrival_gap_s, grad
 from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_UNREADABLE
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
-from tests.active_speaker_fixtures import _active_topology, full_band_rear_document, rear_seed_document
+from tests.active_speaker_fixtures import _active_topology, full_band_rear_document, rear_recipe_document
 from tests.test_prescription_document import document
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_round_views_rear import (
@@ -68,7 +68,7 @@ def _preview(tmp_path, capsys, sections, root=None, extra=()):
 
 def test_grid_writes_complete_documents_and_full_previews(tmp_path, capsys):
     root = pair_round(tmp_path)
-    section = rear_seed_document()
+    section = rear_recipe_document()
     paths = [f"rear_calibration.rear.{branch}.gain_db" for branch in ("bass", "cancellation")]
     delay = "rear_calibration.rear.cancellation.delay_ms"
     directory = tmp_path / "proposals"
@@ -105,7 +105,7 @@ def test_grid_writes_complete_documents_and_full_previews(tmp_path, capsys):
 
 
 def test_grid_continues_after_a_refused_variant_without_writing_it(tmp_path, capsys):
-    section = rear_seed_document()
+    section = rear_recipe_document()
     section["rear"]["bass"]["filters"] = [{"type": "Biquad", "parameters": {
         "type": "Peaking", "freq": 120, "q": 1, "gain": 3}}]
     directory = tmp_path / "proposals"
@@ -123,7 +123,7 @@ def test_grid_continues_after_a_refused_variant_without_writing_it(tmp_path, cap
 
 def test_bad_grid_path_refuses_the_call_without_writing(tmp_path, capsys):
     directory = tmp_path / "proposals"
-    answer = _preview(tmp_path, capsys, {"rear_calibration": rear_seed_document()}, extra=(
+    answer = _preview(tmp_path, capsys, {"rear_calibration": rear_recipe_document()}, extra=(
         "--vary", "rear_calibration.rear_muted=true,false", "--vary", "rear_calibration.missing=1,2",
         "--out-dir", str(directory)))
     assert (answer["status"], answer["code"], answer["evidence"]["section"]) == ("refused", "prescription_malformed", "rear_calibration")
@@ -141,7 +141,7 @@ def test_grid_requires_preview_and_out_dir(extra):
 def test_muted_document_is_exactly_zero(tmp_path, capsys, banked_candidates, sections):
     root = pair_round(tmp_path, behind_gap_ms=-0.5)
     pair = packet_of(root)[0]["rear"][0]["pair"]
-    section = rear_seed_document(rear_muted=True, direct_allpass=sections)
+    section = rear_recipe_document(rear_muted=True, direct_allpass=sections)
     section["rear"]["cancellation"]["filters"] = []
     answer = _preview(tmp_path, capsys, {"rear_calibration": section}, root)
     assert (answer["section"], answer["adopted"], answer["banked"]) == ("rear_calibration", False, False)
@@ -184,11 +184,11 @@ def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path
     # The cancellation branch carries the direct path's all-pass twin and the pair's level gap, so the
     # inverted rear nulls the front where the arrival gap is half a period.
     twin = {"freq": 150.0, "q": 0.7071}
-    section = rear_seed_document(direct_allpass=[twin])
+    section = rear_recipe_document(direct_allpass=[twin])
     section["rear"]["bass"]["muted"] = True
     section["rear"]["cancellation"].update(gain_db=0.0, delay_ms=0.0)
     section["rear"]["cancellation"]["filters"] = [
-        {"type": "Biquad", "parameters": {"type": "Allpass", **twin}}, flat_shelf(-_PAIR_LEVEL_GAP_DB)]
+        {"type": "Biquad", "parameters": {"type": "Allpass", **twin}}, {"type": "Biquad", "parameters": {"type": "Lowshelf", "freq": 16000.0, "q": 0.7071, "gain": -_PAIR_LEVEL_GAP_DB}}]
     if boost_db:
         section["rear"]["cancellation"]["filters"].append({"type": "Biquad", "parameters": {
             "type": "Lowshelf", "freq": 100.0, "q": 0.7, "gain": boost_db}})
@@ -248,7 +248,7 @@ def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path
     ("no_rear_output", "rear_calibration_topology_unsupported"),
 ])
 def test_preview_refusals(tmp_path, capsys, monkeypatch, case, code):
-    section = rear_seed_document()
+    section = rear_recipe_document()
     sections = {"rear_calibration": section}
     if case == "both":
         sections["room"] = {}
@@ -266,7 +266,7 @@ def test_preview_refusals(tmp_path, capsys, monkeypatch, case, code):
 def test_the_preview_compiles_the_stage_at_the_declared_cabinet(tmp_path, capsys):
     """The stage lands on the declared rear output, with the direct all-pass on the
     declared front woofer and tweeter; the seed's rear output plays."""
-    section = rear_seed_document(direct_allpass=[{"freq": 100.0, "q": 0.7071}])
+    section = rear_recipe_document(direct_allpass=[{"freq": 100.0, "q": 0.7071}])
     stage = _preview(tmp_path, capsys, {"rear_calibration": section}, pair_round(tmp_path))["compiled_stage"]
     assert stage["filters"]["rear_out2_output_gain"]["parameters"]["mute"] is False
     assert [step["channels"] for step in stage["pipeline"] if step.get("type") == "Filter"][0] == [0, 1]
@@ -303,7 +303,7 @@ def test_pair_takes_share_a_window_and_remove_each_clock_shift():
 
 def test_short_coverage_discloses_missing_acoustics(tmp_path, capsys):
     root = pair_round(tmp_path, swept_hz=(20.0, 20.1))
-    preview = _preview(tmp_path, capsys, {"rear_calibration": rear_seed_document()}, root)["preview"]
+    preview = _preview(tmp_path, capsys, {"rear_calibration": rear_recipe_document()}, root)["preview"]
     for row in preview["positions"].values():
         assert row["figures"]["predicted"]["reason"] == REASON_COVERAGE_SHORT
         assert row["late_energy"]["reason"] == REASON_COVERAGE_SHORT
@@ -315,7 +315,7 @@ def test_short_coverage_discloses_missing_acoustics(tmp_path, capsys):
                                                ([400.0, 500.0], None)])
 def test_figures_band_and_gradient_reason_are_independent(tmp_path, capsys, monkeypatch, declared, expected):
     root = pair_round(tmp_path)
-    section = rear_seed_document()
+    section = rear_recipe_document()
     section["rear"]["cancellation"]["filters"] = [
         {"type": "BiquadCombo", "parameters": {"type": kind, "freq": hz, "order": 2}}
         for kind, hz in zip(("ButterworthHighpass", "ButterworthLowpass"), declared or ())
@@ -335,7 +335,7 @@ def test_repeats_use_mean_magnitudes_and_median_per_take_energy(tmp_path, capsys
     original = pair_takes(record for _, record in purpose_take_records(round_inputs(root).session_dir, purpose="rear"))[0]
     takes = [replace(original, front=sign * original.front, rear=sign * gain * original.rear)
              for sign, gain in ((1, 0.2), (-1, 1), (1, 4))]
-    section = rear_seed_document()
+    section = rear_recipe_document()
     section["rear"]["bass"]["muted"] = True
     singles = []
     for take in takes:

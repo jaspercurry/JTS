@@ -18,7 +18,7 @@ from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.path_safety import staged_target_signature, topology_target_signature
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, SpeakerBaselineProfile
-from jasper.active_speaker.rear_calibration import flat_shelf, rear_stage_mixer_names
+from jasper.active_speaker.rear_calibration import rear_stage_mixer_names
 from jasper.active_speaker.output_contract import active_ring_channels_for_topology
 from jasper.active_speaker.safe_playback import playback_target_signature
 from jasper.bass_extension.dynamic_graph import validated_base_graph
@@ -32,7 +32,7 @@ from tests.test_active_speaker_profile import _two_way_preset
 from tests.test_active_speaker_runtime_contract import (
     _classify_staged_active, _dynamic_bass_descriptor, _staged_metadata, classify_camilla_graph,
 )
-from tests.active_speaker_fixtures import _active_topology, rear_seed_document, schema_one_rear_document
+from tests.active_speaker_fixtures import _active_topology, rear_recipe_document, schema_one_rear_document
 from tests.test_active_speaker_staging import _crossover_preview
 
 
@@ -200,9 +200,9 @@ ACTIVE_PCM = "jts_ring_active_playback"
 
 
 def _rear_document(**overrides) -> dict:
-    """The computed seed, audible unless a case asks otherwise; its cancellation branch is delayed 1 ms
+    """The computed recipe, audible unless a case asks otherwise; its cancellation branch is delayed 1 ms
     unless the case sets ``rear``."""
-    document = rear_seed_document(**overrides)
+    document = rear_recipe_document(**overrides)
     if "rear" not in overrides:
         document["rear"]["cancellation"]["delay_ms"] = 1.0
     return document
@@ -522,7 +522,7 @@ def test_a_take_that_names_the_rear_lifts_only_its_mute():
 def test_the_emitted_baseline_absorbs_the_stages_peak_and_one_margin():
     boosted = _rear_document()
     for branch in ("bass", "cancellation"):
-        boosted["rear"][branch]["filters"][-1] = flat_shelf(3.0)
+        boosted["rear"][branch]["filters"].append({"type": "Biquad", "parameters": {"type": "Lowshelf", "freq": 16000.0, "q": 0.7071, "gain": 3.0}})
     audible = yaml.safe_load(_cardioid_baseline(boosted)[2])
     assert program_peak(audible, charged=True).db == pytest.approx(-1.0, abs=0.001)
     muted = yaml.safe_load(_cardioid_baseline(_rear_document(rear_muted=True))[2])

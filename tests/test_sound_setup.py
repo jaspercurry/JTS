@@ -1707,7 +1707,7 @@ def test_output_topology_payload_serializes_with_populated_hardware_state():
 
 
 @pytest.mark.parametrize("cardioid", [False, True])
-@pytest.mark.parametrize("spacing", [{}, {"driver_spacing_mm": None}, {"driver_spacing_mm": 200, "rear_woofer_spacing_mm": 330}])
+@pytest.mark.parametrize("spacing", [{}, {"driver_spacing_mm": None}, {"driver_spacing_mm": 200}])
 def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp_path, spacing, cardioid):
     paths = _set_active_speaker_state_paths(monkeypatch, tmp_path)
     topology = mono_output_topology(card_id=None)
@@ -1721,15 +1721,14 @@ def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp
         "manual_settings": {"drivers": [{"role": "woofer", "target_id": "mono:woofer", "model": "Test woofer"}], **spacing},
     })
     loaded = load_design_draft(topology=topology, path=paths["JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"])
-    # A rear woofer spacing is kept only where the layout has a rear woofer (#6227).
-    expected = (spacing.get("driver_spacing_mm"), spacing.get("rear_woofer_spacing_mm") if cardioid else None)
+    expected = spacing.get("driver_spacing_mm")
     geometry = MeasurementGeometry(driver_spacing_m=declared_driver_spacing_m(loaded) or 0.0, mic_distance_m=1.0)
-    assert geometry.parallax_us() == pytest.approx(57.7 if expected[0] else 0.0, abs=0.05)
+    assert geometry.parallax_us() == pytest.approx(57.7 if expected else 0.0, abs=0.05)
     view = build_commissioning_view(topology, design_draft=loaded)
     for reader in (saved["manual_settings"], loaded["manual_settings"], view,
                    resolve_design_inputs(topology, loaded["manual_settings"], None),
                    build_tuning_handoff(commissioning_view=view, design_draft=loaded)):
-        assert (reader["driver_spacing_mm"], reader["rear_woofer_spacing_mm"]) == expected
+        assert reader["driver_spacing_mm"] == expected
 
 
 @pytest.mark.parametrize("field", ["confirm_safety_profile", "typo"])
