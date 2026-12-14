@@ -1323,7 +1323,6 @@ def _accessory_probe_fails(tmp_path: Path) -> dict[str, str]:
 
 
 
-
 @pytest.mark.parametrize(
     ("prepare", "code", "probe_status"),
     [
@@ -1408,6 +1407,10 @@ def _park_managed_xvf_unusable(tmp_path: Path) -> Path:
         extra_env={"JASPER_MIC_PROFILE_PYTHON": str(_python_double(tmp_path, "missing-profile", failing_module="jasper.mics.xvf3800"))},
     )
     assert result.returncode == 0, result.stderr
+    # A park stops voice with the bridge: no daemon keeps a mic that is gone.
+    assert "stop jasper-voice.service jasper-aec-bridge.service" in (
+        _systemctl_log(tmp_path).splitlines()
+    )
     return _marker(tmp_path)
 
 
@@ -1516,55 +1519,17 @@ def test_a_ready_pass_publishes_the_verdict_before_it_starts_the_bridge(
     )
 
 
-@pytest.mark.parametrize(
-    "stage",
-    [_non_xvf_direct_mic_box, _two_channel_managed_xvf_box],
-    ids=("aec-disabled", "two-channel"),
-)
-def test_a_not_ready_pass_withdraws_the_verdict(
-    tmp_path: Path, stage: Callable[[Path], None]
-) -> None:
-    """Both teardown shapes withdraw it — the direct-mic/opt-out route that
-    clears the legs and the managed park — so nothing can restart the bridge
-    back on top of the mic the pass just handed to jasper-voice."""
-    _prepublish_ready_marker(tmp_path)
-    stage(tmp_path)
-
-    result = _run_reconcile(tmp_path, "--reason", "test")
-
-    assert result.returncode == 0, result.stderr
-    assert not _ready_marker(tmp_path).exists()
-
-
-def test_a_pass_that_dies_before_it_settles_withdraws_the_verdict(
-    tmp_path: Path,
-) -> None:
-    """Fail closed, and with no exit trap: the pass withdraws before it starts
-    re-deriving and only republishes where a verdict settles, so one that never
-    settles leaves nothing standing for hardware nobody re-checked. Reached by
-    making the env file unwritable (its parent is a regular file), which aborts
-    the pass under `set -e` at its first env write."""
+def _chip_box_that_dies_before_it_settles(tmp_path: Path) -> dict[str, str]:
+    # The env file's parent is a regular file, so the pass aborts under
+    # `set -e` at its first env write.
     _stage(tmp_path, "Array", channels=6)
-    _prepublish_ready_marker(tmp_path)
     (tmp_path / "blocker").write_text("not a directory\n")
-
-    result = _run_reconcile(
-        tmp_path,
-        "--reason",
-        "test",
-        extra_env={"JASPER_ENV_FILE": str(tmp_path / "blocker" / "jasper.env")},
-    )
-
-    assert result.returncode != 0
-    assert not _ready_marker(tmp_path).exists()
+    return {"JASPER_ENV_FILE": str(tmp_path / "blocker" / "jasper.env")}
 
 
-def test_an_unlisted_dac_with_a_stale_alignment_publishes_the_verdict(
-    tmp_path: Path,
-) -> None:
-    """The chip is the only echo canceller (ADR-0450): an unlisted DAC with a
-    disclosed-stale alignment still runs the chip carrier, so the verdict
-    publishes exactly like the chip route above."""
+def _unlisted_dac_with_a_stale_alignment(tmp_path: Path) -> dict[str, str]:
+    # The chip is the only echo canceller (ADR-0450): an unlisted DAC with a
+    # disclosed-stale alignment still runs the chip carrier.
     _stage(
         tmp_path,
         "Array",
@@ -1574,11 +1539,37 @@ def test_an_unlisted_dac_with_a_stale_alignment_publishes_the_verdict(
         ),
         channels=6,
     )
+    return {}
 
-    result = _run_reconcile(tmp_path, "--reason", "test")
 
-    assert result.returncode == 0, result.stderr
-    assert _ready_marker(tmp_path).exists()
+@pytest.mark.parametrize(
+    ("stage", "pass_ok", "published"),
+    [
+        # Both teardown shapes withdraw it, so nothing can restart the bridge
+        # back on top of the mic the pass just handed to jasper-voice.
+        (_non_xvf_direct_mic_box, True, False),
+        (_two_channel_managed_xvf_box, True, False),
+        # Fail closed with no exit trap: a pass that never settles leaves
+        # nothing standing for hardware nobody re-checked.
+        (_chip_box_that_dies_before_it_settles, False, False),
+        (_unlisted_dac_with_a_stale_alignment, True, True),
+    ],
+    ids=("aec-disabled", "two-channel", "dies-before-settling", "unlisted-dac-stale"),
+)
+def test_a_pass_publishes_the_verdict_only_where_it_settles_ready(
+    tmp_path: Path,
+    stage: Callable[[Path], dict[str, str] | None],
+    pass_ok: bool,
+    published: bool,
+) -> None:
+    if not published:
+        _prepublish_ready_marker(tmp_path)
+    extra_env = stage(tmp_path) or {}
+
+    result = _run_reconcile(tmp_path, "--reason", "test", extra_env=extra_env)
+
+    assert (result.returncode == 0) is pass_ok, result.stderr
+    assert _ready_marker(tmp_path).exists() is published
 
 
 @pytest.mark.parametrize(
@@ -2376,34 +2367,227 @@ def _armed_chip_aec_box(tmp_path: Path, alignment: str = "ready") -> None:
     _clear_systemctl_log(tmp_path)
 
 
-# --- the guard: an unchanged pass leaves the voice path alone --------------
+def _armed_direct_mic_box(tmp_path: Path) -> None:
+    """A settled non-XVF direct-mic speaker, one pass run so the env file and
+    the /run stamp describe the running state."""
+    _stage(
+        tmp_path,
+        "UsbMic",
+        extra="JASPER_MIC_DEVICE_CANDIDATES=UsbMic\n",
+        card="UsbMic",
+        channels=2,
+    )
+    first = _run_reconcile(tmp_path, "--reason", "install")
+    assert first.returncode == 0, first.stderr
+    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path), first.stderr
+    _clear_systemctl_log(tmp_path)
 
 
-@pytest.mark.parametrize("alignment", ["ready", "disclosed_stale"])
-def test_unchanged_pass_skips_the_voice_restart_and_the_chip_aec_bounce(
-    tmp_path: Path, alignment: str
-) -> None:
+_ARMED_BOXES: dict[str, Callable[[Path], None]] = {
+    "chip": _armed_chip_aec_box,
     # `disclosed_stale` with the chip armed is as settled as `ready`, and it is
-    # long-lived by design — re-bouncing it on every udev sound-card event,
-    # deploy and wizard save for as long as the disclosure stands would spend
-    # ~8 s of deafness each time on a box where nothing changed.
-    _armed_chip_aec_box(tmp_path, alignment)
+    # long-lived by design: re-bouncing it on every udev sound-card event,
+    # deploy and wizard save would spend ~8 s of deafness each time.
+    "chip-disclosed": lambda tmp_path: _armed_chip_aec_box(tmp_path, "disclosed_stale"),
+    "direct": _armed_direct_mic_box,
+}
+_BOUNCE_SKIPPED = "aec_reconcile.chip_aec_bounce_skipped"
+_STOP_VOICE = "stop jasper-voice.service"
+_RESTART_INIT = "restart jasper-aec-init.service"
+_RESTART_BRIDGE = "restart jasper-aec-bridge.service"
 
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
+
+def _env_edit(old: str, new: str) -> Callable[[Path], dict[str, str]]:
+    def apply(tmp_path: Path) -> dict[str, str]:
+        env_file = tmp_path / "jasper.env"
+        body = env_file.read_text()
+        assert old in body
+        env_file.write_text(body.replace(old, new))
+        return {}
+
+    return apply
+
+
+def _unit_reports(verb: str, unit: str, status: int) -> Callable[[Path], dict[str, str]]:
+    def apply(tmp_path: Path) -> dict[str, str]:
+        return {"JASPER_SYSTEMCTL": str(_systemctl_reporting(tmp_path, verb, unit, status))}
+
+    return apply
+
+
+def _umik_hotplug(tmp_path: Path) -> dict[str, str]:
+    # Plugging a UMIK-2 in for a room measurement fires the id-agnostic
+    # sound-card udev rule. A restart there costs ~8 s of deafness on jts3,
+    # up to ~55 s worst case.
+    _write_usb_card(tmp_path, "UMIK2", UMIK2_USB_ID, channels=1)
+    return {}
+
+
+def _provider_gone(tmp_path: Path) -> dict[str, str]:
+    # A running daemon still hears with its startup config. Only its next
+    # start owns the voice_not_set_up cue and exit 78.
+    (tmp_path / "voice_provider.env").write_text("JASPER_VOICE_PROVIDER=\n")
+    return {}
+
+
+def _new_build(tmp_path: Path) -> dict[str, str]:
+    # scripts/deploy-to-pi.sh does not restart jasper-voice: this reconciler
+    # is what rolls new Python into the daemon.
+    _write_manifest(tmp_path, sha="def5678")
+    return {}
+
+
+def _unprovable_build(tmp_path: Path) -> dict[str, str]:
+    (tmp_path / "build.txt").unlink()
+    return {}
+
+
+def _newly_paired_accessory(tmp_path: Path) -> dict[str, str]:
+    # jasper.accessories.reconcile.refresh_voice_input starts this unit
+    # WITHOUT stopping voice; the published sources live outside jasper.env,
+    # so they are part of the stamp instead.
+    _pair_remote(tmp_path)
+    return {}
+
+
+def _present_park_marker(tmp_path: Path) -> dict[str, str]:
+    # A pass that clears the park marker is UN-parking voice.
+    _marker(tmp_path).write_text("reason=stale\n")
+    return {}
+
+
+def _unreadable_accessory_probe(tmp_path: Path) -> dict[str, str]:
+    # "I could not tell" is not "nothing is paired": the fail-open branch.
+    broken = _python_double(
+        tmp_path,
+        "broken-accessory-python",
+        failing_module="jasper.accessories.mic_env",
+    )
+    return {"JASPER_MIC_PROFILE_PYTHON": str(broken)}
+
+
+def _gate_row(
+    row_id: str,
+    box: str,
+    change: Callable[[Path], dict[str, str]] | None = None,
+    *,
+    reason: str = "systemd",
+    ran: tuple[str, ...] = (),
+    not_ran: tuple[str, ...] = (),
+    events: dict[str, dict[str, str]] | None = None,
+    stderr_lacks: tuple[str, ...] = (),
+    env_has: tuple[str, ...] = (),
+    park_marker: bool | None = None,
+    ready_marker: bool | None = None,
+) -> object:
+    expect = {
+        "ran": ran, "not_ran": not_ran, "events": events or {},
+        "stderr_lacks": stderr_lacks, "env_has": env_has,
+        "park_marker": park_marker, "ready_marker": ready_marker,
+    }
+    return pytest.param(box, change, reason, expect, id=row_id)
+
+
+_SKIPS_ALL = (VOICE_RESTART_CMD, _STOP_VOICE, _RESTART_INIT, _RESTART_BRIDGE)
+# A probe that fails to parse restarts through the fail-open branch and would
+# prove nothing about the stamp.
+_PROBE_RESOLVED = ("accessory mic probe failed",)
+
+# The gate skips a pass with no voice-relevant change. Most rows are its
+# positive controls: a gate that swallows a needed restart leaves the speaker
+# deaf until the next hardware event.
+_GATE_ROWS = [
+    # Skipping the bounce is not skipping the verdict: every pass withdraws it
+    # and must re-admit a settled box.
+    _gate_row("unchanged", "chip", not_ran=_SKIPS_ALL, ready_marker=True, events={
+        _BOUNCE_SKIPPED: {"reason": "no_voice_relevant_change", "alignment": "ready"}}),
+    _gate_row("unchanged-disclosed", "chip-disclosed", not_ran=_SKIPS_ALL, ready_marker=True,
+              events={_BOUNCE_SKIPPED: {"reason": "no_voice_relevant_change",
+                                        "alignment": "disclosed_stale"}}),
+    _gate_row("measurement-hotplug", "chip", _umik_hotplug,
+              not_ran=(VOICE_RESTART_CMD, _STOP_VOICE, _RESTART_INIT),
+              env_has=("JASPER_MIC_DEVICE=udp:9876", "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=ready")),
+    _gate_row("provider-gone", "chip", _provider_gone,
+              not_ran=(VOICE_RESTART_CMD, "disable --now jasper-voice.service",
+                       "enable jasper-voice.service"),
+              events={_BOUNCE_SKIPPED: {"reason": "no_voice_relevant_change"}}),
+    # With the bridge already down, stopping it changes nothing.
+    _gate_row("direct-bridge-down", "direct",
+              _unit_reports("is-active", "jasper-aec-bridge.service", 3),
+              not_ran=(VOICE_RESTART_CMD,), events={"aec_reconcile.voice_restart_skipped": {}}),
+    _gate_row("mic-change", "chip",
+              _env_edit("JASPER_MIC_DEVICE=udp:9876", "JASPER_MIC_DEVICE=Array"),
+              ran=(VOICE_RESTART_CMD, _RESTART_INIT), stderr_lacks=("event=" + _BOUNCE_SKIPPED,)),
+    _gate_row("new-build", "chip", _new_build, ran=(VOICE_RESTART_CMD,),
+              stderr_lacks=_PROBE_RESOLVED),
+    _gate_row("no-manifest", "chip", _unprovable_build, ran=(VOICE_RESTART_CMD,),
+              stderr_lacks=_PROBE_RESOLVED),
+    _gate_row("paired-accessory", "chip", _newly_paired_accessory, ran=(VOICE_RESTART_CMD,),
+              stderr_lacks=_PROBE_RESOLVED),
+    _gate_row("voice-stopped", "chip", _unit_reports("is-active", "jasper-voice.service", 3),
+              ran=(VOICE_RESTART_CMD,)),
+    # A disabled-but-active voice evaporates on the next boot.
+    _gate_row("voice-disabled", "chip", _unit_reports("is-enabled", "jasper-voice.service", 1),
+              ran=(VOICE_RESTART_CMD, "enable jasper-voice.service")),
+    # Rebuilt bridge and voice must come from the same pass.
+    _gate_row("bridge-down", "chip", _unit_reports("is-active", "jasper-aec-bridge.service", 3),
+              ran=(_RESTART_BRIDGE, VOICE_RESTART_CMD)),
+    # Alignment status is voice-irrelevant, so readiness is its own operand.
+    _gate_row("alignment-not-ready", "chip",
+              _env_edit("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=ready",
+                        "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=failed"),
+              ran=(_RESTART_INIT, VOICE_RESTART_CMD), stderr_lacks=("event=" + _BOUNCE_SKIPPED,),
+              env_has=("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=ready",)),
+    _gate_row("park-marker", "chip", _present_park_marker, ran=(VOICE_RESTART_CMD,),
+              park_marker=False),
+    _gate_row("unreadable-probe", "chip", _unreadable_accessory_probe, ran=(VOICE_RESTART_CMD,),
+              park_marker=False),
+    # install.sh's kick runs BEFORE write_build_manifest seals the
+    # transaction, so an install pass is declared intent, never change-gated.
+    _gate_row("repeat-install", "chip", reason="install", ran=(VOICE_RESTART_CMD,),
+              events={"aec_reconcile.voice_restart_intent": {"reason": "install"}}),
+    # The change test compares against the PASS-START env file, never against
+    # values the resolver already overwrote.
+    _gate_row("resolver-drift", "chip",
+              _env_edit("JASPER_XVF_CAPTURE_CHANNELS=6", "JASPER_XVF_CAPTURE_CHANNELS=2"),
+              ran=(VOICE_RESTART_CMD,), env_has=("JASPER_XVF_CAPTURE_CHANNELS=6",)),
+    # A live bridge is the one observable hint that the running daemon may
+    # still use a UDP topology; the default double reports every unit active.
+    _gate_row("direct-live-bridge", "direct", ran=(VOICE_RESTART_CMD,)),
+]
+
+
+@pytest.mark.parametrize(("box", "change", "reason", "expect"), _GATE_ROWS)
+def test_the_voice_restart_gate(
+    tmp_path: Path,
+    box: str,
+    change: Callable[[Path], dict[str, str]] | None,
+    reason: str,
+    expect: dict,
+) -> None:
+    _ARMED_BOXES[box](tmp_path)
+    extra_env = change(tmp_path) if change else {}
+
+    result = _run_reconcile(tmp_path, "--reason", reason, extra_env=extra_env)
 
     assert result.returncode == 0, result.stderr
     commands = _systemctl_log(tmp_path)
-    assert VOICE_RESTART_CMD not in commands
-    assert "stop jasper-voice.service" not in commands
-    assert "restart jasper-aec-init.service" not in commands
-    assert "restart jasper-aec-bridge.service" not in commands
-    assert "event=aec_reconcile.chip_aec_bounce_skipped" in result.stderr
-    assert "reason=no_voice_relevant_change" in result.stderr
-    assert f"alignment={alignment}" in result.stderr
-    # Skipping the bounce is not skipping the verdict: every pass withdraws it
-    # before re-deriving, so a settled box has to be re-admitted or the next
-    # `systemctl restart jasper-aec-bridge` from any other owner is skipped.
-    assert _ready_marker(tmp_path).exists()
+    for command in expect["ran"]:
+        assert command in commands
+    for command in expect["not_ran"]:
+        assert command not in commands
+    for name, fields in expect["events"].items():
+        event = stderr_event(result.stderr, name)
+        assert {key: event.get(key) for key in fields} == fields
+    for text in expect["stderr_lacks"]:
+        assert text not in result.stderr
+    body = (tmp_path / "jasper.env").read_text()
+    for line in expect["env_has"]:
+        assert line in body
+    if expect["park_marker"] is not None:
+        assert _marker(tmp_path).exists() is expect["park_marker"]
+    if expect["ready_marker"] is not None:
+        assert _ready_marker(tmp_path).exists() is expect["ready_marker"]
 
 
 def test_an_outputd_race_disclosure_keeps_bouncing_so_it_can_heal(
@@ -2428,248 +2612,6 @@ def test_an_outputd_race_disclosure_keeps_bouncing_so_it_can_heal(
     assert result.returncode == 0, result.stderr
     assert not stderr_events(result.stderr, "aec_reconcile.chip_aec_bounce_skipped")
     assert "restart jasper-aec-init.service" in _systemctl_log(tmp_path)
-
-
-def test_measurement_mic_hotplug_does_not_bounce_the_voice_assistant(
-    tmp_path: Path,
-) -> None:
-    """Plugging a UMIK-2 in to take a room measurement fires the id-agnostic
-    sound-card udev rule. An unconditional restart on every mic-bearing branch
-    costs ~8 s of deafness measured on jts3, up to ~55 s worst case."""
-    _armed_chip_aec_box(tmp_path)
-    _write_usb_card(tmp_path, "UMIK2", UMIK2_USB_ID, channels=1)
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-
-    assert result.returncode == 0, result.stderr
-    commands = _systemctl_log(tmp_path)
-    assert VOICE_RESTART_CMD not in commands
-    assert "stop jasper-voice.service" not in commands
-    assert "restart jasper-aec-init.service" not in commands
-    # The armed configuration is untouched: the speaker keeps hearing.
-    body = (tmp_path / "jasper.env").read_text()
-    assert "JASPER_MIC_DEVICE=udp:9876" in body
-    assert "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=ready" in body
-
-
-# --- positive controls: the cases that MUST still restart ------------------
-
-
-def test_a_real_mic_change_still_restarts_voice(tmp_path: Path) -> None:
-    """The control that makes the guard meaningful. Same box, same build, but
-    JASPER_MIC_DEVICE no longer matches what the pass resolves — the gate must
-    not swallow that."""
-    _armed_chip_aec_box(tmp_path)
-    env_file = tmp_path / "jasper.env"
-    env_file.write_text(
-        env_file.read_text().replace(
-            "JASPER_MIC_DEVICE=udp:9876", "JASPER_MIC_DEVICE=Array"
-        )
-    )
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-
-    assert result.returncode == 0, result.stderr
-    commands = _systemctl_log(tmp_path)
-    assert VOICE_RESTART_CMD in commands
-    assert "restart jasper-aec-init.service" in commands
-    assert "event=aec_reconcile.chip_aec_bounce_skipped" not in result.stderr
-
-
-def _new_build(tmp_path: Path) -> dict[str, str]:
-    # A deploy changes no env value on a settled box, and
-    # scripts/deploy-to-pi.sh deliberately does not restart jasper-voice
-    # itself — this reconciler is what rolls new Python into the daemon.
-    _write_manifest(tmp_path, sha="def5678")
-    return {}
-
-
-def _unprovable_build(tmp_path: Path) -> dict[str, str]:
-    (tmp_path / "build.txt").unlink()
-    return {}
-
-
-def _newly_paired_accessory(tmp_path: Path) -> dict[str, str]:
-    # jasper.accessories.reconcile.refresh_voice_input starts this unit
-    # WITHOUT stopping voice, so "a live push-to-talk session picks up the new
-    # source". The published sources live outside jasper.env, so the env change
-    # test cannot see them — they are part of the stamp instead.
-    _pair_remote(tmp_path)
-    return {}
-
-
-@pytest.mark.parametrize(
-    "apply_change",
-    [_new_build, _unprovable_build, _newly_paired_accessory],
-    ids=("new-build", "no-manifest", "paired-accessory"),
-)
-def test_a_change_the_env_file_cannot_see_still_restarts_voice(
-    tmp_path: Path, apply_change: Callable[[Path], dict[str, str]]
-) -> None:
-    """Every fact the daemon starts from that jasper.env does not carry. A
-    gate blind to one of these leaves voice on the previous build, or a
-    freshly-paired remote dead, until the next unrelated hardware event."""
-    _armed_chip_aec_box(tmp_path)
-    extra_env = apply_change(tmp_path)
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd", extra_env=extra_env)
-
-    assert result.returncode == 0, result.stderr
-    # The accessory probe must RESOLVE: a parse failure restarts through the
-    # fail-open branch instead and would prove nothing about the stamp.
-    assert "accessory mic probe failed" not in result.stderr
-    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-
-
-@pytest.mark.parametrize(
-    ("verb", "status", "also_expect"),
-    [
-        ("is-active", 3, ()),
-        # Enabled-ness is part of "already running as configured": a
-        # disabled-but-active voice evaporates on the next boot.
-        ("is-enabled", 1, ("enable jasper-voice.service",)),
-    ],
-    ids=("stopped", "disabled"),
-)
-def test_a_voice_unit_not_running_as_configured_still_restarts(
-    tmp_path: Path, verb: str, status: int, also_expect: tuple[str, ...]
-) -> None:
-    """Nothing changed, but the daemon is not up the way the pass expects.
-    Skipping here would leave the speaker deaf until the next hardware event
-    — the exact failure the gate must never produce."""
-    _armed_chip_aec_box(tmp_path)
-    double = _systemctl_reporting(tmp_path, verb, "jasper-voice.service", status)
-
-    result = _run_reconcile(
-        tmp_path,
-        "--reason",
-        "systemd",
-        extra_env={"JASPER_SYSTEMCTL": str(double)},
-    )
-
-    assert result.returncode == 0, result.stderr
-    commands = _systemctl_log(tmp_path)
-    assert VOICE_RESTART_CMD in commands
-    for command in also_expect:
-        assert command in commands
-
-
-def test_a_downed_aec_bridge_forces_the_voice_restart_with_it(
-    tmp_path: Path,
-) -> None:
-    """Rebuilt bridge and voice must come from the same pass even with unchanged env values."""
-    _stage(tmp_path, "Array", channels=6)
-    first = _run_reconcile(tmp_path, "--reason", "install")
-    assert first.returncode == 0, first.stderr
-    _clear_systemctl_log(tmp_path)
-    # The bridge is down but voice is up: the stack skip cannot engage, so the
-    # pass rebuilds the bridge.
-    result = _run_reconcile(
-        tmp_path,
-        "--reason",
-        "systemd",
-        extra_env={
-            "JASPER_SYSTEMCTL": str(
-                _systemctl_reporting(
-                    tmp_path, "is-active", "jasper-aec-bridge.service", 3
-                )
-            )
-        },
-    )
-
-    assert result.returncode == 0, result.stderr
-    commands = _systemctl_log(tmp_path)
-    assert "restart jasper-aec-bridge.service" in commands
-    assert VOICE_RESTART_CMD in commands
-
-
-def test_a_not_ready_alignment_still_reverifies_the_chip_stack(
-    tmp_path: Path,
-) -> None:
-    """Alignment status is voice-irrelevant, so readiness needs its own operand in the skip gate."""
-    _armed_chip_aec_box(tmp_path)
-    env_file = tmp_path / "jasper.env"
-    env_file.write_text(
-        env_file.read_text().replace(
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=ready",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=failed",
-        )
-    )
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-
-    assert result.returncode == 0, result.stderr
-    commands = _systemctl_log(tmp_path)
-    assert "restart jasper-aec-init.service" in commands
-    assert VOICE_RESTART_CMD in commands
-    assert "event=aec_reconcile.chip_aec_bounce_skipped" not in result.stderr
-    # And the re-verification restored the truth.
-    assert "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=ready" in env_file.read_text()
-
-
-def _present_park_marker(tmp_path: Path) -> dict[str, str]:
-    # A pass that would clear the park marker is UN-parking voice; bringing it
-    # back is the whole point.
-    _marker(tmp_path).write_text("reason=stale\n")
-    return {}
-
-
-def _unreadable_accessory_probe(tmp_path: Path) -> dict[str, str]:
-    # The fail-open branch. "I could not tell" is not "nothing is paired": a
-    # probe that cannot answer must not be allowed to look like an unchanged
-    # input.
-    broken = _python_double(
-        tmp_path,
-        "broken-accessory-python",
-        failing_module="jasper.accessories.mic_env",
-    )
-    return {"JASPER_MIC_PROFILE_PYTHON": str(broken)}
-
-
-@pytest.mark.parametrize(
-    "apply_change",
-    [_present_park_marker, _unreadable_accessory_probe],
-    ids=("park-marker", "unreadable-probe"),
-)
-def test_a_restart_trigger_the_env_test_cannot_see_still_restarts_voice(
-    tmp_path: Path,
-    apply_change: Callable[[Path], dict[str, str]],
-) -> None:
-    """Two independent inputs to restart_voice that the env change test cannot
-    see. Each must still reach it."""
-    _armed_chip_aec_box(tmp_path)
-    extra_env = apply_change(tmp_path)
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd", extra_env=extra_env)
-
-    assert result.returncode == 0, result.stderr
-    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-    assert not _marker(tmp_path).exists()
-
-
-def test_a_provider_that_goes_away_leaves_a_running_daemon_alone(
-    tmp_path: Path,
-) -> None:
-    """A running daemon still hears with its startup config. Only its next start owns
-    the voice_not_set_up cue and exit 78; reconciliation must not silence it first."""
-    _stage(tmp_path, "Array", channels=6)
-    first = _run_reconcile(tmp_path, "--reason", "install")
-    assert first.returncode == 0, first.stderr
-    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path), first.stderr
-    _clear_systemctl_log(tmp_path)
-    (tmp_path / "voice_provider.env").write_text("JASPER_VOICE_PROVIDER=\n")
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-
-    assert result.returncode == 0, result.stderr
-    commands = _systemctl_log(tmp_path)
-    assert VOICE_RESTART_CMD not in commands
-    assert "disable --now jasper-voice.service" not in commands
-    assert "enable jasper-voice.service" not in commands
-    assert (
-        stderr_event(result.stderr, "aec_reconcile.chip_aec_bounce_skipped")["reason"]
-        == "no_voice_relevant_change"
-    )
 
 
 def test_a_bond_and_an_unbond_both_restart_the_leaders_voice(
@@ -2699,108 +2641,6 @@ def test_a_bond_and_an_unbond_both_restart_the_leaders_voice(
     result = _run_reconcile(tmp_path, "--reason", "systemd")
     assert result.returncode == 0, result.stderr
     assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-
-
-def test_a_repeat_install_pass_still_restarts_voice(tmp_path: Path) -> None:
-    """install.sh's in-install kick runs BEFORE write_build_manifest seals
-    the transaction, so that pass reads the PREVIOUS build's manifest — and
-    on the Pi-local `sudo bash install.sh` path there is no later kick to
-    roll the freshly copied /opt code into the daemon. An install pass is
-    therefore declared intent, never change-gated."""
-    _armed_chip_aec_box(tmp_path)
-
-    result = _run_reconcile(tmp_path, "--reason", "install")
-
-    assert result.returncode == 0, result.stderr
-    assert (
-        "event=aec_reconcile.voice_restart_intent reason=install"
-        in result.stderr
-    )
-    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-
-
-def test_resolver_detected_hardware_drift_on_disk_still_restarts_voice(
-    tmp_path: Path,
-) -> None:
-    """The change test compares against the PASS-START env file, never against
-    shell variables the profile resolver's eval already overwrote — a resolved
-    value compared with itself can never trip. Model: the stored XVF facts went
-    stale relative to the hardware; the resolver re-derives the truth, and that
-    write must count as a voice-relevant change."""
-    _armed_chip_aec_box(tmp_path)
-    env_file = tmp_path / "jasper.env"
-    body = env_file.read_text()
-    assert "JASPER_XVF_CAPTURE_CHANNELS=6" in body
-    env_file.write_text(
-        body.replace(
-            "JASPER_XVF_CAPTURE_CHANNELS=6", "JASPER_XVF_CAPTURE_CHANNELS=2"
-        )
-    )
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-
-    assert result.returncode == 0, result.stderr
-    assert "JASPER_XVF_CAPTURE_CHANNELS=6" in env_file.read_text()
-    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-
-
-def _armed_direct_mic_box(tmp_path: Path) -> None:
-    """A settled non-XVF direct-mic speaker, one pass run so the env file and
-    the /run stamp describe the running state."""
-    _stage(
-        tmp_path,
-        "UsbMic",
-        extra="JASPER_MIC_DEVICE_CANDIDATES=UsbMic\n",
-        card="UsbMic",
-        channels=2,
-    )
-    first = _run_reconcile(tmp_path, "--reason", "install")
-    assert first.returncode == 0, first.stderr
-    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path), first.stderr
-    _clear_systemctl_log(tmp_path)
-
-
-def test_direct_mic_pass_with_a_live_bridge_still_restarts_voice(
-    tmp_path: Path,
-) -> None:
-    """stop_disable_aec's is-active coupling, positive arm: the RUNNING
-    daemon's environment is unobservable, and a live bridge is the one
-    observable hint that a UDP topology may still be in use — tearing it
-    down must carry a voice restart with it. The default systemctl double
-    reports every unit active, so this pass stops a "live" stale bridge."""
-    _armed_direct_mic_box(tmp_path)
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-
-    assert result.returncode == 0, result.stderr
-    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-
-
-def test_unchanged_direct_mic_pass_with_bridge_down_skips_the_restart(
-    tmp_path: Path,
-) -> None:
-    """The same coupling's no-op arm: with the bridge already down, stopping
-    it changes nothing, and an unchanged direct-mic pass leaves the daemon
-    alone — otherwise every AEC-disabled box would bounce voice on every
-    hardware event."""
-    _armed_direct_mic_box(tmp_path)
-
-    result = _run_reconcile(
-        tmp_path,
-        "--reason",
-        "systemd",
-        extra_env={
-            "JASPER_SYSTEMCTL": str(
-                _systemctl_reporting(
-                    tmp_path, "is-active", "jasper-aec-bridge.service", 3
-                )
-            )
-        },
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert VOICE_RESTART_CMD not in _systemctl_log(tmp_path)
-    assert "event=aec_reconcile.voice_restart_skipped" in result.stderr
 
 
 @pytest.mark.parametrize(

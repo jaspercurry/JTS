@@ -48,16 +48,25 @@ def _identity() -> AlignmentIdentity:
     )
 
 
-def test_runtime_delay_uses_k_minus_exact_eight_sample_median() -> None:
-    window = [282, 283, 284, 283, 282, 284, 283, 283]
-    assert runtime_sys_delay(245, window) == -38
+# K = commissioned SYS_DELAY + commissioned median, so K - live median is what
+# compensates a reference queue that re-opened at a different fill. jts.local's
+# four commissioning runs: K held within 3 frames (248, 245, 247, 248) while
+# the queue moved, and the armed run converged on the delay that move resolved
+# (ADR-0223).
+@pytest.mark.parametrize(
+    ("window", "expected"),
+    [
+        ([282, 283, 284, 283, 282, 284, 283, 283], -38),
+        *(([live] * 8, 245 - live) for live in (186, 200, 252, 266)),
+    ],
+)
+def test_runtime_delay_is_k_minus_the_live_median(window, expected) -> None:
+    assert runtime_sys_delay(245, window) == expected
 
 
-def test_runtime_delay_rejects_instability_and_out_of_range_without_clamp() -> None:
+def test_runtime_delay_rejects_an_unstable_queue() -> None:
     with pytest.raises(ValueError, match="unstable"):
         runtime_sys_delay(245, [270, 271, 272, 273, 290, 291, 292, 293])
-    with pytest.raises(ValueError, match="out of range"):
-        runtime_sys_delay(283 + xvf3800.CHIP_AEC_SYS_DELAY_MAX + 1, [283] * 8)
 
 
 def test_the_reference_window_is_the_precision_every_cadence_is_held_to() -> None:
@@ -129,16 +138,6 @@ def test_precision_and_drift_are_independent_conditions() -> None:
     assert not alignment.queue_window_is_stable(wide_but_still), "too few readings"
 
 
-def test_a_moved_live_queue_is_absorbed_by_k_not_refused() -> None:
-    # K = commissioned SYS_DELAY + commissioned median, so K - live median is
-    # what compensates a reference queue that re-opened at a different fill.
-    # jts.local's four commissioning runs: K held within 3 frames (248, 245,
-    # 247, 248) while the queue moved, and the armed run converged on the
-    # delay that move resolved (ADR-0223).
-    for live in (186, 200, 252, 266):
-        assert runtime_sys_delay(245, [live] * 8) == 245 - live
-
-
 def test_the_driver_cap_refuses_a_delay_no_register_can_hold() -> None:
     # CHIP_AEC_SYS_DELAY_MIN..MAX is the declared driver cap: a live median that
     # resolves outside it is refused outright rather than clamped, so boot
@@ -147,7 +146,7 @@ def test_the_driver_cap_refuses_a_delay_no_register_can_hold() -> None:
         (283 + xvf3800.CHIP_AEC_SYS_DELAY_MAX + 1, 283),
         (283 + xvf3800.CHIP_AEC_SYS_DELAY_MIN - 1, 283),
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="out of range"):
             runtime_sys_delay(k_samples, [live] * 8)
 
 
