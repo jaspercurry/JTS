@@ -47,10 +47,9 @@ The null is where cos θ = −`r`. The default, cos(toe-in + seat angle) held at
 
 ## Where to judge it, and a fair "off"
 
-- A seat dip is a wall dip only when the wall geometry is declared.
-- Judge at the seat, cabinet at its wall; a near microphone or a mid-room
-  cabinet showed almost nothing. Never judge 0.1 m behind: a perfect cardioid
-  dips only 2.3 dB there.
+- Judge at the seat, cabinet at its wall; a seat dip is a wall dip only when
+  the wall is declared. A near microphone or a mid-room cabinet showed almost
+  nothing. Never judge 0.1 m behind: a perfect cardioid dips only 2.3 dB there.
 - Compare within one round: the wall dip's depth moved up to 5 dB between
   rounds. Prefer roughness (the curve against its one-octave trend, 80 to
   350 Hz): it repeated to ±0.2 dB, dip depth only to ±1.4 dB.
