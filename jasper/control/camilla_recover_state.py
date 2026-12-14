@@ -23,7 +23,7 @@ def snapshot() -> dict[str, Any]:
     """Fail-soft verdict: ``absent``, ``unreadable``, ``unintelligible`` or
     ``present`` (``parked: True``, with ``reason``/``detail``/``action``/
     ``re_arm``/``parked_utc``/``parked_at``). A recovered unit's record is
-    deleted; its ``event=recovery.recovered`` journal line is the history.
+    deleted; its journal line is the history.
 
     Never raises.
     """
