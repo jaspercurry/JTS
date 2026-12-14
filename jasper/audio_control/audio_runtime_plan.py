@@ -40,7 +40,6 @@ from jasper.service_state.audio_runtime_settings import (
     DEFAULT_FANIN_INPUT_BUFFER_FRAMES,
     DEFAULT_FANIN_USB_DIRECT_PERIOD_FRAMES,
     DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES,
-    DEFAULT_OUTPUTD_PERIOD_FRAMES,
     DEFAULT_USB_LOW_LATENCY_RESAMPLER_CUSHION_FRAMES,
     DEFAULT_USB_LOW_LATENCY_RESAMPLER_MAX_ADJUST_PPM,
     DEFAULT_USB_LOW_LATENCY_RESAMPLER_RING_FRAMES,
@@ -58,7 +57,6 @@ from jasper.service_state.audio_runtime_settings import (
     MIN_FANIN_USB_DIRECT_PERIOD_FRAMES,
     OUTPUTD_DAC_BUFFER_KEY,
     OUTPUTD_LATENCY_KEYS,
-    OUTPUTD_PERIOD_KEY,
     RuntimeEnvAction,
     RuntimeSetting,
     positive_int,
@@ -66,7 +64,6 @@ from jasper.service_state.audio_runtime_settings import (
     resolve_fanin_int,
     resolve_profile_floor_int,
     outputd_env_buffer_pair_error,
-    resolve_outputd_period_setting,
 )
 from jasper.dsp_control.camilla_config_contract import (
     ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
@@ -83,7 +80,6 @@ from jasper.platform.env_load import (
     OUTPUTD_ENV_PATH,
     OUTPUTD_GROUPING_ENV_FILE,
     env_file_path,
-    outputd_reconciled_env,
     read_env_file_state,
 )
 from jasper.fanin.ring_readiness import saved_topology_reader
@@ -736,37 +732,6 @@ def _route_policy_errors(
     return tuple(errors)
 
 
-def outputd_period_frames_as_loaded(
-    env: "Mapping[str, str] | None" = None,
-) -> int | None:
-    """The period jasper-outputd WILL LOAD, not the one policy intends.
-
-    The plan's resolver answers a POLICY question — lab override, then
-    ``jasper.env``, then the DAC floor, then the packaged default, with
-    ``outputd.env`` feeding only warnings. outputd asks a different one:
-    ``env_u32_positive_or_bail("JASPER_OUTPUTD_PERIOD_FRAMES", DEFAULT)`` over
-    its three ``EnvironmentFile=`` layers, later wins. The two disagree exactly
-    where the slot gate must not guess — a floor of 128 with a stale 1024 still
-    in ``outputd.env`` (the resolver's own "rerun audio hardware reconcile"
-    drift), or an operator ``jasper.env`` value the reconciler has not applied
-    — so the gate reads THIS and the plan keeps its own.
-
-    Blank or absent is the packaged default, matching ``env_parse``. A value
-    outputd would REFUSE (non-numeric, or not positive) answers ``None``: the
-    daemon would not start at all, so nothing may be armed on it.
-    """
-    if env is None:
-        env = outputd_reconciled_env()
-    raw = str(env.get(OUTPUTD_PERIOD_KEY) or "").strip()
-    if not raw:
-        return DEFAULT_OUTPUTD_PERIOD_FRAMES
-    try:
-        value = int(raw)
-    except ValueError:
-        return None
-    return value if value > 0 else None
-
-
 def build_audio_runtime_plan_from_system(
     *,
     base_env_path: str | None = None,
@@ -914,19 +879,9 @@ def build_audio_runtime_plan(
         generated_label=outputd_env_label,
         profile_id=profile_id,
     )
-    outputd_period_setting = resolve_outputd_period_setting(
-        base_env=base_values,
-        override_env=override_values,
-        generated_env=outputd_values,
-        base_label=base_env_label,
-        override_label=override_label,
-        generated_label=outputd_env_label,
-        profile_id=profile_id,
-    )
     settings = [
         camilla_chunksize_setting,
         camilla_target_setting,
-        outputd_period_setting,
         resolve_profile_floor_int(
             key=OUTPUTD_DAC_BUFFER_KEY,
             default=DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES,

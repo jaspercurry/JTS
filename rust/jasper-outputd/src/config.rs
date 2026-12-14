@@ -254,7 +254,7 @@ impl Config {
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
             dac_buffer_frames,
             period_frames,
-            "jasper_ring::RING_SLOT_FRAMES",
+            "RING_SLOT_FRAMES",
         )?;
         validate_buffer(
             "JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES",

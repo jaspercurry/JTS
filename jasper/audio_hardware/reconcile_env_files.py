@@ -227,7 +227,7 @@ def apply_latency_floor_env(run: Pass, dac_id: str) -> None:
     profile floor > packaged default, in one policy layer); this only
     performs the requested mutations and reports whether the file moved.
 
-    A probe that cannot answer leaves the four keys ALONE, the same way
+    A probe that cannot answer leaves the floor keys ALONE, the same way
     the DAC-format and content-format probes do: clearing them would
     silently drop a tuned box to packaged defaults with no error anywhere,
     while a stale floor is the loud option.
@@ -254,7 +254,11 @@ def apply_latency_floor_env(run: Pass, dac_id: str) -> None:
         )
         return
     run.latency_floor_changed = run.set_env_file_var(
-        run.outputd_env_target, [env_key_action(action) for action in actions]
+        run.outputd_env_target,
+        [env_key_action(action) for action in actions]
+        # outputd's period is the ring slot and it no longer reads this key.
+        # Remove this line once no box's outputd.env carries it.
+        + [("JASPER_OUTPUTD_PERIOD_FRAMES", None)],
     )
     run.log(
         "latency_floor",
@@ -262,9 +266,6 @@ def apply_latency_floor_env(run: Pass, dac_id: str) -> None:
         camilla_chunksize=summary.get("JASPER_CAMILLA_CHUNKSIZE") or "default",
         camilla_target_level=(
             summary.get("JASPER_CAMILLA_TARGET_LEVEL") or "default"
-        ),
-        outputd_period_frames=(
-            summary.get("JASPER_OUTPUTD_PERIOD_FRAMES") or "default"
         ),
         outputd_dac_buffer_frames=(
             summary.get("JASPER_OUTPUTD_DAC_BUFFER_FRAMES") or "default"

@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
+
 from .hat_eeprom import HatEeprom
 
 
@@ -99,33 +101,26 @@ class MixerControl:
 
 @dataclass(frozen=True)
 class LatencyFloor:
-    """A DAC's measured stable outputd buffer floor.
+    """A DAC's measured stable outputd DAC-buffer floor.
 
-    The lowest jasper-outputd period / DAC-buffer pair a board runs xrun-free,
-    captured as DATA on the profile so a fresh box reproduces it with no
-    per-user config. CamillaDSP's own buffering is not here: it crosses the
-    ring, whose geometry is a transport constant
-    (:data:`~jasper.dsp_control.fanin_coupling.RING_CAMILLA_GEOMETRY`), not the DAC's.
+    The smallest jasper-outputd DAC buffer a board runs xrun-free, captured as
+    DATA on the profile so a fresh box reproduces it with no per-user config.
+    outputd's period is not here: it is the ring slot
+    (:data:`~jasper.dsp_control.fanin_coupling.RING_SLOT_FRAMES`) on every DAC.
+    CamillaDSP's own buffering is not here either: it crosses the ring, whose
+    geometry is a transport constant
+    (:data:`~jasper.dsp_control.fanin_coupling.RING_CAMILLA_GEOMETRY`).
     """
 
-    outputd_period_frames: int
     outputd_dac_buffer_frames: int
 
     def __post_init__(self) -> None:
-        for name, value in (
-            ("outputd_period_frames", self.outputd_period_frames),
-            ("outputd_dac_buffer_frames", self.outputd_dac_buffer_frames),
-        ):
-            if value <= 0:
-                raise ValueError(f"{name} must be > 0, got {value}")
-        # The DAC ring must hold at least two periods so the writer is never
-        # one short read from an underrun (mirrors outputd's own min-buffer
-        # guard in rust/jasper-outputd/src/config.rs).
-        if self.outputd_dac_buffer_frames < 2 * self.outputd_period_frames:
+        # Two periods minimum, so the writer is never one short read from an
+        # underrun (outputd's own min-buffer rule, rust/jasper-outputd/src/config.rs).
+        if self.outputd_dac_buffer_frames < 2 * RING_SLOT_FRAMES:
             raise ValueError(
-                "outputd_dac_buffer_frames must be >= 2 x outputd_period_frames "
-                f"({2 * self.outputd_period_frames}), got "
-                f"{self.outputd_dac_buffer_frames}"
+                "outputd_dac_buffer_frames must be >= 2 x RING_SLOT_FRAMES "
+                f"({2 * RING_SLOT_FRAMES}), got {self.outputd_dac_buffer_frames}"
             )
 
 
@@ -358,9 +353,8 @@ APPLE_USB_C_DONGLE = DacProfile(
     # target 1536, outputd period 128 / dac_buffer 256. The exact 4x Camilla
     # target (1024) caused USB bridge playback xruns on jts.local under the
     # usb_low_latency_48k path; outputd period 64 / dac_buffer 128 also produced
-    # bridge xruns. Keep the Camilla cushion and the 128-frame outputd period.
+    # bridge xruns.
     latency_floor=LatencyFloor(
-        outputd_period_frames=128,
         outputd_dac_buffer_frames=256,
     ),
     # Hardware evidence: on jts.local's Apple dongle,
@@ -436,7 +430,6 @@ HIFIBERRY_DAC8X = DacProfile(
     # caution — a reason not to spend a soak window probing downward — not as
     # evidence about this board.
     latency_floor=LatencyFloor(
-        outputd_period_frames=128,
         outputd_dac_buffer_frames=256,
     ),
     # Hardware evidence: `aplay --dump-hw-params` on jts3 — Studio silicon
@@ -580,10 +573,7 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
     # deeper DAC ring is this board's own result and not a transfer: the Zero 2 W
     # is a 4x-slower quad-A53 than the Pi 5 the other two profiles were measured
     # on, and the writer needs more than two periods of slack to stay ahead of it.
-    # The 128-frame PERIOD is what makes shm_ring reachable at all (it must equal
-    # fan-in's compile-time RING_SLOT_FRAMES, which is 128).
     latency_floor=LatencyFloor(
-        outputd_period_frames=128,
         outputd_dac_buffer_frames=512,
     ),
     # Boot overlay SSOT consumed by the root audio-hardware reconciler.
@@ -612,32 +602,13 @@ DUAL_APPLE_USB_C_DAC_4CH = DacProfile(
     # property no dongle was measured at — pinned by
     # ``test_composite_floor_equals_its_children``.
     #
-    # What declaring it BUYS is the conf.d render, not the period. The shipped
-    # ring conf.d is already ``period_frames 128``, so the period axis is a
-    # no-op for this profile. But ``ring_conf_wire_report`` renders ONLY from a
-    # declared floor — an absent floor short-circuits to
-    # ``result skipped / reason no_declared_floor`` before it ever resolves the
-    # wire (``jasper/cli/audio_config.py``), so the
-    # ACTIVE block would keep the ioplug's default 2 channels no matter what the
-    # topology resolved. An undeclared floor ALSO makes the planner
-    # ``jasper.audio_control.audio_runtime_plan.outputd_latency_floor_actions`` emit ``unset``
-    # for ``JASPER_OUTPUTD_PERIOD_FRAMES`` (its "no floor, or no recognized
-    # profile, REMOVES stale generated values so the packaged defaults apply"
-    # arm) — outputd then falls to ``DEFAULT_PERIOD_FRAMES`` (1024), a conf.d
-    # period 128 vs outputd period 1024 divergence that fails CamillaDSP's ring
-    # ``open()`` hard rather than a clean refusal. (NOT
-    # ``_fallback_latency_floor_actions`` — that shell function is the
-    # interpreter-unavailable / command-failure fallback and never fires for a
-    # merely floorless profile.)
-    #
-    # ``outputd_period_frames`` is 128 == ``RING_SLOT_FRAMES``, so this composite
-    # clears the ``ring_slot_fixed_128`` refusal without needing issue #2147.
-    # That equality is load-bearing and is pinned WITH ITS REASON by
-    # ``test_composite_floor_period_equals_ring_slot_with_its_reason`` so the pin
-    # fails if either number moves. The floor was measured on ONE dongle;
-    # period 64 / buffer 128 gave bridge xruns there, so the margin is thin.
+    # Declaring it also BUYS the conf.d render: ``ring_conf_wire_report``
+    # renders ONLY from a declared floor (an absent one skips with
+    # ``reason no_declared_floor``), so without it the ACTIVE block would keep
+    # the ioplug's default 2 channels whatever the topology resolved. The floor
+    # was measured on ONE dongle; period 64 / buffer 128 gave bridge xruns
+    # there, so the margin is thin.
     latency_floor=LatencyFloor(
-        outputd_period_frames=128,
         outputd_dac_buffer_frames=256,
     ),
     # Stays at the S16_LE default while its child profile
