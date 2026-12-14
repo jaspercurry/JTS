@@ -74,6 +74,34 @@ fn lower_to_normal_policy() -> std::io::Result<()> {
     Ok(())
 }
 
+/// The scheduling policy the kernel gave this process, for STATUS
+/// `sched_policy` and the startup line. The units ask for
+/// `CPUSchedulingPolicy=fifo`; whether they got it is only knowable here.
+#[cfg(target_os = "linux")]
+pub fn sched_policy_name() -> String {
+    // SAFETY: a pure read of the calling process's own policy (pid 0 = self).
+    policy_name(unsafe { libc::sched_getscheduler(0) })
+}
+
+/// Off Linux (laptop `cargo test`) there is no policy to read.
+#[cfg(not(target_os = "linux"))]
+pub fn sched_policy_name() -> String {
+    policy_name(-1)
+}
+
+/// The doctor's fan-in row reads `SCHED_FIFO`; a policy neither unit asks for
+/// (BATCH/IDLE/DEADLINE) renders as the raw integer, and `unknown` is
+/// `sched_getscheduler`'s -1 error return.
+fn policy_name(policy: i32) -> String {
+    match policy {
+        libc::SCHED_FIFO => "SCHED_FIFO".to_string(),
+        libc::SCHED_RR => "SCHED_RR".to_string(),
+        libc::SCHED_OTHER => "SCHED_OTHER".to_string(),
+        -1 => "unknown".to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// Exit code for a CONFIG-validation failure (sysexits.h EX_CONFIG). Both
 /// daemons' units pair it with `RestartPreventExitStatus=78`: a fail-closed
 /// config rejection PARKS the unit failed (visible on /state + doctor) instead
@@ -145,13 +173,27 @@ pub fn lock_memory(prefix: &str) {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn policy_names_use_the_kernel_constant_spelling() {
+        for (policy, name) in [
+            (libc::SCHED_FIFO, "SCHED_FIFO"),
+            (libc::SCHED_RR, "SCHED_RR"),
+            (libc::SCHED_OTHER, "SCHED_OTHER"),
+            (-1, "unknown"),
+            (99, "99"),
+        ] {
+            assert_eq!(policy_name(policy), name);
+        }
+    }
 
     /// A helper keeps its name, returns its body's result, and runs the body at
     /// the normal policy. The test process is never real-time, so this pins the
     /// call, not the drop from FIFO; the lab `/proc` check proves that.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_helper_runs_its_named_body_at_the_normal_policy() {
         let (name, policy) = spawn_helper("test-helper".into(), || {

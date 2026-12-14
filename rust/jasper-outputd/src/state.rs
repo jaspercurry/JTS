@@ -141,8 +141,8 @@ pub struct OutputdState {
     backend: String,
     sink_mode: String,
     /// The scheduler policy the KERNEL gave this process, latched once at
-    /// startup (`main::sched_policy_name`). The unit asks for
-    /// `CPUSchedulingPolicy=fifo`; a daemon that silently landed on `other`
+    /// startup (`jasper_daemon::sched_policy_name`). The unit asks for
+    /// `CPUSchedulingPolicy=fifo`; a daemon that silently landed on `SCHED_OTHER`
     /// has a jitter budget nobody is holding it to.
     sched_policy: OnceLock<String>,
     /// The DECLARED wire of the post-DSP content hop — the RING's wire, which
@@ -1131,7 +1131,7 @@ pub(crate) mod tests {
         ] {
             let state = OutputdState::new(&cfg);
             capture(&state);
-            state.latch_sched_policy("fifo".to_string());
+            state.latch_sched_policy("SCHED_FIFO".to_string());
             state.set_dac_format(SampleFormat::S24_3Le);
             state.set_dac_channels(4);
             state.mark_period(
@@ -1424,10 +1424,12 @@ pub(crate) mod tests {
                 .contains(r#""sched_policy":"unknown""#),
             "an unlatched daemon must not claim a policy"
         );
-        state.latch_sched_policy("fifo".to_string());
-        state.latch_sched_policy("other".to_string());
+        state.latch_sched_policy("SCHED_FIFO".to_string());
+        state.latch_sched_policy("SCHED_OTHER".to_string());
         assert!(
-            state.snapshot_json().contains(r#""sched_policy":"fifo""#),
+            state
+                .snapshot_json()
+                .contains(r#""sched_policy":"SCHED_FIFO""#),
             "the first latch is the process's answer"
         );
     }

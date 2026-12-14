@@ -74,7 +74,7 @@ fn main() -> Result<()> {
     flag::register(SIGINT, Arc::clone(&shutdown)).context("registering SIGINT handler")?;
 
     let state = Arc::new(OutputdState::new(&config));
-    state.latch_sched_policy(sched_policy_name());
+    state.latch_sched_policy(jasper_daemon::sched_policy_name());
 
     if let Some(socket_path) = &config.control_socket_path {
         spawn_state_server(
@@ -830,22 +830,6 @@ fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
         state.sched_policy(),
     );
     Ok(())
-}
-
-/// The scheduling policy the kernel actually gave this process. The unit asks
-/// for `CPUSchedulingPolicy=fifo`; whether it got it is only knowable here.
-fn sched_policy_name() -> String {
-    // SAFETY: a pure read of the calling process's own policy (pid 0 = self);
-    // no pointers, no state changed.
-    match unsafe { libc::sched_getscheduler(0) } {
-        libc::SCHED_FIFO => "fifo".to_string(),
-        libc::SCHED_RR => "rr".to_string(),
-        libc::SCHED_OTHER => "other".to_string(),
-        libc::SCHED_BATCH => "batch".to_string(),
-        libc::SCHED_IDLE => "idle".to_string(),
-        libc::SCHED_DEADLINE => "deadline".to_string(),
-        other => format!("unknown:{other}"),
-    }
 }
 
 fn fake_counters(frames_written: u64) -> IoCounters {

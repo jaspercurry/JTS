@@ -46,7 +46,7 @@ use crate::config::{
     Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, TTS_CUE_DUCK_DB, TTS_SOCKET_PATH,
 };
 use crate::mixer::Mixer;
-use crate::state::{sched_policy_name, StateServer, StateServerConfig};
+use crate::state::{StateServer, StateServerConfig};
 use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
 use crate::watchdog::Heartbeat;
 
@@ -316,11 +316,8 @@ fn run() -> Result<()> {
     // The unit asks for SCHED_FIFO process-wide (CPUSchedulingPolicy=fifo) and
     // the work loop runs on this thread; a box that lost RT scheduling says so
     // in STATUS instead of only in its xrun rate.
-    let sched_policy = unsafe { libc::sched_getscheduler(0) };
-    info!(
-        "event=fanin.sched_policy policy={}",
-        sched_policy_name(sched_policy)
-    );
+    let sched_policy = jasper_daemon::sched_policy_name();
+    info!("event=fanin.sched_policy policy={sched_policy}");
     let state_server = StateServer::new(
         &mixer,
         Arc::clone(&heartbeat),
