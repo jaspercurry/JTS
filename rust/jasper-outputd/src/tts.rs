@@ -450,7 +450,7 @@ impl TtsBridge {
 #[cfg(test)]
 mod tests {
     use crate::types::ProgramSample;
-    use jasper_tts_protocol::flush::DEFAULT_MAX_PENDING_FRAMES;
+    use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
     use std::sync::mpsc;
 
     fn w(sample: i16) -> ProgramSample {
@@ -465,8 +465,7 @@ mod tests {
         SyncSender<QueuedTtsCommand>,
         SyncSender<QueuedFlush>,
     ) {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) =
-            tts_channels(DEFAULT_MAX_PENDING_FRAMES);
+        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(MAX_PENDING_FRAMES);
         let bridge = TtsBridge::new(rx, flush_rx, metrics, -12.0);
         let core = OutputCore::new(4);
         (bridge, core, tx, flush_tx)

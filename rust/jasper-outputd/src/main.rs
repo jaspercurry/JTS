@@ -37,7 +37,7 @@ use jasper_outputd::tts::{spawn_tts_server, tts_channels, TtsBridge};
 use jasper_outputd::types::{i16_bytes, narrow_period, ProgramSample, SampleFormat};
 use jasper_outputd::{CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::assistant_reference;
-use jasper_tts_protocol::flush::DEFAULT_MAX_PENDING_FRAMES;
+use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
 use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use signal_hook::consts::signal::{SIGINT, SIGTERM};
 use signal_hook::flag;
@@ -487,12 +487,12 @@ fn run_alsa(
     // sender (held inside OutputCore) has a live receiver; dropped at shutdown.
     let mut _assistant_reference_writer: Option<thread::JoinHandle<()>> = None;
     let mut tts: Option<(OutputCore, TtsBridge)> = if let Some(path) = &config.tts_socket_path {
-        let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(DEFAULT_MAX_PENDING_FRAMES);
+        let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(MAX_PENDING_FRAMES);
         spawn_tts_server(PathBuf::from(path), tx, flush_tx, epoch, metrics.clone())?;
         state.set_tts(path.clone(), metrics.clone());
         eprintln!(
             "event=outputd.tts.enabled socket={} budget_frames={} program_duck_db={}",
-            path, DEFAULT_MAX_PENDING_FRAMES, config.tts_program_duck_db,
+            path, MAX_PENDING_FRAMES, config.tts_program_duck_db,
         );
         let mut core =
             OutputCore::new_for_daemon(config.period_frames, AssistantLoudnessConfig::default());
@@ -1346,8 +1346,8 @@ mod tests {
             shm_ring: None,
             chip_ref_pcm: Some("test-unavailable-chip-ref".to_string()),
             chip_ref_sample_rate: 16_000,
-            chip_ref_period_frames: 320,
-            chip_ref_buffer_frames: 1280,
+            chip_ref_period_frames: jasper_outputd::config::CHIP_REF_PERIOD_FRAMES,
+            chip_ref_buffer_frames: jasper_outputd::config::CHIP_REF_BUFFER_FRAMES,
             reference_udp_target: None,
             control_socket_path: None,
             dac_content_ring: None,

@@ -383,7 +383,7 @@ pub struct Mixer {
     /// temporarily selected NONE.
     selected_input_index: Arc<AtomicI32>,
     period_frames: u32,
-    tts: Option<TtsMixer>,
+    tts: TtsMixer,
     /// Smoothed program-lane duck gain (linear), persisted across periods.
     /// 1.0 = no duck. `step()` glides this toward the per-period target
     /// (1.0, or the configured duck level while TTS/cue/chirp audio is
@@ -534,7 +534,7 @@ impl Mixer {
     /// a missing lane means one renderer silently drops out of the summed music
     /// reference. The USB lane is the sole exception (see
     /// [`planned_lane_source`]).
-    pub fn new(config: &Config, tts: Option<TtsInput>) -> Result<Self> {
+    pub fn new(config: &Config, tts: TtsInput) -> Result<Self> {
         let period_samples = (config.period_frames as usize) * (CHANNELS as usize);
 
         // Ring-stall events are edge-triggered and rare, but when they DO fire
@@ -667,11 +667,9 @@ impl Mixer {
             // Production always wires a real `log_tx` here, overriding whatever
             // the caller's `TtsInput` set — `main.rs` cannot see this channel
             // before `Mixer::new` creates it.
-            tts: tts.map(|input| {
-                TtsMixer::new(TtsInput {
-                    log_tx: Some(tts_log_tx),
-                    ..input
-                })
+            tts: TtsMixer::new(TtsInput {
+                log_tx: Some(tts_log_tx),
+                ..tts
             }),
             program_duck_current: 1.0,
             program_duck_attack_step: duck_step_per_frame(TTS_DUCK_ATTACK_MS, config.sample_rate),
@@ -806,10 +804,8 @@ impl Mixer {
         // attenuates only renderer/program lanes; TTS is mixed after the duck so
         // it stays unattenuated.
         let mut program_target = 1.0f32;
-        if let Some(tts) = self.tts.as_mut() {
-            if tts.prepare_period() {
-                program_target = tts.program_duck_gain();
-            }
+        if self.tts.prepare_period() {
+            program_target = self.tts.program_duck_gain();
         }
 
         let period_frames = self.period_frames as usize;
@@ -914,13 +910,11 @@ impl Mixer {
             // hi-res source sent reach the summed write.
             mix_into(&mut self.sum_buf[..active], &input.read_buf[..active]);
         }
-        if let Some(tts) = self.tts.as_mut() {
-            // Skip the whole-period narrow while the meter is paused — it would
-            // only be discarded inside `observe_content_period`.
-            if !tts.content_meter_paused() {
-                saturate_to_i16(&self.sum_buf, &mut self.content_meter_buf);
-                tts.observe_content_period(&self.content_meter_buf);
-            }
+        // Skip the whole-period narrow while the meter is paused — it would
+        // only be discarded inside `observe_content_period`.
+        if !self.tts.content_meter_paused() {
+            saturate_to_i16(&self.sum_buf, &mut self.content_meter_buf);
+            self.tts.observe_content_period(&self.content_meter_buf);
         }
         // Apply the program-lane duck as a per-sample ramp toward the period
         // target, so a ~25 dB duck engages/releases smoothly rather than stepping
@@ -939,9 +933,7 @@ impl Mixer {
                 self.program_duck_release_step,
             );
         }
-        if let Some(tts) = self.tts.as_mut() {
-            tts.mix_period(&mut self.sum_buf);
-        }
+        self.tts.mix_period(&mut self.sum_buf);
 
         // Build the slot payload from the SAME post-duck post-TTS sum. No scale
         // change happens here — only the i64→i32 saturation and the explicit
@@ -2127,7 +2119,7 @@ mod tests {
             frames_written: Arc::new(AtomicU64::new(0)),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
             period_frames,
-            tts: Some(tts),
+            tts,
             // A SETTLED duck — the steady state of a voice turn, where the
             // per-period target and the persisted gain already agree.
             program_duck_current: duck_gain,

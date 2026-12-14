@@ -39,7 +39,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use jasper_daemon::DaemonHooks;
 use jasper_tts_protocol::assistant_reference;
-use jasper_tts_protocol::flush::DEFAULT_MAX_PENDING_FRAMES;
+use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
 use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use log::{error, info, warn};
 
@@ -171,7 +171,7 @@ fn run() -> Result<()> {
             }
         };
     let (tts_tx, tts_rx, tts_flush_tx, tts_flush_rx, tts_metrics, epoch) =
-        tts_channels(DEFAULT_MAX_PENDING_FRAMES);
+        tts_channels(MAX_PENDING_FRAMES);
     spawn_tts_server(
         PathBuf::from(TTS_SOCKET_PATH),
         tts_tx,
@@ -183,7 +183,7 @@ fn run() -> Result<()> {
         rx: tts_rx,
         flush_rx: tts_flush_rx,
         metrics: tts_metrics.clone(),
-        max_pending_frames: DEFAULT_MAX_PENDING_FRAMES,
+        max_pending_frames: MAX_PENDING_FRAMES,
         program_duck_db: config.tts_program_duck_db,
         cue_duck_db: TTS_CUE_DUCK_DB,
         assistant_loudness: AssistantLoudnessConfig::default(),
@@ -195,7 +195,7 @@ fn run() -> Result<()> {
         log_tx: None,
     };
 
-    let mut mixer = Mixer::new(&config, Some(tts_input)).context("opening ALSA PCMs")?;
+    let mut mixer = Mixer::new(&config, tts_input).context("opening ALSA PCMs")?;
     info!(
         "event=fanin.mixer.ready inputs_opened={} (of {} configured)",
         mixer.input_count(),
