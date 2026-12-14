@@ -430,7 +430,7 @@ def test_check_sound_profile_follows_the_active_graph_carrier(monkeypatch, tmp_p
     assert (r.status, r.reason) == (status, reason)
 
 
-@pytest.mark.parametrize("content",["{not json", json.dumps({"simple_eq": {"bass_db": 1.0}})])
+@pytest.mark.parametrize("content", ["{not json", json.dumps({"simple_eq": {"bass_db": 1.0}})])
 def test_check_sound_profile_fails_on_an_unreadable_profile(monkeypatch, tmp_path, content):
     profile = tmp_path / "sound_profile.json"
     profile.write_text(content)
