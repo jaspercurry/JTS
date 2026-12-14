@@ -482,10 +482,10 @@ def _transport_route_remedy() -> str:
     if isinstance(gap, ActiveLaneCapabilityGap):
         return (
             f". {gap.device_label} does not support the active speaker lane, so "
-            "this cannot be reconciled: choose a passive speaker layout on this "
-            "speaker's /sound/speaker/ page (passive sends full-range audio to "
-            "every output — only safe when the speaker has its own built-in "
-            "passive crossover), or attach an active-capable DAC."
+            "this cannot be reconciled: choose \"Normal speaker\" on this "
+            "speaker's /sound/speaker/ page (a normal speaker gets full-range audio to "
+            "every output — only safe when the speaker has its own "
+            "crossover), or attach an active-capable DAC."
         )
     if isinstance(gap, UnrecognizedDacProfile):
         return (

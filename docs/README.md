@@ -17,13 +17,13 @@ state are authoritative when prose conflicts with either.
 - [Agent and contributor rules](../AGENTS.md)
 - [Architecture decision records](adr/README.md)
 - [Audio paths](audio-paths.md)
+- [Daemons and units](daemons.md)
 - [Extension contracts](extensibility.md)
 - [Testing and measurement tools](testing-tooling.md)
 - [Design language](design-language.md)
 - [Web IA](web-ia.md)
 - [Multi-user Spotify](multi-user-spotify.md)
 - [Third-party license notices](../LICENSE-third-party.md)
-- [Documentation impact map](doc-map.toml)
 
 ADRs are append-only. They own durable decisions and their reasons. Current
 references describe how the repository works now.
@@ -55,4 +55,3 @@ level-axis decision and JTS3 research bounds.
 `proposal`, `research`, `review`, or `audit` are inputs or records, not current
 operating references unless a current document says otherwise.
 
-- [PipeWire low-latency research](RESEARCH-pipewire-low-latency.md)
