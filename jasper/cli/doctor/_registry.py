@@ -27,6 +27,11 @@ can run.
 
 - **``core=True`` puts a check in ``--core``** (ADR-0233 rule 5); a
   ``--core`` run imports only ``CORE_MODULES``.
+
+- **``needs=`` names the rows a check depends on** by id (the needed
+  check's function name). When a needed row fails, the harness reports the
+  dependent as ``skipped`` instead of running it (ADR-0488). A ``core``
+  check takes no ``needs``, so ``--core`` runs every one of its checks.
 """
 from __future__ import annotations
 
@@ -129,6 +134,11 @@ class RegisteredCheck:
     exclusive_group: str = ""
     timeout_s: float = 0.0
     core: bool = False
+    needs: tuple[str, ...] = ()
+
+    @property
+    def id(self) -> str:
+        return self.func.__name__
 
 
 _REGISTRY: list[RegisteredCheck] = []
@@ -142,6 +152,7 @@ def doctor_check(
     exclusive_group: str = "",
     timeout_s: float = 0.0,
     core: bool = False,
+    needs: tuple[str, ...] = (),
 ) -> Callable[[F], F]:
     """Register a doctor check and return it unchanged.
 
@@ -169,6 +180,9 @@ def doctor_check(
             must be in ``CORE_MODULES``, or ``--core`` would never import
             it, and the check may not take ``needs_cfg``: a ``--core`` run
             builds no ``Config``.
+        needs: ids of rows that must not have failed for this check to
+            run. Each must precede this check in roster order; one that
+            does not, or is absent from the run, is not waited on.
     """
 
     def _register(fn: F) -> F:
@@ -184,6 +198,11 @@ def doctor_check(
                 "module MODULE_ROSTER does not name; add the module to the "
                 "roster at the position its checks should display."
             )
+        if core and needs:
+            raise ValueError(
+                f"{fn.__name__} is core=True with needs=; --core must run "
+                "every one of its checks (ADR-0248)."
+            )
         _REGISTRY.append(
             RegisteredCheck(
                 module=module,
@@ -194,6 +213,7 @@ def doctor_check(
                 exclusive_group=exclusive_group,
                 timeout_s=timeout_s,
                 core=core,
+                needs=needs,
             )
         )
         return fn
@@ -248,6 +268,8 @@ def _import_failed_entry(module: str, exc: Exception) -> RegisteredCheck:
         return CheckResult(
             label, "fail", detail, reason=REASON_MODULE_IMPORT_FAILED,
         )
+
+    check_module_import.__name__ = f"check_{module}_module_import"
 
     return RegisteredCheck(
         module=module, func=check_module_import, label=label, core=True,

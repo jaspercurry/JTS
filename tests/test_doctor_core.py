@@ -21,7 +21,8 @@ import jasper.audio_control.mic_presence as mic_presence_module
 from jasper.cli import doctor
 # `main` and `run_async` resolve these names in their own module's
 # namespace, so a patch aimed at the package would not apply.
-from jasper.cli.doctor import _cli, _harness, _shared
+from jasper.cli.doctor import _cli, _evidence, _harness, _shared
+from jasper.platform import doctor_contract
 from jasper.cli.doctor import CheckResult, render_json
 from jasper.cli.doctor import voice as doctor_voice
 from jasper.cli.doctor._registry import RegisteredCheck
@@ -355,6 +356,103 @@ def test_run_async_parallelizes_blocking_checks_but_preserves_order(
 
     assert [r.name for r in results] == ["a", "b", "c", "d", "e", "f"]
     assert max_active == 3
+
+
+_SCHEMA_TYPES = {
+    "object": dict, "array": list, "string": str, "boolean": bool,
+    "null": type(None),
+}
+
+
+def _is_type(value, name: str) -> bool:
+    if name in ("integer", "number"):
+        kinds = int if name == "integer" else (int, float)
+        return isinstance(value, kinds) and not isinstance(value, bool)
+    return isinstance(value, _SCHEMA_TYPES[name])
+
+
+def _schema_errors(value, schema: dict, root: dict, path: str = "$"):
+    """The JSON Schema keywords report.schema.json uses. Any other keyword
+    fails, so the schema cannot outgrow what this checks."""
+    if "$ref" in schema:
+        schema = root["$defs"][schema["$ref"].rsplit("/", 1)[-1]]
+    assert set(schema) <= {
+        "$schema", "$defs", "title", "type", "required", "properties",
+        "additionalProperties", "items", "enum",
+    }, schema
+    types = schema.get("type")
+    if types is not None:
+        names = types if isinstance(types, list) else [types]
+        if not any(_is_type(value, t) for t in names):
+            yield f"{path}: {value!r} is not {types}"
+            return
+    if "enum" in schema and value not in schema["enum"]:
+        yield f"{path}: {value!r} not in {schema['enum']}"
+    if isinstance(value, dict):
+        for key in schema.get("required", ()):
+            if key not in value:
+                yield f"{path}: missing {key}"
+        props = schema.get("properties", {})
+        extra = schema.get("additionalProperties", True)
+        for key, item in value.items():
+            if key in props:
+                yield from _schema_errors(item, props[key], root, f"{path}.{key}")
+            elif extra is False:
+                yield f"{path}: unexpected {key}"
+            elif isinstance(extra, dict):
+                yield from _schema_errors(item, extra, root, f"{path}.{key}")
+    if isinstance(value, list) and "items" in schema:
+        for i, item in enumerate(value):
+            yield from _schema_errors(item, schema["items"], root, f"{path}[{i}]")
+
+
+def test_the_report_follows_its_schema_and_a_failed_root_blocks_its_dependent(
+    monkeypatch,
+):
+    """See ADR-0488: a row whose `needs=` row failed is skipped unrun, names
+    its cause, and the cause sorts ahead of the other fails."""
+    def check_other():
+        return CheckResult("other", "fail", "broke", reason="other_broke")
+
+    def check_root():
+        return CheckResult("root", "fail", "down", reason="root_down")
+
+    def check_dependent():
+        raise AssertionError("a blocked row must not run")
+
+    def check_fine():
+        return CheckResult(
+            "fine", "ok", "up", evidence={"age_ms": 12}, unit="x.service",
+        )
+
+    monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
+    monkeypatch.setattr(_harness, "registered_checks", lambda **_scope: [
+        _reg(check_other, module="voice"),
+        _reg(check_root, module="audio"),
+        _reg(check_dependent, module="audio", needs=("check_root",)),
+        _reg(check_fine, module="audio"),
+    ])
+    results = asyncio.run(doctor.run_async(SimpleNamespace()))
+    _evidence.evidence.seed("units", {"jasper-fanin.service": {
+        "n_restarts": 2, "active_enter_timestamp_monotonic": 5_000_000,
+    }})
+
+    report = _cli._json_payload(results, duration_sec=1.0)
+
+    schema = json.loads(
+        (ROOT / "jasper/cli/doctor/report.schema.json").read_text(),
+    )
+    assert list(_schema_errors(report, schema, schema)) == []
+    rows = report["results"]
+    assert [(r["id"], r["module"], r["status"]) for r in rows] == [
+        ("check_root", "audio", "fail"),
+        ("check_other", "voice", "fail"),
+        ("check_dependent", "audio", "skipped"),
+        ("check_fine", "audio", "ok"),
+    ]
+    assert rows[2]["reason"] == doctor_contract.REASON_BLOCKED
+    assert rows[2]["evidence"] == {"blocked_by": "check_root"}
+    assert report["header"]["units"]["jasper-fanin.service"]["n_restarts"] == 2
 
 
 def test_run_async_serializes_checks_in_same_exclusive_group(monkeypatch):
