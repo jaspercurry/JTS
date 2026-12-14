@@ -151,12 +151,26 @@ def _target_for_request(
     return matches[0]
 
 
+def _level_duration_limits(target: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The target's declared ``level_duration_limits``; a full-range target may
+    declare none (ADR-0485)."""
+    limits = target.get("level_duration_limits")
+    if limits is None and target.get("role") in FULL_RANGE_ROLES:
+        return {}
+    if not isinstance(limits, Mapping):
+        raise ExcitationSafetyPlanError(
+            ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
+        )
+    return limits
+
+
 def effective_sweep_duration_limit_s(
     safety_profile: Mapping[str, Any], target_fingerprint: str
 ) -> float:
     """How long ONE sweep of this target may run: the tighter of the declared
     ``level_duration_limits.max_sweep_duration_s`` and the code-side per-role
-    protocol duration (:func:`driver_sweep_duration_s`).
+    protocol duration (:func:`driver_sweep_duration_s`); a full-range target
+    that declares none takes the protocol duration (ADR-0485).
 
     The single owner of that ``min`` (#2921): program admission compares a
     segment's realized duration against it, so anything COMPOSING a sweep meant
@@ -167,20 +181,16 @@ def effective_sweep_duration_limit_s(
     usable ``level_duration_limits``.
     """
     target = _target_for_request(safety_profile, target_fingerprint)
-    profile_limits = target.get("level_duration_limits")
-    if not isinstance(profile_limits, Mapping):
-        raise ExcitationSafetyPlanError(
-            ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
-        )
-    declared = profile_limits.get("max_sweep_duration_s")
+    role = str(target.get("role") or "")
+    protocol = driver_sweep_duration_s(role)
+    declared = _level_duration_limits(target).get("max_sweep_duration_s")
+    if declared is None and role in FULL_RANGE_ROLES:
+        return protocol
     if isinstance(declared, bool) or not isinstance(declared, (int, float)):
         raise ExcitationSafetyPlanError(
             ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
         )
-    return min(
-        float(declared),
-        driver_sweep_duration_s(str(target.get("role") or "")),
-    )
+    return min(float(declared), protocol)
 
 
 def role_sensitivities(targets: list[Any]) -> tuple[dict[str, float], set[str]]:
@@ -285,11 +295,7 @@ def declared_level_ceiling_dbfs(target: Mapping[str, Any]) -> tuple[float, str]:
       (``driver_safety._normalise_level_duration_limits``).
     """
 
-    profile_limits = target.get("level_duration_limits")
-    if not isinstance(profile_limits, Mapping):
-        raise ExcitationSafetyPlanError(
-            ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
-        )
+    profile_limits = _level_duration_limits(target)
     protection = driver_protection_profile(
         str(target.get("role") or ""),
         driver_style=target.get("driver_style"),
@@ -352,16 +358,17 @@ def resolve_driver_excitation_ceilings(
     target_id = str(target.get("target_id") or "")
     hard_band = target.get("hard_excitation_band_hz")
     measurement_band = target.get("measurement_band_hz")
-    profile_limits = target.get("level_duration_limits")
     required_filters = target.get("required_protection_filters")
+    _level_duration_limits(target)
     if (
         not target_id
         or not role
-        or not isinstance(hard_band, list)
-        or len(hard_band) != 2
-        or not isinstance(measurement_band, list)
-        or len(measurement_band) != 2
-        or not isinstance(profile_limits, Mapping)
+        # A full-range target's band is the audio band; it may declare none (ADR-0485).
+        or any(
+            not (isinstance(band, list) and len(band) == 2)
+            and not (band is None and role in FULL_RANGE_ROLES)
+            for band in (hard_band, measurement_band)
+        )
         or not isinstance(required_filters, list)
     ):
         raise ExcitationSafetyPlanError(

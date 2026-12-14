@@ -49,11 +49,11 @@ _STYLE_HIGH_PASS_HZ = {
     _UNKNOWN_HF_STYLE: 5000.0,
 }
 
-#: Shared by the ``tweeter`` and ``full_range`` classes: -65 dBFS was sized for
-#: a naked driver tone with no proven protective high-pass, and 100 ms is the
-#: floor-test duration that figure was validated at. On the program-admission
-#: path a tweeter that declares no level limit takes
-#: :func:`derive_hf_measurement_ceiling_dbfs` instead, or refuses (ADR-0382).
+#: The ``tweeter`` class: -65 dBFS was sized for a naked driver tone with no
+#: proven protective high-pass, and 100 ms is the floor-test duration that
+#: figure was validated at. On the program-admission path a tweeter that
+#: declares no level limit takes :func:`derive_hf_measurement_ceiling_dbfs`
+#: instead, or refuses (ADR-0382).
 _HIGH_FREQUENCY_FLOOR_TEST_MS = 100
 _HIGH_FREQUENCY_MAX_AUTO_LEVEL_DBFS = -65.0
 
@@ -64,8 +64,7 @@ class DriverProtectionProfile:
     role_class: str
     driver_style: str | None
     min_highpass_hz: float | None
-    # ``None`` only for a ``full_range`` driver that declares no low edge; the
-    # payload below refuses that by name rather than guessing a figure.
+    # ``None`` only for a ``full_range`` driver that declares no low edge.
     floor_test_frequency_hz: float | None
     floor_test_duration_ms: int
     max_auto_level_dbfs: float
@@ -116,7 +115,7 @@ def driver_protection_profile(
             min_highpass_hz=None,
             floor_test_frequency_hz=floor if floor is not None and floor > 0 else None,
             floor_test_duration_ms=_HIGH_FREQUENCY_FLOOR_TEST_MS,
-            max_auto_level_dbfs=_HIGH_FREQUENCY_MAX_AUTO_LEVEL_DBFS,
+            max_auto_level_dbfs=MAX_TEST_LEVEL_DBFS,  # See ADR-0486.
         )
     if role_id in LOW_FREQUENCY_ROLES:
         if role_id == "subwoofer":
