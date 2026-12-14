@@ -66,31 +66,33 @@ PATH_UNREPORTED_DETAIL = (
 
 # The closed vocabulary of signal-path shape codes — every `code` any
 # signal-path producer emits (`classify_signal_path` and the overrides
-# `compose_audio_health` layers on it). A new shape registers itself HERE, which
+# `compose_audio_health` layers on it) — each mapped to its published `silent`
+# verdict: True = the speaker emits nothing, False = sound is playing, None =
+# not judged (ADR-0270 rule 3). A new shape registers itself HERE, which
 # is what makes `test_the_household_shapes_cover_every_signal_path_code` fail
 # until it is added to the household-register sweep as well.
-SIGNAL_PATH_CODES = frozenset({
-    "activity_unknown",
-    "camilla_not_installed",
-    "camilla_stopped",
-    "clean",
-    "input_absent",
-    "input_broken",
-    "input_stalled",
-    "output_absent",
-    "output_backend_inactive",
-    "output_deaf",
-    "output_ring_stalled",
-    "output_stalled",
-    "path_pressured",
-    "path_stalled",
-    "path_unreported",
-    "starting",
-    "transport_parked",
-    "transport_unservable",
-    "tts_queue_full",
-    "undeclared_hardware",
-})
+SIGNAL_PATH_CODES: dict[str, bool | None] = {
+    "activity_unknown": None,
+    "camilla_not_installed": True,
+    "camilla_stopped": True,
+    "clean": False,
+    "input_absent": True,
+    "input_broken": True,
+    "input_stalled": True,
+    "output_absent": True,
+    "output_backend_inactive": True,
+    "output_deaf": True,
+    "output_ring_stalled": True,
+    "output_stalled": True,
+    "path_pressured": False,
+    "path_stalled": True,
+    "path_unreported": None,
+    "starting": None,
+    "transport_parked": True,
+    "transport_unservable": True,
+    "tts_queue_full": False,
+    "undeclared_hardware": True,
+}
 
 # The one household-facing sentence for a box whose post-DSP transport is
 # broken: CamillaDSP and outputd are on different loopback lanes, so nothing
