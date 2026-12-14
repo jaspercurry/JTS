@@ -118,7 +118,7 @@ lens decides what's "there":
   subsystem; the largest files (complexity hotspots); the oldest-untouched
   files (`git log -1 --format=%ci` per file → staleness candidates).
 - **Edges of the map.** Top-level dirs/files **not mentioned** in `AGENTS.md`,
-  `README.md`, or `doc-map.toml`; `experiments/`, `archive/`, `scratch/`,
+  or `README.md`; `experiments/`, `archive/`, `scratch/`,
   `spike`, `wip`, `tmp`, vendored trees, anything that looks abandoned.
 - **Orphans.** Modules with **no importer**; functions/classes with **no
   caller**; scripts referenced by **no** systemd unit, other script, doc, or
@@ -299,7 +299,7 @@ done
 
 # Edge-of-map: top-level entries not named in the canonical docs
 for d in $(git ls-files | cut -d/ -f1 | sort -u); do
-  git grep -q "$d" -- AGENTS.md README.md docs/doc-map.toml || echo "off-map?: $d"
+  git grep -q "$d" -- AGENTS.md README.md || echo "off-map?: $d"
 done
 ```
 
