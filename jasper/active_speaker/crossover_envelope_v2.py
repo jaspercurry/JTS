@@ -25,6 +25,7 @@ from .crossover_v2.refusal_copy import (
     TEMPLATE_SESSION_RESTART,
     TEMPLATE_SILENT_AUTO_RETRY,
     reason_message,
+    refusal_copy_for,
 )
 from .crossover_v2.refusal_copy import REASON_VOLUME_UNRESOLVED
 
@@ -34,6 +35,7 @@ CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION = 20
 # page: the page names the run, not the crossover.
 NOT_APPLICABLE_LIVE = "Measurement running. Follow the card below for each microphone position."
 NOT_APPLICABLE_IDLE = "No measurement is running. Your AI assistant starts one and gives you this link."
+ROUND_UNFINISHED = "The round did not complete."
 
 # The stepper is per run: the setup state and the live capture place it (#5925).
 # Whether a tune is applied is the separate ``applied`` chip.
@@ -170,10 +172,13 @@ def _reset_action() -> dict[str, Any]:
             "endpoint": "/sound/speaker/crossover/reset", "body": {}}
 
 
-def _failure_envelope(code: str, status: Mapping[str, Any]) -> dict[str, Any]:
+def _failure_verdict(code: str, status: Mapping[str, Any]) -> str:
     spec = REASON_REGISTRY.get(code)
-    capture = as_mapping(status.get("capture"))
-    live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
+    return _reason_message(code, spec, status) if spec else "Measurement failed."
+
+
+def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
+    spec = REASON_REGISTRY.get(code)
     action: dict[str, Any] | None = _reset_action()
     if spec:
         if spec.template == TEMPLATE_SILENT_AUTO_RETRY:
@@ -188,13 +193,37 @@ def _failure_envelope(code: str, status: Mapping[str, Any]) -> dict[str, Any]:
             action = _retake_action() if live else None
     if live and action:
         action = {**action, "show_during_capture": True}
+    return action
+
+
+def _failure_envelope(code: str, status: Mapping[str, Any]) -> dict[str, Any]:
+    capture = as_mapping(status.get("capture"))
+    live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
     return _envelope(
         screen="finished", active_step="measure" if live else "done", terminal_status=None if live else CAPTURE_FAILED,
-        verdict=_reason_message(code, spec, status) if spec else "Measurement failed.",
+        verdict=_failure_verdict(code, status),
         nudges=[] if live else [{"code": "run_ended", "severity": "info", "text":
             RUN_ENDED}],
-        next_action=action, status=status, advertise_capture=live,
+        next_action=_failure_action(code, live), status=status, advertise_capture=live,
     )
+
+
+def _unfinished_fault(capture: Mapping[str, Any]) -> str:
+    """The fault of a session that ended complete with a round that did not; ``jts-tune wait`` answers failed."""
+    run = as_mapping(capture.get("run"))
+    fault = str(run.get("fault") or "")
+    unfinished = capture.get("status") == CAPTURE_COMPLETE and run.get("status") not in (None, CAPTURE_COMPLETE)
+    return fault if unfinished and fault in REASON_REGISTRY else ""
+
+
+def _not_applicable_capture(capture: Mapping[str, Any]) -> dict[str, Any] | None:
+    if not capture:
+        return None
+    fault = _unfinished_fault(capture)
+    if not fault:
+        return dict(capture)
+    copy, action = refusal_copy_for(fault)
+    return {**capture, "ok": False, "code": fault, "next_action": action, "error": f"{ROUND_UNFINISHED} {copy}"}
 
 
 def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
@@ -206,16 +235,19 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
     if not bool(status.get("active")):
         capture = as_mapping(status.get("capture"))
         live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
+        # A stored failure (a run's, or the daemon's graph restore) outlives the capture slot.
+        failure = "" if live else str(as_mapping(_v2(status).get("failure")).get("code") or "")
         return {
             "schema_version": CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
             "flow": "v2",
             "screen": "not_applicable",
             "active": False,
             "steps": [],
-            "verdict_text": NOT_APPLICABLE_LIVE if live else NOT_APPLICABLE_IDLE,
+            "verdict_text": NOT_APPLICABLE_LIVE if live else _failure_verdict(failure, status) if failure
+            else NOT_APPLICABLE_IDLE,
             "nudges": [],
-            "capture": capture or None,
-            "next_action": None,
+            "capture": _not_applicable_capture(capture),
+            "next_action": _failure_action(failure, live) if failure else None,
             "alternate_actions": [],
             "action_note": None,
             "timing": dict(as_mapping(status.get("timing"))),
@@ -261,7 +293,7 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
     durable_failure = {} if terminal == "awaiting_join" else as_mapping(v2.get("failure"))
     failure_code = str(run.get("fault") or durable_failure.get("code") or "")
     if terminal in SESSION_ENDED_STATUSES:
-        if terminal == CAPTURE_FAILED:
+        if terminal == CAPTURE_FAILED or _unfinished_fault(capture):
             return _failure_envelope(failure_code, status)
         verdict = RUN_ENDED if terminal == CAPTURE_COMPLETE else "Measurement stopped."
         return _envelope(

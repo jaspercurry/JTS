@@ -133,11 +133,11 @@ function renderRound(env) {
 
 // The active-only parts are served hidden. A speaker
 // with no active crossover (`screen: not_applicable`) keeps them hidden and
-// shows the run card only for a run.
+// shows the run card only for a run or a failure's next step.
 function renderKind(env) {
   const active = env.active !== false;
   for (const node of els.activeOnly) node.hidden = !active;
-  els.runCard.hidden = !active && !env.capture;
+  els.runCard.hidden = !active && !env.capture && !env.next_action;
 }
 
 function renderSteps(steps) {
@@ -374,7 +374,7 @@ function renderCapture(capture, {suppressConnectAffordance = false, round = null
   // it, and it has to be torn down on the terminal ones too.
   renderWalk(capture, {yielded: suppressConnectAffordance, round});
   if (!active) {
-    if (capture && capture.status === 'failed') {
+    if (capture && (capture.status === 'failed' || capture.ok === false)) {
       setStatus(capture.error || 'Capture failed. Retry this step.', 'bad');
     } else if (capture && capture.status === 'stopped') {
       setStatus(capture.error || 'Measurement stopped safely.', 'ok');

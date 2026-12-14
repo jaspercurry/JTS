@@ -20,6 +20,7 @@ from jasper.active_speaker.wizard_client import SESSION_PATH
 from jasper.audio_measurement.timing_verification import timing_verification
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.active_speaker.crossover_v2.refusal_copy import (
+    REASON_GRAPH_RESTORE_FAILED,
     REASON_LOCATE_FAILED,
     REASON_REGISTRY,
     reason_message,
@@ -144,6 +145,31 @@ def test_inactive_speaker_gets_not_applicable(capture, verdict):
     # rather than a link into a subsystem that does not apply to it.
     assert env["next_action"] is None
     assert env["alternate_actions"] == []
+
+
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("run, failed", [
+    ({"status": "partial", "fault": REASON_LOCATE_FAILED}, True), ({"status": "complete", "fault": None}, False)])
+def test_a_session_that_ended_complete_with_an_unfinished_round_is_served_failed(active, run, failed):
+    """``jts-tune wait`` answers failed for a partial round; the page is served the same."""
+    capture = {"status": "complete", "kind": "crossover_v2:session", "run": run}
+    env = build_crossover_envelope_v2({**_status(), "active": active, "capture": capture})
+    if active:
+        assert env["terminal_status"] == ("failed" if failed else "complete")
+    else:
+        assert (env["capture"].get("ok"), env["capture"].get("code")) == (
+            (False, REASON_LOCATE_FAILED) if failed else (None, None))
+
+
+@pytest.mark.parametrize("capture, action_id", [(None, "restart_session"), ({"status": "complete"}, "restart_session"),
+                                                (LIVE, None)])
+def test_a_normal_speaker_is_served_its_stored_failure_when_no_run_is_live(capture, action_id):
+    """The stored failure and the active page's action; a live run's page names the run."""
+    env = build_crossover_envelope_v2({"active": False, "capture": capture,
+                                       "crossover_v2": {"failure": {"code": REASON_GRAPH_RESTORE_FAILED}}})
+    assert env["screen"] == "not_applicable"
+    assert (env["next_action"] or {}).get("id") == action_id
+    assert (env["verdict_text"] == REASON_REGISTRY[REASON_GRAPH_RESTORE_FAILED].message) == bool(action_id)
 
 
 @pytest.mark.parametrize("floor_declared,screen", [(False, "speaker_setup"), (True, "awaiting_plan")])
