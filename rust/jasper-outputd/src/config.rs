@@ -12,6 +12,9 @@ use crate::dac_content::ChannelPick;
 use crate::types::{SampleFormat, SAMPLE_RATE};
 
 pub const DEFAULT_DAC_BUFFER_FRAMES: u32 = 3072;
+/// The fake (parked) backend's period: 21.3 ms at 48 kHz, so an idle parked box
+/// wakes 47 times a second rather than 375.
+pub const FAKE_PERIOD_FRAMES: u32 = 1024;
 pub const DEFAULT_CHIP_REF_SAMPLE_RATE: u32 = 16_000;
 pub const DEFAULT_CHIP_REF_PERIOD_FRAMES: u32 = 128;
 pub const DEFAULT_CHIP_REF_BUFFER_FRAMES: u32 = 256;
@@ -240,8 +243,12 @@ impl Config {
         let sample_rate = SAMPLE_RATE;
         let sink_mode = parse_sink_mode()?;
         // Every content source is a ring and the ring's slot IS one DAC period,
-        // so outputd never holds a partial slot.
-        let period_frames = jasper_ring::RING_SLOT_FRAMES;
+        // so outputd never holds a partial slot (ADR-0490). The fake backend
+        // attaches no ring and opens no DAC: its cadence only sets its wakeups.
+        let period_frames = match backend {
+            BackendMode::Alsa => jasper_ring::RING_SLOT_FRAMES,
+            BackendMode::Fake => FAKE_PERIOD_FRAMES,
+        };
         let dac_buffer_frames = env_u32_positive_or_bail(
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
             DEFAULT_DAC_BUFFER_FRAMES,
@@ -253,7 +260,7 @@ impl Config {
         validate_buffer(
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
             dac_buffer_frames,
-            period_frames,
+            jasper_ring::RING_SLOT_FRAMES,
             "RING_SLOT_FRAMES",
         )?;
         validate_buffer(
@@ -801,7 +808,7 @@ mod tests {
             assert!(cfg.dual_dac_a_pcm.is_none());
             assert!(cfg.dual_dac_b_pcm.is_none());
             assert_eq!(cfg.sample_rate, SAMPLE_RATE);
-            assert_eq!(cfg.period_frames, jasper_ring::RING_SLOT_FRAMES);
+            assert_eq!(cfg.period_frames, FAKE_PERIOD_FRAMES);
             assert_eq!(cfg.dac_buffer_frames, DEFAULT_DAC_BUFFER_FRAMES);
             assert_eq!(cfg.content_bridge_mode, ContentBridgeMode::ShmRing);
             assert_eq!(cfg.chip_ref_sample_rate, DEFAULT_CHIP_REF_SAMPLE_RATE);
@@ -1217,6 +1224,7 @@ mod tests {
             || {
                 let cfg = Config::from_env().unwrap();
                 assert_eq!(cfg.backend, BackendMode::Alsa);
+                assert_eq!(cfg.period_frames, jasper_ring::RING_SLOT_FRAMES);
                 assert_eq!(
                     cfg.control_socket_path.as_deref(),
                     Some("/run/jasper-outputd/control.sock")

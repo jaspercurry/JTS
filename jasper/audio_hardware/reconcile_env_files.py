@@ -256,8 +256,8 @@ def apply_latency_floor_env(run: Pass, dac_id: str) -> None:
     run.latency_floor_changed = run.set_env_file_var(
         run.outputd_env_target,
         [env_key_action(action) for action in actions]
-        # outputd's period is the ring slot and it no longer reads this key.
-        # Remove this line once no box's outputd.env carries it.
+        # Retired key (ADR-0490). Remove after both speakers ran one reconcile
+        # pass on this build.
         + [("JASPER_OUTPUTD_PERIOD_FRAMES", None)],
     )
     run.log(
