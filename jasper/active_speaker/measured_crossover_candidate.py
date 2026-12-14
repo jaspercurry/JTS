@@ -67,7 +67,7 @@ from .profile import (
     required_driver_roles,
     declared_role_delays,
 )
-from .rear_calibration import RearCalibrationError, read_rear_calibration
+from .rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration
 
 SCHEMA_VERSION = 1
 CANDIDATE_KIND = "jts_measured_crossover_candidate_v2"
@@ -156,7 +156,7 @@ def _validated_rear_calibration(
     try:
         return read_rear_calibration(raw, sample_rate=DEFAULT_SAMPLE_RATE)
     except RearCalibrationError as exc:
-        _refuse("rear_calibration_invalid", str(exc))
+        _refuse(REAR_CALIBRATION_INVALID, str(exc))
 
 
 def _validated_room_correction(

@@ -52,8 +52,8 @@ REAR_BASIS_STALE = "rear_basis_stale"
 BASIS_TOLERANCE = 5e-4
 #: Each brief field, and where the recipe takes it from when the brief does not set it.
 BRIEF_DEFAULTS = {
-    "path_m": "cabinet_depth_m + 0.69 x sqrt(4 x cabinet_width_m x cabinet_height_m / pi)",
-    "r": "cos(toe_in_degrees + seat_angle_degrees), held at 0.5 or more",
+    "path_m": f"cabinet_depth_m + {BAFFLE_FACTOR:g} x sqrt(4 x cabinet_width_m x cabinet_height_m / pi)",
+    "r": f"cos(toe_in_degrees + seat_angle_degrees), held at {MIN_PATTERN_FACTOR:g} or more",
     "handover_hz": f"{DEFAULT_HANDOVER_HZ:g}",
     "top_hz": f"min({MAX_TOP_HZ:g}, c / ({TOP_FACTOR:g} x path_m x (1 + r)))",
     "level_db": "0",
@@ -63,12 +63,6 @@ _POSITIVE_BRIEF_KEYS = ("handover_hz", "top_hz", "path_m")
 _CABINET = ("cabinet_width_m", "cabinet_height_m", "cabinet_depth_m")
 #: The declared inputs each brief field is computed from when the brief does not set it.
 BRIEF_INPUTS = {"path_m": _CABINET, "r": ("toe_in_degrees", "sides")}
-
-
-def rear_recipe_undeclared(geometry: DeclaredGeometry | None, brief: Mapping[str, float] | None = None) -> list[str]:
-    """Each declared field the recipe needs that ``geometry`` lacks and ``brief`` does not override."""
-    needed = [name for key, names in BRIEF_INPUTS.items() if key not in (brief or {}) for name in names if name != "sides"]
-    return [name for name in needed if getattr(geometry, name, None) is None]
 
 
 @dataclass(frozen=True)
@@ -102,8 +96,7 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     r = brief["r"] if "r" in brief else _declared_r(geometry, seat_deg)
     if path_m is None or r is None:
         held = {**brief, **({"path_m": path_m} if path_m else {})}
-        missing = rear_recipe_undeclared(geometry, held) + (["sides"] if sides is None and "r" not in brief else [])
-        return unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": missing})
+        return unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": _undeclared(geometry, held, sides)})
     declared = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")}
     path_m, r = round(path_m, 4), round(r, 4)
     speed = DEFAULT_SOUND_SPEED_M_S
@@ -220,6 +213,12 @@ def _brief(raw: Any) -> dict[str, float]:
         if key in _POSITIVE_BRIEF_KEYS and value <= 0:
             raise BriefRefused(key, f"{key} must be above 0", {"value": value, "limit": 0})
     return {key: float(value) for key, value in raw.items()}
+
+
+def _undeclared(geometry: DeclaredGeometry | None, brief: Mapping[str, float], sides: int | None) -> list[str]:
+    """Each input the recipe needs that is not declared and ``brief`` does not override, in :data:`BRIEF_INPUTS` order."""
+    return [name for key, names in BRIEF_INPUTS.items() if key not in brief for name in names
+            if (sides if name == "sides" else getattr(geometry, name, None)) is None]
 
 
 def _declared_path_m(geometry: DeclaredGeometry | None) -> float | None:

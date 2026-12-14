@@ -49,6 +49,7 @@ class RearCalibrationError(CodedFieldError):
 
 
 _FIELDS = JsonFields(RearCalibrationError)
+REAR_CALIBRATION_INVALID = "rear_calibration_invalid"
 
 
 def _object(raw: Any, keys: Collection[str], field: str) -> Mapping[str, Any]:

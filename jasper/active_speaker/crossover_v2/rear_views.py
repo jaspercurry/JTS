@@ -57,8 +57,8 @@ from jasper.audio_measurement.evidence_reasons import (
 from ..measurement_programs import BRANCH_PAIR_FRONT_REAR, POSE_KIND_BEARING, POSE_KIND_BEHIND, PURPOSE_REAR
 from jasper.active_speaker.rear_recipe import REAR_TAKE_GAP_UNREAD, REAR_TAKE_NOT_OPEN_SPACE, MeasuredCabinet
 from jasper.active_speaker.rear_calibration import (
-    RearCalibrationError, changed_section_paths, read_rear_calibration, rear_is_silent, rear_operating_facts,
-    section_change_family,
+    REAR_CALIBRATION_INVALID, RearCalibrationError, changed_section_paths, read_rear_calibration, rear_is_silent,
+    rear_operating_facts, section_change_family,
 )
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.audio_measurement import impulse_reading
@@ -185,7 +185,7 @@ def _saved_rear_section(profile: Mapping[str, Any] | None) -> tuple[Mapping[str,
     try:
         return read_rear_calibration(section), ""
     except RearCalibrationError:
-        return {}, "rear_calibration_invalid"
+        return {}, REAR_CALIBRATION_INVALID
 
 
 def _level_facts(observed: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
