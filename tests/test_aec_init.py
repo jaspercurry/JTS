@@ -40,14 +40,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(autouse=True)
 def alignment_record(tmp_path, monkeypatch) -> Path:
-    """Keep the published record off the host's /run for every test here."""
     path = tmp_path / "alignment"
     monkeypatch.setenv("JASPER_AEC_ALIGNMENT_RECORD_FILE", str(path))
     return path
 
 
 def _published(path: Path) -> AlignmentHealth:
-    """The record this run left for jasper-aec-reconcile."""
     return AlignmentHealth.from_env(parse_env_file(str(path)))
 
 
@@ -528,7 +526,6 @@ _ENV_WRITTEN_AT = 1_786_127_844.0
 
 
 def _outputd_env(tmp_path, monkeypatch, *, mtime: float = _ENV_WRITTEN_AT):
-    """Point the guard at a declaration whose mtime is a fixed epoch instant."""
     path = tmp_path / "outputd.env"
     path.write_text("JASPER_OUTPUTD_DAC_FORMAT=S16_LE\n", encoding="utf-8")
     os.utime(path, (mtime, mtime))
@@ -1139,8 +1136,6 @@ RING_CAPACITY = 256
 
 
 class _FakeClock:
-    """A monotonic clock the poll loop advances itself, so tests never sleep."""
-
     def __init__(self) -> None:
         self.now = 0.0
 
@@ -1152,8 +1147,6 @@ class _FakeClock:
 
 
 class _WriterStream:
-    """outputd STATUS from a box whose chip-ref writer runs at one mix cadence."""
-
     def __init__(
         self,
         clock: _FakeClock,

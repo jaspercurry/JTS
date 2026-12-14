@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The accessory-mic env file's format owner."""
 from __future__ import annotations
 
 import pytest

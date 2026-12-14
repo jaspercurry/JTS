@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""End-to-end pin for the librespot --onevent hook."""
 from __future__ import annotations
 
 import stat

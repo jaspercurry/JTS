@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the wide assistant wire's stale-peer failure and safe orderings."""
-
 from __future__ import annotations
 
 import re

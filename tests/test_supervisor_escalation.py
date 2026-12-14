@@ -46,8 +46,6 @@ _needs_genai = pytest.mark.skipif(
 
 
 class _Terminal(Exception):
-    """A rejected handshake: retrying it forever changes nothing."""
-
     status_code = 403
 
 
@@ -114,7 +112,6 @@ def _dns() -> OSError:
 
 
 def _wrapped(inner: BaseException) -> Exception:
-    """The shape an SDK raises when it re-raises `from` a network error."""
     outer = RuntimeError("sdk connect failed")
     outer.__cause__ = inner
     return outer

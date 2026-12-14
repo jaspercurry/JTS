@@ -88,7 +88,6 @@ _MESSAGE_FIELDS = frozenset({
 
 
 def _household_messages(payload, path: str = "") -> list[tuple[str, str]]:
-    """Every household-read sentence in a composed snapshot, with its path."""
     found: list[tuple[str, str]] = []
     if isinstance(payload, dict):
         for key, value in payload.items():
@@ -106,7 +105,6 @@ def _household_messages(payload, path: str = "") -> list[tuple[str, str]]:
 
 
 def _household_shapes() -> dict[str, dict]:
-    """One composed snapshot per household-facing shape this module writes."""
     playing = {"selected": "usbsink", "ladder": "l0_locked"}
 
     def _mutated(mutate, **kwargs) -> dict:

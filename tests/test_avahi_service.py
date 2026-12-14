@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.net.avahi_service — the ONE Avahi *.service renderer."""
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET

@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring asset presence and shared ABI agreement."""
-
 from jasper.audio_control import ring_assets
 from jasper.dsp_control import ring_conf
 from jasper.platform.ring_header import MAX_RING_CHANNELS

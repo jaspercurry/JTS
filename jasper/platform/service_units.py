@@ -191,8 +191,7 @@ def unit_not_running(record: Mapping[str, Any] | None) -> str | None:
       nor ``enabled-runtime``.
     * ``None`` — active.
     * ``"starting"`` — ``active_state`` ``activating``/``reloading``.
-    * ``"inactive"`` — anything else (a clean stop, ``failed``, a
-      jasper-camilla-recover park).
+    * ``"inactive"`` — anything else (a clean stop, ``failed``, a park).
 
     Shared by :mod:`jasper.control.audio_health` and jasper-doctor's
     ``service_state_failure``/``check_camilla_service`` (#2163, ADR-0175).

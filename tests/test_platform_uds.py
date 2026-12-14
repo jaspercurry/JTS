@@ -217,8 +217,6 @@ _RING_ENTRIES = 256
 
 
 def _outputd_status_payload() -> bytes:
-    """A STATUS body the size a chip-AEC box actually answers with."""
-
     ring = [
         {
             "frames_written": 1_073_741_824 + index * 341,
@@ -245,8 +243,6 @@ def _outputd_status_payload() -> bytes:
 
 
 async def _serve_once(path: str, payload: bytes):
-    """Split even a small response across separate event-loop turns."""
-
     async def handle(reader, writer):
         # A client that refuses an over-cap reply hangs up mid-send, so every
         # write here has to tolerate the peer going away — otherwise the

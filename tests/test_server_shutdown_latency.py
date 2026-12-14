@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pins the conftest `socketserver` shutdown-latency shim."""
-
 from __future__ import annotations
 
 import socketserver
@@ -31,8 +29,6 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def _cycle(poll_interval: float | None = None) -> float:
-    """Start a server, serve one request, and time the teardown."""
-
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(
         target=server.serve_forever,

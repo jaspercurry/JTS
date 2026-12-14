@@ -2,98 +2,59 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read-only snapshot of jasper-camilla-recover's core-graph park record.
+"""CamillaDSP's park record, in the shape ``jasper-doctor`` reads.
 
-``deploy/bin/jasper-camilla-recover`` runs from
-``jasper-camilla.service``'s ``OnFailure=``. When its one bounded recovery
-pass cannot bring the graph back, it writes a park record to
-``/run/jasper-camilla-recover.state`` and stops CamillaDSP out-of-band so
-the unit cannot exhaust another restart burst and re-enter the handler
-(ADR-0175, issue #2564).
-
-This module is the reader for ``jasper-doctor``'s
-``check_camilla_recover_park``. The shared read half, and the reasoning
-behind its fail-soft posture, live in :mod:`jasper.control.park_record`.
+``deploy/bin/jasper-recover`` writes the record when jasper-camilla.service
+is ``failed`` and starts it again on every sweep unless the exit was a
+deliberate park (ADR-0487). The record itself is read by
+:func:`jasper.control.park_record.read_unit`.
 """
 from __future__ import annotations
 
 from typing import Any
 
 from jasper.platform.json_fields import parse_utc_iso
-from jasper.platform.paths import resolve_state_path
 from . import park_record
 
-#: Must equal ``PARK_STATE``'s default in
-#: ``deploy/bin/jasper-camilla-recover``. Pinned against that script by
-#: ``tests/test_camilla_recover_script.py`` — a literal duplicated across a
-#: shell writer and a Python reader is exactly the pair that drifts.
-DEFAULT_STATE_PATH = "/run/jasper-camilla-recover.state"
+UNIT = "jasper-camilla.service"
 
 
-def snapshot(path: str | None = None) -> dict[str, Any]:
-    """Fail-soft read of the core-graph park record.
-
-    ``absent`` and ``unreadable`` come from :mod:`jasper.control.park_record`.
-    On top of those this module discriminates:
-
-    ``{"status": "unintelligible", "parked": False, ...}``
-        A record with no ``reason`` — reachable only through a partial write
-        that still renames. Same posture as ``unreadable``: a surface this
-        module cannot read must not report a healthy speaker.
-
-    ``{"status": "present", "parked": True, ...}``
-        A park record, with the writer's own ``reason``/``detail``/``action``/
-        ``re_arm``/``parked_utc`` carried verbatim, plus ``parked_at`` (epoch
-        seconds, parsed from ``parked_utc``; ``None`` on a malformed stamp).
-
-    Every verdict carries ``last_park``: the park jasper-camilla.service's
-    ``ExecStartPost=`` retired, or ``None`` where none was. The record lives
-    in ``/run``, so this answers for THIS boot — a graph that parked and came
-    back is otherwise invisible once the record is gone (R15, #4416).
+def snapshot() -> dict[str, Any]:
+    """Fail-soft verdict: ``absent``, ``unreadable``, ``unintelligible`` or
+    ``present`` (``parked: True``, with ``reason``/``detail``/``action``/
+    ``re_arm``/``parked_utc``/``parked_at``). A recovered unit's record is
+    deleted; its journal line is the history.
 
     Never raises.
     """
-    target = str(resolve_state_path(
-        path, "JASPER_CAMILLA_RECOVER_PARK_STATE", DEFAULT_STATE_PATH
-    ))
-    last_park = _last_park(target)
-    terminal, fields = park_record.read(target)
-    if terminal is not None:
-        return {**terminal, "last_park": last_park}
-
-    reason = fields.get("reason")
-    if not reason:
-        return {
-            "status": "unintelligible",
-            "parked": False,
-            "path": target,
-            "last_park": last_park,
-        }
-
-    parked_utc = fields.get("parked_utc")
+    record = park_record.read_unit(UNIT)
+    if record["status"] != "present":
+        return record
+    kind = record["kind"]
+    if kind == "deliberate":
+        action = (
+            f"fix why CamillaDSP refused to run (exit {record['exit_status']}), "
+            f"then: systemctl start {UNIT}"
+        )
+        re_arm = "not retried until it is started by hand or a deploy"
+    else:
+        action = (
+            f"the evidence lines in journalctl -u jasper-recover@{UNIT} "
+            "name what held the ALSA devices"
+        )
+        re_arm = "jasper-recover starts it again every 3 minutes"
+    parked_utc = record["parked_utc"]
     return {
         "status": "present",
         "parked": True,
-        "path": target,
-        "reason": reason,
-        "detail": fields.get("detail"),
-        "action": fields.get("action"),
-        "re_arm": fields.get("re_arm"),
+        "path": record["path"],
+        "reason": kind,
+        "detail": (
+            f"result={record['result']} exit={record['exit_status']}, "
+            f"started again {record['retries']} times"
+        ),
+        "action": action,
+        "re_arm": re_arm,
         "parked_utc": parked_utc,
         "parked_at": parse_utc_iso(parked_utc) if parked_utc else None,
-        "last_park": last_park,
-    }
-
-
-def _last_park(path: str) -> dict[str, Any] | None:
-    """This record's own fields from the most recently retired park."""
-    fields = park_record.read_last(path)
-    if fields is None:
-        return None
-    parked_utc = fields.get("parked_utc")
-    return {
-        "reason": fields.get("reason"),
-        "parked_utc": parked_utc,
-        "parked_at": parse_utc_iso(parked_utc) if parked_utc else None,
-        "unparked_at": park_record.epoch_seconds(fields.get("unparked_at")),
     }

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synthesis contract for the interaction earcons."""
 from __future__ import annotations
 
 import logging

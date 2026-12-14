@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Integration tests for jasper.peering.daemon."""
 from __future__ import annotations
 
 import asyncio
@@ -43,7 +42,6 @@ def _silence_avahi(monkeypatch):
 
 @pytest.fixture
 def avahi_uninstalls(monkeypatch, _silence_avahi):
-    """Records every ``avahi.uninstall()``; ``stop()`` is its only caller."""
     calls: list[int] = []
     monkeypatch.setattr(
         daemon_mod.avahi, "uninstall", lambda **kw: calls.append(1),
@@ -81,7 +79,6 @@ class _FakeTransport:
         self.sent.append(payload)
 
     async def inject(self, msg) -> None:
-        """Simulate an inbound multicast message."""
         if self._on_message is not None:
             result = self._on_message(msg)
             if asyncio.iscoroutine(result):
@@ -108,7 +105,6 @@ async def _await_state(d, want, timeout: float = 2.0) -> None:
 
 @pytest_asyncio.fixture
 async def daemon_setup(monkeypatch):
-    """Start a PeeringDaemon with a mocked transport."""
     transport = _FakeTransport()
     monkeypatch.setattr(daemon_mod, "MulticastTransport", lambda **kw: transport)
 
@@ -477,7 +473,6 @@ async def _arm_active(d, transport):
 
 
 async def _claim_for_our_epoch(d, transport):
-    """A peer CLAIMs the very epoch we are bidding in — it won."""
     await _await_pending_epoch(d)
     await transport.inject(
         IncomingClaim(epoch=d._pending_epoch, peer_id="bob-uuid", ts_ns=0),

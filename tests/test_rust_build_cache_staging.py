@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exercise Cargo's content/mtime staging and one-time cache invalidation."""
-
 from __future__ import annotations
 
 import os
@@ -26,7 +24,6 @@ pytestmark = pytest.mark.skipif(
 
 
 def _run_helpers(snippet: str) -> subprocess.CompletedProcess[str]:
-    """Source the shipped script and run `snippet` against its functions."""
     script = (
         "set -euo pipefail\n"
         f"source {shlex.quote(str(_RUST_DAEMONS))}\n"

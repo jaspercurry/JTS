@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /assistant/chat/ conversation-history dashboard server."""
 from __future__ import annotations
 
 import json

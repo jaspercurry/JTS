@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""bluetooth.avrcp — the A2DP-sink probe and AVRCP control over BlueZ D-Bus."""
 from __future__ import annotations
 
 import sys
@@ -47,8 +46,6 @@ def _install_objects(monkeypatch, objects=None, error: Exception | None = None):
 
 
 class _Session:
-    """A BluezSession stand-in recording the method calls it is asked for."""
-
     def __init__(self, error: DBusError | None = None) -> None:
         self.calls: list[Message] = []
         self._error = error

@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""find_bluetooth_conflicts must stay bounded even if BlueZ never answers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -45,8 +43,6 @@ class _HangingProxyObject:
 
 
 class _HangingMessageBus:
-    """A dbus_next MessageBus stand-in that hangs at a chosen call point."""
-
     def __init__(self, *, hang: str, **_kwargs) -> None:
         self._hang = hang
         self.disconnects = 0

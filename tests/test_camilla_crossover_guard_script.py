@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-camilla-crossover-guard."""
 from __future__ import annotations
 
 import os

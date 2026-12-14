@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the unconfigured, parked topology reset command."""
-
 from __future__ import annotations
 
 from pathlib import Path

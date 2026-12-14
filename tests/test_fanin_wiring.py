@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Config-shape tests for the fan-in audio topology."""
 from __future__ import annotations
 
 import re

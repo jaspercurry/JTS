@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the polkit rule that authorizes the non-root `jasper-control` service user."""
 from __future__ import annotations
 
 import re
@@ -30,7 +29,6 @@ def _code_only(text: str) -> str:
 
 
 def _units_in_rule_array(text: str, name: str) -> set[str]:
-    """Extract the units from a JS `var NAME = [ ... ];` array."""
     m = re.search(rf"var {name} = \[(.*?)\];", text, re.DOTALL)
     assert m, f"rule must declare a `var {name} = [...]` array"
     return set(re.findall(r'"([^"]+)"', m.group(1)))

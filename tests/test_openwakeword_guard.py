@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract for the single owner of the openWakeWord import guard."""
 from __future__ import annotations
 
 import logging
@@ -20,7 +19,6 @@ _VERIFIER = "openwakeword.custom_verifier_model"
 
 @pytest.fixture
 def clean_verifier_slot() -> Iterator[None]:
-    """Run with an empty sys.modules slot; restore whatever was there."""
     sentinel = object()
     previous = sys.modules.get(_VERIFIER, sentinel)
     sys.modules.pop(_VERIFIER, None)

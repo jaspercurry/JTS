@@ -894,7 +894,6 @@ def test_read_only_open_performs_no_writes(tmp_path: Path):
 
 
 def _record_cost(db_path: str, cost_usd: float, *, provider: str = "openai") -> None:
-    """Write one closed session with an explicit cost into a usage DB."""
     store = UsageStore(db_path)
     sid = store.open_session(provider=provider)
     # Force the row's stored cost to a known value regardless of pricing.

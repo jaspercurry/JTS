@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-language pins for the route-health counters a measurement take reads."""
 from __future__ import annotations
 
 from jasper.platform.route_health import (
