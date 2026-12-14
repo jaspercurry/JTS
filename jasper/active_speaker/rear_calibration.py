@@ -231,7 +231,7 @@ def rear_operating_facts(document: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def chain(gain_db: float, delay_ms: float, filters: list[dict[str, Any]], inverted: bool = False) -> dict[str, Any]:
-    """One rear branch, in the shape the document and the response evaluator share."""
+    """One rear branch, in the document's shape."""
     return {
         "gain_db": float(gain_db), "inverted": inverted, "delay_ms": float(delay_ms),
         "muted": False, "filters": filters,

@@ -177,8 +177,8 @@ def _rear_sections(
 
 
 def _saved_rear_section(profile: Mapping[str, Any] | None) -> tuple[Mapping[str, Any], str]:
-    """The applied profile's rear section, read; a section in another shape (a schema-1 section stored
-    before ADR-0480) reads as none, with ``rear_calibration_invalid``."""
+    """The applied profile's rear section, read; a section in another shape reads as none, with
+    ``rear_calibration_invalid``."""
     section = ((profile or {}).get("recomposition_snapshot") or {}).get("rear_calibration") or {}
     if not section:
         return {}, ""
@@ -786,8 +786,8 @@ def _pair_document(
     # One document-level figure, so it reads the MEDIAN of the BEARING
     # positions' gaps that may be built on: a non-bearing position (e.g. a mic
     # behind the cabinet) measures a different physical quantity and must not
-    # blend into this median. With none of them confident, and with no
-    # electrical chain to evaluate, it is simply absent.
+    # blend into this median. With none of them confident, or with no
+    # section, it is simply absent.
     held = [gap for key, row in positions.items()
             if take_pose_kind(records[key][0]) == POSE_KIND_BEARING
             and (gap := confident_arrival_gap_s(row["arrival_gap"])) is not None]

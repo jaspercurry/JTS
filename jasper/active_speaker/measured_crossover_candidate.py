@@ -144,8 +144,7 @@ def _validated_rear_calibration(
     """The speaker's rear calibration document (ADR-0480), or a typed refusal.
 
     One document drives every side's cabinet (ADR-0481). A document in any other
-    shape, a schema-1 section stored before ADR-0480 among them, refuses as
-    ``rear_calibration_invalid``.
+    shape refuses as ``rear_calibration_invalid``.
     """
     if not _rear_stage_channels(preset):
         _refuse(
