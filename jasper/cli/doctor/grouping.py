@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-doctor checks — grouping domain."""
+"""jasper-doctor checks — grouping domain. Off (the default) reports one
+``skipped`` row through :func:`grouping_gate`; only the checks in its
+``runs_when_off`` still run, because they find leftovers on a solo box."""
 from __future__ import annotations
 
 import errno
@@ -13,10 +15,11 @@ import sys
 from pathlib import Path
 
 from jasper.platform.env_file import parse_env_mapping
-from jasper.platform.env_load import parse_bool_value
+from jasper.platform.env_load import GROUPING_ENV_FILE, parse_bool_value, read_env_file_state
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
+from ...multiroom.reconcile_plan import SNAPCLIENT_UNIT, SNAPSERVER_UNIT
 from ._evidence import evidence
-from ._registry import doctor_check
+from ._registry import GateVerdict, doctor_check, doctor_module_gate
 from ._shared import (
     CheckResult,
     parse_systemd_environment,
@@ -24,6 +27,7 @@ from ._shared import (
 )
 
 REASON_GROUPING_OFF = "grouping_off"
+REASON_GROUPING_STATE_UNREADABLE = "grouping_state_unreadable"
 REASON_NOT_APPLICABLE = "not_applicable"
 
 REASON_CONFIG_INVALID = "config_invalid"
@@ -76,6 +80,26 @@ REASON_AIRPLAY_LATENCY_TIGHT = "airplay_latency_tight"
 REASON_CROSSOVER_UNIT_MISSING = "crossover_unit_missing"
 REASON_CROSSOVER_UNIT_UNVERIFIED = "crossover_unit_unverified"
 REASON_CROSSOVER_UNIT_INVALID = "crossover_unit_invalid"
+
+
+@doctor_module_gate(
+    runs_when_off=("check_grouping_ring_device", "check_grouping_tts_lane"),
+)
+def grouping_gate() -> GateVerdict:
+    """Off only when the env file reads cleanly, the owner says off, and no
+    snap unit is active."""
+    state = read_env_file_state(GROUPING_ENV_FILE)
+    units = {u: _unit_active_word(u) for u in (SNAPSERVER_UNIT, SNAPCLIENT_UNIT)}
+    facts: dict[str, str | int | float | bool | None] = {
+        "gate": "grouping", "file": GROUPING_ENV_FILE, "file_status": state.status,
+        "JASPER_GROUPING": state.values.get("JASPER_GROUPING"), **units,
+    }
+    if state.status == "unreadable":
+        return GateVerdict("unknown", REASON_GROUPING_STATE_UNREADABLE, facts)
+    if evidence.grouping_config().enabled or "active" in units.values():
+        return GateVerdict("on")
+    return GateVerdict("off", REASON_GROUPING_OFF, facts)
+
 
 def _camilla_block_field(text: str, block: str, key: str) -> str | None:
     """The FIRST value of ``key`` inside the top-level ``block:`` of a
@@ -172,8 +196,7 @@ def check_grouping() -> CheckResult:
     """Verify /var/lib/jasper/grouping.env is consistent AND actually up,
     and surface the composite pair-lock truth the ``/grouping`` endpoint uses.
 
-    Off by default (user opts in via the grouping web wizard), so OFF is
-    `ok`. For ON, `warn` on two failure classes, worst wins:
+    `warn` on two failure classes, worst wins:
       - **config invalid** — GroupingConfig.error's fail-LOUD "enabled but
         broken" state;
       - **runtime degraded** — a snap unit the reconciler's plan wants
@@ -198,10 +221,6 @@ def check_grouping() -> CheckResult:
     ``/grouping`` endpoint uses."""
     label = "grouping"
     cfg = evidence.grouping_config()
-    if not cfg.enabled:
-        return CheckResult(
-            label, "ok", "single-speaker (grouping off)", reason=REASON_GROUPING_OFF
-        )
     if cfg.error is not None:
         return CheckResult(label, "warn", cfg.error, reason=REASON_CONFIG_INVALID)
 
@@ -378,16 +397,9 @@ def check_grouping_snapcast_installed() -> CheckResult:
     """Grouping needs the snapcast binaries — snapserver hosts the stream,
     snapclient plays it. install.sh ships the JTS snap units but deliberately
     does NOT apt-install the binaries (off-by-default, like the usbsink overlay),
-    and the grouping reconciler owns the opt-in install. This check reads the
-    runtime truth directly: OFF skips (snapcast deliberately absent); ON fails if
+    and the grouping reconciler owns the opt-in install. This check fails if
     either binary is missing after provisioning, with the one-line remediation."""
     label = "grouping: snapcast installed"
-    cfg = evidence.grouping_config()
-    if not cfg.enabled:
-        return CheckResult(
-            label, "ok", "grouping off (snapcast not required)",
-            reason=REASON_GROUPING_OFF,
-        )
     missing = [b for b in ("snapserver", "snapclient") if shutil.which(b) is None]
     if missing:
         return CheckResult(
@@ -416,9 +428,7 @@ def check_grouping_snapcast_version() -> CheckResult:
     ``_resolved_jasper_voice_env`` idiom), never pins anything, and is
     warn-only — there is nothing here to enforce.
 
-    Skips (``ok``) when: grouping is off (mirrors
-    ``check_grouping_snapcast_installed`` — a warn about a disabled
-    subsystem's version is not actionable); snapclient is not installed; the
+    Skips when: snapclient is not installed; the
     probe cannot even run (a timeout, a vanished binary); the probe exits
     non-zero (e.g. a partial-upgrade linker error — the exit detail itself is
     surfaced, since that IS the useful fact here); or its output has no
@@ -430,12 +440,6 @@ def check_grouping_snapcast_version() -> CheckResult:
     from ...multiroom.provision import VALIDATED_SNAPCAST_VERSION
 
     label = "grouping: snapcast version"
-    cfg = evidence.grouping_config()
-    if not cfg.enabled:
-        return CheckResult(
-            label, "ok", "grouping off (snapcast not required)",
-            reason=REASON_GROUPING_OFF,
-        )
     if shutil.which("snapclient") is None:
         return CheckResult(
             label, "skipped", "snapclient not installed",

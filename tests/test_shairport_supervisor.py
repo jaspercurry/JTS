@@ -17,7 +17,6 @@ from jasper.platform.busctl import BusctlResult
 from jasper.control.shairport_supervisor import (
     ShairportSupervisor,
     _OPTIONS_REQUEST,
-    snapshot,
 )
 
 
@@ -406,13 +405,6 @@ async def test_snapshot_keys_and_values():
     assert snap["last_probe_ok"] is True
     assert snap["consecutive_failures"] == 0
     assert snap["restart_count"] == 0
-
-
-def test_module_snapshot_when_disabled():
-    """`snapshot()` returns enabled=False when no supervisor has been
-    started — the /state default for fresh installs and for
-    JASPER_SHAIRPORT_SUPERVISOR=disabled."""
-    assert snapshot() == {"enabled": False}
 
 
 # ---------- default probe IO tests ----------

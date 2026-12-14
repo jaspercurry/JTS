@@ -2,71 +2,47 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-doctor checks — peering domain."""
+"""jasper-doctor checks — peering domain. Off (the default) reports one
+``skipped`` row through :func:`peering_gate`."""
 from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from jasper.platform.env_load import PEERING_ENV_PATH, parse_bool_value, read_env_file_state
 from ...identity.reader import PEER_ID_FILE
-from ._registry import doctor_check
+from jasper.platform.env_load import read_env_file_state
+from ...peering.config import PEERING_ENV_FILE, state_enabled
+from ._registry import GateVerdict, doctor_check, doctor_module_gate
 from ._shared import CheckResult, run
 
 REASON_PEERING_OFF = "peering_off"
-REASON_PEERING_ON = "peering_on"
-REASON_PEERING_ENV_UNREADABLE = "peering_env_unreadable"
-REASON_PEERING_MODE_UNKNOWN = "peering_mode_unknown"
+REASON_PEERING_STATE_UNREADABLE = "peering_state_unreadable"
 
 REASON_DISCOVERY_TOOL_MISSING = "discovery_tool_missing"
 REASON_DISCOVERY_BROWSE_FAILED = "discovery_browse_failed"
 REASON_DISCOVERY_NO_SIBLINGS = "discovery_no_siblings"
 REASON_DISCOVERY_SIBLINGS_VISIBLE = "discovery_siblings_visible"
 
-@doctor_check()
-def check_peering_mode() -> CheckResult:
-    """Verify /var/lib/jasper/peering.env is parseable.
-
-    Off by default; the household opts in via /sound/pair/. Both OFF (deliberate)
-    and ON (configured) are `ok` — the warn cases catch broken env files
-    only."""
-    label = "peering: mode"
-    env = read_env_file_state(PEERING_ENV_PATH)
-    if env.status == "missing":
-        return CheckResult(
-            label, "ok",
-            "off (default) — enable at http://<hostname>/sound/pair/",
-            reason=REASON_PEERING_OFF,
-        )
-    if env.status == "unreadable":
-        return CheckResult(
-            label, "warn", f"can't read {PEERING_ENV_PATH}: {env.error}",
-            reason=REASON_PEERING_ENV_UNREADABLE,
-        )
-    raw = env.values.get("JASPER_PEERING", "")
-    enabled = parse_bool_value(raw)
-    if enabled is False or not raw.strip():
-        return CheckResult(label, "ok", "off (configured)", reason=REASON_PEERING_OFF)
-    if enabled is True:
-        return CheckResult(
-            label, "ok",
-            "on — jasper-control runs the peering daemon",
-            reason=REASON_PEERING_ON,
-        )
-    return CheckResult(
-        label, "warn",
-        f"unknown JASPER_PEERING={raw!r}; defaults to off. "
-        f"Edit {PEERING_ENV_PATH} or use /sound/pair/.",
-        reason=REASON_PEERING_MODE_UNKNOWN,
-    )
+@doctor_module_gate()
+def peering_gate() -> GateVerdict:
+    """Off only when peering.env reads cleanly and the owner parse says off.
+    Peering has no unit of its own (it runs inside jasper-control)."""
+    state = read_env_file_state(PEERING_ENV_FILE)
+    facts: dict[str, str | int | float | bool | None] = {
+        "gate": "peering", "file": PEERING_ENV_FILE, "file_status": state.status,
+        "JASPER_PEERING": state.values.get("JASPER_PEERING"),
+    }
+    if state.status == "unreadable":
+        return GateVerdict("unknown", REASON_PEERING_STATE_UNREADABLE, facts)
+    if state_enabled(state.values):
+        return GateVerdict("on")
+    return GateVerdict("off", REASON_PEERING_OFF, facts)
 
 @doctor_check()
 def check_peering_discovery() -> CheckResult:
     """Browse `_jasper-peer._udp` to count sibling JTS speakers visible on the
     LAN.
 
-    Informational when peering is OFF (this speaker does not advertise, so
-    zero peers is expected). When peering is ON it is the smoke test that
-    mDNS-SD is working."""
+    The smoke test that mDNS-SD is working while peering is on."""
     label = "peering: discovery"
     bin_path = shutil.which("avahi-browse")
     if bin_path is None:

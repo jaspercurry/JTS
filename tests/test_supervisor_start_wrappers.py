@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -17,33 +16,15 @@ from jasper.control import (
     shairport_supervisor,
     system_supervisor,
 )
+from jasper.multiroom import config as grouping_config
+from jasper.multiroom.config import GroupingConfig, is_active_member
 
 
-_CASES = [
-    (
-        shairport_supervisor,
-        "ShairportSupervisor",
-        "JASPER_SHAIRPORT_SUPERVISOR",
-        "shairport.disabled",
-        "shairport-supervisor",
-        "shairport.thread_crash",
-    ),
-    (
-        grouping_supervisor,
-        "GroupingSupervisor",
-        "JASPER_GROUPING_SUPERVISOR",
-        "grouping_supervisor.disabled",
-        "grouping-supervisor",
-        "grouping_supervisor.thread_crash",
-    ),
-    (
-        system_supervisor,
-        "SystemSupervisor",
-        "JASPER_SYSTEM_SUPERVISOR",
-        "system_supervisor.disabled",
-        "system-supervisor",
-        "system_supervisor.thread_crash",
-    ),
+_STARTERS = [
+    (shairport_supervisor, "ShairportSupervisor", "shairport-supervisor",
+     "shairport.thread_crash"),
+    (system_supervisor, "SystemSupervisor", "system-supervisor",
+     "system_supervisor.thread_crash"),
 ]
 
 _RUN_CASES: list[
@@ -136,83 +117,39 @@ async def test_run_wrapper_preserves_local_runtime_contract(
     assert captured["start_fields"] == start_fields
 
 
-@pytest.mark.parametrize(
-    ("module", "class_name", "env_name", "disabled_event", "task_name", "crash_event"),
-    _CASES,
-)
-def test_disabled_mode_preserves_local_event_and_does_not_construct(
-    monkeypatch: pytest.MonkeyPatch,
-    module: ModuleType,
-    class_name: str,
-    env_name: str,
-    disabled_event: str,
-    task_name: str,
-    crash_event: str,
-) -> None:
-    del task_name, crash_event
-    events: list[str] = []
-
-    def fail_construct() -> None:
-        raise AssertionError("disabled supervisor must not be constructed")
-
-    def fail_spawn(**_kwargs: object) -> None:
-        raise AssertionError("disabled supervisor must not reach the loop")
-
-    monkeypatch.setattr(module, "_supervisor", None)
-    monkeypatch.setattr(module, class_name, fail_construct)
-    monkeypatch.setattr(module, "spawn_on_control_loop", fail_spawn)
-    monkeypatch.setattr(
-        module,
-        "log_event",
-        lambda _logger, event, **_fields: events.append(event),
-    )
-    monkeypatch.setenv(env_name, "DiSaBlEd")
-
-    module.start_supervisor()
-
-    assert module._supervisor is None
-    assert events == [disabled_event]
-
-
-@pytest.mark.parametrize(
-    ("module", "class_name", "env_name", "disabled_event", "task_name", "crash_event"),
-    _CASES,
-)
-def test_auto_mode_starts_once_with_local_runtime_identity(
-    monkeypatch: pytest.MonkeyPatch,
-    module: ModuleType,
-    class_name: str,
-    env_name: str,
-    disabled_event: str,
-    task_name: str,
-    crash_event: str,
-) -> None:
-    del disabled_event
+class _FakeSupervisor:
     constructed: list[object] = []
+
+    def __init__(self) -> None:
+        self.constructed.append(self)
+
+    async def run(self) -> None:
+        return None
+
+    def snapshot(self) -> dict[str, Any]:
+        return {"enabled": True}
+
+
+@pytest.mark.parametrize(
+    ("module", "class_name", "task_name", "crash_event"), _STARTERS,
+)
+def test_start_runs_once_with_local_runtime_identity(
+    monkeypatch: pytest.MonkeyPatch,
+    module: ModuleType,
+    class_name: str,
+    task_name: str,
+    crash_event: str,
+) -> None:
     starts: list[dict[str, object]] = []
-
-    class FakeSupervisor:
-        def __init__(self) -> None:
-            constructed.append(self)
-
-        async def run(self) -> None:
-            return None
-
-        def snapshot(self) -> dict[str, Any]:
-            return {"enabled": True}
-
-    def fake_spawn_on_control_loop(**kwargs: object) -> None:
-        starts.append(kwargs)
-
+    monkeypatch.setattr(_FakeSupervisor, "constructed", [])
     monkeypatch.setattr(module, "_supervisor", None)
-    monkeypatch.setattr(module, class_name, FakeSupervisor)
-    monkeypatch.setattr(module, "spawn_on_control_loop", fake_spawn_on_control_loop)
-    monkeypatch.setenv(env_name, "AUTO")
+    monkeypatch.setattr(module, class_name, _FakeSupervisor)
+    monkeypatch.setattr(module, "spawn_on_control_loop", lambda **kw: starts.append(kw))
 
     module.start_supervisor()
     module.start_supervisor()
 
-    assert constructed == [module._supervisor]
+    assert _FakeSupervisor.constructed == [module._supervisor]
     assert len(starts) == 1
     assert starts[0]["target"].__self__ is module._supervisor
     assert starts[0]["name"] == task_name
@@ -220,55 +157,78 @@ def test_auto_mode_starts_once_with_local_runtime_identity(
     assert starts[0]["crash_event"] == crash_event
 
 
-@pytest.mark.parametrize(
-    ("module", "class_name", "env_name", "disabled_event", "task_name", "crash_event"),
-    _CASES,
-)
-def test_unrecognized_mode_warns_exactly_and_stays_enabled(
+def _grouping(enabled: bool) -> GroupingConfig:
+    cfg = GroupingConfig(
+        enabled=enabled, role="follower", channel="left", bond_id="b1",
+        leader_addr="leader.local", buffer_ms=400, codec="flac", error=None,
+    )
+    assert is_active_member(cfg) is enabled
+    return cfg
+
+
+def test_grouping_supervisor_runs_only_while_an_active_bond_member(
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    module: ModuleType,
-    class_name: str,
-    env_name: str,
-    disabled_event: str,
-    task_name: str,
-    crash_event: str,
 ) -> None:
-    del disabled_event, task_name, crash_event
+    starts: list[dict[str, object]] = []
+    cancelled: list[bool] = []
 
-    class FakeSupervisor:
-        async def run(self) -> None:
-            return None
+    class _Task:
+        def cancel(self) -> bool:
+            cancelled.append(True)
+            return True
 
-    monkeypatch.setattr(module, "_supervisor", None)
-    monkeypatch.setattr(module, class_name, FakeSupervisor)
-    monkeypatch.setattr(module, "spawn_on_control_loop", lambda **_kwargs: None)
-    monkeypatch.setenv(env_name, "ON")
+    def fake_spawn(**kwargs: object) -> _Task:
+        starts.append(kwargs)
+        return _Task()
 
-    with caplog.at_level(logging.WARNING, logger=module.__name__):
-        module.start_supervisor()
+    monkeypatch.setattr(_FakeSupervisor, "constructed", [])
+    monkeypatch.setattr(grouping_supervisor, "_supervisor", None)
+    monkeypatch.setattr(grouping_supervisor, "_task", None)
+    monkeypatch.setattr(grouping_supervisor, "GroupingSupervisor", _FakeSupervisor)
+    monkeypatch.setattr(grouping_supervisor, "spawn_on_control_loop", fake_spawn)
 
-    assert module._supervisor is not None
-    assert caplog.messages == [
-        f"{env_name}='on' unrecognized; treating as 'auto'. "
-        "Use 'disabled' to turn the supervisor off.",
-    ]
+    grouping_supervisor.sync_supervisor(_grouping(False))
+    assert starts == [] and _FakeSupervisor.constructed == []
+    assert grouping_supervisor.snapshot() == {"enabled": False}
+
+    grouping_supervisor.sync_supervisor(_grouping(True))
+    grouping_supervisor.sync_supervisor(_grouping(True))
+    assert len(starts) == 1
+    assert starts[0]["name"] == "grouping-supervisor"
+    assert starts[0]["crash_event"] == "grouping_supervisor.thread_crash"
+    assert grouping_supervisor.snapshot() == {"enabled": True}
+
+    grouping_supervisor.sync_supervisor(_grouping(False))
+    assert cancelled == [True]
+    assert grouping_supervisor.snapshot() == {"enabled": False}
+
+
+def test_grouping_supervisor_schedules_nothing_without_a_grouping(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    def fail_spawn(**_kwargs: object) -> None:
+        raise AssertionError("a solo speaker must not schedule the supervisor")
+
+    monkeypatch.setattr(grouping_supervisor, "_supervisor", None)
+    monkeypatch.setattr(grouping_supervisor, "_task", None)
+    monkeypatch.setattr(grouping_supervisor, "spawn_on_control_loop", fail_spawn)
+    monkeypatch.setattr(
+        grouping_supervisor, "load_config",
+        lambda: grouping_config.load_config(str(tmp_path / "absent.env")),
+    )
+
+    grouping_supervisor.sync_supervisor()
+
+    assert grouping_supervisor.snapshot() == {"enabled": False}
 
 
 @pytest.mark.parametrize(
-    ("module", "class_name", "env_name", "disabled_event", "task_name", "crash_event"),
-    _CASES,
+    "module", [shairport_supervisor, grouping_supervisor, system_supervisor],
 )
 def test_snapshot_wrapper_preserves_common_disabled_and_live_shapes(
     monkeypatch: pytest.MonkeyPatch,
     module: ModuleType,
-    class_name: str,
-    env_name: str,
-    disabled_event: str,
-    task_name: str,
-    crash_event: str,
 ) -> None:
-    del class_name, env_name, disabled_event, task_name, crash_event
     state = {"enabled": True, "sentinel": module.__name__}
 
     class FakeSupervisor:

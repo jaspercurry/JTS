@@ -43,16 +43,17 @@ auto-unwind to solo. Tearing down a bond the user explicitly created
 is a judgment call we don't make from a 30 s poll; disband stays one
 tap away on /rooms.
 
-Disable knob: set `JASPER_GROUPING_SUPERVISOR=disabled` in
-/etc/jasper/jasper.env and restart jasper-control. Mirrors
-JASPER_SHAIRPORT_SUPERVISOR / JASPER_SYSTEM_SUPERVISOR (exact match,
-case-insensitive; anything else logs a warning and stays enabled).
+The supervisor runs only while this speaker is an active bond member:
+a solo speaker schedules nothing. jasper-control is the only writer of
+grouping.env, so it re-syncs the supervisor at start and after each write.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
+from concurrent.futures import Future
 from typing import Any
 
 from jasper.identity import reader as identity
@@ -68,7 +69,6 @@ from ..platform.control_client import (
 )
 from ..platform.uds import local_status_json
 from .supervisor_runtime import (
-    resolve_env_mode,
     run_supervisor_loop,
     snapshot_or_disabled,
     spawn_on_control_loop,
@@ -551,43 +551,39 @@ class GroupingSupervisor:
         }
 
 
-# Module-level supervisor instance, set by start_supervisor() when
-# enabled. snapshot() reads it; the HTTP handler thread is read-only
-# wrt the instance and Python attribute reads are atomic at the
-# snapshot dict's resolution.
+# The running supervisor and its task while this speaker is an active bond
+# member; both None otherwise. HTTP handler threads call sync_supervisor().
 _supervisor: GroupingSupervisor | None = None
+_task: Future[None] | None = None
+_lock = threading.Lock()
 
 
 def snapshot() -> dict[str, Any]:
-    """Read-only state for /state. Returns `{"enabled": False}` when
-    the supervisor is disabled or not yet running."""
+    """Read-only state for /state. Returns `{"enabled": False}` while
+    the supervisor is not running (this speaker is not a bond member)."""
     return snapshot_or_disabled(
         None if _supervisor is None else _supervisor.snapshot,
     )
 
 
-def start_supervisor() -> None:
-    """Start the supervisor on jasper-control's shared background loop.
-    No-op when `JASPER_GROUPING_SUPERVISOR=disabled` (exact match, case-
-    insensitive). Idempotent under sequential calls — the sole
-    caller is `jasper-control`'s single-threaded `main()`."""
-    global _supervisor
-    if _supervisor is not None:
-        return
-    mode = resolve_env_mode("JASPER_GROUPING_SUPERVISOR")
-    if mode == "disabled":
-        log_event(logger, "grouping_supervisor.disabled")
-        return
-    if mode != "auto":
-        logger.warning(
-            "JASPER_GROUPING_SUPERVISOR=%r unrecognized; "
-            "treating as 'auto'. Use 'disabled' to turn the supervisor off.",
-            mode,
-        )
-    _supervisor = GroupingSupervisor()
-    spawn_on_control_loop(
-        target=_supervisor.run,
-        name="grouping-supervisor",
-        logger=logger,
-        crash_event="grouping_supervisor.thread_crash",
-    )
+def sync_supervisor(cfg: GroupingConfig | None = None) -> None:
+    """Run the supervisor iff `cfg` (default: a fresh grouping.env read)
+    makes this speaker an active bond member; start or stop it to match."""
+    global _supervisor, _task
+    if cfg is None:
+        cfg = load_config()
+    with _lock:
+        if is_active_member(cfg):
+            if _supervisor is None:
+                _supervisor = GroupingSupervisor()
+                _task = spawn_on_control_loop(
+                    target=_supervisor.run,
+                    name="grouping-supervisor",
+                    logger=logger,
+                    crash_event="grouping_supervisor.thread_crash",
+                )
+        elif _task is not None:
+            _task.cancel()
+            _supervisor = None
+            _task = None
+            log_event(logger, "grouping_supervisor.stop")

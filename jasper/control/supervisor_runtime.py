@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import random
 import sys
 import threading
@@ -57,16 +56,6 @@ async def run_supervisor_loop(
         await sleep_fn(
             interval_sec + uniform_fn(-jitter_sec, jitter_sec),
         )
-
-
-def resolve_env_mode(
-    env_name: str,
-    *,
-    environ: Mapping[str, str] | None = None,
-) -> str:
-    """Return the case-normalized mode, preserving invalid values for logs."""
-    source = os.environ if environ is None else environ
-    return source.get(env_name, "auto").lower()
 
 
 def snapshot_or_disabled(

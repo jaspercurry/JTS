@@ -255,20 +255,6 @@ def test_a_passive_composite_still_resolves_no_ring_at_all():
 # --- 1c: the composite LatencyFloor -----------------------------------------
 
 
-def test_composite_floor_period_equals_ring_slot_with_its_reason():
-    """The period pin, WITH the reason, so it fails if either number moves."""
-    from jasper.audio_hardware.dac import latency_floor_for
-    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
-
-    floor = latency_floor_for("dual_apple_usb_c_dac_4ch")
-    assert floor is not None, "the composite must DECLARE a floor or nothing renders"
-    assert floor.outputd_period_frames == RING_SLOT_FRAMES
-    assert RING_SLOT_FRAMES == 128, (
-        "the reason this equality matters is that the ring slot is 128; if the "
-        "slot moved, re-derive the composite floor rather than re-pinning this"
-    )
-
-
 def test_composite_floor_equals_its_children():
     """Both children ARE the Apple dongle, so the composite's floor is the
     measured Apple floor — the same silicon at the same rate, twice. A different

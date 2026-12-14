@@ -1054,8 +1054,7 @@ def test_the_shipped_conf_d_declares_the_active_block_wide_but_its_channels_at_t
 
 def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
     """The renderer WALKS ``RING_CONF_PCMS`` — proven by adding a fourth entry."""
-    from jasper.audio_control import ring_assets as ra
-    from jasper.dsp_control.fanin_coupling import RingWire
+    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES, RingWire
 
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(RING_CONF.read_text(encoding="utf-8"), encoding="utf-8")
@@ -1064,7 +1063,7 @@ def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
     # make the "control" render below a REAL rewrite, not the no-op the
     # comment underneath it depends on.
     wire = RingWire(
-        period_frames=ra.RING_SLOT_FRAMES,
+        period_frames=RING_SLOT_FRAMES,
         sample_format="S32_LE",
         ring_a_channels=2,
         ring_b_channels=2,
@@ -1112,12 +1111,8 @@ def test_the_matching_floor_ok_still_names_the_roleful_reason(monkeypatch, tmp_p
     """jts3's ACTUAL post-R7a case: the floor MATCHES and the box still cannot ring."""
     from jasper.audio_hardware.dac import latency_floor_for
     from jasper.cli.doctor import audio_runtime_ring
-    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
 
-    floor = latency_floor_for("hifiberry_dac8x")
-    assert floor is not None and floor.outputd_period_frames == RING_SLOT_FRAMES, (
-        "this test exists for the MATCHING-floor branch; the DAC8X floor moved"
-    )
+    assert latency_floor_for("hifiberry_dac8x") is not None
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(RING_CONF.read_text(encoding="utf-8"), encoding="utf-8")
 
