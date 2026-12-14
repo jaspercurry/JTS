@@ -17,8 +17,8 @@ Part of the tuning toolbox rebuild (issue #6400).
 
 Four things bound the level of a measurement. None of them moves here.
 
-- `devices.volume_limit` is 0.0 and the fader clamp refuses a positive value. So no measurement is louder
-  than full-scale music at the top of the volume range.
+- `devices.volume_limit` is 0.0 and the fader clamp holds the fader at 0 dB or under. So no measurement is
+  louder than full-scale music at the top of the volume range.
 - The fader of a run is the smaller of 0 dB and the cap. The stimulus of a take peaks 12 dB under that fader.
 - The level probe starts at −60 dBFS at the output. It steps up 6 dB at a time until the microphone reads the
   target: 74 dB SPL at the seat, 2 dB each way.
@@ -50,7 +50,10 @@ outside its range at measurement level does not play it, and nothing is damaged.
 ## Consequences
 
 - A normal speaker with nothing declared measures at 74 dB SPL at the seat when the range allows it,
-  whatever the gain of its amplifier. When the range does not allow it, `level_unreachable` gives the number.
+  whatever the gain of its amplifier. When the range does not allow it, `level_unreachable` stops the run.
+  When the microphone read a burst, the refusal gives that reading, the level of the room and the target.
+- The probe of such a speaker can have nine bursts where it had one. The price of its room run rises from
+  134 s to 153 s.
 - When the microphone reads too low (a wrong calibration file, a covered capsule), the probe can step up to
   −12 dBFS before the run gives up. That burst is 12 dB under full-scale music at the top of the volume
   range.

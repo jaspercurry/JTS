@@ -375,22 +375,24 @@ def resolve_driver_excitation_ceilings(
             ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
         )
     lower = MIN_DRIVER_TEST_FREQUENCY_HZ
-    if role in HIGH_FREQUENCY_ROLES:
-        lower = max(lower, float(hard_band[0]))
-        if not program_admission:
-            lower = max(lower, float(measurement_band[0]))
-    if role in HIGH_FREQUENCY_ROLES and lower < float(measurement_band[0]):
-        log_event(
-            logger,
-            "active_speaker.excitation_floor_widened_to_hard_band",
-            target_id=target_id,
-            role=role,
-            declared_measurement_floor_hz=f"{float(measurement_band[0]):.1f}",
-            excitation_floor_hz=f"{lower:.1f}",
-        )
-    upper = min(MAX_DRIVER_TEST_FREQUENCY_HZ,
-                AUDIO_BAND_TOP_HZ if role in HIGH_FREQUENCY_ROLES | FULL_RANGE_ROLES
-                else float(hard_band[1]))
+    upper = min(MAX_DRIVER_TEST_FREQUENCY_HZ, AUDIO_BAND_TOP_HZ)
+    # Both bands are lists here for every role but a full-range one that declares none.
+    if isinstance(hard_band, list) and isinstance(measurement_band, list):
+        if role in HIGH_FREQUENCY_ROLES:
+            lower = max(lower, float(hard_band[0]))
+            if not program_admission:
+                lower = max(lower, float(measurement_band[0]))
+        if role in HIGH_FREQUENCY_ROLES and lower < float(measurement_band[0]):
+            log_event(
+                logger,
+                "active_speaker.excitation_floor_widened_to_hard_band",
+                target_id=target_id,
+                role=role,
+                declared_measurement_floor_hz=f"{float(measurement_band[0]):.1f}",
+                excitation_floor_hz=f"{lower:.1f}",
+            )
+        if role not in HIGH_FREQUENCY_ROLES | FULL_RANGE_ROLES:
+            upper = min(MAX_DRIVER_TEST_FREQUENCY_HZ, float(hard_band[1]))
     permitted_band = FrequencyBand(lower, upper)
     return permitted_band, driver_cap_dbfs(
         safety_profile, target_fingerprint, program_admission=program_admission,

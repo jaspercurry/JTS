@@ -42,10 +42,13 @@ cards and a warning that lists no issue, and `jts-tune plan` refuses `program_me
 with an empty list of driver issues. The only way past is to type invented numbers as JSON.
 
 The rule reached the full-range side in 2026-09 (issue #3507), when a passive speaker was to get the
-per-driver linearization loop. That loop is not offered on a normal speaker today: its programs are `bass`
-and `room`.
+per-driver linearization loop. That loop is not offered on a normal speaker with no subwoofer today: its
+programs are `bass` and `room`.
 
 ## Decision
+
+Items 1 to 4 and 6 are one change to the measurement inputs. Item 5 is built by two changes of its own: the
+setup page and the Skill.
 
 1. A target with the role `full_range` needs no declared value. The door of a measurement session and the
    admission at play time pass it with none.
@@ -54,19 +57,25 @@ and `room`.
    class figure (ADR-0486).
 3. A declared value still acts as it does today: a declared level cap, a declared longest sweep and a declared
    minimum crossover. Declared caps stay respected (the closed list in `AGENTS.md`, item 2).
-4. What the code fills is not a declaration. `jts-tune status` shows no declared driver for a speaker that
-   declared none.
+4. What the code fills is not stored as a declaration: a run writes no draft. With no saved draft,
+   `jts-tune status` lists no declared driver. A side that a saved draft lists shows the cap that the run
+   uses, and `--detail` names its source as `class_default` when nobody declared it.
 5. The setup page asks a normal speaker for its layout and for nothing else. The pick reads "Normal speaker"
    or "Active speaker". The Skill names the two kinds and sends a normal speaker to the room program.
-6. Every other role keeps every demand. An active speaker is not changed.
+6. Every other role keeps every demand. No other role passes anything that it did not pass before.
 
 ## Consequences
 
 - A normal speaker with a registered measurement microphone can plan and run the room program with no typing.
 - With nothing declared, the two sides of a speaker have the same numbers, so ADR-0477 passes. ADR-0478 and
   ADR-0484 judge each output as before.
-- The setup page offers a normal speaker no field for a level cap, a longest sweep or a minimum crossover. A
-  value that the store already holds is respected.
+- A speaker with no saved draft now gets the computed profile, where it got none. So it gives the refusal
+  codes that a speaker with an empty saved draft gave before. For an active speaker the door of a measurement
+  session refuses with the same code as before. Other refusals now name the first missing value: for
+  example, the loader of the tuning declaration gives `tweeter:required_highpass_missing` where it gave
+  `driver_protection_invalid`.
+- With item 5 built, the setup page offers a normal speaker no field for a level cap, a longest sweep or a
+  minimum crossover. A value that the store already holds is respected.
 - A reasonable person might keep an optional protective high-pass field for a small full-range driver with no
   crossover. It is cut: such a driver plays whole music every day, and a measurement is quieter than that
   music (ADR-0486).

@@ -40,7 +40,7 @@ from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
 from tests._log_events import event_fields
 from tests.crossover_v2_fixtures import fake_measurement_mic
-from tests.active_speaker_fixtures import _active_topology, current_research
+from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, current_research, mono_output_topology
 from tests.test_active_speaker_protection_floor import _driver_research
 from jasper.active_speaker.measurement import active_driver_targets
 from tests.test_active_speaker_crossover_preview import _research as preview_research
@@ -213,8 +213,6 @@ def _passive_status(topology: OutputTopology) -> dict[str, Any]:
 @pytest.fixture
 def _passive_topology(monkeypatch) -> OutputTopology:
     """The autouse stubs, re-pointed at a ``full_range_passive`` box."""
-    from tests.active_speaker_fixtures import mono_output_topology
-
     topology = mono_output_topology(mode="full_range_passive")
     _patch_topology(monkeypatch, topology)
     # The REAL resolver over the real topology: never the bundled 2-way preset
@@ -247,8 +245,6 @@ def test_a_subless_passive_speaker_opens_a_session(monkeypatch, _passive_topolog
 def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_path, layout):
     """ADR-0485: nothing declared opens the session with the role's band, the protocol's sweep,
     no protective filter and the class figure, full scale (ADR-0486)."""
-    from tests.active_speaker_fixtures import _full_range_stereo, mono_output_topology
-
     topology = _full_range_stereo() if layout == "stereo" else mono_output_topology(mode="full_range_passive")
     monkeypatch.setattr(commission_wiring, "resolve_capture_preset", _REAL_RESOLVE_PRESET)
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "draft.json"))
