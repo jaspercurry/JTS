@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.platform import atomic_io
+from jasper.platform.env_file import parse_env_mapping, read_env_file_text
 from jasper.service_state import tts_routing as _tts_routing
 from jasper.audio_control.camilla import CamillaUnavailable
 from ..control import restart_broker
@@ -59,7 +60,7 @@ from jasper.platform.source_intent_units import RECONCILE_UNIT as SOURCE_INTENT_
 from jasper.platform.systemd_probe import state_is_live, unit_query, unit_state
 from . import config
 from .config import SNAP_STREAM_ID, GroupingConfig
-from .dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES, OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+from .dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
 from .effective_role import (
     FOLLOWER_STATUS_FILE,
     grouping_request_fingerprint,
@@ -68,11 +69,7 @@ from .effective_role import (
     read_effective_role_status,
 )
 from .grouping_env import (
-    LANE_REFUSED_PERIOD,
-    LaneDecision,
     airplay_grouping_env,
-    box_outputd_period_frames,
-    member_lane_decision,
     output_topology_state,
     outputd_grouping_env,
     voice_grouping_env,
@@ -244,8 +241,6 @@ class RoleDecision:
     active_endpoint: bool
     box_is_active: bool
     flat_output_allowed: bool
-    outputd_period_frames: int | None
-    lane: LaneDecision
     refused_follower_fallback: bool
     transitioning_from_parked_role: bool
 
@@ -259,11 +254,7 @@ class RoleDecision:
         )
 
     def with_fallback(self) -> "RoleDecision":
-        """Reset every derived bond role after a fail-safe refusal.
-
-        ``lane`` is deliberately left as decided pre-fallback: its only reader
-        runs before any fallback, and the env writer derives its own from ``cfg``.
-        """
+        """Reset every derived bond role after a fail-safe refusal."""
         cfg = replace(self.cfg, enabled=False)
         return replace(
             self,
@@ -286,7 +277,6 @@ def decide_role(
     *,
     active_box_state: bool | None,
     flat_output_allowed: bool,
-    outputd_period_frames: int | None,
     prior_status: dict[str, Any],
 ) -> RoleDecision:
     """Derive the initial role decision from one wizard-owned request. PURE.
@@ -307,12 +297,6 @@ def decide_role(
     active_speaker_leader = active_leader and box_is_active
     passive_leader = active_leader and not box_is_active
     active_endpoint = active_follower or active_speaker_leader
-    lane_decision = member_lane_decision(
-        cfg,
-        active_endpoint=active_endpoint,
-        flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=outputd_period_frames,
-    )
     return RoleDecision(
         cfg=cfg,
         requested_cfg=requested_cfg,
@@ -325,8 +309,6 @@ def decide_role(
         active_endpoint=active_endpoint,
         box_is_active=box_is_active,
         flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=outputd_period_frames,
-        lane=lane_decision,
         refused_follower_fallback=False,
         transitioning_from_parked_role=transitioning_from_parked_role,
     )
@@ -648,21 +630,24 @@ def _write_derived_env(
     reconcile from restarting its consumer; the caller refreshes the consumer
     only on ``changed and ok``, because ``EnvironmentFile=`` is read at unit
     start and a content change without a restart would silently not apply.
-    Fail-soft; carries no secrets (mode 0644)."""
+    For the outputd consumer ``changed`` compares the non-blank assignments
+    only: outputd reads each grouping key's blank as unset, so tidying blank
+    lines away restarts nothing. For every other consumer any rewrite is a
+    change: voice reads a set-empty socket as a real, invalid path. No keys
+    means no file. Fail-soft; carries no secrets (mode 0644)."""
     body = "".join(f"{k}={v}\n" for k, v in keys.items())
-    try:
-        old = Path(path).read_text()
-    except OSError:
-        old = None
-    if old == body:
+    old, _ = read_env_file_text(path)
+    if old == body or (old is None and not body):
         return (False, True)
-    if old is None and body == "":
-        # Nothing existed and nothing needs clearing: a fresh solo speaker's
-        # first reconcile must not count as a change, which would spuriously
-        # restart the consuming unit (~15 s for jasper-voice) on first boot.
-        return (False, True)
+
+    def assigned(text: str) -> dict[str, str]:
+        return {k: v for k, v in parse_env_mapping(text).items() if v.strip()}
+
     try:
-        atomic_io.atomic_write_text(path, body, mode=0o644)
+        if body:
+            atomic_io.atomic_write_text(path, body, mode=0o644)
+        else:
+            Path(path).unlink(missing_ok=True)
     except OSError as e:
         log_event(
             logger,
@@ -672,7 +657,9 @@ def _write_derived_env(
             level=logging.WARNING,
         )
         return (True, False)
-    return (True, True)
+    if consumer != "outputd":
+        return (True, True)
+    return (assigned(old or "") != assigned(body), True)
 
 
 def _reset_failed_unit(unit: str) -> None:
@@ -1144,12 +1131,10 @@ def main(argv: list[str] | None = None) -> int:
     # in the bonded path; a DUMB (single-DAC) follower uses outputd's dac_content
     # ChannelPick. The saved topology decides which path this reconcile takes.
     active_box_state, flat_output_allowed = output_topology_state()
-    outputd_period_frames = box_outputd_period_frames()
     role = decide_role(
         requested_cfg,
         active_box_state=active_box_state,
         flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=outputd_period_frames,
         prior_status=prior_role_status,
     )
     log_event(
@@ -1203,35 +1188,6 @@ def main(argv: list[str] | None = None) -> int:
         if voice_cleared and voice_ok:
             _restart_unit(AEC_RECONCILE_UNIT, no_block=True)
         return 1
-
-    # A member whose outputd period cannot carry the return ring has no
-    # round-trip transport, and arming one anyway makes outputd bail EX_CONFIG
-    # under `RestartPreventExitStatus=78` — a parked daemon and a SILENT
-    # speaker. Fail-SAFE to solo: the box keeps playing its own content, the
-    # request stays in the wizard config, and a DAC change lets the next
-    # reconcile bond. Placed BEFORE snapcast provision / any bond wiring. Only
-    # this reason refuses the bond — the other two unarmed shapes (an ACTIVE
-    # endpoint, a topology that forbids a flat graph) are legitimate members.
-    if role.active and role.lane.reason == LANE_REFUSED_PERIOD:
-        endpoint_block_reason = LANE_REFUSED_PERIOD
-        log_event(
-            logger,
-            "multiroom.reconcile.dac_content_ring_period_mismatch",
-            reason=args.reason,
-            outputd_period_frames=(
-                "(unresolved)" if role.outputd_period_frames is None
-                else role.outputd_period_frames
-            ),
-            ring_period_frames=DAC_CONTENT_RING_PERIOD_FRAMES,
-            detail=(
-                "this box's outputd period is not the dac-content return ring's "
-                "slot, so outputd would refuse the pair at startup and park. "
-                "Staying solo."
-            ),
-            level=logging.WARNING,
-        )
-        role = role.with_fallback()
-        rc = 1
 
     # Grouping prerequisite: install.sh ships the snapcast units but never the
     # binaries — that is the grouping opt-in's job (jasper.multiroom.provision).
@@ -1394,7 +1350,6 @@ def main(argv: list[str] | None = None) -> int:
         role.cfg,
         active_endpoint=role.active_endpoint,
         flat_output_allowed=role.flat_output_allowed,
-        outputd_period_frames=role.outputd_period_frames,
     )
     env_changed, env_ok = _write_derived_env(
         outputd_env,
@@ -1407,8 +1362,8 @@ def main(argv: list[str] | None = None) -> int:
         path=OUTPUTD_GROUPING_ENV_FILE,
         changed=env_changed,
         ok=env_ok,
-        lane=outputd_env[DAC_CONTENT_LANE_ENV] or "(cleared)",
-        channel=outputd_env[OUTPUTD_DAC_CONTENT_CHANNEL_ENV] or "(cleared)",
+        lane=outputd_env.get(DAC_CONTENT_LANE_ENV) or "(cleared)",
+        channel=outputd_env.get(OUTPUTD_DAC_CONTENT_CHANNEL_ENV) or "(cleared)",
     )
     if not env_ok:
         rc = 1

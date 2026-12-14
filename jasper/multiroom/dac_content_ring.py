@@ -27,7 +27,3 @@ DAC_CONTENT_RING_SLOTS = DAC_CONTENT_RING.slots
 OUTPUTD_DAC_CONTENT_CHANNEL_ENV = "JASPER_OUTPUTD_DAC_CONTENT_CHANNEL"
 OUTPUTD_DAC_CONTENT_TRIM_ENV = "JASPER_OUTPUTD_DAC_CONTENT_TRIM_DB"
 
-
-def dac_content_ring_servable(outputd_period_frames: int | None) -> bool:
-    """A mismatched or unresolved period cannot arm: outputd would park at 78."""
-    return outputd_period_frames == DAC_CONTENT_RING_PERIOD_FRAMES

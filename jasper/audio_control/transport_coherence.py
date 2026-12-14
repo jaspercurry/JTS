@@ -263,8 +263,8 @@ def transport_coherence_report(
             "the dac-content lane marker is armed while "
             f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={bridge_label} is declared beside "
             "it; outputd refuses that pair at startup and parks. Remove the "
-            f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR} line from outputd.env and re-run "
-            "jasper-grouping-reconcile"
+            f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR} line from outputd.env: run "
+            "jasper-audio-hardware-reconcile"
         )
     elif normalized == TRANSPORT_OFF_RING:
         # OFF-RING. Reached when the post-DSP end is off the one transport, so

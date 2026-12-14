@@ -58,7 +58,6 @@ REASON_CHANNEL_PICK_TOPOLOGY_UNKNOWN = "channel_pick_topology_unknown"
 REASON_CHANNEL_PICK_LANE_MISSING = "channel_pick_lane_missing"
 REASON_CHANNEL_PICK_ENV_UNREADABLE = "channel_pick_env_unreadable"
 REASON_CHANNEL_PICK_ACTIVE_ENDPOINT_LANE_ARMED = "channel_pick_active_endpoint_lane_armed"
-REASON_CHANNEL_PICK_PERIOD_MISMATCH = "channel_pick_period_mismatch"
 REASON_CHANNEL_PICK_FLAT_OUTPUT_DENIED = "channel_pick_flat_output_denied"
 REASON_CHANNEL_PICK_DRIFT = "channel_pick_drift"
 
@@ -773,15 +772,10 @@ def check_grouping_channel_pick() -> CheckResult:
     )
     from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
     from ...multiroom.config import is_active_member
-    from ...multiroom.dac_content_ring import (
-        DAC_CONTENT_RING_PERIOD_FRAMES,
-        OUTPUTD_DAC_CONTENT_CHANNEL_ENV,
-    )
+    from ...multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
     from ...multiroom.grouping_env import (
         LANE_REFUSED_ACTIVE_ENDPOINT,
         LANE_REFUSED_FLAT_OUTPUT_DENIED,
-        LANE_REFUSED_PERIOD,
-        box_outputd_period_frames,
         member_lane_decision,
         output_topology_state,
     )
@@ -810,12 +804,10 @@ def check_grouping_channel_pick() -> CheckResult:
             reason=REASON_CHANNEL_PICK_TOPOLOGY_UNKNOWN,
         )
     active_endpoint = active_box_state is True
-    period = box_outputd_period_frames()
     decision = member_lane_decision(
         cfg,
         active_endpoint=active_endpoint,
         flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=period,
     )
     env, env_err = _outputd_grouping_env_or_error()
     if env_err is not None:
@@ -823,13 +815,7 @@ def check_grouping_channel_pick() -> CheckResult:
             label, "skipped", f"could not read {OUTPUTD_GROUPING_ENV_FILE}: {env_err}",
             reason=REASON_CHANNEL_PICK_ENV_UNREADABLE,
         )
-    if env is None:
-        if active_endpoint:
-            return CheckResult(
-                label, "ok",
-                "active endpoint uses the snapclient/CamillaDSP grouping ring "
-                "(jts_ring_grouping; no outputd channel-pick lane)",
-            )
+    if env is None and decision.armed:
         return CheckResult(
             label, "warn",
             f"{OUTPUTD_GROUPING_ENV_FILE} missing but this is an active bond "
@@ -837,6 +823,8 @@ def check_grouping_channel_pick() -> CheckResult:
             "jasper-grouping-reconcile)",
             reason=REASON_CHANNEL_PICK_LANE_MISSING,
         )
+    # The writer leaves no file when it has no key to write.
+    env = env or {}
 
     want_channel = cfg.channel or "stereo"
     # The lane is armed by a BARE marker, so this asks the same predicate
@@ -859,17 +847,8 @@ def check_grouping_channel_pick() -> CheckResult:
             label, "ok",
             "active endpoint picks its channel off jts_ring_grouping",
         )
-    # The two refusals below are the reconciler's own decisions, not drift, so
-    # neither prescribes a reconcile: it would change nothing.
-    if decision.reason == LANE_REFUSED_PERIOD:
-        return CheckResult(
-            label, "warn",
-            f"this box runs outputd at period_frames="
-            f"{period if period is not None else '(unresolved)'}, but the "
-            f"dac-content return ring's slot is {DAC_CONTENT_RING_PERIOD_FRAMES}"
-            " — outputd would refuse the pair, so this member stays solo",
-            reason=REASON_CHANNEL_PICK_PERIOD_MISMATCH,
-        )
+    # The refusal below is the reconciler's own decision, not drift, so it
+    # prescribes no reconcile: it would change nothing.
     if decision.reason == LANE_REFUSED_FLAT_OUTPUT_DENIED:
         return CheckResult(
             label, "warn",

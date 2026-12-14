@@ -70,10 +70,11 @@ ISSUE_COMPOSITE_ON_RING = "#2982"
 ISSUE_MONO_ON_RING = "#3117"
 ISSUE_GROUPED_ON_RING = "#3118"
 
-#: The recorded remedy for a marker/bridge contradiction: the grouping writer
-#: clears the bridge on its own next pass, so the operator runs one command.
+#: The recorded remedy for a marker/bridge contradiction: the outputd.env
+#: writer removes the bridge line on its next pass, so the operator runs one
+#: command.
 BRIDGE_BESIDE_MARKER_REMEDY = (
-    "sudo systemctl start jasper-grouping-reconcile.service"
+    "sudo systemctl start jasper-audio-hardware-reconcile.service"
 )
 
 #: The operator remedy for an unconverged ACTIVE endpoint.
@@ -315,10 +316,9 @@ def _assess(
     # OUTPUTD'S OWN REFUSAL, MIRRORED. The marker beside a DECLARED bridge is
     # the pair `Config::from_env` bails EX_CONFIG on, which the unit's
     # `RestartPreventExitStatus=78` turns into a parked daemon — silent, while
-    # every writer reports the bond formed. Reachable because
-    # `jasper-fanin-coupling-auto` writes the bridge into the FIRST env layer on
-    # every pass, so a member whose grouping layer failed to clear it lands
-    # here (ADR-0220).
+    # every writer reports the bond formed. Reachable only while outputd.env
+    # still carries the retired bridge line, which the hardware reconcile
+    # removes (ADR-0220).
     if dac_content_marker_contradicted(env):
         parks.append(
             TransportPark(
