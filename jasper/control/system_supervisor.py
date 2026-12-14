@@ -471,9 +471,10 @@ def _write_reboot_state(path: Path, last_reboot_at: float) -> None:
         )
 
 
-# Module-level supervisor instance, set by start_supervisor(). snapshot() reads it; the HTTP handler thread is read-only
-# wrt the instance and Python attribute reads are atomic at the
-# snapshot dict's resolution.
+# Module-level supervisor instance, set by start_supervisor().
+# snapshot() reads it; the HTTP handler thread is read-only wrt the
+# instance and Python attribute reads are atomic at the snapshot dict's
+# resolution.
 _supervisor: SystemSupervisor | None = None
 
 

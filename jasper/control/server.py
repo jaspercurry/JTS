@@ -319,9 +319,9 @@ class _ControlHandler(
     def log_request(  # noqa: A003
         self, code: int | str = "-", size: int | str = "-",
     ) -> None:
-        # The supervisor polls its own /healthz every few seconds
-        # (system_supervisor.py); a 200 there is a liveness no-op, not
-        # an event, and was ~45% of this daemon's idle journal volume.
+        # The deploy and onboard checks poll /healthz
+        # (scripts/deploy-to-pi.sh, scripts/onboard.sh); a 200 there is a
+        # liveness no-op, not an event.
         # /system/snapshot gets the same treatment: the dashboard polls
         # it every 5s per open tab (main.js POLL_MS), pure read, no
         # state change. Every other response, and any non-200 on

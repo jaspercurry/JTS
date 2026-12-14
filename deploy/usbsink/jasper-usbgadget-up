@@ -88,8 +88,9 @@ write_if_present() {
 #
 # network is on unless the kill switch is the exact literal `disabled`
 # (case-insensitive; any other value logs a warning and stays enabled).
-# Audio is on only when canonical /sources intent + role authorize it, the derived usbsink unit is enabled,
-# AND live fan-in STATUS proves the DIRECT consumer is armed.
+# Audio is on only when canonical /sources intent + role authorize it, the
+# derived usbsink unit is enabled, AND live fan-in STATUS proves the DIRECT
+# consumer is armed.
 #
 #   network  audio            functions
 #   -------  ---------------  ----------------------

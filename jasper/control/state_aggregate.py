@@ -545,8 +545,7 @@ async def get_state(
         )
     except asyncio.TimeoutError:
         # A probe blew past its own ceiling. Fail loud (the handler turns this
-        # into a 502) rather than hang a bounded worker forever; the cheap
-        # /healthz probe stays answerable so this can't manufacture a reboot.
+        # into a 502) rather than hang a bounded worker forever.
         log_event(
             logger,
             "state.aggregate_timeout",
