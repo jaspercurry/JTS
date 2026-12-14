@@ -603,14 +603,12 @@ _T5_CELLS = [
 
 
 def _t5_decision(cfg, active_endpoint: bool, flat_output_allowed: bool):
-    from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
     from jasper.multiroom.grouping_env import member_lane_decision
 
     return member_lane_decision(
         cfg,
         active_endpoint=active_endpoint,
         flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=DAC_CONTENT_RING_PERIOD_FRAMES,
     )
 
 
@@ -656,7 +654,6 @@ def test_t5_cells_are_reachable():
 def test_the_lane_arms_on_exactly_the_dumb_member_cells():
     """Exactly the two DUMB-member rows arm; the other eight clear."""
     from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
-    from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
     from jasper.multiroom.grouping_env import outputd_grouping_env
 
     for label, cfg, endpoint, flat, expected_armed in _T5_CELLS:
@@ -665,7 +662,6 @@ def test_the_lane_arms_on_exactly_the_dumb_member_cells():
             cfg,
             active_endpoint=endpoint,
             flat_output_allowed=flat,
-            outputd_period_frames=DAC_CONTENT_RING_PERIOD_FRAMES,
         )
         assert dac_content_lane_marker_armed(written) is expected_armed, label
 
@@ -677,8 +673,6 @@ def test_each_unarmed_member_cell_names_which_condition_refused_it():
     from jasper.multiroom.grouping_env import (
         LANE_REFUSED_ACTIVE_ENDPOINT,
         LANE_REFUSED_FLAT_OUTPUT_DENIED,
-        LANE_REFUSED_PERIOD,
-        member_lane_decision,
     )
 
     for label, cfg, endpoint, flat, expected_armed in _T5_CELLS:
@@ -691,16 +685,6 @@ def test_each_unarmed_member_cell_names_which_condition_refused_it():
             assert decision.reason == LANE_REFUSED_ACTIVE_ENDPOINT, label
         else:
             assert decision.reason == LANE_REFUSED_FLAT_OUTPUT_DENIED, label
-
-    # The fourth condition, on a cell that would otherwise arm.
-    refused = member_lane_decision(
-        _VALID_FOLLOWER,
-        active_endpoint=False,
-        flat_output_allowed=True,
-        outputd_period_frames=1024,
-    )
-    assert refused.armed is False
-    assert refused.reason == LANE_REFUSED_PERIOD
 
 
 def test_an_off_ring_box_still_publishes_ring_a_and_no_post_dsp_hop():

@@ -504,12 +504,10 @@ def dac_content_ring_served(env: "Mapping[str, str]") -> bool:
 
     outputd's acceptance, mirrored key for key: the marker armed AND no bridge
     DECLARED beside it. Blank counts as undeclared because outputd reads that key
-    with ``env_optional`` (``rust/jasper-outputd/src/config.rs``), which is how
-    the grouping writer clears the ``shm_ring`` that
-    ``jasper-fanin-coupling-auto`` leaves in the first env layer.
+    with ``env_optional`` (``rust/jasper-outputd/src/config.rs``).
 
-    Marker WITHOUT that clearing is :func:`dac_content_marker_contradicted`, the
-    pair outputd refuses at EX_CONFIG.
+    Marker beside a declared bridge is :func:`dac_content_marker_contradicted`,
+    the pair outputd refuses at EX_CONFIG.
     """
     return dac_content_lane_marker_armed(env) and not _outputd_bridge_declared(env)
 

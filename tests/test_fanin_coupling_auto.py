@@ -340,7 +340,6 @@ def _persist_ring_eligible_topology(tmp_path: Path, monkeypatch) -> Path:
 
 def _auto(
     fanin,
-    outputd,
     *,
     gadget,
     restarts,
@@ -349,7 +348,6 @@ def _auto(
     fanin_ok=True,
     camilla_stop_ok=True,
     camilla_start_ok=True,
-    kick_ok=True,
 ):
     """Run reconcile_auto with recorded daemon ops."""
     if usb_intent is None:
@@ -375,14 +373,9 @@ def _auto(
         restarts.append(f"camilla:{COUPLING_SHM_RING}")
         return (camilla_ok, "reconciled" if camilla_ok else "bad")
 
-    def kh():
-        restarts.append("hardware_reconcile")
-        return (kick_ok, "" if kick_ok else "hardware reconcile kick failed")
-
     return cr.reconcile_auto(
         reason="t",
         env_path=fanin,
-        outputd_env_path=outputd,
         gadget_present=gadget,
         usb_intent_enabled=usb_intent,
         restart_fanin=rf,
@@ -390,23 +383,20 @@ def _auto(
         stop_camilla=rsc,
         start_camilla=rstc,
         reconcile_camilla=rc,
-        kick_hardware_reconcile=kh,
     )
 
 
-def test_auto_gadget_box_with_intent_arms_ring_and_combo(
+def test_auto_gadget_box_with_intent_arms_the_combo(
     tmp_path, monkeypatch
 ):
-    """jts.local shape: gadget present and USB audio ON — the pass writes
-    shm_ring and enables the fan-in direct-capture combo."""
+    """jts.local shape: gadget present and USB audio ON — the pass enables
+    the fan-in direct-capture combo."""
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     fanin.write_text("")
-    outputd.write_text("")
     _persist_ring_eligible_topology(tmp_path, monkeypatch)
     _stub_ring_geometry_heals(monkeypatch)
     restarts: list[str] = []
-    r = _auto(fanin, outputd, gadget=True, restarts=restarts)
+    r = _auto(fanin, gadget=True, restarts=restarts)
     assert r.combo_armed is True
     assert r.usb_combo_changed is True
     assert r.ok is True
@@ -414,20 +404,16 @@ def test_auto_gadget_box_with_intent_arms_ring_and_combo(
     assert read_value(text, ca.USB_DIRECT_ENV_VAR) == "enabled"
     assert read_value(text, ca.HOST_CLOCK_ENV_VAR) == "enabled"
     assert read_value(text, lm.STATE_ENV_KEY) == "low"
-    assert r.restarted_fanin_for_combo is False
 
 
 def test_auto_gadget_present_but_usb_audio_off_does_not_arm_combo(tmp_path, monkeypatch):
     """B2: a gadget-capable box with USB audio Off must not arm the combo; it
     writes explicit-off values rather than enabled ones."""
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     fanin.write_text("")
-    outputd.write_text("")
     _stub_ring_geometry_heals(monkeypatch)
     restarts: list[str] = []
-    r = _auto(
-        fanin, outputd, gadget=True, usb_intent=False, restarts=restarts
+    r = _auto(fanin, gadget=True, usb_intent=False, restarts=restarts
     )
     assert r.combo_armed is False
     text = fanin.read_text()
@@ -442,7 +428,6 @@ def test_auto_malformed_usb_intent_disarms_stale_combo_then_fails(
     """Invalid canonical USB intent must not abort before the safe disarm."""
 
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     fanin.write_text(
         f"{ca.USB_DIRECT_ENV_VAR}=enabled\n"
         f"{ca.HOST_CLOCK_ENV_VAR}=enabled\n"
@@ -450,7 +435,6 @@ def test_auto_malformed_usb_intent_disarms_stale_combo_then_fails(
         "JASPER_FANIN_RESAMPLER_CUSHION_DECAY_FLOOR_FRAMES=1024\n"
         "JASPER_UNRELATED_SOURCE_SENTINEL=enabled\n"
     )
-    outputd.write_text(_armed_shm_ring_outputd())
     _stub_ring_geometry_heals(monkeypatch)
 
     def invalid_usb_intent():
@@ -467,14 +451,12 @@ def test_auto_malformed_usb_intent_disarms_stale_combo_then_fails(
     result = cr.reconcile_auto(
         reason="malformed_usb_test",
         env_path=fanin,
-        outputd_env_path=outputd,
         gadget_present=True,
         restart_fanin=lambda: (restarts.append("fanin"), (True, ""))[1],
         restart_outputd=lambda: (restarts.append("outputd"), (True, ""))[1],
         stop_camilla=lambda: (restarts.append("camilla_stop"), (True, ""))[1],
         start_camilla=lambda: (restarts.append("camilla_start"), (True, ""))[1],
         reconcile_camilla=lambda: (True, "reconciled"),
-        kick_hardware_reconcile=lambda: (True, ""),
     )
 
     text = fanin.read_text()
@@ -502,16 +484,14 @@ def test_auto_gadget_lost_clears_stale_combo_keys(tmp_path, monkeypatch):
     (`disabled`, F5: not unset, so a stale jasper.env `enabled` can't win).
     fan-in restarts to release the gadget."""
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     fanin.write_text(
         "JASPER_FANIN_USB_DIRECT=enabled\n"
         "JASPER_FANIN_HOST_CLOCK=enabled\n"
         "JASPER_FANIN_RESAMPLER_CUSHION_DECAY=enabled\n"
     )
-    outputd.write_text("")
     _stub_ring_geometry_heals(monkeypatch)
     restarts: list[str] = []
-    r = _auto(fanin, outputd, gadget=False, restarts=restarts)
+    r = _auto(fanin, gadget=False, restarts=restarts)
     assert r.usb_combo_changed is True
     text = fanin.read_text()
     assert read_value(text, ca.USB_DIRECT_ENV_VAR) == "disabled"
@@ -526,18 +506,16 @@ def test_auto_is_idempotent_second_pass_writes_nothing(tmp_path, monkeypatch):
     """Idempotence: two identical auto passes converge with ONE write. The second
     pass reports no combo change and leaves fanin.env byte-identical."""
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     fanin.write_text("")
-    outputd.write_text("")
     _persist_ring_eligible_topology(tmp_path, monkeypatch)
     _stub_ring_geometry_heals(monkeypatch)
 
-    r1 = _auto(fanin, outputd, gadget=True, restarts=[])
+    r1 = _auto(fanin, gadget=True, restarts=[])
     assert r1.usb_combo_changed is True
     after_first_fanin = fanin.read_text()
 
     restarts2: list[str] = []
-    r2 = _auto(fanin, outputd, gadget=True, restarts=restarts2)
+    r2 = _auto(fanin, gadget=True, restarts=restarts2)
     assert r2.usb_combo_changed is False
     assert fanin.read_text() == after_first_fanin
     # The second pass writes nothing and bounces NO data-plane daemon. It DOES
@@ -552,12 +530,10 @@ def test_auto_combo_only_change_forces_fanin_restart(tmp_path, monkeypatch):
     """A combo-only change on a box already coherent on the ring takes the
     no-bounce path, so the new combo would not be live until fan-in restarts."""
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     fanin.write_text("")
-    outputd.write_text(_armed_shm_ring_outputd())
     _stub_ring_geometry_heals(monkeypatch)
     restarts: list[str] = []
-    r = _auto(fanin, outputd, gadget=True, restarts=restarts)
+    r = _auto(fanin, gadget=True, restarts=restarts)
     assert r.usb_combo_changed is True
     assert r.combo_armed is True
     # The no-bounce path did not restart fan-in, so the combo forced one.
@@ -567,24 +543,17 @@ def test_auto_combo_only_change_forces_fanin_restart(tmp_path, monkeypatch):
     assert restarts.index("fanin") < restarts.index("camilla_start")
 
 
-def _armed_shm_ring_outputd() -> str:
-    """The outputd.env an ALREADY-armed shm_ring box carries."""
-    return cr._apply_actions("", cr._outputd_actions(""))[0]
-
-
 def test_auto_combo_change_on_ring_pauses_camilla_around_fanin_restart(
     tmp_path, monkeypatch
 ):
     """RTTIME-SIGKILL fix — the load-bearing sequence."""
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     # Nothing for the ring convergence to move, so the ONLY change is the combo
     # fan-in keys -> confirm path -> combo-forced fan-in restart.
     fanin.write_text("")
-    outputd.write_text(_armed_shm_ring_outputd())
     _stub_ring_geometry_heals(monkeypatch)
     restarts: list[str] = []
-    r = _auto(fanin, outputd, gadget=True, restarts=restarts)
+    r = _auto(fanin, gadget=True, restarts=restarts)
     assert r.usb_combo_changed is True
     assert r.restarted_fanin_for_combo is True
     assert r.ok is True
@@ -601,13 +570,10 @@ def test_auto_ring_combo_camilla_stop_failure_aborts_fanin_restart(tmp_path, mon
     restart is ABORTED (restarting fan-in with camilla live is what SIGKILLs it),
     surfaced ok=False, and camilla is started back — never left stopped-forever."""
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     fanin.write_text("")
-    outputd.write_text(_armed_shm_ring_outputd())
     _stub_ring_geometry_heals(monkeypatch)
     restarts: list[str] = []
-    r = _auto(
-        fanin, outputd, gadget=True, restarts=restarts,
+    r = _auto(fanin, gadget=True, restarts=restarts,
         camilla_stop_ok=False,
     )
     assert r.ok is False
@@ -622,13 +588,10 @@ def test_auto_ring_combo_fanin_restart_failure_still_resumes_camilla(tmp_path, m
     camilla is STILL resumed (start called) — never left stopped-forever — and the
     failure is surfaced ok=False."""
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     fanin.write_text("")
-    outputd.write_text(_armed_shm_ring_outputd())
     _stub_ring_geometry_heals(monkeypatch)
     restarts: list[str] = []
-    r = _auto(
-        fanin, outputd, gadget=True, restarts=restarts,
+    r = _auto(fanin, gadget=True, restarts=restarts,
         fanin_ok=False,
     )
     assert r.ok is False
@@ -641,13 +604,11 @@ def test_fresh_install_auto_arms_exactly_the_documented_combo_block(
     tmp_path, monkeypatch
 ):
     fanin = tmp_path / "fanin.env"
-    outputd = tmp_path / "outputd.env"
     fanin.write_text("")
-    outputd.write_text("")
     _persist_ring_eligible_topology(tmp_path, monkeypatch)
     _stub_ring_geometry_heals(monkeypatch)
 
-    r = _auto(fanin, outputd, gadget=True, restarts=[])
+    r = _auto(fanin, gadget=True, restarts=[])
 
     assert r.combo_armed is True
     text = fanin.read_text()

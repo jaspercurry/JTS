@@ -738,7 +738,7 @@ def request_restart(
             # return at once, whereas a send that TIMED OUT would buy a
             # second full socket deadline on top of the first — settimeout is
             # per-operation — and the source-intent budget has no room for
-            # it: 2737 s + a 5 s margin, doubled, is 5484 s against nginx's
+            # it: 2567 s + a 5 s margin, doubled, is 5144 s against nginx's
             # derived proxy_read_timeout of 5700s.
             #
             # The honest cost of narrowing: a send failing ENOBUFS under
