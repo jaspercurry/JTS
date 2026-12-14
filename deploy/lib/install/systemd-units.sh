@@ -74,6 +74,7 @@ install_jasper_support_files() {
     # The recovery timer may run mid-install; its raw reads precede the new lib.
     _install_file_rows \
         "0755 deploy/bin/jasper-wifi-guardian /usr/local/sbin/jasper-wifi-guardian" \
+        "0755 deploy/bin/jasper-unit-change /usr/local/sbin/jasper-unit-change" \
         "0644 deploy/lib/jasper-asound-render.sh /usr/local/lib/jasper/jasper-asound-render.sh" \
         "0644 deploy/lib/jasper-env-file.sh /usr/local/lib/jasper/jasper-env-file.sh"
 }

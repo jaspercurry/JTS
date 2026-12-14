@@ -365,6 +365,9 @@ def _grouping_test_setup(monkeypatch, tmp_path):
 
     monkeypatch.setattr(srv_mod, "GROUPING_ENV_FILE", str(env))
     monkeypatch.setattr(srv_mod.subprocess, "Popen", _recording_popen(popens))
+    monkeypatch.setattr(
+        srv_mod, "stop_for_change", lambda *units, **_: popens.append(["stop_for_change", *units]),
+    )
     coalescer = srv_mod._grouping_reconciler_kick_coalescer
     with coalescer._lock:
         if coalescer._trailing_handle is not None:

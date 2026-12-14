@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from jasper.service_state import wake_models
 from jasper.platform.log_event import log_event
-from jasper.platform.service_units import JASPER_VOICE_SERVICE
+from jasper.platform.service_units import JASPER_VOICE_SERVICE, start_for_change
 from jasper.audio_routes.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
@@ -129,13 +129,9 @@ def _start_aec_commission() -> bool:
 
 
 def _start_xvf_firmware_update() -> None:
-    subprocess.run(
-        ["systemctl", "start", "--no-block", aec_endpoints.XVF_FIRMWARE_UPDATE_SERVICE],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=5.0,
-    )
+    unit = aec_endpoints.XVF_FIRMWARE_UPDATE_SERVICE
+    if rc := start_for_change(unit, no_block=True, timeout=5.0):
+        raise subprocess.CalledProcessError(rc, ["systemctl", "start", unit])
 
 
 _USB_MIC_LEG_APPLY_COALESCE_SECONDS = 5.0

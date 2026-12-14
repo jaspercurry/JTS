@@ -15,16 +15,15 @@
 
 set -uo pipefail
 
-SYSTEMCTL="${JASPER_SYSTEMCTL:-}"
-if [[ -z "$SYSTEMCTL" ]]; then
+if [[ -z "${JASPER_SYSTEMCTL:-}" ]]; then
     if [[ -x /usr/bin/systemctl ]]; then
-        SYSTEMCTL=/usr/bin/systemctl
+        export JASPER_SYSTEMCTL=/usr/bin/systemctl
     else
-        SYSTEMCTL=/bin/systemctl
+        export JASPER_SYSTEMCTL=/bin/systemctl
     fi
 fi
 
-if "$SYSTEMCTL" --no-block start jasper-audio-hardware-reconcile.service; then
+if "${BASH_SOURCE[0]%/*}/jasper-unit-change" --no-block start jasper-audio-hardware-reconcile.service; then
     echo "event=audio_hardware_hotplug.reconcile_requested action=${ACTION:-unknown} subsystem=${SUBSYSTEM:-unknown} product=${PRODUCT:-unknown}" >&2
 else
     rc=$?

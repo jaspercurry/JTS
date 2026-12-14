@@ -49,8 +49,10 @@ tree's only ``systemctl``. Direct calls elsewhere are the design, not drift:
   :func:`manage_units` / :func:`reset_then_manage` anyway —
   ``jasper.control.aec_endpoints``'s USB-mic/AEC-commission kicks,
   ``jasper.control.handlers.aec``'s AEC-bridge restart,
-  ``jasper.control.shairport_supervisor`` — to share the crash-budget reset
-  and the allowlist/audit trail rather than reimplement them.
+  ``jasper.control.shairport_supervisor`` — to share the allowlist/audit trail
+  rather than reimplement them. A direct call that changes a unit for a
+  changed config or hardware goes through ``jasper.platform.service_units``'
+  ``*_for_change`` door.
 - **Root oneshots and CLIs** (``deploy/bin/*``, the ``jasper-*-reconcile``
   units, ``jasper.cli.*`` under sudo): they hold the privilege themselves and
   are outside the client set. This is also where the un-brokerable verbs live —
@@ -890,10 +892,9 @@ def reset_then_manage(
     timeout: float = 5.0,
     reset_timeout: float = source_intent_units._RESET_TIMEOUT_SEC,
 ) -> dict[str, Any]:
-    """Clear the units' systemd failure/start-rate state, then run ``verb``.
-
-    Reset-failed runs first so a burst of deliberate actions cannot walk the
-    unit into its ``StartLimitAction`` (#2175).
+    """The broker spelling of ``service_units.restart_for_change``: clear the
+    units' failed state, then run ``verb``. Only for a changed config or
+    hardware; a failure path calls :func:`manage_units` (ADR-0487 decision 6).
     Only the ACTION's result is returned — a failed reset (including a denied
     or already-GC'd reset, #3237) is logged and discarded, never reported as a
     failed action.

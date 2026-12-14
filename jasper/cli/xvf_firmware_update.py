@@ -27,6 +27,8 @@ from jasper.platform.service_units import (
     AEC_BRIDGE_SERVICE,
     AEC_RECONCILE_SERVICE,
     JASPER_VOICE_SERVICE,
+    restart_for_change,
+    stop_for_change,
 )
 from jasper.platform.paths import XVF_FIRMWARE_UPDATE_STATE_PATH
 
@@ -104,16 +106,6 @@ def _write_state(
         STATE_PATH,
         json.dumps(payload, indent=2, sort_keys=True) + "\n",
         mode=0o644,
-    )
-
-
-def _run(argv: list[str], *, timeout: float = 60.0) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        argv,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
     )
 
 
@@ -233,11 +225,9 @@ def _download_and_verify(target: xvf3800.FirmwareUpdateTarget, dest: Path) -> st
     return digest
 
 
-def _reconcile_after_failure() -> str:
-    try:
-        _run(["systemctl", "restart", RECONCILE_UNIT], timeout=RECONCILE_TIMEOUT_SEC)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return str(exc)
+def _reconcile() -> str:
+    if restart_for_change(RECONCILE_UNIT, timeout=RECONCILE_TIMEOUT_SEC):
+        return f"could not restart {RECONCILE_UNIT}"
     return ""
 
 
@@ -299,10 +289,8 @@ def update(target_id: str = "") -> dict[str, Any]:
             )
             _require_pre_flash_budget(update_started_at)
             cleanup_needed = True
-            _run(
-                ["systemctl", "stop", *UPDATE_UNITS],
-                timeout=STOP_UNITS_TIMEOUT_SEC,
-            )
+            if stop_for_change(*UPDATE_UNITS, timeout=STOP_UNITS_TIMEOUT_SEC):
+                raise RuntimeError(f"could not stop {' '.join(UPDATE_UNITS)}")
             _run_dfu_flash(firmware_path)
 
         _write_state(
@@ -317,11 +305,12 @@ def update(target_id: str = "") -> dict[str, Any]:
             target=target,
             extra={"verified": verified.as_dict()},
         )
-        _run(["systemctl", "restart", RECONCILE_UNIT], timeout=RECONCILE_TIMEOUT_SEC)
+        if error := _reconcile():
+            raise RuntimeError(error)
         cleanup_needed = False
     except EXPECTED_UPDATE_ERRORS as exc:
         if cleanup_needed:
-            cleanup_error = _reconcile_after_failure()
+            cleanup_error = _reconcile()
             if cleanup_error:
                 raise RuntimeError(
                     f"{exc}; recovery reconcile failed: {cleanup_error}"

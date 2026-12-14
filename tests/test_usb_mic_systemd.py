@@ -36,7 +36,7 @@ def test_usb_mic_apply_is_durable_delayed_and_naturally_debounced() -> None:
     text = APPLY_UNIT.read_text()
     assert "Type=oneshot" in text
     assert "ExecStart=/bin/sleep 0.35" in text
-    assert "ExecStartPost=/usr/bin/systemctl restart jasper-aec-bridge.service" in text
+    assert "ExecStartPost=/usr/local/sbin/jasper-unit-change restart jasper-aec-bridge.service" in text
     assert "event=usb_mic.recompose_applied" in text
     assert "ExecStopPost=/usr/local/sbin/jasper-usbmic-apply-result" in text
     assert "TimeoutStartSec=" in text

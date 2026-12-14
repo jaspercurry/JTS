@@ -81,6 +81,8 @@ from jasper.platform.service_units import (
     AEC_RECONCILE_SERVICE,
     JASPER_VOICE_SERVICE,
     OUTPUTD_SERVICE,
+    start_for_change,
+    stop_for_change,
 )
 from jasper.platform import systemd_probe
 
@@ -694,7 +696,8 @@ class SystemIO:
             declare_main_volume_db(original)
 
     def stop_services(self) -> None:
-        _run(("systemctl", "stop", *STOP_UNITS))
+        if stop_for_change(*STOP_UNITS, timeout=30):
+            raise CommissioningError(f"could not stop {' '.join(STOP_UNITS)}")
 
     def audio_isolation(self) -> IsolationLease:
         return IsolationLease(COMMISSION_GATE_OWNER)
@@ -746,7 +749,8 @@ class SystemIO:
         return dev
 
     def start_outputd(self) -> None:
-        _run(("systemctl", "start", OUTPUTD_SERVICE))
+        if start_for_change(OUTPUTD_SERVICE, timeout=30):
+            raise CommissioningError(f"could not start {OUTPUTD_SERVICE}")
 
     def queue(self, hardware: Hardware) -> QueueWindow:
         status, samples = aec_init.collect_reference_queue(

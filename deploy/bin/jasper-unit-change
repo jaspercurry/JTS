@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Usage: jasper-unit-change [--no-block] restart|start|stop UNIT...
+#
+# The one shell door for changing a unit because its config or its hardware
+# changed (ADR-0487 decisions 1 and 6; the Python door is
+# jasper.platform.service_units). `reset-failed` brackets the verb: before a
+# start, so a unit inside its start-limit window comes back; after a stop, so
+# the unit is left inactive, not failed, and the recovery sweep does not start
+# it again. A failure path never calls this, so fan-in's and outputd's
+# start-limit count can still reach their reboot action (ADR-0409).
+# Exits with the verb's exit code; 2 on a usage error.
+
+set -uo pipefail
+
+SYSTEMCTL="${JASPER_SYSTEMCTL:-systemctl}"
+block=""
+if [[ "${1:-}" == "--no-block" ]]; then
+    block="--no-block"
+    shift
+fi
+verb="${1:-}"
+shift || true
+case "${verb}" in
+    restart|start|stop) ;;
+    *) echo "usage: jasper-unit-change [--no-block] restart|start|stop UNIT..." >&2; exit 2 ;;
+esac
+(( $# > 0 )) || { echo "jasper-unit-change: no unit named" >&2; exit 2; }
+
+[[ "${verb}" == "stop" ]] || "${SYSTEMCTL}" reset-failed "$@" 2>/dev/null
+rc=0
+"${SYSTEMCTL}" ${block:+"${block}"} "${verb}" "$@" || rc=$?
+[[ "${verb}" != "stop" ]] || "${SYSTEMCTL}" reset-failed "$@" 2>/dev/null
+exit "${rc}"

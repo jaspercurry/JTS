@@ -19,7 +19,6 @@ from tests.control_server_fixtures import (
     _isolate_household_secret,
     _post,
     _record_broker,
-    _recording_popen,
     server_with_coordinator,
 )
 
@@ -422,7 +421,9 @@ def test_grouping_trailing_scheduler_falls_back_to_process_timer(
             assert not self.cancelled
             self.callback()
 
-    monkeypatch.setattr(srv_mod.subprocess, "Popen", _recording_popen(popens))
+    monkeypatch.setattr(
+        srv_mod, "stop_for_change", lambda *units, **_: popens.append(["stop_for_change", *units]),
+    )
     monkeypatch.setattr(
         srv_mod,
         "_GROUPING_RECONCILE_TRAILING_DELAY_FILE",
@@ -438,7 +439,7 @@ def test_grouping_trailing_scheduler_falls_back_to_process_timer(
 
     assert broker_calls == [("restart", [_TRAILING_UNIT], 5.0, True)]
     # A restart the broker reports as failed may still have landed in PID 1.
-    assert popens == [["systemctl", "stop", "--no-block", _TRAILING_UNIT]]
+    assert popens == [["stop_for_change", _TRAILING_UNIT]]
     assert len(timers) == 1
     assert timers[0].delay == pytest.approx(12.0)
     assert delay_file.read_text() == "12\n"
