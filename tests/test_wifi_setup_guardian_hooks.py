@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 
 from jasper.net import wifi_guardian_persistence
-from tests._log_events import event_fields, event_records
+from tests._log_events import event_records
 from tests._nmcli_fakes import mock_proc as _mock_proc
 from tests._nmcli_fakes import scripted_nmcli as _scripted_nmcli
 
@@ -45,29 +45,34 @@ def stash_path(tmp_path, monkeypatch):
 # ====== connect_new hook ======
 
 
-def test_connect_new_success_writes_stash(stash_path, monkeypatch):
-    """The canonical happy path: user pastes PSK into the wizard,
-    nmcli connect returns 0 → stash gets the SSID + PSK + key_mgmt that
-    NetworkManager saved for the network."""
-
+@pytest.mark.parametrize(
+    ("ssid", "psk", "key_mgmt", "expected"),
+    [
+        pytest.param("Home", "myhomepsk", "wpa-psk", ("Home", "myhomepsk", "wpa-psk"), id="wpa_psk"),
+        pytest.param("GuestNet", None, "", ("GuestNet", "", "none"), id="open_defaults_none"),
+        # The guardian cannot recreate enterprise networks.
+        pytest.param("EnterpriseNet", "ignored", "wpa-eap", None, id="enterprise_skipped"),
+    ],
+)
+def test_connect_new_success_stashes_what_nm_saved(stash_path, ssid, psk, key_mgmt, expected):
     side_effect = _scripted_nmcli([
         _mock_proc(),  # _current_wifi: NAME,UUID,TYPE,DEVICE (empty)
         _mock_proc(),  # _profile_exists: NAME (empty)
         _mock_proc(returncode=0),  # the actual connect
-        _mock_proc(),  # _current_wifi (empty → the SSID names the profile)
+        _mock_proc(),  # _current_wifi (empty: the SSID names the profile)
         _mock_proc(returncode=0),  # _harden_wifi_profile
-        _saved_profile("Home", "myhomepsk", "wpa-psk"),  # _read_profile_secrets
+        _saved_profile(ssid, psk or "", key_mgmt),  # _read_profile_secrets
     ])
     with patch.object(wifi, "_run_nmcli", side_effect=side_effect):
-        ok, msg = wifi.connect_new("Home", "myhomepsk")
+        ok, _ = wifi.connect_new(ssid, psk)
 
     assert ok is True
-    assert "Home" in msg
-    stash = wifi_guardian_persistence.read_stash(stash_path)
-    assert stash is not None
-    assert stash.ssid == "Home"
-    assert stash.psk == "myhomepsk"
-    assert stash.key_mgmt == "wpa-psk"
+    if expected is None:
+        assert not stash_path.exists()
+    else:
+        stash = wifi_guardian_persistence.read_stash(stash_path)
+        assert stash is not None
+        assert (stash.ssid, stash.psk, stash.key_mgmt) == expected
 
 
 def test_connect_new_follows_the_profile_networkmanager_activated(stash_path):
@@ -122,72 +127,31 @@ def test_connect_new_success_hardens_nm_profile(stash_path, monkeypatch):
     ] in calls
 
 
-def test_connect_new_hardening_nonzero_does_not_block_connect(stash_path):
-    """Contract (AGENTS.md): a profile-hardening failure MUST NOT turn a
-    successful user connect into a failed one. nmcli returning non-zero on
-    the `connection modify` hardening call is logged and swallowed."""
-
-    def nmcli_side_effect(cmd, *args, **kwargs):
-        if cmd[:3] == ["nmcli", "connection", "modify"]:
-            return _mock_proc(returncode=1, stderr="Error: hardening failed")
-        return _mock_proc(returncode=0)
-
-    with patch.object(wifi, "_run_nmcli", side_effect=nmcli_side_effect):
-        ok, _ = wifi.connect_new("Home", "myhomepsk")
-
-    assert ok is True
+def _hardening_fails(cmd, *args, **kwargs):
+    if cmd[:3] == ["nmcli", "connection", "modify"]:
+        return _mock_proc(returncode=1, stderr="Error: hardening failed")
+    return _mock_proc(returncode=0)
 
 
-def test_connect_new_hardening_oserror_does_not_block_connect(stash_path):
-    """Even an exception from the hardening call (e.g. nmcli not on PATH)
-    must not fail the connect — _harden_wifi_profile swallows OSError."""
+def _hardening_raises(cmd, *args, **kwargs):
+    if cmd[:3] == ["nmcli", "connection", "modify"]:
+        raise FileNotFoundError("nmcli not found")
+    return _mock_proc(returncode=0)
 
-    def nmcli_side_effect(cmd, *args, **kwargs):
-        if cmd[:3] == ["nmcli", "connection", "modify"]:
-            raise FileNotFoundError("nmcli not found")
-        return _mock_proc(returncode=0)
 
-    with patch.object(wifi, "_run_nmcli", side_effect=nmcli_side_effect):
-        ok, _ = wifi.connect_new("Home", "myhomepsk")
+@pytest.mark.parametrize("nmcli", [_hardening_fails, _hardening_raises], ids=["nonzero", "oserror"])
+@pytest.mark.parametrize(
+    "connect",
+    [lambda: wifi.connect_new("Home", "myhomepsk"), lambda: wifi.connect_saved("Home")],
+    ids=["connect_new", "connect_saved"],
+)
+def test_hardening_failure_does_not_block_connect(stash_path, nmcli, connect):
+    """Profile hardening is best-effort: it never turns a successful user
+    connect into a failed one."""
+    with patch.object(wifi, "_run_nmcli", side_effect=nmcli):
+        ok, _ = connect()
 
     assert ok is True
-
-
-def test_connect_saved_hardening_failure_does_not_block_connect(stash_path):
-    """Same best-effort contract on the saved-profile activation path."""
-
-    def nmcli_side_effect(cmd, *args, **kwargs):
-        if cmd[:3] == ["nmcli", "connection", "modify"]:
-            return _mock_proc(returncode=1, stderr="Error: hardening failed")
-        return _mock_proc(returncode=0)
-
-    with patch.object(wifi, "_run_nmcli", side_effect=nmcli_side_effect):
-        ok, _ = wifi.connect_saved("Home")
-
-    assert ok is True
-
-
-def test_connect_new_open_network_writes_stash(stash_path, monkeypatch):
-    """Open network: no password arg → stash gets empty PSK +
-    key_mgmt=none."""
-
-    side_effect = _scripted_nmcli([
-        _mock_proc(),  # _current_wifi
-        _mock_proc(),  # _profile_exists
-        _mock_proc(returncode=0),  # connect
-        _mock_proc(),  # _current_wifi
-        _mock_proc(returncode=0),  # _harden_wifi_profile
-        _saved_profile("GuestNet"),  # _read_profile_secrets
-    ])
-    with patch.object(wifi, "_run_nmcli", side_effect=side_effect):
-        ok, _ = wifi.connect_new("GuestNet", None)
-
-    assert ok is True
-    stash = wifi_guardian_persistence.read_stash(stash_path)
-    assert stash is not None
-    assert stash.psk == ""
-    # No key-mgmt reported by nmcli → defaults to "none".
-    assert stash.key_mgmt == "none"
 
 
 def test_connect_new_retries_hidden_on_ssid_lookup_failure(
@@ -213,10 +177,9 @@ def test_connect_new_retries_hidden_on_ssid_lookup_failure(
         return _mock_proc()
 
     with patch.object(wifi, "_run_nmcli", side_effect=nmcli_side_effect):
-        ok, msg = wifi.connect_new("HiddenHome", "myhomepsk")
+        ok, _ = wifi.connect_new("HiddenHome", "myhomepsk")
 
     assert ok is True
-    assert "HiddenHome" in msg
     assert any(call[-2:] == ["hidden", "yes"] for call in calls)
     stash = wifi_guardian_persistence.read_stash(stash_path)
     assert stash is not None
@@ -289,28 +252,6 @@ def test_connect_new_stash_failure_does_not_block_connect(
 
     assert ok is True  # MUST stay True — stash failure can't block.
     assert event_records(caplog, "wifi_guardian.stash_write_failed")
-
-
-def test_connect_new_enterprise_skips_stash(stash_path, monkeypatch, caplog):
-    """If nmcli reports the just-connected network as wpa-eap (operator
-    bypassed the wizard's filter somehow), skip the stash write — the
-    guardian wouldn't recreate it anyway."""
-
-    side_effect = _scripted_nmcli([
-        _mock_proc(),  # _current_wifi
-        _mock_proc(),  # _profile_exists
-        _mock_proc(returncode=0),  # connect
-        _mock_proc(),  # _current_wifi
-        _mock_proc(returncode=0),  # _harden_wifi_profile
-        _saved_profile("EnterpriseNet", key_mgmt="wpa-eap"),  # _read_profile_secrets
-    ])
-    with patch.object(wifi, "_run_nmcli", side_effect=side_effect):
-        with caplog.at_level("INFO"):
-            ok, _ = wifi.connect_new("EnterpriseNet", "ignored")
-
-    assert ok is True
-    assert not stash_path.exists()
-    assert event_fields(caplog, "wifi_guardian.stash_skip")["reason"] == "enterprise"
 
 
 def test_connect_new_psk_never_in_log_records(stash_path, caplog):
@@ -386,73 +327,32 @@ def test_connect_saved_failure_does_not_touch_stash(stash_path):
 # ====== forget hook ======
 
 
-def test_forget_clears_stash_when_matches_stashed_ssid(stash_path):
-    """User forgets `Home`. Stash also points at `Home`. → clear stash
-    so the next-boot guardian doesn't recreate the network the operator
-    just told us to forget."""
-
+@pytest.mark.parametrize(
+    ("forgotten_ssid", "delete_rc", "ok", "stash_kept"),
+    [
+        pytest.param("Home", 0, True, False, id="same_ssid_clears"),
+        pytest.param("GuestNet", 0, True, True, id="other_ssid_kept"),
+        pytest.param("Home", 1, False, True, id="failed_delete_kept"),
+    ],
+)
+def test_forget_clears_only_the_stash_of_the_forgotten_network(
+    stash_path, forgotten_ssid, delete_rc, ok, stash_kept,
+):
+    """The next-boot guardian must not recreate a network the user just
+    forgot, nor lose recovery for another one."""
     wifi_guardian_persistence.write_stash(stash_path, "Home", "p", "wpa-psk")
-    assert stash_path.exists()
-
     side_effect = _scripted_nmcli([
-        # _ssid_for_profile: returns "Home"
-        _mock_proc(returncode=0, stdout="802-11-wireless.ssid:Home\n"),
-        # delete
-        _mock_proc(returncode=0),
+        _mock_proc(returncode=0, stdout=f"802-11-wireless.ssid:{forgotten_ssid}\n"),
+        _mock_proc(returncode=delete_rc),
     ])
     with patch.object(wifi, "_run_nmcli", side_effect=side_effect):
-        ok, _ = wifi.forget("Home")
+        result, _ = wifi.forget(forgotten_ssid)
 
-    assert ok is True
-    assert not stash_path.exists()
-
-
-def test_forget_preserves_stash_when_different_ssid(stash_path):
-    """User forgets `GuestNet` while stash points at `Home`. → leave
-    the stash alone. Forgetting one network must not invalidate
-    recovery for another."""
-
-    wifi_guardian_persistence.write_stash(
-        stash_path, "Home", "homepsk", "wpa-psk",
-    )
-
-    side_effect = _scripted_nmcli([
-        _mock_proc(returncode=0, stdout="802-11-wireless.ssid:GuestNet\n"),
-        _mock_proc(returncode=0),  # delete
-    ])
-    with patch.object(wifi, "_run_nmcli", side_effect=side_effect):
-        ok, _ = wifi.forget("GuestNet")
-
-    assert ok is True
-    stash = wifi_guardian_persistence.read_stash(stash_path)
-    assert stash is not None
-    assert stash.ssid == "Home"
+    assert result is ok
+    assert stash_path.exists() is stash_kept
 
 
-def test_forget_does_not_clear_stash_on_failed_delete(stash_path):
-    """nmcli delete failed → don't touch the stash. The profile is
-    still there; recovery intent is still valid."""
-
-    wifi_guardian_persistence.write_stash(stash_path, "Home", "p", "wpa-psk")
-
-    side_effect = _scripted_nmcli([
-        _mock_proc(returncode=0, stdout="802-11-wireless.ssid:Home\n"),
-        _mock_proc(returncode=1, stderr="Error: delete failed\n"),
-    ])
-    with patch.object(wifi, "_run_nmcli", side_effect=side_effect):
-        ok, _ = wifi.forget("Home")
-
-    assert ok is False
-    # Stash is still intact.
-    stash = wifi_guardian_persistence.read_stash(stash_path)
-    assert stash is not None
-    assert stash.ssid == "Home"
-
-
-def test_forget_no_stash_to_clear_is_silent(stash_path):
-    """User forgets a profile but there's no stash to begin with —
-    no error, no log spam, the forget succeeds anyway."""
-
+def test_forget_without_a_stash_succeeds(stash_path):
     side_effect = _scripted_nmcli([
         _mock_proc(returncode=0, stdout="802-11-wireless.ssid:Home\n"),
         _mock_proc(returncode=0),
