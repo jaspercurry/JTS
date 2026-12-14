@@ -68,6 +68,9 @@ from .trace import emit as _trace_emit
 if TYPE_CHECKING:
     from openai import AsyncOpenAI
 
+    from jasper.config import Config
+    from .input_policy import EffectiveSpeechInputPolicy
+
 logger = logging.getLogger(__name__)
 
 
@@ -399,6 +402,21 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
     # The watchdog below pre-empts a server cap rather than rotating on
     # our own schedule, so its reconnect backs off from attempt 1.
     _watchdog_is_planned = False
+
+    @classmethod
+    def from_config(
+        cls, cfg: Config, speech_policy: EffectiveSpeechInputPolicy,
+    ) -> OpenAIRealtimeConnection:
+        return cls(
+            api_key=cfg.openai_api_key,
+            model=cfg.openai_model,
+            voice=cfg.openai_voice,
+            reasoning_effort=cfg.openai_reasoning_effort,
+            noise_reduction=speech_policy.noise_reduction,
+            context_reset_sec=float(cfg.openai_context_reset_sec),
+            session_max_sec=float(cfg.openai_session_max_sec),
+            proactive_buffer_sec=float(cfg.openai_proactive_buffer_sec),
+        )
 
     def __init__(
         self,

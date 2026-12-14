@@ -61,6 +61,7 @@ from ..tools.packs import ToolDeps, outcomes_to_state, register_packs
 from ..tools.tool_prompt_overrides import read_prompt_overrides
 from ..tools.tool_state import read_tool_state
 from ..tools.catalog import DEFAULT_CATALOG_PATH, write_catalog
+from .catalog import provider_by_id, resolve
 from jasper.service_state.usage import (
     BillableActivityMeter,
     Pricing,
@@ -229,52 +230,17 @@ def _make_connection(
 ) -> LiveConnection:
     """Construct the long-lived voice connection for the active provider.
 
-    Single switch point — `JASPER_VOICE_PROVIDER` selects which adapter
-    runs. Daemon code above this function is provider-agnostic; daemon
-    code below it talks only to the `LiveConnection` / `LiveTurn`
-    Protocols and works equally for any provider that implements them.
-
-    Load only the selected provider SDK to bound the daemon's memory use —
-    google.genai alone costs ~49 MB resident."""
+    Code above this call is provider-agnostic; code below it talks only to
+    the `LiveConnection` / `LiveTurn` Protocols. The catalog entry names the
+    adapter, imported here so the daemon loads only the selected provider's
+    SDK (ADR-0226)."""
     if speech_policy is None:
         speech_policy = build_effective_speech_input_policy(cfg)
-    if cfg.voice_provider == "gemini":
-        from .gemini_session import GeminiLiveConnection  # lazy: optional provider SDK and import cost
-        return GeminiLiveConnection(
-            api_key=cfg.gemini_api_key,
-            model=cfg.gemini_model,
-            voice=cfg.gemini_voice,
-            context_reset_sec=float(cfg.gemini_context_reset_sec),
-        )
-    if cfg.voice_provider == "openai_live":
-        from .openai_live_session import OpenAILiveConnection  # lazy — optional provider SDK
-        return OpenAILiveConnection(
-            api_key=cfg.openai_api_key, model=cfg.openai_live_model,
-            voice=cfg.openai_live_voice, backend_model=cfg.openai_live_backend_model,
-        )
-    if cfg.voice_provider == "openai":
-        from .openai_session import OpenAIRealtimeConnection  # lazy: optional provider SDK and import cost
-        return OpenAIRealtimeConnection(
-            api_key=cfg.openai_api_key,
-            model=cfg.openai_model,
-            voice=cfg.openai_voice,
-            reasoning_effort=cfg.openai_reasoning_effort,
-            noise_reduction=speech_policy.noise_reduction,
-            context_reset_sec=float(cfg.openai_context_reset_sec),
-            session_max_sec=float(cfg.openai_session_max_sec),
-            proactive_buffer_sec=float(cfg.openai_proactive_buffer_sec),
-        )
-    if cfg.voice_provider == "grok":
-        from .grok_session import GrokRealtimeConnection  # lazy: optional provider SDK and import cost
-        return GrokRealtimeConnection(
-            api_key=cfg.grok_api_key,
-            model=cfg.grok_model,
-            voice=cfg.grok_voice,
-            context_reset_sec=float(cfg.grok_context_reset_sec),
-            session_max_sec=float(cfg.grok_session_max_sec),
-            proactive_buffer_sec=float(cfg.grok_proactive_buffer_sec),
-        )
-    raise RuntimeError(f"unsupported voice provider: {cfg.voice_provider}")
+    entry = provider_by_id(cfg.voice_provider)
+    if entry is None:
+        raise RuntimeError(f"unsupported voice provider: {cfg.voice_provider}")
+    connection: LiveConnection = resolve(entry.connection).from_config(cfg, speech_policy)
+    return connection
 
 
 def _build_cues_manager(
