@@ -32,13 +32,11 @@ Wants=jasper-fanin.service jasper-camilla.service jasper-outputd.service jasper-
 # edge would deadlock both jobs until its TimeoutStartSec.
 ConditionPathExists=/run/jasper-aec-reconcile/aec-bridge-ready
 
-# Tier 4.5 — escalate to system reboot if the per-service watchdog
-# spiral exceeds 4 restarts in 5 minutes. `reboot` (not `reboot-force`):
-# clean unmount needed
-# on a 1 GB Pi to flush dirty zram pages.
+# A spent burst ends in `failed`; the box does not reboot. jasper-recover's
+# timer starts the unit again every 3 minutes. See ADR-0487.
 StartLimitIntervalSec=300
 StartLimitBurst=4
-StartLimitAction=reboot
+StartLimitAction=none
 
 # Stage 2 audio-protection: assign to jts-mic.slice with
 # MemorySwapMax=0 — bounds VmSwap accumulation under sustained
@@ -80,9 +78,8 @@ ExecStart=/opt/jasper/.venv/bin/jasper-aec-bridge
 # when the mic queue stays empty for JASPER_AEC_STALL_RESTART_SEC).
 Restart=on-failure
 # Two exit codes mean "intentionally idle, not a crash" — park the unit
-# cleanly (treated as success, no auto-restart) so a permanent fault cannot
-# spend the StartLimitAction=reboot budget above, which ADR-0146 sized for
-# transients. Copies jasper-voice.service, and the split is the same:
+# cleanly (treated as success: no auto-restart, and the recover sweep skips
+# an inactive unit). Copies jasper-voice.service, and the split is the same:
 #   78 (EX_CONFIG)  — chip-AEC armed with no validated beam plan or no
 #                     JASPER_OUTPUTD_CHIP_REF_PCM.
 #   66 (EX_NOINPUT) — the wake mic itself would not open.

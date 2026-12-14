@@ -1175,8 +1175,8 @@ RESTART_POLICY: dict[str, dict[str, object]] = {
         "RestartSec": "5",
         "StartLimitIntervalSec": "300",
         "StartLimitBurst": "4",
-        "SuccessExitStatus": ("78",),
-        "RestartPreventExitStatus": ("78",),
+        "SuccessExitStatus": (),
+        "RestartPreventExitStatus": (),
         "TimeoutStopSec": "10s",
     },
     "jasper-fanin": {

@@ -38,6 +38,11 @@ LOCK_WAIT_SEC=30
 # Per evidence capture: seconds, and journal lines.
 CAPTURE_TIMEOUT_SEC=5
 CAPTURE_MAX_LINES=200
+# Seconds for voice's park cue: interpreter start plus the player's own 12 s cap.
+CUE_TIMEOUT_SEC=30
+PARK_CUE_SLUG=voice_assets_missing
+# jasper-cues lives in the venv; appended so a PATH entry ahead of it wins.
+PATH="${PATH}:/opt/jasper/.venv/bin"
 
 # The only oneshots swept: idempotent observe-plan-apply passes that leave
 # every source or remote mic off when a boot pass fails.
@@ -180,9 +185,20 @@ capture_alsa_evidence() {
     capture "$unit" service_state systemctl --no-pager --plain --full status -- "$unit"
 }
 
+# Voice cannot play its own cue while it is down, so the cue goes straight to
+# fan-in's TTS socket (the normal output path). Non-negotiable 6.
+play_park_cue() {
+    local unit="$1" rc
+    timeout "$CUE_TIMEOUT_SEC" jasper-cues park "$PARK_CUE_SLUG" >/dev/null 2>&1
+    rc=$?
+    (( rc == 0 )) || log "cue_failed unit=${unit} rc=${rc}"
+}
+
+# Runs once per park: park() calls it only when it opens a new record.
 class_action() {
     case "$1" in
         jasper-camilla.service) capture_alsa_evidence "$1" ;;
+        jasper-voice.service) [[ "$KIND" == crash ]] && play_park_cue "$1" ;;
     esac
 }
 

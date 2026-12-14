@@ -6,7 +6,8 @@ Description=Record and start again every failed JTS unit of interest (ADR-0487)
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/jasper-recover --sweep
-# Up to 15 s per failed unit's start, plus 4 evidence captures x 5 s.
+# Up to 15 s per failed unit's start, plus 4 evidence captures x 5 s and one
+# 30 s park cue.
 TimeoutStartSec=5min
 CPUWeight=20
 Nice=10

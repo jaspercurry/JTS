@@ -296,22 +296,12 @@ def test_repo_reboot_units_carry_the_exact_grep_literal():
         p.name for p in systemd_dir.glob("*.service")
         if "\nStartLimitAction=reboot\n" in p.read_text()
     )
-    assert guarded == [
-        "jasper-aec-bridge.service",
-        "jasper-control.service",
-        "jasper-fanin.service",
-        "jasper-outputd.service",
-        "jasper-voice.service",
-    ]
+    assert guarded == ["jasper-fanin.service", "jasper-outputd.service"]
 
 
 def test_guard_unit_is_ordered_before_every_guarded_unit():
     unit = (ROOT / "deploy" / "systemd" / "jasper-bootloop-guard.service").read_text()
-    for name in (
-        "jasper-aec-bridge.service", "jasper-control.service",
-        "jasper-fanin.service", "jasper-outputd.service",
-        "jasper-voice.service",
-    ):
+    for name in ("jasper-fanin.service", "jasper-outputd.service"):
         assert name in unit, f"{name} missing from Before= ordering"
     assert "Type=oneshot" in unit
     assert "TimeoutStartSec=" in unit

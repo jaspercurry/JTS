@@ -13,10 +13,13 @@ from pathlib import Path
 import pytest
 
 from jasper.control import camilla_recover_state, park_record
+from tests.systemd_unit_helpers import values_for
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "bin" / "jasper-recover"
 CAMILLA = "jasper-camilla.service"
+VOICE = "jasper-voice.service"
+PARK_CUE = "park voice_assets_missing"
 MUX = "jasper-mux.service"
 UPTIME_S = 10_000
 
@@ -49,6 +52,8 @@ def box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         # macOS has neither; the Pi has both (util-linux, coreutils).
         ("flock", "#!/usr/bin/env bash\nexit 0\n"),
         ("timeout", '#!/usr/bin/env bash\nshift\nexec "$@"\n'),
+        ("jasper-cues", '#!/usr/bin/env bash\necho "$*" >> "$FAKE_CUES"\n'
+                        'exit "${FAKE_CUE_RC:-0}"\n'),
     ):
         (bin_dir / name).write_text(body, encoding="utf-8")
         (bin_dir / name).chmod(0o755)
@@ -61,6 +66,7 @@ def box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_UNITS": str(tmp_path / "units"),
         "FAKE_CALLS": str(tmp_path / "calls"),
+        "FAKE_CUES": str(tmp_path / "cues"),
         "JASPER_PARK_DIR": str(tmp_path / "park"),
         "JASPER_PROC_UPTIME": str(tmp_path / "uptime"),
         "JASPER_ASOUND_ROOT": str(tmp_path / "asound"),
@@ -105,6 +111,10 @@ class Box:
 
     def starts(self) -> list[str]:
         return [c for c in self.calls() if c.startswith("start")]
+
+    def cues(self) -> list[str]:
+        path = self.root / "cues"
+        return path.read_text().splitlines() if path.exists() else []
 
     def record(self, unit: str) -> dict | None:
         path = self.root / "park" / f"{unit}.json"
@@ -294,3 +304,65 @@ def test_reader_does_not_trust_a_partial_record(box: Box):
     (box.root / "park" / f"{CAMILLA}.json").write_text('{"unit":"x"')
 
     assert camilla_recover_state.snapshot()["status"] == "unintelligible"
+
+
+def test_voice_plays_the_park_cue_once_per_park(box: Box):
+    # Every crash the burst absorbs fires the hook too; only `failed` parks.
+    box.unit(VOICE, "activating")
+    box.run(VOICE)
+    assert box.cues() == []
+
+    box.unit(VOICE, "failed")
+    box.run(VOICE)
+    box.run("--sweep")
+    box.run("--sweep")
+    assert box.cues() == [PARK_CUE]
+    assert box.record(VOICE)["retries"] == 2
+
+    # Up for a minute retires the park; the next spent burst is a new park.
+    box.unit(VOICE, "active", active_for_s=60)
+    box.run("--sweep")
+    box.unit(VOICE, "failed")
+    box.run(VOICE)
+    assert box.cues() == [PARK_CUE] * 2
+
+
+@pytest.mark.parametrize(
+    ("state", "status"), [("inactive", 66), ("inactive", 78), ("failed", 66), ("failed", 78)],
+)
+def test_a_deliberate_voice_park_is_silent(box: Box, state: str, status: int):
+    # SuccessExitStatus=66 78 leaves voice inactive, so no hook fires and the
+    # sweep skips it; a failed unit with those exits is still deliberate.
+    box.unit(VOICE, state, status=status)
+
+    box.run(VOICE)
+    box.run("--sweep")
+
+    assert box.cues() == []
+    assert box.starts() == []
+
+
+def test_a_failed_cue_never_blocks_the_retry(box: Box):
+    box.env["FAKE_CUE_RC"] = "124"
+    box.unit(VOICE, "failed")
+
+    result = box.run("--sweep")
+
+    assert f"event=recovery.cue_failed unit={VOICE} rc=124" in result.stderr
+    assert box.starts() == [f"start -- {VOICE}"]
+
+
+@pytest.mark.parametrize(
+    ("unit", "hook"),
+    [
+        (CAMILLA, ("jasper-recover@%n.service",)),
+        (VOICE, ("jasper-recover@%n.service",)),
+        ("jasper-control.service", ()),
+        ("jasper-aec-bridge.service", ()),
+    ],
+)
+def test_only_a_unit_with_a_class_action_carries_the_hook(unit: str, hook: tuple):
+    text = (ROOT / "deploy" / "systemd" / unit).read_text(encoding="utf-8")
+
+    assert values_for(text, "OnFailure") == hook
+    assert values_for(text, "StartLimitAction") == ("none",)
