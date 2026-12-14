@@ -125,6 +125,8 @@ class ProviderCatalogEntry:
     # it a SMALL additive delta (ADR-0158): anything touching tool-call
     # framing or a hard length cap needs a per-provider voice-eval pass.
     prompt_augmentation: str = ""
+    # Config field holding this provider's cue TTS model, if it has one.
+    tts_model_setting: str = ""
 
     @property
     def runtime_imports(self) -> tuple[str, ...]:
@@ -181,6 +183,7 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         interrupt_reconcile=InterruptReconcile.SERVER_SELF_TRUNCATES,
         connection="jasper.voice.gemini_session:GeminiLiveConnection",
         tts_generator="jasper.cues.generator:GeminiTTSGenerator",
+        tts_model_setting="gemini_tts_model",
         model_lister="jasper.voice.model_discovery:list_gemini_models",
         # gemini_session imports `google.genai` at module top.
         lazy_sdk_imports=(),

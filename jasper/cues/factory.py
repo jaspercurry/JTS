@@ -25,11 +25,9 @@ from jasper.platform.env_load import load_env_files
 from jasper.platform.log_event import log_event
 from .generator import (
     CHIME_VOICE_LABEL,
-    GEMINI_TTS_MODEL,
     TTS_MAX_ATTEMPTS,
     TTS_RETRY_BACKOFF_SEC,
     ChimeTTSGenerator,
-    GeminiTTSGenerator,
     TTSBackend,
 )
 from .manager import AudioCueManager
@@ -69,11 +67,8 @@ def build_provider_tts_backend(
         return None, ""
     voice = cfg.provider_setting(provider, "voice")
     generator_cls = resolve(entry.tts_generator)
-    # Only Gemini's cue TTS model is an operator setting.
-    model = (
-        {"model": cfg.gemini_tts_model or GEMINI_TTS_MODEL}
-        if generator_cls is GeminiTTSGenerator else {}
-    )
+    tts_model = getattr(cfg, entry.tts_model_setting) if entry.tts_model_setting else ""
+    model = {"model": tts_model} if tts_model else {}
     backend: TTSBackend = generator_cls(
         api_key=api_key,
         voice=voice,

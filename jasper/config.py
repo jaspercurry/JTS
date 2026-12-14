@@ -8,7 +8,7 @@ import os
 import math
 from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
-from typing import Any
+from typing import Any, Literal
 
 from jasper.service_state import home_assistant as _ha_env
 from jasper.service_state import volume_persistence as _volume_persistence
@@ -730,7 +730,9 @@ class Config:
     def openai_live_api_key(self) -> str:
         return self.openai_api_key
 
-    def provider_setting(self, provider: str, field: str) -> str:
+    def provider_setting(
+        self, provider: str, field: Literal["api_key", "model", "voice"],
+    ) -> str:
         """``field`` ("api_key", "model" or "voice") for a catalog provider
         id, or "" for an unknown id. Each provider's fields here are named
         ``<provider id>_<field>``.

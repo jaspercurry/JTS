@@ -33,6 +33,8 @@ def test_every_provider_builds_from_its_catalog_entry(entry, monkeypatch):
 
     backend, voice = build_cue_tts_backend(cfg)
     assert backend is not None
+    if entry.tts_model_setting:
+        assert backend.model == getattr(cfg, entry.tts_model_setting)
     assert voice == cfg.provider_setting(entry.id, "voice") != ""
     assert callable(resolve(entry.model_lister))
 
