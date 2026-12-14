@@ -217,8 +217,12 @@ impl StateServer {
             }
         }
 
-        let server = UdsCommandServer::bind(self.socket_path.clone(), crate::HOOKS, COMMAND_LIMITS)
-            .with_context(|| format!("binding UDS socket at {}", self.socket_path.display()))?;
+        let server = UdsCommandServer::bind(
+            self.socket_path.clone(),
+            crate::EVENT_PREFIX,
+            COMMAND_LIMITS,
+        )
+        .with_context(|| format!("binding UDS socket at {}", self.socket_path.display()))?;
         server.serve(shutdown, |command| self.response_for_command(command));
         Ok(())
     }

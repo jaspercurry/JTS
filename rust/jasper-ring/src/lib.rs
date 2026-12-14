@@ -337,7 +337,7 @@ impl OpenTransactionLock {
                 wait_reported = true;
             }
             if monotonic_ns() >= deadline_ns {
-                eprintln!(
+                log::warn!(
                     "event={} path={path}",
                     ring_event(role, "open_lock_exhausted")
                 );
@@ -663,7 +663,7 @@ impl RingReader {
         // is the code the C reader returns for this same refusal — see
         // `jts_ring_reader_open` in `c/jts-ring-ioplug/jts_ring_shm.c`.
         if let Some(other) = foreign_reader_is_live(&map, monotonic_ns()) {
-            eprintln!(
+            log::warn!(
                 "event={} path={path} existing_reader_pid={other}",
                 ring_event(RingRole::Reader, "busy")
             );
@@ -941,7 +941,7 @@ where
                     match mapping_owns_linked_path(path, &map) {
                         Ok(true) => return Ok(map),
                         Ok(false) => {
-                            eprintln!(
+                            log::warn!(
                                 "event={} path={path}",
                                 ring_event(role, "creator_path_lost")
                             );
@@ -1027,14 +1027,14 @@ where
                     if e.kind() == io::ErrorKind::NotFound {
                         continue; // another reclaimer won; retry create
                     }
-                    eprintln!(
+                    log::warn!(
                         "event={} errno={} path={path}",
                         ring_event(role, "reclaim_failed"),
                         e.raw_os_error().unwrap_or(-1)
                     );
                     return Err(e);
                 }
-                eprintln!(
+                log::warn!(
                     "event={} path={path}",
                     ring_event(role, "reclaimed_magic_invalid")
                 );
@@ -1042,7 +1042,7 @@ where
             }
         }
     }
-    eprintln!("event={} path={path}", ring_event(role, "attach_exhausted"));
+    log::warn!("event={} path={path}", ring_event(role, "attach_exhausted"));
     Err(io::Error::from_raw_os_error(libc::EAGAIN))
 }
 

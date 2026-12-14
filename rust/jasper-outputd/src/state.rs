@@ -28,7 +28,6 @@ use crate::tts::TtsMetrics;
 use crate::types::SampleFormat;
 use jasper_daemon::json::{json_string, push_kv_f64, push_kv_str, NEVER_MS};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
-use jasper_daemon::DaemonHooks;
 use jasper_ring::RingMetrics;
 use std::sync::OnceLock;
 
@@ -908,17 +907,13 @@ pub struct StateServer {
 }
 
 impl StateServer {
-    pub fn bind(
-        socket_path: PathBuf,
-        state: Arc<OutputdState>,
-        hooks: DaemonHooks,
-    ) -> Result<Self> {
+    pub fn bind(socket_path: PathBuf, state: Arc<OutputdState>) -> Result<Self> {
         if let Some(parent) = socket_path.parent() {
             std::fs::create_dir_all(parent).with_context(|| {
                 format!("creating outputd state socket parent {}", parent.display())
             })?;
         }
-        let transport = UdsCommandServer::bind(socket_path.clone(), hooks, COMMAND_LIMITS)
+        let transport = UdsCommandServer::bind(socket_path.clone(), "outputd", COMMAND_LIMITS)
             .with_context(|| format!("binding outputd STATUS socket {}", socket_path.display()))?;
         Ok(Self { transport, state })
     }
@@ -1046,21 +1041,13 @@ pub(crate) mod tests {
         }
     }
 
-    const TEST_HOOKS: DaemonHooks = DaemonHooks {
-        event_prefix: "outputd",
-        info: |_| {},
-        warn: |_| {},
-        error: |_| {},
-    };
-
     fn test_state_server(state: Arc<OutputdState>) -> StateServer {
         static NEXT_SOCKET_ID: AtomicU64 = AtomicU64::new(0);
 
         let id = NEXT_SOCKET_ID.fetch_add(1, Ordering::Relaxed);
         // Keep the AF_UNIX path short on macOS (sun_path is only 104 bytes).
         let path = PathBuf::from(format!("/tmp/jts-outputd-{}-{id}.sock", std::process::id()));
-        let server =
-            StateServer::bind(path.clone(), state, TEST_HOOKS).expect("bind test state server");
+        let server = StateServer::bind(path.clone(), state).expect("bind test state server");
         // handle_connection only needs the state; unlink the otherwise-unused
         // listener path immediately so a test panic cannot leave filesystem
         // residue behind. The bound listener remains valid until server drops.

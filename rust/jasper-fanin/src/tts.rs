@@ -1250,13 +1250,9 @@ pub fn spawn_tts_server(
 ) -> Result<()> {
     let slots = metrics.counters.slots().clone();
     let sink = tts_sink(tx, epoch, &metrics);
-    jasper_tts_protocol::serve(
-        "fanin",
-        &path,
-        slots,
-        |line| warn!("{line}"),
-        move |stream| handle_tts_client(stream, &sink, &flush_tx, TTS_FRAME_DEADLINE),
-    )?;
+    jasper_tts_protocol::serve("fanin", &path, slots, move |stream| {
+        handle_tts_client(stream, &sink, &flush_tx, TTS_FRAME_DEADLINE)
+    })?;
     info!("event=fanin.tts_socket.listening path={}", path.display());
     Ok(())
 }
@@ -1290,7 +1286,6 @@ fn handle_tts_client(
         sink,
         stream,
         frame_deadline,
-        |line| warn!("{line}"),
         || {},
         |reader| flush::queue_flush(reader, flush_tx, &sink.epoch),
     );

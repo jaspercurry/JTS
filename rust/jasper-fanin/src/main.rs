@@ -37,7 +37,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use jasper_daemon::DaemonHooks;
 use jasper_tts_protocol::assistant_reference;
 use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
 use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
@@ -53,13 +52,8 @@ use crate::watchdog::Heartbeat;
 
 pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
 
-/// Fan-in's voice for shared code that emits on its behalf.
-const HOOKS: DaemonHooks = DaemonHooks {
-    event_prefix: "fanin",
-    info: |message| info!("{message}"),
-    warn: |message| warn!("{message}"),
-    error: |message| error!("{message}"),
-};
+/// Fan-in's `event=` and helper-thread prefix for shared code.
+pub(crate) const EVENT_PREFIX: &str = "fanin";
 
 /// [`EXIT_CONFIG`] when `error` carries the [`ConfigClassError`] marker
 /// ANYWHERE in its context chain, `None` otherwise. anyhow walks the whole
@@ -108,16 +102,14 @@ fn main() -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    // env_logger reads JASPER_FANIN_LOG_LEVEL (or RUST_LOG as a fallback
-    // for cargo-run dev) and defaults to "info" so structured event=
-    // lines land in journald at priority info. Timestamps to seconds —
-    // journald owns precise timestamps; we just need ordering hints
-    // for `cargo run` dev sessions.
-    env_logger::Builder::from_env(
-        env_logger::Env::default().filter_or("JASPER_FANIN_LOG_LEVEL", "info"),
-    )
-    .format_timestamp_secs()
-    .init();
+    // JASPER_FANIN_LOG_LEVEL=debug surfaces the direct lane's per-retry open
+    // failures; anything unparsable keeps the default `info`.
+    jasper_daemon::init_logging(
+        std::env::var("JASPER_FANIN_LOG_LEVEL")
+            .ok()
+            .and_then(|raw| raw.trim().parse().ok())
+            .unwrap_or(log::LevelFilter::Info),
+    );
 
     info!("event=fanin.boot version={}", env!("CARGO_PKG_VERSION"));
 
@@ -154,12 +146,12 @@ fn run() -> Result<()> {
     install_signal_handlers(&shutdown)?;
 
     let assistant_reference =
-        assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), HOOKS);
+        assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), EVENT_PREFIX);
     let (assistant_reference_tx, assistant_reference_writer) =
         match assistant_reference::spawn_writer(
             PathBuf::from(ASSISTANT_REFERENCE_PATH),
             assistant_reference,
-            HOOKS,
+            EVENT_PREFIX,
         ) {
             Ok((tx, handle)) => (Some(tx), Some(handle)),
             Err(error) => {
@@ -357,7 +349,7 @@ fn run() -> Result<()> {
 
     heartbeat.notify_ready();
 
-    jasper_daemon::lock_memory(HOOKS);
+    jasper_daemon::lock_memory(EVENT_PREFIX);
 
     // Run the work loop. Returns Ok on graceful shutdown; Err on
     // structural failure (which systemd's Restart=on-failure handles
