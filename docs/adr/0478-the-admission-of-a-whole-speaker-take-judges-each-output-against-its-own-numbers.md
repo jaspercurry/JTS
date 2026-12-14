@@ -48,8 +48,9 @@ room take it cannot get one.
    entry for each driver role. The admission is complete when every physical output of the speaker has a
    role that the map names, and every entry of the map names a physical output of the speaker under that
    output's own role. If not, the take is refused with `program_target_not_mapped`.
-3. **One output fails, the take is refused,** with the code that this fault has today. No number is merged
-   from two outputs, and no output is judged with the numbers of another output.
+3. **One output fails, the take is refused,** with the code that this fault has today. No output is judged
+   with the numbers of another output. One test is for the whole take, as before: the level of the take's
+   audio is held under the lowest level cap of the outputs that the take plays.
 4. **Nothing else changes.** The admission of a take that plays one driver role, the session's map, the
    list of programs, the preflight, the opening of a session, the graph door and the hearing limit are as
    they were.
@@ -79,12 +80,14 @@ Not chosen:
 
 ## Consequences
 
-- A speaker with one output for each role sees no change: the answer and the admission's record are as
-  before.
-- Decision 2 moves two results for maps that no session makes. An entry with a wrong role name, beside the
-  correct entry for the same output, was admitted before when the wrong entry came first in the map (the
-  output was judged two times); it is now refused in both orders. An entry that names no physical output
-  gave an untyped error before; it is now refused with `program_target_not_mapped`.
+- A speaker with one output for each role sees no change with a map that a session makes: the answer and
+  the admission's record are as before.
+- Decision 2 moves results for maps that no session makes; each one moves to a refusal. An entry with a
+  wrong role name that stands before the correct entry for the same output: before, a take that is not a
+  branches take was admitted (the output was judged two times) and a branches take was refused with
+  `program_graph_not_proven`; now both are refused with `program_target_not_mapped`, as they are when the
+  wrong entry stands after the correct one. An entry that names no physical output gave an untyped error
+  before; it is now refused with `program_target_not_mapped`.
 - On a speaker with two sides the admission's record names each output of a role by its physical name. The
   record's shape does not change.
 - On a speaker with two sides, a take that plays the whole speaker can now be admitted. Before, each such
