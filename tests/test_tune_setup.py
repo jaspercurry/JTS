@@ -116,7 +116,7 @@ def test_geometry_set_then_show_gives_the_numbers_with_units_and_the_owner_s_byt
     path, owner = tmp_path / "geometry.json", tmp_path / "owner.json"
     flags = ["--speaker-height-m", "0.84", "--mic-height-in", "20", "--distance-m", "1.2", "--ceiling-height-m", "2.4",
              "--cabinet-back-wall-in", str(gap_in), "--cabinet-depth-mm", "300", "--toe-in-degrees", "0",
-             "--side-wall-m", "1.4"]
+             "--side-wall-m", "1.4", "--cabinet-width-mm", "220", "--cabinet-height-in", "16"]
 
     code, stored = _run(["geometry", "set", *flags, "--path", str(path)], capsys)
     assert code == _refusal.EXIT_OK
@@ -125,7 +125,7 @@ def test_geometry_set_then_show_gives_the_numbers_with_units_and_the_owner_s_byt
     assert code == _refusal.EXIT_OK
     expected = DeclaredGeometry(speaker_height_m=0.84, mic_height_m=20 * 0.0254, distance_m=1.2, ceiling_height_m=2.4,
                                 cabinet_back_wall_m=gap_in * 0.0254, cabinet_depth_m=300 * 0.001, toe_in_degrees=0.0,
-                                side_wall_m=1.4)
+                                side_wall_m=1.4, cabinet_width_m=220 * 0.001, cabinet_height_m=16 * 0.0254)
     expected.save(owner)
     assert path.read_bytes() == owner.read_bytes()
     assert stored["declared"] == shown["declared"] == expected.to_dict()
