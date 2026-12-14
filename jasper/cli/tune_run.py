@@ -86,7 +86,7 @@ def read_request(args: argparse.Namespace) -> tuple[dict[str, Any], RunRequest]:
 
 def preflight_run(request: RunRequest) -> PreflightReport:
     """The plan the session door would resolve, judged on this speaker's own facts; nothing plays."""
-    plan = resolve_plan(request, targets=lambda: near_field_drivers(load_output_topology()))
+    plan = resolve_plan(request, targets=lambda side: near_field_drivers(load_output_topology(), side))
     return preflight(plan, read_preflight_facts(plan, mover_available=arm_walk.mover_present(plan.mover)))
 
 
@@ -391,11 +391,13 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     named.add_argument("--tune", help="a banked tune's id, or a unique start of it: trial it with the program its "
                        "document states, beside base")
     run.add_argument("--request", help="the run as a JSON object keyed by the plan-building flags' names "
-                     "(program, layout, poses, driver, candidates, repeats, mover, level_db); used without them")
+                     "(program, layout, poses, driver, side, candidates, repeats, mover, level_db); used without them")
     poses = run.add_mutually_exclusive_group()
     poses.add_argument("--poses", help="comma-separated bearings in degrees, or a JSON list of poses")
     poses.add_argument("--layout", help="a named layout the preset offers")
     run.add_argument("--driver", help="play only this output (woofer, woofer:rear) at the preset's poses for its role")
+    run.add_argument("--side", help="play only this side (left, right) of a speaker with two sides: a driver's pose "
+                     "or a branch pair (ADR-0482)")
     run.add_argument("--candidates", help="comma-separated fingerprints (or base); supplied means trial")
     run.add_argument("--repeats", type=int, help="takes per pose and configuration")
     run.add_argument("--mover", choices=MOVERS, help="who moves the microphone; arm blocks until the run ends")

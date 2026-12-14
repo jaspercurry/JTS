@@ -412,6 +412,7 @@ def program_channel_count(role_channels: Mapping[str, int]) -> int:
 def _emit_role_routed_mixer(
     preset: ActiveSpeakerPreset,
     role_channels: dict[str, int],
+    side: str = "",
 ) -> str:
     """Emit the program graph's role-routed split mixer.
 
@@ -419,7 +420,8 @@ def _emit_role_routed_mixer(
     *side*), this routes by PHYSICAL TARGET: a primary output's key is its role,
     a variant output's is ``role:variant`` (``woofer:rear``, ADR-0316). An
     output the map does not name is parked for this take — its dest carries no
-    source, which is silence. A rear is never reached by its role's entry: an
+    source, which is silence — and so is every output of another side when
+    ``side`` names one (ADR-0482). A rear is never reached by its role's entry: an
     unfitted rear ends in a terminal mute, and routing signal into a muted
     output would record silence as if it were a measurement.
     ``channels_in`` is :func:`program_channel_count`.
@@ -433,13 +435,15 @@ def _emit_role_routed_mixer(
     ROUTING stays role-routed.
     """
     outputs = sorted(preset.channel_map.outputs, key=lambda item: item.index)
+    if side and all(output.side != side for output in outputs):
+        raise ActiveSpeakerConfigError(f"a take names side {side!r}, which has no output")
     output_count = _output_count(preset)
     channels_in = program_channel_count(role_channels)
     mapping: list[tuple[int, list[tuple[int, float, bool]]]] = []
     for output in outputs:
         channel = role_channels.get(
             measurement_target_id(output.driver_role, output.output_variant)
-        )
+        ) if output.side == side or not side else None
         mapping.append((output.index, [] if channel is None else [(channel, 0.0, False)]))
     labels = [output.label for output in outputs]
     return emit_mixer(

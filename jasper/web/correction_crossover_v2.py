@@ -183,7 +183,7 @@ def prepare_v2_session(
         refusal = PreflightIssue.from_code(exc.code, str(exc))
         raise CrossoverV2Refused(refusal.detail, code=refusal.code, next_action=refusal.next_action) from exc
     try:
-        request = resolve_plan(source, targets=lambda: near_field_drivers(context.topology))
+        request = resolve_plan(source, targets=lambda side: near_field_drivers(context.topology, side))
     except (ValueError, CrossoverV2FlowError) as exc:
         raise _refused(exc) from exc
     # An arm plan plays only on the operator's word that the arm's path is clear.

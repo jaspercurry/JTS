@@ -228,19 +228,6 @@ def driver_sensitivity_undeclared_message(undeclared: Sequence[str], disagreeing
                               "declared driver sensitivities."])
 
 
-#: Each rear recipe input, as the speaker page's placement part names it (ADR-0479).
-_REAR_RECIPE_INPUTS = {"cabinet_width_m": "cabinet width", "cabinet_height_m": "cabinet height",
-                       "cabinet_depth_m": "cabinet depth", "toe_in_degrees": "toe-in"}
-
-
-def rear_recipe_undeclared_message(missing: Iterable[str]) -> str:
-    """``rear_recipe_geometry_undeclared``'s sentence naming each speaker-page field a woofer pair take needs."""
-    names = [name for key, name in _REAR_RECIPE_INPUTS.items() if key in set(missing)]
-    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-    return (f"Declare the {listed} under Speaker and microphone placement on the speaker page, then measure "
-            "the woofer pair: its round computes the rear recipe from the declarations it was measured with.")
-
-
 @dataclass(frozen=True)
 class RetryableReasonCopy:
     """One retryable reason's copy: what was observed, then the action that may clear it.

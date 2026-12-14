@@ -160,7 +160,7 @@ def _pose(stop: Any) -> dict[str, Any]:
     pose = stop.pose
     return {"kind": pose.kind, "azimuth_deg": pose.azimuth_deg, "elevation_deg": pose.elevation_deg,
             "distance_m": pose.distance_m, "place": pose.place, "seat_offset_m": pose.seat_offset_m,
-            **({"driver": pose.driver} if pose.driver else {})}
+            **({"driver": pose.driver} if pose.driver else {}), **({"side": pose.side} if pose.side else {})}
 
 
 def _planned_row(index: int, stop: Any) -> dict[str, Any]:
