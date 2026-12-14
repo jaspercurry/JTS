@@ -50,6 +50,14 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
         "input_buffer_frames", "selected_input",
         "watchdog", "last_progress_age_ms", "pings_skipped",
     },
+    # Per-lane reads through `fanin_usbsink_input` / the validation route's
+    # lane lookup.
+    "jasper/mux.py": {"muted"},
+    "jasper/playback_state/source_state.py": {"source", "direct", "streaming", "rms_dbfs"},
+    "jasper/audio_routes/audio_validation_route.py": {
+        "inputs", "source", "resampler", "locked", "target_fill_frames",
+        "direct", "health", "device", "period_frames", "buffer_frames",
+    },
     # check_fanin_service
     "jasper/cli/doctor/audio_runtime_fanin.py": {
         "output", "pcm", "frames_written", "xrun_count",
@@ -130,7 +138,7 @@ def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, 
             return _resolve_read(node.args[0], env)
         if (
             isinstance(node.func, ast.Attribute)
-            and node.func.attr == "get"
+            and node.func.attr in {"get", "pop"}
             and node.args
             and isinstance(node.args[0], ast.Constant)
             and isinstance(node.args[0].value, str)
@@ -180,10 +188,18 @@ def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
         _walk_reads(child, env, out)
 
 
-def _python_status_paths(path: Path, roots: dict[str, str]) -> dict[str, set[tuple[str, ...]]]:
-    """Dotted paths a consumer reads, grouped by the daemon that emitted them."""
+def _python_status_paths(consumer: str, roots: dict[str, str]) -> dict[str, set[tuple[str, ...]]]:
+    """Dotted paths a consumer (``file`` or ``file::function``) reads, grouped
+    by the daemon that emitted them."""
+    rel, _, function = consumer.partition("::")
+    tree: ast.AST = ast.parse((REPO / rel).read_text())
+    if function:
+        tree = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function
+        )
     reads: set[tuple[str, ...]] = set()
-    _walk_reads(ast.parse(path.read_text()), {}, reads)
+    _walk_reads(tree, {}, reads)
     found: dict[str, set[tuple[str, ...]]] = {}
     for read in reads:
         daemon = roots.get(read[0])
@@ -192,8 +208,8 @@ def _python_status_paths(path: Path, roots: dict[str, str]) -> dict[str, set[tup
     return found
 
 
-#: consumer file -> where a STATUS payload ENTERS it -> the daemon that sent
-#: it. A root is a parameter/local name, or a zero-argument producer call
+#: consumer file (or ``file::function`` where the root name is reused) -> where
+#: a STATUS payload ENTERS it -> the daemon that sent it. A root is a parameter/local name, or a zero-argument producer call
 #: (`evidence.outputd_status()`), whose value is the whole payload.
 STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # `outputd` here is the raw payload of `_read_local_status(OUTPUTD_SOCKET)`.
@@ -225,6 +241,9 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # doctor/grouping.py only FORWARDS `evidence.outputd_status().payload`;
     # the keys are read here, under the parameter it forwards into.
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
+    "jasper/control/grouping_supervisor.py": {"status": "outputd"},
+    "jasper/cli/aec_init.py": {"status": "outputd"},
+    "jasper/control/state_aggregate.py::outputd_section": {"status": "outputd"},
 }
 
 #: (consumer, dotted path) -> why a read of a path no daemon emits stands.
@@ -241,14 +260,14 @@ STATUS_PATH_EXCEPTIONS: dict[tuple[str, str], str] = {
 def test_python_status_reads_match_the_rust_emitters_nesting():
     problems: list[str] = []
     for consumer_rel, roots in STATUS_PATH_CONSUMERS.items():
-        src = (REPO / consumer_rel).read_text()
+        src = (REPO / consumer_rel.partition("::")[0]).read_text()
         for root in roots:
             if root not in src:
                 problems.append(
                     f"contract pin stale: {consumer_rel} no longer names the "
                     f"STATUS payload {root!r} — update this test's roots"
                 )
-        found = _python_status_paths(REPO / consumer_rel, roots)
+        found = _python_status_paths(consumer_rel, roots)
         if not found:
             problems.append(
                 f"contract pin stale: no STATUS path resolves in "
@@ -272,7 +291,7 @@ def test_python_status_reads_match_the_rust_emitters_nesting():
 def test_status_path_exceptions_stay_accurate():
     for (consumer_rel, dotted), reason in STATUS_PATH_EXCEPTIONS.items():
         roots = STATUS_PATH_CONSUMERS[consumer_rel]
-        found = _python_status_paths(REPO / consumer_rel, roots)
+        found = _python_status_paths(consumer_rel, roots)
         path = tuple(dotted.split("."))
         daemons = [d for d, paths in found.items() if path in paths]
         assert daemons, (
