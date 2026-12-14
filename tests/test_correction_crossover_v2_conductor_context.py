@@ -47,6 +47,12 @@ from tests.test_active_speaker_crossover_preview import _research as preview_res
 from tests.test_active_speaker_profile import _three_way_preset
 from tests.test_rear_output_foundation import _rear_pair
 from jasper.active_speaker.crossover_preview import build_crossover_preview
+from jasper.active_speaker.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.candidate_parts import candidate_from_design_draft
+from jasper.active_speaker.crossover_v2.programs import excitation_from_context
+from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph, park_muted_outputs
+from jasper.active_speaker.program_admission import readmit_summed_program_from_wav
+from jasper.audio_measurement.program import write_program_wav
 
 _TWO_WAY_GROUP = [{
     "id": "mono",
@@ -738,3 +744,24 @@ def test_every_output_of_a_role_is_judged_not_the_first_and_last_alone(monkeypat
         v2ctx.resolve_conductor_context(status, topology=_topology(HIFIBERRY_DAC8X.id, 8))
 
     assert refused.value.evidence["outputs"] == {"fp-tweeter": -30.0, "a:tweeter": -40.0, "b:tweeter": -30.0}
+
+
+def test_the_session_map_of_a_two_sided_speaker_admits_a_whole_speaker_take(monkeypatch, tmp_path):
+    """ADR-0478: the map this function makes (one entry per role) and the play-time
+    admission of a take that plays the whole speaker meet; each output is judged."""
+    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", _REAL_RESOLVE_PRESET)
+    topology, view, status = stereo_declaration()
+    context = _open_with_real_readers(monkeypatch, topology, view, status)
+    profile = MeasurementGraphProfile(context.preset, topology, context.role_channels, "hw:Lab",
+                                      confirmed_protection_sections(context.safety_profile, context.role_targets))
+    graph = park_muted_outputs(compile_tuning_graph(profile, candidate_from_design_draft(topology, view)))
+    program = replace(excitation_from_context(context), session_volume_db=-20.0).verify_program(courtesy_prelude=True)
+    write_program_wav(tmp_path / "take.wav", program)
+    admission = readmit_summed_program_from_wav(
+        program, tmp_path / "take.wav", graph_yaml=graph, topology=topology, safety_profile=context.safety_profile,
+        role_targets=context.role_targets, session_volume_db=-20.0,
+    )
+    assert len(context.role_targets) == 2
+    assert admission.allowed, admission.to_dict()
+    assert {segment.role for segment in admission.segments} == {
+        target["target_id"] for target in active_driver_targets(topology)}

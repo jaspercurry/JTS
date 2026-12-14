@@ -19,7 +19,8 @@ from jasper.active_speaker.measurement_emit import (
     MeasurementGraphProfile, compile_tuning_graph, emit_measurement_graph, measurement_graph_evidence,
 )
 from jasper.active_speaker.measurement_programs import (
-    RUNNABLE_PROGRAMS, available_presets, prescription_sections, programs_for_topology, run_preset, trial_preset,
+    RUNNABLE_PROGRAMS, available_presets, near_field_drivers, offered_here, prescription_sections,
+    programs_for_topology, run_preset, trial_preset,
 )
 from jasper.active_speaker.plan_run import prepare_plan_captures
 from jasper.active_speaker.preflight import preflight
@@ -28,7 +29,7 @@ from jasper.active_speaker.program_admission import readmit_program_from_wav, re
 from jasper.audio_measurement.program import BASE_STIMULUS_PEAK_DBFS, RoleBand, write_program_wav
 from jasper.web.correction_run_host import compose_plan_program
 from tests.test_active_speaker_excitation_safety_plan import _profile_and_targets as _three_way_safety
-from tests.test_active_speaker_profile import _three_way_preset
+from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset
 from tests.test_active_speaker_program_admission import _profile_and_targets
 from tests.test_crossover_v2_tuning_scope import _trial_candidate
 from tests.test_preflight import ready_facts
@@ -68,12 +69,13 @@ def speaker(request, tmp_path_factory):
         preset = ActiveSpeakerPreset.from_mapping(_three_way_preset('mono'))
     else:
         topology, safety, targets = _profile_and_targets(
-            rear=name == 'cardioid', passive=name == 'one_way_passive',
+            rear=name == 'cardioid', passive=name.startswith('one_way'), layout=name.partition('-')[2] or 'mono',
             woofer_floor=40, woofer_measurement_floor=60, woofer_highpass=40,
             woofer_upper=20000 if name == 'one_way_passive' else 4000, max_sweep_duration_s=4,
             tweeter_peak=None, sensitivities=SENSITIVITIES,
         )
-        preset = _rear_pair('mono')[0] if name == 'cardioid' else resolve_capture_preset(topology)
+        preset = (_rear_pair('mono')[0] if name == 'cardioid' else ActiveSpeakerPreset.from_mapping(
+            _two_way_preset('stereo')) if name == 'two_way_active-stereo' else resolve_capture_preset(topology))
     roles = required_driver_roles(preset.way_count)
     bands, caps, durations = [], {}, {}
     for channel, role in enumerate(roles):
@@ -158,6 +160,21 @@ def test_every_program_on_every_layout(speaker, row):
     candidates = ((fingerprint,) if selected.regime == 'branches' else
                   ('base', fingerprint) if selected.purpose == 'rear' else ())
     assert _outcome(speaker, selected, candidates) == ({('plan_refused', code)} if code else {('pass',)})
+
+
+@pytest.mark.parametrize('speaker,presets', [
+    ('two_way_active-stereo', {'branches/express', 'room/seat', 'speaker/mark', 'tournament/express'}),
+    ('one_way_passive-stereo', {'room/seat'}),
+], indirect=['speaker'])
+def test_a_speaker_with_two_sides_plays_every_take_it_is_offered(speaker, presets):
+    """Each take that plays the whole speaker is admitted output by output (ADR-0478)."""
+    programs, drivers = programs_for_topology(speaker.topology), near_field_drivers(speaker.topology)
+    offered = [run_preset(preset_id) for preset_id in available_presets()
+               if offered_here(run_preset(preset_id), programs=programs, targets=drivers)]
+    assert {selected.preset for selected in offered} == presets
+    for selected in offered:
+        candidates = (speaker.candidate.fingerprint,) if selected.regime == 'branches' else ()
+        assert _outcome(speaker, selected, candidates) == {('pass',)}, selected.preset
 
 
 @pytest.mark.parametrize('speaker', ['cardioid'], indirect=True)
