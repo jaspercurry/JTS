@@ -92,7 +92,8 @@ How to use them:
 ## Where the person puts the microphone
 
 Tell the person exactly where, in words they can follow. Give them the
-measurement page link that `measure` returns; it prompts each spot.
+measurement page link that `measure` returns; it prompts each spot, and the
+person presses its button when the microphone is there.
 
 **The mark (on axis).** Microphone at the declared distance and height.
 Ask for quiet. With the microphone arm, the run owns the arm: never start a

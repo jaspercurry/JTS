@@ -37,9 +37,8 @@ before you write that stage's section.
 - Start every session with `status`. It reads the speaker's records and says
   where each stage stands and what to call next. Keep nothing in your head
   that must last: the speaker holds it.
-- When `status` names a `setup` call with `person`, the person gives the data
-  first: the microphone's model and serial, or its calibration file; the two
-  heights and the distance.
+- A `setup` call with `person` needs the person's data first: the
+  microphone's model and serial or calibration file, two heights, a distance.
 - Write a `note` at each decision and at the end of a session, so that the
   next session starts from `status`.
 - Measuring is temporary playback. Banking a round adopts nothing. Saving a
@@ -100,7 +99,7 @@ Code holds these. Never try to work around one; tell the person instead.
 | `status` | Where things stand: each stage, the applied tune, the next calls | No |
 | `plan` | The runs this speaker can measure now: spots, takes, minutes | No |
 | `measure` | Start a run, or a trial of a saved tune (`--tune`) | Yes: the person says yes first |
-| `wait` | Wait for the run, confirm a placement (`--placed`), or stop it | `--placed` starts the next takes: only after the person says the microphone is there |
+| `wait` | Wait for the run, or stop it. `plan`'s `parameters.mover`: `human`, the person presses the button at each spot on the `link` page of `measure`; `confirmed`, `wait --placed` | At the press, or at `--placed` after the person's word |
 | `facts` | A round's measured facts, one stage at a time | No |
 | `view` | One question about a round, one small answer | No |
 | `schema` | What a document may hold: fields, limits, advisory thresholds, an example | No |
@@ -150,8 +149,7 @@ costs the person far more than a take.
   and how loud, or what will change. Normal speaker, no declared cap: the
   probe steps up from -60 dBFS (-12 at most) until the seat reads 74 dB SPL;
   the run stops at 85 dB SPL.
-- Ask for quiet during a take. They say when the microphone is placed. If
-  they must leave mid-run, stop the run.
+- Ask for quiet during a take. If they must leave mid-run, stop the run.
 - After an apply, ask them to listen to music they know, at their normal
   level. Ask: is the bass even from note to note? Is the voice clear, not
   harsh or boxy? Does anything boom, ring or pump? On a cardioid speaker the
