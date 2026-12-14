@@ -24,6 +24,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) | The gating-v2 and room-correction regime plans are archived; D5's boost evidence lives in `room_limits.py` | accepted; its archive folder deleted by 0457; §2 superseded by 0461 |
 | [0378](0378-lock-the-test-environment-recurrence-pin.md) | Lock the existing test-environment setup recurrence pin | accepted |
 | [0453](0453-the-2026-12-08-cleanup-review-is-closed.md) | The 2026-12-08 clean-up review is closed: its owner rulings stand (chip AEC only, one input path, one echo-cancel reader, no wake corpus, Live kept with its talk-over cut on, dual Apple DAC trimmed, one web server, multiroom parked, cardioid untouched); open work lives on its `audit` tracking issue | accepted |
+| [0489](0489-a-package-is-a-subject-and-web-control-and-cli-are-shells.md) | A package is a subject; `web`, `control` and `cli` are shells: the bucket packages dissolve into `volume`, `camilla`, `route` and `output`; one owner per fact, inside its subject's package; `platform` is plumbing only; the layers contract ranks every package; a move carries its tests and no shim; the tuning engine keeps its shape until after the first real session | accepted |
 
 ## Deploy, install & system
 
@@ -40,7 +41,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0234](0234-detected-hardware-is-used-automatically.md) | Detected hardware is used automatically; only undetectable hardware gets a toggle | amended by 0448 |
 | [0235](0235-attached-hardware-one-owner-per-fact-and-no-facts-in-shell.md) | Attached hardware has one owner per fact, and the shell holds no hardware facts | accepted |
 | [0241](0241-the-install-runs-as-a-transient-unit-and-the-deploy-exits-on-its-status.md) | The install runs as a transient unit and the deploy exits on its status | accepted |
-| [0242](0242-post-deploy-health-is-the-core-doctor-run-in-a-transient-unit.md) | Post-deploy health is the core doctor, run in a transient unit | accepted |
+| [0242](0242-post-deploy-health-is-the-core-doctor-run-in-a-transient-unit.md) | Post-deploy health is the core doctor, run in a transient unit | amended by 0488 |
 | [0248](0248-post-deploy-health-gates-the-deploy.md) | Post-deploy health gates the deploy | accepted |
 | [0252](0252-the-python-tree-publishes-from-a-staging-path.md) | The Python tree publishes from a staging path | accepted |
 | [0315](0315-hardware-tier-and-direct-updates.md) | Hardware tier and direct updates | accepted |
@@ -214,6 +215,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0350](0350-agents-change-settings-through-the-owner-function-and-jasper-settings.md) | Agents change settings through the owner function and `jasper-settings` | accepted |
 | [0372](0372-a-remote-mic-is-armed-only-after-its-adapter-runs.md) | A remote mic is armed only after its adapter runs | accepted |
 | [0451](0451-the-lan-is-the-trust-boundary.md) | The LAN is the trust boundary: no login, no control token; the Host / Origin / Fetch-Metadata guard and wizard CSRF stay, and a paired speaker's `/grouping/set` keeps the household credential | accepted |
+| [0488](0488-the-doctors-report-is-a-contract.md) | The doctor's report is a contract: a row has `id`, `module`, `evidence`, `remedy` and `unit`; a check whose needed row failed is `skipped` with `blocked_by`, so failing rows are root causes; the doctor reads and reports and never heals; a threshold lives in one Python `snapshot()` owner and every surface projects it; `--core` keeps every probe | accepted; extends 0233, 0270; amends 0242 |
 
 ## Web & UI
 
