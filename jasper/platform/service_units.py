@@ -6,14 +6,19 @@
 
 jasper-control's samplers and jasper-doctor read unit
 state through here, sharing one roster and one parser (ADR-0233 rule 1).
-Stdlib only: the doctor imports this on every run.
+No third-party imports: the doctor imports this on every run.
 """
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import time
 from typing import Any, Mapping, Sequence
+
+from jasper.platform.log_event import log_event
+
+logger = logging.getLogger(__name__)
 
 JASPER_VOICE_SERVICE = "jasper-voice.service"
 OUTPUTD_SERVICE = "jasper-outputd.service"
@@ -308,6 +313,78 @@ def run_systemctl(
         check=False,
         timeout=timeout,
     )
+
+
+def _change_step(
+    args: Sequence[str], *, executable: str, timeout: float | None,
+) -> int:
+    try:
+        rc = run_systemctl(
+            args, executable=executable, timeout=timeout, capture_output=False,
+            quiet=args[0] == "reset-failed",
+        ).returncode
+    except OSError:
+        rc = 127
+    except subprocess.TimeoutExpired:
+        rc = 124
+    if rc != 0:
+        log_event(
+            logger, "service_units.change_failed", command=" ".join(args),
+            rc=rc, level=logging.WARNING,
+        )
+    return rc
+
+
+# The door for a deliberate change of a unit's state (ADR-0487 decision 6). An
+# OFF path stops (blocking), then resets, so the unit ends `inactive` and the
+# recovery sweep leaves it off. A failure path never calls this (ADR-0409).
+# The start doors serve the sites that reset before a start. Each returns the
+# verb's exit code (127: no systemctl, 124: timed out) and never raises.
+# `timeout` bounds the verb; None leaves it to the caller unit's TimeoutStartSec.
+def _reset(units: Sequence[str], executable: str) -> None:
+    _change_step(
+        ["reset-failed", *units], executable=executable,
+        timeout=SYSTEMCTL_TIMEOUT_SEC,
+    )
+
+
+def _start_door(
+    verb: str, units: Sequence[str], *, no_block: bool, timeout: float | None,
+    executable: str,
+) -> int:
+    _reset(units, executable)
+    action = ["--no-block", verb, *units] if no_block else [verb, *units]
+    return _change_step(action, executable=executable, timeout=timeout)
+
+
+def restart_for_change(
+    unit: str, *more: str, no_block: bool = False,
+    timeout: float | None = SYSTEMCTL_TIMEOUT_SEC, executable: str = "systemctl",
+) -> int:
+    return _start_door(
+        "restart", (unit, *more), no_block=no_block, timeout=timeout,
+        executable=executable,
+    )
+
+
+def start_for_change(
+    unit: str, *more: str, no_block: bool = False,
+    timeout: float | None = SYSTEMCTL_TIMEOUT_SEC, executable: str = "systemctl",
+) -> int:
+    return _start_door(
+        "start", (unit, *more), no_block=no_block, timeout=timeout,
+        executable=executable,
+    )
+
+
+def stop_for_change(
+    unit: str, *more: str, timeout: float | None = SYSTEMCTL_TIMEOUT_SEC,
+    executable: str = "systemctl",
+) -> int:
+    units = (unit, *more)
+    rc = _change_step(["stop", *units], executable=executable, timeout=timeout)
+    _reset(units, executable)
+    return rc
 
 
 class JournalctlUnavailable(Exception):

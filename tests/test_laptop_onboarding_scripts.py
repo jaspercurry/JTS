@@ -783,7 +783,6 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
 
     @staticmethod
     def _launch_line(fake: FakeRemote) -> str:
-        """The recorded launch call, with the log's %q escaping removed."""
         return next(
             c
             for c in fake.calls().replace("\\", "").splitlines()

@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The shared systemd EnvironmentFile helper (jasper.platform.env_file)."""
-
 from __future__ import annotations
 
 import pytest

@@ -8,7 +8,7 @@ import os
 import math
 from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
-from typing import Any
+from typing import Any, Literal
 
 from jasper.service_state import home_assistant as _ha_env
 from jasper.service_state import volume_persistence as _volume_persistence
@@ -45,6 +45,7 @@ from .voice.catalog import (
     default_extra_value,
     default_model_id,
     default_voice_id,
+    provider_by_id,
 )
 from .voice.input_policy import (
     normalize_openai_noise_reduction,
@@ -679,17 +680,18 @@ class Config:
                 "hostname) and pick a provider. The wizard writes "
                 f"{VOICE_PROVIDER_ENV_PATH} for you.",
             )
-        if provider not in VALID_PROVIDER_IDS:
+        entry = provider_by_id(provider)
+        if entry is None:
             raise VoiceProviderNotConfigured(
                 f"unsupported JASPER_VOICE_PROVIDER={provider!r}; expected "
                 f"one of: {', '.join(sorted(VALID_PROVIDER_IDS))}"
             )
-        # Only the active provider's API key is required. Each provider
-        # block's other env vars have sensible defaults, so the user
-        # only needs to set the key + provider to switch backends.
-        gemini_key = _env("GEMINI_API_KEY", required=(provider == "gemini"))
-        openai_key = _env("OPENAI_API_KEY", required=(provider in {"openai", "openai_live"}))
-        grok_key = _env("XAI_API_KEY", required=(provider == "grok"))
+        # Only the active provider's API key is required; every other
+        # provider setting has a default.
+        _env(entry.key_env, required=True)
+        gemini_key = _env("GEMINI_API_KEY")
+        openai_key = _env("OPENAI_API_KEY")
+        grok_key = _env("XAI_API_KEY")
         # Speaker hostname is the single source of truth for "where do
         # other devices reach this speaker?" — read first so URL
         # defaults below can derive from it.
@@ -727,10 +729,12 @@ class Config:
     def openai_live_api_key(self) -> str:
         return self.openai_api_key
 
-    def voice_model_for(self, provider: str) -> str:
-        """Model name this config resolves for ``provider``, or "" for an
-        unknown provider id. The one provider→model mapping: a new
-        provider's model resolution lives here and nowhere else.
+    def provider_setting(
+        self, provider: str, field: Literal["api_key", "model", "voice"],
+    ) -> str:
+        """``field`` ("api_key", "model" or "voice") for a catalog provider
+        id, or "" for an unknown id. Each provider's fields here are named
+        ``<provider id>_<field>``.
 
         Reads THIS process's own environment, where a calling-shell
         export of e.g. ``JASPER_GEMINI_MODEL`` outranks both
@@ -742,19 +746,16 @@ class Config:
         ``jasper.voice.provider_state.read_active_model_from_env_files``
         instead, which merges the same files without touching
         ``os.environ`` (issue #3133)."""
-        return {
-            "gemini": self.gemini_model,
-            "openai": self.openai_model,
-            "openai_live": self.openai_live_model,
-            "grok": self.grok_model,
-        }.get(provider, "")
+        if provider not in VALID_PROVIDER_IDS:
+            return ""
+        return str(getattr(self, f"{provider}_{field}"))
 
     @property
     def active_voice_model(self) -> str:
         """Model name configured for the active provider, or "" for an
         unset/unknown provider. Used by the daemon whose environment
         defines "active" — jasper-voice, restarted on every switch."""
-        return self.voice_model_for(self.voice_provider)
+        return self.provider_setting(self.voice_provider, "model")
 
     @property
     def weather_prompt_location(self) -> str:

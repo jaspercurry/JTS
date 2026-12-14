@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.wake_events.WakeEventStore."""
 from __future__ import annotations
 
 import asyncio
@@ -36,7 +35,6 @@ from ._async_wait import wait_signalled
 
 @pytest.fixture
 def store(tmp_path: Path) -> WakeEventStore:
-    """Fresh store rooted at a tmp dir; opened, ready for writes."""
     s = WakeEventStore(tmp_path)
     s.open()
     yield s
@@ -944,7 +942,6 @@ def test_open_survives_a_prune_it_cannot_run(tmp_path: Path, caplog):
 async def _seed_event(
     store: WakeEventStore, event_id: str, ts_utc: str | None = None,
 ) -> None:
-    """Insert a minimal wake_event row with a controllable ts_utc."""
     await store.begin_event(
         event_id=event_id,
         trigger_kind="fire_aec_on",

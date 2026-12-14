@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pins for the `:9891` datagram parse that `scripts/jasper-pipe-probe` uses."""
 from __future__ import annotations
 
 import struct
@@ -14,8 +13,6 @@ _FRAMES_PER_PKT = 128
 
 
 def _payload(peak_sample: int, *, frames: int = _FRAMES_PER_PKT) -> bytes:
-    """One S16LE stereo payload of `frames` frames, loudest sample `peak_sample`."""
-
     samples = [0] * (frames * 2)
     samples[0] = peak_sample
     return struct.pack(f"<{frames * 2}h", *samples)

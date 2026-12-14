@@ -540,8 +540,8 @@ class BaseLiveConnection:
     """The connection lifecycle every provider drives identically.
 
     `jasper.voice.session.LiveConnection` documents the daemon-facing
-    surface; `_supervisor.SupervisedConnection` names what the shared
-    reconnect loop reads off the members below.
+    surface; `_supervisor` drives the reconnect loop off the members
+    below.
     """
 
     PROVIDER_NAME: str = ""
@@ -1063,17 +1063,18 @@ class BaseLiveConnection:
     # ------------------------------------------------------------------
 
     async def _open_session_attempt(self) -> None:
-        """See `_supervisor.SupervisedConnection._open_session`."""
+        """One session open; `_open_session` wraps it."""
         raise NotImplementedError
 
     async def _teardown_session(self) -> None:
-        """See `_supervisor.SupervisedConnection`."""
         raise NotImplementedError
 
     def _on_reconnect_attempt_failed(
         self, exc: Exception, attempt: int, transient: bool,
     ) -> None:
-        """See `_supervisor.SupervisedConnection`."""
+        """One failed reopen: log the provider's own diagnosis, and drop
+        whatever session state the failure may have invalidated so the
+        next attempt starts from something the provider will accept."""
         log_event(
             self._logger,
             "provider.reconnect_attempt_failed",

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the shared STATUS-socket reader."""
 from __future__ import annotations
 
 import json
@@ -25,8 +24,6 @@ _IMPORTED_FIXTURES = (_short_sock_path_fixture,)
 
 
 def _serve_once(sock_path: str, reply: bytes, *, expect_request: bytes = b"STATUS\n") -> threading.Thread:
-    """Accept one connection on `sock_path`, read the request, send `reply`."""
-
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(sock_path)
     server.listen(1)
@@ -217,7 +214,6 @@ def _call_audio_validation(sock_path: Path) -> dict | None:
 
 
 def _run_on_daemon_thread(call, sock_path: Path, *, join_timeout: float):
-    """Run `call(sock_path)` on a daemon thread; return (finished, result)."""
     box: list[object] = []
     thread = threading.Thread(target=lambda: box.append(call(sock_path)), daemon=True)
     thread.start()

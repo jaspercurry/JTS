@@ -178,7 +178,6 @@ class _Recorder(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def control_stub():
-    """A stub jasper-control that records what the hook posted."""
     _Recorder.posts = []
     _Recorder.times = []
     _Recorder.statuses = []
@@ -272,7 +271,6 @@ def test_hook_releases_its_lock_so_the_next_message_is_not_dropped(
 
 
 def _db_for(percent: float) -> str:
-    """The dB shairport hands the hook for a sender slider at `percent`."""
     db = _AIRPLAY_DB_MIN + (_AIRPLAY_DB_MAX - _AIRPLAY_DB_MIN) * percent / 100
     return f"{db:.6f}"
 

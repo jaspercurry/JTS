@@ -41,8 +41,6 @@ FRAMES = [
 
 
 class _FakeSock:
-    """Records sendto payloads; refuses the attempt numbers in `refuse`."""
-
     def __init__(self, refuse: frozenset[int] = frozenset()) -> None:
         self.refuse = refuse
         self.attempts = 0

@@ -26,7 +26,6 @@ FORMAT_JS = SYSTEM_JS / "format.js"
 
 
 def _psi_bounds() -> tuple[float, float]:
-    """The dashboard's ``(warn, danger)`` PSI bounds, read from the JS itself."""
     found = re.search(
         r"toneForPercent\(psi,\s*([\d.]+),\s*([\d.]+)\)", FORMAT_JS.read_text()
     )

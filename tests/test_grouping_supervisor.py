@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.control.grouping_supervisor."""
 from __future__ import annotations
 
 import logging
@@ -48,8 +47,6 @@ NOT_ARMED = {"dac_content": {"enabled": False}}
 
 
 class _FakeSupervisor(GroupingSupervisor):
-    """Drives `_tick` with scripted config/status/binding/kick outcomes."""
-
     def __init__(self, **kw) -> None:
         super().__init__(
             interval_sec=0.0,

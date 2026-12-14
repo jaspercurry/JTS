@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Keep the canonical audio-slice inventory aligned with systemd truth."""
-
 from pathlib import Path
 import re
 

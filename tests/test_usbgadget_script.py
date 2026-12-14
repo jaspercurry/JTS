@@ -1124,7 +1124,6 @@ _FAKE_STOCK_MODULE = (
 
 
 def _write_python_shim(path: Path, body: str) -> None:
-    """A fake PATH executable, in Python to sidestep shell-quoting entirely."""
     path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
     path.chmod(0o755)
 
@@ -1137,7 +1136,6 @@ def _fake_modules_tree(
     dep_style: str = "relative",
     preexisting_override: bool = False,
 ) -> dict[str, Path]:
-    """A temp /lib/modules/<kver> tree for the name-patch script."""
     kver = os.uname().release
     modules_root = tmp_path / "modules"
     moddir = modules_root / kver
@@ -1178,7 +1176,6 @@ def _name_patch_env(
     depmod_rc: int = 0,
     inflate_override_size: bool = False,
 ) -> dict:
-    """PATH shims + env for a hermetic name-patch run."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     depmod_ran = tmp_path / "depmod-ran"

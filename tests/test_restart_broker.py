@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the privileged restart broker."""
 from __future__ import annotations
 
 import json
@@ -341,7 +340,6 @@ _HANDLER_ACTIVITY = {"entered": 0, "crashed": 0}
 
 @pytest.fixture(autouse=True)
 def _watch_broker_handler_activity(monkeypatch):
-    """Count handler entries and handler crashes (see above)."""
     _HANDLER_ACTIVITY.update(entered=0, crashed=0)
     real_handle = restart_broker._BrokerHandler.handle
     real_handle_error = restart_broker._BrokerServer.handle_error
@@ -380,7 +378,6 @@ def _transient_broker_cause(exc: BaseException) -> BaseException | None:
 
 
 def _retry_transient_broker_io(call):
-    """Run `call`, retrying only a transient connection failure."""
     last_exc: BaseException | None = None
     for attempt in range(_BROKER_CONNECT_RETRIES + 1):
         before = dict(_HANDLER_ACTIVITY)
@@ -421,8 +418,6 @@ def _request_restart_retrying_transient_failures(*args, **kwargs):
 
 
 def _forbid_silent_direct_fallback(monkeypatch):
-    """Make `manage_units`' root fallback impossible to take silently."""
-
     def direct_is_forbidden(verb, units, **kwargs):
         pending = sys.exc_info()[1]
         if isinstance(pending, restart_broker.BrokerUnavailable):

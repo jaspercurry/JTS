@@ -20,30 +20,8 @@
 //      button), and a later plain setStatus clears the stale link.
 
 import assert from "node:assert/strict";
-import { crossoverMainModule, elementWithLiveText as element } from "./_dom.mjs";
+import { CROSSOVER_IDS as ids, crossoverMainModule, elementWithLiveText as element } from "./_dom.mjs";
 
-const ids = [
-  "crossover-verdict",
-  "crossover-applied",
-  "crossover-steps",
-  "crossover-nudges",
-  "crossover-review",
-  "crossover-review-body",
-  "crossover-action",
-  "crossover-capture",
-  "crossover-walk",
-  "crossover-units-imperial",
-  "crossover-units-metric",
-  "crossover-walk-progress",
-  "crossover-walk-diagram",
-  "crossover-walk-caption",
-  "crossover-walk-headline",
-  "crossover-walk-detail",
-  "crossover-walk-action",
-  "crossover-capture-status",
-  "crossover-capture-stop",
-  "capture-status",
-];
 globalThis.setTimeout = () => 1;
 globalThis.clearTimeout = () => {};
 globalThis.window = { addEventListener() {} };

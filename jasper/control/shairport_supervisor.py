@@ -383,9 +383,10 @@ class ShairportSupervisor:
 
         Returns False, never raises, on a broker refusal or nonzero
         systemctl result — the caller must not count that as a restart.
+        A wedge restart does not reset the failed state (ADR-0487 decision 1).
         """
         result = await asyncio.to_thread(
-            restart_broker.reset_then_manage,
+            restart_broker.manage_units,
             SHAIRPORT_SYNC_SERVICE, "nqptp.service",
             verb="restart",
             reason="shairport_supervisor",

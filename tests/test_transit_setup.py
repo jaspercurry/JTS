@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the transit setup wizard at /assistant/transit/."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -402,7 +401,6 @@ def wizard_server(tmp_path: Path, monkeypatch):
 
 
 def _post(url: str, form: dict) -> urllib.request.addinfourl:
-    """POST that handles the CSRF round-trip transparently."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 

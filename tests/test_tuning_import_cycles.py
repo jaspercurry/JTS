@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The largest import cycle through the tuning code only shrinks."""
-
 from __future__ import annotations
 
 import sys
@@ -17,7 +15,6 @@ LARGEST_TUNING_CYCLE = 0
 
 
 def _cycles(graph: grimp.ImportGraph) -> list[set[str]]:
-    """Strongly connected components of more than one module (Tarjan)."""
     order: dict[str, int] = {}
     low: dict[str, int] = {}
     stack: list[str] = []

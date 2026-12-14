@@ -64,7 +64,6 @@ def test_the_grouping_confd_declares_exactly_one_pcm_and_it_is_the_grouping_ring
 
 
 def _strip_conf_comments(text: str) -> str:
-    """Drop ``#``-to-end-of-line comments that are not inside a quoted string."""
     out: list[str] = []
     in_quote = False
     in_comment = False
@@ -363,7 +362,6 @@ def test_the_installer_ships_the_grouping_confd():
 
 
 def _ring_liveness_window_sec() -> float:
-    """The secondary guard's window, from the generated ring ABI."""
     return ring_abi()["writer_liveness_timeout_ns"] / 1_000_000_000.0
 
 

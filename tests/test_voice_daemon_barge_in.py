@@ -15,8 +15,6 @@ from tests._wake_loop import wake_loop_for_tests
 
 
 class _SpyTurn:
-    """LiveTurn stand-in exposing just the barge-in + forward surface."""
-
     def __init__(
         self,
         *,
@@ -60,8 +58,6 @@ class _SpyTurn:
 
 
 class _FixedVad:
-    """Silero stand-in returning a fixed probability + a predict counter."""
-
     def __init__(self, score: float) -> None:
         self.score = score
         self.predict_calls = 0
@@ -75,7 +71,6 @@ class _FixedVad:
 
 
 def _playback_loop(*, score: float, active: bool, ref_ok: bool = True):
-    """A WakeLoop parked mid-playback (``_input_ended`` set)."""
     from jasper.voice.turn_lifecycle import State
 
     wl = wake_loop_for_tests()
@@ -222,8 +217,6 @@ def _continuous_loop(*, score: float = 0.9, ref_ok: bool = True):
 
 
 async def _drive_sustained_speech(wl) -> None:
-    """Two frames either side of the sustained-arming window."""
-
     await wl._handle_session_frame(silent_frame())
     wl._turns.input.speech.run_started_at -= SUSTAINED_SPEECH_TO_ARM_SEC + 0.05
     await wl._handle_session_frame(silent_frame())

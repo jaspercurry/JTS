@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guards that the memory-diet lazy-imports stay lazy."""
 from __future__ import annotations
 
 import ast
@@ -56,7 +55,6 @@ _OPENWAKEWORD_SKIP_REASON = (
 
 
 def _run_probe(probe: str) -> dict[str, bool]:
-    """Run `probe` in a fresh subprocess; parse `key=true|false` lines."""
     out = subprocess.check_output(
         [sys.executable, "-c", probe],
         stderr=subprocess.STDOUT,
@@ -132,7 +130,6 @@ def _imports_openwakeword(node: ast.AST) -> bool:
 
 
 def _guard_call_lines(body: list[ast.stmt]) -> list[int]:
-    """Lines of bare `ensure_openwakeword_import_safe()` statements in `body`."""
     lines: list[int] = []
     for stmt in body:
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
@@ -152,7 +149,6 @@ def _guard_call_lines(body: list[ast.stmt]) -> list[int]:
 def _collect_openwakeword_sites(
     body: list[ast.stmt], out: list[tuple[int, bool]],
 ) -> None:
-    """Attribute every openwakeword import in `body` to this guard scope."""
     guard_lines = _guard_call_lines(body)
     first_guard = min(guard_lines) if guard_lines else None
 
@@ -218,7 +214,6 @@ def _sites_in(root: Path, paths: list[Path]) -> list[tuple[str, int, bool]]:
 
 
 def _openwakeword_import_sites(root: Path) -> list[tuple[str, int, bool]]:
-    """Every openwakeword import outside the named exclusions, with guard status."""
     return _sites_in(root, _scanned_python_files(root))
 
 
@@ -736,8 +731,6 @@ def _update_dependency(node: ast.Call) -> str | None:
 
 
 class _ImportTimeDependencyStubVisitor(ast.NodeVisitor):
-    """Find supported dependency stubs on Python import-definition surfaces."""
-
     def __init__(self, mutating_helpers: set[str]) -> None:
         self._mutating_helpers = mutating_helpers
         self.lines: list[int] = []
