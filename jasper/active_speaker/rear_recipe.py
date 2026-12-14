@@ -61,20 +61,14 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     A brief of the wrong shape raises :class:`BriefRefused`.
     """
     brief = _brief(brief or {})
-    missing = rear_recipe_undeclared(geometry, brief) + (["sides"] if sides is None and "r" not in brief else [])
-    if missing:
+    seat_deg = DEFAULT_SEAT_ANGLE_DEGREES[sides] if sides is not None else None
+    path_m = brief["path_m"] if "path_m" in brief else _declared_path_m(geometry)
+    r = brief["r"] if "r" in brief else _declared_r(geometry, seat_deg)
+    if path_m is None or r is None:
+        missing = rear_recipe_undeclared(geometry, brief) + (["sides"] if sides is None and "r" not in brief else [])
         return unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": missing})
     declared = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")}
-    seat_deg = DEFAULT_SEAT_ANGLE_DEGREES[sides] if sides is not None else None
-    path_m = brief.get("path_m")
-    if path_m is None:
-        width, height, depth = (declared[name] for name in _CABINET)
-        path_m = depth + BAFFLE_FACTOR * math.sqrt(4.0 * width * height / math.pi)
-    path_m = round(path_m, 4)
-    r = brief.get("r")
-    if r is None:
-        r = max(MIN_PATTERN_FACTOR, _cos(declared["toe_in_degrees"], seat_deg))
-    r = round(r, 4)
+    path_m, r = round(path_m, 4), round(r, 4)
     speed = DEFAULT_SOUND_SPEED_M_S
     handover_hz = float(brief.get("handover_hz", DEFAULT_HANDOVER_HZ))
     top_hz = round(brief.get("top_hz", min(MAX_TOP_HZ, speed / (TOP_FACTOR * path_m * (1.0 + r)))), 4)
@@ -135,6 +129,20 @@ def _brief(raw: Mapping[str, Any]) -> dict[str, float]:
         if key in _POSITIVE_BRIEF_KEYS and value <= 0:
             raise BriefRefused(key, f"{key} must be above 0", {"value": value, "limit": 0})
     return {key: float(value) for key, value in raw.items()}
+
+
+def _declared_path_m(geometry: DeclaredGeometry | None) -> float | None:
+    if geometry is None or geometry.cabinet_width_m is None or geometry.cabinet_height_m is None \
+            or geometry.cabinet_depth_m is None:
+        return None
+    return geometry.cabinet_depth_m + BAFFLE_FACTOR * math.sqrt(
+        4.0 * geometry.cabinet_width_m * geometry.cabinet_height_m / math.pi)
+
+
+def _declared_r(geometry: DeclaredGeometry | None, seat_deg: float | None) -> float | None:
+    if geometry is None or geometry.toe_in_degrees is None or seat_deg is None:
+        return None
+    return max(MIN_PATTERN_FACTOR, _cos(geometry.toe_in_degrees, seat_deg))
 
 
 def _cos(toe_in_degrees: float, seat_angle_degrees: float) -> float:
