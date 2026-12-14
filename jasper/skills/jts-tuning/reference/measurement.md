@@ -44,7 +44,7 @@ unknown, not zero and not a defect.
   disagree.
 - A retake that cannot change the answer is wasted sound.
 - A failure whose answer names no cause: read
-  `sudo /opt/jasper/.venv/bin/jasper-doctor --json` before you guess.
+  `sudo /opt/jasper/.venv/bin/jasper-doctor --probe --json` before you guess.
 
 ## The gate and the trusted floor
 

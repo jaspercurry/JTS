@@ -156,7 +156,7 @@ bash scripts/tail-pi-logs.sh                      # live tail all units
 On the speaker:
 
 ```sh
-sudo /opt/jasper/.venv/bin/jasper-doctor          # codified smoke tests
+sudo /opt/jasper/.venv/bin/jasper-doctor --probe  # codified smoke tests
 curl -s http://<hostname>.local:8780/state        # jasper-control's own posture
 ```
 
