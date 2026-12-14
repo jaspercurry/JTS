@@ -177,7 +177,7 @@ def _active_wifi_connection(nmcli: str) -> tuple[str | None, str | None]:
         return None, None
     return active_wifi_connection(proc.stdout)
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_wifi_regdom() -> CheckResult:
     """Verify the configured global WLAN regulatory country is known.
 
@@ -222,7 +222,7 @@ def check_wifi_regdom() -> CheckResult:
         f"global country={global_country}; {phy_detail}",
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_wifi_guardian() -> CheckResult:
     """Verify the WiFi profile guardian stash matches the active
     NetworkManager profile.
@@ -338,7 +338,7 @@ def check_wifi_guardian() -> CheckResult:
         reason=REASON_GUARDIAN_SSID_DRIFT,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_wifi_link_local_ipv6() -> CheckResult:
     """Active Wi-Fi profiles must keep link-local IPv6 enabled for mDNS.
 
@@ -441,7 +441,7 @@ def check_avahi_daemon() -> CheckResult:
         reason=REASON_AVAHI_DAEMON_INACTIVE,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_avahi_jasper_control() -> CheckResult:
     """Verify avahi is advertising `_jasper-control._tcp` so supported
     clients can find us via mDNS-SD. avahi-browse with -t (terminate after a
@@ -997,7 +997,7 @@ _USBNET_STAGES = (
 )
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_usb_management_network() -> CheckResult:
     """One row for the USB management network: plan, usb0 address, NM
     profile, DHCP unit and the HTTP probe, in that order. The first `fail`

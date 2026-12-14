@@ -1133,7 +1133,7 @@ def check_xvf_firmware_6ch() -> CheckResult:
                        f"chip AEC. {_dfu_flash_remedy()}",
                        reason=REASON_XVF_FIRMWARE_WRONG_CHANNELS)
 
-@doctor_check(exclusive_group="audio-probe")
+@doctor_check(exclusive_group="audio-probe", probe=True)
 def check_xvf_mixer_state() -> CheckResult:
     """The XVF chip exposes each capture channel as a kernel ALSA
     mixer slot. When the chip is flashed from 2-ch to 6-ch firmware

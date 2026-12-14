@@ -156,7 +156,7 @@ def _latest_deferred_hold(journal_text: str) -> tuple[str, str] | None:
     return latest
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_correction_idle_exit_holds() -> CheckResult:
     """A leaked idle-exit hold must be visible here, not only in the journal.
 

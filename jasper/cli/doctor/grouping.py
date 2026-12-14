@@ -317,7 +317,7 @@ def _probe_grouping_pcm(pcm: str) -> tuple[int | None, str]:
         return None, f"PCM probe returned no result{f': {stderr}' if stderr else ''}"
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_grouping_ring_device() -> CheckResult:
     """Does ``pcm.jts_ring_grouping`` actually open on this box?
 
@@ -414,7 +414,7 @@ def check_grouping_snapcast_installed() -> CheckResult:
     return CheckResult(label, "ok", "snapserver + snapclient present")
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_grouping_snapcast_version() -> CheckResult:
     """Warn when the installed snapclient differs from the version this
     design validated against
@@ -1054,7 +1054,7 @@ def check_grouping_tts_lane() -> CheckResult:
     return CheckResult(label, "ok", route.ok_detail)
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_grouping_pair_channels() -> CheckResult:
     """Cross-MEMBER channel coherence — the one drift no member-local check
     can see. A same-channel pair ({left,left} / {right,right}) is the
@@ -1155,7 +1155,7 @@ def check_grouping_household_credential() -> CheckResult:
     )
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_crossover_unit_installed() -> CheckResult:
     """An ACTIVE LEADER must have camilla#2's endpoint-crossover unit
     installed and parseable.

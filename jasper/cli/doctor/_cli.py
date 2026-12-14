@@ -6,10 +6,11 @@
 run against, the ANSI report and the JSON report the /system dashboard reads.
 
 Usage:
-    sudo /opt/jasper/.venv/bin/jasper-doctor             # one shot
+    sudo /opt/jasper/.venv/bin/jasper-doctor             # cheap: published state
+    sudo /opt/jasper/.venv/bin/jasper-doctor --probe     # + ALSA/journal/import probes
     sudo /opt/jasper/.venv/bin/jasper-doctor --core      # post-deploy subset
     sudo /opt/jasper/.venv/bin/jasper-doctor --only network  # one module
-    sudo /opt/jasper/.venv/bin/jasper-doctor --failing   # fail/warn rows only
+    sudo /opt/jasper/.venv/bin/jasper-doctor --all       # ok/skipped rows too
 
 The doctor reads ``/etc/jasper/jasper.env`` and (if present)
 ``/var/lib/jasper/voice_provider.env`` itself. Exit 0 if all critical
@@ -44,7 +45,7 @@ from ...identity.speaker_name import runtime_name as _speaker_runtime_name
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.service_state.usage import DEFAULT_USAGE_DB
 
-from ._evidence import evidence
+from ._evidence import PROBES_NOT_RUN, evidence
 from ._harness import run_async
 from ._registry import CORE_MODULES, MODULE_ROSTER
 from ._shared import (
@@ -102,6 +103,7 @@ def _header(results: list[CheckResult]) -> dict:
     header: dict = {
         "sha": None, "boot_at_epoch": None, "units": {},
         "verdict": _verdict(summarize(results))[2],
+        "probes_not_run": evidence.get(PROBES_NOT_RUN, lambda: 0),
     }
     try:
         # systemd's *Monotonic stamps are CLOCK_MONOTONIC usec, time.monotonic()'s clock.
@@ -130,7 +132,7 @@ def _clock(epoch: float | None) -> str:
 
 
 def render(
-    results: list[CheckResult], *, core: bool = False, failing: bool = False,
+    results: list[CheckResult], *, core: bool = False, all_rows: bool = False,
 ) -> int:
     print()
     print(f"{BOLD}jasper-doctor{RESET}\n")
@@ -164,9 +166,13 @@ def render(
             f"{name} {_clock(at)}" + (f" ({n} restarts)" if n else "")
             for at, name, n in started
         ) + RESET)
+    if header["probes_not_run"]:
+        print(f"{DIM}{header['probes_not_run']} probe checks not run (--probe runs them){RESET}")
     print()
+    hidden = 0
     for r in _worst_first(results):
-        if failing and r.status not in ("fail", "warn"):
+        if not all_rows and r.status not in ("fail", "warn"):
+            hidden += 1
             continue
         if r.status == "ok":
             color, mark = GREEN, "✓"
@@ -177,6 +183,8 @@ def render(
         else:
             color, mark = RED, "✗"
         print(f"  {color}{mark}{RESET} {r.name:24s} {r.detail}")
+    if hidden:
+        print(f"  {DIM}{hidden} ok or skipped rows not shown (--all shows them){RESET}")
     print()
     return exit_code
 
@@ -295,9 +303,14 @@ def main() -> None:
              "Composes with --core.",
     )
     parser.add_argument(
-        "--failing", action="store_true",
-        help="Print only fail/warn rows; skipped stays hidden too. Counts "
-             "and exit code are unchanged.",
+        "--probe", action="store_true",
+        help="Also run the probe checks: ALSA opens, journal reads, child "
+             "imports and off-box calls. --core runs its own probes anyway.",
+    )
+    parser.add_argument(
+        "--all", action="store_true", dest="all_rows",
+        help="Print every row; by default only fail/warn rows print, with a "
+             "count of the rest. --json always carries every row.",
     )
     parser.add_argument(
         "--json", action="store_true",
@@ -344,7 +357,9 @@ def main() -> None:
         sys.exit(1)
     started_at = time.monotonic()
     try:
-        results = asyncio.run(run_async(cfg, core_only=args.core, only=args.only))
+        results = asyncio.run(run_async(
+            cfg, core_only=args.core, only=args.only, probe=args.probe,
+        ))
     except Exception as e:  # noqa: BLE001
         if args.json:
             detail = exception_detail(e)
@@ -364,4 +379,4 @@ def main() -> None:
             out_path=args.out,
             duration_sec=time.monotonic() - started_at,
         ))
-    sys.exit(render(results, core=args.core, failing=args.failing))
+    sys.exit(render(results, core=args.core, all_rows=args.all_rows))

@@ -37,7 +37,7 @@ def peering_gate() -> GateVerdict:
         return GateVerdict("on")
     return GateVerdict("off", REASON_PEERING_OFF, facts)
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_peering_discovery() -> CheckResult:
     """Browse `_jasper-peer._udp` to count sibling JTS speakers visible on the
     LAN.

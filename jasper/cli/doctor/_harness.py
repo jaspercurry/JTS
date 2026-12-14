@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Runs the registered jasper-doctor checks — crash isolation (so one
-crashing check cannot abort the run), profile skips, bounded concurrency,
-exclusive lanes and the per-row timeout — and returns the results in
-registry order.
+crashing check cannot abort the run), profile skips, the probe filter,
+bounded concurrency, exclusive lanes and the per-row timeout — and returns
+the results in registry order.
 
 Check membership and order are owned by
 :mod:`~jasper.cli.doctor._registry`."""
@@ -29,6 +29,7 @@ from jasper.playback_state.install_profile import (
 from ._evidence import (
     DOCTOR_CHECK_TIMEOUT_SECONDS,
     DOCTOR_MAX_CONCURRENCY,
+    PROBES_NOT_RUN,
     evidence,
 )
 from ._registry import (
@@ -97,6 +98,7 @@ class _RunnableDoctorCheck:
     is_async: bool = False
     exclusive_group: str = ""
     timeout_s: float = 0.0
+    probe: bool = False
 
 
 def _already_decided(result: CheckResult) -> CheckResult:
@@ -167,6 +169,7 @@ def _build_doctor_checks(
                 is_async=entry.is_async,
                 exclusive_group=entry.exclusive_group,
                 timeout_s=entry.timeout_s,
+                probe=entry.probe,
             )
         )
     return checks
@@ -273,6 +276,7 @@ async def run_async(
     *,
     core_only: bool = False,
     only: str | None = None,
+    probe: bool = False,
     max_concurrency: int = DOCTOR_MAX_CONCURRENCY,
     check_timeout: float = DOCTOR_CHECK_TIMEOUT_SECONDS,
 ) -> list[CheckResult]:
@@ -285,13 +289,18 @@ async def run_async(
     row's hang guard; a check registered with ``timeout_s=`` runs under the
     longer of the two. ``only``, when given, restricts the run to that one
     module (see ``registered_checks``). A check waits on the rows it
-    ``needs=`` that come before it in registry order.
+    ``needs=`` that come before it in registry order. A ``probe=True``
+    check runs only with ``probe``, ``core_only`` (whose checks are all core)
+    or ``only`` (a named module runs all its rows); the count left out is
+    the run's ``probes_not_run`` memo.
     """
     evidence.reset()
     install_profile = read_install_profile()
-    checks = _build_doctor_checks(
+    built = _build_doctor_checks(
         cfg, install_profile, core_only=core_only, only=only,
     )
+    checks = [c for c in built if probe or core_only or only or not c.probe]
+    evidence.seed(PROBES_NOT_RUN, len(built) - len(checks))
     semaphore = asyncio.Semaphore(max_concurrency)
     exclusive_locks = {
         c.exclusive_group: asyncio.Lock()
