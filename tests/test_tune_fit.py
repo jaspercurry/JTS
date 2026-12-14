@@ -39,7 +39,9 @@ from jasper.active_speaker.measured_crossover_candidate import (
 from jasper.active_speaker.measurement_emit import compile_tuning_graph
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT
 from jasper.active_speaker.rear_calibration import read_rear_calibration
-from jasper.active_speaker.rear_recipe import REAR_RECIPE_GEOMETRY_UNDECLARED
+from jasper.active_speaker.rear_recipe import (
+    REAR_MEASURED_PATH_DIFFERS, REAR_RECIPE_GEOMETRY_UNDECLARED, REAR_TAKE_NOT_OPEN_SPACE,
+)
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
@@ -60,6 +62,7 @@ from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_mani
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_crossover_v2_room_prescription import _room_median
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION
+from tests import test_round_views_rear
 from tests.test_rear_output_foundation import _one_sided_stereo_cardioid, _rear_pair
 
 SEATS = 5
@@ -425,6 +428,40 @@ def test_a_brief_field_replaces_the_recipes_number_and_says_so(capsys, tmp_path,
     assert fitted["brief"]["path_m"]["from"] != "brief"
     assert (fitted["brief"]["top_hz"]["value"], fitted["delay"], fitted["null_degrees"]) == (
         400.0, {"ms": 0.75, "samples": 36}, 126.9)
+
+
+@pytest.mark.parametrize("gap_ms,back_wall_m,brief,path,level,codes", [
+    pytest.param(1.24, 1.2, None, (0.4253, "measured"), (-2.0, "measured"), [], id="open_space"),
+    pytest.param(0.8, 1.2, None, (0.2744, "measured"), (-2.0, "measured"), [REAR_MEASURED_PATH_DIFFERS],
+                 id="open_space_path_differs"),
+    pytest.param(1.24, 0.3, None, (0.426, "computed"), (0.0, "computed"), [REAR_TAKE_NOT_OPEN_SPACE], id="wall_0_3_m"),
+    pytest.param(1.24, 1.2, '{"path_m": 0.5}', (0.5, "brief"), (-2.0, "measured"), [], id="typed_path_wins"),
+])
+def test_an_open_space_pair_round_replaces_the_computed_path_and_level(
+    capsys, tmp_path, monkeypatch, gap_ms, back_wall_m, brief, path, level, codes,
+):
+    """The rear woofer, inverted and 2 dB down, arrives ``gap_ms`` after the front at the on-axis microphone."""
+    _declared(tmp_path, monkeypatch)
+    monkeypatch.setattr(test_round_views_rear, "_PAIR_GAP_MS", gap_ms)
+    pair = test_round_views_rear.pair_round(tmp_path)
+    replace(_CABINET, cabinet_back_wall_m=back_wall_m).save(pair / "declared-geometry.json")
+    code, fitted = _run(capsys, "fit", "rear", "--round", str(pair), *(("--brief", brief) if brief else ()))
+    sources = {"measured": f"measured, round {pair.name}", "brief": "brief"}
+    assert code == 0
+    for key, (value, source) in (("path_m", path), ("level_db", level)):
+        assert fitted["brief"][key]["value"] == pytest.approx(value, abs=0.002)
+        assert fitted["brief"][key]["from"] == sources.get(source, fitted["brief"][key]["from"])
+        assert (fitted["brief"][key]["from"] in sources.values()) == (source != "computed")
+    basis = fitted["rear_calibration"]["basis"]
+    assert basis["source"] == ("geometry" if back_wall_m < 1.0 else "measured")
+    assert [one["code"] for one in fitted["advisories"]] == codes
+    if back_wall_m < 1.0:
+        assert "measured" not in fitted
+        assert fitted["advisories"][0]["at"]["gap_ms"] == pytest.approx(gap_ms, abs=0.02)
+    else:
+        assert (fitted["measured"]["round_id"], fitted["measured"]["computed_path_m"]) == (pair.name, 0.426)
+        assert fitted["measured"]["gap_ms"] == pytest.approx(gap_ms, abs=0.02)
+        assert fitted["delay"]["ms"] == pytest.approx(basis["r"] * basis["path_m"] / 0.343, abs=0.03)
 
 
 @pytest.mark.parametrize("geometry,topology,brief,expected", [

@@ -7,15 +7,19 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+import statistics
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import unavailable
+from jasper.audio_measurement.rear_evidence import confident_arrival_gap_s
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S
 
 from .crossover_v2._prescription_common import Advisory, advise
 from .crossover_v2.room_fit import BriefRefused
+from .crossover_v2.round_captures import ON_AXIS_KEY_PREFIX
 from .rear_calibration import KIND, SCHEMA, chain, combo
 
 #: The path around a box is ``depth + BAFFLE_FACTOR x sqrt(4 x width x height / pi)``, m (panel model).
@@ -35,12 +39,20 @@ LR_ORDER = 4
 WALL_DIP_FACTOR = 1.2
 TOWER_RATIO = 2.0
 LOW_TOP_HZ = 250.0
+#: A pair take gives the cabinet's own path and level only with every declared wall this far or more, m:
+#: nearer, the wall's image arrives inside the gap's window (ADR-0479).
+OPEN_SPACE_WALL_M = 1.0
+#: A measured path this far from the computed one, percent, gets an advisory (ADR-0479, Consequences).
+PATH_DIFFERS_PCT = 10.0
 
 REAR_RECIPE_GEOMETRY_UNDECLARED = "rear_recipe_geometry_undeclared"
 REAR_WALL_DIP_BELOW_BAND = "rear_wall_dip_below_band"
 REAR_CABINET_IS_A_TOWER = "rear_cabinet_is_a_tower"
 REAR_BAND_TOP_LOW = "rear_band_top_low"
 REAR_PATTERN_FACTOR_HELD = "rear_pattern_factor_held"
+REAR_TAKE_GAP_UNREAD = "rear_take_gap_unread"
+REAR_TAKE_NOT_OPEN_SPACE = "rear_take_not_open_space"
+REAR_MEASURED_PATH_DIFFERS = "rear_measured_path_differs"
 REAR_BASIS_STALE = "rear_basis_stale"
 #: A declared input that differs from the applied document's by less than this is the same (m, degrees).
 BASIS_TOLERANCE = 5e-4
@@ -65,26 +77,68 @@ def rear_recipe_undeclared(geometry: DeclaredGeometry | None, brief: Mapping[str
     return [name for name in needed if getattr(geometry, name, None) is None]
 
 
+@dataclass(frozen=True)
+class MeasuredCabinet:
+    """An open-space pair take's numbers: the rear's arrival after the front at the on-axis microphone, ms,
+    and the rear-over-front level per band as ``(low_hz, high_hz, dB)``."""
+
+    round_id: str
+    gap_ms: float
+    level_bands: tuple[tuple[float, float, float], ...]
+
+
+def measured_cabinet(pair_view: Mapping[str, Any], round_id: str) -> tuple[MeasuredCabinet | None, list[Advisory]]:
+    """The cabinet's numbers from a pair round's rear view, or ``None`` and an advisory with the numbers.
+
+    The gap is the median of the on-axis positions' confident arrival gaps; the walls are the round's own
+    declared geometry. A take with a wall nearer than :data:`OPEN_SPACE_WALL_M`, or none declared, gives none.
+    """
+    positions = {key: row for key, row in (pair_view.get("pair") or {}).get("positions", {}).items()
+                 if key.startswith(ON_AXIS_KEY_PREFIX)}
+    gaps = [gap * 1e3 for row in positions.values() if (gap := confident_arrival_gap_s(row["arrival_gap"])) and gap > 0]
+    if not gaps:
+        return None, [advise("rear", REAR_TAKE_GAP_UNREAD, {"round_id": round_id, "positions": sorted(positions)},
+                             0, 1, "positions")]
+    gap_ms = round(statistics.median(gaps), 4)
+    geometry = pair_view.get("geometry") or {}
+    walls = {name: geometry.get(name) for name in ("cabinet_back_wall_m", "side_wall_m")}
+    nearest = min((wall for wall in walls.values() if wall is not None), default=None)
+    if walls["cabinet_back_wall_m"] is None or nearest is None or nearest < OPEN_SPACE_WALL_M:
+        return None, [advise("rear", REAR_TAKE_NOT_OPEN_SPACE, {"round_id": round_id, "gap_ms": gap_ms, **walls},
+                             nearest or 0.0, OPEN_SPACE_WALL_M, "m")]
+    bands = tuple((band["band_hz"][0], band["band_hz"][1], band["level_gap_db"])
+                  for row in positions.values() for band in row["bands"])
+    return MeasuredCabinet(round_id, gap_ms, bands), []
+
+
 def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_rate: int,
-                brief: Mapping[str, float] | None = None) -> dict[str, Any]:
+                brief: Mapping[str, float] | None = None, measured: MeasuredCabinet | None = None) -> dict[str, Any]:
     """The rear document for this cabinet, or ``rear_recipe_geometry_undeclared`` naming each input it lacks.
 
     ``brief`` overrides any of :data:`BRIEF_KEYS`; ``level_db`` is the cancellation branch's gain.
-    A brief of the wrong shape raises :class:`BriefRefused`.
+    ``measured`` replaces the computed path and the 0 dB level where the brief does not set them: the
+    level is the median rear-over-front level of the bands centred in the hand-over to top, held at 0 dB
+    or lower. A brief of the wrong shape raises :class:`BriefRefused`.
     """
     brief = _brief({} if brief is None else brief)
     seat_deg = DEFAULT_SEAT_ANGLE_DEGREES[sides] if sides is not None else None
-    path_m = brief["path_m"] if "path_m" in brief else _declared_path_m(geometry)
+    computed_path_m = _declared_path_m(geometry)
+    measured_path_m = None if measured is None else DEFAULT_SOUND_SPEED_M_S * measured.gap_ms / 1e3
+    path_m = brief["path_m"] if "path_m" in brief else measured_path_m or computed_path_m
     r = brief["r"] if "r" in brief else _declared_r(geometry, seat_deg)
     if path_m is None or r is None:
-        missing = rear_recipe_undeclared(geometry, brief) + (["sides"] if sides is None and "r" not in brief else [])
+        held = {**brief, **({"path_m": path_m} if path_m else {})}
+        missing = rear_recipe_undeclared(geometry, held) + (["sides"] if sides is None and "r" not in brief else [])
         return unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": missing})
     declared = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")}
     path_m, r = round(path_m, 4), round(r, 4)
     speed = DEFAULT_SOUND_SPEED_M_S
     handover_hz = float(brief.get("handover_hz", DEFAULT_HANDOVER_HZ))
     top_hz = round(brief.get("top_hz", min(MAX_TOP_HZ, speed / (TOP_FACTOR * path_m * (1.0 + r)))), 4)
-    level_db = float(brief.get("level_db", 0.0))
+    measured_level_db = None if measured is None else _band_median_db(measured.level_bands, handover_hz, top_hz)
+    level_db = float(brief.get("level_db", 0.0 if measured_level_db is None else measured_level_db))
+    used = [key for key, value in (("path_m", measured_path_m), ("level_db", measured_level_db))
+            if value is not None and key not in brief]
     delay_ms = round(r * path_m / speed * sample_rate) * 1e3 / sample_rate
     return {
         "kind": KIND, "schema": SCHEMA, "sample_rate_hz": sample_rate,
@@ -96,10 +150,28 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
                                   inverted=True),
         },
         "rear_muted": False,
-        "basis": {"source": "geometry", **declared, "seat_angle_degrees": seat_deg, "sides": sides,
-                  "path_m": path_m, "r": r, "handover_hz": handover_hz, "top_hz": top_hz, "level_db": level_db,
-                  "overridden": sorted(brief)},
+        "basis": {"source": "measured" if used else "geometry", **declared, "seat_angle_degrees": seat_deg,
+                  "sides": sides, "path_m": path_m, "r": r, "handover_hz": handover_hz, "top_hz": top_hz,
+                  "level_db": level_db, "overridden": sorted(brief),
+                  **({} if measured is None else {"measured": _measured_basis(measured, used, measured_level_db,
+                                                                              computed_path_m)})},
     }
+
+
+def _measured_basis(measured: MeasuredCabinet, used: list[str], level_db: float | None,
+                    computed_path_m: float | None) -> dict[str, Any]:
+    """What the take measured beside what the cabinet computes, and which of the two the document took."""
+    path_m = DEFAULT_SOUND_SPEED_M_S * measured.gap_ms / 1e3
+    return {"round_id": measured.round_id, "gap_ms": measured.gap_ms, "used": used,
+            "path_m": round(path_m, 4), "level_db": level_db,
+            "computed_path_m": None if computed_path_m is None else round(computed_path_m, 4),
+            "difference_pct": None if computed_path_m is None
+            else round(100.0 * (path_m - computed_path_m) / computed_path_m, 1)}
+
+
+def _band_median_db(bands: Sequence[tuple[float, float, float]], low_hz: float, high_hz: float) -> float | None:
+    inside = [level for lo, hi, level in bands if low_hz <= math.sqrt(lo * hi) <= high_hz]
+    return round(min(0.0, statistics.median(inside)), 2) if inside else None
 
 
 def rear_recipe_advice(basis: Mapping[str, Any], cabinet_back_wall_m: float | None) -> list[Advisory]:
@@ -123,6 +195,11 @@ def rear_recipe_advice(basis: Mapping[str, Any], cabinet_back_wall_m: float | No
     if basis["top_hz"] < LOW_TOP_HZ:
         advice.append(advise("rear", REAR_BAND_TOP_LOW, {"path_m": basis["path_m"]}, basis["top_hz"], LOW_TOP_HZ,
                              "Hz"))
+    if (pct := (basis.get("measured") or {}).get("difference_pct")) is not None and abs(pct) > PATH_DIFFERS_PCT:
+        measured = basis["measured"]
+        advice.append(advise("rear", REAR_MEASURED_PATH_DIFFERS, {
+            "measured_path_m": measured["path_m"], "computed_path_m": measured["computed_path_m"], "adr": "ADR-0479",
+        }, pct, PATH_DIFFERS_PCT, "%"))
     if "r" not in basis["overridden"] and (cos := _cos(basis["toe_in_degrees"], basis["seat_angle_degrees"])) < MIN_PATTERN_FACTOR:
         advice.append(advise("rear", REAR_PATTERN_FACTOR_HELD, {
             "toe_in_degrees": basis["toe_in_degrees"], "seat_angle_degrees": basis["seat_angle_degrees"],
