@@ -540,8 +540,6 @@ code = [
 docs = [
   "docs/active-crossover-information-design.md",
   "docs/active-speaker-tuning-layers-design.md",
-  # Rear calibration document field reference (ADR-0316/0317/0318/0322).
-  "docs/rear-calibration-tuning-fields.md",
 ]
 
 [[subsystem]]

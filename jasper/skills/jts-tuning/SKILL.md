@@ -82,7 +82,6 @@ Every other rule is an advisory: the choice is allowed, and the answer shows
 the number. Weigh it. Keep the choice when the evidence backs it, and write
 why. Tell the person when it changes what they hear or risk. An uncertain
 benefit or a predicted miss is no reason to refuse a safe, reversible try.
-The cardioid rear stage still refuses on its own limits; treat those as limits.
 
 ## The hard limits
 

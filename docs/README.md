@@ -34,7 +34,8 @@ A tuning agent starts with `jts-tune docs skill` (the tuning Skill,
 ADR-0463). Each tool's `--help` owns its calls. Read further only
 for the question at hand:
 
-- [Rear tuning fields](rear-calibration-tuning-fields.md): rear calibration document fields.
+- [Rear document example](examples/rear_calibration_electrical_example.json):
+  the recipe for one cabinet; `jts-tune schema rear_calibration` owns the fields.
 - [Crossover](active-crossover-information-design.md): its product boundary.
   Room is a layer of the same toolbox
   ([ADR-0259](adr/0259-room-correction-and-bass-extension-are-layers-of-the-one-tuning-toolbox.md)).

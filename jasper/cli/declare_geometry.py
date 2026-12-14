@@ -90,8 +90,9 @@ def _cmd_show(args: argparse.Namespace) -> int:
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    parser = sub.add_parser("geometry", help="the declared heights, distance and room around the speaker: the gate "
-                                             "ends at the first declared bounce (issue #3502, ADR-0427)")
+    parser = sub.add_parser("geometry", help="the declared heights, distance, cabinet and room around the speaker: "
+                                             "the gate ends at the first declared bounce, and fit rear reads the "
+                                             "cabinet (issue #3502, ADR-0427, ADR-0479)")
     verbs = parser.add_subparsers(dest="setup_verb", required=True)
     set_parser = verbs.add_parser("set", help="store the declared rig geometry")
     add_unit_pair(set_parser, "speaker-height", required=True,

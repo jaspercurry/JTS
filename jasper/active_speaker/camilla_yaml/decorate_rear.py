@@ -71,7 +71,7 @@ def _mute_unfitted_rear_outputs(
     excited_target_ids: Collection[str] = (),
 ) -> str:
     # Remove when the typed branch-transfer section owns rear protection and
-    # routing/polarity qualification (issue #5161). Model seeds are not a tune.
+    # routing/polarity qualification (issue #5161). A tune with no rear document has no rear stage (ADR-0483).
     #
     # ``excited_target_ids`` names the physical targets a measurement take
     # drives on their own program channel: muting one would record silence
