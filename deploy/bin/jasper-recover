@@ -24,7 +24,6 @@ PARK_DIR="${JASPER_PARK_DIR:-/run/jasper-park}"
 PROC_UPTIME="${JASPER_PROC_UPTIME:-/proc/uptime}"
 ASOUND_ROOT="${JASPER_ASOUND_ROOT:-/proc/asound}"
 DEV_SND_ROOT="${JASPER_DEV_SND_ROOT:-/dev/snd}"
-INSTALL_MARKER="${JASPER_INSTALL_MARKER:-/run/jasper-install/in_progress}"
 RECOVERED_AFTER_SEC=60
 # Per evidence capture: seconds, and journal lines.
 CAPTURE_TIMEOUT_SEC=5
@@ -195,8 +194,6 @@ retire_recovered() {
 }
 
 sweep() {
-    # The installer stops and starts units itself.
-    [[ -e "$INSTALL_MARKER" ]] && return 0
     retire_recovered
     local unit _rest
     while read -r unit _rest; do

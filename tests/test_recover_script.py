@@ -58,7 +58,6 @@ def box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "JASPER_PROC_UPTIME": str(tmp_path / "uptime"),
         "JASPER_ASOUND_ROOT": str(tmp_path / "asound"),
         "JASPER_DEV_SND_ROOT": str(tmp_path / "dev_snd"),
-        "JASPER_INSTALL_MARKER": str(tmp_path / "install_in_progress"),
     }
     monkeypatch.setenv("JASPER_PARK_DIR", env["JASPER_PARK_DIR"])
     return Box(tmp_path, env)
@@ -179,16 +178,6 @@ def test_sweep_retires_the_record_of_a_unit_active_for_a_minute(
 
     assert (box.record("jasper-mux.service") is None) is retired
     assert ("event=recovery.recovered unit=jasper-mux.service" in result.stderr) is retired
-
-
-def test_sweep_waits_out_an_install(box: Box):
-    box.unit("jasper-mux.service", "failed")
-    (box.root / "install_in_progress").write_text("")
-
-    box.run("--sweep")
-
-    assert box.calls() == []
-    assert box.record("jasper-mux.service") is None
 
 
 @pytest.mark.parametrize(

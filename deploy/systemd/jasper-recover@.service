@@ -7,7 +7,6 @@ Type=oneshot
 ExecStart=/usr/local/sbin/jasper-recover %i
 # 4 evidence captures x 5 s.
 TimeoutStartSec=60
-OOMScoreAdjust=800
 CPUWeight=20
 Nice=10
 IOSchedulingClass=idle

@@ -39,7 +39,7 @@ def snapshot() -> dict[str, Any]:
         re_arm = "not retried until it is started by hand or a deploy"
     else:
         action = (
-            f"the event=recovery.evidence lines in journalctl -u jasper-recover@{UNIT} "
+            f"the evidence lines in journalctl -u jasper-recover@{UNIT} "
             "name what held the ALSA devices"
         )
         re_arm = "jasper-recover starts it again every 3 minutes"
