@@ -70,7 +70,7 @@ read_unit() {
 eligible() {
     local unit="$1" path
     [[ "$PROP_LoadState" == loaded ]] || return 1
-    case "$unit" in jasper-recover*) return 1 ;; esac
+    case "$unit" in jasper-recover.service|jasper-recover@*.service) return 1 ;; esac
     if [[ "$PROP_Type" == oneshot ]]; then
         case "$REPEATABLE_ONESHOTS" in *" $unit "*) ;; *) return 1 ;; esac
     fi
@@ -224,7 +224,13 @@ retire_recovered() {
         unit="${path##*/}"
         unit="${unit%.json}"
         read_unit "$unit"
-        [[ "$PROP_ActiveState" == active && "$PROP_ActiveEnterTimestampMonotonic" =~ ^[0-9]+$ ]] || continue
+        # A retired unit file: its park cannot end, so the record goes.
+        if [[ -n "$PROP_LoadState" && "$PROP_LoadState" != loaded ]]; then
+            rm -f -- "$path"
+            log "record_dropped unit=${unit} reason=not_loaded"
+            continue
+        fi
+        [[ "$PROP_ActiveState" == active &&"$PROP_ActiveEnterTimestampMonotonic" =~ ^[0-9]+$ ]] || continue
         (( now_us - PROP_ActiveEnterTimestampMonotonic >= RECOVERED_AFTER_SEC * 1000000 )) || continue
         read_record "$path" || continue
         rm -f -- "$path"

@@ -220,6 +220,8 @@ def test_sweep_waits_out_an_install(box: Box):
         ("jasper-aec-commission.service", {"type_": "oneshot"}, False),
         ("jasper-source-intent-reconcile.service", {"type_": "oneshot"}, True),
         ("jasper-recover@jasper-camilla.service.service", {}, False),
+        ("jasper-recover.service", {}, False),
+        ("jasper-recoverx.service", {}, True),
         ("bluetooth.service", {"fragment": "/usr/lib/systemd/system/bluetooth.service",
                                "dropins": "/etc/systemd/system/bluetooth.service.d/jts.conf"}, True),
         ("cron.service", {"fragment": "/usr/lib/systemd/system/cron.service"}, False),
@@ -250,6 +252,17 @@ def test_sweep_retires_the_record_of_a_unit_active_for_a_minute(
 
     assert (box.record(MUX) is None) is retired
     assert (f"event=recovery.recovered unit={MUX}" in result.stderr) is retired
+
+
+def test_sweep_drops_the_record_of_a_retired_unit(box: Box):
+    box.unit(MUX, "failed")
+    box.run("--sweep")
+    box.unit(MUX, "inactive", load="not-found", fragment="")
+
+    result = box.run("--sweep")
+
+    assert box.record(MUX) is None
+    assert f"event=recovery.record_dropped unit={MUX} reason=not_loaded" in result.stderr
 
 
 @pytest.mark.parametrize(
