@@ -65,6 +65,9 @@ def test_row_ids_are_unique_and_needs_name_an_earlier_row():
     assert len(ids) == len(set(ids))
     for i, check in enumerate(checks):
         assert set(check.needs) <= set(ids[:i]), check.id
+    # A cheap row needing a probe would run unguarded in the default run.
+    probes = {c.id for c in checks if c.probe}
+    assert not [c.id for c in checks if not c.probe and set(c.needs) & probes]
 
 
 def test_the_deploy_gate_runs_the_same_checks_and_their_probes():

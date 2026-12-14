@@ -4,8 +4,8 @@
 
 """Runs the registered jasper-doctor checks — crash isolation (so one
 crashing check cannot abort the run), profile skips, the probe filter,
-bounded concurrency, exclusive lanes, the per-row timeout and the detail
-cap — and returns the results in registry order.
+bounded concurrency, exclusive lanes and the per-row timeout — and returns
+the results in registry order.
 
 Check membership and order are owned by
 :mod:`~jasper.cli.doctor._registry`."""
@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from ...config import Config
-from jasper.platform.doctor_contract import DETAIL_MAX_CHARS, REASON_BLOCKED
+from jasper.platform.doctor_contract import REASON_BLOCKED
 from jasper.playback_state.install_profile import (
     is_streambox_install_profile,
     read_install_profile,
@@ -175,12 +175,6 @@ def _build_doctor_checks(
     return checks
 
 
-def _capped(detail: str) -> str:
-    if len(detail) <= DETAIL_MAX_CHARS:
-        return detail
-    return detail[:DETAIL_MAX_CHARS - 1] + "…"
-
-
 def _settle(future: asyncio.Future, result: Any, exc: BaseException | None) -> None:
     if future.done():
         return
@@ -274,10 +268,7 @@ async def _run_after_needs(
             break
     else:
         result = await _run_runnable_bounded(runnable, *run_args)
-    return replace(
-        result, id=runnable.id, module=runnable.module,
-        detail=_capped(result.detail),
-    )
+    return replace(result, id=runnable.id, module=runnable.module)
 
 
 async def run_async(
@@ -299,15 +290,16 @@ async def run_async(
     longer of the two. ``only``, when given, restricts the run to that one
     module (see ``registered_checks``). A check waits on the rows it
     ``needs=`` that come before it in registry order. A ``probe=True``
-    check runs only with ``probe`` or ``core_only`` (whose checks are all
-    core); the count left out is the run's ``probes_not_run`` memo.
+    check runs only with ``probe``, ``core_only`` (whose checks are all core)
+    or ``only`` (a named module runs all its rows); the count left out is
+    the run's ``probes_not_run`` memo.
     """
     evidence.reset()
     install_profile = read_install_profile()
     built = _build_doctor_checks(
         cfg, install_profile, core_only=core_only, only=only,
     )
-    checks = [c for c in built if probe or core_only or not c.probe]
+    checks = [c for c in built if probe or core_only or only or not c.probe]
     evidence.seed(PROBES_NOT_RUN, len(built) - len(checks))
     semaphore = asyncio.Semaphore(max_concurrency)
     exclusive_locks = {

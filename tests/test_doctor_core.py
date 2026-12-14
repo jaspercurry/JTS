@@ -980,15 +980,20 @@ def test_the_human_view_prints_failing_rows_unless_all(capsys, all_rows, shown):
             "check_needs_probe",
         }, 0),
         ({"core_only": True}, {"check_core_cheap", "check_core_probe"}, 0),
+        ({"only": "env"}, {
+            "check_cheap", "check_probe", "check_core_cheap", "check_core_probe",
+            "check_needs_probe",
+        }, 0),
     ],
-    ids=["default", "probe", "core"],
+    ids=["default", "probe", "core", "only-a-module"],
 )
 def test_the_default_run_leaves_probes_out_and_counts_them(
     monkeypatch, scope, ran, not_run,
 ):
     """See ADR-0488 decisions 6 and 7: the default run skips probe checks and
     the header counts them; `--probe` runs them; `--core` runs its probes
-    without it. A row that `needs=` an unrun probe still runs."""
+    without it; `--only` runs every row of its module. A row that `needs=`
+    an unrun probe still runs."""
     def row(name):
         def check():
             return CheckResult(name, "ok")
@@ -1014,27 +1019,6 @@ def test_the_default_run_leaves_probes_out_and_counts_them(
 
     assert {r.id for r in results} == ran
     assert _cli._header(results)["probes_not_run"] == not_run
-
-
-def test_a_rows_detail_is_capped_with_a_marker(monkeypatch):
-    """See ADR-0488 decision 2: `detail` is at most 200 characters."""
-    def check_long():
-        return CheckResult("long", "fail", "x" * 500, reason="long")
-
-    def check_short():
-        return CheckResult("short", "ok", "y" * doctor_contract.DETAIL_MAX_CHARS)
-
-    monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
-    monkeypatch.setattr(
-        _harness, "registered_checks",
-        lambda **_scope: [_reg(check_long), _reg(check_short)],
-    )
-
-    long_row, short_row = asyncio.run(doctor.run_async(SimpleNamespace()))
-
-    assert len(long_row.detail) == doctor_contract.DETAIL_MAX_CHARS
-    assert long_row.detail.endswith("…")
-    assert short_row.detail == "y" * doctor_contract.DETAIL_MAX_CHARS
 
 
 @pytest.mark.parametrize(

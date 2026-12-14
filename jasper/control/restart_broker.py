@@ -144,7 +144,7 @@ MANAGED_UNITS = frozenset({
     # jasper.fanin.coupling_reconcile restarts fan-in to apply a coupling or
     # USB-combo flip; keep this allowlist in step with the polkit grant.
     FANIN_SERVICE,
-    # Root oneshot that captures `jasper-doctor --json` at full fidelity for the
+    # Root oneshot that captures `jasper-doctor --probe --json` at full fidelity for the
     # /system/diagnostics card — the non-root jasper-control `systemctl start`s
     # it via its polkit manage-units grant.
     "jasper-doctor-json.service",
