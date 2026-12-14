@@ -9,20 +9,33 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 from ...identity.reader import PEER_ID_FILE
-from ...peering.config import read_state, state_enabled
-from ._registry import doctor_check, doctor_module_gate
+from jasper.platform.env_load import read_env_file_state
+from ...peering.config import PEERING_ENV_FILE, state_enabled
+from ._registry import GateVerdict, doctor_check, doctor_module_gate
 from ._shared import CheckResult, run
 
 REASON_PEERING_OFF = "peering_off"
+REASON_PEERING_STATE_UNREADABLE = "peering_state_unreadable"
 
 REASON_DISCOVERY_TOOL_MISSING = "discovery_tool_missing"
 REASON_DISCOVERY_BROWSE_FAILED = "discovery_browse_failed"
 REASON_DISCOVERY_NO_SIBLINGS = "discovery_no_siblings"
 REASON_DISCOVERY_SIBLINGS_VISIBLE = "discovery_siblings_visible"
 
-@doctor_module_gate
-def peering_gate() -> str:
-    return "" if state_enabled(read_state()) else REASON_PEERING_OFF
+@doctor_module_gate()
+def peering_gate() -> GateVerdict:
+    """Off only when peering.env reads cleanly and the owner parse says off.
+    Peering has no unit of its own (it runs inside jasper-control)."""
+    state = read_env_file_state(PEERING_ENV_FILE)
+    facts: dict[str, str | int | float | bool | None] = {
+        "gate": "peering", "file": PEERING_ENV_FILE, "file_status": state.status,
+        "JASPER_PEERING": state.values.get("JASPER_PEERING"),
+    }
+    if state.status == "unreadable":
+        return GateVerdict("unknown", REASON_PEERING_STATE_UNREADABLE, facts)
+    if state_enabled(state.values):
+        return GateVerdict("on")
+    return GateVerdict("off", REASON_PEERING_OFF, facts)
 
 @doctor_check()
 def check_peering_discovery() -> CheckResult:

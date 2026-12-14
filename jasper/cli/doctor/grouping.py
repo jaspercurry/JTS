@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """jasper-doctor checks — grouping domain. Off (the default) reports one
-``skipped`` row through :func:`grouping_gate`; none of the checks below run."""
+``skipped`` row through :func:`grouping_gate`; only the checks in its
+``runs_when_off`` still run, because they find leftovers on a solo box."""
 from __future__ import annotations
 
 import errno
@@ -14,10 +15,11 @@ import sys
 from pathlib import Path
 
 from jasper.platform.env_file import parse_env_mapping
-from jasper.platform.env_load import parse_bool_value
+from jasper.platform.env_load import GROUPING_ENV_FILE, parse_bool_value, read_env_file_state
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
+from ...multiroom.reconcile_plan import SNAPCLIENT_UNIT, SNAPSERVER_UNIT
 from ._evidence import evidence
-from ._registry import doctor_check, doctor_module_gate
+from ._registry import GateVerdict, doctor_check, doctor_module_gate
 from ._shared import (
     CheckResult,
     parse_systemd_environment,
@@ -25,6 +27,7 @@ from ._shared import (
 )
 
 REASON_GROUPING_OFF = "grouping_off"
+REASON_GROUPING_STATE_UNREADABLE = "grouping_state_unreadable"
 REASON_NOT_APPLICABLE = "not_applicable"
 
 REASON_CONFIG_INVALID = "config_invalid"
@@ -79,9 +82,23 @@ REASON_CROSSOVER_UNIT_UNVERIFIED = "crossover_unit_unverified"
 REASON_CROSSOVER_UNIT_INVALID = "crossover_unit_invalid"
 
 
-@doctor_module_gate
-def grouping_gate() -> str:
-    return "" if evidence.grouping_config().enabled else REASON_GROUPING_OFF
+@doctor_module_gate(
+    runs_when_off=("check_grouping_ring_device", "check_grouping_tts_lane"),
+)
+def grouping_gate() -> GateVerdict:
+    """Off only when the env file reads cleanly, the owner says off, and no
+    snap unit is active."""
+    state = read_env_file_state(GROUPING_ENV_FILE)
+    units = {u: _unit_active_word(u) for u in (SNAPSERVER_UNIT, SNAPCLIENT_UNIT)}
+    facts: dict[str, str | int | float | bool | None] = {
+        "gate": "grouping", "file": GROUPING_ENV_FILE, "file_status": state.status,
+        "JASPER_GROUPING": state.values.get("JASPER_GROUPING"), **units,
+    }
+    if state.status == "unreadable":
+        return GateVerdict("unknown", REASON_GROUPING_STATE_UNREADABLE, facts)
+    if evidence.grouping_config().enabled or "active" in units.values():
+        return GateVerdict("on")
+    return GateVerdict("off", REASON_GROUPING_OFF, facts)
 
 
 def _camilla_block_field(text: str, block: str, key: str) -> str | None:
@@ -318,6 +335,12 @@ def check_grouping_ring_device() -> CheckResult:
     ring is attached at ``prepare``, which this never reaches, so a bonded
     endpoint carrying audio is not touched.
 
+    SEVERITY IS WEIGHED BY WHAT A BROKEN NAME COSTS *THIS* BOX, the same way
+    ``check_ring_platform_assets`` weighs its own missing assets: on a BONDED box
+    the name is load-bearing right now, so a failure to resolve is ``fail``; on a
+    solo box nothing opens it yet, so the same defect is a ``warn`` that gets
+    fixed by the next deploy before it can cost anyone a bond.
+
     NO BUSY CASE, and that follows from the safety property rather than being a
     separate policy. Every ``-EBUSY`` the ring can produce comes from
     ``jts_ring_writer_open`` / ``jts_ring_reader_open`` — the single-writer and
@@ -328,8 +351,10 @@ def check_grouping_ring_device() -> CheckResult:
 
     Statuses:
       - ok   — the name resolved and the ioplug loaded.
-      - warn — the probe could not be run (no libasound on this host).
-      - fail — the conf.d block is missing, or the name did not resolve.
+      - warn — the probe could not be run (no libasound on this host), or the
+               name did not resolve on a box that is not bonded.
+      - fail — the conf.d block is missing, or the name did not resolve on a
+               bonded box.
     """
     from ...multiroom.grouping_ring import GROUPING_RING_CONF_D, GROUPING_RING_PCM
     from jasper.audio_control.ring_assets import RING_ALSA_PLUGIN_DIR, RING_IOPLUG_SO
@@ -353,14 +378,16 @@ def check_grouping_ring_device() -> CheckResult:
             label, "ok", f"pcm.{GROUPING_RING_PCM} resolves and the ioplug loads"
         )
     named = errno.errorcode.get(-rc, "") if rc < 0 else ""
+    bonded = evidence.grouping_config().enabled
     return CheckResult(
         label,
-        "fail",
+        "fail" if bonded else "warn",
         f"pcm.{GROUPING_RING_PCM} did not open: rc={rc}"
         + (f" ({named})" if named else "")
         + " — the conf.d block is installed but alsa-lib could not resolve it; "
         f"check that {RING_IOPLUG_SO} is present in {RING_ALSA_PLUGIN_DIR} and "
-        "redeploy to rebuild it",
+        "redeploy to rebuild it"
+        + ("" if bonded else " (this box is not bonded, so nothing opens it yet)"),
         reason=REASON_RING_PCM_UNRESOLVED,
     )
 

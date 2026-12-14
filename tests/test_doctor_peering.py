@@ -22,6 +22,34 @@ _TWO_SIBLINGS = (
 
 
 @pytest.mark.parametrize(
+    "file_text, state, file_status",
+    [
+        (None, "off", "missing"),
+        ("JASPER_PEERING=off\n", "off", "loaded"),
+        ("JASPER_PEERING=banana\n", "off", "loaded"),
+        ("JASPER_PEERING=on\n", "on", None),
+        ("DIR", "unknown", "unreadable"),
+    ],
+    ids=["missing", "off", "unknown-value", "on", "unreadable"],
+)
+def test_peering_gate_says_off_only_on_positive_evidence(
+    monkeypatch, tmp_path, file_text, state, file_status,
+):
+    monkeypatch.delenv("JASPER_PEERING", raising=False)
+    env = tmp_path / "peering.env"
+    if file_text == "DIR":
+        env.mkdir()
+    elif file_text is not None:
+        env.write_text(file_text)
+    monkeypatch.setattr(peering, "PEERING_ENV_FILE", str(env))
+    verdict = peering.peering_gate()
+    assert verdict.state == state
+    if file_status is not None:
+        assert verdict.evidence["gate"] == "peering"
+        assert verdict.evidence["file_status"] == file_status
+
+
+@pytest.mark.parametrize(
     "output, local_peer_id, reason",
     [
         ("+ eth0 IPv4 SomeOtherService _foo._tcp local\n", None, peering.REASON_DISCOVERY_NO_SIBLINGS),

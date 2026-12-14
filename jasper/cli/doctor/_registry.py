@@ -36,8 +36,8 @@ can run.
 from __future__ import annotations
 
 import importlib
-from dataclasses import dataclass
-from typing import Awaitable, Callable, TypeVar
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Literal, TypeVar
 
 from ._shared import CheckResult, REASON_MODULE_IMPORT_FAILED, redacted_detail
 
@@ -142,20 +142,43 @@ class RegisteredCheck:
 
 
 _REGISTRY: list[RegisteredCheck] = []
-_MODULE_GATES: dict[str, Callable[[], str]] = {}
+@dataclass(frozen=True)
+class GateVerdict:
+    """What a module gate read (ADR-0488 decision 8). ``off`` needs positive
+    evidence: the owner read the state cleanly and it says off. ``unknown``
+    (the state could not be read) runs the module under one ``warn`` row."""
+
+    state: Literal["on", "off", "unknown"]
+    reason: str = ""
+    evidence: dict[str, str | int | float | bool | None] = field(default_factory=dict)
 
 
-def doctor_module_gate(fn: Callable[[], str]) -> Callable[[], str]:
-    """Register ``fn`` as its module's on/off gate (ADR-0488 decision 8).
-
-    The harness asks it once per run: ``""`` runs the module's checks; any
-    other value is the reason code of the one ``skipped`` row that stands in
-    for all of them."""
-    _MODULE_GATES[fn.__module__.rsplit(".", 1)[-1]] = fn
-    return fn
+@dataclass(frozen=True)
+class ModuleGate:
+    fn: Callable[[], GateVerdict]
+    runs_when_off: frozenset[str]
 
 
-def module_gate(module: str) -> Callable[[], str] | None:
+_MODULE_GATES: dict[str, ModuleGate] = {}
+
+
+def doctor_module_gate(
+    *, runs_when_off: tuple[str, ...] = (),
+) -> Callable[[Callable[[], GateVerdict]], Callable[[], GateVerdict]]:
+    """Register the decorated function as its module's gate. When it says
+    ``off``, one ``skipped`` row stands in for the module's checks, except
+    the check ids in ``runs_when_off``: rows that can find a leftover of the
+    on state on an off box."""
+
+    def register(fn: Callable[[], GateVerdict]) -> Callable[[], GateVerdict]:
+        module = fn.__module__.rsplit(".", 1)[-1]
+        _MODULE_GATES[module] = ModuleGate(fn, frozenset(runs_when_off))
+        return fn
+
+    return register
+
+
+def module_gate(module: str) -> ModuleGate | None:
     return _MODULE_GATES.get(module)
 
 

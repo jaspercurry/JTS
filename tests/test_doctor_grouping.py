@@ -495,6 +495,69 @@ def _solo_tts_lane(monkeypatch, voice_env_path):
 
 
 @pytest.mark.parametrize(
+    "file_text, enabled, active, state",
+    [
+        (None, False, "inactive", "off"),
+        ("JASPER_GROUPING=off\n", False, "inactive", "off"),
+        ("JASPER_GROUPING=on\n", True, "inactive", "on"),
+        ("JASPER_GROUPING=off\n", False, "active", "on"),
+        ("DIR", False, "inactive", "unknown"),
+    ],
+    ids=["missing", "off", "on", "off-but-unit-active", "unreadable"],
+)
+def test_grouping_gate_says_off_only_on_positive_evidence(
+    monkeypatch, tmp_path, file_text, enabled, active, state,
+):
+    env = tmp_path / "grouping.env"
+    if file_text == "DIR":
+        env.mkdir()
+    elif file_text is not None:
+        env.write_text(file_text)
+    monkeypatch.setattr(grouping, "GROUPING_ENV_FILE", str(env))
+    _patch_grouping(
+        monkeypatch, _grouping_cfg(**_LEADER) if enabled else _grouping_cfg(),
+        unit_states={"jasper-snapclient.service": active},
+    )
+    verdict = grouping.grouping_gate()
+    assert verdict.state == state
+    if state != "on":
+        assert verdict.evidence["gate"] == "grouping"
+        assert verdict.evidence["file_status"] == (
+            "unreadable" if state == "unknown" else "missing" if file_text is None else "loaded"
+        )
+
+
+def test_grouping_off_still_reports_a_leftover_park_flag_in_the_built_report(
+    monkeypatch, tmp_path,
+):
+    """The TTS-lane check sits in the gate's ``runs_when_off``: a solo box with a
+    stale VOICE_PARK=1 is a deaf speaker, not a calm "grouping off"."""
+    from jasper.cli.doctor import _harness
+
+    voice_env = tmp_path / "grouping-voice.env"
+    voice_env.write_text(f"{VOICE_PARK_ENV}=1\n")
+    monkeypatch.setattr(grouping, "GROUPING_ENV_FILE", str(tmp_path / "absent.env"))
+    _patch_grouping(monkeypatch, _grouping_cfg())
+    import jasper.multiroom.reconcile  # noqa: F401
+    monkeypatch.setattr("jasper.platform.env_load.VOICE_GROUPING_ENV_FILE", str(voice_env))
+    _evidence.evidence.seed(
+        "prop:Environment:jasper-voice",
+        [f"{VOICE_TTS_SOCKET_ENV}={FANIN_TTS_SOCKET}"],
+    )
+    built = {
+        c.id: c for c in _harness._build_doctor_checks(SimpleNamespace(), "full")
+        if c.module == "grouping"
+    }
+    assert set(built) == {
+        "check_grouping_module", "check_grouping_ring_device", "check_grouping_tts_lane",
+    }
+    gate_row = built["check_grouping_module"].check()
+    assert (gate_row.status, gate_row.reason) == ("skipped", grouping.REASON_GROUPING_OFF)
+    lane = built["check_grouping_tts_lane"].check()
+    assert (lane.status, lane.reason) == ("warn", grouping.REASON_TTS_PARK_FLAG_DRIFT)
+
+
+@pytest.mark.parametrize(
     "grouping_env_text, reason",
     [
         (

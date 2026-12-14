@@ -986,6 +986,8 @@ def _usbnet_management_probe() -> CheckResult:
     )
 
 
+REASON_USBNET_STAGE_RAISED = "usbnet_stage_raised"
+
 _USBNET_STAGES = (
     _usbnet_address_plan,
     _usbnet_interface,
@@ -1000,8 +1002,19 @@ def check_usb_management_network() -> CheckResult:
     """One row for the USB management network: plan, usb0 address, NM
     profile, DHCP unit and the HTTP probe, in that order. The first `fail`
     (else the first `warn`) reports; ``evidence`` carries every stage's
-    status."""
-    results = [stage() for stage in _USBNET_STAGES]
+    status. A stage that raises fails alone; its error type joins ``evidence``."""
+    results: list[CheckResult] = []
+    errors: dict[str, str | int | float | bool | None] = {}
+    for stage in _USBNET_STAGES:
+        try:
+            results.append(stage())
+        except Exception as exc:  # noqa: BLE001
+            name = stage.__name__.lstrip("_")
+            errors[f"{name}.error"] = type(exc).__name__
+            results.append(CheckResult(
+                name, "fail", f"stage raised {type(exc).__name__}",
+                reason=REASON_USBNET_STAGE_RAISED,
+            ))
     worst = next(
         (r for status in ("fail", "warn") for r in results if r.status == status),
         results[1],
@@ -1011,5 +1024,5 @@ def check_usb_management_network() -> CheckResult:
         worst.status,
         f"{worst.name}: {worst.detail}",
         reason=worst.reason,
-        evidence={r.name: r.status for r in results},
+        evidence={**{r.name: r.status for r in results}, **errors},
     )

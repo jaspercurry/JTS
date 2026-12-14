@@ -1126,23 +1126,36 @@ def test_check_wifi_status(monkeypatch, tmp_path, setup, expected_status, expect
         (("ok", "skipped", "skipped", "ok", "skipped"), 1),
         (("ok", "ok", "warn", "fail", "ok"), 3),
         (("ok", "ok", "warn", "ok", "ok"), 2),
+        (("ok", "raise", "warn", "ok", "ok"), 1),
     ],
-    ids=["usb0-absent", "first-fail-wins", "warn-without-fail"],
+    ids=["usb0-absent", "first-fail-wins", "warn-without-fail", "raise-fails-one-stage"],
 )
 def test_usb_management_network_is_one_row_for_its_worst_stage(
     monkeypatch, statuses, reported,
 ):
     def stage(i, status):
         bad = status in ("warn", "fail")
-        return lambda: CheckResult(
-            f"stage{i}", status, "d", reason=f"r{i}" if bad else "",
-        )
+
+        def run_stage():
+            if status == "raise":
+                raise OSError("boom")
+            return CheckResult(f"stage{i}", status, "d", reason=f"r{i}" if bad else "")
+
+        run_stage.__name__ = f"stage{i}"
+        return run_stage
 
     monkeypatch.setattr(
         doctor_network, "_USBNET_STAGES",
         tuple(stage(i, s) for i, s in enumerate(statuses)),
     )
     r = doctor_network.check_usb_management_network()
-    assert r.status == statuses[reported]
-    assert r.reason == (f"r{reported}" if r.status in ("warn", "fail") else "")
-    assert r.evidence == {f"stage{i}": s for i, s in enumerate(statuses)}
+    raised = statuses[reported] == "raise"
+    assert r.status == ("fail" if raised else statuses[reported])
+    assert r.reason == (
+        doctor_network.REASON_USBNET_STAGE_RAISED if raised
+        else f"r{reported}" if r.status in ("warn", "fail") else ""
+    )
+    expected = {f"stage{i}": ("fail" if s == "raise" else s) for i, s in enumerate(statuses)}
+    if raised:
+        expected[f"stage{reported}.error"] = "OSError"
+    assert r.evidence == expected

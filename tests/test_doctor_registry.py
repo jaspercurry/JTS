@@ -179,7 +179,10 @@ def test_every_built_check_is_named_by_one_rule(install_profile, monkeypatch):
     streambox makes two rows out of one check for anything reading the report."""
     from types import SimpleNamespace
 
-    monkeypatch.setattr(_harness, "_module_off_reason", lambda _module: "")
+    monkeypatch.setattr(
+        _harness, "_module_verdict",
+        lambda _module: (_registry.GateVerdict("on"), frozenset()),
+    )
     built = _harness._build_doctor_checks(SimpleNamespace(), install_profile)
     assert [c.name for c in built] == [
         entry.label or _harness._check_name(entry.func)
@@ -187,34 +190,54 @@ def test_every_built_check_is_named_by_one_rule(install_profile, monkeypatch):
     ]
 
 
-@pytest.mark.parametrize(
-    "module, gate_reason",
-    [("grouping", "grouping_off"), ("peering", "peering_off"), ("grouping", ""),
-     ("grouping", RuntimeError)],
-)
-def test_a_switched_off_module_reports_one_skipped_row(monkeypatch, module, gate_reason):
-    """ADR-0488 decision 8. A gate that raises runs the module, so its own rows
-    report what is wrong."""
+@pytest.mark.parametrize("state", ["off", "unknown", "raise", "on"])
+def test_a_module_gate_shapes_the_built_rows(monkeypatch, state):
+    """ADR-0488 decision 8: off collapses the module to one skipped row plus its
+    ``runs_when_off`` checks; an unreadable state (or a raising gate) adds one
+    warn row and runs everything."""
     from types import SimpleNamespace
 
-    def gate():
-        if gate_reason is RuntimeError:
-            raise RuntimeError("config unreadable")
-        return gate_reason
+    ids = [e.id for e in registered_checks() if e.module == "grouping"]
 
-    monkeypatch.setitem(_registry._MODULE_GATES, module, gate)
+    def gate():
+        if state == "raise":
+            raise RuntimeError("boom")
+        return _registry.GateVerdict(state, "" if state == "on" else "x_off", {"gate": "g"})
+
+    monkeypatch.setitem(
+        _registry._MODULE_GATES, "grouping",
+        _registry.ModuleGate(gate, frozenset({ids[-1]})),
+    )
     built = [
         c for c in _harness._build_doctor_checks(SimpleNamespace(), "full")
-        if c.module == module
+        if c.module == "grouping"
     ]
-    if gate_reason in ("grouping_off", "peering_off"):
-        assert [c.id for c in built] == [f"check_{module}_module"]
+    head = ["check_grouping_module"]
+    assert [c.id for c in built] == {
+        "off": head + [ids[-1]], "unknown": head + ids, "raise": head + ids, "on": ids,
+    }[state]
+    if state != "on":
         row = built[0].check()
-        assert (row.status, row.reason) == ("skipped", gate_reason)
-    else:
-        assert [c.id for c in built] == [
-            e.id for e in registered_checks() if e.module == module
-        ]
+        assert (row.status, row.reason) == {
+            "off": ("skipped", "x_off"), "unknown": ("warn", "x_off"),
+            "raise": ("warn", "module_gate_failed"),
+        }[state]
+
+
+def test_the_streambox_profile_skip_wins_over_a_module_gate(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(
+        _registry._MODULE_GATES, "wake",
+        _registry.ModuleGate(lambda: _registry.GateVerdict("off", "x_off"), frozenset()),
+    )
+    built = [
+        c for c in _harness._build_doctor_checks(SimpleNamespace(), "streambox")
+        if c.module == "wake"
+    ]
+    assert [c.id for c in built] == [
+        e.id for e in registered_checks() if e.module == "wake"
+    ]
 
 
 _REASON_CODE_RE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
