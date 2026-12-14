@@ -18,7 +18,6 @@ from tests._bonded_member import bonded_grouping_env
 from jasper.cli.doctor import grouping as doctor_grouping
 from jasper.cli.doctor._evidence import evidence
 
-from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
 from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
 from jasper.multiroom.config import (
     GroupingConfig,
@@ -452,7 +451,7 @@ def test_leader_pipe_check_skips_non_leaders(monkeypatch):
 
 def _channel_pick_check(
     monkeypatch, *, cfg, env_text=None, env_path=None, active_box=False,
-    period=DAC_CONTENT_RING_PERIOD_FRAMES, topology_state=None,
+    topology_state=None,
 ):
     import jasper.cli.doctor.grouping as groupmod
     import jasper.multiroom.config as cfgmod
@@ -469,10 +468,6 @@ def _channel_pick_check(
         "output_topology_state",
         lambda: topology_state or (active_box, not active_box),
     )
-    # This box's outputd runs the return ring's slot, so the fourth arming gate
-    # passes and the check's subject is the lane env. The mismatching box is
-    # test_channel_pick_check_names_a_period_the_return_ring_cannot_carry.
-    monkeypatch.setattr(gemod, "box_outputd_period_frames", lambda: period)
     return groupmod.check_grouping_channel_pick()
 
 
@@ -536,25 +531,6 @@ def test_channel_pick_check_names_an_unreadable_topology_as_such(
     assert r.reason == doctor_grouping.REASON_CHANNEL_PICK_TOPOLOGY_UNKNOWN
 
 
-def test_channel_pick_check_names_a_period_the_return_ring_cannot_carry(
-    monkeypatch, tmp_path,
-):
-    """A box whose outputd period is not the ring's slot never armed the lane,
-    and the reconciler refused its bond on purpose — so the check names that
-    rather than prescribing a reconcile that would change nothing."""
-    env = tmp_path / "grouping-outputd.env"
-    r = _channel_pick_check(
-        monkeypatch,
-        cfg=_cfg(enabled=True, role="follower", channel="right",
-                 bond_id="b", leader_addr="jts.local"),
-        env_text=f"{DAC_CONTENT_LANE_ENV}=\n",
-        env_path=env,
-        period=1024,
-    )
-    assert r.status == "warn"
-    assert r.reason == doctor_grouping.REASON_CHANNEL_PICK_PERIOD_MISMATCH
-
-
 def test_channel_pick_check_ok_when_wired(monkeypatch, tmp_path):
     from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
 
@@ -582,8 +558,8 @@ def test_channel_pick_check_active_endpoint_names_the_grouping_ring(
     from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
     cfg = _cfg(enabled=True, role="leader", channel="right", bond_id="b")
     derived = outputd_grouping_env(cfg, active_endpoint=True)
-    assert derived[DAC_CONTENT_LANE_ENV] == ""
-    assert derived[OUTPUTD_DAC_CONTENT_CHANNEL_ENV] == ""
+    assert DAC_CONTENT_LANE_ENV not in derived
+    assert OUTPUTD_DAC_CONTENT_CHANNEL_ENV not in derived
     env = tmp_path / "grouping-outputd.env"
     r = _channel_pick_check(
         monkeypatch, cfg=cfg,
@@ -614,43 +590,28 @@ def test_channel_pick_check_active_endpoint_warns_on_stale_dumb_lane(
     assert r.reason == doctor_grouping.REASON_CHANNEL_PICK_ACTIVE_ENDPOINT_LANE_ARMED
 
 
-def test_outputd_grouping_env_clears_when_not_active():
-    """Disable-clears-stale: solo / invalid → the lane keys present as
-    empty strings (outputd reads empty as unset → byte-identical solo
-    loop), and the writer never names a content bridge in any state — the
-    round-trip lane has no transport of its own to declare (ADR-0100)."""
+def test_outputd_grouping_env_writes_no_blank_and_no_content_bridge():
+    """Solo / invalid -> no keys, so a solo box gets no file; outputd reads
+    every one of these keys' blank as unset. No shape names a content bridge:
+    the round-trip lane has no transport of its own to declare (ADR-0100)."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+
     for cfg in (
         _cfg(),  # off
         _cfg(enabled=True, role="", channel="left", bond_id="", error="bad"),
     ):
-        env = outputd_grouping_env(cfg)
-        assert env[OUTPUTD_DAC_CONTENT_CHANNEL_ENV] == ""
+        assert outputd_grouping_env(cfg) == {}
+    for env in (
+        outputd_grouping_env(
+            _cfg(enabled=True, role="leader", channel="left", bond_id="b")
+        ),
+        bonded_grouping_env(
+            _cfg(enabled=True, role="follower", channel="right",
+                 bond_id="b", leader_addr="jts.local"),
+        ),
+    ):
         assert "JASPER_OUTPUTD_CONTENT_BRIDGE" not in env
-
-
-def test_only_the_armed_branch_touches_the_content_bridge_key():
-    """UNARMED SHAPES MUST NOT WRITE THE KEY AT ALL, in any spelling."""
-    from jasper.multiroom.grouping_env import outputd_grouping_env
-    configs = [
-        _cfg(),
-        _cfg(enabled=True, role="leader", channel="left", bond_id="b"),
-        _cfg(enabled=True, role="follower", channel="right",
-             bond_id="b", leader_addr="jts.local"),
-        _cfg(enabled=True, role="", channel="left", bond_id="", error="bad"),
-    ]
-    for cfg in configs:
-        # No flat-output permission and no resolved period: every one of these
-        # takes an unarmed branch.
-        assert "JASPER_OUTPUTD_CONTENT_BRIDGE" not in outputd_grouping_env(cfg)
-
-    armed = bonded_grouping_env(
-        _cfg(enabled=True, role="follower", channel="right",
-             bond_id="b", leader_addr="jts.local"),
-        flat_output_allowed=True,
-    )
-    assert armed["JASPER_OUTPUTD_CONTENT_BRIDGE"] == ""
+        assert all(env.values())
 
 
 @pytest.mark.parametrize("unit", ["jasper-fanin.service", "jasper-outputd.service"])
@@ -913,7 +874,7 @@ def test_grouping_tts_route_matrix_matches_reconciler_writers():
         else:
             assert voice_env[VOICE_TTS_SOCKET_ENV] == route.voice_env_socket
         assert (voice_env.get(VOICE_PARK_ENV) == "1") is route.voice_parked
-        assert outputd_env[OUTPUTD_TTS_SOCKET_ENV] == route.outputd_tts_socket
+        assert outputd_env.get(OUTPUTD_TTS_SOCKET_ENV, "") == route.outputd_tts_socket
 
 
 def test_camilla_block_field_shared_scanner():
@@ -987,7 +948,7 @@ def test_outputd_grouping_env_arms_tts_socket_with_the_lane():
         flat_output_allowed=True)
     assert bonded[OUTPUTD_TTS_SOCKET_ENV] == OUTPUTD_TTS_SOCKET
     solo = outputd_grouping_env(_cfg())
-    assert solo[OUTPUTD_TTS_SOCKET_ENV] == ""  # empty = unset to outputd
+    assert OUTPUTD_TTS_SOCKET_ENV not in solo
 
 
 def _pair_channels_check(monkeypatch, *, cfg, leader_payload=None,
@@ -1088,4 +1049,4 @@ def test_outputd_grouping_env_carries_the_trim():
     )
     assert bonded[OUTPUTD_DAC_CONTENT_TRIM_ENV] == "-2.5"
     solo = outputd_grouping_env(_cfg())
-    assert solo[OUTPUTD_DAC_CONTENT_TRIM_ENV] == ""
+    assert OUTPUTD_DAC_CONTENT_TRIM_ENV not in solo

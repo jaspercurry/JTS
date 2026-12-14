@@ -197,13 +197,12 @@ def restart_route_runtime_if_needed(run: Pass) -> None:
 
 def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> None:
     """Ask the coupling reconciler to converge after a successful runtime
-    graph convergence — the DAC-swap edge (#2285 P7).
+    graph convergence — the DAC-swap edge (#2285 P7): it owns the ring files
+    a width change leaves stale. One direction only; that pass writes no
+    outputd.env and does not start this one for it.
 
-    --no-block IS LOAD-BEARING: the coupling pass kicks this unit back
-    synchronously during its arm, so a blocking start would wait on a pass
-    waiting on this one. systemd also coalesces starts of an already-active
-    oneshot, so each external event causes at most one follow-up pass and
-    the pair cannot ping-pong.
+    --no-block: the coupling pass can run for minutes, and this unit's
+    TimeoutStartSec is 50 s.
     """
     # Refused while an install owns the core-graph window (#5470).
     rc = systemctl_call(run, "--no-block", "start", COUPLING_AUTO_UNIT, quiet=True)
@@ -217,7 +216,11 @@ def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> 
 
 
 def start_outputd_if_recognized(run: Pass) -> None:
-    start_for_change(OUTPUTD_UNIT, no_block=True, executable=run.systemctl)
+    # A plain start, no reset-failed: this pass changed nothing, and a failure
+    # path never resets outputd's start count (ADR-0409). jasper-camilla
+    # Wants= this unit, so a reset here would let a camilla crash loop keep
+    # an outputd crash loop off its StartLimitAction.
+    systemctl_call(run, "--no-block", "start", OUTPUTD_UNIT, quiet=True)
     run.log(
         "outputd_start_requested",
         output_dac_id=run.output_dac_id,

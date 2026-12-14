@@ -65,8 +65,12 @@ REASON_DRIFT_BASELINES_DISAGREE = "drift_baselines_disagree"
 REASON_CAPTURE_OVERRUN = LOST_AT_CAPTURE_OVERRUN
 REASON_DELAY_EXCEEDS_SEARCH_WINDOW = "delay_exceeds_search_window"
 REASON_LOCATE_FAILED = "locate_failed"
+#: The person pressed Done before every planned measurement: the round banks partial.
+REASON_COMPLETE_REQUESTED = "complete_requested"
 REASON_VOLUME_UNRESOLVED = "volume_unresolved"
 REASON_GRAPH_RESTORE_FAILED = "crossover_v2_graph_restore_failed"
+#: ``crossover_v2.failure.scope`` of a failure the daemon holds, not a round's.
+FAILURE_SCOPE_DAEMON = "daemon"
 REASON_PROGRAM_UNPLAYABLE = "program_unplayable"
 # A take's admission found an output it excites ending in its terminal mute,
 # ``ProgramAdmission.muted_output``.
@@ -1139,6 +1143,11 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         "Something went wrong on the speaker during that measurement. "
         "Try again.",
     ),
+    REASON_COMPLETE_REQUESTED: ReasonSpec(
+        REASON_COMPLETE_REQUESTED, TEMPLATE_SESSION_RESTART, 0,
+        "Done was pressed before every spot was measured. "
+        "To measure the rest, ask your AI assistant to start a new round.",
+    ),
     REASON_RETRIES_SPENT: ReasonSpec(
         REASON_RETRIES_SPENT, TEMPLATE_SESSION_RESTART, 0,
         "The retakes for this position are used up. Start another run to measure it again.",
@@ -1276,6 +1285,19 @@ SETUP_CALLS: dict[str, SetupCall] = {
 
 def exception_detail(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
+
+
+def exception_message(detail: str) -> str:
+    """``str(exc)`` out of :func:`exception_detail`'s text; any other text as it is."""
+    head, sep, message = detail.partition(": ")
+    return message if sep and head.isidentifier() and head[:1].isupper() else detail
+
+
+def failure_message(code: str, *, detail: str = "", failed_roles: Sequence[str] = ()) -> str:
+    """A person's line for a failure: the code's sentence, then what the run recorded."""
+    said = exception_message(detail).strip().rstrip(".")
+    lead = refusal_copy_for(code, failed_roles=failed_roles)[0]
+    return f"{lead} {said[:1].upper()}{said[1:]}." if said and said not in lead else lead
 
 
 def refusal_copy_for(code: str | None, *, failed_roles: Sequence[str] = ()) -> tuple[str, dict[str, Any] | None]:

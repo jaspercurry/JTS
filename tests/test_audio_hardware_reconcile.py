@@ -247,6 +247,14 @@ def _run_reconcile(
                 recorded_converge,
             )
         )
+        # The listing in process: the probe's 2 s spawn bound is
+        # tests/test_output_probe.py's subject, and a loaded box trips it.
+        stack.enter_context(
+            mock.patch(
+                "jasper.audio_hardware.output_probe.probe_aplay_listing",
+                lambda _aplay: listing,
+            )
+        )
         for target, replacement in (patches or {}).items():
             stack.enter_context(mock.patch(target, replacement))
         err = stack.enter_context(_captured_events())
@@ -734,7 +742,7 @@ _APPLE_STEADY_OUTPUTD_ENV: tuple[tuple[str, str], ...] = (
 
 def _apple_steady_outputd_env(*, drop: tuple[str, ...] = (), extra: str = "") -> str:
     """Every outputd runtime key at the Apple dongle's converged value."""
-    return "".join(
+    return reconcile_env_files.OUTPUTD_ENV_HEADER + "".join(
         f"{key}={value}\n"
         for key, value in _APPLE_STEADY_OUTPUTD_ENV
         if key not in drop
@@ -2450,29 +2458,44 @@ def test_env_publication_agrees_on_a_classify_time_partial_dual_apple_record(
 # --- restart gating: which units a given delta may bounce --------------------
 
 
-def test_reconcile_recognized_arrival_starts_outputd_when_values_unchanged(
-    tmp_path: Path,
-):
-    result = _run_reconcile(
-        tmp_path,
-        APPLE_LISTING,
-        "--reason",
-        "test",
+def test_a_second_pass_changes_nothing_and_never_resets_outputd(tmp_path: Path):
+    """The first pass drops the retired bridge line and restarts outputd once.
+    The second changed nothing, so it only starts outputd: a failure path
+    never resets outputd's start count (ADR-0409)."""
+    kwargs = dict(
         initial_env=APPLE_ENV,
-        initial_outputd_env=_apple_steady_outputd_env(),
         initial_template=APPLE_RENDERED_TEMPLATE,
     )
+    first = _run_reconcile(
+        tmp_path, APPLE_LISTING, "--reason", "deploy",
+        initial_outputd_env=(
+            "JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n"
+            + _apple_steady_outputd_env().removeprefix(
+                reconcile_env_files.OUTPUTD_ENV_HEADER
+            )
+        ),
+        **kwargs,
+    )
+    assert first.returncode == 0, first.stderr
+    assert _outputd_env(tmp_path) == _apple_steady_outputd_env()
+    assert "--no-block restart jasper-outputd.service" in _systemctl_log(tmp_path)
+    (tmp_path / "systemctl.log").write_text("", encoding="utf-8")
 
-    assert result.returncode == 0, result.stderr
-    complete = stderr_event(result.stderr, "audio_hardware_reconcile.complete")
-    assert (complete["env_changed"], complete["render_changed"]) == ("0", "0")
-    assert _render_log(tmp_path) == ""
-    commands = _systemctl_log(tmp_path).splitlines()
-    assert "reset-failed jasper-outputd.service" in commands
-    assert "--no-block start jasper-outputd.service" in commands
-    assert "--no-block restart jasper-outputd.service" not in commands
-    assert "stop jasper-voice.service" not in commands
-    assert "--no-block restart jasper-aec-reconcile.service" not in commands
+    second = _run_reconcile(
+        tmp_path, APPLE_LISTING, "--reason", "test",
+        initial_outputd_env=_outputd_env(tmp_path),
+        **kwargs,
+    )
+
+    assert second.returncode == 0, second.stderr
+    complete = stderr_event(second.stderr, "audio_hardware_reconcile.complete")
+    assert (complete["env_changed"], complete["outputd_committed"]) == ("0", "0")
+    assert _outputd_env(tmp_path) == _apple_steady_outputd_env()
+    outputd_calls = [
+        call for call in _systemctl_log(tmp_path).splitlines()
+        if "jasper-outputd.service" in call
+    ]
+    assert outputd_calls == ["--no-block start jasper-outputd.service"]
 
 
 def test_reconcile_recognized_role_restarts_outputd_after_unknown_state(
@@ -2625,9 +2648,7 @@ def test_reconcile_route_only_change_restarts_fanin_not_voice(tmp_path: Path):
         "--reason",
         "test",
         initial_env=APPLE_ENV + "JASPER_AUDIO_ROUTE_PROFILE=usb_low_latency_48k\n",
-        initial_outputd_env=_apple_steady_outputd_env(
-            extra="JASPER_OUTPUTD_CONTENT_BRIDGE=direct\n"
-        ),
+        initial_outputd_env=_apple_steady_outputd_env(),
         # A STALE warmup cushion, so the reconcile rewrites the route env
         # while nothing else moves.
         initial_fanin_env="JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES=512\n",
@@ -3501,11 +3522,8 @@ def test_reconcile_renders_the_golden_when_no_topology_is_saved(tmp_path: Path):
     "initial_outputd_env",
     [
         pytest.param(None, id="unwritten-box"),
-        # Without Ring B's bridge the reconciler's own transport-coherence
-        # validator rejects the stage (correctly) before the format axis is
-        # reachable.
         pytest.param(
-            "JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", id="reconciled-box"
+            "JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", id="retired-bridge-box"
         ),
     ],
 )
@@ -3551,8 +3569,8 @@ def test_reconcile_no_longer_narrows_for_the_removed_rate_match_bridge(
     outputd_env = _outputd_env(tmp_path)
     # The loopback coupling's own width, NOT the narrowed S16_LE.
     assert "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE" in outputd_env
-    # The stale operator value is left alone; outputd is what fail-safes it.
-    assert f"JASPER_OUTPUTD_CONTENT_BRIDGE={spelling}" in outputd_env
+    # The bridge key is retired: the writer removes any value it finds.
+    assert "JASPER_OUTPUTD_CONTENT_BRIDGE" not in outputd_env
     assert not {"audio_hardware_reconcile.content_format_narrowed", "audio_hardware_reconcile.rate_match_content_bridge"} & set(_event_names(result.stderr))
 
 

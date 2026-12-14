@@ -11,10 +11,9 @@ ONE TRANSPORT (ADR-0100). fan-in writes Ring A (program.ring) that CamillaDSP
 captures via ``jts_ring_capture``; CamillaDSP writes its post-DSP program to
 Ring B (content.ring) via ``jts_ring_playback`` that jasper-outputd reads — or,
 on a roleful box whose active endpoint is armed, to the ACTIVE ring
-(active-content.ring) via ``jts_ring_active_playback``. The post-DSP end is
-declared in outputd.env by ``JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring`` (set by
-``_outputd_actions``) and the ring's path (written by
-``jasper-audio-hardware-reconcile`` with the endpoint marker). Ring A needs
+(active-content.ring) via ``jts_ring_active_playback``. outputd reads the
+central ring by default; ``jasper-audio-hardware-reconcile``, the single writer
+of outputd.env, writes the ring's path with the endpoint marker. Ring A needs
 no declaration — fan-in fills it unconditionally.
 
 NO FALLBACK. A step that fails reports ``ok=False`` and the box PARKS visibly
@@ -42,20 +41,13 @@ from typing import IO
 
 from jasper.control import camilla_topology_gate_state, restart_broker
 from jasper.platform.atomic_io import flock_held
-from jasper.service_state.audio_runtime_settings import RuntimeEnvAction
-from jasper.runtime.output_topology_runtime import GROUPING_RECONCILE_UNIT
 from jasper.platform.env_file import read_value
 from jasper.fanin.coupling_auto import converge_usb_combo
-from jasper.fanin.env_actions import _apply_actions, _write_env_actions
 from jasper.dsp_control.fanin_coupling import (
     COUPLING_SHM_RING,
-    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
-    OUTPUTD_CONTENT_BRIDGE_SHM_RING,
     RING_SLOTS_ENV_VAR,
 )
 from jasper.platform.log_event import log_event
-# The single writer of ``JASPER_OUTPUTD_CONTENT_FORMAT``, which is why the
-# spine below starts it before restarting outputd — see :func:`_converge_ring`.
 from jasper.platform import (
     env_load, )
 from jasper.dsp_control import (
@@ -68,7 +60,7 @@ from jasper.platform import (
     service_units, source_intent_units,
 )
 
-from jasper.platform.env_load import FANIN_ENV_PATH, OUTPUTD_ENV_PATH
+from jasper.platform.env_load import FANIN_ENV_PATH
 from jasper.fanin.ring_readiness import (
     read_snapshot,
     ring_endpoint_anchor_converged,
@@ -105,9 +97,9 @@ DaemonOp = Callable[[], tuple[bool, str]]
 class CouplingResult:
     """Outcome of one ring-coupling convergence pass.
 
-    ``ok`` is True only when the env write AND every daemon op the pass needed
-    succeeded (or there was nothing to do). ``changed`` is True when the
-    persisted env actually moved. ``detail`` carries the failure's reason and is
+    ``ok`` is True only when every daemon op the pass needed succeeded (or
+    there was nothing to do). ``changed`` is True when a stale ring file was
+    deleted. ``detail`` carries the failure's reason and is
     the PARK's text: nothing is rolled back, so ``ok=False`` means a box that is
     not playing.
     """
@@ -245,21 +237,18 @@ def _restart_outputd(reason: str) -> tuple[bool, str]:
     return _restart_unit(OUTPUTD_UNIT, reason=reason, timeout=8.0)
 
 
-def start_audio_hardware_reconcile(
-    reason: str, *, timeout: float = source_intent_units._HARDWARE_RECONCILE_TIMEOUT_SEC
-) -> tuple[bool, str]:
+def start_audio_hardware_reconcile(reason: str) -> tuple[bool, str]:
     """Start the audio-hardware reconciler oneshot through the broker. (ok, detail).
 
     Blocking, so the caller returns with the env actions actually re-emitted, not
     just requested. ``start`` of this unit is broker-permitted for non-root
     clients (``START_ONLY_UNITS``) and falls back to direct systemctl for a
     broker-less root shell — the same reach every other daemon op here has.
-
-    ``timeout`` is per-caller because the two callers have different stakes; see
-    :data:`source_intent_units._HARDWARE_RECONCILE_TIMEOUT_SEC`.
+    Bounded by :data:`source_intent_units._HARDWARE_RECONCILE_TIMEOUT_SEC`.
     """
     return _restart_unit(
-        AUDIO_HARDWARE_RECONCILE_UNIT, verb="start", reason=reason, timeout=timeout
+        AUDIO_HARDWARE_RECONCILE_UNIT, verb="start", reason=reason,
+        timeout=source_intent_units._HARDWARE_RECONCILE_TIMEOUT_SEC,
     )
 
 
@@ -465,121 +454,38 @@ def reconcile_coupling(
     *,
     reason: str,
     env_path: str | Path = FANIN_ENV_PATH,
-    outputd_env_path: str | Path = OUTPUTD_ENV_PATH,
     restart_fanin: "DaemonOp | None" = None,
     restart_outputd: "DaemonOp | None" = None,
     reconcile_camilla: "DaemonOp | None" = None,
-    kick_hardware_reconcile: "DaemonOp | None" = None,
 ) -> CouplingResult:
-    """Converge the box onto the ring, then kick the bonded leader's re-bake.
+    """Heal the ring's on-disk geometry and converge the daemons in order.
 
-    The convergence itself is :func:`_converge_ring`; this wrapper adds the one
-    thing that must happen AROUND it: a bonded ACTIVE leader's camilla#1 carries
-    the coupling's capture device, baked at BOND time, and nothing else
-    re-derives it when this pass moves the env, so a pass that moved the env
-    kicks the grouping re-bake.
-    """
-    result = _converge_ring(
-        reason=reason,
-        env_path=env_path,
-        outputd_env_path=outputd_env_path,
-        restart_fanin=restart_fanin,
-        restart_outputd=restart_outputd,
-        reconcile_camilla=reconcile_camilla,
-        kick_hardware_reconcile=kick_hardware_reconcile,
-    )
-    if result.changed and result.ok:
-        # FIRE-AND-FORGET: the re-bake's start budget (the grouping unit's
-        # TimeoutStartSec, derived in jasper.multiroom.reconcile) outruns any
-        # wait this side could justify, and killing the client would not
-        # cancel the queued job. `ok` is "systemd ACCEPTED the job" — logged because a
-        # drifted unit name would otherwise make this a SILENT no-op.
-        kicked, kick_detail = _restart_unit(
-            GROUPING_RECONCILE_UNIT, verb="start", reason=reason,
-            no_block=True, timeout=source_intent_units._KICK_ACCEPT_TIMEOUT_SEC,
-        )
-        log_event(
-            logger, "fanin.coupling_reconcile", unit=GROUPING_RECONCILE_UNIT,
-            result="grouping_rebake_kicked" if kicked else "grouping_rebake_kick_failed",
-            reason=reason, detail=kick_detail or None,
-            level=logging.INFO if kicked else logging.WARNING,
-        )
-    return result
+    This pass writes no outputd.env: outputd reads the central ring by default,
+    and ``jasper-audio-hardware-reconcile`` writes every outputd key. Only when
+    a stale ring file was deleted does the ordered spine run:
 
+    1. jasper-outputd — the post-DSP ring's READER — first,
+    2. jasper-fanin — the Ring A WRITER — second,
+    3. CamillaDSP last, because it attaches to both.
 
-def _converge_ring(
-    *,
-    reason: str,
-    env_path: str | Path = FANIN_ENV_PATH,
-    outputd_env_path: str | Path = OUTPUTD_ENV_PATH,
-    restart_fanin: "DaemonOp | None" = None,
-    restart_outputd: "DaemonOp | None" = None,
-    reconcile_camilla: "DaemonOp | None" = None,
-    kick_hardware_reconcile: "DaemonOp | None" = None,
-) -> CouplingResult:
-    """Write the ring state, heal its geometry, and converge the daemons in order.
-
-    The write comes first (single source of truth for the daemons' next start),
-    then the on-disk ring geometry is repaired. Only if something moved does
-    the ordered spine run:
-
-    1. ``jasper-audio-hardware-reconcile``, the single writer of
-       ``JASPER_OUTPUTD_CONTENT_FORMAT``, so outputd is restarted against the
-       ring's own wire rather than a stale one. This step FAILS the pass: without
-       it outputd comes up asking for a width CamillaDSP's ioplug does not
-       attach, which is a hard ``attach_fatal``.
-    2. jasper-outputd — the post-DSP ring's READER — first,
-    3. jasper-fanin — the Ring A WRITER — second,
-    4. CamillaDSP last, because it attaches to both.
-
-    A pass whose env and geometry are already coherent skips the spine entirely
-    and re-confirms CamillaDSP only, so a ``/sources/`` toggle does not bounce
-    the shared fan-in daemon.
+    A pass whose geometry is already coherent skips the spine entirely and
+    re-confirms CamillaDSP only, so a ``/sources/`` toggle does not bounce the
+    shared fan-in daemon.
 
     Applied changes remain on failure (ADR-0100); the result reports the reason.
     """
     do_restart = restart_fanin or (lambda: _restart_fanin(reason=reason))
     do_restart_outputd = restart_outputd or (lambda: _restart_outputd(reason=reason))
-    do_converge_content_format = kick_hardware_reconcile or (
-        lambda: start_audio_hardware_reconcile(
-            reason=reason, timeout=source_intent_units._CONTENT_FORMAT_CONVERGE_TIMEOUT_SEC
-        )
-    )
 
     def do_reconcile(*, force: bool) -> tuple[bool, str]:
         if reconcile_camilla is not None:
             return reconcile_camilla()
         return _reconcile_camilla(reason=reason, force=force)
 
-    outputd_snapshot = read_snapshot(outputd_env_path)
-
-    _, changed = _apply_actions(
-        outputd_snapshot.text, _outputd_actions(outputd_snapshot.text)
-    )
-
-    # A write failure aborts BEFORE any daemon op so we never bounce a daemon
-    # into a value the file doesn't carry. The write folds onto the FRESH file
-    # content under its per-file lock (ADR-0235) rather than replaying this
-    # stale pre-lock text, so a concurrent writer's key is preserved.
-    if changed:
-        try:
-            _write_env_actions(outputd_snapshot.path, _outputd_actions)
-        except OSError as e:
-            log_event(
-                logger,
-                "fanin.coupling_reconcile",
-                result="write_failed",
-                reason=reason,
-                changed=False,
-                error=e,
-                level=logging.ERROR,
-            )
-            return CouplingResult(ok=False, changed=False, detail=str(e))
-
     fanin_snapshot = read_snapshot(env_path)
-    files_cleared = _delete_stale_ring_files(reason, fanin_snapshot.text)
+    changed = _delete_stale_ring_files(reason, fanin_snapshot.text)
 
-    if not (changed or files_cleared):
+    if not changed:
         # Already coherent: re-confirm camilla only (self-heal a drifted loaded
         # config) — no fan-in bounce on a no-op tick.
         ok, detail = do_reconcile(force=False)
@@ -595,33 +501,8 @@ def _converge_ring(
             ok=ok,
             changed=False,
             reconciled_camilla=ok,
-            detail="" if ok else detail,
+            detail=_operator_detail(ok, detail),
         )
-
-    kick_ok, kick_detail = do_converge_content_format()
-    if not kick_ok:
-        detail = (
-            "could not converge JASPER_OUTPUTD_CONTENT_FORMAT to the ring wire "
-            f"({kick_detail}); restarting jasper-outputd on a stale width would "
-            "fail CamillaDSP's ring attach — run `sudo systemctl start "
-            "jasper-audio-hardware-reconcile`, then re-run this reconcile"
-        )
-        log_event(
-            logger,
-            "fanin.coupling_reconcile",
-            result="ring_content_format_converge_failed",
-            reason=reason,
-            detail=detail,
-            level=logging.ERROR,
-        )
-        return CouplingResult(ok=False, changed=changed, detail=detail)
-    log_event(
-        logger,
-        "fanin.coupling_reconcile",
-        result="ring_content_format_converged",
-        reason=reason,
-        detail=kick_detail or None,
-    )
 
     # THE ORDERED SPINE. Each step is a precondition of the next — outputd must
     # be reading the post-DSP ring before fan-in re-creates Ring A, and both ends
@@ -660,18 +541,19 @@ def _converge_ring(
         restarted_fanin=fan_ok,
         restarted_outputd=out_ok,
         reconciled_camilla=cam_ok,
-        # The camilla step has three success shapes and the operator's stdout
-        # line prints ``detail`` only when non-empty: an ORDINARY re-emit stays
-        # silent there, the anchor and parked acceptances say so.
-        detail=(
-            detail
-            or (
-                cam_detail
-                if cam_detail in (CAMILLA_ANCHOR_CONVERGED_DETAIL, CAMILLA_PARKED_DETAIL)
-                else ""
-            )
-        ),
+        detail=detail or _operator_detail(cam_ok, cam_detail),
     )
+
+
+def _operator_detail(ok: bool, camilla_detail: str) -> str:
+    """The camilla step has three success shapes and the operator's stdout
+    line prints ``detail`` only when non-empty: an ORDINARY re-emit stays
+    silent there, the anchor and parked acceptances say so."""
+    if not ok or camilla_detail in (
+        CAMILLA_ANCHOR_CONVERGED_DETAIL, CAMILLA_PARKED_DETAIL
+    ):
+        return camilla_detail
+    return ""
 
 
 @dataclass(frozen=True)
@@ -701,7 +583,6 @@ def reconcile_auto(
     *,
     reason: str = "auto",
     env_path: str | Path = FANIN_ENV_PATH,
-    outputd_env_path: str | Path = OUTPUTD_ENV_PATH,
     gadget_present: bool | None = None,
     usb_intent_enabled: bool | None = None,
     restart_fanin: "DaemonOp | None" = None,
@@ -709,7 +590,6 @@ def reconcile_auto(
     stop_camilla: "DaemonOp | None" = None,
     start_camilla: "DaemonOp | None" = None,
     reconcile_camilla: "DaemonOp | None" = None,
-    kick_hardware_reconcile: "DaemonOp | None" = None,
 ) -> AutoResult:
     """The unattended pass: USB combo from household intent, then the ring.
 
@@ -765,11 +645,9 @@ def reconcile_auto(
     coupling_result = reconcile_coupling(
         reason=reason,
         env_path=env_path,
-        outputd_env_path=outputd_env_path,
         restart_fanin=restart_fanin,
         restart_outputd=restart_outputd,
         reconcile_camilla=reconcile_camilla,
-        kick_hardware_reconcile=kick_hardware_reconcile,
     )
 
     # If the fan-in combo changed but the ring convergence did NOT restart fan-in
@@ -960,24 +838,6 @@ def _delete_stale_ring_files(reason: str, fanin_text: str = "") -> bool:
             detail=verdict.detail,
         )
     return deleted
-
-
-def _outputd_actions(_outputd_text: str) -> tuple[RuntimeEnvAction, ...]:
-    """The COMPLETE set of reconciler-owned outputd.env actions for the ring.
-
-    Sets ``JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring``. The ring's slot count is
-    outputd's own compiled-in constant, not env-set here. The two rings move
-    together: fan-in's Ring A capture (fanin.env) and outputd's post-DSP ring
-    bridge (here) are ONE coupling, and a split leaves one end reading or
-    writing a ring nobody serves. The post-DSP ring's PATH is not set here:
-    ``jasper-audio-hardware-reconcile`` writes it with the endpoint marker it
-    follows.
-    """
-    return (
-        RuntimeEnvAction(
-            "set", OUTPUTD_CONTENT_BRIDGE_ENV_VAR, OUTPUTD_CONTENT_BRIDGE_SHM_RING
-        ),
-    )
 
 
 @dataclass(frozen=True)
