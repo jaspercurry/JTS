@@ -15,7 +15,7 @@ import pytest
 from jasper.platform import ring_header
 from jasper.cli.doctor import grouping as doctor_grouping
 from jasper.cli.doctor.grouping import _GROUPING_PCM_PROBE
-from jasper.multiroom import config as grouping_config, grouping_ring
+from jasper.multiroom import grouping_ring
 from jasper.multiroom.grouping_ring import GROUPING_RING_FILE, GROUPING_RING_PCM
 from jasper.multiroom.state import read_grouping_state
 from jasper.platform.ring_header import RING_FLOW_PRIMING, RING_FLOW_READER_STALLED
@@ -133,17 +133,9 @@ def _installed_confd(tmp_path, monkeypatch):
     return conf
 
 
-def _check(monkeypatch, rc, reason="", *, bonded=False):
-    from types import SimpleNamespace
-
-
+def _check(monkeypatch, rc, reason=""):
     monkeypatch.setattr(
         doctor_grouping, "_probe_grouping_pcm", lambda pcm: (rc, reason)
-    )
-    # The check reads exactly one field off the config, so a stub carrying that
-    # field keeps the test about severity rather than about config parsing.
-    monkeypatch.setattr(
-        grouping_config, "load_config", lambda *a, **k: SimpleNamespace(enabled=bonded)
     )
     return doctor_grouping.check_grouping_ring_device()
 
@@ -153,19 +145,9 @@ def test_a_resolving_pcm_is_ok(monkeypatch, _installed_confd):
     assert result.status == "ok"
 
 
-def test_a_name_that_does_not_resolve_fails_a_bonded_box(monkeypatch, _installed_confd):
-    result = _check(monkeypatch, -errno.ENOENT, bonded=True)
+def test_a_name_that_does_not_resolve_fails(monkeypatch, _installed_confd):
+    result = _check(monkeypatch, -errno.ENOENT)
     assert result.status == "fail"
-    assert result.reason == doctor_grouping.REASON_RING_PCM_UNRESOLVED
-
-
-def test_the_same_defect_is_a_warning_on_a_solo_box(monkeypatch, _installed_confd):
-    """Weighed by what it costs THIS box, mirroring ``check_ring_platform_assets``:
-    nothing opens the name on a solo speaker yet, so the defect is real but not
-    load-bearing — and surfacing it here is the whole point, since it gets fixed
-    before anyone tries to bond."""
-    result = _check(monkeypatch, -errno.ENOENT, bonded=False)
-    assert result.status == "warn"
     assert result.reason == doctor_grouping.REASON_RING_PCM_UNRESOLVED
 
 
@@ -188,7 +170,7 @@ def test_an_unrunnable_probe_warns_rather_than_accusing_the_pcm(
 ):
     """No libasound on this host is a fact about the host, not a verdict about
     the device."""
-    result = _check(monkeypatch, None, "libasound.so.2 unavailable", bonded=True)
+    result = _check(monkeypatch, None, "libasound.so.2 unavailable")
     assert result.status == "warn"
     assert result.reason == doctor_grouping.REASON_RING_PROBE_UNAVAILABLE
 

@@ -34,6 +34,7 @@ from ._evidence import (
 from ._registry import (
     STREAMBOX_OMITTED_DOCTOR_CHECKS,
     STREAMBOX_OMITTED_DOCTOR_MODULES,
+    module_gate,
     registered_checks,
 )
 from ._shared import (
@@ -101,6 +102,16 @@ def _already_decided(result: CheckResult) -> CheckResult:
     return result
 
 
+def _module_off_reason(module: str) -> str:
+    """The module gate's reason code, or "" to run the module. A gate that
+    raises runs the module, so its own rows report what is wrong."""
+    gate = module_gate(module)
+    try:
+        return gate() if gate is not None else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _build_doctor_checks(
     cfg: Config | SimpleNamespace,
     install_profile: str,
@@ -109,7 +120,21 @@ def _build_doctor_checks(
     only: str | None = None,
 ) -> list[_RunnableDoctorCheck]:
     checks: list[_RunnableDoctorCheck] = []
+    off: dict[str, str] = {}
     for entry in registered_checks(core_only=core_only, only=only):
+        if entry.module not in off:
+            off[entry.module] = _module_off_reason(entry.module)
+            if off[entry.module]:
+                skipped = CheckResult(
+                    entry.module, "skipped", "switched off",
+                    reason=off[entry.module],
+                )
+                checks.append(_RunnableDoctorCheck(
+                    entry.module, partial(_already_decided, skipped),
+                    id=f"check_{entry.module}_module", module=entry.module,
+                ))
+        if off[entry.module]:
+            continue
         name = _registered_check_name(entry)
         skip_detail = _doctor_skip_detail(entry, install_profile)
         if skip_detail:

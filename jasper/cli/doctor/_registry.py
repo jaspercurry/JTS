@@ -142,6 +142,21 @@ class RegisteredCheck:
 
 
 _REGISTRY: list[RegisteredCheck] = []
+_MODULE_GATES: dict[str, Callable[[], str]] = {}
+
+
+def doctor_module_gate(fn: Callable[[], str]) -> Callable[[], str]:
+    """Register ``fn`` as its module's on/off gate (ADR-0488 decision 8).
+
+    The harness asks it once per run: ``""`` runs the module's checks; any
+    other value is the reason code of the one ``skipped`` row that stands in
+    for all of them."""
+    _MODULE_GATES[fn.__module__.rsplit(".", 1)[-1]] = fn
+    return fn
+
+
+def module_gate(module: str) -> Callable[[], str] | None:
+    return _MODULE_GATES.get(module)
 
 
 def doctor_check(

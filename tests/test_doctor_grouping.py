@@ -56,15 +56,13 @@ def _patch_grouping(monkeypatch, cfg, *, unit_states=None):
 @pytest.mark.parametrize(
     "cfg_kwargs, installed, status, reason",
     [
-        # Grouping off means snapcast is deliberately not installed.
-        ({"enabled": False}, False, "ok", grouping.REASON_GROUPING_OFF),
         (_LEADER, True, "ok", ""),
         # The JTS5 root state (2026-06-23): grouping enabled, binaries still
         # absent because provisioning failed or was skipped. The FAIL carries
         # the install command so that cannot stay invisible.
         (_LEADER, False, "fail", grouping.REASON_SNAPCAST_BINARY_MISSING),
     ],
-    ids=["grouping-off", "present", "missing"],
+    ids=["present", "missing"],
 )
 def test_check_grouping_snapcast_installed_verdicts(
     monkeypatch, cfg_kwargs, installed, status, reason
@@ -105,7 +103,6 @@ _LINKER_ERROR = (
 @pytest.mark.parametrize(
     "cfg_kwargs, installed, run, status, reason",
     [
-        ({"enabled": False}, False, None, "ok", grouping.REASON_GROUPING_OFF),
         (
             _LEADER, False, None, "skipped",
             grouping.REASON_SNAPCAST_NOT_INSTALLED,
@@ -142,7 +139,6 @@ _LINKER_ERROR = (
          grouping.REASON_SNAPCAST_VERSION_MISMATCH),
     ],
     ids=[
-        "grouping-off",
         "not-installed",
         "probe-raises",
         "nonzero-exit",
@@ -385,15 +381,6 @@ def test_check_crossover_unit_active_leader_verdicts(
 
 
 # ------------------------------------------------------------- check_grouping
-
-
-def test_check_grouping_off_is_ok(monkeypatch):
-    _patch_grouping(monkeypatch, _grouping_cfg(enabled=False))
-
-    r = grouping.check_grouping()
-
-    assert r.status == "ok"
-    assert r.reason == grouping.REASON_GROUPING_OFF
 
 
 def test_check_grouping_invalid_config_warns(monkeypatch):

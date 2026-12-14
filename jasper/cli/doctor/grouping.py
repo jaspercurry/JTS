@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-doctor checks — grouping domain."""
+"""jasper-doctor checks — grouping domain. Off (the default) reports one
+``skipped`` row through :func:`grouping_gate`; none of the checks below run."""
 from __future__ import annotations
 
 import errno
@@ -16,7 +17,7 @@ from jasper.platform.env_file import parse_env_mapping
 from jasper.platform.env_load import parse_bool_value
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
 from ._evidence import evidence
-from ._registry import doctor_check
+from ._registry import doctor_check, doctor_module_gate
 from ._shared import (
     CheckResult,
     parse_systemd_environment,
@@ -76,6 +77,12 @@ REASON_AIRPLAY_LATENCY_TIGHT = "airplay_latency_tight"
 REASON_CROSSOVER_UNIT_MISSING = "crossover_unit_missing"
 REASON_CROSSOVER_UNIT_UNVERIFIED = "crossover_unit_unverified"
 REASON_CROSSOVER_UNIT_INVALID = "crossover_unit_invalid"
+
+
+@doctor_module_gate
+def grouping_gate() -> str:
+    return "" if evidence.grouping_config().enabled else REASON_GROUPING_OFF
+
 
 def _camilla_block_field(text: str, block: str, key: str) -> str | None:
     """The FIRST value of ``key`` inside the top-level ``block:`` of a
@@ -172,8 +179,7 @@ def check_grouping() -> CheckResult:
     """Verify /var/lib/jasper/grouping.env is consistent AND actually up,
     and surface the composite pair-lock truth the ``/grouping`` endpoint uses.
 
-    Off by default (user opts in via the grouping web wizard), so OFF is
-    `ok`. For ON, `warn` on two failure classes, worst wins:
+    `warn` on two failure classes, worst wins:
       - **config invalid** — GroupingConfig.error's fail-LOUD "enabled but
         broken" state;
       - **runtime degraded** — a snap unit the reconciler's plan wants
@@ -198,10 +204,6 @@ def check_grouping() -> CheckResult:
     ``/grouping`` endpoint uses."""
     label = "grouping"
     cfg = evidence.grouping_config()
-    if not cfg.enabled:
-        return CheckResult(
-            label, "ok", "single-speaker (grouping off)", reason=REASON_GROUPING_OFF
-        )
     if cfg.error is not None:
         return CheckResult(label, "warn", cfg.error, reason=REASON_CONFIG_INVALID)
 
@@ -316,12 +318,6 @@ def check_grouping_ring_device() -> CheckResult:
     ring is attached at ``prepare``, which this never reaches, so a bonded
     endpoint carrying audio is not touched.
 
-    SEVERITY IS WEIGHED BY WHAT A BROKEN NAME COSTS *THIS* BOX, the same way
-    ``check_ring_platform_assets`` weighs its own missing assets: on a BONDED box
-    the name is load-bearing right now, so a failure to resolve is ``fail``; on a
-    solo box nothing opens it yet, so the same defect is a ``warn`` that gets
-    fixed by the next deploy before it can cost anyone a bond.
-
     NO BUSY CASE, and that follows from the safety property rather than being a
     separate policy. Every ``-EBUSY`` the ring can produce comes from
     ``jts_ring_writer_open`` / ``jts_ring_reader_open`` — the single-writer and
@@ -332,10 +328,8 @@ def check_grouping_ring_device() -> CheckResult:
 
     Statuses:
       - ok   — the name resolved and the ioplug loaded.
-      - warn — the probe could not be run (no libasound on this host), or the
-               name did not resolve on a box that is not bonded.
-      - fail — the conf.d block is missing, or the name did not resolve on a
-               bonded box.
+      - warn — the probe could not be run (no libasound on this host).
+      - fail — the conf.d block is missing, or the name did not resolve.
     """
     from ...multiroom.grouping_ring import GROUPING_RING_CONF_D, GROUPING_RING_PCM
     from jasper.audio_control.ring_assets import RING_ALSA_PLUGIN_DIR, RING_IOPLUG_SO
@@ -359,16 +353,14 @@ def check_grouping_ring_device() -> CheckResult:
             label, "ok", f"pcm.{GROUPING_RING_PCM} resolves and the ioplug loads"
         )
     named = errno.errorcode.get(-rc, "") if rc < 0 else ""
-    bonded = evidence.grouping_config().enabled
     return CheckResult(
         label,
-        "fail" if bonded else "warn",
+        "fail",
         f"pcm.{GROUPING_RING_PCM} did not open: rc={rc}"
         + (f" ({named})" if named else "")
         + " — the conf.d block is installed but alsa-lib could not resolve it; "
         f"check that {RING_IOPLUG_SO} is present in {RING_ALSA_PLUGIN_DIR} and "
-        "redeploy to rebuild it"
-        + ("" if bonded else " (this box is not bonded, so nothing opens it yet)"),
+        "redeploy to rebuild it",
         reason=REASON_RING_PCM_UNRESOLVED,
     )
 
@@ -378,16 +370,9 @@ def check_grouping_snapcast_installed() -> CheckResult:
     """Grouping needs the snapcast binaries — snapserver hosts the stream,
     snapclient plays it. install.sh ships the JTS snap units but deliberately
     does NOT apt-install the binaries (off-by-default, like the usbsink overlay),
-    and the grouping reconciler owns the opt-in install. This check reads the
-    runtime truth directly: OFF skips (snapcast deliberately absent); ON fails if
+    and the grouping reconciler owns the opt-in install. This check fails if
     either binary is missing after provisioning, with the one-line remediation."""
     label = "grouping: snapcast installed"
-    cfg = evidence.grouping_config()
-    if not cfg.enabled:
-        return CheckResult(
-            label, "ok", "grouping off (snapcast not required)",
-            reason=REASON_GROUPING_OFF,
-        )
     missing = [b for b in ("snapserver", "snapclient") if shutil.which(b) is None]
     if missing:
         return CheckResult(
@@ -416,9 +401,7 @@ def check_grouping_snapcast_version() -> CheckResult:
     ``_resolved_jasper_voice_env`` idiom), never pins anything, and is
     warn-only — there is nothing here to enforce.
 
-    Skips (``ok``) when: grouping is off (mirrors
-    ``check_grouping_snapcast_installed`` — a warn about a disabled
-    subsystem's version is not actionable); snapclient is not installed; the
+    Skips when: snapclient is not installed; the
     probe cannot even run (a timeout, a vanished binary); the probe exits
     non-zero (e.g. a partial-upgrade linker error — the exit detail itself is
     surfaced, since that IS the useful fact here); or its output has no
@@ -430,12 +413,6 @@ def check_grouping_snapcast_version() -> CheckResult:
     from ...multiroom.provision import VALIDATED_SNAPCAST_VERSION
 
     label = "grouping: snapcast version"
-    cfg = evidence.grouping_config()
-    if not cfg.enabled:
-        return CheckResult(
-            label, "ok", "grouping off (snapcast not required)",
-            reason=REASON_GROUPING_OFF,
-        )
     if shutil.which("snapclient") is None:
         return CheckResult(
             label, "skipped", "snapclient not installed",
