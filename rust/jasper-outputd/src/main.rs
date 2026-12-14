@@ -496,7 +496,7 @@ fn run_alsa(
         let mut core = OutputCore::new_for_daemon(config.period_frames, config.assistant_loudness);
         // Publish the assistant-loudness snapshot into the shared STATUS cell
         // each period (the same shape fan-in exposes under tts.assistant_loudness).
-        core.set_loudness_sink(metrics.loudness_cell());
+        core.set_loudness_sink(Arc::clone(&metrics.loudness));
         // Learned quiet-room assistant reference: load the last value and arm
         // the persistence writer, mirroring fan-in. Best-effort — a writer
         // failure degrades to no learning and never blocks final output.

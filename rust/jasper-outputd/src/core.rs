@@ -7,7 +7,7 @@
 //! for tests and safe developer runs.
 
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::assistant_source::{
     AssistantSource, DrainedPlayback, FakeDacSink, SegmentPlayback, SegmentWrite,
@@ -15,12 +15,13 @@ use crate::assistant_source::{
 use crate::fake::FakeContentSource;
 use crate::ledger::{PlayoutEvent, PlayoutLedger, SegmentId, DEFAULT_TERMINAL_SEGMENT_RETENTION};
 use crate::mixer::{mix_saturating, sanitize_tts_gain_db};
+use crate::tts::LoudnessCell;
 use crate::types::{
     narrow_period, AssistantProfile, AudioFormat, ProgramSample, SegmentKind, CHANNELS, SAMPLE_RATE,
 };
 use jasper_tts_protocol::loudness::{
     linear_to_db, AssistantGainDecision, AssistantLoudness, AssistantLoudnessConfig,
-    HeldLoudnessReference, MixStage, TtsLoudnessSnapshot,
+    HeldLoudnessReference, MixStage,
 };
 use jasper_tts_protocol::VolumeContext;
 
@@ -55,7 +56,7 @@ pub struct OutputCore {
     drained_pending_end: Vec<(SegmentId, Option<SegmentPlayback>)>,
     /// Shared STATUS snapshot cell (the daemon's TtsMetrics), published each
     /// period. `None` on the fake/developer path.
-    loudness_sink: Option<Arc<Mutex<TtsLoudnessSnapshot>>>,
+    loudness_sink: Option<Arc<LoudnessCell>>,
     /// Count of stale/invalid VolumeContext updates the engine rejected,
     /// surfaced in the snapshot like fan-in's `volume_context_rejected`.
     volume_context_rejected: u64,
@@ -409,21 +410,18 @@ impl OutputCore {
 
     /// Arm the shared STATUS snapshot cell (from the daemon's `TtsMetrics`).
     /// Once set, the audio loop publishes the loudness snapshot each period.
-    pub fn set_loudness_sink(&mut self, sink: Arc<Mutex<TtsLoudnessSnapshot>>) {
+    pub fn set_loudness_sink(&mut self, sink: Arc<LoudnessCell>) {
         self.loudness_sink = Some(sink);
     }
 
     /// Publish the current engine snapshot into the shared STATUS cell. Called
-    /// once per period; `try_lock` so the audio loop never blocks on a state
-    /// read. No-op when no sink is armed (fake/developer path).
+    /// once per period. No-op when no sink is armed (fake/developer path).
     fn publish_loudness_snapshot(&self) {
-        let Some(sink) = &self.loudness_sink else {
-            return;
-        };
-        if let Ok(mut slot) = sink.try_lock() {
-            *slot = self
-                .loudness
-                .loudness_snapshot(self.volume_context_rejected);
+        if let Some(sink) = &self.loudness_sink {
+            sink.publish(
+                self.loudness
+                    .loudness_snapshot(self.volume_context_rejected),
+            );
         }
     }
 

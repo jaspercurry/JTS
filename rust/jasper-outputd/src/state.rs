@@ -286,26 +286,19 @@ pub struct OutputdState {
     chip_ref_last_enqueued_reference_sequence: AtomicU64,
     chip_ref_last_written_reference_sequence: AtomicU64,
     // The writer's own recent per-write observations (see
-    // `CHIP_REF_RECENT_WRITES`). Mutex on the same grounds as `sro_estimator`
-    // below: a small fixed struct with one writer (the chip-ref writer thread)
-    // and one reader (the state server), so the lock is uncontended and neither
-    // side allocates while holding it.
-    //
-    // It is NOT the same duty cycle, and that is the part worth stating: the
-    // SRO estimator is fed at ~1 Hz (decimated), this is pushed once per
-    // completed write — 47 Hz at a 1024-frame mix period, 375 Hz at 128, i.e.
-    // 50-375x more often. What keeps that fine is that the critical section is
-    // a 32-byte store into a fixed array with no allocation and no syscall,
-    // and the only contender is a /state read a couple of times a second which
-    // copies out and releases before it formats anything.
+    // `CHIP_REF_RECENT_WRITES`), pushed once per completed write (47 Hz at a
+    // 1024-frame mix period, 375 Hz at 128). The chip-ref writer is a
+    // real-time thread and the state server is not, so the writer only ever
+    // `try_lock`s it and this and `sro_estimator` count what it skipped.
     chip_ref_writes: Mutex<ChipRefWriteRing>,
+    chip_ref_writes_lock_skips: AtomicU64,
     // Passive SRO (sample-rate-offset) drift estimator (chip-AEC Layer 0).
     // Ticked from `mark_chip_ref_write` — i.e. wherever the chip-ref delay is
     // already sampled — reading the already-stored DAC counters. Observe-only:
     // it never warps audio. Mutex (not atomics) because the estimate is a
-    // small struct with a ring buffer; the chip-ref writer is the only writer
-    // and the state server the only reader, so contention is negligible.
+    // small struct with a ring buffer.
     sro_estimator: Mutex<SroEstimator>,
+    sro_estimator_lock_skips: AtomicU64,
     // Last cumulative `chip_ref_frames_written` fed to the SRO estimator.
     // Decimates the ~50 Hz `mark_chip_ref_write` ticks down to ~1 Hz (the rate
     // the estimator's slope window is tuned for).
@@ -472,7 +465,9 @@ impl OutputdState {
             chip_ref_last_enqueued_reference_sequence: AtomicU64::new(OPTIONAL_U64_NONE),
             chip_ref_last_written_reference_sequence: AtomicU64::new(OPTIONAL_U64_NONE),
             chip_ref_writes: Mutex::new(ChipRefWriteRing::new()),
+            chip_ref_writes_lock_skips: AtomicU64::new(0),
             sro_estimator: Mutex::new(SroEstimator::new()),
+            sro_estimator_lock_skips: AtomicU64::new(0),
             sro_last_fed_chip_ref_frames: AtomicU64::new(0),
             content_frames_read: AtomicU64::new(0),
             content_empty_period_count: AtomicU64::new(0),
@@ -721,14 +716,19 @@ impl OutputdState {
                 // of per-write readings on a box whose writer runs at 47-375 Hz
                 // (see `CHIP_REF_RECENT_WRITES`). Only writes that produced a
                 // delay reading are recorded — a write without one carries no
-                // observation. Uncontended lock, fixed array, no allocation.
-                if let Ok(mut ring) = self.chip_ref_writes.lock() {
-                    ring.push(ChipRefObservation {
+                // observation. A /state read holding the ring costs this one
+                // observation, never a wait.
+                match self.chip_ref_writes.try_lock() {
+                    Ok(mut ring) => ring.push(ChipRefObservation {
                         uptime_ms,
                         delay_frames,
                         frames_written: self.chip_ref_frames_written.load(Ordering::Relaxed),
                         reference_sequence,
-                    });
+                    }),
+                    Err(_) => {
+                        self.chip_ref_writes_lock_skips
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 // Tick the passive SRO estimator here — the chip-ref delay is
                 // freshly sampled. Read the already-stored DAC counters; this
@@ -755,19 +755,27 @@ impl OutputdState {
                     // needs no compare-and-swap. (Single-DAC today; a future
                     // multi-clock-domain composite sink would need a per-child
                     // estimator + tick path, not one shared estimator.)
+                    // A /state read holding the estimator defers the sample to
+                    // the next write: `sro_last_fed` only advances on a feed.
                     let interval = u64::from(chip_ref_rate.max(1));
                     let last_fed = self.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed);
                     if chip_ref_written.saturating_sub(last_fed) >= interval {
-                        self.sro_last_fed_chip_ref_frames
-                            .store(chip_ref_written, Ordering::Relaxed);
-                        if let Ok(mut est) = self.sro_estimator.lock() {
-                            est.update(
-                                dac_written,
-                                dac_delay,
-                                chip_ref_written,
-                                delay_frames,
-                                chip_ref_rate,
-                            );
+                        match self.sro_estimator.try_lock() {
+                            Ok(mut est) => {
+                                self.sro_last_fed_chip_ref_frames
+                                    .store(chip_ref_written, Ordering::Relaxed);
+                                est.update(
+                                    dac_written,
+                                    dac_delay,
+                                    chip_ref_written,
+                                    delay_frames,
+                                    chip_ref_rate,
+                                );
+                            }
+                            Err(_) => {
+                                self.sro_estimator_lock_skips
+                                    .fetch_add(1, Ordering::Relaxed);
+                            }
                         }
                     }
                 }
@@ -866,6 +874,7 @@ impl OutputdState {
         buf.push(',');
         push_kv_str(&mut buf, "sched_policy", self.sched_policy());
         buf.push(',');
+        self.rt_lock_skips_json(&mut buf);
 
         self.content_json(&mut buf);
         self.content_bridge_json(&mut buf);
@@ -1241,7 +1250,45 @@ pub(crate) mod tests {
             capture(&state);
         }
         assert!(expected.next().is_none());
-        assert_eq!(hash, 11_078_760_885_781_138_381);
+        assert_eq!(hash, 8_667_410_852_174_733_331);
+    }
+
+    /// The real-time chip-ref writer never waits on a lock a /state read holds:
+    /// it skips that update, counts it, and the next write feeds the estimator.
+    #[test]
+    fn a_held_status_lock_costs_the_chip_ref_writer_a_counted_skip_not_a_wait() {
+        let state = OutputdState::new(&test_config());
+        state.mark_dac_delay(257);
+        let write = ChipRefWrite {
+            frames_written: 16_000,
+            delay_frames: Some(83),
+            reference_sequence: 1,
+            underruns: 0,
+            xruns: 0,
+            recoveries: 0,
+            write_failed: false,
+        };
+        {
+            let _ring = state.chip_ref_writes.lock().unwrap();
+            let _estimator = state.sro_estimator.lock().unwrap();
+            state.mark_chip_ref_write(write);
+        }
+        let skips = parse_snapshot_json(&state.snapshot_json())["rt_lock_skips"].clone();
+        assert_eq!(skips["chip_ref_writes"], 1);
+        assert_eq!(skips["sro_estimator"], 1);
+        assert_eq!(
+            state.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed),
+            0
+        );
+
+        state.mark_chip_ref_write(ChipRefWrite {
+            frames_written: 1,
+            ..write
+        });
+        assert_eq!(
+            state.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed),
+            16_001
+        );
     }
 
     #[test]
@@ -2126,23 +2173,19 @@ pub(crate) mod tests {
 
         let state = OutputdState::new(&test_config());
         let metrics = TtsMetrics::new(96_000);
-        let cell = metrics.loudness_cell();
-        {
-            let mut slot = cell.lock().expect("loudness cell");
-            *slot = TtsLoudnessSnapshot {
-                decision_seen: true,
-                profile_confidence: f64::NAN,
-                requested_gain_db: Some(f64::INFINITY),
-                peak_cap_gain_db: Some(f64::NEG_INFINITY),
-                final_gain_db: Some(f64::NAN),
-                held_assistant: Some(HeldLoudnessReference {
-                    speaker_lufs: f32::NAN,
-                    canonical_db: f32::INFINITY,
-                    calibration_offset_lu: f32::NEG_INFINITY,
-                }),
-                ..TtsLoudnessSnapshot::default()
-            };
-        } // drop before snapshot_json: the reader uses try_lock.
+        metrics.loudness.publish(TtsLoudnessSnapshot {
+            decision_seen: true,
+            profile_confidence: f64::NAN,
+            requested_gain_db: Some(f64::INFINITY),
+            peak_cap_gain_db: Some(f64::NEG_INFINITY),
+            final_gain_db: Some(f64::NAN),
+            held_assistant: Some(HeldLoudnessReference {
+                speaker_lufs: f32::NAN,
+                canonical_db: f32::INFINITY,
+                calibration_offset_lu: f32::NEG_INFINITY,
+            }),
+            ..TtsLoudnessSnapshot::default()
+        });
         state.set_tts("/run/jasper-outputd/tts.sock".to_string(), metrics);
 
         let j = state.snapshot_json();
