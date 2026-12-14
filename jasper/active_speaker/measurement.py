@@ -118,6 +118,14 @@ def active_driver_targets(topology: OutputTopology, side: str = "") -> list[dict
     return [target for target in targets if target["speaker_group_kind"] == side] if side else targets
 
 
+def side_outputs(topology: OutputTopology, side: str = "") -> frozenset[int] | None:
+    """The physical output indexes a take of ``side`` may play; ``None`` (every output) for no side.
+
+    A side the topology lacks holds no output (ADR-0484).
+    """
+    return frozenset(target["output_index"] for target in active_driver_targets(topology, side)) if side else None
+
+
 def _summed_fingerprint(
     topology: OutputTopology,
     group: Any,

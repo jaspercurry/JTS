@@ -29,6 +29,7 @@ from jasper.active_speaker.measured_crossover_candidate import (
 )
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
 from jasper.active_speaker.graph_safety import output_terminally_muted, view_from_emitted_text, view_from_yaml_dict
+from jasper.active_speaker.measurement import side_outputs
 from jasper.active_speaker.measurement_programs import GRAPH_LAYERS
 from jasper.active_speaker.profile import (
     ActiveSpeakerPreset, required_driver_roles,
@@ -184,7 +185,7 @@ def compile_tuning_graph(
     ``branch_channels`` names the two measurement targets a
     ``candidate_branches`` take excites and the stereo program channel each
     rides (:func:`~.crossover_v2.measure_spec.branch_channels_for`), on
-    ``side`` alone when it names one (ADR-0482). Every other scope states
+    ``side`` alone when it names one (ADR-0484). Every other scope states
     neither. ``cleared_layers`` are the candidate layers the take's purpose
     plays emptied (:func:`played_candidate`).
     """
@@ -232,7 +233,8 @@ def compile_tuning_graph(
     _judge_boosts_with_todays_floors(candidate)
     if scope == "candidate_branches":
         mixers = yaml.safe_load(candidate_text)["mixers"]
-        mixers.update(yaml.safe_load(camilla_yaml._emit_role_routed_mixer(candidate.source_preset, branches, side)))
+        mixers.update(yaml.safe_load(camilla_yaml._emit_role_routed_mixer(
+            candidate.source_preset, branches, side_outputs(profile.topology, side))))
         return _with_mixers(candidate_text, mixers)
     return candidate_text
 
@@ -271,7 +273,7 @@ def emit_measurement_graph(
     ``excited_channels`` is one take's own choice of target, keyed by
     measurement target id (:func:`~.crossover_v2.measure_spec.branch_channels_for`):
     that take routes exactly those targets, on ``side`` alone when it names one
-    (ADR-0482), and parks every other declared one. ``None`` routes the
+    (ADR-0484), and parks every other declared one. ``None`` routes the
     session's :attr:`MeasurementGraphProfile.role_channels`.
     """
     if excited_channels:
@@ -287,5 +289,5 @@ def emit_measurement_graph(
         protection_sections_by_role=profile.protection_sections_by_role,
         **devices.emit_kwargs(),
         parked_target_ids=profile.parked_target_ids,
-        side=side,
+        outputs=side_outputs(profile.topology, side),
     )
