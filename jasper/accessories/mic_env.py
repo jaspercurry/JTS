@@ -35,7 +35,7 @@ Readers must not re-derive it from D-Bus.
 **Strictness is deliberate and fail-closed.** ``Config.from_env`` *raises* on a
 malformed ``JASPER_MANUAL_MIC_SOURCES`` entry, and that exception is not one of
 the clean-park exits — a hand-corrupted file would crash-loop ``jasper-voice``
-into ``StartLimitAction=reboot``. So a file this reader cannot parse *exactly*
+into a ``failed`` park. So a file this reader cannot parse *exactly*
 never opens the gate: the marker gets written and PID 1 skips the start cleanly
 instead. Partial acceptance would be the dangerous answer.
 

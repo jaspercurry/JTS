@@ -26,9 +26,6 @@ from jasper.fanin.status import fanin_inputs_by_label, read_fanin_status
 from jasper.platform.json_fields import as_float
 from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS, MusicSourceSpec
 
-# Fallback mixer rate when fan-in STATUS omits output.sample_rate.
-DEFAULT_MIXER_RATE_HZ = 48000
-
 # The fields of each STATUS block the view keeps.
 _DIRECT_KEYS = (
     "present",
@@ -45,7 +42,6 @@ _DIRECT_KEYS = (
     "drain_avail",
 )
 _RESAMPLER_KEYS = (
-    "health",
     "locked",
     "input_frames",
     "output_frames",
@@ -62,18 +58,6 @@ _RESAMPLER_KEYS = (
     "target_fill_frames",
     "held_target_frames",
     "decay",
-)
-_INPUT_RING_KEYS = (
-    "attached",
-    "detach_reason",
-    "writer_alive",
-    "writer_pid",
-    "occupancy",
-    "empty_reads",
-    "startup_empty_reads",
-    "epoch_resets",
-    "slot_frames",
-    "n_slots",
 )
 # Ring A back-pressure: `occupancy` counts SLOTS (not frames), and
 # `full_waits` climbs once per publish that had to wait for a live
@@ -135,15 +119,6 @@ def _counts(
     next sample's rates delta against."""
     airplay = inputs_by_label.get("airplay")
     output_ring = _block(output, "ring")
-    # empty_reads only exists on a ring-armed lane's optional "ring"
-    # block (U3/P6, rust/jasper-fanin/src/state.rs); None on an unarmed
-    # lane, never 0.
-    input_empty_reads: dict[str, int | None] = {}
-    for spec in MUSIC_SOURCE_SPECS:
-        ring = _block(inputs_by_label.get(spec.fanin_label), "ring")
-        input_empty_reads[spec.id.value] = (
-            as_int_or_none(ring.get("empty_reads")) if ring is not None else None
-        )
     return {
         "ts": now,
         "airplay_frames": as_int(airplay.get("frames_read")) if airplay else 0,
@@ -161,14 +136,13 @@ def _counts(
         ),
         "input_frames": _lane_counters(inputs_by_label, "frames_read"),
         "input_xruns": _lane_counters(inputs_by_label, "xrun_count"),
-        "input_empty_reads": input_empty_reads,
     }
 
 
 _SCALAR_COUNTERS = (
     "airplay_frames", "output_frames", "output_full_waits", "output_ring_drops",
 )
-_PER_SOURCE_COUNTERS = ("input_frames", "input_xruns", "input_empty_reads")
+_PER_SOURCE_COUNTERS = ("input_frames", "input_xruns")
 
 
 def _rates(counts: dict[str, Any], prev: dict[str, Any] | None) -> dict[str, Any]:
@@ -199,16 +173,10 @@ def _input_observation(
     spec: MusicSourceSpec,
     entry: dict[str, Any] | None,
     rates: dict[str, Any],
-    mixer_rate_hz: int,
 ) -> dict[str, Any]:
     """One declared source's slot, present or not."""
     direct = _block(entry, "direct")
-    ring = _block(entry, "ring")
-    slot_frames = (
-        as_int_or_none(ring.get("slot_frames")) if ring is not None else None
-    )
     frames_rate = rates["input_frames"][spec.id.value]
-    empty_reads_rate = rates["input_empty_reads"][spec.id.value]
     xrun_rate = rates["input_xruns"][spec.id.value]
     return {
         "label": spec.fanin_label,
@@ -216,11 +184,6 @@ def _input_observation(
         "source": entry.get("source") if isinstance(entry, dict) else None,
         "frames_read": as_int(entry.get("frames_read")) if isinstance(entry, dict) else 0,
         "frames_per_sec": _rounded(frames_rate, 1),
-        "empty_reads_per_sec": _rounded(empty_reads_rate, 1),
-        "silent_ms_per_sec": (
-            round(empty_reads_rate * slot_frames / mixer_rate_hz * 1000.0, 1)
-            if empty_reads_rate is not None and slot_frames else None
-        ),
         "xrun_count": as_int(entry.get("xrun_count")) if isinstance(entry, dict) else 0,
         "xruns_per_sec": _rounded(xrun_rate, 3),
         "rms_dbfs": as_float(entry.get("rms_dbfs")) if isinstance(entry, dict) else None,
@@ -233,7 +196,6 @@ def _input_observation(
         "health": direct.get("health") if direct is not None else None,
         "direct": _subset(direct, _DIRECT_KEYS),
         "resampler": _subset(_block(entry, "resampler"), _RESAMPLER_KEYS),
-        "ring": _subset(ring, _INPUT_RING_KEYS),
     }
 
 
@@ -258,7 +220,6 @@ def _observation(
     watchdog = status.get("watchdog")
     if not isinstance(watchdog, dict):
         watchdog = {}
-    mixer_rate_hz = as_int(output.get("sample_rate")) or DEFAULT_MIXER_RATE_HZ
     return {
         "available": True,
         "input_buffer_frames": as_int(status.get("input_buffer_frames")),
@@ -270,7 +231,7 @@ def _observation(
         # metadata seam rather than another dashboard conditional.
         "inputs": {
             spec.id.value: _input_observation(
-                spec, inputs_by_label.get(spec.fanin_label), rates, mixer_rate_hz,
+                spec, inputs_by_label.get(spec.fanin_label), rates,
             )
             for spec in MUSIC_SOURCE_SPECS
         },

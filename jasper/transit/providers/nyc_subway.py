@@ -38,8 +38,10 @@ _BOROUGH_DISPLAY = {
 # missing those columns are filtered out at module import. The CSV
 # parse itself is memoised in `_mta_stations.load_stations()`, shared
 # with the runtime subway client.
-_STATIONS: tuple[Station, ...] = tuple(
-    s for s in load_stations() if s.lat is not None and s.lon is not None
+_STATIONS: tuple[tuple[Station, float, float], ...] = tuple(
+    (s, s.lat, s.lon)
+    for s in load_stations()
+    if s.lat is not None and s.lon is not None
 )
 
 
@@ -77,16 +79,16 @@ class _NycSubway:
         # Compute distances once, then sort+slice — half the haversine
         # calls of "sort by key=haversine".
         distances = [
-            (haversine_miles(lat, lon, s.lat, s.lon), s)
-            for s in _STATIONS
+            (haversine_miles(lat, lon, s_lat, s_lon), s, s_lat, s_lon)
+            for s, s_lat, s_lon in _STATIONS
         ]
         distances.sort(key=lambda t: t[0])
         results: list[Stop] = []
-        for d, s in distances[:count]:
+        for d, s, s_lat, s_lon in distances[:count]:
             results.append(Stop(
                 stop_id=s.stop_id,
                 display_name=_format_display(s),
-                lat=s.lat, lon=s.lon,
+                lat=s_lat, lon=s_lon,
                 distance_mi=d,
                 lines=s.lines,
             ))

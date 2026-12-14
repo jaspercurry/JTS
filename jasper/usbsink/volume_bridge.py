@@ -367,9 +367,9 @@ class VolumeBridge:
                 f"amixer -c {self._card_name} controls rc={out.returncode} "
                 f"stderr={out.stderr.strip()!r}",
             )
-        for m in _NUMID_RE.finditer(out.stdout):
-            numid = int(m.group(1))
-            name = m.group(2)
+        for entry in _NUMID_RE.finditer(out.stdout):
+            numid = int(entry.group(1))
+            name = entry.group(2)
             if name == VOL_CONTROL_NAME:
                 self._vol_numid = numid
             elif name == SWITCH_CONTROL_NAME:

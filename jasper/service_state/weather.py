@@ -268,7 +268,7 @@ def _norm(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
 
 
-def _suffix_match(value: str, mapping: dict[str, str]) -> tuple[str, str] | None:
+def _suffix_match[V](value: str, mapping: dict[str, V]) -> tuple[str, V] | None:
     norm = _norm(value)
     matches = [
         (alias, canonical)

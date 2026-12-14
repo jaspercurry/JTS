@@ -33,23 +33,10 @@ def _incident_impact(issue: Mapping[str, Any]) -> str:
 
 
 _AIRPLAY_INPUT_UNAVAILABLE_KEY = f"{Source.AIRPLAY.value}.input_unavailable"
-_LIKELY_AREA_BY_VERDICT = {
-    "network": "Wi-Fi link to this speaker",
-    "internal:receiver": "AirPlay receiver on this speaker",
-}
 
 
 def _likely_area(issue: Mapping[str, Any]) -> str:
     key = str(issue.get("key") or "")
-    if key == _AIRPLAY_INPUT_UNAVAILABLE_KEY:
-        attribution = mapping(
-            mapping(mapping(issue.get("context")).get("started")).get(
-                "attribution",
-            ),
-        )
-        area = _LIKELY_AREA_BY_VERDICT.get(str(attribution.get("verdict")))
-        if area is not None:
-            return area
     if key.startswith("path.outputd"):
         return "Final output stage"
     if key.startswith(("path.fanin", "path.camilla", "path.transport")):
@@ -68,13 +55,19 @@ def _incident_evidence(issue: Mapping[str, Any]) -> list[dict[str, str]]:
     evidence: list[dict[str, str]] = []
     context = mapping(mapping(issue.get("context")).get("started"))
     if issue.get("key") == _AIRPLAY_INPUT_UNAVAILABLE_KEY:
-        attribution_details = mapping(context.get("attribution")).get("details")
-        if isinstance(attribution_details, list):
-            evidence.extend(
-                detail_row(str(row["label"]), str(row["value"]))
-                for row in attribution_details
-                if isinstance(row, Mapping) and row.get("label") and row.get("value")
-            )
+        link = mapping(context.get("link"))
+        rx_rate = finite_number(link.get("rx_bytes_per_sec"))
+        baseline = finite_number(link.get("rx_bytes_per_sec_baseline"))
+        if rx_rate is not None and baseline:
+            evidence.append(detail_row(
+                "Link rate", f"{rx_rate:.0f} B/s (baseline {baseline:.0f} B/s)",
+            ))
+        packet_rate = finite_number(link.get("udp_in_datagrams_per_sec"))
+        if packet_rate is not None:
+            evidence.append(detail_row("Packets in", f"{float(packet_rate):.0f}/s"))
+        rcvbuf_delta = finite_number(link.get("udp_rcvbuf_errors_delta"))
+        if rcvbuf_delta is not None and rcvbuf_delta > 0:
+            evidence.append(detail_row("UDP recv buffer errors", f"+{int(rcvbuf_delta)}"))
     if context.get("clock_mode"):
         evidence.append(detail_row("Clock mode", context["clock_mode"]))
     input_context = mapping(context.get("input"))

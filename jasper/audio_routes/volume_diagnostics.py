@@ -74,6 +74,6 @@ def build_volume_policy_snapshot(
         "main_volume_db": main_volume_db,
         "persisted_main_volume_db": persisted_main_volume_db,
         "push_guard_active": push_guard_active,
-        "guard_db": round(float(guard_db), 2) if push_guard_active else None,
+        "guard_db": round(float(guard_db), 2) if push_guard_active and guard_db is not None else None,
         "last_handoff": last_handoff,
     }
