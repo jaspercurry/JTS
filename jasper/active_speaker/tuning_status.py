@@ -44,7 +44,6 @@ from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
 from .driver_safety import driver_passbands_from_safety_profile
 from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_ROOM, first_plan
 from .output_contract import classify_output_contract, topology_rear_cabinets
-from .rear_recipe import REAR_BASIS_STALE, rear_basis_changes
 from .round_bank import RoundBankError, list_rounds, resolve_round
 from .session_volume_plan import MAX_WALL_CLOCK_CEILING_S
 from .tuning_calls import program_call, tune_call
@@ -272,6 +271,7 @@ def rear_basis_stale(document: Mapping[str, Any] | None) -> dict[str, Any] | Non
     declaration that cannot be read is reported by its own owner, not here."""
     if not document:
         return None
+    from .rear_recipe import REAR_BASIS_STALE, rear_basis_changes  # lazy: import cost
     try:
         geometry, topology = load_declared_geometry(), load_output_topology()
     except (OSError, ValueError, KeyError, TypeError):
