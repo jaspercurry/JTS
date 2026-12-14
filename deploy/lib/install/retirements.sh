@@ -60,6 +60,8 @@ JASPER_RETIRED_FILES=(
     "/etc/camillagui"
     "/var/lib/camillagui"
     "/var/log/camillagui.log"
+    "/etc/systemd/system/jasper-camilla-recover.service"
+    "/usr/local/sbin/jasper-camilla-recover"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
 )
@@ -79,6 +81,7 @@ JASPER_RETIRED_UNITS=(
     "camillagui.socket"
     "camillagui-proxy.service"
     "camillagui.service"
+    "jasper-camilla-recover.service"
 )
 
 retire_leftovers() {

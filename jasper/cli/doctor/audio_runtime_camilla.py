@@ -601,7 +601,7 @@ def check_camilla_recover_park() -> CheckResult:
             "warn",
             f"recovery park record at {state.get('path')} exists but could "
             f"not be read ({state.get('error')}) — a park cannot be ruled "
-            "out. Check journalctl -u jasper-camilla-recover.",
+            "out. Check journalctl -u jasper-recover@jasper-camilla.service.",
             reason=REASON_CAMILLA_PARK_RECORD_UNREADABLE,
         )
 
@@ -611,7 +611,7 @@ def check_camilla_recover_park() -> CheckResult:
             "warn",
             f"recovery park record at {state.get('path')} is present but "
             "carries no reason (a truncated write) — a park cannot be ruled "
-            "out from it. Check journalctl -u jasper-camilla-recover.",
+            "out from it. Check journalctl -u jasper-recover@jasper-camilla.service.",
             reason=REASON_CAMILLA_PARK_RECORD_UNINTELLIGIBLE,
         )
 

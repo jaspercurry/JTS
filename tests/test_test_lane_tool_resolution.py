@@ -962,8 +962,8 @@ def test_test_merge_gate_failure_stops_before_pytest_and_fails_the_lane(
     ("script", "routed_tests", "expected"),
     (
         (
-            "jasper-camilla-recover",
-            ("tests/test_camilla_recover_script.py",),
+            "jasper-recover",
+            ("tests/test_recover_script.py",),
             "named",
         ),
         ("jasper-apply-airplay-mode", ("tests/test_airplay_render.py",), "grep"),

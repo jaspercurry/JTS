@@ -72,7 +72,7 @@ def test_unit_never_reboots_the_box():
     # this test is meaningful, not vacuously green.
     camilla1 = CAMILLA1_UNIT.read_text()
     assert "StartLimitAction=none" in camilla1
-    assert "OnFailure=jasper-camilla-recover.service" in camilla1
+    assert "OnFailure=jasper-recover@%n.service" in camilla1
 
 
 def test_unit_keeps_a_startlimit_loop_bound():

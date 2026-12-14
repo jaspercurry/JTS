@@ -27,7 +27,9 @@ _REAL_INSTALL = shutil.which("install") or "/usr/bin/install"
 EXPECTED_DSTS = (
     "jasper-camilla-topology-gate",
     "jasper-camilla.service",
-    "jasper-camilla-recover.service",
+    "jasper-recover@.service",
+    "jasper-recover.service",
+    "jasper-recover.timer",
     "jasper-camilla-crossover.service",
     "jasper-fanin.service",
     "jasper-fanin-coupling-auto.service",
@@ -44,7 +46,7 @@ EXPECTED_DSTS = (
     "jasper-unpark",
     "jasper-camilla-guard-common.sh",
     "jasper-camilla-pipe-guard",
-    "jasper-camilla-recover",
+    "jasper-recover",
     "jasper-camilla-crossover-guard",
     "jasper-fanin-pitch-neutralize",
 )
@@ -1061,7 +1063,7 @@ _TAIL_TO_AEC = (
 _TAIL_AFTER_AEC = (
     "fn reconcile_grouping_state", "fn resolve_fanin_coupling_default", "fn forget_core_graph_park_record",
     "systemctl enable jasper-wifi-guardian.service", "systemctl enable --now jasper-wifi-recover.timer",
-    "systemctl enable jasper-bootloop-guard.service", "fn enable_usb_hcd_recover",
+    "systemctl enable --now jasper-recover.timer", "systemctl enable jasper-bootloop-guard.service", "fn enable_usb_hcd_recover",
     "systemctl enable --now jasper-identity-reconcile.timer", "systemctl start jasper-identity-reconcile.service",
 )
 _RUNTIME_TAILS = {
