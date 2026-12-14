@@ -9,8 +9,8 @@
         --farfield farfield_view.json --dsp live.yml --dsp prescription.json --png compare.png --xmax-mm 14.7
 
 --dsp takes the speaker's live CamillaDSP graph or a rear-calibration or prescription JSON. Only the
-rear stage's rear/front ratio is modelled: its front chain, the woofer chain, room cuts and the bass
-boost are left out, as rear-design.py scores it. Levels are per unit front drive, 0 dB = the front
+rear stage's rear/direct ratio is modelled: the woofer chain, room cuts and the bass boost are left
+out. Levels are per unit front drive, 0 dB = the front
 woofer alone on axis at 400-600 Hz. Trust about 30-600 Hz.
 
 --farfield takes the nearfield view of a drivers/each round with each woofer alone, gated, in front

@@ -197,12 +197,6 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         needs="each driver's takes alone: near field at 15 and 30 mm (nearfield/each) or at the mark (drivers/each)",
         avoid="far-field takes; frequency reads those",
         answer_fields=("drivers", "level_mismatches")),
-    "rear-fit": CatalogRow("rear_fit.json", (*TAKES_ONE_TAKE, "--target", "<acoustic_targets.json>"),
-                           programs=(PURPOSE_REAR,), schema="jts_rear_fit/1", per_take=True,
-        question="Which rear branches realize an acoustic rear/front target on one pair take's two woofers?",
-        needs="one rear/pair take (each woofer alone at one pose) and an acoustic_targets rear calibration document",
-        avoid="a ready tune: it writes a muted seed, and its answer names the check --preview call that unmutes it",
-        answer_fields=("document", "preview", "suppression")),
     # The banker writes this view; agents read it in packet["rear"].
     "rear": CatalogRow(REAR_ARTIFACT, producer=tune_call("wait"), programs=(PURPOSE_REAR,), bookkeeping=(PURPOSE_REAR,),
                        builder="round_view_builders.rear", packet="rear", schema="jts_rear_view/6"),
@@ -276,11 +270,6 @@ CATALOG: dict[str, CatalogRow] = {
                                          programs=(PURPOSE_REFERENCE, PURPOSE_REAR), reads=READS_LAPTOP,
         question="What does the woofer pair make with no room and at a seat before a wall, and do far-field takes agree?",
         needs="bem-transfer.py's output and a nearfield/each round's nearfield view; --farfield adds a drivers/each one"),
-    f"{_CABINET}/rear-design.py": CatalogRow(
-        argv=("--transfer", "<transfer.npz>", "--nearfield", "<nearfield_view.json>", "--out", "<prescription.json>"),
-        programs=(PURPOSE_REAR,), reads=READS_LAPTOP,
-        question="Which rear stage gives the smoothest response at the seat, the wall behind the speaker included?",
-        needs="bem-transfer.py's output and a nearfield/each round's nearfield view"),
 }
 
 
