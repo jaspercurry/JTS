@@ -16,11 +16,13 @@ pub const DEFAULT_DAC_BUFFER_FRAMES: u32 = 3072;
 pub const FAKE_PERIOD_FRAMES: u32 = 1024;
 /// The XVF3800 chip-AEC reference geometry: one product profile, mirrored by
 /// `jasper.mics.xvf3800.CHIP_AEC_REFERENCE_*`, which `jasper-aec-init` checks
-/// against STATUS. The rate divides the 48 kHz core rate for exact decimation.
+/// against STATUS.
 pub const CHIP_REF_SAMPLE_RATE: u32 = 16_000;
 pub const CHIP_REF_PERIOD_FRAMES: u32 = 128;
 pub const CHIP_REF_BUFFER_FRAMES: u32 = 256;
+// PANIC-AUDITED: compile-time; exact decimation.
 const _: () = assert!(SAMPLE_RATE % CHIP_REF_SAMPLE_RATE == 0);
+// PANIC-AUDITED: compile-time; two-period ALSA jitter margin.
 const _: () = assert!(CHIP_REF_BUFFER_FRAMES >= 2 * CHIP_REF_PERIOD_FRAMES);
 pub const DEFAULT_DUAL_MAX_DELAY_DELTA_FRAMES: i64 = 48;
 

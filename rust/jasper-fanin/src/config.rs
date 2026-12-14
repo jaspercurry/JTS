@@ -36,7 +36,7 @@ pub use jasper_ring::{MAX_N_SLOTS as RING_SLOTS_MAX, MIN_N_SLOTS as RING_SLOTS_M
 /// convert their millisecond intent at this geometry ([`periods_for_ms`]).
 pub(crate) const PERIOD_FRAMES: u32 = 256;
 pub(crate) const DEFAULT_SAMPLE_RATE: u32 = 48_000;
-// A mixer step publishes whole ring slots.
+// PANIC-AUDITED: compile-time; a mixer step publishes whole ring slots.
 const _: () = assert!(PERIOD_FRAMES % RING_SLOT_FRAMES == 0);
 
 pub(crate) const TTS_SOCKET_PATH: &str = "/run/jasper-fanin/tts.sock";
