@@ -47,7 +47,7 @@ from jasper.platform.biquad import (
     PeqFilter,
     total_positive_boost_db,
 )
-from jasper.platform.json_fields import finite_float, issue, require_sha256_hex
+from jasper.platform.json_fields import finite_float, require_sha256_hex
 
 from .camilla_names import driver_delay_name as _driver_delay_name
 from .camilla_yaml import (
@@ -67,11 +67,7 @@ from .profile import (
     required_driver_roles,
     declared_role_delays,
 )
-from .rear_calibration import (
-    MIN_CHAIN_GAIN_DB,
-    RearCalibrationError,
-    read_rear_calibration,
-)
+from .rear_calibration import RearCalibrationError, read_rear_calibration
 
 SCHEMA_VERSION = 1
 CANDIDATE_KIND = "jts_measured_crossover_candidate_v2"
@@ -143,11 +139,10 @@ def _region_for_role(preset: ActiveSpeakerPreset, role: str) -> CrossoverRegion:
 def _validated_rear_calibration(
     raw: Mapping[str, Any], preset: ActiveSpeakerPreset
 ) -> dict[str, Any]:
-    """This cabinet's electrical cardioid document, or a typed refusal.
+    """This cabinet's rear calibration document (ADR-0480), or a typed refusal.
 
-    Runtime v1 (ADR-0318): one mono cabinet, electrical settings, two summed
-    rear branches. An acoustic-target or FIR document still validates as a
-    handoff — it just cannot be the section a runtime graph is compiled from.
+    One mono cabinet (ADR-0318). A document in any other shape, a schema-1
+    section stored before ADR-0480 among them, refuses as ``rear_calibration_invalid``.
     """
     if _rear_stage_channels(preset) is None:
         _refuse(
@@ -156,47 +151,9 @@ def _validated_rear_calibration(
             "one rear woofer and one tweeter",
         )
     try:
-        document = read_rear_calibration(raw, sample_rate=DEFAULT_SAMPLE_RATE)
+        return read_rear_calibration(raw, sample_rate=DEFAULT_SAMPLE_RATE)
     except RearCalibrationError as exc:
         _refuse("rear_calibration_invalid", str(exc))
-    if document["case"] != "electrical_dsp":
-        _refuse(
-            "rear_calibration_case_unsupported",
-            "a runtime rear calibration carries electrical settings, not acoustic targets",
-        )
-    if document["rear"]["mode"] != "branches":
-        _refuse(
-            "rear_calibration_mode_unsupported",
-            "a runtime rear calibration carries two summed rear branches, not a FIR",
-        )
-    return document
-
-
-#: The cabinet's woofers are both silent — a tuning the owner should see, not a
-#: refusal: a document may legitimately park the rear while the front is fitted.
-REAR_CALIBRATION_TWEETER_ONLY = "rear_calibration_cabinet_tweeter_only"
-
-
-def _chain_is_silent(chain: Mapping[str, Any]) -> bool:
-    return bool(chain["muted"]) or float(chain["gain_db"]) <= MIN_CHAIN_GAIN_DB
-
-
-def rear_is_silent(document: Mapping[str, Any]) -> bool:
-    """Whether a runtime rear calibration plays no rear woofer: muted, or both its branches silent."""
-    return bool(document["rear_muted"]) or all(
-        _chain_is_silent(document["rear"][branch]) for branch in ("bass", "cancellation")
-    )
-
-
-def _rear_calibration_disclosure(document: Mapping[str, Any]) -> dict[str, str] | None:
-    """A warning when the document leaves only the tweeter audible."""
-    if not rear_is_silent(document) or not _chain_is_silent(document["front"]):
-        return None
-    return issue(
-        "warning",
-        REAR_CALIBRATION_TWEETER_ONLY,
-        "this rear calibration silences both woofers; only the tweeter plays",
-    )
 
 
 def _validated_room_correction(
@@ -398,11 +355,10 @@ class MeasuredCrossoverCandidate:
     writer; :func:`_validated_room_correction` re-checks it here against the
     room layer's limits.
 
-    ``rear_calibration`` is this cabinet's ``jts_rear_calibration`` electrical
-    document (ADR-0318). Present, the baseline emitter compiles it into the
+    ``rear_calibration`` is this cabinet's ``jts_rear_calibration`` document
+    (ADR-0318, ADR-0480). Present, the baseline emitter compiles it into the
     cardioid stage and the rear woofer plays; absent, the rear output stays
-    terminally muted. ``_validated_rear_calibration`` re-checks it here against
-    the runtime's v1 scope.
+    terminally muted. ``_validated_rear_calibration`` re-checks it here.
 
     Every optional field above is frozen through the same exact-JSON-data walk,
     participates in the fingerprint when non-empty, and is omitted from the
@@ -508,7 +464,6 @@ class MeasuredCrossoverCandidate:
                 self.rear_calibration, self.source_preset,
             )
             object.__setattr__(self, "rear_calibration", document)
-            self._disclose(_rear_calibration_disclosure(document))
         # A list, not a mapping, so the shape check differs from its neighbours
         # above; the exact-JSON-data walk and the freeze are the same.
         # Cuts-only is enforced at the emitter boundary
@@ -533,24 +488,6 @@ class MeasuredCrossoverCandidate:
         except EvidenceIdentityError as exc:
             _refuse("candidate_invalid", str(exc))
         object.__setattr__(self, "fingerprint", fingerprint)
-
-    def _disclose(self, note: dict[str, str] | None) -> None:
-        """Append one warning to ``analysis["issues"]``, idempotently.
-
-        Reopening a written candidate must not re-append it, or the fingerprint
-        would move on every round trip and read as tampering.
-        """
-        if note is None:
-            return
-        existing = list(self.analysis.get("issues") or [])
-        if any(
-            isinstance(item, Mapping) and item.get("code") == note["code"]
-            for item in existing
-        ):
-            return
-        object.__setattr__(self, "analysis", DspPredecessor(
-            {"analysis": {**self.analysis, "issues": [*existing, note]}}
-        ).state["analysis"])
 
     def _core(self) -> dict[str, Any]:
         core: dict[str, Any] = {

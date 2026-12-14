@@ -16,7 +16,9 @@ from jasper.active_speaker.rear_seed import (
 )
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
-from tests.active_speaker_fixtures import REAR_SEED_DRAFT, REAR_SEED_GEOMETRY, rear_seed_document
+from tests.active_speaker_fixtures import (
+    REAR_SEED_DRAFT, REAR_SEED_GEOMETRY, rear_seed_document, schema_one_rear_document,
+)
 
 
 def _compile(data):
@@ -75,16 +77,6 @@ def test_filters_keep_all_parameters(kind, params):
     assert _compile(data)["filters"]["rear_out6_cancellation_0"] == entry
 
 
-def _schema_one():
-    """A schema-1 document as a tune applied before ADR-0480 stored it."""
-    document = rear_seed_document()
-    del document["direct_allpass"], document["basis"]
-    return {**document, "schema": 1, "case": "electrical_dsp", "phase_convention": "positive_delay_has_negative_phase",
-            "common_delay_ms": 0.0, "front": {**document["rear"]["bass"], "filters": []},
-            "boundary": {"front": [], "rear": []}, "included_stages": {"front": [], "rear": []},
-            "rear": {"mode": "branches", **document["rear"]}}
-
-
 def _with(path, value):
     def edit(document):
         *head, leaf = path
@@ -94,9 +86,10 @@ def _with(path, value):
     return edit
 
 
-#: Documents the reader refuses by shape (ADR-0480); the contract schema refuses the same set.
+#: Documents the reader refuses by shape (ADR-0480). ``test_the_rear_contract_schema_and_the_reader_agree``
+#: feeds these and :data:`ACCEPTED` to both doors.
 REFUSED = {
-    "schema_1": lambda d: d.clear() or d.update(_schema_one()),
+    "schema_1": lambda d: d.clear() or d.update(schema_one_rear_document()),
     "schema_3": _with(("schema",), 3),
     **{f"removed_{key}": _with((key,), value) for key, value in (
         ("common_delay_ms", 0.0), ("front", {}), ("boundary", {"front": [], "rear": []}), ("case", "electrical_dsp"),
@@ -108,7 +101,6 @@ REFUSED = {
     "five_sections": _with(("direct_allpass",), [{"freq": 100.0, "q": 0.7}] * 5),
     "allpass_q_over": _with(("direct_allpass",), [{"freq": 100.0, "q": MAX_ALLPASS_Q + 0.01}]),
     "allpass_q_zero": _with(("direct_allpass",), [{"freq": 100.0, "q": 0.0}]),
-    "allpass_at_nyquist": _with(("direct_allpass",), [{"freq": 24000.0, "q": 0.7}]),
     "negative_branch_delay": _with(("rear", "cancellation", "delay_ms"), -0.01),
     "basis_not_object": _with(("basis",), []),
     "branch_gain_boost": _with(("rear", "bass", "gain_db"), 0.1),
@@ -134,22 +126,17 @@ ACCEPTED = {
 }
 
 
-def edited(edit):
+@pytest.mark.parametrize("edit", [
+    _with(("direct_allpass",), [{"freq": 24000.0, "q": 0.7}]),
+    _with(("rear", "bass", "filters"), [{"type": "BiquadCombo", "parameters": {
+        "type": "ButterworthLowpass", "freq": 24000.0, "order": 2}}]),
+])
+def test_the_reader_refuses_a_corner_at_nyquist(edit):
+    """The one bound that hangs on the document's own rate, which the contract schema cannot state."""
     document = rear_seed_document()
     edit(document)
-    return document
-
-
-@pytest.mark.parametrize("name", sorted(REFUSED))
-def test_the_reader_refuses_by_shape(name):
     with pytest.raises(RearCalibrationError):
-        read_rear_calibration(edited(REFUSED[name]), sample_rate=48000)
-
-
-@pytest.mark.parametrize("name", sorted(ACCEPTED))
-def test_the_reader_accepts(name):
-    document = edited(ACCEPTED[name])
-    assert read_rear_calibration(document, sample_rate=48000) == document
+        read_rear_calibration(document, sample_rate=48000)
 
 
 def _geometry(back_m: float | None = 0.2, depth_m: float | None = 0.3, toe_deg: float | None = 0.0) -> DeclaredGeometry:
