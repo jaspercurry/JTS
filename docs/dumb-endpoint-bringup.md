@@ -410,7 +410,7 @@ Target shape:
   The endpoint profile therefore runs the memory-resilience and cgroup
   migrations too: vm sysctls, MGLRU, zram sizing, SSH recovery bias, and
   memory-cgroup boot args. A reboot may be required after first install
-  before `jasper-doctor` reports `cgroup memory` as healthy.
+  before `jasper-doctor` reports the memory cgroup under `installed settings` as healthy.
 
 Three guard tests make the boundary loud without package walls — these
 are **load-bearing**, not optional polish; the package-wall design was

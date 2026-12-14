@@ -221,9 +221,6 @@ def test_check_avahi_jasper_control_fails_on_timeout_without_service(
     assert r.reason == doctor_network.REASON_AVAHI_BROWSE_TIMEOUT
 
 
-# ----- check_wifi_recover_timer (Wi-Fi flap recovery timer health) -----
-
-
 # ------------------------------------------------- check_identity_coherence
 #
 # The reconciler writes identity.env; the check reads it via
@@ -952,8 +949,8 @@ def test_usbnet_probe_existing_interface_without_ipv4_fails(monkeypatch, tmp_pat
 
 
 # ===========================================================================
-# check_wifi_regdom / check_wifi_guardian / check_wifi_link_local_ipv6 /
-# check_wifi_recover_timer — one seed/patch setup per behavior, returning the
+# check_wifi_regdom / check_wifi_guardian / check_wifi_link_local_ipv6 —
+# one seed/patch setup per behavior, returning the
 # CheckResult, with one status+reason (/ detail substring) assertion tail
 # (AGENTS.md: one altitude per behavior, prefer one parametrized test over an
 # example cluster). Test ids equal the old per-behavior function names so
@@ -1093,29 +1090,6 @@ def _wifi_case_link_local_ipv6_warns_link_local_missing(monkeypatch, tmp_path):
     return doctor_network.check_wifi_link_local_ipv6()
 
 
-def _wifi_case_recover_timer_enabled_ok(monkeypatch, tmp_path):
-    monkeypatch.setattr(doctor_network.shutil, "which", lambda _x: "/usr/bin/systemctl")
-    _seed_unit_states(**{"jasper-wifi-recover.timer": {"load_state": "loaded", "unit_file_state": "enabled"}})
-    return doctor_network.check_wifi_recover_timer()
-
-
-def _wifi_case_recover_timer_disabled_warns(monkeypatch, tmp_path):
-    monkeypatch.setattr(doctor_network.shutil, "which", lambda _x: "/usr/bin/systemctl")
-    _seed_unit_states(**{"jasper-wifi-recover.timer": {"load_state": "loaded", "unit_file_state": "disabled"}})
-    return doctor_network.check_wifi_recover_timer()
-
-
-def _wifi_case_recover_timer_not_installed_skips(monkeypatch, tmp_path):
-    monkeypatch.setattr(doctor_network.shutil, "which", lambda _x: "/usr/bin/systemctl")
-    _seed_unit_states(**{"jasper-wifi-recover.timer": {"load_state": "not-found"}})
-    return doctor_network.check_wifi_recover_timer()
-
-
-def _wifi_case_recover_timer_no_systemctl_skips(monkeypatch, tmp_path):
-    monkeypatch.setattr(doctor_network.shutil, "which", lambda _x: None)
-    return doctor_network.check_wifi_recover_timer()
-
-
 _N = doctor_network
 
 
@@ -1137,10 +1111,6 @@ _N = doctor_network
         pytest.param(_wifi_case_link_local_ipv6_ok, "ok", "", id="test_check_wifi_link_local_ipv6_ok"),
         pytest.param(_wifi_case_link_local_ipv6_warns_ignores_ipv6, "warn", _N.REASON_IPV6_METHOD_DISABLED, id="test_check_wifi_link_local_ipv6_warns_when_profile_ignores_ipv6"),
         pytest.param(_wifi_case_link_local_ipv6_warns_link_local_missing, "warn", _N.REASON_IPV6_LINK_LOCAL_MISSING, id="test_check_wifi_link_local_ipv6_warns_when_link_local_missing"),
-        pytest.param(_wifi_case_recover_timer_enabled_ok, "ok", "", id="test_check_wifi_recover_timer_enabled_ok"),
-        pytest.param(_wifi_case_recover_timer_disabled_warns, "warn", _N.REASON_RECOVER_TIMER_DISABLED, id="test_check_wifi_recover_timer_disabled_warns"),
-        pytest.param(_wifi_case_recover_timer_not_installed_skips, "skipped", _N.REASON_RECOVER_TIMER_NOT_INSTALLED, id="test_check_wifi_recover_timer_not_installed_skips"),
-        pytest.param(_wifi_case_recover_timer_no_systemctl_skips, "skipped", _N.REASON_RECOVER_TIMER_SKIPPED_NO_SYSTEMCTL, id="test_check_wifi_recover_timer_no_systemctl_skips"),
     ],
 )
 def test_check_wifi_status(monkeypatch, tmp_path, setup, expected_status, expected_reason):
