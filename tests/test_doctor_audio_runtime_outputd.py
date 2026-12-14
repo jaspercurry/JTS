@@ -238,7 +238,7 @@ def test_route_disconnect_remedy_does_not_recommend_an_impossible_reconcile(
     # output, which on an actively-wired cabinet reaches a bare tweeter. An
     # operator following doctor's advice must be told that.
     assert "full-range audio to every output" in remedy
-    assert "built-in passive crossover" in remedy
+    assert "its own crossover" in remedy
     assert "attach an active-capable DAC" in remedy
 
 
