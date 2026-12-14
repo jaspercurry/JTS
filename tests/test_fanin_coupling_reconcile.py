@@ -947,7 +947,7 @@ def test_convergence_keeps_matching_operator_ring_slots(tmp_path, monkeypatch):
     _stub_ring_ioplug_wire_supported(monkeypatch)
 
     fanin_env = _write(tmp_path / "fanin.env", "JASPER_FANIN_RING_SLOTS=4\n")
-    outputd_env = _write(tmp_path / "outputd.env", "JASPER_OUTPUTD_PERIOD_FRAMES=128\n")
+    outputd_env = _write(tmp_path / "outputd.env", "")
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
@@ -1006,7 +1006,7 @@ def test_convergence_deletes_a_stale_on_disk_ring_before_the_spine(tmp_path, mon
     _write_ring(content, 2)
 
     fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(tmp_path / "outputd.env", "JASPER_OUTPUTD_PERIOD_FRAMES=128\n")
+    outputd_env = _write(tmp_path / "outputd.env", "")
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
@@ -1022,7 +1022,7 @@ def test_convergence_deletes_a_stale_on_disk_ring_before_the_spine(tmp_path, mon
     assert content.exists(), "coherent Ring B must be left untouched"
 
 
-def _coherent_shm_ring_outputd_text(*, period_frames: int = 128) -> str:
+def _coherent_shm_ring_outputd_text() -> str:
     """outputd.env text already at the coherent shm_ring set (Ring B bridge)."""
     from jasper.dsp_control.fanin_coupling import (
         DEFAULT_OUTPUTD_RING_PATH,
@@ -1033,7 +1033,6 @@ def _coherent_shm_ring_outputd_text(*, period_frames: int = 128) -> str:
     return (
         f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={OUTPUTD_CONTENT_BRIDGE_SHM_RING}\n"
         f"{OUTPUTD_RING_PATH_ENV_VAR}={DEFAULT_OUTPUTD_RING_PATH}\n"
-        f"JASPER_OUTPUTD_PERIOD_FRAMES={period_frames}\n"
         "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n"
     )
 
