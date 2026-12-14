@@ -19,9 +19,6 @@ A deliberately disabled unit is not a wedge: when the household turns
 AirPlay off at /sources/ (`systemctl is-enabled` reports disabled or
 masked), failing probes idle the supervisor instead of counting toward
 a restart. Re-enabling resumes supervision on the next tick.
-
-Disable knob: set `JASPER_SHAIRPORT_SUPERVISOR=disabled` in
-`/etc/jasper/jasper.env` and restart `jasper-control`.
 """
 from __future__ import annotations
 
@@ -39,7 +36,6 @@ from jasper.platform.systemd_probe import async_unit_probe
 
 from . import restart_broker
 from .supervisor_runtime import (
-    resolve_env_mode,
     run_supervisor_loop,
     snapshot_or_disabled,
     spawn_on_control_loop,
@@ -427,16 +423,16 @@ class ShairportSupervisor:
         }
 
 
-# Module-level supervisor instance, set by start_supervisor() when
-# enabled. snapshot() reads it; the HTTP handler thread is read-only
-# wrt the instance and Python attribute reads are atomic at the
-# snapshot dict's resolution.
+# Module-level supervisor instance, set by start_supervisor().
+# snapshot() reads it; the HTTP handler thread is read-only wrt the
+# instance and Python attribute reads are atomic at the snapshot dict's
+# resolution.
 _supervisor: ShairportSupervisor | None = None
 
 
 def snapshot() -> dict[str, Any]:
-    """Read-only state for /state. Returns `{"enabled": False}` when
-    the supervisor is disabled or not yet running."""
+    """Read-only state for /state. Returns `{"enabled": False}` until
+    the supervisor is running."""
     return snapshot_or_disabled(
         None if _supervisor is None else _supervisor.snapshot,
     )
@@ -444,22 +440,11 @@ def snapshot() -> dict[str, Any]:
 
 def start_supervisor() -> None:
     """Start the supervisor on jasper-control's shared background loop.
-    No-op when `JASPER_SHAIRPORT_SUPERVISOR=disabled` (exact match, case-
-    insensitive). Idempotent under sequential calls — the sole
-    caller is `jasper-control`'s single-threaded `main()`."""
+    Idempotent under sequential calls — the sole caller is
+    `jasper-control`'s single-threaded `main()`."""
     global _supervisor
     if _supervisor is not None:
         return
-    mode = resolve_env_mode("JASPER_SHAIRPORT_SUPERVISOR")
-    if mode == "disabled":
-        log_event(logger, "shairport.disabled")
-        return
-    if mode != "auto":
-        logger.warning(
-            "JASPER_SHAIRPORT_SUPERVISOR=%r unrecognized; "
-            "treating as 'auto'. Use 'disabled' to turn the supervisor off.",
-            mode,
-        )
     _supervisor = ShairportSupervisor()
     spawn_on_control_loop(
         target=_supervisor.run,

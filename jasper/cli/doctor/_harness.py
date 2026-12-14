@@ -34,6 +34,8 @@ from ._evidence import (
 from ._registry import (
     STREAMBOX_OMITTED_DOCTOR_CHECKS,
     STREAMBOX_OMITTED_DOCTOR_MODULES,
+    GateVerdict,
+    module_gate,
     registered_checks,
 )
 from ._shared import (
@@ -101,6 +103,34 @@ def _already_decided(result: CheckResult) -> CheckResult:
     return result
 
 
+def _module_verdict(module: str) -> tuple[GateVerdict, frozenset[str]]:
+    """The module gate's verdict; a gate that raises is ``unknown``, so the
+    module runs under one warn row."""
+    gate = module_gate(module)
+    if gate is None:
+        return GateVerdict("on"), frozenset()
+    try:
+        return gate.fn(), gate.runs_when_off
+    except Exception as exc:  # noqa: BLE001
+        return (
+            GateVerdict("unknown", "module_gate_failed", {"error": type(exc).__name__}),
+            gate.runs_when_off,
+        )
+
+
+def _gate_row(module: str, verdict: GateVerdict) -> _RunnableDoctorCheck:
+    off = verdict.state == "off"
+    row = CheckResult(
+        module, "skipped" if off else "warn",
+        "switched off" if off else "on/off state could not be read",
+        reason=verdict.reason, evidence=verdict.evidence,
+    )
+    return _RunnableDoctorCheck(
+        module, partial(_already_decided, row),
+        id=f"check_{module}_module", module=module,
+    )
+
+
 def _build_doctor_checks(
     cfg: Config | SimpleNamespace,
     install_profile: str,
@@ -109,6 +139,7 @@ def _build_doctor_checks(
     only: str | None = None,
 ) -> list[_RunnableDoctorCheck]:
     checks: list[_RunnableDoctorCheck] = []
+    gates: dict[str, tuple[GateVerdict, frozenset[str]]] = {}
     for entry in registered_checks(core_only=core_only, only=only):
         name = _registered_check_name(entry)
         skip_detail = _doctor_skip_detail(entry, install_profile)
@@ -118,6 +149,13 @@ def _build_doctor_checks(
                 name, partial(_already_decided, skipped),
                 id=entry.id, module=entry.module,
             ))
+            continue
+        if entry.module not in gates:
+            gates[entry.module] = _module_verdict(entry.module)
+            if gates[entry.module][0].state != "on":
+                checks.append(_gate_row(entry.module, gates[entry.module][0]))
+        verdict, runs_when_off = gates[entry.module]
+        if verdict.state == "off" and entry.id not in runs_when_off:
             continue
         checks.append(
             _RunnableDoctorCheck(
