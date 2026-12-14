@@ -218,7 +218,7 @@ def _complete_hardware_validation_result(
         )
         return HardwareValidationRun(artifact=artifact)
 
-    target_dir = directory or artifacts.artifact_directory()
+    target_dir = directory or artifacts.DEFAULT_ARTIFACT_DIR
     try:
         path = artifacts.write_artifact(artifact, directory=target_dir)
         latest_path = artifacts.write_latest_pointer(artifact, directory=target_dir)

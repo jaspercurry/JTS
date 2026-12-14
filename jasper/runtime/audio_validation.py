@@ -340,7 +340,6 @@ def build_chip_aec_hardware_validation_artifact(
         )
     checks["chip_profile_readback"] = _chip_profile_readback_check(
         chip_readback,
-        system_env=system_env,
         skipped=skip_chip,
         skip_reason=skip_reason,
     )
