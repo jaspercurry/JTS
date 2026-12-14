@@ -454,8 +454,8 @@ def parked_signal(route: Mapping[str, Any]) -> dict[str, Any] | None:
     if label.strip():
         detail = (
             f"{label.strip()} cannot drive an active speaker layout, so nothing "
-            "can play. Choose a passive speaker layout at /sound/speaker/ (passive "
-            "sends full-range to every output; requires a built-in passive "
+            "can play. Choose \"Normal speaker\" at /sound/speaker/ (a normal "
+            "speaker gets full-range on every output; it needs its own "
             "crossover) or attach an active-capable DAC."
         )
     else:
@@ -620,8 +620,8 @@ def camilla_stopped_verdict(raw_state: Any) -> tuple[str, str] | None:
     `check_camilla_service`, which fails on the same fact.
 
     Reads :func:`jasper.platform.service_units.unit_not_running`, wider than a bare
-    `failed` check on purpose: a clean stop and a jasper-camilla-recover park
-    (#2163, ADR-0175) both count, because CamillaDSP — unlike jasper-outputd's
+    `failed` check on purpose: a clean stop and a park (#2163, ADR-0487)
+    both count, because CamillaDSP — unlike jasper-outputd's
     missing-DAC `ExecCondition` or jasper-voice's `voice-input-absent` marker —
     has no `Condition*`/`ExecCondition` of its own and runs `Restart=always`.
 

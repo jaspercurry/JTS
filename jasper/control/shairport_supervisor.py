@@ -18,9 +18,7 @@ units the manual fix already touches.
 A deliberately disabled unit is not a wedge: when the household turns
 AirPlay off at /sources/ (`systemctl is-enabled` reports disabled or
 masked), failing probes idle the supervisor instead of counting toward
-a restart — mirroring jasper-camilla-recover's `start-skipped
-reason=disabled_or_absent` idiom. Re-enabling resumes supervision on
-the next tick.
+a restart. Re-enabling resumes supervision on the next tick.
 
 Disable knob: set `JASPER_SHAIRPORT_SUPERVISOR=disabled` in
 `/etc/jasper/jasper.env` and restart `jasper-control`.
@@ -362,8 +360,8 @@ class ShairportSupervisor:
         is-enabled` reports disabled or masked, the state the
         /sources/ wizard's AirPlay-off toggle writes.
 
-        Deliberate-off is matched on explicit state strings, not the
-        camilla-recover rc!=0 shortcut: the anticipated error paths
+        Deliberate-off is matched on explicit state strings, not on a
+        non-zero exit: the anticipated error paths
         (systemctl missing, timeout, not-found, unparseable state)
         resolve False so a broken enablement read degrades to today's
         behavior — keep supervising — rather than silently turning
@@ -385,9 +383,10 @@ class ShairportSupervisor:
 
         Returns False, never raises, on a broker refusal or nonzero
         systemctl result — the caller must not count that as a restart.
+        A wedge restart does not reset the failed state (ADR-0487 decision 1).
         """
         result = await asyncio.to_thread(
-            restart_broker.reset_then_manage,
+            restart_broker.manage_units,
             SHAIRPORT_SYNC_SERVICE, "nqptp.service",
             verb="restart",
             reason="shairport_supervisor",

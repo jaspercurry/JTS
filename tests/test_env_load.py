@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for environment-value parsing shared by runtime knobs."""
-
 from __future__ import annotations
 
 import logging

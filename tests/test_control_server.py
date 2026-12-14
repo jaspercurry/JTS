@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Core control-server tests: dispatch, request guards, and lifecycle."""
-
 from __future__ import annotations
 
 import errno
@@ -966,7 +964,6 @@ def test_every_get_route_refuses_a_rebinding_host(server_with_coordinator, route
 
 
 def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
-    """Point household_credential at a tmp file containing `secret` (PAIRED)."""
     import jasper.control.household_credential as hc
 
     path = tmp_path / "household_secret"
@@ -976,7 +973,6 @@ def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
 
 
 def _unpair_household(monkeypatch, tmp_path):
-    """Point household_credential at an absent file (NOT yet paired)."""
     import jasper.control.household_credential as hc
 
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "absent_household"))

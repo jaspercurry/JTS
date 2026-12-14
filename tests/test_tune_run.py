@@ -588,6 +588,16 @@ def test_wait_with_a_zero_timeout_reads_the_run_once(monkeypatch, capsys):
     assert len(opener.requests) == 1
 
 
+def test_wait_at_a_persons_hold_names_the_page_as_measure_does(monkeypatch, capsys):
+    """An agent that joins a live run learns where the person presses, as ``measure`` told the first one."""
+    hold = {"index": 2, "attempt": 1, "mover": "human", "prompt": {"title": "Move it", "body": "Right."}}
+    opener = _run_opener({"status": "running", "run": {"pose": 2, "poses": 3}, "position_pending": hold})
+    code, body = _tune(["wait", "--timeout", "0"], opener, monkeypatch, capsys)
+    assert (code, body["state"], body["spot"]) == (EXIT_OK, "needs_person", 2)
+    assert body["link"].endswith(wc.CSRF_PAGE_PATH) and _size(body) <= _RUN_BYTES
+    assert _calls(body) == [tune_call("wait", installed=True), tune_call("wait", "--stop", installed=True)]
+
+
 def test_wait_with_no_live_run_refuses_and_names_the_plan(monkeypatch, capsys):
     opener = _opener()
     code, body = _tune(["wait"], opener, monkeypatch, capsys)

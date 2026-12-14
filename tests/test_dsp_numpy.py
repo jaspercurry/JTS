@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Numeric-equivalence pins for jasper.playback_state.dsp_numpy."""
 from __future__ import annotations
 
 import numpy as np
@@ -18,7 +17,6 @@ REF_BLOCK = 960
 
 
 def _speechlike(n: int, rate: float, seed: int = 5) -> np.ndarray:
-    """Voiced fundamental + a formant + broadband noise, at int16 scale."""
     t = np.arange(n) / rate
     rng = np.random.default_rng(seed)
     return (
@@ -37,7 +35,6 @@ def _rms(x: np.ndarray) -> float:
 
 
 def _lag_of_peak_correlation(a: np.ndarray, b: np.ndarray) -> int:
-    """Sample lag maximising cross-correlation; 0 means aligned."""
     a = a - a.mean()
     b = b - b.mean()
     corr = np.correlate(a, b, mode="full")
@@ -143,7 +140,6 @@ def test_butter2_highpass_sos_rejects_a_cutoff_outside_the_band(cutoff):
 
 
 def _df2t(sos, x, zi):
-    """Textbook transposed direct form II, cascaded; each `a0` (column 3) is 1."""
     sections = [[float(v) for v in row] for row in sos]
     state = [[float(v) for v in row] for row in zi]
     out = []

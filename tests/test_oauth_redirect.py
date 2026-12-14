@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the hosted OAuth callback defaults, both providers."""
 from __future__ import annotations
 
 import ast
@@ -75,7 +74,6 @@ def _docstring_nodes(tree: ast.AST) -> set[ast.Constant]:
 
 @pytest.fixture(scope="module")
 def string_constants_by_module() -> dict[str, list[str]]:
-    """Every non-docstring string constant under jasper/, keyed by module."""
     by_module: dict[str, list[str]] = {}
     for path in sorted((REPO_ROOT / "jasper").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))

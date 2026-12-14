@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The graph-swap duck's settle budget assumes CamillaDSP's default ramp."""
 from __future__ import annotations
 
 from pathlib import Path

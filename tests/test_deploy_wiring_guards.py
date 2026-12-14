@@ -519,6 +519,8 @@ _INSTALL_MARKER_GATE = "!/run/jasper-install/in_progress"
 # that stops being async-activated has to leave this list too.
 _UNGATED_ASYNC_UNITS = {
     "jasper-identity-reconcile.service": "pure bash; no /opt/jasper reference",
+    "jasper-recover.service": "pure bash; skips its sweep on the marker itself, "
+                              "so its OnUnitActiveSec= timer keeps re-arming",
     "jasper-wifi-recover.service": "bash recovery that must keep running during a "
                                    "long install; its Python branch self-gates on "
                                    "the marker instead",

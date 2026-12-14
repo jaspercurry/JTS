@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The grouping snapcast-provisioning opt-in (jasper.multiroom.provision)."""
 from __future__ import annotations
 
 import json
@@ -16,7 +15,6 @@ from tests._log_events import event_fields
 
 
 def _which(present):
-    """A shutil.which stub: resolves only the names in ``present`` (a set)."""
     return lambda name: f"/usr/bin/{name}" if name in present else None
 
 

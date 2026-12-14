@@ -2,9 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Static UI contract tests for jasper.web.bluetooth_setup.
-"""
-
 from __future__ import annotations
 
 import json

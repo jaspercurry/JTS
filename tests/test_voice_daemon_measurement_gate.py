@@ -37,8 +37,6 @@ def _timer(*, id: str = "t1", label: str | None = "pasta") -> Timer:
 
 
 class _RefusingCues(SpyCues):
-    """A cue manager that raises if asked to play — proves nothing played."""
-
     async def play(self, _slug: str) -> bool:
         raise AssertionError("cue must not play during a measurement window")
 

@@ -228,8 +228,6 @@ def test_dual_apple_hardware_requires_exact_four_physical_outputs() -> None:
 
 
 def _verified_channel(role: str, index: int) -> dict:
-    """A channel with every non-cross-child gate already satisfied."""
-
     channel = {
         "role": role,
         "physical_output_index": index,

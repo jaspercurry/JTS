@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""AEC status reads and profile-intent writes. HTTP cases live in test_control_server_aec."""
 from __future__ import annotations
 
 import json

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Voice configuration, credential persistence, and setup form behavior."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -442,7 +441,6 @@ def _start_server(
 
 
 def _post(url: str, form: dict[str, str]) -> tuple[int, str, str]:
-    """POST a urlencoded form."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 

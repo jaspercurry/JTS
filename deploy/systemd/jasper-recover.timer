@@ -1,0 +1,12 @@
+[Unit]
+Description=Start again every failed JTS unit of interest
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=3min
+AccuracySec=30s
+Unit=jasper-recover.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.service_state.mic_mute_persistence."""
 from __future__ import annotations
 
 import os

@@ -20,13 +20,14 @@ from jasper.active_speaker.driver_safety import (
 from jasper.active_speaker.driver_safety_prompt import build_driver_research_prompt
 from jasper.active_speaker.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.level_trim import declared_driver_gains
-from jasper.active_speaker.measurement_programs import program_entries
+from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, program_entries, programs_for_topology
 from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.active_speaker.layout import build_speaker_layout, layout_choices
 from jasper.platform.json_fields import CodedFieldError, issue
 
 
 class SpeakerSetupView(TypedDict):
+    kind: str
     stage: str
     layout: dict[str, Any]
     draft: dict[str, Any]
@@ -115,11 +116,29 @@ def _run_refusals(topology) -> list[dict[str, Any]]:
             for entry in (issue("blocker", refusal.code, str(refusal)), *refusal.issues)]
 
 
+def _programs(topology, layers) -> list[dict[str, Any]]:
+    return [{**entry, "applied": layers[entry["id"]]} for entry in program_entries(topology)]
+
+
+def _normal_setup_view(topology, layers) -> SpeakerSetupView:
+    """A normal speaker gets the whole signal: its page asks for the layout only (ADR-0485)."""
+    return {
+        "kind": "normal", "stage": "tune", "layout": layout_view(topology),
+        "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
+        "base_preview": {}, "applied": {"layers": layers},
+        "next_action": {"id": "tune", "label": "Tune the speaker"},
+        "programs": _programs(topology, layers), "geometry": _geometry_view(), "issues": [],
+    }
+
+
 def load_setup_view() -> SpeakerSetupView:
     from jasper.active_speaker.baseline_profile import applied_layers, load_applied_baseline_profile_state  # lazy: graph domain
     from jasper.active_speaker.crossover_preview import build_crossover_preview  # lazy: graph domain
 
     topology = load_output_topology()
+    layers = applied_layers(load_applied_baseline_profile_state())
+    if topology.speaker_groups and PURPOSE_SPEAKER not in programs_for_topology(topology):
+        return _normal_setup_view(topology, layers)
     draft = design_draft.load_design_draft(computed=False)
     refused: list[dict[str, Any]] = []
     try:
@@ -134,7 +153,6 @@ def load_setup_view() -> SpeakerSetupView:
     resolved = resolve_design_inputs(topology, manual, draft.get("driver_research"))
     preview = {} if refused else build_crossover_preview(draft)
     applied = coordinator["applied_profile"]
-    layers = applied_layers(load_applied_baseline_profile_state())
     models = (draft.get("operator_inputs") or {}).get("target_models") or {}
     facts = {driver["target_id"]: driver for driver in resolved["drivers"]}
     researchable = {target["target_id"] for target in driver_research_targets(topology)}
@@ -153,15 +171,14 @@ def load_setup_view() -> SpeakerSetupView:
                                      (draft.get("operator_inputs") or {}).get(channel.role, ""),
                             "values": values})
     has_models = bool(targets) and all(target["model"] for target in targets)
-    passive = "speaker" not in coordinator["programs"]
     # A refused draft opens where its fix lives: a new import, or the driver cards (#2902).
     stage = ("layout" if not topology.speaker_groups else
              ("research" if _research_refuses(draft.get("driver_research")) else "details") if refused else
-             "tune" if applied["stands"] or passive else
+             "tune" if applied["stands"] else
              "details" if not has_models else "apply" if coordinator["driver_values"]["complete"] or draft.get("driver_research") or manual.get("crossover_candidates") else "research")
     action = {"layout": ("save_layout", "Save layout"), "details": ("save_details", "Save details"),
               "research": ("copy_research", "Copy prompt"), "apply": ("apply", "Save to speaker"),
-              "tune": ("tune", "Driver linearization" if not passive else "Tune the speaker")}[stage]
+              "tune": ("tune", "Driver linearization")}[stage]
     prompt = ""
     if has_models:
         context = build_driver_research_context(topology, {**(draft.get("operator_inputs") or {}),
@@ -170,7 +187,7 @@ def load_setup_view() -> SpeakerSetupView:
     drivers = preview.get("drivers") or {}
     gains, provenance, _, _ = declared_driver_gains(tuple(drivers), drivers)
     return {
-        "stage": stage, "layout": layout_view(topology),
+        "kind": "active", "stage": stage, "layout": layout_view(topology),
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
                   "manual_settings": manual,
                   "targets": targets, "resolved": resolved, "prompt": prompt,
@@ -182,7 +199,7 @@ def load_setup_view() -> SpeakerSetupView:
                                    for role, gain in gains.items()],
                          "rear_muted": "rear" in coordinator["programs"]},
         "applied": {**applied, "layers": layers}, "next_action": {"id": action[0], "label": action[1]},
-        "programs": [{**entry, "applied": layers[entry["id"]]} for entry in program_entries(topology)],
+        "programs": _programs(topology, layers),
         "geometry": _geometry_view(),
         "issues": refused or [*(coordinator["review"]["issues"] if stage == "apply" else ()),
                               *(_run_refusals(topology) if stage in ("apply", "tune") else ())],

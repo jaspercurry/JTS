@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring header decoding, ABI agreement, and liveness/flow interpretation."""
-
 from __future__ import annotations
 
 import os

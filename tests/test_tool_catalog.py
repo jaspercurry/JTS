@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper.tools.catalog — full catalog enumeration + status computation."""
 from __future__ import annotations
 
 import json

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guard: cue registry and cue play sites must match exactly, both ways."""
 from __future__ import annotations
 
 import re

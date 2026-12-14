@@ -4704,6 +4704,24 @@ def test_setup_clears_refused_research_and_an_unplaced_row_without_losing_a_valu
         'left:woofer': -2, 'right:woofer': -2}
 
 
+def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_speakers_drivers(tmp_path, monkeypatch):
+    setup, active, _inputs, _research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
+    _store(path, rows=[{'role': 'woofer', 'target_id': 'mono:woofer', 'gain_offset_db': -2}])
+    before = setup.load_setup_view()
+    assert (before['kind'], [target['target_id'] for target in before['draft']['targets']]) == (
+        'active', ['mono:woofer', 'mono:tweeter'])
+
+    normal = mono_output_topology(mode='full_range_passive')
+    monkeypatch.setattr(setup, 'load_output_topology', lambda: normal)
+    view = setup.load_setup_view()
+    assert (view['kind'], view['stage'], view['issues'], view['draft'], view['base_preview']) == (
+        'normal', 'tune', [], {'operator_inputs': {}, 'manual_settings': {}, 'targets': []}, {})
+    assert [program['id'] for program in view['programs']] == list(programs_for_topology(normal))
+
+    monkeypatch.setattr(setup, 'load_output_topology', lambda: active)
+    assert setup.load_setup_view() == before
+
+
 def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, monkeypatch):
     setup, _topology, inputs, _research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
     _store(path, rows=[{'role': 'tweeter', 'target_id': 'mono:tweeter', 'required_protection_filters': [
