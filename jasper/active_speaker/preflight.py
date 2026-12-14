@@ -198,9 +198,10 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
             }))
             return PreflightReport(plan, tuple(issues), (), facts.commissioning_stop_db_spl, driver_caps=facts.driver_caps)
 
-    # A pose names one of the speaker's sides; a stereo pair plays a driver alone only on the
+    # A pose names a side of a speaker with two sides; a stereo pair plays a driver alone only on the
     # side its pose names (ADR-0482).
-    unknown_sides = tuple(sorted({stop.pose.side for stop in plan.stops if stop.pose.side} - set(facts.sides)))
+    unknown_sides = tuple(sorted({stop.pose.side for stop in plan.stops if stop.pose.side}
+                                 - set(facts.sides if len(facts.sides) > 1 else ())))
     offered = facts.near_field_drivers or {}
     unoffered = tuple(sorted({stop.pose.driver for stop in plan.stops
                               if stop.pose.driver and stop.pose.driver not in offered.get(stop.pose.side, ())}))

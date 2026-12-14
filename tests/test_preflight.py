@@ -212,6 +212,7 @@ def test_preflight_requires_declared_capture_targets(monkeypatch, tuning_profile
 
 @pytest.mark.parametrize("layout,side,refused", [
     ("mono", "", False), ("stereo", "", False), ("stereo", "left", False), ("mono", "left", True),
+    ("mono", "mono", True), ("stereo", "mono", True),
 ])
 def test_a_pair_take_opens_with_an_undeclared_cabinet_on_a_side_the_speaker_has(
         monkeypatch, layout, side, refused):

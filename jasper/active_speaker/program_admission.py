@@ -558,26 +558,39 @@ def readmit_program_from_wav(
     role_targets: Mapping[str, str],
     session_volume_db: float,
     side: str = "",
+    graph_yaml: str = "",
 ) -> ProgramAdmission:
     """Re-admit a program from its rendered WAV bytes (a path or a binary stream).
 
     The play-time gate: reads the actual WAV, not the in-memory program, and
     re-runs the whole evaluation, so tampered bytes are caught before playback.
     A shape/rate/channel mismatch refuses fail-closed. A take that plays one
-    ``side`` is judged with that side's outputs' own numbers (ADR-0482).
+    ``side`` is judged with that side's outputs' own numbers, and ``graph_yaml``
+    must route exactly those outputs (ADR-0482).
     """
     _validate_program(program)
     pcm = _read_program_pcm(program, wav)
     if pcm is None:
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.RENDER_SHAPE_MISMATCH)
     if side:
-        role_targets = {measurement_target_id(target["role"], target.get("output_variant") or "primary"):
-                        target["target_fingerprint"] for target in active_driver_targets(topology)
-                        if target["speaker_group_kind"] == side}
+        on_side = {measurement_target_id(target["role"], target.get("output_variant") or "primary"): target
+                   for target in active_driver_targets(topology) if target["speaker_group_kind"] == side}
+        role_targets = {target_id: target["target_fingerprint"] for target_id, target in on_side.items()}
+        judged = {on_side[segment.role]["output_index"] for segment in program.stimulus_segments()
+                  if segment.role in on_side}
+        if _routed_outputs(graph_yaml) != judged:
+            return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN)
     return _evaluate_program(
         program, pcm, topology=topology, safety_profile=safety_profile,
         role_targets=role_targets, session_volume_db=session_volume_db,
     )
+
+
+def _routed_outputs(graph_yaml: str) -> set[int]:
+    """The outputs a graph's split mixer feeds a source; none for a graph that does not parse."""
+    payload = yaml.safe_load(graph_yaml or "{}") or {}
+    return {entry["dest"] for name, mixer in (payload.get("mixers") or {}).items() if name.startswith("split_active_")
+            for entry in mixer.get("mapping") or () if entry.get("sources")}
 
 
 def _read_program_pcm(program: ExcitationProgram, wav: str | Path | BinaryIO) -> Any:
@@ -663,8 +676,6 @@ def readmit_summed_program_from_wav(
         raise ProgramAdmissionError("summed admission requires a mono VERIFY program")
     if not math.isfinite(session_volume_db) or session_volume_db > 0:
         raise ProgramAdmissionError("summed admission requires a non-positive finite volume")
-    if side and not branches:
-        raise ProgramAdmissionError("only a branch take plays one side")
     try:
         require_driver_measurement_inputs(safety_profile)
     except ExcitationSafetyPlanError:

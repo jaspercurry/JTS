@@ -28,16 +28,19 @@ side, and each topology group has the same word as its kind.
    also parks every output of another side. The drivers graph and the branch pair's graph both use it.
    A side that has no output refuses when the graph is made.
 3. **The admission judges the outputs that play, with their own numbers.** A one-driver take of one side
-   is judged with that side's driver data. A branch take of one side judges that side's outputs (ADR-0478)
+   is judged with that side's driver data, and the graph it admits must route exactly the outputs it
+   judged; a preset whose sides disagree with the topology is refused. A branch take of one side judges that side's outputs (ADR-0478)
    and requires that every other output carries no source. A side that does not hold every target of the
    take is refused as `program_target_not_mapped`.
 4. **The record banks the side.** A take of one side banks it in the record's `side` field and in its
-   pose. The pose key adds the side, so a reader that pools takes by pose (the pair readers, the near-field
-   view) never pools a left take with a right take. A take of every side keys as before.
+   pose. The pose key adds the side, and the near-field view groups by driver and side, so a reader that
+   pools takes (the pair readers, the near-field view and its fit) never pools a left take with a right
+   take. A take of every side keys as before.
 5. **What is offered.** `near_field_drivers(topology, side)` offers the drivers of the side named. On a
    stereo pair with no side it offers none, so a one-driver pose with no side is still refused, and the
    refusal's evidence lists the sides to name. A pose that names a side the speaker does not have is
-   refused in the preflight. Both are shape.
+   refused in the preflight, and so is a side on a speaker with one side (`mono` included), so its pose
+   key never forks. Both are shape.
 6. **The pair take does not need the cabinet's size.** The preflight no longer stops a pair take while the
    cabinet's width, height, depth or toe-in is undeclared. The take measures the path that those numbers
    only predict. The round's rear recipe still says which input is missing (ADR-0479).

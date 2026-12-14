@@ -144,7 +144,8 @@ def _outcome(speaker, selected, candidates, mover=None, side='', safety_profile=
             kwargs = dict(topology=speaker.topology, safety_profile=safety_profile or speaker.safety_profile,
                           role_targets=speaker.role_targets, session_volume_db=LEVEL_DB, side=spec.side)
             wav = speaker.rendered[program.stimulus_id]
-            admission = (readmit_program_from_wav(program, wav, **kwargs) if spec.graph_scope == 'drivers' else
+            admission = (readmit_program_from_wav(program, wav, graph_yaml=speaker.graphs[key], **kwargs)
+                         if spec.graph_scope == 'drivers' else
                          readmit_summed_program_from_wav(program, wav, graph_yaml=speaker.graphs[key],
                              graph_evidence=measurement_graph_evidence(scope=spec.graph_scope, candidate=speaker.candidate),
                              **kwargs))
@@ -232,3 +233,20 @@ def test_a_take_of_one_side_plays_that_cabinet_alone_on_its_own_numbers(speaker,
         judged = {segment.role for key, admission in speaker.admitted.items() if key[0] == 'candidate_branches'
                   and key[2] == side for segment in admission.segments}
         assert judged == {f'{side}:woofer', f'{side}:woofer:rear'}
+
+
+@pytest.mark.parametrize('speaker', ['cardioid-stereo'], indirect=True)
+@pytest.mark.parametrize('program', ['rear/pair', 'nearfield/each'])
+def test_a_take_of_one_side_refuses_a_graph_that_routes_the_other_cabinet(speaker, program):
+    """ADR-0482: a preset whose sides are swapped against the topology routes the left cabinet for a
+    right take; the admission judges the outputs the graph routes, so the take is refused."""
+    raw = speaker.profile.preset.to_dict()
+    for output in raw['channel_map']['outputs']:
+        output['side'] = {'left': 'right', 'right': 'left'}[output['side']]
+    swapped = SimpleNamespace(**{**vars(speaker), 'graphs': {}, 'admitted': {}, 'profile': replace(
+        speaker.profile, preset=ActiveSpeakerPreset.from_mapping(raw))})
+    fingerprint = speaker.candidate.fingerprint
+    outcome = _outcome(swapped, run_preset(program), (fingerprint,) if program == 'rear/pair' else (), side='right')
+    assert ('pass',) not in outcome
+    if program == 'nearfield/each':
+        assert {failure[1] for failure in outcome} == {('program_graph_not_proven',)}

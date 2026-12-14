@@ -188,7 +188,7 @@ def compile_tuning_graph(
     neither. ``cleared_layers`` are the candidate layers the take's purpose
     plays emptied (:func:`played_candidate`).
     """
-    if scope not in CANDIDATE_SCOPES or side and scope != "candidate_branches":
+    if scope not in CANDIDATE_SCOPES:
         raise MeasurementGraphRefused("measurement_scope_invalid", scope)
     if candidate is None:
         raise MeasurementGraphRefused("measurement_candidate_required", scope)

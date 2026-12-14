@@ -190,7 +190,7 @@ def bind_program_playback_seams(
             side=side,
         )
         if not summed:
-            return wav, readmit_program_from_wav(program, io.BytesIO(wav), **arguments)
+            return wav, readmit_program_from_wav(program, io.BytesIO(wav), graph_yaml=graph_yaml, **arguments)
         return wav, readmit_summed_program_from_wav(
             program, io.BytesIO(wav),
             graph_yaml=graph_yaml, graph_evidence=graph_evidence, **arguments,

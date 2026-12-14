@@ -138,6 +138,16 @@ def test_a_driver_in_front_and_behind_reads_apart_and_each_take_states_its_gate(
     assert [(step["near_mm"], step["far_mm"]) for step in driver["steps"]] == [(500.0, 1000.0)]
 
 
+def test_a_left_and_a_right_take_of_one_driver_at_one_distance_are_two_placements():
+    """ADR-0482: the takes of two cabinets never pool; each placement names its side."""
+    takes = [_take("left", "woofer", 15, 86.0), _take("right", "woofer", 15, 80.0, seed=1)]
+    for take, side in zip(takes, ("left", "right")):
+        take["pose"]["side"] = side
+    view = _view(takes, {"woofer": 114.0})
+    assert [(driver["side"], [place["take_ids"] for place in driver["placements"]]) for driver in view["drivers"]] == [
+        ("left", [["left"]]), ("right", [["right"]])]
+
+
 def test_the_pose_names_the_window_a_one_driver_take_is_read_through():
     """A take within 100 mm of its driver reads its ungated curve and one past
     it its gated curve, so a far take whose gate found no window, which banked
