@@ -109,6 +109,8 @@ from .active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_LABEL,
     register_passive_only_dac,
     mono_output_topology,
+    rear_recipe_document,
+    schema_one_rear_document,
 )
 from ._hat_eeprom import write_hat_eeprom
 from ._log_events import event_field_maps, event_records, parse_event
@@ -4212,13 +4214,15 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
     assert set(json.loads(invalid.value.read())) == {"error"}
 
 
-@pytest.mark.parametrize("reason", ["", "follower", "no_rear_output", "no_applied_profile", "no_rear_layer", "rear_muted_in_tune"])
+@pytest.mark.parametrize("reason", ["", "follower", "no_rear_output", "no_applied_profile", "no_rear_layer",
+                                    "rear_muted_in_tune", "rear_calibration_invalid"])
 def test_cardioid_compare_availability_contract(tmp_path, monkeypatch, reason):
     from types import SimpleNamespace
     from jasper.active_speaker import baseline_profile
 
     applied = {"applied_at": "2026-09-21T12:00:00Z", "recomposition_snapshot": {
-        "rear_calibration": {"rear_muted": reason == "rear_muted_in_tune"},
+        "rear_calibration": schema_one_rear_document() if reason == "rear_calibration_invalid"
+                            else rear_recipe_document(rear_muted=reason == "rear_muted_in_tune"),
         "linearization": {"woofer": [{}]},
     }}
     if reason == "no_rear_layer":

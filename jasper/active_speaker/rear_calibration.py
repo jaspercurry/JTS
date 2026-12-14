@@ -141,6 +141,16 @@ def read_rear_calibration(raw: Any, *, sample_rate: int | None = None) -> dict[s
     return deepcopy(dict(document))
 
 
+def rear_off(document: Mapping[str, Any]) -> dict[str, Any]:
+    """``document`` with the rear off: the stage and the direct all-pass stay, the rear outputs mute."""
+    return {**deepcopy(dict(document)), "rear_muted": True}
+
+
+def rear_is_silent(document: Mapping[str, Any]) -> bool:
+    """Whether a read document's rear outputs play nothing: the rear is off or both branches mute."""
+    return bool(document["rear_muted"]) or all(document["rear"][branch]["muted"] for branch in BRANCHES)
+
+
 def direct_allpass_filters(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The direct path's all-pass sections as the CamillaDSP filters the stage emits."""
     return [{"type": "Biquad", "parameters": {"type": "Allpass", "freq": section["freq"], "q": section["q"]}}

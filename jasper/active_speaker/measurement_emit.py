@@ -34,6 +34,7 @@ from jasper.active_speaker.profile import (
     ActiveSpeakerPreset, required_driver_roles,
 )
 from jasper.active_speaker.program_headroom import graph_headroom_db
+from jasper.active_speaker.rear_calibration import rear_off
 
 __all__ = [
     "MeasurementGraphProfile",
@@ -138,7 +139,7 @@ def require_candidate_speaker_identity(candidate: MeasuredCrossoverCandidate, pr
 def _front_drivers(candidate: MeasuredCrossoverCandidate) -> MeasuredCrossoverCandidate:
     """The timing take plays the front drivers its prediction models: no bass, the rear muted (#5632)."""
     rear = candidate.rear_calibration
-    return replace(candidate, bass_extension={}, rear_calibration={**rear, "rear_muted": True} if rear else {})
+    return replace(candidate, bass_extension={}, rear_calibration=rear_off(rear) if rear else {})
 
 
 def timing_candidate(candidate: MeasuredCrossoverCandidate, *, headroom_db: float) -> MeasuredCrossoverCandidate:

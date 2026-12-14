@@ -55,7 +55,8 @@ from jasper.audio_measurement.evidence_reasons import (
 )
 from ..measurement_programs import BRANCH_PAIR_FRONT_REAR, POSE_KIND_BEARING, POSE_KIND_BEHIND, PURPOSE_REAR
 from jasper.active_speaker.rear_calibration import (
-    RearCalibrationError, changed_section_paths, read_rear_calibration, rear_operating_facts, section_change_family,
+    RearCalibrationError, changed_section_paths, read_rear_calibration, rear_is_silent, rear_operating_facts,
+    section_change_family,
 )
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.audio_measurement import impulse_reading
@@ -482,7 +483,7 @@ def rear_document(
 
     # A set that plays no rear stage plays its rear output muted (ADR-0436).
     muted = sorted(name for name, (section, reason) in sections.items()
-                   if not reason and (not section or section.get("rear_muted") is True))
+                   if not reason and (not section or rear_is_silent(section)))
     reference_id = next((name for name in muted if name != incumbent_id), incumbent_id)
     reference_muted = reference_id in muted
     zeros: dict[str, tuple[np.ndarray, np.ndarray]] = {}

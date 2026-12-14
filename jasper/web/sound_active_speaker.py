@@ -40,6 +40,7 @@ from jasper.audio_hardware.i2s_hat import (
 )
 from jasper.active_speaker.audition import AUDITION_LAYER_REAR_COMPARE, audition_summary
 from jasper.active_speaker.rear_compare import rear_compare_level
+from jasper.active_speaker.rear_calibration import RearCalibrationError, read_rear_calibration, rear_is_silent
 from ._common import bonded_follower_active
 from jasper.platform.log_event import log_event
 from jasper.platform import wire
@@ -578,19 +579,25 @@ async def _active_speaker_finish_commissioning_payload(
     return payload
 
 
+def _applied_rear_reason(section: Any) -> str:
+    try:
+        return "rear_muted_in_tune" if rear_is_silent(read_rear_calibration(section)) else ""
+    except RearCalibrationError:
+        return "rear_calibration_invalid"
+
+
 def _cardioid_compare_payload(*, cached_only: bool = False) -> dict[str, Any]:
     from jasper.active_speaker.baseline_profile import applied_layer_names, load_applied_baseline_profile_state  # lazy: numpy startup cost
 
     applied = load_applied_baseline_profile_state()
     layers = applied_layer_names(applied)
-    rear = (applied or {}).get("recomposition_snapshot", {}).get("rear_calibration", {})
     topology = load_output_topology()
     reason = ("follower" if bonded_follower_active() else
               "no_rear_output" if not any(c.output_variant == "rear"
                   for g in topology.speaker_groups for c in g.channels) else
               "no_applied_profile" if not applied else
               "no_rear_layer" if not layers["rear"] else
-              "rear_muted_in_tune" if rear.get("rear_muted") else "")
+              _applied_rear_reason(applied["recomposition_snapshot"]["rear_calibration"]))
     session = audition_summary()
     if session and session["layer"] != AUDITION_LAYER_REAR_COMPARE:
         session = None

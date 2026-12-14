@@ -18,7 +18,8 @@ from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.path_safety import staged_target_signature, topology_target_signature
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, SpeakerBaselineProfile
-from jasper.active_speaker.rear_calibration import rear_stage_mixer_names
+from jasper.active_speaker.audition import rear_compare_yaml
+from jasper.active_speaker.rear_calibration import rear_is_silent, rear_off, rear_stage_mixer_names
 from jasper.active_speaker.measurement_programs import PURPOSE_REAR, programs_for_topology
 from jasper.active_speaker.output_contract import (
     active_ring_channels_for_topology, classify_output_contract, rear_cabinets, topology_rear_cabinets,
@@ -312,12 +313,32 @@ def test_a_stored_schema_one_section_is_a_coded_refusal_at_the_emitter():
     assert _classify(topology, text, document=schema_one_rear_document()).allowed
 
 
+def _changed_paths(now, was, path=()):
+    if isinstance(now, dict) and isinstance(was, dict):
+        return [found for key in sorted(set(now) | set(was))
+                for found in _changed_paths(now.get(key), was.get(key), (*path, key))]
+    return [] if now == was else [path]
+
+
 @pytest.mark.parametrize("layout,rears", [("mono", (2,)), ("stereo", (4, 5))])
-def test_muted_rear_keeps_the_stage_but_silences_its_output_gain(layout, rears):
-    payload = yaml.safe_load(_cardioid_baseline(_rear_document(rear_muted=True), layout)[2])
-    for rear in rears:
-        assert payload["filters"][f"rear_out{rear}_output_gain"]["parameters"]["mute"] is True
-        assert payload["filters"][f"rear_out{rear}_bass_gain"]["parameters"]["mute"] is False
+def test_rear_off_differs_from_on_only_in_every_rear_output_mute(layout, rears):
+    """One "rear off": the emitted off graph and the listening comparison's off are the same graph."""
+    document = _rear_document()
+    on = _cardioid_baseline(document, layout)[2]
+    off = _cardioid_baseline(rear_off(document), layout)[2]
+    assert _changed_paths(yaml.safe_load(off), yaml.safe_load(on)) == [
+        ("filters", f"rear_out{rear}_output_gain", "parameters", "mute") for rear in rears]
+    assert yaml.safe_load(rear_compare_yaml(on, rear_muted=True, trim_db=0.0)) == yaml.safe_load(off)
+
+
+@pytest.mark.parametrize("muted,silent", [
+    ({}, False), ({"rear_muted": True}, True), ({"bass": True}, False), ({"bass": True, "cancellation": True}, True),
+])
+def test_rear_is_silent_when_the_rear_is_off_or_both_branches_mute(muted, silent):
+    document = _rear_document(rear_muted=muted.get("rear_muted", False))
+    for branch in ("bass", "cancellation"):
+        document["rear"][branch]["muted"] = muted.get(branch, False)
+    assert rear_is_silent(document) is silent
 
 
 _STEREO_CABINETS = {"left": (0, 4, 1), "right": (2, 5, 3)}

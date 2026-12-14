@@ -28,7 +28,7 @@ from jasper.platform.biquad import (
 )
 
 from .crossover_section import CrossoverSection
-from .rear_calibration import BRANCHES as REAR_BRANCHES, direct_allpass_filters
+from .rear_calibration import BRANCHES as REAR_BRANCHES, direct_allpass_filters, rear_is_silent
 
 # How far down its own crossover a driver is still considered RADIATING, dB (#1809). An
 # ATTENUATION threshold, not Fc: at Fc an LR4 branch is already 6 dB down. 3 dB
@@ -487,7 +487,7 @@ def rear_stage_response(
     to zero: the compiled stage's own output gain carries the mute.
     """
     summed = np.zeros(freqs.shape, dtype=np.complex128)
-    if not document["rear_muted"]:
+    if not rear_is_silent(document):
         for name in REAR_BRANCHES:
             summed = summed + rear_stage_chain_response(document["rear"][name], freqs)
     direct = camilla_filter_response(direct_allpass_filters(document), freqs)
