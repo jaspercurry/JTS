@@ -488,8 +488,22 @@ def test_the_document_vocabulary_refuses_gains_and_shapes_above_the_bounds(filte
     assert caught.value.code == "rear_calibration_invalid"
 
 
-@pytest.mark.parametrize("preset", [lambda: _rear_pair("stereo")[0], _preset])
-def test_rear_calibration_needs_a_mono_cabinet_with_a_rear_woofer(preset):
+def _one_sided_cardioid() -> ActiveSpeakerPreset:
+    raw = _rear_pair("stereo")[0].to_dict()
+    raw["channel_map"]["outputs"] = [output for output in raw["channel_map"]["outputs"]
+                                     if (output["side"], output.get("output_variant")) != ("right", "rear")]
+    return ActiveSpeakerPreset.from_mapping(raw)
+
+
+@pytest.mark.parametrize("preset,admitted", [
+    (lambda: _rear_pair("mono")[0], True), (lambda: _rear_pair("stereo")[0], True),
+    (_one_sided_cardioid, False), (_preset, False),
+])
+def test_rear_calibration_needs_every_side_to_be_a_cabinet(preset, admitted):
+    """One document drives every side's cabinet (ADR-0481)."""
+    if admitted:
+        assert _candidate(preset=preset(), rear_calibration=_rear_document()).rear_calibration
+        return
     with pytest.raises(MeasuredCrossoverCandidateError) as caught:
         _candidate(preset=preset(), rear_calibration=_rear_document())
     assert caught.value.code == "rear_calibration_topology_unsupported"

@@ -13,6 +13,7 @@ import yaml
 
 from jasper.audio_routes.camilla_emit import emit_delay_filter, emit_gain_filter, emit_mixer
 from jasper.platform.json_fields import CodedFieldError, JsonFields, finite_float
+from jasper.platform.speaker_layout import CardioidCabinet
 
 KIND = "jts_rear_calibration"
 SCHEMA = 2
@@ -293,3 +294,20 @@ def compile_rear_stage(document: Mapping[str, Any], *, front_channel: int, rear_
     emit_chain("output", rear_channel,
                {"gain_db": 0, "inverted": False, "delay_ms": 0, "muted": document["rear_muted"], "filters": []})
     return {"filters": filters, "mixers": mixers, "pipeline": pipeline}
+
+
+def compile_rear_stages(document: Mapping[str, Any], cabinets: Collection[CardioidCabinet], *,
+                        channel_count: int) -> dict[str, Any]:
+    """Every cabinet's stage from the one document, in channel order (ADR-0481).
+
+    Each stage's names carry its rear channel and it narrows the pipeline back
+    to ``channel_count``, so the stages run one after the other.
+    """
+    merged: dict[str, Any] = {"filters": {}, "mixers": {}, "pipeline": []}
+    for front, rear, tweeter in sorted(cabinets):
+        stage = compile_rear_stage(document, front_channel=front, rear_channel=rear,
+                                   tweeter_channel=tweeter, channel_count=channel_count)
+        merged["filters"].update(stage["filters"])
+        merged["mixers"].update(stage["mixers"])
+        merged["pipeline"].extend(stage["pipeline"])
+    return merged

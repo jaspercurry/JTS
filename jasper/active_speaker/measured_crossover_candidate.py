@@ -139,15 +139,16 @@ def _region_for_role(preset: ActiveSpeakerPreset, role: str) -> CrossoverRegion:
 def _validated_rear_calibration(
     raw: Mapping[str, Any], preset: ActiveSpeakerPreset
 ) -> dict[str, Any]:
-    """This cabinet's rear calibration document (ADR-0480), or a typed refusal.
+    """The speaker's rear calibration document (ADR-0480), or a typed refusal.
 
-    One mono cabinet (ADR-0318). A document in any other shape, a schema-1
-    section stored before ADR-0480 among them, refuses as ``rear_calibration_invalid``.
+    One document drives every side's cabinet (ADR-0481). A document in any other
+    shape, a schema-1 section stored before ADR-0480 among them, refuses as
+    ``rear_calibration_invalid``.
     """
-    if _rear_stage_channels(preset) is None:
+    if not _rear_stage_channels(preset):
         _refuse(
             "rear_calibration_topology_unsupported",
-            "rear calibration needs a mono cabinet of one front woofer, "
+            "rear calibration needs every side to be a cabinet of one front woofer, "
             "one rear woofer and one tweeter",
         )
     try:
@@ -355,10 +356,10 @@ class MeasuredCrossoverCandidate:
     writer; :func:`_validated_room_correction` re-checks it here against the
     room layer's limits.
 
-    ``rear_calibration`` is this cabinet's ``jts_rear_calibration`` document
-    (ADR-0318, ADR-0480). Present, the baseline emitter compiles it into the
-    cardioid stage and the rear woofer plays; absent, the rear output stays
-    terminally muted. ``_validated_rear_calibration`` re-checks it here.
+    ``rear_calibration`` is the speaker's one ``jts_rear_calibration`` document
+    (ADR-0480, ADR-0481). Present, the baseline emitter compiles it into the
+    cardioid stage of every side and the rear woofers play; absent, the rear
+    outputs stay terminally muted. ``_validated_rear_calibration`` re-checks it here.
 
     Every optional field above is frozen through the same exact-JSON-data walk,
     participates in the fingerprint when non-empty, and is omitted from the

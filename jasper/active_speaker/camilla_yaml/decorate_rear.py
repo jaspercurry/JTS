@@ -11,22 +11,17 @@ from jasper.audio_routes.camilla_emit import emit_gain_filter
 from jasper.platform.speaker_layout import CardioidCabinet, cardioid_cabinets, measurement_target_id
 
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from ..rear_calibration import RearCalibrationError, compile_rear_stage, read_rear_calibration
+from ..rear_calibration import RearCalibrationError, compile_rear_stages, read_rear_calibration
 from ..camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
 from .topology import _output_count
 
 
-def _rear_stage_channels(preset: ActiveSpeakerPreset) -> CardioidCabinet | None:
-    """The one cabinet a rear calibration document describes, or ``None``
-    when this preset is not one."""
-    cabinets = cardioid_cabinets(
+def _rear_stage_channels(preset: ActiveSpeakerPreset) -> dict[str, CardioidCabinet]:
+    """Each side's cabinet, or ``{}`` when this preset is not a cardioid speaker (ADR-0481)."""
+    return cardioid_cabinets(
         (output.side, output.driver_role, output.output_variant, output.index)
         for output in preset.channel_map.outputs
     )
-    # ADR-0318: one document, one mono cabinet.
-    if preset.local_subwoofer is not None or len(cabinets) != 1:
-        return None
-    return next(iter(cabinets.values()))
 
 
 def _validated_rear_calibration(
@@ -43,22 +38,15 @@ def _validated_rear_calibration(
 def _rear_calibration_graph(
     base: dict[str, Any], preset: ActiveSpeakerPreset, document: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Splice the compiled cardioid stage in after the split, before every role chain."""
-    channels = _rear_stage_channels(preset)
-    if channels is None:
+    """Splice each side's cardioid stage in after the split, before every role chain."""
+    cabinets = _rear_stage_channels(preset)
+    if not cabinets:
         raise ActiveSpeakerConfigError(
-            "rear calibration requires a mono cabinet of one front woofer, "
+            "rear calibration requires every side to be a cabinet of one front woofer, "
             "one rear woofer and one tweeter"
         )
-    front_channel, rear_channel, tweeter_channel = channels
     try:
-        stage = compile_rear_stage(
-            document,
-            front_channel=front_channel,
-            rear_channel=rear_channel,
-            tweeter_channel=tweeter_channel,
-            channel_count=_output_count(preset),
-        )
+        stage = compile_rear_stages(document, cabinets.values(), channel_count=_output_count(preset))
     except RearCalibrationError as exc:
         raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code="rear_calibration_invalid") from exc
     for section, additions in (("filters", stage["filters"]), ("mixers", stage["mixers"])):

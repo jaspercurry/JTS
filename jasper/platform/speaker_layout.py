@@ -83,15 +83,17 @@ class CardioidCabinet(NamedTuple):
 
 def cardioid_cabinets(outputs: Iterable[tuple[str, str, str, int]]) -> dict[str, CardioidCabinet]:
     """Each side's cardioid cabinet over ``(side, role, variant, index)``
-    outputs, or ``{}`` when any side given is not one.
+    outputs, or ``{}`` when any main side is not one.
 
-    ADR-0318: a side is exactly one rear output, one front output of the rear's
-    role, and one output of the other role. The caller chooses which sides to
-    pass and owns what else its own topology must satisfy.
+    The one answer to "is this a cardioid speaker" (ADR-0481): every main side
+    is exactly one rear output, one front output of the rear's role, and one
+    output of the other role. A subwoofer output is not a side and changes
+    nothing.
     """
     sides: dict[str, list[tuple[str, str, int]]] = {}
     for side, role, variant, index in outputs:
-        sides.setdefault(side, []).append((role, variant, index))
+        if role != "subwoofer":
+            sides.setdefault(side, []).append((role, variant, index))
     cabinets: dict[str, CardioidCabinet] = {}
     for side, items in sides.items():
         rear = [item for item in items if item[1] == "rear"]
