@@ -235,6 +235,7 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # `fanin.status`'s projections, which is where the `inputs` nesting is
     # spelled and pinned.
     "jasper/fanin/status.py": {"fanin_status": "fanin"},
+    "jasper/control/fanin_view.py": {"status": "fanin"},
     # doctor/grouping.py only FORWARDS `evidence.outputd_status().payload`;
     # the keys are read here, under the parameter it forwards into.
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
