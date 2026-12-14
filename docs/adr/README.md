@@ -25,12 +25,14 @@ later records' Status lines too.
 | [0227](0227-owner-rulings-the-prose-pass-surfaced.md) | Owner rulings the tuning prose pass surfaced with no ADR home | §9 amended by 0382; §§7–8 superseded by 0418; §10's site by 0426, its slope figure by 0446 |
 | [0228](0228-rulings-carried-out-of-refactor-tuning-on-its-retirement.md) | Rulings carried out of REFACTOR-TUNING-2026-08 on its retirement | amended by 0230, 0369; §7's `measure_spec.py` citation superseded by 0380 |
 | [0231](0231-four-rulings-that-lived-only-in-code-comments.md) | Four rulings that lived only in code comments are recorded here, and one boundary note | §5 superseded by 0259 |
+| [0284](0284-audits-are-frozen-reports-and-issues-are-the-ledger.md) | Audits are frozen reports; issues are the ledger | accepted |
 | [0334](0334-the-repository-root-holds-only-entry-points-and-build-contracts.md) | The repository root holds only entry points and build contracts | accepted |
 | [0347](0347-ci-tests-python-3-13-only.md) | CI tests Python 3.13 only | accepted |
 | [0351](0351-a-source-scan-test-stays-only-with-a-non-negotiable-tie.md) | A source-scan test stays only with a non-negotiable or recurrence tie; the tied set is locked | amended by 0378 |
 | [0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) | The gating-v2 and room-correction regime plans are archived; D5's boost evidence lives in `room_limits.py` | accepted; its archive folder deleted by 0457; §2 superseded by 0461 |
 | [0378](0378-lock-the-test-environment-recurrence-pin.md) | Lock the existing test-environment setup recurrence pin | accepted |
 | [0453](0453-the-2026-12-08-cleanup-review-is-closed.md) | The 2026-12-08 clean-up review is closed: its owner rulings stand (chip AEC only, one input path, one echo-cancel reader, no wake corpus, Live kept with its talk-over cut on, dual Apple DAC trimmed, one web server, multiroom parked, cardioid untouched); open work lives on its `audit` tracking issue | accepted |
+| [0457](0457-the-historical-and-research-doc-folders-are-deleted.md) | The historical and research doc folders are deleted: `docs/historical/` and `docs/research/` leave HEAD, the tag `archive/docs-historical-research-2026-12-09` keeps them, and a future archive goes to a tag, not a folder | accepted |
 | [0489](0489-a-package-is-a-subject-and-web-control-and-cli-are-shells.md) | A package is a subject; `web`, `control` and `cli` are shells: the bucket packages dissolve into `volume`, `camilla`, `route` and `output`; one owner per fact, inside its subject's package; `platform` is plumbing only; the layers contract ranks every package; a move carries its tests and no shim; the tuning engine keeps its shape until after the first real session | accepted |
 
 ### Deploy, install & system
@@ -97,6 +99,7 @@ later records' Status lines too.
 | [0376](0376-nothing-locks-camilla-during-a-voice-session.md) | Nothing locks Camilla during a voice session, so there is no duck lock to ask about | accepted; its session hold superseded by 0455 |
 | [0399](0399-the-passive-stereo-prefix-charges-the-room-chains-netted-peak.md) | The passive stereo prefix charges the room chain's netted peak: `room_headroom` is `headroom_charge_db` of the louder room chain's peak, read numpy-free by the one Peaking-cascade function the room-off rise also reads, and the charge rule moves to `jasper/platform/biquad.py` | accepted |
 | [0452](0452-the-path-door-refuses-a-graph-file-it-cannot-read.md) | The path door refuses a graph file it cannot read: `set_config_file_path` and `dsp_apply`'s apply gate refuse a graph file they cannot read or decode with `VolumeLimitViolation` code `volume_limit_missing`, because CamillaDSP runs as root and could load a file the door never checked | accepted |
+| [0455](0455-jasper-mux-owns-music-volume-convergence.md) | jasper-mux owns music-volume convergence: mux runs the one volume observer and the boot restore, and hands Camilla the idle level when a push-mode winner stops; the voice-side observer, its transition path and the voice-session gate go; a `held` measurement hold stops the reconciler in both directions, an `unreadable` one stops only a raise | accepted |
 
 ### Local sources & renderers
 
@@ -158,6 +161,13 @@ later records' Status lines too.
 | [0292](0292-followup-windows-are-provider-owned.md) | Follow-up windows are provider-owned | accepted |
 | [0293](0293-the-no-provider-park-is-owned-by-the-voice-daemon.md) | The no-provider park is owned by the voice daemon — jasper-aec-reconcile no longer disables jasper-voice on that axis | accepted |
 | [0294](0294-interruptible-seam-is-exclusive-to-host-reconciled-adapters.md) | The `Interruptible` seam is exclusive to host-reconciled adapters | accepted; amended by 0456 stage 2 (#6370) |
+| [0320](0320-live-hangup-is-one-silence-window.md) | Live hang-up is one silence window | amended by 0321 |
+| [0321](0321-live-first-answer-wait-is-separate-from-followup.md) | Live first-answer wait is separate from follow-up | accepted |
+| [0333](0333-live-followup-counts-from-audible-playout.md) | Live follow-up counts from audible playout | accepted |
+| [0337](0337-conversation-history-is-local-opt-in-native-text.md) | Conversation history is local, opt-in native text | accepted |
+| [0338](0338-tools-share-one-boundary-and-defer-untrusted-distribution.md) | Tools share one boundary and defer untrusted distribution | accepted |
+| [0456](0456-live-talk-over-is-measured-before-it-flushes.md) | Live talk-over is measured before it flushes: the host's detector arms a Live turn, the turn confirms when its own output is quiet within 1.5 s (`TALKOVER_CONFIRM_SEC`), in either order, and `barge.live_talkover` logs each arm; stage 1 cuts and counts nothing; stage 2 (later, once the logs show the arm is trusted) flushes the held audio through the existing interrupt path and counts it | accepted; decision 5's gate amended by 0453 |
+| [0459](0459-transit-has-one-enablement-owner.md) | Transit has one enablement owner: a configured provider is enabled and the `nyc-transit` tool pack at `/tools/` is the one off switch; `CityPack` and `JASPER_TRANSIT_CITIES` go | accepted |
 
 ### Wake, mic & AEC
 
@@ -191,7 +201,9 @@ later records' Status lines too.
 | [0240](0240-mic-absence-reason-is-a-code-vocabulary.md) | The voice-input-absent marker's `reason=` is a closed code vocabulary; `detail=` carries the prose | accepted |
 | [0244](0244-the-server-vad-path-is-deleted-not-kept-as-a-knob.md) | The server-VAD path is deleted, not kept as a knob | amended by 0294 |
 | [0246](0246-arbitration-is-the-whole-of-peering.md) | Arbitration is the whole of peering | accepted |
+| [0340](0340-microphone-absence-is-silent.md) | Microphone absence is silent | accepted |
 | [0450](0450-the-xvf3800-chip-is-the-only-echo-canceller.md) | The XVF3800 chip is the only echo canceller: any 6-channel XVF with a beam plan runs chip AEC whatever the output DAC; K is banked, else shipped, else the default delay, disclosed `disclosed_stale`; an unproven delay is never a park and never another engine; a chip fault with the mic present and any other mic run direct, disclosed | accepted |
+| [0458](0458-there-is-one-audio-input-path.md) | There is one audio input path: the reconciler picks chip AEC or direct from the hardware alone and never reads `aec_mode.env`; the profile choice, `custom`, `JASPER_AEC_MODE=disabled` and the extra 150°/210° wake beams go; both chip beams stay in the plan; supersedes ADR-0170 and part of ADR-0132 | accepted |
 
 ### Control plane, state & observability
 
@@ -355,6 +367,7 @@ later records' Status lines too.
 | [0201](0201-fdw-stays-out-of-the-correction-path-funded-as-diagnostic-evidence.md) | FDW stays out of the correction path; funded as diagnostic evidence | accepted |
 | [0202](0202-audibility-weighted-co-metrics-beside-the-band-grade.md) | Audibility-weighted co-metrics beside the band grade | accepted |
 | [0203](0203-the-incumbent-tune-retires-recommissioning-is-structure-first.md) | The incumbent tune retires; recommissioning is structure-first | accepted |
+| [0204](0204-per-tool-contracts-live-in-the-tool-the-operator-surface-is-tiered.md) | Per-tool contracts live in the tool; the operator surface is tiered | §1-§2 amended by 0393; §3-§4 superseded by 0460; §3 also by 0463 |
 | [0209](0209-the-quieter-direction-relaxer-follows-the-claim-not-the-verdict-name.md) | The quieter-direction relaxer follows the claim, not the verdict name | accepted |
 | [0214](0214-a-raised-cushion-target-is-a-declared-window-not-a-measurement.md) | A raised cushion target is a declared window, not a measurement | amended by 0250, 0275, superseded by 0272 |
 | [0219](0219-a-durable-save-that-moves-only-a-trim-writes-in-place.md) | A durable save that moves only a trim writes in place | accepted |
@@ -426,6 +439,7 @@ later records' Status lines too.
 | [0411](0411-a-probe-solves-from-its-highest-step-never-a-step-over-its-loudest-reading.md) | A probe solves from its highest step, never a step over its loudest reading: after its stop, a probe solves from the highest step left, which must stand 10 dB over its floor, never more than one probe step (6 dB) above what its loudest reading solves; a stopped probe leaves out only the burst it was playing as it stopped; the log names the reading that set the gain | §2 and Consequences corrected by 0412 |
 | [0412](0412-adr-0411s-bound-is-relative-to-the-reading-it-keeps.md) | ADR-0411's bound is relative to the reading it keeps: a probe solves never more than one probe step above what the loudest reading it keeps solves; against the true level the risk equals ADR-0365 §3's; a late finish or lost capture frames can keep the cut burst's reading at a cost under one step; a loud room sound in a lower step costs more on the quiet side | accepted; §3's lost-frames clause amended by 0443 |
 | [0413](0413-one-resolver-the-door-resolves-every-run-request.md) | One resolver: the door resolves every run request: `jasper-round run` and `trial` post a request, as the page does, and the session door resolves, admits and stages it; `--dry-run` resolves locally with the same code and posts nothing; `--plan`, the plan wire format, the CLI's arm-fact pre-refusal and rule A's room-off rise go | accepted; §3's premise restated by 0429 and 0436 |
+| [0414](0414-the-measurement-stepper-reads-the-live-state.md) | The measurement stepper reads the live state: its steps come from the setup state and the live capture status, and its last step is "Done"; an applied tune changes no step; no stored journey, stored `applied` flag or round receipt remains, and Start Over deletes the state file under its lock | accepted |
 | [0415](0415-the-verify-pilot-transfer-gate-is-gone.md) | The VERIFY pilot-transfer gate is gone: no take is refused as `verify_level_shift` or `verify_inconclusive`; the `pilot_transfer_prior` and `measure_gate_window_ms` branches of `capture_dispatch.py` and the two registry rows are deleted, and the evidence ADR-0182 quotes stays in that ADR | accepted |
 | [0416](0416-the-measurement-overlays-go.md) | The measurement overlays go: a `MeasureSpec` states no polarity flip, delay or level match, the session installs each take's graph with none and the program emitter takes none; a take's record drops the four keys that were always constant, and a delay or a polarity flip is measured as a candidate | accepted |
 | [0417](0417-the-courtesy-prelude-announces-each-run-once.md) | The courtesy prelude announces each run once: a run's first take plays it and a level probe never does, so a run that opens on a probe plays it on the take that follows; `capture_plan.announce_run` marks that take, the run that finds the fader applies it, and no phase list remains | accepted; §2's ladder clause superseded by 0431; §4's set key amended by 0433; §2's last sentence amended by 0440 |
@@ -455,24 +469,6 @@ later records' Status lines too.
 | [0484](0484-a-takes-side-resolves-to-physical-outputs-from-the-topology-alone.md) | A take's side resolves to physical outputs from the topology alone: `side_outputs(topology, side)` over `active_driver_targets` is the one mapping; the role-routed mixer takes the output indexes that may play and parks the rest, and no longer reads the preset's `side`; a side with no output is refused by the preflight and the admission (`program_target_not_mapped`), not the emitter; the admission's proof stays; no emitted graph moves | accepted |
 | [0486](0486-the-microphone-finds-the-level-of-a-measurement-on-a-full-range-side.md) | The microphone finds the level of a measurement on a full-range side: the `full_range` class figure is 0 dBFS, the low-frequency figure, so an undeclared cap runs at fader 0 dB, the probe steps from -60 to -12 dBFS and a take peaks at -12 dBFS at most; a declared cap still wins; the tweeter keeps -65 dBFS; `volume_limit`, the fader clamp and the SPL stop do not move | accepted |
 
-#### Not tuning (filed in this section before the split)
-
-| ADR | Decision | Status |
-|---|---|---|
-| [0204](0204-per-tool-contracts-live-in-the-tool-the-operator-surface-is-tiered.md) | Per-tool contracts live in the tool; the operator surface is tiered | §1-§2 amended by 0393; §3-§4 superseded by 0460; §3 also by 0463 |
-| [0284](0284-audits-are-frozen-reports-and-issues-are-the-ledger.md) | Audits are frozen reports; issues are the ledger | accepted |
-| [0320](0320-live-hangup-is-one-silence-window.md) | Live hang-up is one silence window | amended by 0321 |
-| [0321](0321-live-first-answer-wait-is-separate-from-followup.md) | Live first-answer wait is separate from follow-up | accepted |
-| [0333](0333-live-followup-counts-from-audible-playout.md) | Live follow-up counts from audible playout | accepted |
-| [0337](0337-conversation-history-is-local-opt-in-native-text.md) | Conversation history is local, opt-in native text | accepted |
-| [0338](0338-tools-share-one-boundary-and-defer-untrusted-distribution.md) | Tools share one boundary and defer untrusted distribution | accepted |
-| [0340](0340-microphone-absence-is-silent.md) | Microphone absence is silent | accepted |
-| [0414](0414-the-measurement-stepper-reads-the-live-state.md) | The measurement stepper reads the live state: its steps come from the setup state and the live capture status, and its last step is "Done"; an applied tune changes no step; no stored journey, stored `applied` flag or round receipt remains, and Start Over deletes the state file under its lock | accepted |
-| [0455](0455-jasper-mux-owns-music-volume-convergence.md) | jasper-mux owns music-volume convergence: mux runs the one volume observer and the boot restore, and hands Camilla the idle level when a push-mode winner stops; the voice-side observer, its transition path and the voice-session gate go; a `held` measurement hold stops the reconciler in both directions, an `unreadable` one stops only a raise | accepted |
-| [0456](0456-live-talk-over-is-measured-before-it-flushes.md) | Live talk-over is measured before it flushes: the host's detector arms a Live turn, the turn confirms when its own output is quiet within 1.5 s (`TALKOVER_CONFIRM_SEC`), in either order, and `barge.live_talkover` logs each arm; stage 1 cuts and counts nothing; stage 2 (later, once the logs show the arm is trusted) flushes the held audio through the existing interrupt path and counts it | accepted; decision 5's gate amended by 0453 |
-| [0457](0457-the-historical-and-research-doc-folders-are-deleted.md) | The historical and research doc folders are deleted: `docs/historical/` and `docs/research/` leave HEAD, the tag `archive/docs-historical-research-2026-12-09` keeps them, and a future archive goes to a tag, not a folder | accepted |
-| [0458](0458-there-is-one-audio-input-path.md) | There is one audio input path: the reconciler picks chip AEC or direct from the hardware alone and never reads `aec_mode.env`; the profile choice, `custom`, `JASPER_AEC_MODE=disabled` and the extra 150°/210° wake beams go; both chip beams stay in the plan; supersedes ADR-0170 and part of ADR-0132 | accepted |
-| [0459](0459-transit-has-one-enablement-owner.md) | Transit has one enablement owner: a configured provider is enabled and the `nyc-transit` tool pack at `/tools/` is the one off switch; `CityPack` and `JASPER_TRANSIT_CITIES` go | accepted |
 
 ## Superseded
 
