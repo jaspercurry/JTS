@@ -505,7 +505,8 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     advisories = sealed_advisories(enclosures)
     written: dict[str, Any] = {}
-    out = section = excess = None
+    out = section = None
+    excess: dict[str, Any] | None = None
     line = ""
     if needs:
         given = [f"{_compact(key)}:{_compact(value)}" for key, value in (raw_brief or {}).items()]
@@ -523,18 +524,19 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
         held = _held(args)
         # The rear stage the written document composes: its own section, else the base's (ADR-0480).
-        origin = "document" if held is not None and "rear_calibration" in held["sections"] else "base"
-        rear = held["sections"]["rear_calibration"] if origin == "document" else base.candidate.rear_calibration
+        kept = held["sections"] if held is not None else {}
+        origin = "document" if "rear_calibration" in kept else "base"
+        rear = kept["rear_calibration"] if origin == "document" else base.candidate.rear_calibration
+        section = dict(proposed or {})
         try:
-            excess = {**rear_excess(rear, proposed["detector_lowpass_hz"]), "from": origin if rear else None}
+            found = rear_excess(rear, section["detector_lowpass_hz"])
         except RearCalibrationError as exc:
             raise PrescriptionDocumentRefused("rear_calibration_invalid", "rear_calibration", str(exc)) from exc
-        typed_threshold = proposed["compressor_threshold_dbfs"]
-        section = ({**proposed, "compressor_threshold_dbfs": round(typed_threshold - excess["db"], 2)}
-                   if excess["db"] else proposed)
-        line = (f"threshold {typed_threshold:g} dBFS less the rear woofer's excess {excess['db']:g} dB at "
-                f"{excess['at_hz']:g} Hz ({origin}'s rear stage): {section['compressor_threshold_dbfs']:g} dBFS"
-                if excess["db"] else f"threshold {typed_threshold:g} dBFS: no rear excess")
+        excess = {**found, "from": origin if rear else None}
+        if found["db"]:
+            section["compressor_threshold_dbfs"] = round(brief["threshold_dbfs"] - found["db"], 2)
+            line = (f"threshold {brief['threshold_dbfs']:g} dBFS less the rear woofer's excess, {found['db']:g} dB at "
+                    f"{found['at_hz']:g} Hz from the {origin}: {section['compressor_threshold_dbfs']:g} dBFS")
         document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
                                     "rationale": f"{TUNE} fit bass, brief {_compact(brief)}", "sections": {"bass": section}}
         candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
