@@ -219,3 +219,18 @@ def test_page_figures_are_rounded_for_reading():
     figures = r"-?\d+(?:\.\d+)?"
     assert re.findall(figures, lines["saved"] + lines["verification"]) == ["-186.04", "10.62", "0.43"]
     assert re.findall(figures, round_lines({"level_raise_dbfs": -21.345678})[0]) == ["-21.3"]
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_a_graph_restore_failure_is_the_daemons_and_leads_once_no_run_is_live(active, monkeypatch):
+    """Tagged by the status that injects it; with an ended round in the slot it still leads, with its own
+    action and no round nudge."""
+    from jasper.web import correction_capture, correction_crossover_backend, correction_runtime
+
+    monkeypatch.setattr(correction_runtime, "graph_restore_failed", True)
+    monkeypatch.setattr(correction_capture, "live_run_id", lambda: None)
+    monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {
+        "active": active, "setup": {"active": True, "status": "ready"}, "crossover_v2": {}})
+    env, _ = flow.handle_envelope(capture={"status": "complete", "run": {"status": "complete"}})
+    assert (env["next_action"] or {}).get("id") == "restart_session"
+    assert env["nudges"] == []
