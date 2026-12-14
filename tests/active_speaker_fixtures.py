@@ -44,10 +44,20 @@ def rear_seed_document(**overrides) -> dict:
     return {**rear_seed(48000, draft=REAR_SEED_DRAFT, geometry=REAR_SEED_GEOMETRY, views=()), **overrides}
 
 
+def schema_one_rear_document() -> dict:
+    """The seed as a schema-1 section, the shape a tune applied before ADR-0480 stored."""
+    document = rear_seed_document()
+    del document["direct_allpass"], document["basis"]
+    return {**document, "schema": 1, "case": "electrical_dsp", "phase_convention": "positive_delay_has_negative_phase",
+            "common_delay_ms": 0.0, "front": {**document["rear"]["bass"], "filters": []},
+            "boundary": {"front": [], "rear": []}, "included_stages": {"front": [], "rear": []},
+            "rear": {"mode": "branches", **document["rear"]}}
+
+
 def full_band_rear_document(bass: dict, cancellation: dict) -> dict:
     """A rear stage whose branches carry no filter, so their sum can peak over unity: each branch at
     0 dB, in phase and undelayed, with ``bass`` and ``cancellation`` set on top."""
-    document = rear_seed_document(common_delay_ms=0.0)
+    document = rear_seed_document()
     for name, fields in (("bass", bass), ("cancellation", cancellation)):
         document["rear"][name].update({"filters": [], "delay_ms": 0.0, "inverted": False, **fields})
     return document

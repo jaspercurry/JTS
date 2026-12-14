@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import rear_stage_response
+from jasper.active_speaker.branch_chain import camilla_filter_response, rear_stage_response
 from jasper.active_speaker.candidate_bank import BankedCandidate
 from jasper.active_speaker.crossover_v2 import rear_preview
 from jasper.active_speaker.crossover_v2.pose_curve import lateral_pose_curve
@@ -19,7 +19,7 @@ from jasper.active_speaker.crossover_v2.prescription_document import read_prescr
 from jasper.active_speaker.crossover_v2.rear_views import pair_takes
 from jasper.active_speaker.crossover_v2.room_selection import purpose_take_records
 from jasper.active_speaker.crossover_v2.round_inputs import read_run_manifest, round_inputs
-from jasper.active_speaker.rear_calibration import MAX_CHAIN_BOOST_DB, rear_operating_facts
+from jasper.active_speaker.rear_calibration import MAX_CHAIN_BOOST_DB, flat_shelf, rear_operating_facts
 from jasper.active_speaker.rear_compare import rear_compare_level
 from jasper.audio_measurement import seat_figures as figures
 from jasper.audio_measurement.analysis import band_levels_from_magnitude, smooth_fractional_octave
@@ -81,7 +81,7 @@ def test_grid_writes_complete_documents_and_full_previews(tmp_path, capsys):
         path = Path(row["out"])
         assert path == directory / f"variant-{index:02d}.json"
         variant = read_prescription_document(json.loads(path.read_text()))
-        assert variant["sections"]["rear_calibration"]["assumptions"] == section["assumptions"]
+        assert variant["sections"]["rear_calibration"]["basis"] == section["basis"]
         assert variant["rationale"] == document(None)["rationale"]
         assert set(row["values"]) == {*paths, delay}
         for branch, axis_path in zip(("bass", "cancellation"), paths):
@@ -137,15 +137,12 @@ def test_grid_requires_preview_and_out_dir(extra):
     assert caught.value.code == 2
 
 
-@pytest.mark.parametrize("front_gain,filter_gain", [(0.0, 0.0), (-0.51, -6.36), (0.0, 4.0)])
-def test_muted_document_is_exactly_zero(tmp_path, capsys, banked_candidates, front_gain, filter_gain):
+@pytest.mark.parametrize("sections", [[], [{"freq": 100.0, "q": 0.7071}, {"freq": 338.0, "q": 0.7071}]])
+def test_muted_document_is_exactly_zero(tmp_path, capsys, banked_candidates, sections):
     root = pair_round(tmp_path, behind_gap_ms=-0.5)
     pair = packet_of(root)[0]["rear"][0]["pair"]
-    section = rear_seed_document(rear_muted=True)
+    section = rear_seed_document(rear_muted=True, direct_allpass=sections)
     section["rear"]["cancellation"]["filters"] = []
-    section["front"]["gain_db"] = front_gain
-    section["front"]["filters"] = [{"type": "Biquad", "parameters": {
-        "type": "Peaking", "freq": 190.14, "q": 0.996, "gain": filter_gain}}]
     answer = _preview(tmp_path, capsys, {"rear_calibration": section}, root)
     assert (answer["section"], answer["adopted"], answer["banked"]) == ("rear_calibration", False, False)
     assert answer["sections"] == ["rear_calibration"]
@@ -170,26 +167,34 @@ def test_muted_document_is_exactly_zero(tmp_path, capsys, banked_candidates, fro
             else:
                 assert band["change_db"] == 0
                 assert band["muted_db"] == band["predicted_db"]
-        assert any(band["front_chain_db"] != 0 for band in row["bands"]) == bool(front_gain or filter_gain)
 
 
 @pytest.mark.parametrize("boost_db", [0.0, 4.0])
-def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path, capsys, boost_db):
+def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path, capsys, monkeypatch, boost_db):
     root = pair_round(tmp_path)
-    section = rear_seed_document(common_delay_ms=0.0)
-    section["front"]["gain_db"] = _PAIR_LEVEL_GAP_DB
+    # A room notch both woofers see, so the front-only reference has a dip to fill.
+    room = [{"type": "Biquad", "parameters": {"type": "Peaking", "freq": 190.0, "q": 3.0, "gain": -12.0}}]
+    unnotched = rear_preview.pair_takes
+
+    def notched(records):
+        return [replace(take, front=take.front * (notch := camilla_filter_response(room, take.freqs_hz)),
+                        rear=take.rear * notch) for take in unnotched(records)]
+
+    monkeypatch.setattr(rear_preview, "pair_takes", notched)
+    # The cancellation branch carries the direct path's all-pass twin and the pair's level gap, so the
+    # inverted rear nulls the front where the arrival gap is half a period.
+    twin = {"freq": 150.0, "q": 0.7071}
+    section = rear_seed_document(direct_allpass=[twin])
     section["rear"]["bass"]["muted"] = True
     section["rear"]["cancellation"].update(gain_db=0.0, delay_ms=0.0)
-    notch = {"type": "Biquad", "parameters": {
-        "type": "Peaking", "freq": 190.0, "q": 3.0, "gain": -12.0}}
-    section["front"]["filters"] = [notch]
-    section["rear"]["cancellation"]["filters"] = [notch]
+    section["rear"]["cancellation"]["filters"] = [
+        {"type": "Biquad", "parameters": {"type": "Allpass", **twin}}, flat_shelf(-_PAIR_LEVEL_GAP_DB)]
     if boost_db:
         section["rear"]["cancellation"]["filters"].append({"type": "Biquad", "parameters": {
             "type": "Lowshelf", "freq": 100.0, "q": 0.7, "gain": boost_db}})
     preview = _preview(tmp_path, capsys, {"rear_calibration": section}, root)["preview"]
     assert set(preview["stage"]) == {*rear_operating_facts(section), "round_id", "pair_candidate_id"}
-    takes = pair_takes(record for _, record in purpose_take_records(round_inputs(root).session_dir, purpose="rear"))
+    takes = notched(record for _, record in purpose_take_records(round_inputs(root).session_dir, purpose="rear"))
     for take in takes:
         row = preview["positions"][take.pose_key]
         rear, front = rear_stage_response(section, take.freqs_hz)
@@ -225,7 +230,7 @@ def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path
             if not band["reason"]:
                 level, = band_levels_from_magnitude(sampled.freqs_hz, display_db, [band["band_hz"]])
                 assert band["predicted_db"] == pytest.approx(level, abs=0.0005)
-                assert band["change_db"] == pytest.approx(band["predicted_db"] - band["muted_db"], abs=0.001)
+                assert band["change_db"] == pytest.approx(band["predicted_db"] - band["muted_db"], abs=0.0015)  # three 3-dp roundings
         muted, predicted_energy = [figures.impulse_energy_figures(
             figures.band_limited_impulse(take.freqs_hz, tf, LATE_ENERGY_BAND_HZ),
             sample_rate_hz=take.sample_rate_hz,
@@ -259,11 +264,12 @@ def test_preview_refusals(tmp_path, capsys, monkeypatch, case, code):
 
 
 def test_the_preview_compiles_the_stage_at_the_declared_cabinet(tmp_path, capsys):
-    """The stage lands on the declared rear output, with the front chain on the
-    declared front woofer; the seed's rear output plays."""
-    stage = _preview(tmp_path, capsys, {"rear_calibration": rear_seed_document()}, pair_round(tmp_path))["compiled_stage"]
+    """The stage lands on the declared rear output, with the direct all-pass on the
+    declared front woofer and tweeter; the seed's rear output plays."""
+    section = rear_seed_document(direct_allpass=[{"freq": 100.0, "q": 0.7071}])
+    stage = _preview(tmp_path, capsys, {"rear_calibration": section}, pair_round(tmp_path))["compiled_stage"]
     assert stage["filters"]["rear_out2_output_gain"]["parameters"]["mute"] is False
-    assert [step["channels"] for step in stage["pipeline"] if step.get("type") == "Filter"][0] == [0]
+    assert [step["channels"] for step in stage["pipeline"] if step.get("type") == "Filter"][0] == [0, 1]
 
 
 @pytest.mark.parametrize("rear_muted", [True, False])

@@ -71,7 +71,6 @@ _FAMILIES = tuple(import_module(f".{name}", __name__) for name in (
     "repeat", "candidates", "directivity", "sweeps", "impulse", "compare",
     "frequency", "distortion", "dsp_replay", "classify_features",
     "delay", "room", "room_grade", "bass", "bass_alignment", "nearfield",
-    "rear_fit",
 ))
 
 #: The calls that read none of the speaker's local state: the list reads the catalog, and the two

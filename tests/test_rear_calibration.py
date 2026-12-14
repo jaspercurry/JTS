@@ -2,22 +2,23 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import math
-from copy import deepcopy
 
 import numpy as np
 import pytest
 
 from jasper.active_speaker.branch_chain import rear_stage_chain_response
 from jasper.active_speaker.rear_calibration import (
-    MAX_ALLPASS_Q, MAX_CHAIN_BOOST_DB, RearCalibrationError, coefficient_sha256, compile_rear_stage,
-    read_rear_calibration, rear_operating_facts,
+    MAX_ALLPASS_Q, MAX_CHAIN_BOOST_DB, RearCalibrationError, compile_rear_stage, read_rear_calibration,
+    rear_operating_facts,
 )
 from jasper.active_speaker.rear_seed import (
     LEVEL_GAP_NO_PAIR_ROW_IN_BAND, LEVEL_GAP_NO_PAIR_TAKE, REAR_SEED_BAND_EMPTY, REAR_SEED_GEOMETRY_UNDECLARED, rear_seed,
 )
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
-from tests.active_speaker_fixtures import REAR_SEED_DRAFT, REAR_SEED_GEOMETRY, rear_seed_document
+from tests.active_speaker_fixtures import (
+    REAR_SEED_DRAFT, REAR_SEED_GEOMETRY, rear_seed_document, schema_one_rear_document,
+)
 
 
 def _compile(data):
@@ -25,20 +26,20 @@ def _compile(data):
                               front_channel=4, rear_channel=6, tweeter_channel=5, channel_count=8)
 
 
+_ALLPASS = [{"freq": 100.0, "q": 0.7071}, {"freq": 338.0, "q": 0.7071}]
+
+
 def test_stage_preserves_other_outputs_and_separates_rear_branch_timing():
-    data = rear_seed_document(common_delay_ms=2)
+    data = rear_seed_document(direct_allpass=_ALLPASS)
     data["rear"]["cancellation"].update(gain_db=-0.84, delay_ms=1.14)
-    data["front"]["delay_ms"] = 0.5
-    data["rear"]["bass"]["muted"] = True
+    data["rear"]["bass"].update(muted=True, delay_ms=0.5)
     stage = _compile(data)
     assert set(stage) == {"filters", "mixers", "pipeline"}
     filters = stage["filters"]
-    assert filters["rear_out6_front_delay"]["parameters"]["delay"] == 2.5
-    assert filters["rear_out6_bass_delay"]["parameters"]["delay"] == 2.5
-    assert filters["rear_out6_cancellation_delay"]["parameters"] == {"delay": 3.64, "unit": "ms"}
+    assert filters["rear_out6_bass_delay"]["parameters"]["delay"] == 0.5
+    assert filters["rear_out6_cancellation_delay"]["parameters"] == {"delay": 1.14, "unit": "ms"}
     assert filters["rear_out6_cancellation_gain"]["parameters"] == {"gain": -0.84, "inverted": True, "mute": False}
     assert filters["rear_out6_bass_gain"]["parameters"] == {"gain": 0, "inverted": False, "mute": True}
-    assert filters["rear_out6_common_5_delay"]["parameters"]["delay"] == 2
     assert not {0, 1, 2, 3, 7} & {channel for step in stage["pipeline"] for channel in step.get("channels", [])}
     split, summed = stage["mixers"]["rear_out6_split"], stage["mixers"]["rear_out6_sum"]
     assert split["channels"] == {"in": 8, "out": 9}
@@ -46,6 +47,20 @@ def test_stage_preserves_other_outputs_and_separates_rear_branch_timing():
     for row in summed["mapping"]:
         assert [source["channel"] for source in row["sources"]] == ([6, 8] if row["dest"] == 6 else [row["dest"]])
     assert read_rear_calibration(data) == data
+
+
+@pytest.mark.parametrize("sections", [[], _ALLPASS[:1], _ALLPASS, [{"freq": 50.0, "q": MAX_ALLPASS_Q}] * 4])
+def test_the_direct_path_is_the_same_all_pass_on_front_woofer_and_tweeter(sections):
+    """Each direct step names the front woofer and the tweeter together, and every filter it names is an
+    all-pass; an empty list leaves both channels untouched by the stage."""
+    stage = _compile(rear_seed_document(direct_allpass=sections))
+    direct = [step for step in stage["pipeline"] if step["type"] == "Filter" and {4, 5} & set(step["channels"])]
+    if not sections:
+        assert direct == []
+        return
+    assert [step["channels"] for step in direct] == [[4, 5]]
+    assert [stage["filters"][name]["parameters"] for name in direct[0]["names"]] == [
+        {"type": "Allpass", **section} for section in sections]
 
 
 @pytest.mark.parametrize("kind,params", [
@@ -62,82 +77,66 @@ def test_filters_keep_all_parameters(kind, params):
     assert _compile(data)["filters"]["rear_out6_cancellation_0"] == entry
 
 
-def test_fir_replaces_both_branches_without_adding_declared_latency_twice():
-    data = rear_seed_document(common_delay_ms=0.0)
-    coefficients = [0.0, 0.0, -0.75]
-    data["rear"] = {"mode": "fir", "coefficients": coefficients, "sample_rate_hz": 48000,
-                    "normalization": "as_supplied", "added_latency_ms": 2 / 48,
-                    "sha256": coefficient_sha256(coefficients)}
-    stage = _compile(data)
-    assert not stage["mixers"]
-    assert [f["type"] for f in stage["filters"].values()] == ["Gain", "Conv", "Gain"]
-    assert stage["filters"]["rear_out6_fir"]["parameters"] == {"type": "Values", "values": coefficients}
-    data["rear"]["coefficients"][2] = -1
-    with pytest.raises(RearCalibrationError):
-        _compile(data)
+def _with(path, value):
+    def edit(document):
+        *head, leaf = path
+        for key in head:
+            document = document[key]
+        document[leaf] = value
+    return edit
 
 
-@pytest.mark.parametrize("field,value", [
-    ("gain_db", 6.0), ("gain_db", 0.1), ("gain_db", -151),
-    ("gain_db", None), ("delay_ms", True), ("gain_db", "0"),
-    ("gain_db", float("nan")), ("inverted", 1),
+#: Documents the reader refuses by shape (ADR-0480). ``test_the_rear_contract_schema_and_the_reader_agree``
+#: feeds these and :data:`ACCEPTED` to both doors.
+REFUSED = {
+    "schema_1": lambda d: d.clear() or d.update(schema_one_rear_document()),
+    "schema_3": _with(("schema",), 3),
+    **{f"removed_{key}": _with((key,), value) for key, value in (
+        ("common_delay_ms", 0.0), ("front", {}), ("boundary", {"front": [], "rear": []}), ("case", "electrical_dsp"),
+        ("phase_convention", "positive_delay_has_negative_phase"), ("geometry", {}), ("included_stages", {}),
+        ("conditions", {}), ("valid_band_hz", None), ("assumptions", []), ("reference", {}), ("targets", {}))},
+    "rear_mode": _with(("rear", "mode"), "branches"),
+    "allpass_extra_key": _with(("direct_allpass",), [{"freq": 100.0, "q": 0.7, "gain": 0.0}]),
+    "allpass_missing_q": _with(("direct_allpass",), [{"freq": 100.0}]),
+    "five_sections": _with(("direct_allpass",), [{"freq": 100.0, "q": 0.7}] * 5),
+    "allpass_q_over": _with(("direct_allpass",), [{"freq": 100.0, "q": MAX_ALLPASS_Q + 0.01}]),
+    "allpass_q_zero": _with(("direct_allpass",), [{"freq": 100.0, "q": 0.0}]),
+    "negative_branch_delay": _with(("rear", "cancellation", "delay_ms"), -0.01),
+    "basis_not_object": _with(("basis",), []),
+    "branch_gain_boost": _with(("rear", "bass", "gain_db"), 0.1),
+    "branch_gain_below_floor": _with(("rear", "bass", "gain_db"), -151),
+    "branch_gain_text": _with(("rear", "bass", "gain_db"), "0"),
+    "branch_gain_nan": _with(("rear", "bass", "gain_db"), float("nan")),
+    "branch_delay_bool": _with(("rear", "bass", "delay_ms"), True),
+    "branch_inverted_int": _with(("rear", "bass", "inverted"), 1),
+    "allpass_filter_q_over": _with(("rear", "cancellation", "filters"),
+                                   [{"type": "Biquad", "parameters": {"type": "Allpass", "freq": 200, "q": MAX_ALLPASS_Q + 1}}]),
+    **{f"{kind}_gain_over": _with(("rear", "cancellation", "filters"),
+                                  [{"type": "Biquad", "parameters": {"type": kind, "freq": 200, "q": 0.9, "gain": 6.01}}])
+       for kind in ("Peaking", "Lowshelf", "Highshelf")},
+}
+
+#: Documents both doors accept.
+ACCEPTED = {
+    "seed": lambda d: None,
+    "four_sections": _with(("direct_allpass",), [{"freq": 100.0, "q": MAX_ALLPASS_Q}] * 4),
+    "basis_free": _with(("basis",), {"round_id": "r1", "inputs": {"spacing_m": 0.33}}),
+    "allpass_filter_at_cap": _with(("rear", "cancellation", "filters"),
+                                   [{"type": "Biquad", "parameters": {"type": "Allpass", "freq": 200, "q": MAX_ALLPASS_Q}}]),
+}
+
+
+@pytest.mark.parametrize("edit", [
+    _with(("direct_allpass",), [{"freq": 24000.0, "q": 0.7}]),
+    _with(("rear", "bass", "filters"), [{"type": "BiquadCombo", "parameters": {
+        "type": "ButterworthLowpass", "freq": 24000.0, "order": 2}}]),
 ])
-def test_electrical_values_are_explicit_numbers_and_booleans(field, value):
-    data = rear_seed_document()
-    data["rear"]["bass"][field] = value
+def test_the_reader_refuses_a_corner_at_nyquist(edit):
+    """The one bound that hangs on the document's own rate, which the contract schema cannot state."""
+    document = rear_seed_document()
+    edit(document)
     with pytest.raises(RearCalibrationError):
-        read_rear_calibration(data)
-
-
-def test_causality_and_boundary_inclusion_are_explicit():
-    data = rear_seed_document(common_delay_ms=0.0)
-    data["rear"]["cancellation"]["delay_ms"] = -1
-    with pytest.raises(RearCalibrationError):
-        _compile(data)
-    data["common_delay_ms"] = 2
-    assert _compile(data)["filters"]["rear_out6_cancellation_delay"]["parameters"]["delay"] == 1
-    data["included_stages"]["rear"] = ["boundary_correction"]
-    data["boundary"]["rear"] = [{"type": "Biquad", "parameters": {"type": "Lowshelf", "freq": 70, "q": 0.7, "gain": -3}}]
-    with pytest.raises(RearCalibrationError):
-        _compile(data)
-
-
-def test_acoustic_targets_keep_both_sources_and_never_compile_as_electrical():
-    data = rear_seed_document()
-    for key in ("front", "rear", "boundary", "common_delay_ms", "rear_muted"):
-        del data[key]
-    data.update(case="acoustic_targets", valid_band_hz=[50, 500],
-                targets={"frequency_hz": [50, 500], "front": [[1, 0], [0.9, 0.1]], "rear": [[1, 0], [0, 0]]})
-    data["reference"].update(quantity="acoustic_motion", units="m", level=None)
-    assert read_rear_calibration(data) == data
-    assert data["geometry"]["sources"]["rear"] is None
-    with pytest.raises(RearCalibrationError):
-        _compile(data)
-    ratio_only = deepcopy(data)
-    del ratio_only["targets"]["front"]
-    with pytest.raises(RearCalibrationError):
-        read_rear_calibration(ratio_only)
-
-
-@pytest.mark.parametrize("params,accepted", [
-    ({"type": "Allpass", "q": MAX_ALLPASS_Q}, True),
-    ({"type": "Allpass", "q": MAX_ALLPASS_Q + 1.0}, False),
-    *[({"type": kind, "q": 0.9, "gain": 6.01}, False)
-      for kind in ("Peaking", "Lowshelf", "Highshelf")],
-])
-def test_filter_q_and_gain_bounds(params, accepted):
-    """An all-pass narrower than this rotates the branch sum faster than the
-    headroom grid resolves, so the charge could miss a peak it must bound.
-    """
-    data = rear_seed_document()
-    data["rear"]["cancellation"]["filters"] = [
-        {"type": "Biquad", "parameters": {"freq": 200, **params}}
-    ]
-    if accepted:
-        assert read_rear_calibration(data, sample_rate=48000) == data
-        return
-    with pytest.raises(RearCalibrationError):
-        read_rear_calibration(data, sample_rate=48000)
+        read_rear_calibration(document, sample_rate=48000)
 
 
 def _geometry(back_m: float | None = 0.2, depth_m: float | None = 0.3, toe_deg: float | None = 0.0) -> DeclaredGeometry:
@@ -153,7 +152,8 @@ def _geometry(back_m: float | None = 0.2, depth_m: float | None = 0.3, toe_deg: 
 def test_the_seed_takes_its_corners_and_its_delay_from_the_declared_geometry(spacing_mm, back_m, depth_m, toe_deg,
                                                                               band_hz, net_delay_ms):
     """The cancellation band runs from c/(6 x the front panel's wall distance) to c/(4 x the woofer spacing);
-    that branch is inverted and its delay plus its low-pass make 0.6 x spacing / c at the band centre; the bass
+    that branch is inverted and its delay plus its low-pass make 0.6 x spacing / c at the band centre, or the
+    low-pass alone where that is longer, since the direct path carries no delay (ADR-0480); the bass
     branch hands over in phase at the band's foot. The seed passes the validator and plays audible."""
     draft = {"manual_settings": {"rear_woofer_spacing_mm": spacing_mm}}
     seed = read_rear_calibration(rear_seed(48000, draft=draft, geometry=_geometry(back_m, depth_m, toe_deg), views=()),
@@ -167,10 +167,13 @@ def test_the_seed_takes_its_corners_and_its_delay_from_the_declared_geometry(spa
     grid = np.array([centre / 1.001, centre, centre * 1.001])
     lowpass = {**cancellation, "inverted": False,
                "filters": [item for item in cancellation["filters"] if item["parameters"]["type"].endswith("Lowpass")]}
-    phase = np.unwrap(np.angle(rear_stage_chain_response(lowpass, grid, delay_ms=cancellation["delay_ms"])))
-    assert -(phase[2] - phase[0]) / (2 * np.pi * (grid[2] - grid[0])) * 1e3 == pytest.approx(net_delay_ms, abs=0.001)
-    assert seed["common_delay_ms"] == max(0.0, -cancellation["delay_ms"])
-    assert seed["geometry"]["cabinet_back_wall_m"] == back_m
+
+    def net_ms(chain):
+        phase = np.unwrap(np.angle(rear_stage_chain_response(chain, grid)))
+        return -(phase[2] - phase[0]) / (2 * np.pi * (grid[2] - grid[0])) * 1e3
+
+    assert net_ms(lowpass) == pytest.approx(max(net_delay_ms, net_ms({**lowpass, "delay_ms": 0.0})), abs=0.001)
+    assert seed["direct_allpass"] == []
 
 
 def _band(centre_hz: float, gap_db: float) -> dict:
@@ -193,7 +196,7 @@ def test_the_seed_levels_the_rear_woofer_by_the_pair_takes_gap_at_the_mark(gap_d
     seed = rear_seed(48000, draft=REAR_SEED_DRAFT, geometry=REAR_SEED_GEOMETRY, views=_pair_views(gap_db))
     assert [item["parameters"]["gain"] for branch in ("bass", "cancellation")
             for item in seed["rear"][branch]["filters"] if item["parameters"]["type"] == "Lowshelf"] == [trim_db] * 2
-    assert seed["conditions"] == {"trim_db": trim_db, "level_gap_db": gap_db, "level_gap_reason": ""}
+    assert seed["basis"] == {"trim_db": trim_db, "level_gap_db": gap_db, "level_gap_reason": ""}
     assert read_rear_calibration(seed, sample_rate=48000)
 
 
@@ -207,7 +210,7 @@ def test_the_seed_levels_the_rear_woofer_by_the_pair_takes_gap_at_the_mark(gap_d
 def test_a_seed_that_reads_no_level_gap_says_why(geometry, views, reason):
     """The seed still ships, at a 0 dB trim, with the reason its level gap is null."""
     seed = rear_seed(48000, draft=REAR_SEED_DRAFT, geometry=geometry, views=views)
-    assert seed["conditions"] == {"trim_db": 0.0, "level_gap_db": None, "level_gap_reason": reason}
+    assert seed["basis"] == {"trim_db": 0.0, "level_gap_db": None, "level_gap_reason": reason}
     assert read_rear_calibration(seed, sample_rate=48000)
 
 

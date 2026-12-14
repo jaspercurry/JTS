@@ -37,7 +37,7 @@ def _validated_rear_calibration(
     try:
         return read_rear_calibration(document, sample_rate=sample_rate)
     except RearCalibrationError as exc:
-        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}") from exc
+        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code="rear_calibration_invalid") from exc
 
 
 def _rear_calibration_graph(
@@ -60,7 +60,7 @@ def _rear_calibration_graph(
             channel_count=_output_count(preset),
         )
     except RearCalibrationError as exc:
-        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}") from exc
+        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code="rear_calibration_invalid") from exc
     for section, additions in (("filters", stage["filters"]), ("mixers", stage["mixers"])):
         if set(base[section]) & set(additions):
             raise ActiveSpeakerConfigError("rear calibration conflicts with the static speaker tune")

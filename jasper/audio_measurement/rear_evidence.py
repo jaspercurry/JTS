@@ -160,10 +160,8 @@ def rear_polarity(
 ) -> dict[str, Any]:
     """Whether the rear woofer tracks the front woofer or opposes it.
 
-    The phase of ``R/F`` with the arrival gap divided out — the convention is
-    ``positive_delay_has_negative_phase``
-    (:data:`~jasper.active_speaker.rear_calibration.PHASE_CONVENTION`), so a gap
-    of τ is removed by multiplying by ``exp(+jωτ)`` — averaged as a unit phasor
+    The phase of ``R/F`` with the arrival gap divided out — a positive delay
+    has a negative phase, so a gap of τ is removed by multiplying by ``exp(+jωτ)`` — averaged as a unit phasor
     over the lowest :data:`POLARITY_BAND_COUNT` bands of ``band_hz`` where each
     woofer alone has a trusted SNR (:func:`~.sweep_levels.snr_trusted`): a noise
     band reads any angle (#5404 item 3). ``sum_snr`` is the SNR the take banked

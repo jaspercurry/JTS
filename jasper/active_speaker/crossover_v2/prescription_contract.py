@@ -527,66 +527,48 @@ def _rear_filters_array() -> dict[str, Any]:
 def _rear_chain(filters: dict[str, Any]) -> dict[str, Any]:
     return _object({
         "gain_db": _number(rear_calibration.MIN_CHAIN_GAIN_DB, 0.0),
-        "inverted": {"type": "boolean"}, "delay_ms": _number(), "muted": {"type": "boolean"},
+        "inverted": {"type": "boolean"}, "delay_ms": _number(0.0), "muted": {"type": "boolean"},
         "filters": filters,
-    }, ["gain_db", "inverted", "delay_ms", "muted", "filters"])
+    }, sorted(rear_calibration.CHAIN_KEYS))
 
 
 def _rear_calibration_schema() -> dict[str, Any]:
-    filters = _rear_filters_array()
-    chain = _rear_chain(filters)
-    stages = {"type": "array", "items": {"enum": sorted(rear_calibration.STAGES)}}
+    chain = _rear_chain(_rear_filters_array())
+    allpass = _object({"freq": _number(0, exclusive_lo=True),
+                       "q": _number(0, rear_calibration.MAX_ALLPASS_Q, exclusive_lo=True)},
+                      sorted(rear_calibration.ALLPASS_KEYS))
     properties = {
         "kind": {"const": rear_calibration.KIND},
-        "schema": {"const": 1},
-        "case": {"const": "electrical_dsp"},
+        "schema": {"const": rear_calibration.SCHEMA},
         "sample_rate_hz": {"type": "integer", "minimum": 1, "description": "must equal the installed DSP rate"},
-        "phase_convention": {"const": rear_calibration.PHASE_CONVENTION},
-        "geometry": _object({
-            "cabinet_back_wall_m": {"type": ["number", "null"], "minimum": 0},
-            "sources": _object({"front": {}, "rear": {}}, ["front", "rear"]),
-            "details": {},
-        }, ["cabinet_back_wall_m", "sources", "details"]),
-        "reference": _object({
-            "quantity": {"const": "electrical_filter_transfer"},
-            "units": {"type": "string", "minLength": 1},
-            "level": {},
-        }, ["quantity", "units", "level"]),
-        "conditions": {"type": "object"},
-        "valid_band_hz": {"type": ["array", "null"], "items": _number(0, exclusive_lo=True), "minItems": 2, "maxItems": 2},
-        "assumptions": {"type": "array", "items": {"type": "string"}},
-        "included_stages": _object({"front": stages, "rear": stages}, ["front", "rear"]),
-        "front": chain,
-        "boundary": _object({"front": filters, "rear": filters}, ["front", "rear"]),
-        "common_delay_ms": _number(0.0),
+        "direct_allpass": {"type": "array", "maxItems": rear_calibration.MAX_DIRECT_ALLPASS, "items": allpass},
+        "rear": _object({branch: chain for branch in rear_calibration.BRANCHES}, list(rear_calibration.BRANCHES)),
         "rear_muted": {"type": "boolean"},
-        "rear": _object({"mode": {"const": "branches"}, "bass": chain, "cancellation": chain},
-                        ["mode", "bass", "cancellation"]),
+        "basis": {"type": "object", "description": "what made the document; the stage never reads it"},
     }
-    return _object(properties, list(properties))
+    return _object(properties, sorted(rear_calibration.DOCUMENT_KEYS))
 
 
 def _rear(draft: Mapping[str, Any], geometry: DeclaredGeometry | None,
           views: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Electrical branches only; see ADR-0318, ADR-0322, ADR-0324, ADR-0327 and ADR-0425."""
+    """The rear branches and the direct path's all-pass twin; see ADR-0480, ADR-0324, ADR-0327 and ADR-0425."""
     return {
         "document_section": _REAR_SECTION,
-        "case": "electrical_dsp",
-        "mode": "branches",
         "schema": _rear_calibration_schema(),
         # At the rate the door binds a rear section to.
         "seed": rear_seed(DEFAULT_SAMPLE_RATE, draft=draft, geometry=geometry, views=views),
         "bounds": {
             "freq_hz_upper_bound_rule": (
-                "every filter's freq must stay strictly below the document's own "
+                "every filter's and all-pass section's freq must stay strictly below the document's own "
                 "sample_rate_hz / 2 (Nyquist); freq is otherwise required to be > 0"
             ),
             "max_filters_per_chain": rear_calibration.MAX_FILTERS_PER_CHAIN,
+            "max_direct_allpass": rear_calibration.MAX_DIRECT_ALLPASS,
             "chain_gain_db": [rear_calibration.MIN_CHAIN_GAIN_DB, 0.0],
             "chain_gain_rule": (
-                "front, rear.bass and rear.cancellation gain_db is an attenuation between "
+                "rear.bass and rear.cancellation gain_db is an attenuation between "
                 f"{rear_calibration.MIN_CHAIN_GAIN_DB:g} and 0 dB: a rear weight above 1 is the same "
-                "filter boost on both rear branches (ADR-0327), never front attenuation"
+                "filter boost on both rear branches (ADR-0327)"
             ),
             "resonant_q_max": rear_calibration.MAX_RESONANT_Q,
             "allpass_q_max": rear_calibration.MAX_ALLPASS_Q,
@@ -594,25 +576,22 @@ def _rear(draft: Mapping[str, Any], geometry: DeclaredGeometry | None,
             "biquad_kinds": sorted(rear_calibration.BIQUADS),
             "combo_kinds": sorted(rear_calibration.COMBOS),
             "gain_kinds": sorted(rear_calibration.SHELVING),
-            "stage_kinds": sorted(rear_calibration.STAGES),
             "gain_rule": (
                 f"Peaking, Lowshelf and Highshelf gain must not exceed +{rear_calibration.MAX_CHAIN_BOOST_DB:g} dB. "
                 f"A boost uses shared program headroom (ceiling {MAX_PROGRAM_HEADROOM_DB:g} dB), applied "
                 "as broadband attenuation pre-split to every driver, including the tweeter (ADR-0327)."
             ),
-            "emitted_delay_rule": (
-                "common_delay_ms + front.delay_ms + a rear branch's own delay_ms must sum to >= 0; "
-                "add common delay to realize a negative relative rear delay"
+            "direct_path_rule": (
+                "direct_allpass runs, identical, on the front woofer and the tweeter: phase only, no gain, "
+                "delay, polarity or mute on the direct path (ADR-0480)"
             ),
             "branch_delay_is_not_acoustic_delay": (
-                "a branch's raw delay_ms is not its acoustic delay: the branch's own filters add delay"
-            ),
-            "boundary_correction_rule": (
-                "included_stages.<side> must not list boundary_correction while boundary.<side> carries filters"
+                "a branch's delay_ms (>= 0) is relative to the direct path, not its acoustic delay: "
+                "the branch's own filters add delay"
             ),
             "comparison_scope": (
-                "change ONE family: rear gain, rear relative delay, or one band edge; "
-                "copy all other incumbent fields verbatim, including the front chain and filter structure"
+                "change ONE family: rear gain, rear relative delay, one band edge, or the direct all-pass; "
+                "copy all other incumbent fields verbatim"
             ),
             "rear_muted_reference": "the same section with rear_muted: true is the rear-muted reference",
             "inheritance_rule": (

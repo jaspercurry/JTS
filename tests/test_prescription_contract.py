@@ -74,8 +74,9 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
 )
 from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
 from jasper.active_speaker.candidate_bank import BankedCandidate, publish_authored_candidate
+from tests.test_rear_calibration import ACCEPTED, REFUSED
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
-from tests.test_round_views_rear import _CABINET, _PAIR_LEVEL_GAP_DB, packet_of, pair_round
+from tests.test_round_views_rear import _PAIR_LEVEL_GAP_DB, packet_of, pair_round
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.crossover_v2_fixtures import _one_way_preset
 from tests.active_speaker_fixtures import _active_topology
@@ -85,9 +86,9 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 @pytest.mark.parametrize("layout,rear,digest", [
     ("mono", False, "0b489e3e6d9b093db6bbefb77079db2cf6d72322b32b9aaa5960a5fb12d8dbbd"),
-    ("mono", True, "aba33b66b99a19160626373f8e75b77062f455be8df3e7c10f0645bd58a9be02"),
+    ("mono", True, "b762aea22113b3d8cde8acd67d54f9c7c678e87f9c4e3754be9970dfe9aad7c5"),
     ("stereo", False, "5d42b0acaede7c5bb0108e94f247dd4c77b6fb7add9c386293dd5e758fc1610a"),
-    ("stereo", True, "6cab267a09bc6225921e3d21c68ba47e1b3f89cca51f3b6a5cf556f48cfda791"),
+    ("stereo", True, "32e3260a3204bb39dfe7589fd297f6c30dc724499204a5effdff3dc9f1c0fd8c"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -926,8 +927,6 @@ def test_a_base_the_emitter_refuses_names_its_code_and_the_packet_still_builds(r
 def test_rear_contract_bounds_equal_the_rear_calibration_constants():
     contract = prescription_contracts()["rear"]
     assert contract["document_section"] == "rear_calibration"
-    assert contract["case"] == "electrical_dsp"
-    assert contract["mode"] == "branches"
     schema = contract["schema"]
     assert schema["type"] == "object"
     assert set(schema["required"]) == set(schema["properties"])
@@ -935,9 +934,9 @@ def test_rear_contract_bounds_equal_the_rear_calibration_constants():
     bounds = contract["bounds"]
     assert bounds["max_filters_per_chain"] == rear_cal.MAX_FILTERS_PER_CHAIN
     assert bounds["chain_gain_db"] == [rear_cal.MIN_CHAIN_GAIN_DB, 0.0]
-    front = schema["properties"]["front"]
+    assert bounds["max_direct_allpass"] == schema["properties"]["direct_allpass"]["maxItems"] == rear_cal.MAX_DIRECT_ALLPASS
     rear = schema["properties"]["rear"]["properties"]
-    for chain in (front, rear["bass"], rear["cancellation"]):
+    for chain in (rear["bass"], rear["cancellation"]):
         gain = chain["properties"]["gain_db"]
         assert [gain["minimum"], gain["maximum"]] == bounds["chain_gain_db"]
     assert bounds["resonant_q_max"] == rear_cal.MAX_RESONANT_Q
@@ -946,12 +945,11 @@ def test_rear_contract_bounds_equal_the_rear_calibration_constants():
     assert set(bounds["biquad_kinds"]) == rear_cal.BIQUADS
     assert set(bounds["combo_kinds"]) == rear_cal.COMBOS
     assert set(bounds["gain_kinds"]) == rear_cal.SHELVING
-    assert set(bounds["stage_kinds"]) == rear_cal.STAGES
     assert json.loads(contract_json(contract)) == contract
 
 
 def test_rear_schema_filter_shapes_match_the_validators_per_kind_caps():
-    filter_schema = prescription_contracts()["rear"]["schema"]["properties"]["front"]["properties"]["filters"]["items"]
+    filter_schema = prescription_contracts()["rear"]["schema"]["properties"]["rear"]["properties"]["bass"]["properties"]["filters"]["items"]
     q_max_by_kind: dict[str, float | None] = {}
     gain_required_kinds: set[str] = set()
     order_kinds_seen: set[str] = set()
@@ -997,94 +995,97 @@ def _combo(kind, *, freq=100.0, order):
     return {"type": "BiquadCombo", "parameters": {"type": kind, "freq": freq, "order": order}}
 
 
-def _delay_edge(document, *, common_delay_ms, cancellation_delay_ms):
-    document["common_delay_ms"] = common_delay_ms
-    document["rear"]["cancellation"]["delay_ms"] = cancellation_delay_ms
+def _conforms(value, schema) -> bool:
+    """The JSON Schema subset the rear contract uses: type, const, enum, numeric bounds, arrays, objects, oneOf."""
+    if "oneOf" in schema:
+        return sum(_conforms(value, branch) for branch in schema["oneOf"]) == 1
+    if "const" in schema and value != schema["const"] or "enum" in schema and value not in schema["enum"]:
+        return False
+    kinds = schema.get("type")
+    kinds = [kinds] if isinstance(kinds, str) else kinds or []
+    checks = {"object": lambda v: isinstance(v, dict), "array": lambda v: isinstance(v, list),
+              "boolean": lambda v: isinstance(v, bool), "null": lambda v: v is None,
+              "integer": lambda v: type(v) is int,
+              "number": lambda v: type(v) in (int, float) and math.isfinite(v)}
+    if kinds and not any(checks[kind](value) for kind in kinds):
+        return False
+    if type(value) in (int, float):
+        if value < schema.get("minimum", -math.inf) or value > schema.get("maximum", math.inf):
+            return False
+        if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+            return False
+        if "multipleOf" in schema and value % schema["multipleOf"]:
+            return False
+    if isinstance(value, list):
+        return len(value) <= schema.get("maxItems", len(value)) and all(
+            _conforms(item, schema.get("items", {})) for item in value)
+    if isinstance(value, dict) and "properties" in schema:
+        properties = schema["properties"]
+        return set(schema["required"]) <= set(value) and (
+            schema.get("additionalProperties", True) or set(value) <= set(properties)
+        ) and all(_conforms(item, properties.get(key, {})) for key, item in value.items())
+    return True
 
 
-def _boundary_conflict(document):
-    document["boundary"]["front"] = [_biquad("Highpass", q=0.7)]
-    document["included_stages"]["front"] = ["boundary_correction"]
+def _filters(*filters):
+    return lambda d: d["rear"]["cancellation"].update(filters=list(filters))
 
 
-# Nyquist at the seed's 48 kHz; freq must stay strictly below it.
+def _gain(value):
+    return lambda d: d["rear"]["bass"].update(gain_db=value)
+
+
+# Nyquist at the seed's 48 kHz; freq must stay strictly below it, a rule the schema cannot state.
 _NYQUIST_HZ = 24000.0
+_HIGHPASS = {"type": "Highpass", "q": 0.7}
+
+#: ``(edit, reader accepts)``: each bound's edge, inside and out.
+_EDGES = {
+    "chain_gain_floor_inside": (_gain(rear_cal.MIN_CHAIN_GAIN_DB), True),
+    "chain_gain_floor_outside": (_gain(rear_cal.MIN_CHAIN_GAIN_DB - 0.01), False),
+    "chain_gain_ceiling_inside": (_gain(0.0), True),
+    "chain_gain_ceiling_outside": (_gain(0.01), False),
+    "resonant_q_max_inside": (_filters(_biquad("Highpass", q=rear_cal.MAX_RESONANT_Q)), True),
+    "resonant_q_max_outside": (_filters(_biquad("Highpass", q=rear_cal.MAX_RESONANT_Q + 0.01)), False),
+    "shelf_resonant_q_max_inside": (_filters(_biquad("Lowshelf", q=rear_cal.MAX_RESONANT_Q, gain=-1.0)), True),
+    "shelf_resonant_q_max_outside": (_filters(_biquad("Lowshelf", q=rear_cal.MAX_RESONANT_Q + 0.01, gain=-1.0)), False),
+    "allpass_q_max_inside": (_filters(_biquad("Allpass", q=rear_cal.MAX_ALLPASS_Q)), True),
+    "allpass_q_max_outside": (_filters(_biquad("Allpass", q=rear_cal.MAX_ALLPASS_Q + 0.01)), False),
+    "peaking_q_uncapped": (_filters(_biquad("Peaking", q=1_000_000.0, gain=-1.0)), True),
+    "gain_key_forbidden_on_non_shelving_kind": (_filters(_biquad("Highpass", q=0.7, gain=-3.0)), False),
+    "filter_gain_ceiling_inside": (_filters(_biquad("Lowshelf", q=0.7, gain=rear_cal.MAX_CHAIN_BOOST_DB)), True),
+    "filter_gain_ceiling_outside": (_filters(_biquad("Lowshelf", q=0.7, gain=rear_cal.MAX_CHAIN_BOOST_DB + 0.01)), False),
+    "freq_lower_bound_inside": (_filters(_biquad("Highpass", freq=1e-3, q=0.7)), True),
+    "freq_lower_bound_outside": (_filters(_biquad("Highpass", freq=0.0, q=0.7)), False),
+    "freq_nyquist_inside": (_filters(_biquad("Highpass", freq=_NYQUIST_HZ - 0.01, q=0.7)), True),
+    "combo_order_max_inside": (_filters(_combo("ButterworthLowpass", order=rear_cal.MAX_COMBO_ORDER)), True),
+    "combo_order_max_outside": (_filters(_combo("ButterworthLowpass", order=rear_cal.MAX_COMBO_ORDER + 1)), False),
+    "butterworth_odd_order_allowed": (_filters(_combo("ButterworthLowpass", order=rear_cal.MAX_COMBO_ORDER - 1)), True),
+    "linkwitz_riley_order_max_inside_and_even": (
+        _filters(_combo("LinkwitzRileyLowpass", order=rear_cal.MAX_COMBO_ORDER)), True),
+    "linkwitz_riley_odd_order_refused": (_filters(_combo("LinkwitzRileyLowpass", order=rear_cal.MAX_COMBO_ORDER - 1)), False),
+    "max_filters_per_chain_inside": (
+        _filters(*[_biquad("Peaking", q=1.0, gain=-1.0)] * rear_cal.MAX_FILTERS_PER_CHAIN), True),
+    "max_filters_per_chain_outside": (
+        _filters(*[_biquad("Peaking", q=1.0, gain=-1.0)] * (rear_cal.MAX_FILTERS_PER_CHAIN + 1)), False),
+    "branch_delay_zero": (lambda d: d["rear"]["cancellation"].update(delay_ms=0.0), True),
+    **{name: (edit, False) for name, edit in REFUSED.items()},
+    **{name: (edit, True) for name, edit in ACCEPTED.items()},
+}
 
 
-@pytest.mark.parametrize(("mutate", "expect_pass"), [
-    pytest.param(lambda d: None, True, id="obeys_unmodified_seed"),
-
-    pytest.param(lambda d: d["front"].update(gain_db=rear_cal.MIN_CHAIN_GAIN_DB), True, id="chain_gain_floor_inside"),
-    pytest.param(lambda d: d["front"].update(gain_db=rear_cal.MIN_CHAIN_GAIN_DB - 0.01), False, id="chain_gain_floor_outside"),
-    pytest.param(lambda d: d["rear"]["bass"].update(gain_db=0.0), True, id="chain_gain_ceiling_inside"),
-    pytest.param(lambda d: d["rear"]["bass"].update(gain_db=0.01), False, id="chain_gain_ceiling_outside"),
-
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Highpass", q=rear_cal.MAX_RESONANT_Q)]),
-                 True, id="resonant_q_max_inside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Highpass", q=rear_cal.MAX_RESONANT_Q + 0.01)]),
-                 False, id="resonant_q_max_outside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Lowshelf", q=rear_cal.MAX_RESONANT_Q, gain=-1.0)]),
-                 True, id="shelf_resonant_q_max_inside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Lowshelf", q=rear_cal.MAX_RESONANT_Q + 0.01, gain=-1.0)]),
-                 False, id="shelf_resonant_q_max_outside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Allpass", q=rear_cal.MAX_ALLPASS_Q)]),
-                 True, id="allpass_q_max_inside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Allpass", q=rear_cal.MAX_ALLPASS_Q + 0.01)]),
-                 False, id="allpass_q_max_outside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Peaking", q=1_000_000.0, gain=-1.0)]),
-                 True, id="peaking_q_uncapped"),
-
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Highpass", q=0.7, gain=-3.0)]),
-                 False, id="gain_key_forbidden_on_non_shelving_kind"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Lowshelf", q=0.7, gain=rear_cal.MAX_CHAIN_BOOST_DB)]),
-                 True, id="filter_gain_ceiling_inside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Lowshelf", q=0.7, gain=rear_cal.MAX_CHAIN_BOOST_DB + 0.01)]),
-                 False, id="filter_gain_ceiling_outside"),
-
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Highpass", freq=1e-3, q=0.7)]),
-                 True, id="freq_lower_bound_inside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Highpass", freq=0.0, q=0.7)]),
-                 False, id="freq_lower_bound_outside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Highpass", freq=_NYQUIST_HZ - 0.01, q=0.7)]),
-                 True, id="freq_nyquist_inside"),
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Highpass", freq=_NYQUIST_HZ, q=0.7)]),
-                 False, id="freq_nyquist_outside"),
-
-    pytest.param(lambda d: d["front"].update(filters=[_combo("ButterworthLowpass", order=rear_cal.MAX_COMBO_ORDER)]),
-                 True, id="combo_order_max_inside"),
-    pytest.param(lambda d: d["front"].update(filters=[_combo("ButterworthLowpass", order=rear_cal.MAX_COMBO_ORDER + 1)]),
-                 False, id="combo_order_max_outside"),
-    pytest.param(lambda d: d["front"].update(filters=[_combo("ButterworthLowpass", order=rear_cal.MAX_COMBO_ORDER - 1)]),
-                 True, id="butterworth_odd_order_allowed"),
-    pytest.param(lambda d: d["front"].update(filters=[_combo("LinkwitzRileyLowpass", order=rear_cal.MAX_COMBO_ORDER)]),
-                 True, id="linkwitz_riley_order_max_inside_and_even"),
-    pytest.param(lambda d: d["front"].update(filters=[_combo("LinkwitzRileyLowpass", order=rear_cal.MAX_COMBO_ORDER - 1)]),
-                 False, id="linkwitz_riley_odd_order_refused"),
-
-    pytest.param(lambda d: d["front"].update(filters=[_biquad("Peaking", q=1.0, gain=-1.0)] * rear_cal.MAX_FILTERS_PER_CHAIN),
-                 True, id="max_filters_per_chain_inside"),
-    pytest.param(lambda d: d["front"].update(
-        filters=[_biquad("Peaking", q=1.0, gain=-1.0)] * (rear_cal.MAX_FILTERS_PER_CHAIN + 1)),
-                 False, id="max_filters_per_chain_outside"),
-
-    pytest.param(lambda d: _delay_edge(d, common_delay_ms=10.0, cancellation_delay_ms=-10.0),
-                 True, id="emitted_delay_rule_inside"),
-    pytest.param(lambda d: _delay_edge(d, common_delay_ms=10.0, cancellation_delay_ms=-10.01),
-                 False, id="emitted_delay_rule_outside"),
-
-    pytest.param(_boundary_conflict, False, id="boundary_correction_rule_outside"),
-
-    pytest.param(lambda d: d.update(valid_band_hz=[0.001, 100.0]), True, id="valid_band_hz_lower_bound_inside"),
-    pytest.param(lambda d: d.update(valid_band_hz=[0.0, 100.0]), False, id="valid_band_hz_lower_bound_outside"),
-])
-def test_rear_document_agrees_with_the_validator_at_each_bound_edge(mutate, expect_pass):
+@pytest.mark.parametrize("name", sorted(_EDGES))
+def test_the_rear_contract_schema_and_the_reader_agree(name):
+    """The same documents, good and bad, through the reader and the published schema."""
+    edit, accepted = _EDGES[name]
     document = rear_seed_document()
-    mutate(document)
-    if expect_pass:
-        assert rear_cal.read_rear_calibration(document, sample_rate=48000)["case"] == "electrical_dsp"
-    else:
-        with pytest.raises(rear_cal.RearCalibrationError):
-            rear_cal.read_rear_calibration(document, sample_rate=48000)
+    edit(document)
+    try:
+        rear_cal.read_rear_calibration(document, sample_rate=48000)
+        read = True
+    except rear_cal.RearCalibrationError:
+        read = False
+    assert (read, _conforms(document, prescription_contracts()["rear"]["schema"])) == (accepted, accepted)
 
 
 def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
@@ -1114,9 +1115,8 @@ def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys,
     rear = json.loads(capsys.readouterr().out)["contracts"]["rear"]
     if manual_settings:
         seed = rear_cal.read_rear_calibration(rear["seed"], sample_rate=DEFAULT_SAMPLE_RATE)
-        assert seed["conditions"] == {"trim_db": -_PAIR_LEVEL_GAP_DB, "level_gap_db": _PAIR_LEVEL_GAP_DB,
-                                      "level_gap_reason": ""}
-        assert seed["geometry"]["cabinet_back_wall_m"] == _CABINET["cabinet_back_wall_m"]
+        assert seed["basis"] == {"trim_db": -_PAIR_LEVEL_GAP_DB, "level_gap_db": _PAIR_LEVEL_GAP_DB,
+                                 "level_gap_reason": ""}
     else:
         assert rear["seed"] == unavailable(REAR_SEED_GEOMETRY_UNDECLARED, {"missing": ["rear_woofer_spacing_mm"]})
     assert packet[EVIDENCE_KEY]["contracts"]["rear"] == contract_digests({"rear": rear})["rear"]

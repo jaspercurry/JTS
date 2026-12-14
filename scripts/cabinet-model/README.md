@@ -1,12 +1,11 @@
 # Cabinet model (optional, laptop-side)
 
 Predicts a cardioid speaker's woofer pair with no room, and at the seat with the wall behind the
-speaker. It can also fit the rear stage for the seat. It multiplies near-field takes of each woofer
+speaker. It multiplies near-field takes of each woofer
 by a Boundary Lab (BEM) solve of the cabinet. Only the capture runs on the speaker.
 
 This is not part of the toolbox's normal loop ([ADR-0353](../../docs/adr/0353-the-cabinet-model-is-an-optional-laptop-aid.md)).
-The speaker needs nothing extra. The one output the speaker reads is an ordinary prescription
-document, which goes through the same judge → compose → apply gates as any other.
+The speaker needs nothing extra, and reads nothing this model writes.
 
 ## You need
 
@@ -80,17 +79,6 @@ document, which goes through the same judge → compose → apply gates as any o
        --farfield $D/farfield_view.json
    ```
 
-6. **Design the rear stage (optional).** Measure the wall gap first; the fit depends on it. The
-   document keeps the front chain at 0 dB and writes any branch gain above unity as the same flat
-   boost on both rear branches (ADR-0327); the headroom charge pays for it. Then
-   judge, compose and apply the document with [the Skill's loop](../../jasper/skills/jts-tuning/SKILL.md#the-loop),
-   and keep the old fingerprint to go back.
-
-   ```bash
-   .venv/bin/python scripts/cabinet-model/rear-design.py --transfer $D/transfer.npz --nearfield $D/nearfield_view.json \
-       --live $D/live.yml --out $D/prescription.json --wall-gap-m 0.2
-   ```
-
 ## Last run: jts3, 2026-09-23
 
 Levels are predict.py's: per unit front drive, 0 dB = the front woofer alone, on axis, 400–600 Hz.
@@ -108,21 +96,14 @@ Levels are predict.py's: per unit front drive, 0 dB = the front woofer alone, on
   measured −2.37 / −2.27 dB.
 - The old tune (candidate `0a03d90d…`, graph `3a5840073709`): front minus behind peaks +14.1 dB
   at 200 Hz; seat −11.9 dB at 100 Hz and −7.0 dB at 500 Hz; seat roughness 5.1 dB.
-- `rear-design.py` fit: bass low-pass 148 Hz; cancellation band-pass 41–751 Hz; both rear branches
-  +3 dB; headroom charge 8.5 dB. Seat (0.2 m wall gap): 0.0 dB at 100 Hz, −0.9 dB at 500 Hz,
-  roughness 1.3 dB. It sends more bass backward for the wall to return, so the free-field front
-  response dips at 60–100 Hz. With a 0.1 / 0.3 m gap the roughness is 2.3 / 3.1 dB.
-- Trial on jts3: candidate `5bda730c…`, written in the old form (front chain −3 dB, which lowered
-  the woofers 2.5 dB against the tweeter). The old stage's 54/59 Hz room notches were copied by
-  hand into every chain (common EQ); a room round should replace them.
 - Loudest level before 14.7 mm cone travel, 1 m, free field: 85 dB at 25 Hz, 88 dB at 30 Hz.
 
 ## Limits
 
 - Trust 30–600 Hz. Below ~30 Hz room noise takes over; above ~600 Hz the measured 15 → 30 mm
   step stops being flat, so the near-field reading is position-sensitive there.
-- Only the rear stage's rear/front ratio is modelled. Its front chain, the woofer chain, room cuts
-  and the bass boost are not in the prediction.
+- Only the rear stage's rear/direct ratio is modelled. The woofer chain, room cuts and the bass
+  boost are not in the prediction.
 - One image source stands in for the wall. There are no room modes, and both amplifier channels
   are assumed to have the same latency.
 - The view divides the played one-driver graph out with the repo's graph walker; that graph

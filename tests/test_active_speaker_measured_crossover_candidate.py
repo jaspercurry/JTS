@@ -14,7 +14,6 @@ import yaml as yaml_lib
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from jasper.active_speaker.measured_crossover_candidate import (
     CANDIDATE_KIND,
-    REAR_CALIBRATION_TWEETER_ONLY,
     _OPTIONAL_FIELD_TYPES,
     SCHEMA_VERSION,
     MeasuredCrossoverAlignment,
@@ -32,9 +31,9 @@ from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.null_walk import MAX_DSP_DELAY_US
 from jasper.platform.biquad import PeqFilter
 
-from jasper.active_speaker.rear_calibration import coefficient_sha256
 
 from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset
+from tests.active_speaker_fixtures import schema_one_rear_document
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 
 
@@ -444,24 +443,6 @@ def test_bass_extension_is_fingerprinted_and_reopened():
     assert excinfo.value.code == "candidate_tampered"
 
 
-def _fir_rear() -> dict:
-    coefficients = [0.0, 0.0, -0.75]
-    return {"mode": "fir", "coefficients": coefficients, "sample_rate_hz": 48000,
-            "normalization": "as_supplied", "added_latency_ms": 0.0,
-            "sha256": coefficient_sha256(coefficients)}
-
-
-def _acoustic_rear_document() -> dict:
-    document = _rear_document()
-    for key in ("front", "rear", "boundary", "common_delay_ms", "rear_muted"):
-        del document[key]
-    document.update(case="acoustic_targets", valid_band_hz=[50, 500],
-                    targets={"frequency_hz": [50, 500], "front": [[1, 0], [0.9, 0.1]],
-                             "rear": [[1, 0], [0, 0]]})
-    document["reference"].update(quantity="acoustic_motion", units="m", level=None)
-    return document
-
-
 def test_rear_calibration_rides_the_candidate_and_reaches_the_emitted_stage():
     preset = _rear_pair("mono")[0]
     candidate = _candidate(
@@ -478,17 +459,12 @@ def test_rear_calibration_rides_the_candidate_and_reaches_the_emitted_stage():
     assert "rear_out2_output_gain" in payload["filters"]
 
 
-@pytest.mark.parametrize("document,code", [
-    (lambda: _rear_document(front={**_rear_document()["front"], "gain_db": 6.0}),
-     "rear_calibration_invalid"),
-    (lambda: _rear_document(rear=_fir_rear()), "rear_calibration_mode_unsupported"),
-    (_acoustic_rear_document, "rear_calibration_case_unsupported"),
-])
-def test_runtime_rear_calibration_scope_is_refused_at_the_candidate(document, code):
+def test_a_stored_schema_one_section_refuses_at_the_candidate():
+    """A tune applied before ADR-0480 stored a schema-1 section; reopening it is a coded refusal."""
     with pytest.raises(MeasuredCrossoverCandidateError) as caught:
         _candidate(preset=_rear_pair("mono")[0], trims={"woofer": 0.0, "tweeter": -3.5},
-                   rear_calibration=document())
-    assert caught.value.code == code
+                   rear_calibration=schema_one_rear_document())
+    assert caught.value.code == "rear_calibration_invalid"
 
 
 def _biquad(kind: str, **params) -> dict:
@@ -510,24 +486,6 @@ def test_the_document_vocabulary_refuses_gains_and_shapes_above_the_bounds(filte
         _candidate(preset=_rear_pair("mono")[0], trims={"woofer": 0.0, "tweeter": -3.5},
                    rear_calibration=document)
     assert caught.value.code == "rear_calibration_invalid"
-
-
-def test_a_cabinet_left_on_its_tweeter_alone_is_disclosed_not_refused():
-    document = _rear_document(rear_muted=True)
-    document["front"]["muted"] = True
-    candidate = _candidate(preset=_rear_pair("mono")[0], trims={"woofer": 0.0, "tweeter": -3.5},
-                           rear_calibration=document)
-    assert [item["code"] for item in candidate.analysis["issues"]] == [
-        REAR_CALIBRATION_TWEETER_ONLY,
-    ]
-    assert [item["severity"] for item in candidate.analysis["issues"]] == ["warning"]
-    # Reopening must not re-append it, or the round trip would read as tampering.
-    reopened = MeasuredCrossoverCandidate.from_mapping(candidate.to_dict())
-    assert reopened.fingerprint == candidate.fingerprint
-    assert len(reopened.analysis["issues"]) == 1
-    audible = _candidate(preset=_rear_pair("mono")[0], trims={"woofer": 0.0, "tweeter": -3.5},
-                         rear_calibration=_rear_document())
-    assert "issues" not in audible.analysis
 
 
 @pytest.mark.parametrize("preset", [lambda: _rear_pair("stereo")[0], _preset])

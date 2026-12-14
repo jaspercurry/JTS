@@ -403,16 +403,8 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     ("measure_rear_pair", "Measure a rear pair round"): {
         evidence_reasons.REFUSE_NO_BRANCH_DIAGNOSTIC: "The rear pair round banked no branch diagnostic segments.",
         evidence_reasons.REFUSE_NO_REAR_TAKES: "The round has no usable rear summed takes.",
-        evidence_reasons.REFUSE_NOT_A_REAR_PAIR: "The take is not a rear pair take, so it holds no woofer that "
-                                                 "played alone and raw.",
-        evidence_reasons.REFUSE_PAIR_UNDERSAMPLED: "The two woofers' relative phase turns more than a quarter turn "
-                                                   "between two readings, so the fit cannot follow it.",
         evidence_reasons.REASON_POLARITY_SNR_SHORT: "No band holds both woofers far enough above the room's noise to read their polarity.",
         "rear_preview_needs_pair_round": "The rear preview needs a banked pair round, and there is none.",
-    },
-    ("name_target", "Name a target that covers the fit band"): {
-        evidence_reasons.REFUSE_TARGET_BAND_SHORT: "The target document's valid band does not cover the band the "
-                                                   "rear fit reads.",
     },
     ("measure_nearfield", "Measure a near-field round"): {
         evidence_reasons.REFUSE_NO_NEAR_FIELD_TAKES: "The round has no kept near-field driver takes.",
@@ -549,7 +541,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
             "delay_role_invalid", "delay_role_unknown", "delay_us_invalid", "delay_us_out_of_range",
             "effective_preset_invalid", "exclusion_evidence_invalid", "exclusion_evidence_malformed",
             "linearization_invalid", "linearization_malformed", "polarity_invalid", "program_id_invalid",
-            "rear_calibration_case_unsupported", "rear_calibration_malformed", "rear_calibration_mode_unsupported",
+            "rear_calibration_malformed",
             "role_attenuations_incomplete", "role_attenuations_malformed", "room_correction_invalid",
             "room_correction_malformed", "source_preset_invalid",
         )},

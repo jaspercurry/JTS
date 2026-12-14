@@ -400,7 +400,7 @@ def preview_prescription_document(
             validated = rear_calibration.read_rear_calibration(payload, sample_rate=DEFAULT_SAMPLE_RATE)
             extra["compiled_stage"] = rear_calibration.compile_rear_stage(
                 validated, front_channel=front, rear_channel=rear, tweeter_channel=tweeter,
-                channel_count=max(cabinet) + 1) if validated["case"] == "electrical_dsp" else None
+                channel_count=max(cabinet) + 1)
             extra["program_charge_db"] = program_charge_db(judge_prescription_document(document, base=base, evidence=evidence))
     except room.RoomPrescriptionRefused as exc:
         raise PrescriptionDocumentRefused(exc.reason, kind, exc.detail, evidence=exc.evidence) from exc

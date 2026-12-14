@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import math
-from copy import deepcopy
 
 import numpy as np
 import pytest
@@ -26,12 +25,13 @@ from jasper.active_speaker.branch_chain import (
     crossover_response_complex,
     crossover_response_db,
     radiating_band_hz,
-    rear_stage_chain_response,
-    rear_stage_peak_db,
+    camilla_evaluation_grid,
+    rear_stage_response,
 )
 from jasper.active_speaker.crossover_section import CrossoverSection
 from jasper.active_speaker.camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB
-from jasper.active_speaker.rear_calibration import MAX_ALLPASS_Q
+from jasper.active_speaker.graph_transfer import complex_channel_transfer
+from jasper.active_speaker.rear_calibration import MAX_ALLPASS_Q, compile_rear_stage, read_rear_calibration
 # PEAK_EPS_DB: the one ε the charge and the runtime re-proof share, imported rather
 # than restated so the migration corpus asserts the condition the contract applies.
 from jasper.platform.biquad import (
@@ -915,7 +915,7 @@ def test_the_model_is_the_butterworth_biquad_cascade_the_graph_realizes(
 
 
 def _chain(**overrides) -> dict:
-    """An open, flat, undelayed calibration chain."""
+    """An open, flat, undelayed rear branch."""
     return {"gain_db": 0.0, "inverted": False, "delay_ms": 0.0, "muted": False,
             "filters": [], **overrides}
 
@@ -929,106 +929,61 @@ def _combo(kind: str, freq: float, order: int) -> dict:
 
 
 def _branches(bass: dict | None = None, cancellation: dict | None = None, **document) -> dict:
-    return _rear_document(
-        rear={"mode": "branches", "bass": bass or _chain(),
-              "cancellation": cancellation or _chain()},
-        **document,
-    )
+    return _rear_document(rear={"bass": bass or _chain(), "cancellation": cancellation or _chain()}, **document)
 
 
-_RESONANT_HIGHPASS = _biquad("Highpass", freq=100.0, q=1.0)
+_ALLPASS_GRID = [[{"freq": freq, "q": q} for freq, q in sections] for sections in (
+    [], [(100.0, 0.7071)], [(100.0, 0.7071), (338.0, 0.7071)], [(30.0, 0.5), (90.0, 2.0), (400.0, MAX_ALLPASS_Q), (3000.0, 0.1)],
+)]
 
 
-def _jts3_document() -> dict:
-    """jts3's fitted cardioid document: a low-passed bass branch against an
-    inverted, delayed, band-limited cancellation branch. Summing the two branch
-    gains in phase would read 5.372 dB here.
-    """
-    peaking = _biquad("Peaking", freq=190.0, q=0.996, gain=-6.36)
-    return _branches(
-        bass=_chain(filters=[_combo("ButterworthLowpass", 58.41, 3)]),
-        cancellation=_chain(gain_db=-1.35, inverted=True, delay_ms=2.426, filters=[
-            _combo("ButterworthHighpass", 73.81, 4),
-            _combo("ButterworthLowpass", 343.61, 8),
-            _biquad("Allpass", freq=85.53, q=0.616),
-            deepcopy(peaking),
+@pytest.mark.parametrize("sections", _ALLPASS_GRID)
+def test_the_direct_path_cannot_change_level(sections):
+    _, direct = rear_stage_response(_rear_document(direct_allpass=sections), CHAIN_GRID_HZ)
+    assert np.abs(direct) == pytest.approx(np.ones(CHAIN_GRID_HZ.shape), abs=1e-9)
+
+
+_STAGE_DOCUMENTS = {
+    "seed": _rear_document(),
+    "seed_with_allpass": _rear_document(direct_allpass=_ALLPASS_GRID[2]),
+    "muted_rear": _rear_document(rear_muted=True, direct_allpass=_ALLPASS_GRID[1]),
+    "jts3_like": _branches(
+        bass=_chain(delay_ms=0.5, filters=[_combo("ButterworthLowpass", 58.41, 3)]),
+        cancellation=_chain(gain_db=-1.35, inverted=True, delay_ms=2.4375, filters=[
+            _combo("ButterworthHighpass", 73.81, 4), _combo("ButterworthLowpass", 343.61, 8),
+            _biquad("Allpass", freq=85.53, q=0.616), _biquad("Peaking", freq=190.0, q=0.996, gain=6.0),
         ]),
-        common_delay_ms=6.82,
-        front=_chain(gain_db=-0.51, filters=[deepcopy(peaking)]),
-    )
-
-
-@pytest.mark.parametrize("document,expected", [
-    pytest.param(_branches(), 6.0206, id="two_open_branches_sum_in_phase"),
-    pytest.param(
-        _branches(cancellation=_chain(filters=[_biquad("Peaking", freq=190.0, q=0.996, gain=6.0)])),
-        9.528697248729678, id="a_boosted_filter_raises_it",
+        direct_allpass=_ALLPASS_GRID[3],
     ),
-    pytest.param(_branches(cancellation=_chain(inverted=True)), 0.0, id="an_inverted_twin_cancels"),
-    pytest.param(_branches(rear_muted=True), 0.0, id="a_muted_rear_adds_nothing"),
-    pytest.param(
-        _branches(bass=_chain(muted=True),
-                  cancellation=_chain(filters=[deepcopy(_RESONANT_HIGHPASS)])),
-        1.2493, id="one_muted_branch_leaves_the_others_peak",
-    ),
-    pytest.param(
-        _branches(cancellation=_chain(inverted=True),
-                  front=_chain(filters=[deepcopy(_RESONANT_HIGHPASS)])),
-        1.2493, id="the_front_chain_counts_too",
-    ),
-    pytest.param(_jts3_document(), 0.1939, id="the_fitted_jts3_document"),
-])
-def test_the_rear_stage_peak_is_the_compiled_stages_realised_peak(document, expected):
-    """The peak is what the stage actually puts above unity, not what two
-    branches would sum to if their filters let them both run wide open.
-    """
-    assert rear_stage_peak_db(document) == pytest.approx(expected, abs=1e-3)
+}
 
 
-def _muted_rear_front(*filters: dict) -> dict:
-    """A document whose only audible chain is the front one."""
-    return _branches(rear_muted=True, front=_chain(filters=list(filters)))
-
-
-# A shelf CamillaDSP realises at the q the graph carries: at the document's
-# q ceiling its corner overshoots the passband, and the overshoots cascade.
-_RESONANT_LOWSHELF = _biquad("Lowshelf", freq=200.0, q=1.0, gain=-12.0)
-
-# An all-pass at the document's q ceiling: unity magnitude, but its phase
-# rotation is what steers the branch sum, and it is the narrowest rotation the
-# vocabulary admits.
-_NARROW_ALLPASS = _biquad("Allpass", freq=200.0, q=MAX_ALLPASS_Q)
-
-
-@pytest.mark.parametrize("document,expected", [
-    pytest.param(_muted_rear_front(deepcopy(_RESONANT_LOWSHELF)), 0.782, id="a_resonant_shelf_overshoots"),
-    pytest.param(_muted_rear_front(*[deepcopy(_RESONANT_LOWSHELF) for _ in range(16)]),
-                 12.512, id="sixteen_shelves_cascade"),
-    pytest.param(
-        _rear_document(rear={"mode": "fir", "coefficients": [1.0], "sample_rate_hz": 48000,
-                             "normalization": "as_supplied", "added_latency_ms": 0.0, "sha256": ""},
-                       front=_chain(filters=[deepcopy(_RESONANT_HIGHPASS)])),
-        1.2493, id="a_fir_rear_still_counts_the_front_chain",
-    ),
-])
-def test_the_stage_peak_bounds_every_term_the_graph_can_raise(document, expected):
-    """An upper bound, so a term is evaluated rather than argued away: shelf
-    steepness the graph carries verbatim, and the front chain in every rear mode.
-    """
-    assert rear_stage_peak_db(document) == pytest.approx(expected, abs=0.005)
+@pytest.mark.parametrize("name", sorted(_STAGE_DOCUMENTS))
+def test_the_compiled_stage_plays_what_the_evaluator_says(name):
+    """The graph walker over the compiled stage alone and the document evaluator agree: the front woofer
+    and the tweeter carry the direct path, the rear woofer the branch sum."""
+    document = read_rear_calibration(_STAGE_DOCUMENTS[name], sample_rate=RESPONSE_SAMPLE_RATE_HZ)
+    stage = compile_rear_stage(document, front_channel=0, rear_channel=2, tweeter_channel=1, channel_count=3)
+    graph = {"devices": {"samplerate": RESPONSE_SAMPLE_RATE_HZ, "capture": {"channels": 3},
+                         "playback": {"channels": 3}}, **stage}
+    freqs = np.geomspace(20.0, 20000.0, 512)
+    walked = complex_channel_transfer(graph, freqs, input_weights={0: 1, 1: 1, 2: 1},
+                                      output_channels={"front": 0, "tweeter": 1, "rear": 2})
+    rear, direct = rear_stage_response(document, freqs)
+    # The walker quantises a delay to whole samples; every delay here is a whole sample at 48 kHz.
+    for key, expected in (("front", direct), ("tweeter", direct), ("rear", rear)):
+        assert walked[key] == pytest.approx(expected, abs=1e-9)
 
 
 def test_a_narrow_allpass_peak_cannot_hide_between_grid_points():
     """An all-pass rotates one branch past the other; at the vocabulary's q
-    ceiling the summed peak is narrow enough that the background grid alone
-    missed it. Truth here is a 400k-point reference, not another grid.
+    ceiling the summed peak is narrow enough that a background grid alone
+    misses it. The evaluation grid the charge reads catches it; truth here is a
+    400k-point reference, not another grid.
     """
-    document = _branches(cancellation=_chain(inverted=True, filters=[deepcopy(_NARROW_ALLPASS)]))
+    document = _branches(cancellation=_chain(inverted=True, filters=[_biquad("Allpass", freq=200.0, q=MAX_ALLPASS_Q)]))
     dense = np.geomspace(1.0, 23995.2, 400_000)
-    summed = sum(
-        rear_stage_chain_response(document["rear"][branch], dense, delay_ms=0.0)
-        for branch in ("bass", "cancellation")
-    )
-    truth = 20.0 * np.log10(np.max(np.abs(summed)))
+    truth = 20.0 * np.log10(np.max(np.abs(rear_stage_response(document, dense)[0])))
+    grid = camilla_evaluation_grid(document["rear"]["cancellation"]["filters"])
     assert truth > 5.0
-    assert rear_stage_peak_db(document) == pytest.approx(truth, abs=0.05)
+    assert 20.0 * np.log10(np.max(np.abs(rear_stage_response(document, grid)[0]))) == pytest.approx(truth, abs=0.05)
