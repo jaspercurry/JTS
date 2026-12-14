@@ -1408,7 +1408,7 @@ def test_reconcile_unknown_role_renders_null_outputd_dac(tmp_path: Path):
     _assert_parked_outputd_dac_template(_template(tmp_path))
     assert _render_log(tmp_path) == "render\n"
     commands = _systemctl_log(tmp_path).splitlines()
-    assert "--no-block stop jasper-voice.service jasper-outputd.service" in commands
+    assert "stop jasper-voice.service jasper-outputd.service" in commands
     assert "reset-failed jasper-voice.service jasper-outputd.service" in commands
     assert not any(
         "restart" in args
@@ -2177,7 +2177,7 @@ def test_reconcile_dual_apple_records_profile_and_parks_until_dual_sink(
     assert _render_log(tmp_path) == "render\n"
     commands = _systemctl_log(tmp_path)
     assert "enable --no-reload jasper-dac-init.service" in commands
-    assert "--no-block stop jasper-voice.service jasper-outputd.service" in commands
+    assert "stop jasper-voice.service jasper-outputd.service" in commands
     assert stderr_event(result.stderr, "audio_hardware_reconcile.dual_apple_detected")["status"] == "ready"
     assert stderr_event(result.stderr, "hardware.usb_role_resolved") == {
         "topology": "separate_host_ports", "desired": "peripheral",
@@ -2263,7 +2263,7 @@ def test_reconcile_parks_a_declared_composite_missing_one_child(tmp_path: Path):
     assert "JASPER_OUTPUTD_DAC_FORMAT=\n" in outputd_env
     _assert_parked_outputd_dac_template(_template(tmp_path))
     commands = _systemctl_log(tmp_path)
-    assert "--no-block stop jasper-voice.service jasper-outputd.service" in commands
+    assert "stop jasper-voice.service jasper-outputd.service" in commands
     assert "--no-block restart jasper-outputd.service" not in commands
     runtime = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
     assert {(e["pass_reason"], e["mode"]) for e in runtime} == {("test", "parked")}
@@ -2296,7 +2296,7 @@ def test_reconcile_parks_a_declared_composite_missing_one_child(tmp_path: Path):
     commands = _systemctl_log(tmp_path)[commands_before:]
     assert "--no-block restart jasper-outputd.service" in commands
     assert (
-        "--no-block stop jasper-voice.service jasper-outputd.service" not in commands
+        "stop jasper-voice.service jasper-outputd.service" not in commands
     )
 
 
@@ -2339,7 +2339,7 @@ def test_reconcile_saved_single_topology_still_takes_the_single_dongle(
     commands = _systemctl_log(tmp_path)
     assert "enable --no-reload jasper-dac-init.service" in commands
     assert (
-        "--no-block stop jasper-voice.service jasper-outputd.service" not in commands
+        "stop jasper-voice.service jasper-outputd.service" not in commands
     )
 
 
@@ -2379,7 +2379,7 @@ def test_reconcile_dual_apple_defers_runtime_until_active_graph_is_loaded(
     _assert_parked_outputd_dac_template(_template(tmp_path))
     assert _render_log(tmp_path) == "render\n"
     assert (
-        "--no-block stop jasper-voice.service jasper-outputd.service"
+        "stop jasper-voice.service jasper-outputd.service"
         in _systemctl_log(tmp_path)
     )
 

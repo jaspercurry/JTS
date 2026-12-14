@@ -53,10 +53,6 @@ REASON_IPV6_METHOD_UNREADABLE = "ipv6_method_unreadable"
 REASON_IPV6_METHOD_DISABLED = "ipv6_method_disabled"
 REASON_IPV6_LINK_LOCAL_MISSING = "ipv6_link_local_missing"
 
-REASON_RECOVER_TIMER_SKIPPED_NO_SYSTEMCTL = "recover_timer_skipped_no_systemctl"
-REASON_RECOVER_TIMER_NOT_INSTALLED = "recover_timer_not_installed"
-REASON_RECOVER_TIMER_DISABLED = "recover_timer_disabled"
-
 REASON_AVAHI_DAEMON_NOT_INSTALLED = "avahi_daemon_not_installed"
 REASON_AVAHI_DAEMON_INACTIVE = "avahi_daemon_inactive"
 
@@ -405,41 +401,6 @@ def check_wifi_link_local_ipv6() -> CheckResult:
     return CheckResult(
         label, "ok",
         f"{profile} keeps link-local IPv6 on {device} (ipv6.method={method})",
-    )
-
-@doctor_check()
-def check_wifi_recover_timer() -> CheckResult:
-    """The Wi-Fi flap recovery timer must stay enabled so the Wi-Fi-down
-    nudge (brcmfmac scan-suppression repair + guardian activation) is live.
-
-    jasper-wifi-recover.timer fires periodically with no resident RAM; a
-    healthy tick is one NetworkManager read that exits silently. If the timer
-    is disabled or masked, a scan-suppression wedge after a network flap has
-    no automatic recovery and the operator is back to a power cycle.
-    Informational only — the box is online or not regardless of this timer.
-
-    Skipped on dev hosts: no systemctl, or the unit was never installed."""
-    label = "WiFi recover timer"
-    if shutil.which("systemctl") is None:
-        return CheckResult(
-            label, "skipped", "no systemctl",
-            reason=REASON_RECOVER_TIMER_SKIPPED_NO_SYSTEMCTL,
-        )
-    unit_state = evidence.unit_state("jasper-wifi-recover.timer")
-    if unit_state is None or unit_state.get("load_state") == "not-found":
-        return CheckResult(
-            label, "skipped", "timer not installed",
-            reason=REASON_RECOVER_TIMER_NOT_INSTALLED,
-        )
-    state = unit_state.get("unit_file_state") or "unknown"
-    if state == "enabled":
-        return CheckResult(label, "ok", "jasper-wifi-recover.timer enabled")
-    return CheckResult(
-        label, "warn",
-        f"jasper-wifi-recover.timer is '{state}', not enabled — Wi-Fi can't "
-        f"auto-recover from a brcmfmac scan-suppression wedge until it is. "
-        f"Fix: `sudo systemctl enable --now jasper-wifi-recover.timer`.",
-        reason=REASON_RECOVER_TIMER_DISABLED,
     )
 
 @doctor_check()

@@ -1153,6 +1153,7 @@ def test_reconcile_leaves_an_unusable_provider_to_the_daemon(
     }
     assert voice_commands == {
         "stop jasper-voice.service jasper-aec-bridge.service",
+        "reset-failed jasper-voice.service jasper-aec-bridge.service",
         "enable jasper-voice.service",
         "reset-failed jasper-voice.service",
     }
@@ -1855,7 +1856,6 @@ def test_missing_package_keeps_running_state_and_the_last_records(
     (("is-active", "--quiet", "jasper-aec-bridge.service"), False),
     (("is-enabled", "--quiet", "jasper-aec-bridge.service"), False),
     (("reset-failed", "jasper-voice.service"), False),
-    (("--no-block", "restart", "jasper-voice.service"), False),
     (("restart", "jasper-aec-init.service"), True),
     (("stop", "jasper-voice.service"), True),
     (("enable", "jasper-aec-bridge.service"), True),
@@ -2064,7 +2064,8 @@ def test_reconcile_parks_voice_and_aec_for_bonded_follower(tmp_path: Path) -> No
 
     assert result.returncode == 0, result.stderr
     commands = _systemctl_log(tmp_path)
-    assert "disable --now jasper-voice.service" in commands
+    assert "disable jasper-voice.service" in commands
+    assert "stop jasper-voice.service" in commands
     assert "stop jasper-aec-bridge.service jasper-aec-init.service" in commands
     assert VOICE_RESTART_CMD not in commands
     assert "restart jasper-aec-bridge.service" not in commands
