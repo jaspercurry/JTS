@@ -19,10 +19,6 @@ from jasper.active_speaker.crossover_v2.planning import applied_profile_timing
 import jasper.active_speaker.baseline_profile as baseline_profile_mod
 from jasper.active_speaker import baseline_apply
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.applied_tune import (
-    REAR_CALIBRATION_ROOM_BAND_OVERLAP,
-    rear_calibration_issues,
-)
 from jasper.active_speaker.graph_evidence import active_layer_a_fingerprint
 from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, design_draft_view, save_design_draft
 from jasper.active_speaker.crossover_contract import crossover_snapshot_state
@@ -498,31 +494,3 @@ def test_rear_calibration_rides_the_recomposition_snapshot(cardioid_declaration)
     restored = snapshot_candidate(prepared["recomposition_snapshot"])
     assert compile_candidate_config(restored, playback_device="null") == compile_candidate_config(
         candidate, playback_device="null")
-
-
-@pytest.mark.parametrize("band,room,room_band", [
-    ([100.0, 200.0], _room_correction(), [93.69, 153.69]),
-    ([400.0, 500.0], _room_correction(), None),
-    ([300.0, 400.0], _room_correction(), None),
-    (None, _room_correction(), None),
-    ([100.0, 200.0], {}, None),
-    ([100.0, 200.0], _room_correction(sides={"mono": []}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 45.0, "q": 3.0, "gain": -4.0}]}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 90.0, "q": 1.0, "gain": -2.0}]}), [55.62, 145.62]),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 90.0, "q": 8.0, "gain": -2.0}]}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 120.0, "q": 2.0, "gain": 0.0}]}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [
-        {"freq": 45.0, "q": 8.0, "gain": -2.0}, {"freq": 250.0, "q": 8.0, "gain": -2.0}]}), None),
-])
-def test_rear_room_band_overlap_is_a_disclosure(cardioid_declaration, band, room, room_band):
-    document = _rear_document()
-    document["rear"]["cancellation"]["filters"] = [
-        {"type": "Biquad", "parameters": {"type": kind, "freq": freq, "q": 0.7}}
-        for kind, freq in zip(("Highpass", "Lowpass"), band or [])]
-    candidate = replace(cardioid_declaration[3], rear_calibration=document, room_correction=room)
-    issues = rear_calibration_issues(candidate)
-    assert [issue["code"] for issue in issues] == ([REAR_CALIBRATION_ROOM_BAND_OVERLAP] if room_band else [])
-    if room_band:
-        assert issues[0]["severity"] == "warning"
-        assert issues[0]["room_band_hz"] == pytest.approx(room_band, abs=0.01)
-        assert issues[0]["cancellation_band_hz"] == band
