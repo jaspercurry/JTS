@@ -25,7 +25,6 @@ NO_OUTPUTD_ENV = object()
 
 
 def _outputd_env(dac_buffer_frames: int = 3072) -> str:
-    """Production-shape outputd env fixture."""
     return f"JASPER_OUTPUTD_DAC_BUFFER_FRAMES={dac_buffer_frames}\n"
 
 

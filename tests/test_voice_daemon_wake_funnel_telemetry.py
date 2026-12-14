@@ -33,7 +33,6 @@ async def test_shared_dispatch_observer_populates_active_wake_event(tmp_path):
         )
 
         async def get_weather() -> dict:
-            """Return a test forecast."""
             return {"temperature": 72}
 
         registry = ToolRegistry()
@@ -190,7 +189,6 @@ async def test_tool_completion_from_old_event_cannot_stamp_new_event(tmp_path):
             )
         wl = wake_loop_for_tests(wake_event_store=store, current_event_id="A")
         async def slow() -> dict:
-            """Wait for another turn."""
             started.set()
             await release.wait()
             return {"ok": True}

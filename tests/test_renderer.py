@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.audio_control.renderer.RendererClient."""
 from __future__ import annotations
 
 import asyncio
@@ -185,7 +184,6 @@ _AIRPLAY_TAGS = {
 
 
 async def _shairport_playing(*args, **kwargs):
-    """busctl against shairport-sync: Playing, with the tags above."""
     if "PlaybackStatus" in args:
         out = b'v s "Playing"\n'
     elif "Metadata" in args:

@@ -73,7 +73,6 @@ def test_require_usable_input_accepts_either_input_alone() -> None:
 
 
 def _arm_turn(wl, *, wake: bool) -> None:
-    """Park `wl` mid-turn with a freshly anchored timeline."""
     import time
 
     from jasper.voice.turn_lifecycle import State
@@ -90,8 +89,6 @@ def _arm_turn(wl, *, wake: bool) -> None:
 
 
 def _timeline_loop(*, wake: bool):
-    """A WakeLoop parked mid-turn, configured for `wake`'s endpointer."""
-
     wl = wake_loop_for_tests()
     wl._turns.input.speech_seen = True
     wl._turns.input.manual = not wake
@@ -358,7 +355,6 @@ async def test_stop_cancels_a_still_dialling_connect() -> None:
 
 
 def _wake_loop_with_legs(*tokens):
-    """A WakeLoop with exactly the given wake-input legs armed, in order."""
     from unittest.mock import MagicMock
 
     from jasper.voice.wake_detect import LegRuntime

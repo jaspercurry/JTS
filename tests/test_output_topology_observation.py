@@ -227,8 +227,6 @@ def test_clock_domain_report_flags_unknown_output_clocking() -> None:
 
 
 def _dual_apple_active_topology() -> OutputTopology:
-    """A fully commissioned dual-Apple pair: one active 2-way per side."""
-
     def group(group_id: str, kind: str, woofer: int, tweeter: int) -> dict:
         return {
             "id": group_id,
@@ -647,8 +645,6 @@ def _roleful_composite_topology(tmp_path: Path) -> Path:
 
 
 def _passive_composite_topology(tmp_path: Path) -> Path:
-    """A composite whose declared speakers all sit on child A's outputs."""
-
     path = _saved_topology(
         tmp_path,
         _full_range_stereo(),

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-wifi-guardian."""
 from __future__ import annotations
 
 import errno
@@ -209,7 +208,6 @@ def _run_guardian(
     nmcli_env: dict[str, str] | None = None,
     args: list[str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run the guardian script with a fake nmcli + stash file."""
     last_exc: OSError | None = None
     for attempt in range(_SPAWN_RETRIES + 1):
         work = tmp_path / f"attempt{attempt}"

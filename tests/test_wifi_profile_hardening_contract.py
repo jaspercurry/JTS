@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Drift guard for the NetworkManager profile-hardening contract."""
 from __future__ import annotations
 
 from jasper.net import wifi
@@ -27,8 +26,6 @@ REQUIRED_PAIRS = [
 
 
 def _python_harden_argv() -> list[str]:
-    """The actual nmcli argv the wizard's hardening hook issues (mocked)."""
-
     captured: dict[str, list[str]] = {}
 
     def fake(cmd, *args, **kwargs):

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Offline harness checks. Connections and prompt synthesis are always replaced."""
 from __future__ import annotations
 
 import asyncio

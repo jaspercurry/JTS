@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-language / cross-process wire-contract guards."""
 from __future__ import annotations
 
 import ast
@@ -115,7 +114,6 @@ def _dotted_name(node: ast.AST) -> str | None:
 
 
 def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, ...] | None:
-    """The `(root, key, key, ...)` an expression reads, or None."""
     if isinstance(node, ast.Name):
         return env.get(node.id, (node.id,))
     if isinstance(node, ast.Attribute):
@@ -159,7 +157,6 @@ def _record_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
 
 
 def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
-    """Collect every resolvable read, tracking `name = <read>` aliases."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         inner = dict(env)
         args = node.args
@@ -346,7 +343,6 @@ _FANIN_VERB_RE = re.compile(
 
 
 def _fanin_dispatch_verbs() -> set[str]:
-    """The verb vocabulary fan-in's control dispatch actually handles."""
     source = FANIN_STATE_RS.read_text()
     assert _FANIN_DISPATCH_ANCHOR in source, (
         f"could not locate the control dispatch match in {FANIN_STATE_RS} — if it "
@@ -624,7 +620,6 @@ def _system_status_js_text() -> str:
 
 
 def _payload_key_names(payload: object) -> set[str]:
-    """Every key name a JSON-shaped payload carries, at any nesting depth."""
     names: set[str] = set()
     if isinstance(payload, dict):
         for name, child in payload.items():

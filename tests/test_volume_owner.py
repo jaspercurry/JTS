@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One owner arbitrates the main fader; 18 writers had nothing between them."""
-
 from __future__ import annotations
 
 import asyncio

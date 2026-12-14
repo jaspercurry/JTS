@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the loud-output safety literals."""
 from __future__ import annotations
 
 import math

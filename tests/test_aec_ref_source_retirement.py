@@ -1,4 +1,3 @@
-"""AEC reference geometry and chip reference admission."""
 from __future__ import annotations
 
 import logging
@@ -29,7 +28,6 @@ def test_the_reference_geometry_matches_outputd_the_producer():
 
 
 def _arm_chip_aec(monkeypatch, tmp_path, *, chip_ref_pcm: str) -> None:
-    """Env + seams that get `main()` as far as the chip-AEC guard."""
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
     monkeypatch.setenv("JASPER_OUTPUTD_CHIP_REF_PCM", chip_ref_pcm)
     # Never touch /run from a test.

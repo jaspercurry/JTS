@@ -30,8 +30,6 @@ from ._async_wait import wait_signalled
 
 
 class _HangingBus:
-    """A bus whose connect never answers, journalling its own teardown."""
-
     def __init__(self) -> None:
         self.journal: list[str] = []
 
@@ -267,7 +265,6 @@ def _engine(reasons: list[str]) -> BluetoothEngine:
 
 
 def _default_reconcile_engine() -> BluetoothEngine:
-    """Deliberately constructed with NO ``accessory_reconcile=``."""
     return _wire_fakes(BluetoothEngine())
 
 

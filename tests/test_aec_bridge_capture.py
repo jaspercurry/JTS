@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pins for `jasper.aec.bridge_capture`."""
 from __future__ import annotations
 
 import threading

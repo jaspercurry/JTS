@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.control.system_metrics."""
 from __future__ import annotations
 
 import json

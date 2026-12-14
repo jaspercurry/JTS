@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Integration tests for jasper.peering.uds."""
 from __future__ import annotations
 
 import asyncio
@@ -17,7 +16,6 @@ from tests._peering_uds import peering_uds_server
 
 @pytest_asyncio.fixture
 async def server_setup():
-    """Start the UDS server with stub callbacks; capture invocations."""
     started_epochs: list[str] = []
     ended_calls: list[tuple[str, str]] = []
     arbitrate_calls: list[dict] = []

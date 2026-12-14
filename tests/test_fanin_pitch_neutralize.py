@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behaviour contract for the jasper-fanin-pitch-neutralize helper (defect E)."""
-
 from __future__ import annotations
 
 import os
@@ -18,7 +16,6 @@ HELPER = ROOT / "deploy" / "bin" / "jasper-fanin-pitch-neutralize"
 
 
 def _fake_amixer(tmp_path: Path, *, exit_code: int = 0) -> tuple[Path, Path]:
-    """A fake amixer that appends its full argv to a log and exits ``exit_code``."""
     log = tmp_path / "amixer.log"
     fake = tmp_path / "amixer"
     fake.write_text(

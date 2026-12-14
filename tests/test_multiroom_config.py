@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.multiroom.config."""
 from __future__ import annotations
 
 import pytest
@@ -98,14 +97,12 @@ def test_validate_grouping_bad_codec():
 
 
 def _write_env(tmp_path, body: str):
-    """Write a grouping.env under tmp_path and return its str path."""
     p = tmp_path / "grouping.env"
     p.write_text(body)
     return str(p)
 
 
 def _leader_env() -> str:
-    """A minimal valid ENABLED leader config body."""
     return (
         "JASPER_GROUPING=on\n"
         "JASPER_GROUPING_ROLE=leader\n"

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.platform.control_client — the typed jasper-control client."""
 from __future__ import annotations
 
 import json
@@ -325,8 +324,6 @@ def test_no_headers_sends_no_x_jts_household(header_server):
 
 
 class _Flood(BaseHTTPRequestHandler):
-    """Serves exactly as many bytes as the path names."""
-
     def log_message(self, *a):  # silence test server
         pass
 

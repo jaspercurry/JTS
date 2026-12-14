@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One renderer-native package owner shared by both install profiles."""
-
 from pathlib import Path
 import shlex
 import subprocess

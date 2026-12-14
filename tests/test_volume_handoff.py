@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Handoff transaction tests against its concrete carrier I/O boundary."""
 from __future__ import annotations
 
 import logging
@@ -263,7 +262,6 @@ async def test_push_failure_returns_guard_result(carrier, guard_ok):
 
 
 def _warnings(caplog) -> list[str]:
-    """Operator-facing prose warnings, whichever volume module words them."""
     return [
         record.getMessage()
         for record in caplog.records

@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CI routing policy: the fail-closed lane predicate and its registries."""
-
 from __future__ import annotations
 
 import ast

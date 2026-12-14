@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the WiFi profile guardian hooks in jasper.net.wifi."""
 from __future__ import annotations
 
 from jasper.net import wifi
@@ -23,7 +22,6 @@ def _stash_path(tmp_path: Path) -> Path:
 
 
 def _saved_profile(ssid: str, psk: str = "", key_mgmt: str = ""):
-    """`nmcli -s` output for a saved profile's SSID, PSK and key-mgmt."""
     return _mock_proc(stdout=(
         f"802-11-wireless.ssid:{ssid}\n"
         f"802-11-wireless-security.psk:{psk}\n"
