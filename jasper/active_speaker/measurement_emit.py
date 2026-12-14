@@ -146,8 +146,8 @@ def timing_candidate(candidate: MeasuredCrossoverCandidate, *, headroom_db: floa
     """The front drivers at the candidate's level: its whole charge, ``headroom_db``, moves into the
     trims, and the timing graph charges what still peaks, its muted rear stage read as playing, so the
     take never plays louder than the candidate. The dropped layers' cuts do not move, so at a cut it
-    plays louder by that cut's depth; where the rear stage peaks again it plays quieter, and the take
-    composer's scope gain makes up the level. See ADR-0345, ADR-0385 and ADR-0483."""
+    plays louder by that cut's depth; where the rear stage peaks again it plays quieter, and nothing
+    makes that up. See ADR-0345, ADR-0385 and ADR-0483."""
     front = _front_drivers(candidate)
     return replace(front, linearization={}, room_correction={}, blend_correction=(),
                    role_attenuations_db={role: gain - headroom_db for role, gain in candidate.role_attenuations_db.items()})
