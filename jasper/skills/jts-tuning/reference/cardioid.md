@@ -1,10 +1,10 @@
 # Cardioid rear stage
 
-The rear woofer plays the front woofer's signal inverted, late and band-limited,
-so less sound goes to the wall behind the speaker from about 100 Hz to 400 Hz.
-That shrinks the dip the wall's bounce puts at the seat. Below the band the two
-woofers play in phase: this is not cardioid bass. One rear document drives the
-rear stage of every side; a stereo pair plays both rear woofers from it.
+The rear woofer plays the front's signal inverted, late and band-limited, so
+less sound goes to the wall behind from about 100 Hz to 400 Hz and the wall's
+dip at the seat shrinks. Below the band both woofers play in phase: this is not
+cardioid bass. One rear document drives every side's rear stage; a stereo pair
+plays both rear woofers from it.
 
 ## The flow
 
@@ -25,16 +25,16 @@ rear stage of every side; a stereo pair plays both rear woofers from it.
 | about 0.33 | Hypercardioid | about 110° | about −6 dB |
 | 0 | Dipole | 90° | 0 dB |
 
-The null is where cos θ = −`r`. The default aims it at the wall bounce that
-reaches the seat: `r` = cos(toe-in + seat angle), at least 0.5. A brief field
+The null is where cos θ = −`r`. The default, cos(toe-in + seat angle) held at
+0.5 or more, aims it at the wall bounce that reaches the seat. A brief field
 (`r`, `path_m`, `handover_hz`, `top_hz`, `level_db`) replaces one number.
 
-## The advisories, and what to tell the person
+## The advisories: what to tell the person
 
 - `rear_wall_dip_below_band`: the wall dip is below the band. Move the cabinet
   closer to the wall than the number says, or lower the hand-over.
-- `rear_band_top_low`: a large cabinet has a lower top; the null stops there.
-- `rear_cabinet_is_a_tower`: the path model is for bookshelf shapes.
+- `rear_band_top_low`: a large cabinet has a lower top. `rear_cabinet_is_a_tower`:
+  the path model is for bookshelf shapes. Neither is an error.
 - `rear_pattern_factor_held`: toe-in plus seat angle is past 60°; `r` is 0.5.
 
 ## How exact it must be
