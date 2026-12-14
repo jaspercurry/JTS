@@ -21,13 +21,11 @@ from jasper.active_speaker.capture_schedule import prepare_plan_captures, run_pr
 from jasper.active_speaker.crossover_v2.refusal_copy import (
     REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED,
     REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, TEMPLATE_HARD_STOP, CrossoverV2Refused,
-    rear_recipe_undeclared_message,
 )
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.measurement_programs import REGIME_BRANCHES, Pose, available_presets, preset, run_preset
 from jasper.active_speaker.preflight import PreflightFacts, PreflightIssue, preflight
 from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
-from jasper.active_speaker.rear_recipe import REAR_RECIPE_GEOMETRY_UNDECLARED
 from jasper.active_speaker.run_request import RunRequest
 from jasper.active_speaker import arm_walk, preflight_live
 from jasper.audio_measurement import measurement_geometry
@@ -38,9 +36,6 @@ from jasper.audio_routes.output_topology_store import save_output_topology
 from jasper.cli import tune, tune_run
 from jasper.platform.speaker_layout import measurement_target_id
 from jasper.platform import control_client
-from jasper.web import correction_crossover_v2 as v2host
-from jasper.web import correction_crossover_v2_evidence as v2evidence
-from jasper.web import correction_crossover_v2_volume as v2volume
 from tests.active_speaker_fixtures import REAR_RECIPE_GEOMETRY, mono_output_topology, standard_design_draft
 from tests._log_events import event_field_maps
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
@@ -215,39 +210,20 @@ def test_preflight_requires_declared_capture_targets(monkeypatch, tuning_profile
         assert report.issues == ()
 
 
-@pytest.mark.parametrize("door,program,refused", [
-    ("session", "rear/pair", True), ("dry_run", "rear/pair", True), ("dry_run", "rear/express", False),
-    ("dry_run", "rear/seat", False), ("dry_run", "front_rear/express", False),
+@pytest.mark.parametrize("layout,side,refused", [
+    ("mono", "", False), ("stereo", "", False), ("stereo", "left", False), ("mono", "left", True),
 ])
-def test_a_pair_take_refuses_before_it_composes_while_a_rear_recipe_input_is_undeclared(
-        monkeypatch, tuning_profile, door, program, refused):
-    """A pair round computes its rear recipe from the cabinet it banks (ADR-0479), so the
-    session door and the dry run refuse a pair take while one is undeclared, naming the field, before any
-    program is composed or played. A summed rear take and a speaker take read no recipe."""
-    topology = _rear_pair("mono")[1]
-    context = _live_context(monkeypatch, topology, geometry=replace(REAR_RECIPE_GEOMETRY, cabinet_width_m=None))
-    candidate = _room_candidate(tuning_profile)
-    monkeypatch.setattr(preflight_live, "named_base", lambda name, **_: SimpleNamespace(candidate=candidate, fingerprint=name))
-    asked = {"program": program, **({"candidates": [candidate.fingerprint]} if program == "front_rear/express" else {})}
-    priced = []
-    monkeypatch.setattr("jasper.active_speaker.preflight.preview_schedule",
-                        lambda *args: priced.append(args) or {"estimated_seconds": 0.0})
-    if door == "session":
-        monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: context)
-        monkeypatch.setattr(v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False))
-        monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _topology: pytest.fail("a session opened"))
-        with pytest.raises(CrossoverV2Refused) as refusal:
-            v2host.prepare_v2_session({"request": asked}, status={}, camilla_factory=None)
-        answered = [(refusal.value.code, str(refusal.value), refusal.value.next_action)]
-    else:
-        monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
-        report = tune_run.preflight_run(RunRequest.from_mapping(asked))
-        answered = [(issue.code, issue.detail, issue.next_action)
-                    for issue in report.issues if issue.code == REAR_RECIPE_GEOMETRY_UNDECLARED]
-    code = REAR_RECIPE_GEOMETRY_UNDECLARED
-    assert answered == ([(code, rear_recipe_undeclared_message(["cabinet_width_m"]),
-                          REASON_REGISTRY[code].next_action)] if refused else [])
-    assert bool(priced) is not refused
+def test_a_pair_take_opens_with_an_undeclared_cabinet_on_a_side_the_speaker_has(
+        monkeypatch, layout, side, refused):
+    """A pair take measures the path around the cabinet, so an undeclared cabinet does not stop it; a
+    side the speaker does not have is refused by shape (ADR-0482)."""
+    topology = _rear_pair(layout)[1]
+    _live_context(monkeypatch, topology, geometry=replace(REAR_RECIPE_GEOMETRY, cabinet_width_m=None))
+    monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
+    monkeypatch.setattr("jasper.active_speaker.preflight.preview_schedule", lambda *_: {"estimated_seconds": 0.0})
+    report = tune_run.preflight_run(RunRequest(program="rear/pair", side=side))
+    assert [(issue.code, issue.evidence.get("unknown_sides")) for issue in report.issues if issue.blocking] == (
+        [(REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, (side,))] if refused else [])
 
 
 @pytest.mark.parametrize("offered,unoffered", [(("tweeter", "woofer"), ("woofer:rear",)),
@@ -259,7 +235,7 @@ def test_preflight_refuses_a_near_field_driver_this_speaker_does_not_offer(offer
         AngleStop(Pose(0, 0, kind="close", distance_m=0.015, driver=driver), REGIME_PER_DRIVER, purpose="reference", stimulus=NEAR_FIELD)
         for driver in ("woofer", "woofer:rear")))
     report = preflight(plan, ready_facts(plan, declared_target_ids=("tweeter", "woofer", "woofer:rear"),
-                                         near_field_drivers=offered))
+                                         near_field_drivers={"": offered}))
     assert report.blocking is bool(unoffered)
     assert [(issue.code, issue.evidence["unoffered_drivers"]) for issue in report.issues] == (
         [(REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, unoffered)] if unoffered else [])
@@ -270,7 +246,7 @@ def test_a_stop_naming_its_driver_is_no_branch_take_on_the_branches_regime():
     whatever its regime, so preflight checks no branch pair for it (ADR-0366)."""
     plan = AngleCaptureRequest((AngleStop(Pose(0, 0, driver="woofer"), "branches", purpose="reference", branch_pair="front_rear"),))
     report = preflight(plan, ready_facts(plan, declared_target_ids=("tweeter", "woofer"),
-                                         near_field_drivers=("tweeter", "woofer")))
+                                         near_field_drivers={"": ("tweeter", "woofer")}))
     assert [issue.code for issue in report.issues] == []
     assert [row.graph_scope for row in report.schedule] == ["drivers"]
 
@@ -281,7 +257,7 @@ def test_preflight_refuses_a_program_id_banking_cannot_resolve(program_id, banks
     does not hold is refused before it plays, whichever door it came through
     (ADR-0277)."""
     plan = replace(request_for_preset(run_preset("nearfield")), program=program_id)
-    report = preflight(plan, ready_facts(plan, near_field_drivers=("woofer", "woofer:rear")))
+    report = preflight(plan, ready_facts(plan, near_field_drivers={"": ("woofer", "woofer:rear")}))
     assert [issue.code for issue in report.issues if issue.code == REASON_MEASUREMENT_PROGRAM_NOT_OFFERED] == (
         [] if banks else [REASON_MEASUREMENT_PROGRAM_NOT_OFFERED])
 
@@ -388,7 +364,6 @@ def test_clean_schedule_preserves_consecutive_places_and_repeat_order(tuning_pro
 
 @pytest.mark.parametrize("fault,branch", [("box", False), ("box", True), ("wrong_mic", False), ("no_calibration", False)])
 def test_live_facts_surface_owner_refusals(monkeypatch, fault, branch):
-    from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
     from jasper.audio_measurement import household_mic
 
     plan = request_for_preset(preset("branches/express"), candidates=("candidate",)) if branch else AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))

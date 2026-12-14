@@ -49,7 +49,7 @@ _LOGGER = "jasper.active_speaker.crossover_v2.session_graph"
 def _graph(cam, *, tmp_path, emits=None, emit_scoped=None):
     emitted = emits if emits is not None else []
 
-    def _emit(excited_channels=None) -> str:
+    def _emit(excited_channels=None, side="") -> str:
         # One distinct text per measurement variant, the way the real emitter
         # produces one: a take that plays one target alone is different bytes.
         text = GRAPH
@@ -329,7 +329,7 @@ def test_scoped_graphs_have_distinct_cached_identities_and_one_entry_snapshot(tm
 
     emitted = []
 
-    def emit_scoped(scope, candidate_id, branch_channels, cleared_layers):
+    def emit_scoped(scope, candidate_id, branch_channels, cleared_layers, side):
         emitted.append((scope, candidate_id, dict(branch_channels), cleared_layers))
         return (f"scope: {scope}\ncandidate: {candidate_id}\nbranches: {sorted(branch_channels)}\n"
                 f"cleared: {list(cleared_layers)}\n")

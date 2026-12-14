@@ -102,7 +102,7 @@ def read_preflight_facts(
                              for side in {stop.pose.side for stop in plan.stops if stop.pose.driver}}
                             if context is not None and any(stop.pose.driver for stop in plan.stops) else None),
         sides=tuple(sorted({target["speaker_group_kind"] for target in active_driver_targets(context.topology)}))
-        if context is not None else (),
+        if context is not None and any(stop.pose.side or stop.pose.driver for stop in plan.stops) else (),
         roles_bands=context.roles_bands if context is not None else (),
         driver_caps=published_driver_caps(context.safety_profile, context.role_targets) if context is not None else {},
         context=context,
