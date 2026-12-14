@@ -30,7 +30,7 @@ from jasper.platform.json_fields import finite_float
 from .graph_safety import GraphView, view_from_emitted_text
 from .graph_transfer import GraphTransferError, complex_channel_transfer, mixer_mapping
 from .profile import ActiveSpeakerConfigError
-from .rear_calibration import rear_stage_gain_name
+from .rear_calibration import rear_output_gains
 
 PROGRAM_HEADROOM_FILTER = "active_baseline_headroom"
 
@@ -152,9 +152,8 @@ def _rear_outputs_playing(graph: Mapping[str, Any]) -> Mapping[str, Any]:
         return graph
     opened = {
         name: {**spec, "parameters": {**spec["parameters"], "mute": False}}
-        for name in (rear_stage_gain_name(channel, "output") for channel in range(count))
-        if isinstance(spec := filters.get(name), Mapping) and isinstance(spec.get("parameters"), Mapping)
-        and spec["parameters"].get("mute") is True
+        for name, spec in rear_output_gains(filters, count).items()
+        if isinstance(spec, Mapping) and isinstance(spec.get("parameters"), Mapping) and spec["parameters"].get("mute") is True
     }
     return {**graph, "filters": {**filters, **opened}} if opened else graph
 

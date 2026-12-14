@@ -109,13 +109,13 @@ def _driver_targets_for(
     ]
 
 
-def active_driver_targets(topology: OutputTopology) -> list[dict[str, Any]]:
-    """Return the driver targets that need measurement evidence.
+def active_driver_targets(topology: OutputTopology, side: str = "") -> list[dict[str, Any]]:
+    """Return the driver targets that need measurement evidence, of ``side`` only when it names one.
 
     Eligibility is :func:`measured_speaker_groups`, WIDER than "has a crossover".
     """
-
-    return _driver_targets_for(topology, measured_speaker_groups(topology))
+    targets = _driver_targets_for(topology, measured_speaker_groups(topology))
+    return [target for target in targets if target["speaker_group_kind"] == side] if side else targets
 
 
 def _summed_fingerprint(

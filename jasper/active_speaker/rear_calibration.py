@@ -246,6 +246,11 @@ def rear_stage_gain_name(rear_channel: int, chain: str) -> str:
     return f"rear_out{rear_channel}_{chain}_gain"
 
 
+def rear_output_gains(filters: Any, channel_count: int) -> dict[str, Any]:
+    """Each rear stage's output gain filter that a graph's ``filters`` holds, by name, in output order."""
+    return {name: filters[name] for i in range(channel_count) if (name := rear_stage_gain_name(i, "output")) in filters}
+
+
 def rear_stage_mixer_names(rear_channel: int) -> tuple[str, str]:
     """The stage's split and sum mixer names, in the order it wires them."""
     return f"rear_out{rear_channel}_split", f"rear_out{rear_channel}_sum"

@@ -203,9 +203,8 @@ def near_field_drivers(topology: OutputTopology, side: str = "") -> tuple[str, .
     side: a target id names a role on every side (ADR-0482)."""
     return tuple(sorted(
         measurement_target_id(target["role"], target.get("output_variant", "primary"))
-        for target in active_driver_targets(topology)
-        if (target["speaker_group_kind"] == side if side else
-            target["speaker_group_id"] == topology.routing.mono_group_id)))
+        for target in active_driver_targets(topology, side)
+        if side or target["speaker_group_id"] == topology.routing.mono_group_id))
 
 
 #: WHICH two measurement targets a :data:`REGIME_BRANCHES` take excites: the

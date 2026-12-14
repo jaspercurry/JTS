@@ -50,6 +50,7 @@ from .graph_safety import (
 )
 from .measurement import active_driver_targets
 from .test_signal_plan import MIN_DRIVER_TEST_FREQUENCY_HZ
+from .graph.active_verifier import ACTIVE_SPLIT_MIXER_PREFIX
 from .graph.bass_extension import desired_graph_approved, prove_desired_graph
 from .excitation_safety_plan import (
     ExcitationSafetyPlanError,
@@ -574,7 +575,7 @@ def readmit_program_from_wav(
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.RENDER_SHAPE_MISMATCH)
     if side:
         on_side = {measurement_target_id(target["role"], target.get("output_variant") or "primary"): target
-                   for target in active_driver_targets(topology) if target["speaker_group_kind"] == side}
+                   for target in active_driver_targets(topology, side)}
         role_targets = {target_id: target["target_fingerprint"] for target_id, target in on_side.items()}
         judged = {on_side[segment.role]["output_index"] for segment in program.stimulus_segments()
                   if segment.role in on_side}
@@ -588,9 +589,12 @@ def readmit_program_from_wav(
 
 def _routed_outputs(graph_yaml: str) -> set[int]:
     """The outputs a graph's split mixer feeds a source; none for a graph that does not parse."""
-    payload = yaml.safe_load(graph_yaml or "{}") or {}
-    return {entry["dest"] for name, mixer in (payload.get("mixers") or {}).items() if name.startswith("split_active_")
-            for entry in mixer.get("mapping") or () if entry.get("sources")}
+    return {entry["dest"] for entry in _split_entries(yaml.safe_load(graph_yaml or "{}") or {}) if entry.get("sources")}
+
+
+def _split_entries(payload: Mapping[str, Any]) -> list[Any]:
+    return [entry for name, mixer in (payload.get("mixers") or {}).items() if name.startswith(ACTIVE_SPLIT_MIXER_PREFIX)
+            for entry in mixer.get("mapping") or ()]
 
 
 def _read_program_pcm(program: ExcitationProgram, wav: str | Path | BinaryIO) -> Any:
@@ -619,8 +623,7 @@ def _summed_take_parks(payload: Mapping[str, Any], view: Any, output_index: int)
     """Whether a summed take's graph parks ``output_index``, as a branch take parks a
     target it does not name: its split feeds that output no source, and the output
     ends in its terminal mute, so no excitation reaches it (#6113)."""
-    entries = [entry for name, mixer in (payload.get("mixers") or {}).items() if name.startswith("split_active_")
-               for entry in mixer.get("mapping") or () if entry.get("dest") == output_index]
+    entries = [entry for entry in _split_entries(payload) if entry.get("dest") == output_index]
     return (len(entries) == 1 and not entries[0].get("mute", False) and not entries[0].get("sources")
             and any(output_terminally_muted(payload, view, output_index, mute_name=name,
                                             mute_gain_db=STARTUP_MUTE_GAIN_DB)
@@ -730,7 +733,7 @@ def readmit_summed_program_from_wav(
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.RENDER_SHAPE_MISMATCH)
     if branches:
         mapping = [entry for name, mixer in payload["mixers"].items()
-                   if name.startswith("split_active_") for entry in mixer["mapping"]]
+                   if name.startswith(ACTIVE_SPLIT_MIXER_PREFIX) for entry in mixer["mapping"]]
         if {channel for channel in channels.values() if channel is not None} != {0, 1}:
             return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
         for target_id, fingerprint, _label in outputs:
