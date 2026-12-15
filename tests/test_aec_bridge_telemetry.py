@@ -268,35 +268,29 @@ def test_bridge_stats_readers_return_none_on_unreadable_snapshot(
     assert _READERS[reader](path, monkeypatch) is None
 
 
-def test_read_bridge_stats_path_arg_overrides_env(monkeypatch, tmp_path) -> None:
-    env_path = tmp_path / "env.json"
-    env_path.write_text(json.dumps({"which": "env"}), encoding="utf-8")
-    arg_path = tmp_path / "arg.json"
-    arg_path.write_text(json.dumps({"which": "arg"}), encoding="utf-8")
-    monkeypatch.setenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, str(env_path))
-
-    assert bridge_telemetry.read_bridge_stats(path=arg_path) == {"which": "arg"}
-
-
-def test_read_bridge_stats_env_overrides_default_and_is_stripped(
-    monkeypatch, tmp_path,
+@pytest.mark.parametrize(
+    ("pass_path", "env_value", "expected"),
+    [
+        (True, "{env}", {"which": "arg"}),
+        (False, "  {env}  ", {"which": "env"}),
+        (False, None, {"which": "default"}),
+    ],
+    ids=("arg-over-env", "stripped-env-over-default", "default"),
+)
+def test_read_bridge_stats_takes_the_arg_then_the_env_then_the_default(
+    monkeypatch, tmp_path, pass_path, env_value, expected,
 ) -> None:
-    env_path = tmp_path / "env.json"
-    env_path.write_text(json.dumps({"which": "env"}), encoding="utf-8")
-    monkeypatch.setattr(
-        bridge_telemetry, "BRIDGE_STATS_PATH", tmp_path / "unused_default.json",
-    )
-    monkeypatch.setenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, f"  {env_path}  ")
+    paths = {}
+    for which in ("arg", "env", "default"):
+        paths[which] = tmp_path / f"{which}.json"
+        paths[which].write_text(json.dumps({"which": which}), encoding="utf-8")
+    monkeypatch.setattr(bridge_telemetry, "BRIDGE_STATS_PATH", paths["default"])
+    if env_value is None:
+        monkeypatch.delenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, raising=False)
+    else:
+        monkeypatch.setenv(
+            bridge_telemetry.BRIDGE_STATS_PATH_ENV, env_value.format(env=paths["env"])
+        )
 
-    assert bridge_telemetry.read_bridge_stats() == {"which": "env"}
-
-
-def test_read_bridge_stats_round_trips_a_valid_dict(tmp_path) -> None:
-    path = tmp_path / "aec_bridge_stats.json"
-    path.write_text(
-        json.dumps({"counters": {"frames_processed": 3}}), encoding="utf-8",
-    )
-
-    assert bridge_telemetry.read_bridge_stats(path=path) == {
-        "counters": {"frames_processed": 3},
-    }
+    path = paths["arg"] if pass_path else None
+    assert bridge_telemetry.read_bridge_stats(path=path) == expected
