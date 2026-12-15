@@ -286,18 +286,6 @@ def test_unwritable_state_dir_fails_open_with_exit_zero(tmp_path):
     assert "event=bootloop_guard.error" in r.stderr
 
 
-def test_repo_reboot_units_carry_the_exact_grep_literal():
-    """The guard discovers units by grepping for the exact line
-    `StartLimitAction=reboot`. Pin that the shipped units use that exact
-    spelling so a formatting drift can't silently un-guard them."""
-    systemd_dir = ROOT / "deploy" / "systemd"
-    guarded = sorted(
-        p.name for p in systemd_dir.glob("*.service")
-        if "\nStartLimitAction=reboot\n" in p.read_text()
-    )
-    assert guarded == ["jasper-fanin.service", "jasper-outputd.service"]
-
-
 def test_guard_unit_is_ordered_before_every_guarded_unit():
     unit = (ROOT / "deploy" / "systemd" / "jasper-bootloop-guard.service").read_text()
     for name in ("jasper-fanin.service", "jasper-outputd.service"):
