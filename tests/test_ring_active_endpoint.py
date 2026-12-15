@@ -34,7 +34,7 @@ from jasper.active_speaker.camilla_yaml.devices import (
 )
 from jasper.audio_hardware import reconcile as audio_hardware_reconcile
 from jasper.audio_hardware import reconcile_outputd_lane
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_CAPTURE_DEVICE,

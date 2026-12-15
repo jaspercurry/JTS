@@ -54,7 +54,7 @@ from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement import room_limits as limits
 from jasper.bass_extension import dynamic
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE

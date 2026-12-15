@@ -121,7 +121,7 @@ def test_commissioning_review_compiles_without_writing_the_config(commissioning_
 ])
 async def test_commissioning_uses_current_draft_and_checks_protection_before_loading(tmp_path, monkeypatch, commissioning_box, change, code):
     from jasper.active_speaker import baseline_profile
-    from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
+    from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
     from jasper.web import correction_crossover_v2_apply as apply_host
     from jasper.web import sound_active_speaker as web
 

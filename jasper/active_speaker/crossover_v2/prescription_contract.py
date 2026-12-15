@@ -39,7 +39,7 @@ from jasper.active_speaker.rear_recipe import rear_recipe
 from jasper.audio_measurement import room_limits as rl
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.bass_extension import dynamic as bass
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.platform.biquad import HEADROOM_MARGIN_DB, PEAK_EPS_DB, SHELF_Q
 from jasper.platform.json_fields import as_mapping, finite_float

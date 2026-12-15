@@ -19,7 +19,7 @@ from jasper.dsp_control.fanin_coupling import (
     ring_capacity_frames,
 )
 from jasper.route.ring_wire import capture_kwargs_for_coupling
-from jasper.dsp_control.camilla_config_contract import parse_camilla_devices_config
+from jasper.camilla.config_contract import parse_camilla_devices_config
 from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import SoundProfile
 

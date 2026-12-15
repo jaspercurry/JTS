@@ -4,7 +4,7 @@
 
 """Resolve a CamillaDSP graph's ``chunksize`` / ``target_level`` / ``queuelimit``.
 
-Sits above :mod:`jasper.dsp_control.camilla_config_contract`, which owns the vocabulary and
+Sits above :mod:`jasper.camilla.config_contract`, which owns the vocabulary and
 stays a leaf. Resolution is not vocabulary: it reads the process environment and
 the transport the graph's governing device belongs to. Emitters take the
 constants from the contract and the resolver from here.
@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import os
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CHUNKSIZE,
     DEFAULT_QUEUELIMIT,
     DEFAULT_TARGET_LEVEL,
