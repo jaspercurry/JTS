@@ -730,7 +730,6 @@ async def test_control_builds_one_router_and_hides_an_empty_one(
     monkeypatch.setenv(
         "JASPER_SPOTIFY_ACCOUNTS_PATH", str(tmp_path / "accounts.json"),
     )
-    monkeypatch.setenv("SPOTIFY_CACHE_PATH", str(tmp_path / "legacy.json"))
     (tmp_path / "accounts.json").write_text(
         '{"accounts": [{"name": "jasper", "cache_path": "/nope"}], '
         '"default": "jasper"}'

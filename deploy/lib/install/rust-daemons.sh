@@ -87,10 +87,8 @@ rust_build_cache_reset_if_stale_format() {
         have="$(<"${marker}")"
     fi
     if [[ "${have}" != "${RUST_BUILD_CACHE_FORMAT}" ]]; then
-        echo "  ${name}: build-cache format '${have:-none}' != '${RUST_BUILD_CACHE_FORMAT}'; clearing workspace and legacy daemon targets (one-time full rebuild)"
-        rm -rf "${cache_dir}/target" \
-            "${cache_dir%/*}/jasper-fanin-build/target" \
-            "${cache_dir%/*}/jasper-outputd-build/target"
+        echo "  ${name}: build-cache format '${have:-none}' != '${RUST_BUILD_CACHE_FORMAT}'; clearing workspace target (one-time full rebuild)"
+        rm -rf "${cache_dir}/target"
         printf '%s\n' "${RUST_BUILD_CACHE_FORMAT}" >"${marker}"
     fi
 }

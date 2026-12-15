@@ -34,7 +34,7 @@ import stat as _stat
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from jasper.service_state.accounts import DEFAULT_CACHE_DIR, legacy_cache_path, registry_path
+from jasper.service_state.accounts import DEFAULT_CACHE_DIR, registry_path
 from jasper.platform.env_load import (
     GOOGLE_CREDENTIALS_ENV_PATH,
     SPOTIFY_CREDENTIALS_ENV_PATH,
@@ -129,7 +129,6 @@ COMPARTMENTS: tuple[SecretCompartment, ...] = (
         files=(
             HA_ENV_FILE,
             SPOTIFY_CREDENTIALS_ENV_PATH,
-            legacy_cache_path,
             registry_path,
             f"{DEFAULT_CACHE_DIR}/*.json",
         ),

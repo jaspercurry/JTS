@@ -601,7 +601,7 @@ def read_grouping_state(
         "peer_name": cfg.peer_name,
         # The bond roster (leader only): every follower the leader recorded
         # at bond time, so the UI + _unbond can disable ALL members (not just
-        # the L/R sibling). [] on followers, solo, and legacy bonds.
+        # the L/R sibling). [] on followers and solo.
         "roster": [
             {"addr": m.addr, "name": m.name, "channel": m.channel}
             for m in cfg.roster
