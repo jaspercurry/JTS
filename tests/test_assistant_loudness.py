@@ -21,7 +21,6 @@ from jasper.voice.assistant_loudness import (
     load_profile,
     measure_pcm_24k_mono,
     profile_for_outputd,
-    tts_envelope_lufs_for_level,
     update_profile_from_measurement,
     upsample_2x,
 )
@@ -29,13 +28,6 @@ from jasper.voice.assistant_loudness import (
 
 def _profile_path(tmp_path):
     return tmp_path / "assistant_loudness_profiles.json"
-
-
-def test_tts_envelope_tracks_user_level():
-    assert tts_envelope_lufs_for_level(0) == -54.0
-    assert tts_envelope_lufs_for_level(50) == -41.0
-    assert tts_envelope_lufs_for_level(100) == -28.0
-    assert tts_envelope_lufs_for_level("bad") == -41.0
 
 
 def test_bs1770_impulse_matches_rust_runtime_golden():

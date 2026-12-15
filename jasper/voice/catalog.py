@@ -356,8 +356,6 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
 )
 
 
-PROVIDER_IDS_MANIFEST_FILE = "/var/lib/jasper/voice_provider_ids"
-
 VALID_PROVIDER_IDS = frozenset(provider.id for provider in PROVIDERS)
 
 
