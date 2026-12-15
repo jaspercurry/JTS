@@ -21,7 +21,6 @@ RUNTIME_CRATES = (
     "jasper-ring",
     "jasper-pcm",
     "jasper-resampler",
-    "jasper-host-clock",
     "jasper-env",
 )
 

@@ -218,7 +218,7 @@ pub struct Config {
     /// DEFAULT-OFF combo-mode host-slaved USB clock. When `true` AND
     /// `usb_direct_enabled`, a dedicated `fanin-host-clock` thread steers the
     /// gadget's `Capture Pitch 1000000` ctl so the host tracks the DAC clock
-    /// through the shared [`jasper_host_clock`] ladder. Meaningful ONLY with
+    /// through the shared [`crate::usb_clock`] ladder. Meaningful ONLY with
     /// `usb_direct_enabled`: fan-in must own the gadget capture to own the pitch
     /// ctl. `enabled` + direct-off resolves to a fully-inert warn (no ctl writes
     /// ever). Env: `JASPER_FANIN_HOST_CLOCK` (`enabled` to arm).

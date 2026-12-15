@@ -240,7 +240,7 @@ def _cargo_calls(tmp_path: Path) -> list[CargoCall]:
     return [CargoCall(*line.split("|", 7)) for line in log.read_text().splitlines()]
 
 
-def test_ci_runs_workspace_and_isolated_host_clock_tests(tmp_path: Path) -> None:
+def test_ci_runs_the_workspace_tests(tmp_path: Path) -> None:
     job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["rust"]
     cache = [step for step in job["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@")]
     assert [step["with"]["workspaces"] for step in cache] == ["rust"]
@@ -257,7 +257,6 @@ def test_ci_runs_workspace_and_isolated_host_clock_tests(tmp_path: Path) -> None
     calls = [shlex.split(line) for line in log.read_text().splitlines()]
     assert calls == [
         [f"+{job['env']['RUST_TOOLCHAIN']}", "test", "--workspace", "--release", "--locked"],
-        [f"+{job['env']['RUST_TOOLCHAIN']}", "test", "-p", "jasper-host-clock", "--release", "--locked"],
     ]
 
 

@@ -700,11 +700,11 @@ impl Mixer {
     ///
     /// The signals ride atomics the mixer already publishes for STATUS, so this
     /// adds no hot-path work.
-    pub fn host_clock_signals(&self) -> Option<crate::host_clock::HostClockSignals> {
+    pub fn host_clock_signals(&self) -> Option<crate::usb_clock::HostClockSignals> {
         let direct = self.inputs.iter().find(|inp| inp.is_direct())?;
         let resampler = direct.resampler_observability()?;
         let direct_obs = direct.direct_observability()?;
-        Some(crate::host_clock::HostClockSignals {
+        Some(crate::usb_clock::HostClockSignals {
             fill_frames: Arc::clone(&resampler.fill_frames),
             input_frames: Arc::clone(&resampler.input_frames),
             output_frames: Arc::clone(&resampler.output_frames),
