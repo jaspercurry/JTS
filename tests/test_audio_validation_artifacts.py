@@ -11,9 +11,9 @@ from datetime import timedelta
 
 import pytest
 
-from jasper.runtime import audio_validation
-from jasper.audio_resources import audio_validation_artifacts as artifacts
-from jasper.audio_resources.audio_validation_artifacts import (
+from jasper.audio_validation import live as audio_validation
+from jasper.audio_validation import artifacts
+from jasper.audio_validation.artifacts import (
     ArtifactLoadResult,
     ValidationArtifact,
     ValidationArtifactError,

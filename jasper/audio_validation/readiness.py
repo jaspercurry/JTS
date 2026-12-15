@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from jasper.aec.bridge_telemetry import bridge_stats_freshness
-from jasper.audio_resources import audio_validation_artifacts as artifacts
+from jasper.audio_validation import artifacts
 from jasper.platform.env_load import parse_env_file
 from jasper.platform.service_units import (
     AEC_BRIDGE_SERVICE,

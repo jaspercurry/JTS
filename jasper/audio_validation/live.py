@@ -10,7 +10,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from jasper.audio_resources import audio_validation_artifacts as artifacts
+from jasper.audio_validation import artifacts
 from jasper.aec.audio_profile_state import (
     PROFILE_XVF_CHIP_AEC as CHIP_AEC_PROFILE,
     MicProbe,
@@ -26,7 +26,7 @@ from jasper.platform.service_units import (
     OUTPUTD_SERVICE,
     JASPER_VOICE_SERVICE,
 )
-from jasper.audio_control.audio_validation_probes import (
+from jasper.audio_validation.probes import (
     read_system_env,
     _mic_details,
     outputd_socket_path,
@@ -35,7 +35,7 @@ from jasper.audio_control.audio_validation_probes import (
     read_voice_wake_legs,
     _dac_details,
 )
-from jasper.audio_control.audio_validation_readiness import (
+from jasper.audio_validation.readiness import (
     _check,
     _rollup_status,
     _readiness_recommendation,
@@ -48,7 +48,7 @@ from jasper.audio_control.audio_validation_readiness import (
     _bridge_stats_check,
     profile_runtime_ready,
 )
-from jasper.audio_control.audio_validation_hardware_checks import (
+from jasper.audio_validation.hardware_checks import (
     _outputd_pipeline_service_state_check,
     _outputd_dac_status_check,
     _outputd_reference_health_check,

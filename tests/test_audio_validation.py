@@ -9,13 +9,13 @@ from datetime import datetime, timezone
 
 import pytest
 
-from jasper.runtime import audio_validation
-from jasper.audio_resources import audio_validation_artifacts as artifacts
+from jasper.audio_validation import live as audio_validation
+from jasper.audio_validation import artifacts
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_STALE_SEC
-from jasper.audio_control import audio_validation_hardware_checks
-from jasper.audio_control.audio_validation_readiness import _bridge_stats_check
+from jasper.audio_validation import hardware_checks as audio_validation_hardware_checks
+from jasper.audio_validation.readiness import _bridge_stats_check
 from jasper.aec.audio_profile_state import MicProbe
-from jasper.audio_routes.audio_validation_route import route_live_state_issues
+from jasper.audio_validation.route import route_live_state_issues
 from tests.audio_validation_fixtures import (
     _active_chip_inputs,
     _bridge_sample,

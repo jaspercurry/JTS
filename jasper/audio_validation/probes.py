@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, cast
 
-from jasper.audio_resources import audio_validation_artifacts as artifacts
+from jasper.audio_validation import artifacts
 from jasper.aec.audio_profile_state import (
     MicProbe,
     probe_xvf_mic as _probe_xvf_mic,
