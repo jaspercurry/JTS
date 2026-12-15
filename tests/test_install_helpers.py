@@ -921,15 +921,16 @@ def test_a_deleted_package_leaves_no_directory_in_the_installed_tree(
 ):
     """The checkout on the speaker keeps a deleted package's directory while it
     still holds excluded `__pycache__`; that directory must not reach the
-    installed tree, where an empty one imports as a namespace package."""
+    installed tree, where an empty one imports as a namespace package. That
+    holds at any depth, also for a sub-directory of a live package."""
     def prepare(paths: dict[str, Path]) -> None:
         for root in (paths["repo"], paths["install"]):
             root.joinpath("jasper/gone_empty").mkdir()
-            cached = root / "jasper/gone_cached/__pycache__"
-            cached.mkdir(parents=True)
-            cached.joinpath("mod.cpython-313.pyc").write_bytes(b"pyc")
+            for stale in ("jasper/gone_cached", "jasper/live/gone_sub"):
+                cached = root / stale / "__pycache__"
+                cached.mkdir(parents=True)
+                cached.joinpath("mod.cpython-313.pyc").write_bytes(b"pyc")
         live = paths["repo"] / "jasper/live/__init__.py"
-        live.parent.mkdir()
         live.write_text("live\n", encoding="utf-8")
         skill = paths["repo"] / "jasper/skills/tool/manifest.json"
         skill.parent.mkdir(parents=True)
