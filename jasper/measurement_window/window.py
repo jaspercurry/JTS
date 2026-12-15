@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from typing import Any, AsyncIterator
 
-from jasper.control.measurement_hold import MEASUREMENT_HOLD_TTL_SEC
+from jasper.measurement_window.hold import MEASUREMENT_HOLD_TTL_SEC
 from jasper.platform import wire
 from jasper.platform.control_client import AsyncControlClient
 from jasper.platform.status_socket import VOICE_CONTROL_SOCKET_PATH
@@ -35,7 +35,7 @@ logger = logging.getLogger("jasper.measurement_window")
 # Renew the voice-side crash-recovery timer while a window is open; a capture
 # may wait up to eight minutes for a human. This plus
 # VOICE_MEASURE_PAUSE_TIMEOUT_SEC must stay under the daemon's
-# voice.measurement_hold.MEASUREMENT_AUTOCLEAR_SEC. Also the volume hold's
+# voice_lease.MEASUREMENT_AUTOCLEAR_SEC. Also the volume hold's
 # cadence; only the volume hold and the mux gate retry a failed renewal.
 MEASUREMENT_LEASE_REFRESH_SEC = 60.0
 # Back-off before re-trying a failed mux-gate or volume-hold renewal; a failed
@@ -43,7 +43,7 @@ MEASUREMENT_LEASE_REFRESH_SEC = 60.0
 MEASUREMENT_LEASE_RETRY_SEC = 5.0
 # Deadline for the daemon's MEASURE_PAUSE reply — a contract, not a local
 # timeout: the daemon may hold it while draining in-flight assistant audio, so
-# voice.measurement_hold.MEASUREMENT_INFLIGHT_DRAIN_SEC must stay under it.
+# voice_lease.MEASUREMENT_INFLIGHT_DRAIN_SEC must stay under it.
 VOICE_MEASURE_PAUSE_TIMEOUT_SEC = 3.0
 MEASUREMENT_FANIN_LABEL = "correction"
 MEASUREMENT_GATE_OWNER = "correction-measurement"
@@ -68,7 +68,7 @@ MEASUREMENT_HOLD_RELEASE_PATH = "/measurement/release"
 # wedged-daemon bound, not a latency budget.
 MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC = 3.0
 # The isolation mode declared to jasper-control; only `gate` exists today. See
-# jasper.control.measurement_hold.MEASUREMENT_HOLD_MODES.
+# jasper.measurement_window.hold.MEASUREMENT_HOLD_MODES.
 MEASUREMENT_HOLD_MODE = "gate"
 
 # Mutual-exclusion flag for measurement_window(): only one window may be open
@@ -285,7 +285,7 @@ async def _release_measurement_hold(owner: str) -> None:
     """Release jasper-control's hold. Never raises.
 
     A failed release is recoverable without an operator: the hold self-expires
-    after ``measurement_hold.MEASUREMENT_HOLD_TTL_SEC``. Same reasoning — and
+    after ``hold.MEASUREMENT_HOLD_TTL_SEC``. Same reasoning — and
     the same ERROR-log-and-move-on shape — as the ``MEASURE_RESUME`` failure
     path below, and deliberately unlike the mux gate, whose failed release
     leaves household music silent and therefore must be surfaced.

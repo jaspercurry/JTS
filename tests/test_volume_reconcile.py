@@ -28,8 +28,8 @@ from jasper.camilla.client import CamillaUnavailable
 from jasper.camilla.apply import camilla_graph_mutation
 from jasper.local_sources.music_sources import Source
 from jasper.platform.control_client import DEFAULT_TIMEOUT, ControlError
-from jasper.voice import measurement_hold as voice_measurement
-from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
+from jasper.measurement_window import voice_lease as voice_measurement
+from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.audio_routes.volume_curve import percent_to_db
 from jasper.volume.volume_observers import VolumeObserver

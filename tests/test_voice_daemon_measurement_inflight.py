@@ -19,17 +19,17 @@ import pytest
 
 from jasper.fanin import tts_client as client_mod
 import jasper.voice.tts_playout as tts_mod
-import jasper.voice.measurement_hold as measurement_hold_mod
+import jasper.measurement_window.voice_lease as measurement_hold_mod
 from jasper.cues import AudioCueManager
 from jasper.cues.registry import find
-from jasper.runtime.measurement_window import (
+from jasper.measurement_window.window import (
     MEASUREMENT_LEASE_REFRESH_SEC,
     VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
     _voice_uds_command,
 )
 from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.control_socket import serve
-from jasper.voice.measurement_hold import (
+from jasper.measurement_window.voice_lease import (
     MEASUREMENT_AUTOCLEAR_SEC,
     MEASUREMENT_INFLIGHT_DRAIN_SEC,
     MEASUREMENT_PAUSE_REPLY_MARGIN_SEC,

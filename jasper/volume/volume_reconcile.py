@@ -15,7 +15,7 @@ import logging
 from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
-from jasper.control.measurement_hold import read_measurement_hold
+from jasper.measurement_window.hold import read_measurement_hold
 from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import Source, VolumeMode, volume_mode
 from jasper.audio_routes.volume_curve import main_mute_for_level, percent_to_db

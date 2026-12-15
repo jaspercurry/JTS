@@ -24,7 +24,7 @@ from jasper.cues.manager import AudioCueManager
 from jasper.mics.mute_persistence import read_mic_muted, write_mic_muted
 from jasper.tools.timers import Timer, TimerScheduler, TimerStore
 from jasper.voice import daemon_main
-from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
+from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
 from jasper.voice.turn_lifecycle import InputAdmissionClosed
 from tests._async_wait import wait_signalled
 from tests._cue_spy import SpyCues
@@ -271,7 +271,7 @@ async def test_wake_in_flight_when_pause_lands_cannot_emit(
     audio — only the emission seam can."""
 
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.MEASUREMENT_INFLIGHT_DRAIN_SEC", 0.0,
+        "jasper.measurement_window.voice_lease.MEASUREMENT_INFLIGHT_DRAIN_SEC", 0.0,
     )
     tts = _RecordingTts()
     wl = wake_loop_for_tests(tts=tts)
@@ -405,10 +405,10 @@ async def test_a_daemon_with_no_usable_hold_starts_listening(
     """Every fail-open startup leaves wake alive AND says so."""
     wl = wake_loop_for_tests()
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold", lambda: hold,
+        "jasper.measurement_window.voice_lease.read_measurement_hold", lambda: hold,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice"):
+    with caplog.at_level(logging.INFO, logger="jasper.measurement_window"):
         assert await wl.measurement_hold.adopt_live_window() is False
 
     assert event_fields(caplog, "measurement.hold_adopt_skipped")["reason"] == reason
@@ -422,7 +422,7 @@ async def test_a_daemon_restarted_mid_window_comes_up_suspended(monkeypatch):
     coordinator's MEASURE_RESUME still restores wake afterwards."""
     wl = wake_loop_for_tests(cues=_RefusingCues())
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold",
+        "jasper.measurement_window.voice_lease.read_measurement_hold",
         lambda: {"active": True, "owner": "crossover_v2", "expires_in_s": 90.0},
     )
 
@@ -457,7 +457,7 @@ async def test_a_restart_inside_a_hold_adopts_it_before_anything_can_speak(
         return {"active": True, "owner": "crossover_v2", "expires_in_s": 90.0}
 
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold",
+        "jasper.measurement_window.voice_lease.read_measurement_hold",
         _live_hold_answered_after_the_timer_is_due,
     )
     socket_cues: list[str] = []
@@ -494,7 +494,7 @@ async def test_an_adopted_backstop_is_clipped_to_the_lease_that_is_left(
     monkeypatch, expires_in_s: float, backstop_s: float,
 ):
     """A hold adopted at startup auto-clears with its OWN lease, not 120 s."""
-    import jasper.voice.measurement_hold as measurement_hold_mod
+    import jasper.measurement_window.voice_lease as measurement_hold_mod
 
     slept: list[float] = []
     armed = asyncio.Event()
@@ -509,7 +509,7 @@ async def test_an_adopted_backstop_is_clipped_to_the_lease_that_is_left(
         measurement_hold_mod, "_measurement_safety_sleep", recording_safety_sleep,
     )
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold",
+        "jasper.measurement_window.voice_lease.read_measurement_hold",
         lambda: {
             "active": True, "owner": "crossover_v2", "expires_in_s": expires_in_s,
         },
@@ -530,7 +530,7 @@ async def test_an_adopted_backstop_is_clipped_to_the_lease_that_is_left(
 
 async def test_an_adopted_renewal_keeps_the_full_backstop(monkeypatch):
     """The lease clip bounds only the OPENING transition, never a renewal."""
-    import jasper.voice.measurement_hold as measurement_hold_mod
+    import jasper.measurement_window.voice_lease as measurement_hold_mod
 
     slept: list[float] = []
     armed = asyncio.Event()
@@ -555,7 +555,7 @@ async def test_an_adopted_renewal_keeps_the_full_backstop(monkeypatch):
 
     armed.clear()
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold",
+        "jasper.measurement_window.voice_lease.read_measurement_hold",
         lambda: {"active": True, "owner": "crossover_v2", "expires_in_s": 7.0},
     )
     assert await wl.measurement_hold.adopt_live_window() is True

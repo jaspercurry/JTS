@@ -74,7 +74,7 @@ FANIN_CONTROL_SOCKET = os.environ.get(
 USBSINK_FANIN_LABEL = SOURCE_TO_FANIN_LABEL[Source.USBSINK]
 FANIN_TEST_LABELS = frozenset({"correction"})
 # A diagnostic owner must renew before this monotonic deadline;
-# correction renews every measurement_window.MEASUREMENT_GATE_REFRESH_SEC. A web
+# correction renews every measurement_window.window.MEASUREMENT_GATE_REFRESH_SEC. A web
 # worker crash therefore self-recovers instead of pinning household music off.
 FANIN_TEST_LEASE_SEC = 60.0
 

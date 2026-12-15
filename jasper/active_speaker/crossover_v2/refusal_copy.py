@@ -1183,7 +1183,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         "The arm host stopped the measurement because the executor made no progress. "
         "Check the run status and arm trail before starting another measurement.",
     ),
-    # The isolation window's own codes (jasper.runtime.measurement_window), where the door holds voice strictly.
+    # The isolation window's own codes (jasper.measurement_window.window), where the door holds voice strictly.
     **{code: ReasonSpec(code, TEMPLATE_SESSION_RESTART, 0,
                         "The voice assistant did not stay paused, so the measurement stopped before it played on. "
                         "Try again.",

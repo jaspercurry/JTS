@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Mapping, Protocol
 
 from jasper.platform.atomic_io import atomic_write_text
-from jasper.control.measurement_hold import read_measurement_hold
+from jasper.measurement_window.hold import read_measurement_hold
 from jasper.platform.json_fields import finite_float
 from jasper.platform.log_event import log_event
 from jasper.camilla.volume_latch import GetMainVolumeDb

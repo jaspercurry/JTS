@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Voice-side measurement lease, driven by MEASURE_PAUSE / MEASURE_RESUME
-and startup adoption. ``jasper.runtime.measurement_window`` owns the window;
+and startup adoption. ``jasper.measurement_window.window`` owns the window;
 this class alone writes the shared measurement event read by wake/session paths.
 """
 
@@ -16,12 +16,12 @@ import time
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
-from ..control.measurement_hold import read_measurement_hold
+from jasper.measurement_window.hold import read_measurement_hold
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
-    from .assistant_output import AssistantOutput
-    from .content_activity import ContentActivityTracker
+    from jasper.voice.assistant_output import AssistantOutput
+    from jasper.voice.content_activity import ContentActivityTracker
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ MEASUREMENT_PAUSE_SETUP_DRAIN_TIMEOUT_SEC = (
 # without this the speaker would stay silent forever. Named because it is a
 # contract, not a local timeout — a legitimate window can outlive it (a
 # capture setup may wait minutes for a human), so the coordinator renews the
-# lease every `measurement_window.MEASUREMENT_LEASE_REFRESH_SEC`. That
+# lease every `window.MEASUREMENT_LEASE_REFRESH_SEC`. That
 # interval plus one renewal timeout must stay under this one, or a healthy
 # long window would un-gate mid-sweep and let household music back into the
 # capture. Pinned against the refresh interval by
@@ -223,7 +223,7 @@ class MeasurementHold:
 
         Refuses with `BUSY` while a voice session is active — yanking it would
         orphan the user's turn. The coordinator
-        (jasper.runtime.measurement_window) checks STATUS first.
+        (jasper.measurement_window.window) checks STATUS first.
 
         Ordering is load-bearing (issue #1898): admission closes first, then
         the measurement event is set and the MEASUREMENT_AUTOCLEAR_SEC safety

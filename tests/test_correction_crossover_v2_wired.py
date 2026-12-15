@@ -692,7 +692,7 @@ def test_a_run_the_voice_pause_ends_names_its_own_fault_not_an_internal_error(mo
     sentence and action on the page and in the failure it keeps, never the
     internal-error copy, and with the fader at the household level (#5925,
     comment 5921678274)."""
-    from jasper.runtime import measurement_window as coordinator
+    from jasper.measurement_window import window as coordinator
     from tests.test_active_speaker_measurement_door import REAL_WINDOW
     from tests.test_plan_run import AnsweredGate
 

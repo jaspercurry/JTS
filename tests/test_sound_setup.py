@@ -51,7 +51,7 @@ from jasper.output.dac import (
 )
 from jasper.platform.biquad import PeqFilter
 from jasper.camilla.client import CamillaController, CamillaUnavailable
-from jasper.control import measurement_hold
+from jasper.measurement_window import hold as measurement_hold
 from jasper.camilla.apply import (
     DspApplyError,
     DspApplyState,
