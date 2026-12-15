@@ -190,7 +190,7 @@ def _bootloop_guarded_units() -> frozenset[str]:
 
     Empty when the guard has not tripped or its marker is unavailable —
     ``StartLimitAction`` drift is then judged as usual. When tripped, the
-    guard's own doctor row (``resilience.check_bootloop_guard``) already
+    guard's own doctor row (``recovery.check_bootloop_guard``) already
     reports the condition, so this check must not double-report the
     runtime drop-in it wrote as drift.
     """
