@@ -4,56 +4,11 @@
 
 """The one Avahi ``*.service`` renderer for JTS.
 
-Avahi (the system mDNS-SD daemon installed on Pi OS by default) is the
-only mDNS responder on the host. Several JTS subsystems advertise a
-service by rendering a static template (with ``__FOO__`` placeholders,
-kept outside ``/etc/avahi/services`` so Avahi doesn't try to parse the
-placeholder as XML) into ``/etc/avahi/services/<name>.service``, which
-Avahi picks up on its own via inotify:
-
-  - ``jasper/net/control_advert.py`` renders ``_jasper-control._tcp`` with
-    the speaker's user-facing display name (a free-form, XML-escaped
-    value).
-  - ``jasper/peering/avahi.py`` renders ``_jasper-peer._udp`` with the
-    peer id / room / primary metadata (mDNS-safe values).
-
-Both grew their own copy of the same render+guard+atomic-write body. This
-module is the single extracted implementation; the two callers route
-through ``render_service``.
-
-``render_service`` is FAIL-SOFT and NEVER raises into the caller. The
-callers run on hot paths (/speaker save, /rooms peering save, deploy/install.sh)
-that must not break because mDNS could not be re-rendered. Every handled
-failure — missing/unreadable template, a stray ``__FOO__`` placeholder,
-a write failure — logs and returns ``RenderResult.FAILED``. Retry belongs to
-each caller; for the control advert, the retry opportunities are a later
-/speaker apply or deploy/install render, not a jasper-control restart. The
-render is idempotent (a byte-stable render skips the write, so a
-long-lived advert like
-``_jasper-control._tcp`` never tears down and re-adds its service-group)
-and atomic through :func:`jasper.platform.atomic_io.atomic_write_text`.
-
-The two callers differ only in whether the substituted values need
-XML-escaping, which is the ``escape`` knob:
-
-  - ``escape=True`` (control advert): a free-form name with ``&``, ``<``,
-    or ``>`` would make Avahi reject the entire ``<service-group>`` and
-    drop the service, so each value is run through
-    ``xml.sax.saxutils.escape`` before substitution. Load-bearing, not
-    cosmetic.
-  - The peering values are already mDNS-safe (UUID / constrained
-    room / ``0``|``1``), so escaping them is byte-identical — they pass
-    ``escape=True`` too without changing output.
-
-``substitutions`` keys are the FULL tokens including the ``__..__``
-markers, e.g. ``{"__SPEAKER_NAME__": name}``.
-
-``render_service`` returns a 3-state ``RenderResult`` (``WROTE`` /
-``UNCHANGED`` / ``FAILED``) rather than a lossy bool. The distinction
-the bool couldn't carry is WROTE-vs-UNCHANGED: a caller that wants to
-log only on an actual on-disk change can read it directly off the result
-instead of bracketing the call with two reads of the output file to diff
-before/after.
+Templates live outside ``/etc/avahi/services`` because Avahi would parse their
+``__FOO__`` placeholders as XML. Rendering never raises: callers sit on save
+and install paths. An unchanged render skips the write so Avahi does not
+re-add the service group. Values are XML-escaped because one ``&``, ``<`` or
+``>`` makes Avahi drop the whole service.
 """
 
 from __future__ import annotations

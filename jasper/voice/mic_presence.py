@@ -2,59 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Single source of truth for *is usable voice input present?* — mic-agnostic.
+"""The single reader of *is usable voice input present?*, for every mic type.
 
-The AEC reconciler (``jasper-aec-reconcile``) is the sole *writer* of the gate
-verdict, and it is **not XVF-specific**: it selects whatever local input is
-usable — the XVF3800 ``Array``, the ``L16K6Ch`` variant, or a custom
-``JASPER_MIC_DEVICE`` such as a UMIK-2 — and maintains one generic gate marker
-accordingly (``/var/lib/jasper/voice-input-absent``: created when no safe,
-usable input exists — a managed XVF short of chip AEC keeps hearing and
-discloses instead (ADR-0101); see
-``jasper.voice.input_presence`` and ``deploy/bin/jasper-aec-reconcile``).
-
-The verdict is an OR over two independently-owned inputs, because a paired
-mic-bearing accessory is a usable push-to-talk microphone on its own. Note the
-scope: this record answers *is the start gate satisfied*, never *is jasper-voice
-running* — see ``jasper.voice.input_presence``.
-
-* a **local** microphone, owned by ``jasper-aec-reconcile``;
-* an **accessory** microphone, owned by ``jasper-accessory-reconcile`` and
-  published as ``JASPER_MANUAL_MIC_SOURCES``
-  (``jasper.accessories.mic_env``).
-
-The gate marker is the AND of their absences, and the AEC reconciler derives it
-from both. This module is the single *reader*: every status surface — the
-doctor, ``/state``, the ``/system`` dashboard — should call
-``read_mic_presence()`` and *display* the result rather than independently
-re-probing ALSA / ``lsusb`` / PortAudio. That keeps "no microphone" a single
-coherent fact instead of a scatter of contradicting checks.
-
-Three layers, kept strictly separate so the next microphone needs no change here:
-
-* **Input availability is generic** — driven by the gate marker.
-  ``present`` is true whenever the reconciler has *not* parked voice, regardless
-  of mic type or which half satisfied it. (Driving availability off the XVF
-  profile would report a working non-XVF mic as "absent" — the bug this
-  separation exists to prevent.)
-* **Accessory sources are read from their owner's published file** — never from
-  BlueZ and never from ``os.environ``. ``accessory_sources`` says *what push-to-
-  talk inputs exist*; it deliberately does not claim anything about the local
-  mic, because this module has no local probe. The doctor's ``mic ALSA card`` /
-  ``mic capture`` checks own that half: they probe the device and use
-  ``accessory_present`` to decide whether a missing local mic is a *failure* or
-  an expected push-to-talk-only box. **This record has no such sibling**: it
-  is itself and nothing else, so it cannot separate "no local mic + remote
-  paired" from "healthy non-XVF local mic + remote paired" either. ``summary``
-  says so in place rather than implying a distinction the data does not
-  carry; a consumer that needs the local half must read the doctor.
-* **XVF detail is enrichment** — the reconciler also publishes an XVF-specific
-  runtime profile to ``/run/jasper-mic-profile/xvf3800.json`` (schema:
-  ``xvf3800.RuntimeProfile``). When the present mic is a detected XVF, that
-  enriches the record (card, channels, chip-AEC capability). A present non-XVF
-  mic simply has no enrichment; the per-device doctor checks report its
-  specifics. Enrichment stays XVF-specific until a second mic family needs
-  its own — presence already does not care.
+Presence comes only from the reconciler-owned gate marker, never from an XVF
+probe (that would call a working non-XVF mic absent). Accessory sources come
+from their owner's file, never BlueZ or ``os.environ``. This record cannot tell
+"no local mic" from "local mic" when a remote is paired; the doctor owns the
+local half. XVF fields are enrichment only. See ADR-0139 and ADR-0233.
 """
 from __future__ import annotations
 

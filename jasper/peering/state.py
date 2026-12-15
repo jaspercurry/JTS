@@ -4,45 +4,10 @@
 
 """Pure state machine for multi-device wake arbitration.
 
-The state machine has zero I/O. It accepts timestamped events
-(local wake, peer message received, timer tick) and emits a list
-of Actions describing what the caller should do (broadcast a
-WAKE message, send a CLAIM, ask voice to begin a session, etc.).
-
-This split — pure state, side-effectful caller — makes the machine
-testable with synthetic event sequences (see test_peering_state.py)
-and lets us iterate on the policy without touching socket code.
-
-States (one PeerState enum):
-
-  IDLE        steady state; no in-flight wake. Ready to receive a
-              local wake or see a peer take one.
-  CANDIDATE   local wake just fired; collecting peer WAKE messages
-              for `arb_window_ms`. Once the window closes (timer
-              tick), apply the ranking function and transition to
-              either WINNER or LOSER.
-  WINNER      we won the arbitration. Caller should send CLAIM and
-              tell voice to begin the turn. Transitions to ACTIVE
-              when voice confirms the session opened.
-  ACTIVE      a session is live. Send HEART every 1 s; on session
-              end, send END and return to IDLE.
-  SUPPRESSED  a foreign peer is active (we saw their CLAIM or
-              SESSION_HEARTBEAT). Local wakes below the break
-              threshold stand voice down instead of opening a
-              session. Returns to IDLE when the foreign session
-              ends or the heartbeat times out.
-
-Design notes:
-
-  - All time is monotonic-seconds (float). The caller passes `now`
-    on every event so the state machine never reads the clock
-    itself — tests can drive time without monkey-patching.
-  - The state machine doesn't know about Python asyncio. It returns
-    Actions; the daemon code translates them into multicast sends,
-    UDS commands, and timer scheduling.
-  - There is no leader election. There is no consensus protocol.
-    Each peer runs this same state machine independently against
-    the same multicast stream and reaches the same outcome.
+No I/O and no clock reads: the caller passes monotonic ``now`` seconds on
+every event and turns the returned Actions into sends and timers. Every peer
+runs it on the same multicast stream and must reach the same outcome; there
+is no leader election. See ADR-0127.
 """
 from __future__ import annotations
 
