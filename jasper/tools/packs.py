@@ -2,26 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Capability-pack registry (Pattern 2 — registry, not typed Config).
+"""Capability-pack registry: one typed ``ToolDeps`` bundle, not a DI container.
 
-`_build_registry` in jasper/voice/daemon_main.py builds one `ToolDeps`
-bundle and hands it to `register_packs`, which WALKS the ordered
-TOOL_PACKS tuple below — mirroring jasper.transit.active_transit's
-per-provider guard so one broken pack contributes no tools instead of
-crashing the daemon.
-
-The order of TOOL_PACKS is load-bearing: models over-rely on tool
-ordering. tests/_tool_pack_contract.py's PACK_ORDER and
-EXPECTED_TOOL_NAMES pin the pack order and the full shipped tool set;
-test_tool_packs_registry.py asserts against them.
-
-This is NOT a DI container. `deps` (`ToolDeps`) is the one typed bundle
-every pack's `gate`/`build` reads. Ordinary tools own no connection pool,
-so there is deliberately NO managed-result / aclose lifecycle here (that
-lives in jasper.transit.ActiveTransit for the one subsystem that needs
-it). A capability pack is the copyable contributor boundary: metadata,
-setup gate, runtime builder, tool definitions/executors, and catalog
-grouping live together here.
+The ``TOOL_PACKS`` order is load-bearing (models over-rely on tool order);
+``tests/_tool_pack_contract.py`` pins it. One broken pack contributes no tools
+instead of crashing the daemon. Packs have no ``aclose`` lifecycle because
+ordinary tools own no connection pool. See ADR-0338.
 """
 from __future__ import annotations
 

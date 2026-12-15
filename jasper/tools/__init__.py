@@ -2,38 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Voice-tool registry + per-provider schema serializers.
+"""Voice-tool registry and per-provider schema serializers.
 
-Tool factories under ``jasper.tools.*`` may return either explicit
-``Tool(ToolDefinition(...), PythonExecutor(...))`` objects or decorated
-``@tool(...)`` callables. The decorator is ergonomic sugar for that same
-provider-neutral ``ToolDefinition`` plus ``PythonExecutor`` boundary; the
-registry then serializes the definition to the provider-specific shape:
-
-- ``function_declarations()`` — Gemini's ``Tool(function_declarations=[...])``
-- ``openai_tools()`` — OpenAI Realtime's flat
-  ``{type: "function", name, description, parameters}``. Grok's
-  voice agent inherits this shape unchanged.
-
-The rich ``ToolDefinition.description`` (or a decorated callable's full
-cleaned docstring) is the human source of truth. The LLM-facing
-description is ``Tool.model_facing_description()``: user override first,
-then an optional short ``llm_description``, then the rich description as
-the default. Per-tool conditional rules — when to call, when NOT to call,
-response shape, voice-answer style — must still be preserved in whichever
-text the model sees. Engineer-only notes (implementation details, TODOs)
-belong in ``#`` comments or this module docstring, NOT in tool
-descriptions.
-
-Prompt-injection seam (see below): ``fence_untrusted`` wraps attacker-controllable
-third-party text, ``UntrustedContentMonitor`` tracks the taint window, and
-each ``Tool`` carries declarative ``untrusted_output`` / ``consequential``
-risk flags (set via ``@tool(...)`` or ``ToolDefinition``) as metadata surfaced
-in the manifest and catalog — not extra prompt text and not a permission
-boundary (ADR-0338). A tool that returns third-party text declares
-``untrusted_output``, fences its output, and arms the taint window (gmail and
-calendar do all three). A tool that takes a real-world action declares
-``consequential``.
+Per-tool rules live in the model-facing description (ADR-0155); engineer-only
+notes go in ``#`` comments. The ``untrusted_output`` and ``consequential`` risk
+flags are manifest metadata, not prompt text and not a permission boundary:
+a tool that returns third-party text fences it and arms the taint window.
+See ADR-0157 and ADR-0338.
 """
 from __future__ import annotations
 

@@ -2,25 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Spotify playlist URL/URI normalisation.
+"""Spotify playlist URL and URI normalisation to ``spotify:playlist:<id>``.
 
-Users paste links from Spotify desktop's Share → Copy link, which
-yields shapes like:
-
-    https://open.spotify.com/playlist/37i9dQZEVXcAAAAAAAAAA?si=abc
-    https://open.spotify.com/intl-pt/playlist/37i9dQZEVXcAAAAAAAAAA
-    spotify:playlist:37i9dQZEVXcAAAAAAAAAA
-    37i9dQZEVXcAAAAAAAAAA
-
-`parse_playlist_uri` reduces all of these to the canonical
-`spotify:playlist:<id>` URI that the Web API accepts in
-`start_playback(context_uri=...)`. Everything else returns None.
-
-Spotify playlist IDs are 22-char base62 (`[A-Za-z0-9]{22}`). The
-algorithmic ones (Discover Weekly, Daily Mix N, Release Radar) use
-the same ID shape, just with reserved prefixes — `37i9dQZE…` for
-personalized, `37i9dQZF…` for editorial. We don't need to
-discriminate; the URI flows straight to start_playback either way.
+Playlist IDs are 22-char base62; algorithmic playlists use the same shape, so
+they need no special case.
 """
 from __future__ import annotations
 

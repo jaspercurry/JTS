@@ -2,39 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bonded-leader CamillaDSP regeneration + solo restore — the grouping
-reconciler's config-apply arm (Increment 5).
+"""Bonded-leader CamillaDSP apply and solo restore for the grouping reconciler.
 
-On bond form, the LEADER's one CamillaDSP must switch from the solo Ring B
-sink to the snapserver pipe (the shared-stream producer); on disband it
-must switch back. This module owns both moves, reusing the
-SAME machinery as the wizards so the three apply paths cannot drift:
-
-  - the saved sound profile + settings (``load_profile`` /
-    ``load_sound_settings`` / ``output_trim_db``) — the persisted truth,
-    no wizard involvement;
-  - room-PEQ preservation from the ACTIVE config
-    (``extract_room_peqs_from_config``), with the same custom-config
-    refusal as ``/sound`` (a hand-rolled config is never silently
-    rewritten);
-  - the ONE member policy (``member_camilla_kwargs``) for the
-    pipe/rate_adjust transforms;
-  - the shared validated apply engine (``apply_dsp_config``) and the
-    glitch-free ``set_config_file_path`` swap.
-
-UNWIND LADDER (restore_solo_config): the prior solo config path is
-stashed at bond-apply time (persistent — a bond survives reboots, so
-``/run`` would lose it); restore prefers the stash, falls back to
-re-emitting a solo config from the saved profile when the stash is
-missing or its file is gone, and is a NO-OP when there is nothing to
-restore (the common solo reconcile must not churn CamillaDSP). The
-stash is cleared only after a successful restore, so a failed attempt
-(CamillaDSP down) retries on the next reconcile.
-
-All entry points are fail-LOUD (they raise; the reconciler catches,
-logs ``event=multiroom.reconcile.camilla_*``, and continues managing
-units — the doctor's ``leader pipe`` check + grouping runtime health
-surface the unapplied state).
+The solo config path is stashed persistently at bond time, because a bond
+survives reboots. Restore with nothing to restore is a no-op, so a solo
+reconcile never churns CamillaDSP; the stash is cleared only after a restore
+succeeds. A hand-rolled CamillaDSP config is never rewritten. Entry points
+raise; the reconciler logs ``camilla_failed`` and keeps managing units.
 """
 from __future__ import annotations
 

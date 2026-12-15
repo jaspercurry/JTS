@@ -2,19 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Single owner of local-source availability/enabled/effective status.
+"""Single owner of local-source availability, enabled and effective status.
 
-Everything that answers "is this source installed, parked by the grouping
-role, effectively on, or blocked from turning on" for the four
-local music sources (AirPlay, Bluetooth, Spotify Connect, USB Audio Input)
-lives here. The /sources/ wizard (``jasper.web.sources_setup``) and
-jasper-control's mux-status augmenter (``jasper.control.handlers.volume``)
-both consume it; neither owns it, so control no longer has to reach into a
-web module private to learn per-source availability.
-
-``read_source_status()`` is a WIRE FORMAT: it is exactly the JSON body
-``GET /state`` on the /sources/ wizard sends, and the shape jasper-control's
-mux-status augmenter reads ``available``/``enabled`` out of.
+``read_source_status()`` is a wire format: the exact JSON body of the
+``/sources/`` wizard's ``GET /state``, and the shape jasper-control's
+mux-status augmenter reads ``available`` and ``enabled`` from.
 """
 from __future__ import annotations
 
@@ -320,7 +312,7 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
     usbsink_main_active = unit_active(records_map.get(USBSINK_UNIT))
     # Host-visible audio device presence is the uac2 ALSA card, NOT gadget-unit
     # activity: the composite gadget can outlive audio (it also carries the USB
-    # management network), so its being active no longer implies audio is
+    # management network), so its being active does not imply audio is
     # advertised. The card exists iff the uac2 function is composed.
     usbsink_card_present = uac2_card_present()
     usbsink_starting = unit_activating(records_map.get(USBSINK_UNIT))

@@ -2,14 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HID device handler.
+"""HID device handler: classic HID (0x1124) or BLE HID over GATT (0x1812).
 
-Matches devices advertising either classic HID (0x1124) or BLE HID
-over GATT (0x1812). The heavy lifting is already done by `jasper-input`
-(the evdev bridge from Phase A) — once bluez `Connect()`s the device,
-the kernel exposes it under `/dev/input/event*` and the bridge's pyudev
-watcher opens it automatically. So this handler is mostly a no-op; it
-just yields status events so the user sees progress in the UI.
+Mostly a no-op: once BlueZ connects the device, the kernel exposes an evdev
+node and ``jasper-input``'s udev watcher opens it. The handler only yields
+status events for the UI.
 """
 from __future__ import annotations
 

@@ -3,13 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The speaker-wide fan-in view: jasper-fanin's STATUS shaped into the fixed,
-source-neutral block the audio-health composer reads as the AirPlay
-collector's ``snapshot()["current"]["fanin"]``.
+source-neutral block the audio-health composer reads.
 
-Every declared music source gets an input slot, and the output ring, TTS lane
-and host clock ride along, so the view serves every source, not only AirPlay.
-:class:`~jasper.control.airplay_health.AirPlayHealthSampler` composes one and
-records its ``fanin_airplay_xrun`` events in the AirPlay event bucket.
+Every declared music source gets an input slot, so the view serves every
+source, not only AirPlay.
 """
 from __future__ import annotations
 

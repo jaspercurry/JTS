@@ -408,7 +408,7 @@ def _round_levels(levels: Sequence[float] | None) -> list[float | None] | None:
 
 
 async def _camilla_status(*, host: str, port: int) -> dict[str, Any]:
-    from jasper.audio_control.camilla import CamillaController  # lazy: test patch boundary (tests/test_control_server_system.py)
+    from jasper.camilla.client import CamillaController  # lazy: test patch boundary (tests/test_control_server_system.py)
 
     status: dict[str, Any] = {
         "main_volume_db": None,

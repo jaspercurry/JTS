@@ -2,33 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""TTS generation + content-addressable caching for audio cues.
+"""TTS generation and content-addressed caching for audio cues (24 kHz WAV).
 
-Lifecycle:
-  - `cue_hash(cue, hostname, voice, model)` derives the expected
-    filename component from everything that should bust the cache
-    (template text, hostname substitution, voice, model, audio
-    format). `model` is the backend's ACTUAL synthesis model
-    (`backend_model(backend)`), not a constant — so flipping
-    `JASPER_GEMINI_TTS_MODEL` (or a provider TTS default) re-bakes.
-  - `write_cue(...)` calls the generator, writes a 24 kHz WAV at
-    `<sounds_dir>/<slug>-<hash>.wav`, and returns the path.
-
-A TTS backend (`GeminiTTSGenerator` / `OpenAITTSGenerator` /
-`GrokTTSGenerator`) is an injectable interface so tests can swap in
-a deterministic fake without hitting the network. The factory at
-`jasper.cues.factory.build_cue_tts_backend` picks one to match the
-active `JASPER_VOICE_PROVIDER` so cue audio comes from the same
-provider that drives the live conversation — no Gemini round-trips
-when the user is on OpenAI Realtime, and vice versa. It's called from
-`jasper.voice.daemon_main._build_cues_manager`, which builds the whole
-`AudioCueManager` and is called from `run()` at daemon startup.
-
-`ChimeTTSGenerator` is the fourth backend: provider-free, used by
-`jasper.cues.factory.build_env_cue_manager` when no provider backend
-can be built at all (no `JASPER_VOICE_PROVIDER` chosen yet) so a
-genuinely fresh box still has audible park cues (AGENTS.md
-non-negotiable 6, issue #4814).
+The cache hash covers the template text, hostname, voice, audio format and the
+backend's actual synthesis model, so a model change re-bakes every cue.
+``ChimeTTSGenerator`` needs no provider, so a box with no voice provider still
+has audible park cues (non-negotiable 6, issue #4814).
 """
 from __future__ import annotations
 

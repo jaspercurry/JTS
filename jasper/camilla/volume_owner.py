@@ -16,12 +16,12 @@ level a caller derives arrives as an argument to
 :meth:`VolumeOwner.acquire_level`.
 
 **One confirm tolerance, and it is not minted here.**
-:data:`~jasper.platform.volume_latch.READBACK_TOLERANCE_DB` via
-:func:`~jasper.platform.volume_latch.fader_matches` is the repo's one
+:data:`~jasper.camilla.volume_latch.READBACK_TOLERANCE_DB` via
+:func:`~jasper.camilla.volume_latch.fader_matches` is the repo's one
 *"do these two fader dB values agree?"* test. This module consumes it.
 
 **The 0 dB ceiling is NOT this module's.** ``devices.volume_limit`` stays
-``0.0`` and ``jasper.audio_control.camilla._coerce_main_volume_db`` clamps every positive
+``0.0`` and ``jasper.camilla.client._coerce_main_volume_db`` clamps every positive
 write; the owner sits BEHIND that door as its only caller, never as its
 exception. It refuses only *non-finite* numbers, which is arithmetic integrity,
 not a safety clamp.
@@ -32,7 +32,7 @@ ramps over 400 ms.
 
 **Doors are injected and must not raise.** The setter and getter are the
 holder's to bind, and the contract is
-:data:`~jasper.platform.volume_latch.FADER_IO_ERRORS`'s: report failure,
+:data:`~jasper.camilla.volume_latch.FADER_IO_ERRORS`'s: report failure,
 never raise a transport error. A claim's ledger entry unwinds on ANY escape, so
 a holder that breaks the contract loses its claim rather than stranding one.
 
@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, AsyncIterator, Awaitable, Callable
 
-from jasper.platform.volume_latch import (
+from jasper.camilla.volume_latch import (
     FADER_IO_ERRORS,
     READBACK_TOLERANCE_DB,
     fader_matches,
@@ -165,7 +165,7 @@ class VolumeOwner:
     bound with ``best_effort=True``, so every write passes
     ``_coerce_main_volume_db``'s clamp and no transport error escapes into the
     arbitration. Injection rather than a controller import keeps
-    ``jasper.audio_control.camilla`` out of this module's imports, so camilla can import it
+    ``jasper.camilla.client`` out of this module's imports, so camilla can import it
     without a cycle.
 
     There is no tolerance knob: ``READBACK_TOLERANCE_DB`` is the repo's one
@@ -360,8 +360,8 @@ class VolumeOwner:
         EVERY exit an acquire did not complete — a refusal, a cancellation, or a
         raise from the injected door. That last one this owner cannot prevent:
         ``CamillaUnavailable`` is not in
-        :data:`~jasper.platform.volume_latch.FADER_IO_ERRORS`, and naming
-        it would mean importing ``jasper.audio_control.camilla``, which imports this module.
+        :data:`~jasper.camilla.volume_latch.FADER_IO_ERRORS`, and naming
+        it would mean importing ``jasper.camilla.client``, which imports this module.
         The pop is synchronous and cannot fail, so the ledger is correct before
         anything is awaited.
 
@@ -472,7 +472,7 @@ class VolumeOwner:
         """Put the fader on ``target_db`` and prove it, writing only if needed.
 
         READ, then delegate to
-        :func:`~jasper.platform.volume_latch.set_and_confirm_volume`. The
+        :func:`~jasper.camilla.volume_latch.set_and_confirm_volume`. The
         pre-read earns two things:
 
         **Arbitration is not churn.** Every claim change re-derives the whole
@@ -569,7 +569,7 @@ def install_volume_owner(owner: VolumeOwner | None) -> None:
     from — the ``/sound/`` floor-tone audition, the crossover level lease and
     the measurement volume guard run inside socket-activated wizards whose
     request handlers are reached from a router. This is the same split
-    ``jasper.audio_control.camilla.set_canonical_target_db_provider`` draws, for the same
+    ``jasper.camilla.client.set_canonical_target_db_provider`` draws, for the same
     processes.
 
     ``tests/conftest.py``'s ``_isolate_process_volume_owner`` puts a

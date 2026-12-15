@@ -2,20 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Multiroom grouping reconciler — the root oneshot.
+"""Multiroom grouping reconciler: the root ``Type=oneshot`` behind
+``jasper-grouping-reconcile.service``.
 
-Single writer of the snapcast unit state. ``main()`` is the ordered systemd
-ExecStart entrypoint: reads the wizard-owned GroupingConfig
-(``jasper.multiroom.config``), applies the pure plan from
-``jasper.multiroom.reconcile_plan``, and drives the real systemctl/CamillaDSP
-convergence. An enabled-but-INVALID config runs neither unit (never bring up
-a broken bond).
-
-After its role/data-plane work lands it hands the role to the canonical source
-coordinator. Grouping never starts or stops source resources itself.
-
-jasper-grouping-reconcile.service is Type=oneshot — there is no resident
-process here.
+Single writer of the snapcast unit state. An enabled but invalid config runs
+neither unit, so a broken bond never comes up. Grouping never starts or stops
+source resources; it hands the role to the source coordinator.
 """
 
 from __future__ import annotations
@@ -36,7 +28,7 @@ from typing import Any
 from jasper.platform import atomic_io
 from jasper.platform.env_file import parse_env_mapping, read_env_file_text
 from jasper.service_state import tts_routing as _tts_routing
-from jasper.audio_control.camilla import CamillaUnavailable
+from jasper.camilla.client import CamillaUnavailable
 from ..control import restart_broker
 from jasper.dsp_control.dsp_apply import DspApplyError
 from jasper.platform.env_load import (

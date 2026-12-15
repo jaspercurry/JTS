@@ -611,7 +611,7 @@ class Config:
     # OWN env keys in build_client(env), so adding a city/mode needs no edit
     # here. The doctor + voice-eval read the same env keys directly.
 
-    # Home Assistant integration. The /ha wizard (PR 2) writes
+    # Home Assistant integration. The /ha wizard writes
     # /var/lib/jasper-intsecrets/home_assistant.env with these values; daemon picks
     # them up via systemd EnvironmentFile. URL is the base of the HA
     # install (e.g. "http://homeassistant.local:8123"); token is a

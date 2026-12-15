@@ -2,30 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build + write the /run/jasper/tools.json catalog the /assistant/tools/ wizard reads.
+"""Builds ``/run/jasper/tools.json``, the catalog the ``/assistant/tools/`` wizard reads.
 
-jasper-voice owns this file: it enumerates EVERY first-party tool (via
-gate-satisfying sentinel deps — the same pattern as
-tests/test_tool_manifest.py::_full_registry), knows the LIVE registry
-(configured + enabled) and the user's disabled-set, and computes each
-tool's status by set membership. The socket-activated /assistant/tools/ wizard only
-READS this JSON; it never imports jasper.tools (the transit lazy-import
-lesson — keep the wizard light).
-
-status:
-  "active"      backend configured AND user-enabled (in the live registry)
-  "off"         backend configured but user-DISABLED
-  "needs_setup" exists in the codebase but backend not configured
-
-Status subtlety: "configured" = name in the live registry OR in the
-disabled-set. A tool whose backend isn't configured can't be in the live
-registry; but a *disabled* tool also isn't in it. The disabled-set is
-what separates "configured-but-off" from "needs_setup": if the user
-explicitly disabled it, its backend must have been configurable, so
-"off". Edge case — a tool BOTH unconfigured AND in the disabled-set (user
-disabled it, then removed the backend config) renders "off"; re-enabling
-surfaces "needs_setup" on the next catalog write after a restart.
-Acceptable.
+jasper-voice owns the file; the wizard only reads it and never imports
+``jasper.tools``, which keeps it light. "Configured" means in the live registry
+or in the disabled set. Known edge: a tool that is disabled and then loses its
+backend config shows "off" until a re-enable and restart.
 """
 from __future__ import annotations
 

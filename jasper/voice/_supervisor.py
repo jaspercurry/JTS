@@ -4,15 +4,10 @@
 
 """The voice connection reconnect supervisor, shared by every provider.
 
-Every `LiveConnection` implementation drives the same loop from here:
-the supervisor task, its reconnect run with backoff, transient/terminal
-exception classification and the once-per-outage escalation
-announcement. The generic retry schedule lives in :mod:`jasper.platform.backoff`
-so non-voice subsystems do not depend on this private module.
-
-Providers differ only in what a failed attempt costs them in session
-state, and that difference goes through
-`BaseLiveConnection._on_reconnect_attempt_failed`.
+The generic retry schedule lives in ``jasper.platform.backoff`` so other
+subsystems do not depend on this private module. Providers differ only in
+what a failed attempt costs in session state, through
+``BaseLiveConnection._on_reconnect_attempt_failed``.
 """
 from __future__ import annotations
 

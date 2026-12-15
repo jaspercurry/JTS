@@ -12,7 +12,7 @@ import pytest
 
 from jasper.service_state import audio_runtime_settings as audio_settings
 from jasper.audio_control import audio_runtime_plan
-from jasper.audio_control.camilla import CamillaUnavailable
+from jasper.camilla.client import CamillaUnavailable
 from jasper.cli.doctor import (
     _shared,
     audio_runtime_camilla,

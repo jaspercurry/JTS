@@ -22,7 +22,7 @@ from typing import Literal
 
 from jasper import transit
 from jasper.voice.mic_capture import MicCapture
-from jasper.audio_control.camilla import CamillaController
+from jasper.camilla.client import CamillaController
 from jasper.voice.config import Config
 from jasper.service_state.google_creds import build_google_clients
 from jasper.tools.google_routes import build_google_routes_client

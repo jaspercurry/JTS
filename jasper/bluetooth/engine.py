@@ -2,20 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pair state machine.
+"""Bluetooth pair state machine: pair, trust, connect, then the class handler.
 
-One generic flow regardless of device class:
-
-  pair → trust → connect → handler
-
-Async generator yielding StatusEvent dicts; the web layer streams them
-over SSE. Per-class behaviour is dispatched through `handlers.pick()`.
-
-Designed to be run inside one long-lived `BluetoothEngine` instance
-on the daemon. Each `pair(mac)` call is independent. Pairing
-authorization is owned by the JTS no-code default agent, which is not
-always running — a low-memory deploy parks bt-agent.service for the
-length of its build.
+Each ``pair(mac)`` call is independent. Pairing authorization belongs to the
+no-code default agent, which is not always running: a low-memory deploy parks
+``bt-agent.service`` while it builds.
 """
 
 from __future__ import annotations

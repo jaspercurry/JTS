@@ -2,23 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Protocol-level liveness supervisor for shairport-sync (the
-protocol-liveness rung of ADR-0487).
+"""Protocol-level liveness supervisor for shairport-sync (a listed wedge
+detector in ADR-0487).
 
-shairport-sync's AP2 control plane occasionally wedges: the process
-stays alive, mDNS still advertises, MPRIS still answers, but new
-AirPlay SETUPs hang after `accept()`. `Restart=always` is blind to
-this; an external liveness probe must detect it.
-
-This supervisor talks RTSP `OPTIONS *` to localhost:7000 on a
-cadence. After a confidence threshold of consecutive failures, gated
-on "no active session", it restarts shairport-sync + nqptp — the same
-units the manual fix already touches.
-
-A deliberately disabled unit is not a wedge: when the household turns
-AirPlay off at /sources/ (`systemctl is-enabled` reports disabled or
-masked), failing probes idle the supervisor instead of counting toward
-a restart. Re-enabling resumes supervision on the next tick.
+An AP2 wedge leaves the process, mDNS and MPRIS alive while new SETUPs hang,
+so ``Restart=always`` cannot see it. Restarts happen only after consecutive
+RTSP ``OPTIONS`` failures with no active session. A unit the household
+disabled is not a wedge: failing probes then idle the supervisor.
 """
 from __future__ import annotations
 

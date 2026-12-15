@@ -1090,7 +1090,7 @@ class FakeCamillaMetrics:
 def test_state_audio_metrics_sanitize_non_finite_values(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
-    import jasper.audio_control.camilla as camilla_mod
+    import jasper.camilla.client as camilla_mod
 
     base, _ = server_with_coordinator
     state_path = tmp_path / "speaker_volume.json"
@@ -1125,7 +1125,7 @@ def test_state_audio_metrics_publish_every_playback_channel(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
     """#2668: a 4-output active-crossover box must publish four levels."""
-    import jasper.audio_control.camilla as camilla_mod
+    import jasper.camilla.client as camilla_mod
 
     base, _ = server_with_coordinator
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "speaker_volume.json"))
@@ -1279,7 +1279,7 @@ def test_state_camilla_probe_times_out_fail_soft(
     stalled) must not hang /state: the camilla probe self-bounds and its
     section reports null, while the rest of the aggregate still resolves
     — the same fail-soft contract its sibling probes already honor."""
-    import jasper.audio_control.camilla as camilla_mod
+    import jasper.camilla.client as camilla_mod
     import jasper.control.state_aggregate as sa
 
     class HangingCamilla:
@@ -1323,7 +1323,7 @@ async def test_state_aggregate_budget_fails_loud_on_runaway_probe(
     budget converts the hang into a logged failure (the handler turns it
     into a 502) rather than parking a bounded worker forever — so an
     overload can't manufacture a system-supervisor reboot via a wedged /state."""
-    import jasper.audio_control.camilla as camilla_mod
+    import jasper.camilla.client as camilla_mod
     import jasper.control.state_aggregate as sa
 
     class HangingCamilla:

@@ -10,10 +10,7 @@
 # yet wired", "until the reconciler lands", "today X happens", "no
 # writer for Y yet") is a claim about a moment in time. Once a later
 # PR lands the described change, the sentence goes stale silently —
-# nobody's task is "notice this comment quietly became false." See
-# the 2026-08 wide-output-path incident that
-# motivated this script and the rule it backs — the story lives
-# there, not here, so it can't drift out of sync between the two.
+# nobody's task is "notice this comment quietly became false."
 #
 # This is advisory, not a CI gate: a normal run always exits 0, and a
 # match is a hypothesis to check by hand, not a confirmed defect —

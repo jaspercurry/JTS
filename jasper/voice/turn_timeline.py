@@ -4,13 +4,9 @@
 
 """jasper-voice's per-turn latency timeline: when each stage happened.
 
-Owns the in-flight turn's stage stamps, the anchor they are measured from
-(wake fire time, or the manual turn's own clock), the wake-event id the
-stamps belong to and the last COMPLETE turn's published deltas. Turns a
-turn into one `event=turn.timeline` line plus `/state.voice.last_turn_ms`.
-
-`WakeLoop` builds one at construction time, stamps stages from its hot
-paths, and reads the public attributes directly for `session_status`.
+Stamps are anchored to the wake fire time, or to the manual turn's own clock.
+Only a complete turn publishes its deltas (``event=turn.timeline`` and
+``/state.voice.last_turn_ms``).
 """
 
 from __future__ import annotations
