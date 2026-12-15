@@ -63,6 +63,7 @@ from jasper.playback_state.install_profile import (
     read_install_profile,
 )
 from . import household_credential
+from . import reboot_record
 from . import restart_broker
 from . import state_aggregate as _state_aggregate
 from . import volume_ops as _volume_ops
@@ -807,6 +808,7 @@ def _start_companion_services() -> Any:
     # non-fatal (logged): callers fall back to their fail-soft "restart didn't
     # happen, logged" behaviour.
     restart_broker_server = restart_broker.start_broker()
+    reboot_record.take_over()
     # Multi-device peering daemon. The coroutine always starts; it reads
     # /var/lib/jasper/peering.env and returns immediately (no multicast
     # socket) when JASPER_PEERING=off — the default. The /sound/pair/

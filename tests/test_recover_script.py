@@ -265,6 +265,28 @@ def test_sweep_retires_the_record_of_a_unit_active_for_a_minute(
     assert (f"event=recovery.recovered unit={MUX}" in result.stderr) is retired
 
 
+def test_open_parks_and_counts_follow_a_park_through_recovery(box: Box):
+    assert park_record.open_parks() == []
+    assert park_record.recovery_counts() == park_record.RecoveryCounts()
+    box.unit(MUX, "failed")
+    box.run("--sweep")
+    box.run("--sweep")
+    (box.root / "park" / f"{CAMILLA}.json").write_text('{"unit":"x"')
+
+    assert park_record.open_parks() == [
+        park_record.OpenPark(unit=CAMILLA, status="unintelligible"),
+        park_record.OpenPark(unit=MUX, status="present", kind="crash",
+                             parked_utc=box.record(MUX)["parked_utc"], retries=2, cue="none"),
+    ]
+    box.unit(MUX, "active", active_for_s=60)
+    box.run("--sweep")
+
+    assert [p.unit for p in park_record.open_parks()] == [CAMILLA]
+    assert park_record.recovery_counts() == park_record.RecoveryCounts(
+        parked=1, retried=2, recovered=1,
+    )
+
+
 def test_sweep_drops_the_record_of_a_retired_unit(box: Box):
     box.unit(MUX, "failed")
     box.run("--sweep")
