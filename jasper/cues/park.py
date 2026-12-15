@@ -9,8 +9,8 @@ import asyncio
 import logging
 import os
 
-from jasper.runtime.tts_playout import TtsPlayout
-from jasper.service_state.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
+from jasper.voice.tts_playout import TtsPlayout
+from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from .factory import build_env_cue_manager
 
 # Keep cue failures within systemd's startup deadline.

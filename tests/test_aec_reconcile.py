@@ -36,7 +36,7 @@ from jasper.voice.mic_presence import (
 )
 from jasper.mics import xvf3800
 from jasper.multiroom.tts_route import VOICE_PARK_ENV
-from jasper.service_state.tts_routing import OUTPUTD_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
+from jasper.fanin.tts_routing import OUTPUTD_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from jasper.audio_routes.usb_mic import (
     USB_MIC_RAW_XVF_LEG,
     read_usb_mic_leg,

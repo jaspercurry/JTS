@@ -26,7 +26,7 @@ from jasper.service_state.location_state import (
 from ..mics.xvf3800 import CHIP_AEC_ENABLED_ENV
 from ..chip_aec.health import AlignmentHealth
 from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
-from jasper.runtime_config.assistant_loudness import (
+from jasper.voice.assistant_loudness import (
     DEFAULT_PROFILE_PATH as DEFAULT_ASSISTANT_LOUDNESS_PROFILE_PATH,
 )
 from ..identity.speaker_name import runtime_name as _speaker_runtime_name
@@ -34,7 +34,7 @@ from jasper.service_state.google_creds import registry_path as google_registry_p
 from jasper.service_state.google_oauth import resolved_google_redirect_uri
 from ..identity.reader import resolve_hostname
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
-from jasper.service_state.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
+from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from jasper.service_state.usage import (
     DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER,
     DEFAULT_DAILY_SPEND_CAP_USD,

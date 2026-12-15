@@ -26,8 +26,8 @@ if TYPE_CHECKING:
 from jasper.platform import flight_recorder
 from .. import transit
 from jasper.voice.mic_capture import InputDeviceUnavailable, make_mic_capture
-from jasper.runtime.tts_playout import TtsPlayout
-from jasper.runtime_config.assistant_loudness import active_voice_identity, ensure_seed_profile
+from jasper.voice.tts_playout import TtsPlayout
+from jasper.voice.assistant_loudness import active_voice_identity, ensure_seed_profile
 from jasper.camilla.client import (
     CamillaController,
     set_canonical_target_db_provider,

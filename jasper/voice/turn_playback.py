@@ -11,7 +11,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import AsyncGenerator, Awaitable, Callable
 
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 from jasper.fanin.tts_client import confirmed_tts_flush
 from jasper.platform.log_event import log_event
 from .conversation import WATCHDOG_POLL_SEC
