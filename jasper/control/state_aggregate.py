@@ -28,7 +28,7 @@ from ..fanin.status import (
 )
 from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
 from jasper.audio_control.renderer import PROBE_ORDER
-from jasper.playback_state.source_state import usbsink_direct_audible
+from jasper.playback_state.source_state import spotify_playing, usbsink_direct_audible
 from ..active_speaker.setup_status import read_active_speaker_setup_status
 from jasper.platform.log_event import log_event
 from ..sound.camilla_yaml import BASE_CONFIG_PATH
@@ -337,11 +337,6 @@ def _read_sound_profile() -> dict[str, Any]:
     }
 
 
-def _spotify_playing() -> bool:
-    blob = librespot_state.read(librespot_state.configured_path())
-    return bool(blob.get("playing", False))
-
-
 def _mux_bluetooth_playing(mux_status: dict | None) -> bool:
     """Mux's held BlueZ observation, from the STATUS already in hand, so no
     BlueZ probe runs per request (see ADR-0233 rule 2)."""
@@ -599,7 +594,7 @@ async def get_state(
         mux_status=mux,
         playing={
             Source.AIRPLAY: airplay_playing,
-            Source.SPOTIFY: _spotify_playing(),
+            Source.SPOTIFY: await spotify_playing(librespot_state.configured_path()),
             Source.BLUETOOTH: _mux_bluetooth_playing(mux),
             Source.USBSINK: _usbsink_renderer_playing(fanin),
         },
