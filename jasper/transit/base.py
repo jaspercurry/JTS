@@ -10,7 +10,7 @@ the provider module, wizard-specific code in ``jasper.web.transit_setup``.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
@@ -193,11 +193,6 @@ class TransitProvider(Protocol):
         `from ...subway import SubwayClient`) so importing the discovery layer
         — which the socket-activated /assistant/transit/ wizard does — never drags in the
         voice-runtime stack."""
-        ...
-
-    def make_tools(self, client: object) -> Iterable[Callable[..., object]]:
-        """The provider's voice-tool functions for an already-built client.
-        Lazy-imports its tool factory, same rationale as `build_client`."""
         ...
 
 
