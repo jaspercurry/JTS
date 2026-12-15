@@ -8,7 +8,7 @@ One place that assembles display name, room, mDNS hostname and stable
 peer_id, so consumers stop reconstructing identity ad-hoc.
 
 Room precedence: the identity home (:mod:`jasper.identity.speaker_name`) wins,
-with a legacy fallback to peering's own `JASPER_PEER_ROOM`.
+then the hostname-derived default.
 
 ``read_identity()`` is TOTAL: every field has a safe fallback and it never
 raises.
@@ -42,10 +42,6 @@ PEER_ID_FILE = "/var/lib/jasper/peer_id"
 # owner, so a bare speaker is reachable at the name identity prints.
 DEFAULT_HOSTNAME = DEFAULT_MANAGEMENT_HOSTNAME
 
-# Legacy env var from the pre-identity peering room. Read here only as a
-# fallback so an older install still surfaces a room.
-LEGACY_PEER_ROOM_ENV = "JASPER_PEER_ROOM"
-
 
 @dataclass(frozen=True)
 class SpeakerIdentity:
@@ -76,8 +72,7 @@ def _resolve_room() -> str:
     """Room with identity-home-wins precedence (never raises).
 
       1. identity home — speaker_name.runtime_room()
-      2. legacy peering env — JASPER_PEER_ROOM
-      3. hostname-derived default — speaker_name.default_room()
+      2. hostname-derived default — speaker_name.default_room()
     """
     try:
         room = speaker_name.runtime_room()
@@ -85,10 +80,6 @@ def _resolve_room() -> str:
             return room
     except Exception:  # noqa: BLE001
         logger.debug("identity: runtime_room failed", exc_info=True)
-
-    legacy = os.environ.get(LEGACY_PEER_ROOM_ENV, "").strip()
-    if legacy:
-        return legacy
 
     try:
         return speaker_name.default_room()

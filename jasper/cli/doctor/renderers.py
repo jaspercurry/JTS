@@ -492,17 +492,12 @@ def check_bluetooth_pairing_policy() -> CheckResult:
 
 @doctor_check(label="Spotify auth", needs_cfg=True)
 def check_spotify_cache(cfg: Config) -> CheckResult:
-    """Verify Spotify is authenticated. Prefers the multi-account
-    registry (per-household-member accounts, the modern path) over the
-    legacy single-account cache. Reports OK if either has a usable
-    refresh token. The earlier "cache missing" warning was a false
-    positive on installs using only the multi-account setup."""
+    """Verify a registered Spotify account has a token cache."""
     if not cfg.spotify_enabled:
         return CheckResult(
             "Spotify auth", "skipped", "not configured",
             reason=REASON_SPOTIFY_NOT_CONFIGURED,
         )
-    # Modern path: per-account registry at spotify_accounts_path.
     try:
         from jasper.service_state.accounts import Registry
         registry = Registry.load(cfg.spotify_accounts_path)
@@ -528,18 +523,12 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
             f"caches/. Visit {cfg.spotify_setup_url} to re-link.",
             reason=REASON_SPOTIFY_CACHE_MISSING,
         )
-    # Fall back to legacy single-account cache for installs that
-    # haven't migrated to the multi-account registry.
-    p = Path(cfg.spotify_cache_path)
-    if not p.exists():
-        return CheckResult(
-            "Spotify auth", "ok",
-            f"no accounts registered ({cfg.spotify_accounts_path}) and "
-            f"no legacy cache at {p}. Visit {cfg.spotify_setup_url} to "
-            f"link an account.",
-            reason=REASON_SPOTIFY_CACHE_MISSING,
-        )
-    return CheckResult("Spotify auth", "ok", f"legacy cache at {p}")
+    return CheckResult(
+        "Spotify auth", "ok",
+        f"no accounts registered ({cfg.spotify_accounts_path}). "
+        f"Visit {cfg.spotify_setup_url} to link an account.",
+        reason=REASON_SPOTIFY_CACHE_MISSING,
+    )
 
 @doctor_check(label="Spotify Connect device", needs_cfg=True, probe=True)
 def check_spotify_connect_device(cfg: Config) -> CheckResult:

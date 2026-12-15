@@ -156,7 +156,7 @@ alsa = {
     // format (S32 -> the lane's own width). This is the fan-in ingress
     // hop, NOT the DAC edge: jasper-outputd declares the edge per DAC
     // profile from DacProfile.final_edge_format, which for the Apple
-    // USB-C dongle (APPLE_USB_C_DONGLE in jasper/audio_hardware/dac.py)
+    // USB-C dongle (APPLE_USB_C_DONGLE in jasper/output/dac.py)
     // is S24_3LE, not S16_LE.
     output_format = "S32";
     // Pinned for the same reason as output_rate/output_format above. 5.0

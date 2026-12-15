@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.audio_hardware.dac import (
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
     HIFIBERRY_DAC8X_STUDIO_ID,
@@ -20,7 +20,7 @@ from jasper.audio_hardware.dac import (
     MixerControl,
     profile_for_card_label,
 )
-from jasper.audio_hardware.hat_eeprom import HatEeprom
+from jasper.output.hat_eeprom import HatEeprom
 from jasper.cli.doctor import audio
 from jasper.audio_routes import output_hardware
 from jasper.audio_routes.output_hardware import (

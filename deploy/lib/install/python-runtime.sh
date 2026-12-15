@@ -77,32 +77,6 @@ PY
     return 1
 }
 
-# Delete this function and both its calls once every box's JASPER_INSTALL_AT in /var/lib/jasper/build.txt is past the release that retired the ESP32 accessory stack.
-retire_esp32_accessory_python_packages() {
-    # Editable installs add/update requirements but pip does not prune
-    # dependencies that disappear from pyproject.toml. Remove the retired
-    # firmware/onboarding stack and the transitive packages that vanished
-    # from uv.lock, including an operator-installed PlatformIO in JTS's own
-    # venv. This never touches ~/.platformio or any system Python.
-    local -a retired_packages=(
-        platformio
-        esptool
-        pyserial
-        bitarray
-        bitstring
-        click
-        intelhex
-        markdown-it-py
-        mdurl
-        reedsolo
-        rich
-        rich-click
-        tibs
-    )
-    "${INSTALL_DIR:?}/.venv/bin/pip" uninstall -y \
-        "${retired_packages[@]}" >/dev/null 2>&1
-}
-
 # Renames each staged top-level entry into place, one at a time. See ADR-0252.
 publish_staged_install_tree() {
     # The glob never matches a dotfile, so any dot-name the checkout ships at
@@ -220,7 +194,6 @@ install_jasper() {
     # Pin the installer toolchain exactly; bump deliberately, with a deploy
     # to verify.
     "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
-    retire_esp32_accessory_python_packages
 
     # openwakeword 0.6.0 hard-requires tflite-runtime on Linux, which has no
     # Python 3.13 wheel; only its ONNX models are used. It stays out of
@@ -308,7 +281,6 @@ install_streambox_jasper() {
         python3 -m venv "${INSTALL_DIR}/.venv"
     fi
     "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
-    retire_esp32_accessory_python_packages
     install_staged_dependencies "${extra}"
     publish_staged_install_tree
     "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${extra}]"
