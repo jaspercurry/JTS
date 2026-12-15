@@ -50,8 +50,8 @@ from jasper.dsp_control.fanin_coupling import (
     RING_CAPTURE_DEVICE,
     TRANSPORT_DAC_CONTENT_RING,
     TRANSPORT_OFF_RING,
-    capture_kwargs_for_coupling,
 )
+from jasper.route.ring_wire import capture_kwargs_for_coupling
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1009,9 +1009,10 @@ def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wir
 ):
     """The axis can still fail (the doctor-can-fail / mutation rule)."""
     import jasper.dsp_control.fanin_coupling as coupling
+    import jasper.route.ring_wire as ring_wire
 
     monkeypatch.setattr(
-        coupling,
+        ring_wire,
         "resolve_ring_wire",
         lambda topology=None: coupling.RingWire(
             sample_format="S32_LE",

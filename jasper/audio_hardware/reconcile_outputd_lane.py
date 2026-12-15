@@ -163,7 +163,7 @@ def apply_audio_runtime_env(run: Pass) -> bool:
     try:
         # lazy: patch target — the tests replace it on the source
         # module, which only a per-call import sees.
-        from jasper.dsp_control.fanin_coupling import content_lane_format_for_coupling
+        from jasper.route.ring_wire import content_lane_format_for_coupling
 
         content_format = content_lane_format_for_coupling()
     # noqa reason: any failure leaves the key alone rather than narrowing the

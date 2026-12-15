@@ -61,8 +61,8 @@ from jasper.dsp_control.fanin_coupling import (
     RING_CAPTURE_DEVICE,
     RING_PLAYBACK_DEVICE,
     ring_active_endpoint_armed,
-    resolve_ring_wire,
 )
+from jasper.route.ring_wire import resolve_ring_wire
 from jasper.active_speaker.playback_route import resolve_output_layout
 from jasper.audio_routes.output_topology import (
     OUTPUT_TOPOLOGY_KIND,
@@ -1371,7 +1371,7 @@ def test_the_width_refusal_actually_fires_through_an_emitter(monkeypatch):
 def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_stomp():
     """Why ``capture_kwargs_for_coupling`` may keep answering STEREO-only."""
     from jasper.sound.flat_verifier import flat_program_graph_blocked_reason
-    from jasper.dsp_control.fanin_coupling import capture_kwargs_for_coupling
+    from jasper.route.ring_wire import capture_kwargs_for_coupling
 
     # The kwargs are unconditionally the STEREO ring's...
     kwargs = capture_kwargs_for_coupling()

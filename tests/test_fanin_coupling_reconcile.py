@@ -714,9 +714,9 @@ def _stub_ring_ioplug_wire_supported(monkeypatch) -> None:
 
 def _break_ring_kwargs_override(monkeypatch, *, playback_format: str | None):
     """Simulate an emitted format that differs from the program wire."""
-    import jasper.dsp_control.fanin_coupling as coupling
+    import jasper.route.ring_wire as ring_wire
 
-    real = coupling.capture_kwargs_for_coupling
+    real = ring_wire.capture_kwargs_for_coupling
 
     def broken():
         kwargs = dict(real())
@@ -728,7 +728,7 @@ def _break_ring_kwargs_override(monkeypatch, *, playback_format: str | None):
             kwargs["playback_format"] = playback_format
         return kwargs
 
-    monkeypatch.setattr(coupling, "capture_kwargs_for_coupling", broken)
+    monkeypatch.setattr(ring_wire, "capture_kwargs_for_coupling", broken)
 
 
 def test_ring_edge_width_ready_passes_on_the_fixed_wide_wire():

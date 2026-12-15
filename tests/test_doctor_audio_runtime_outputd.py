@@ -441,6 +441,7 @@ def test_buffer_health_resolves_the_wire_with_the_boxs_topology(monkeypatch):
     """
     import jasper.fanin.ring_readiness as rh
     import jasper.dsp_control.fanin_coupling as fc
+    import jasper.route.ring_wire as ring_wire
 
     sentinel = object()
     monkeypatch.setattr(rh, "load_topology_for_wire", lambda: sentinel)
@@ -455,7 +456,7 @@ def test_buffer_health_resolves_the_wire_with_the_boxs_topology(monkeypatch):
             period_frames=128,
         )
 
-    monkeypatch.setattr(fc, "resolve_ring_wire", _resolve)
+    monkeypatch.setattr(ring_wire, "resolve_ring_wire", _resolve)
     # 6 channels is a SHEAR against the shipped resolver and a MATCH against this
     # topology-derived one, so a passing result proves the topology was threaded.
     result = _buffer_health(_outputd_ring_status(channels=6))

@@ -240,7 +240,7 @@ def _outputd_buffer_health(
         # its own declaration, which proves nothing about a ring that does not
         # exist yet.
         if ring_attached and isinstance(shm_ring_block, dict):
-            from jasper.dsp_control.fanin_coupling import resolve_ring_wire
+            from jasper.route.ring_wire import resolve_ring_wire
 
             # TOPOLOGY-THREADED, like every reconciler gate that compares this
             # wire (``ring_edge_width_ready`` / ``ring_wire_caps_ready``): the

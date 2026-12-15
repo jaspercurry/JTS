@@ -408,6 +408,7 @@ layers = [
   "plan : observe",
   "transport_coherence",
   "correction_latency : outputd_lane : ring_assets",
+  "ring_wire",
 ]
 
 [[tool.importlinter.contracts]]

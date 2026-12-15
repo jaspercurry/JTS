@@ -819,7 +819,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
     monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
     monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
 
-    import jasper.dsp_control.fanin_coupling as fc
+    import jasper.route.ring_wire as ring_wire
 
     def _must_not_be_called(*a, **k):  # pragma: no cover - must never run
         raise AssertionError(
@@ -827,7 +827,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
             "independently gated from what the conf.d actually declares"
         )
 
-    monkeypatch.setattr(fc, "resolve_ring_wire", _must_not_be_called)
+    monkeypatch.setattr(ring_wire, "resolve_ring_wire", _must_not_be_called)
 
     seen = {}
 
@@ -854,7 +854,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
 def test_probe_asks_for_the_shipped_wire_today(monkeypatch, tmp_path):
     """On the REAL shipped (never-rendered) conf.d, the probe asks for 2
     channels / S32_LE."""
-    from jasper.dsp_control.fanin_coupling import resolve_ring_wire
+    from jasper.route.ring_wire import resolve_ring_wire
 
     shipped = (
         Path(__file__).resolve().parents[1]

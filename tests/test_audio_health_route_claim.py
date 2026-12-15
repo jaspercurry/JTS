@@ -41,8 +41,8 @@ def _armed_active_outputd_env(**overrides: str) -> dict[str, str]:
         OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
         OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR,
         OUTPUTD_RING_PATH_ENV_VAR,
-        resolve_ring_wire,
     )
+    from jasper.route.ring_wire import resolve_ring_wire
 
     env = {
         OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1",

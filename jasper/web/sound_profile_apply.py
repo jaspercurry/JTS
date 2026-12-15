@@ -407,7 +407,7 @@ async def _live_draft_profile(
     `deploy/assets/sound-profile/js/main.js`).
     """
     from jasper.dsp_control.dsp_apply import dsp_write_epoch, dsp_writer_lock
-    from jasper.dsp_control.fanin_coupling import capture_kwargs_for_coupling
+    from jasper.route.ring_wire import capture_kwargs_for_coupling
     from jasper.sound.graph_carrier import carrier_for_loaded_config
     from jasper.sound.live_edit import does_live_edits, plan_live_edit_for
 

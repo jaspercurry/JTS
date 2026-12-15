@@ -3514,7 +3514,7 @@ def test_reconcile_renders_the_golden_when_no_topology_is_saved(tmp_path: Path):
 # --- the content-lane format axis ---------------------------------------------
 # The reconciler is the single writer of JASPER_OUTPUTD_CONTENT_FORMAT, and its
 # value comes from the SAME function that decides what CamillaDSP emits
-# (jasper.dsp_control.fanin_coupling.content_lane_format_for_coupling) — so outputd cannot
+# (jasper.route.ring_wire.content_lane_format_for_coupling) — so outputd cannot
 # ask for a width the emitters do not produce.
 
 
@@ -3576,7 +3576,7 @@ def test_reconcile_no_longer_narrows_for_the_removed_rate_match_bridge(
 
 # The two registry/policy probes that must degrade rather than write a guess.
 _CONTENT_FORMAT_PROBE_FAILS = {
-    "jasper.dsp_control.fanin_coupling.content_lane_format_for_coupling": _raises(
+    "jasper.route.ring_wire.content_lane_format_for_coupling": _raises(
         RuntimeError("coupling policy unavailable")
     )
 }

@@ -154,7 +154,7 @@ pub struct Config {
     /// Unset or blank falls back to `S16_LE`, which now means a box that has
     /// not yet reconciled or whose probe could not run:
     /// `deploy/bin/jasper-audio-hardware-reconcile` emits this key on every
-    /// box, from `jasper.dsp_control.fanin_coupling.content_lane_format_for_coupling`, and
+    /// box, from `jasper.route.ring_wire.content_lane_format_for_coupling`, and
     /// answers the fixed `S32_LE` program wire.
     pub content_format: SampleFormat,
     pub dac_pcm: String,

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.dsp_control.fanin_coupling import resolve_ring_wire
+from jasper.route.ring_wire import resolve_ring_wire
 from jasper.route.ring_assets import ring_conf_wire_report
 from jasper.dsp_control.ring_conf import (
     RING_ACTIVE_CONF_PCM,
