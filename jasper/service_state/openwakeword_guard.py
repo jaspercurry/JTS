@@ -5,55 +5,25 @@
 """The single owner of JTS's openWakeWord import guard.
 
 openWakeWord's ``__init__.py`` unconditionally imports its
-``custom_verifier_model`` submodule, which imports scikit-learn.
-scikit-learn is a real runtime dependency on the full profile
-(``deploy/lib/install/python-runtime.sh`` installs
-``scikit-learn>=1,<2`` alongside openwakeword), so the import always
-succeeds — it just costs a lot of memory.
+``custom_verifier_model`` submodule, which imports scikit-learn (a real
+dependency on the full profile, installed by
+``deploy/lib/install/python-runtime.sh``). The import succeeds but costs about
+78 MiB of RSS per process that touches openWakeWord (measured on Pi 5:
+~129,000 KiB without the guard, ~49,000 KiB with it), a meaningful fraction of
+a 1 GB Pi that jasper-voice holds for the life of the daemon.
 
-Measured 2026-08-06 on two Pi 5 speakers (jts3.local and jts.local,
-Python 3.13.5, openwakeword 0.6.0, scikit-learn 1.8.0), in a fresh
-process each time:
+Pre-populating ``sys.modules`` with a stub makes Python treat
+``openwakeword.custom_verifier_model`` as already loaded. This breaks only
+openWakeWord's speaker-verification training (``train_custom_verifier``), which
+JTS does not use; custom wake-word ``.onnx`` models load through
+``openwakeword.model`` and are unaffected.
 
-===========================================  ==============  ================
-scenario                                     RSS delta       sklearn modules
-===========================================  ==============  ================
-``import openwakeword``                      129,424-129,920 169
-guard first, then ``import openwakeword``    49,328-49,344   0
-===========================================  ==============  ================
-
-(KiB, read from ``/proc/self/status`` ``VmRSS``.) So the guard is
-worth roughly 80,000 KiB — about 78 MiB — of resident memory in every
-process that touches openWakeWord. That is a meaningful fraction of a
-1 GB Pi 5, and jasper-voice holds it for the life of the daemon.
-
-Pre-populating ``sys.modules`` with a stub makes Python's import
-system treat ``openwakeword.custom_verifier_model`` as already loaded,
-so the scikit-learn pull-in never happens.
-
-What this DOES break: openWakeWord's speaker-verification training
-feature (``train_custom_verifier``), which fits a per-user verifier on
-speaker samples to reduce false wakes for the wrong person. JTS does
-not use it.
-
-What this does NOT break: custom wake-word ``.onnx`` models. Those
-load through ``openwakeword.model``, not ``custom_verifier_model``. If
-you want to train your own "Hey Jasper" wake word and drop the
-``.onnx`` file into ``JASPER_OPENWAKEWORD_MODELS_DIR``, this guard
-does not get in your way.
-
-**Call** ``ensure_openwakeword_import_safe()`` **immediately before
-every** ``import openwakeword`` **— in the same function, every time.**
-Not once at some module top, and never "the daemon already imported a
-module that did it." The guard has to be in place in whichever process
-reaches openWakeWord first, and the processes differ: jasper-voice,
-jasper-doctor, and the offline wake-training tools each have their own
-entry point.
-
-``tests/test_lazy_imports.py`` discovers openWakeWord import sites
-across the tree — every directory except a short, self-checking
-exclusion list — and fails on any that is not guarded, so a new entry
-point cannot quietly reintroduce the cost.
+**Call** ``ensure_openwakeword_import_safe()`` **immediately before every**
+``import openwakeword`` **in the same function, every time.** Not once at some
+module top: the guard must be in place in whichever process reaches
+openWakeWord first (jasper-voice, jasper-doctor and the offline wake-training
+tools each have their own entry point).
+``tests/test_lazy_imports.py`` fails on any unguarded import site.
 """
 from __future__ import annotations
 

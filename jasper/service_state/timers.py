@@ -4,21 +4,13 @@
 
 """Timer scheduler with SQLite persistence.
 
-Timers survive daemon restart — on startup, future timers are restored
-to in-memory asyncio tasks; timers whose `fire_at` was during downtime
-are dropped (logged) so the speaker doesn't replay
-"your 6 a.m. alarm" at 6:05 after a restart.
+On startup, future timers are restored to in-memory asyncio tasks; timers whose
+`fire_at` passed during downtime are dropped (logged) so the speaker does not
+replay "your 6 a.m. alarm" at 6:05 after a restart.
 
-Concurrency model: pure asyncio. One asyncio.Task per active timer
-(asyncio.sleep(remaining) + on-fire callback). Cancellation is
-task.cancel(). The store is touched on every CRUD operation
-synchronously since SQLite calls are sub-millisecond locally.
-
-Announcement is delegated to an `on_fire` callback so this module
-stays free of cue / TTS / duck / wake-state dependencies — easier
-to unit-test, and the daemon can layer in session-aware deferral
-(don't speak over an active voice turn) on its side without bleeding
-that into the scheduler.
+Pure asyncio: one Task per active timer. Announcement is delegated to an
+`on_fire` callback so this module stays free of cue / TTS / duck / wake-state
+dependencies.
 """
 from __future__ import annotations
 

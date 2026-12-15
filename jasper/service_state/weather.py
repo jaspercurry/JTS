@@ -2,24 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Weather lookup via Open-Meteo (free, no API key, no rate-limit
-problems for personal use). Two endpoints:
+"""Weather lookup via Open-Meteo (free, no API key).
 
-- Geocoding: place name → lat/lon
-- Forecast: lat/lon → current conditions + today's high/low + rain
-  probability + condition codes
-
-Both lookups are cached in-memory per `WeatherClient`:
-
-- Geocoding results keyed by lowercased place name, so repeat queries
-  for the same location only cost one HTTP call. The cache is bounded
-  (`GEOCODE_CACHE_MAX`) with FIFO eviction so a long-lived daemon
-  fielding many distinct place names can't grow it without bound.
-- Forecast responses keyed by rounded lat/lon with a short TTL
-  (`FORECAST_TTL_SECONDS`), so repeated weather questions about the
-  same place within one session share a single fetch instead of
-  re-hitting Open-Meteo each time. Mirrors the GBFS TTL cache in
-  `jasper.transit.citibike` (`_CacheEntry` + `time.monotonic`).
+Geocoding (place name to lat/lon) and forecast (lat/lon to current conditions,
+today's high/low, rain probability) are cached in memory per `WeatherClient`:
+geocoding by lowercased place name, bounded by `GEOCODE_CACHE_MAX` with FIFO
+eviction; forecasts by rounded lat/lon with a short TTL
+(`FORECAST_TTL_SECONDS`).
 """
 from __future__ import annotations
 
