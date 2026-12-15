@@ -25,7 +25,7 @@ from collections.abc import Mapping
 
 from jasper.platform.env_load import parse_bool_value
 from .. import citibike
-from ..base import BoundingBox, Stop, haversine_miles
+from ..base import BoundingBox, ProviderKind, Stop, haversine_miles
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ CITIBIKE_BBOX = BoundingBox(
 class _CitiBike:
     id = "citibike"
     label = "Citi Bike"
-    kind = "bike"
+    kind: ProviderKind = "bike"
     help_url = "https://citibikenyc.com/system-data"
     bbox = CITIBIKE_BBOX
     env_keys = (
@@ -130,6 +130,8 @@ class _CitiBike:
     def make_tools(self, client: object):
         from ...tools.citibike import make_citibike_tools  # lazy: cycle via transit/__init__ imports this provider
 
+        if not isinstance(client, citibike.CitiBikeClient):
+            return []
         return make_citibike_tools(client)
 
 

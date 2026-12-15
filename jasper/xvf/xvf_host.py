@@ -13,21 +13,27 @@ XMOS XVF3800 control-command documentation plus JTS hardware validation.
 from __future__ import annotations
 
 import argparse
+import importlib
 import struct
 import sys
 import time
 from dataclasses import dataclass
-from typing import Literal
+from collections.abc import Buffer, Iterable
+from types import ModuleType
+from typing import Literal, NoReturn, SupportsIndex
 
 _USB_IMPORT_ERROR: ModuleNotFoundError | None = None
+libusb_package: ModuleType | None
+usb: ModuleType | None
 
 try:  # Optional at import time so ``--list`` works in dev envs.
-    import libusb_package
-    import usb.core
-    import usb.util
+    libusb_package = importlib.import_module("libusb_package")
+    importlib.import_module("usb.core")
+    importlib.import_module("usb.util")
+    usb = importlib.import_module("usb")
 except ModuleNotFoundError as exc:
     libusb_package = None
-    usb = None  # type: ignore[assignment]
+    usb = None
     _USB_IMPORT_ERROR = exc
 
 
@@ -124,7 +130,7 @@ class XvfControlError(RuntimeError):
     """Raised when the XVF3800 rejects or cannot complete a control request."""
 
 
-def _raise_usb_dependency_error() -> None:
+def _raise_usb_dependency_error() -> NoReturn:
     detail = f": {_USB_IMPORT_ERROR}" if _USB_IMPORT_ERROR is not None else ""
     raise XvfControlError(
         "XVF3800 USB control dependencies missing; install pyusb and "
@@ -182,10 +188,10 @@ def _command(name: str) -> Command:
         raise ValueError(f"unsupported XVF3800 command: {name}") from exc
 
 
-def _response_bytes(response: object) -> bytes:
+def _response_bytes(response: Buffer | Iterable[SupportsIndex]) -> bytes:
     if hasattr(response, "tobytes"):
         return response.tobytes()
-    return bytes(response)  # type: ignore[arg-type]
+    return bytes(response)
 
 
 def _pack_values(command: Command, values: list[int | float | str]) -> bytes:
