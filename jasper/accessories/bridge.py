@@ -233,7 +233,7 @@ def _log_key_action(
     count: int | None = None,
     level: int = logging.INFO,
 ) -> None:
-    fields = {
+    fields: dict[str, Any] = {
         "device": device_name,
         "key": key_name,
     }
@@ -508,6 +508,7 @@ class _TapCounter:
         await self._dispatch(count)
 
     async def _dispatch(self, count: int) -> None:
+        target: KeyAction | None
         if count == 1:
             target = self._action.on_single
         elif count == 2:

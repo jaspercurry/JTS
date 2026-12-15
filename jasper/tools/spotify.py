@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Literal
+from typing import Any, Literal
 
 from rapidfuzz import fuzz
 
@@ -467,7 +467,7 @@ async def ensure_clients(router) -> bool:
 
 async def _resolve_for_play(
     router, renderer, librespot_name: str,
-) -> "tuple[object, str | None, list[str], str, dict[str, str]] | None":
+) -> "tuple[Any, str | None, list[str], str, dict[str, str]] | None":
     """Pick the active account and decide where to start_playback.
     Returns (sp, device_id, stop_renderers, account_name,
     configured_playlists) or None if no account / device combination
