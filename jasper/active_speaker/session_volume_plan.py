@@ -13,7 +13,7 @@ the program's per-segment digital gains, not in re-leveling the speaker.
 This module owns that plan. It reuses the fail-closed latch pattern the
 pre-v2 per-step leveler established — durable intent written BEFORE the
 first volume mutation, set-and-confirm through an independent readback (the
-shared :func:`jasper.platform.volume_latch.set_and_confirm_volume`),
+shared :func:`jasper.camilla.volume_latch.set_and_confirm_volume`),
 and restore-exactly-once — but adds the lifecycle a *session* needs that a
 per-step lease does not:
 
@@ -57,7 +57,7 @@ from jasper.platform.atomic_io import atomic_write_text
 from jasper.control.measurement_hold import read_measurement_hold
 from jasper.platform.json_fields import finite_float
 from jasper.platform.log_event import log_event
-from jasper.platform.volume_latch import GetMainVolumeDb
+from jasper.camilla.volume_latch import GetMainVolumeDb
 
 from .fader_hold import EMERGENCY_MEASUREMENT_VOLUME_DB, hold_fader_at
 

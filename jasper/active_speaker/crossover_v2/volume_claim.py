@@ -25,7 +25,7 @@ from jasper.camilla.volume_owner import (
     VolumeOwner,
 )
 from ..session_volume_plan import RestoreOutcome
-from jasper.platform.volume_latch import GetMainVolumeDb, fader_matches, read_fader_db
+from jasper.camilla.volume_latch import GetMainVolumeDb, fader_matches, read_fader_db
 
 logger = logging.getLogger(__name__)
 

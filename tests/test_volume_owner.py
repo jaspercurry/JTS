@@ -12,7 +12,7 @@ import pytest
 
 from ._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_signalled
 
-from jasper.platform.volume_latch import READBACK_TOLERANCE_DB
+from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB
 from jasper.camilla.volume_owner import (
     ClaimKind,
     VolumeClaimConflict,
