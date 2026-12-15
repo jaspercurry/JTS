@@ -35,6 +35,7 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "correction": ("active_speaker", "audio_measurement", "runtime", "web"),
     "cue": ("cues", "voice"),
     "dsp": ("active_speaker", "dsp_control"),
+    "fanin": ("cli", "control", "fanin", "route"),
     "ha": ("control", "service_state", "tools", "web"),
     "household_credential": ("control", "web"),
     "http": ("control", "web"),
