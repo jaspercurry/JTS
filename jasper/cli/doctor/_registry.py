@@ -67,6 +67,7 @@ MODULE_ROSTER: tuple[str, ...] = (
     "drift",
     "units",
     "resilience",
+    "recovery",
     "aec",
     "audio_runtime_fanin",
     "audio_runtime_camilla",

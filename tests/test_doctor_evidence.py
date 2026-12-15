@@ -312,6 +312,23 @@ def test_read_unit_property_is_none_without_systemctl(monkeypatch):
     assert service_units.read_unit_property("MainPID", ["unit-a"]) is None
 
 
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("RuntimeWatchdogUSec=1min\nWatchdogLastPingTimestampMonotonic=5\n",
+         {"RuntimeWatchdogUSec": "1min", "WatchdogLastPingTimestampMonotonic": "5"}),
+        ("RuntimeWatchdogUSec=\nWatchdogLastPingTimestampMonotonic=0\n",
+         {"WatchdogLastPingTimestampMonotonic": "0"}),
+        ("", None),
+    ],
+)
+def test_read_manager_properties(monkeypatch, stdout, expected):
+    _patch_systemctl(monkeypatch, stdout)
+    assert service_units.read_manager_properties(
+        "RuntimeWatchdogUSec", "WatchdogLastPingTimestampMonotonic",
+    ) == expected
+
+
 def test_status_read_retries_once_when_the_socket_refuses(monkeypatch):
     attempts: list[str] = []
 
