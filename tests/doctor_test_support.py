@@ -11,7 +11,7 @@ from jasper.cli import doctor
 from jasper.cli.doctor import _evidence
 from jasper.control.audio_signal_path import SIGNAL_PATH_CODES
 from jasper.voice.config import Config
-from jasper.audio_routes.output_hardware import OutputCardFact, OutputHardwareState, write_state
+from jasper.output.classify import OutputCardFact, OutputHardwareState, write_state
 
 
 def _make_unit_states_fake(

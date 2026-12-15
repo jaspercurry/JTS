@@ -22,7 +22,7 @@ from jasper.fanin import ring_conf
 from jasper.platform import ring_header
 from ...output.dac import latency_floor_for
 from jasper.fanin.coupling import RING_SLOT_FRAMES
-from jasper.audio_routes.output_hardware import active_dac_profile_id
+from jasper.output.classify import active_dac_profile_id
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, PROBE_FRAMES, run

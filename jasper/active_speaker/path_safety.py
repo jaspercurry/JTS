@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 
 from ._common import software_guard_needed
 

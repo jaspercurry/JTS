@@ -43,7 +43,7 @@ from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.platform.biquad import HEADROOM_MARGIN_DB, PEAK_EPS_DB, SHELF_Q
 from jasper.platform.json_fields import as_mapping, finite_float
-from jasper.audio_routes.output_topology import OutputTopology, SpeakerChannel, SpeakerGroup, unknown_output_hardware
+from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup, unknown_output_hardware
 from jasper.platform.speaker_layout import WAY_COUNT_BY_MAIN_MODE
 
 from . import alignment_prescription as alignment

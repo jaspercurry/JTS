@@ -13,8 +13,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from jasper.audio_routes.output_hardware import detected_hardware_adoption_precondition
-from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch
+from jasper.output.classify import detected_hardware_adoption_precondition
+from jasper.output.topology_observation import declared_hardware_mismatch
 from ..fanin.status import DIRECT_HEALTH_BROKEN
 from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
 from ..platform.status_socket import outputd_backend, work_loop_progress
@@ -545,19 +545,19 @@ def undeclared_hardware_signal(
     """Return the "ready hardware is waiting to be declared" signal, or None.
 
     ``output_hardware`` is the reconciler-published
-    :class:`~jasper.audio_routes.output_hardware.OutputHardwareState` (or ``None`` when
+    :class:`~jasper.output.classify.OutputHardwareState` (or ``None`` when
     unreadable); ``output_topology_snapshot`` is a
-    :class:`~jasper.audio_routes.output_topology_store.OutputTopologySnapshot` (or ``None``
+    :class:`~jasper.output.topology_store.OutputTopologySnapshot` (or ``None``
     before the sampler's first read) — the bare topology is not enough, see
     below.
 
     Two conjuncts (#2812 B1); neither is re-derived here, each calls its
     owner.
-    :func:`~jasper.audio_routes.output_hardware.detected_hardware_adoption_precondition`
+    :func:`~jasper.output.classify.detected_hardware_adoption_precondition`
     (INNER) says the detected hardware is usable at all — known profile, no
     blocking issue, at least one output — and says nothing about whether the
     household already declared it.
-    :func:`~jasper.dsp_control.output_topology_observation.declared_hardware_mismatch` (OUTER) says
+    :func:`~jasper.output.topology_observation.declared_hardware_mismatch` (OUTER) says
     the DECLARED topology does not already match what is attached; skipping it
     told an already-armed box hitting an ordinary outputd hiccup to "finish
     setup" for a setup that already happened.

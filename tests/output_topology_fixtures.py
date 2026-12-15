@@ -8,12 +8,12 @@ from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )

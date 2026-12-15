@@ -17,7 +17,7 @@ from jasper.platform.speaker_layout import (
 )
 
 if TYPE_CHECKING:
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
 
 
 # The stable code for "one speaker's drivers are split across two child DACs of

@@ -10,8 +10,8 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
-from jasper.audio_routes.output_topology import OutputTopology
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.output.topology import OutputTopology
+from jasper.output.topology_store import load_output_topology_strict
 from jasper.platform.id_prefix import ids_named
 
 from .camilla_yaml import ProgramHeadroomExhausted

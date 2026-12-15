@@ -20,7 +20,7 @@ from jasper.audio_hardware.output_probe import (
 )
 import jasper.cli.output_hardware as output_hardware_cli
 from jasper.output.dac import APPLE_USB_C_DONGLE_ID
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputHardwareState,
     classify_output_cards,
 )

@@ -11,18 +11,27 @@ import re
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import Iterable
 
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     APPLE_USB_VENDOR_ID,
     APPLE_USB_PRODUCT_ID,
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
     load_state,
+    normalize_output_device_id,
+    text,
     write_state,
 )
-from jasper.dsp_control.output_topology_observation import apply_saved_topology_policy
-from jasper.output.dac import APPLE_USB_C_DONGLE, APPLE_USB_C_DONGLE_ID, profile_for_card_label as _dac_profile_for_card_label
+from jasper.output.topology_observation import (
+    declared_child_devices,
+    missing_topology_child_labels,
+    read_topology_hardware,
+)
+from jasper.output.topology_store import load_output_topology
+from jasper.output.dac import APPLE_USB_C_DONGLE, APPLE_USB_C_DONGLE_ID, by_id as _dac_profile_by_id, profile_for_card_label as _dac_profile_for_card_label
+from jasper.platform.json_fields import issue as _issue
 from jasper.output.hat_eeprom import HatEeprom, read_hat_eeprom
 from jasper.output.usb_port_role import resolve_system_usb_port_role
 
@@ -242,3 +251,75 @@ def probe_system_cards(
             has_playback=has_playback,
         ))
     return tuple(cards)
+
+
+def _saved_topology_requires_roleful_graph(
+    path: str | Path | None = None,
+) -> bool:
+    """Ask the runtime owner whether saved intent needs per-driver DSP.
+
+    Malformed intent deliberately does not park: the store returns an empty
+    draft, which is not roleful. Broadening this would silence boxes beyond
+    the partly present composite this policy covers.
+    """
+
+    from jasper.active_speaker.output_contract import active_topology_requires_roleful_graph  # lazy: import cost only on a composite mismatch
+
+    return active_topology_requires_roleful_graph(load_output_topology(path))
+
+
+def apply_saved_topology_policy(
+    state: OutputHardwareState,
+    observed_cards: Iterable[OutputCardFact],
+    *,
+    topology_path: str | Path | None = None,
+) -> OutputHardwareState:
+    """Fail closed when a saved ROLEFUL composite is only partly present.
+
+    A survivor can classify as ordinary stereo, but saved driver assignments
+    still require the roleful graph. A passive composite can put all speakers
+    on one child, so compositeness alone must not park it. Malformed intent
+    also leaves classification alone. Unreadable saved hardware separately
+    refuses dual runtime mapping.
+    """
+
+    exists, hardware = read_topology_hardware(topology_path)
+    if not exists or hardware is None:
+        return state
+    declared_id = normalize_output_device_id(text(hardware.get("device_id")))
+    declared = _dac_profile_by_id(declared_id)
+    if declared is None or declared.kind != "composite":
+        return state
+    if state.profile_id == declared_id:
+        return state
+    if not _saved_topology_requires_roleful_graph(topology_path):
+        return state
+
+    # Diffed against every observed CARD, not against the classified record's
+    # children: a record can carry children that are not the Apple pair at all
+    # (attach a registered single DAC beside both dongles and the record's
+    # children are that DAC), which would report a plugged-in child missing.
+    missing = missing_topology_child_labels(hardware, observed_cards)
+    if missing:
+        detail = f"missing child devices: {', '.join(missing)}"
+    elif not declared_child_devices(hardware):
+        detail = "the saved topology declares no child devices to look for"
+    else:
+        detail = (
+            "every declared child device is attached; other output hardware is "
+            "also present and was classified first — detach it so the declared "
+            "children are recognized as one device"
+        )
+    return replace(
+        state,
+        status="partial" if state.status == "ready" else state.status,
+        issues=state.issues + (
+            _issue(
+                "blocker",
+                "saved_composite_partially_present",
+                f"saved topology declares the composite {declared.label} "
+                f"({declared.physical_output_count} outputs) but observed output "
+                f"hardware is {state.profile_id}; {detail}",
+            ),
+        ),
+    )
