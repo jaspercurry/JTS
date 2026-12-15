@@ -27,9 +27,11 @@ from jasper.platform import source_intent_units as units
 from jasper.accessories import reconcile as accessory_reconcile
 from jasper.accessories import status as accessory_status
 from jasper.audio_hardware.dac import APPLE_DONGLE_USB_ID
+from jasper.cli import aec_init
 from jasper.cli.doctor import drift as doctor_drift
 from jasper.multiroom import reconcile as multiroom_reconcile
 from tests.systemd_unit_helpers import (
+    seconds_for,
     value_for,
     values_for,
 )
@@ -1120,8 +1122,39 @@ def test_single_statedirectory_owner():
 
 
 # ----------------------------------------------------------------------
-# 7 — the doctor's drift rows match the shipped unit files
+# 7 — code that relies on a unit value agrees with the unit file
 # ----------------------------------------------------------------------
+
+
+def _stop_sec(unit: str) -> float:
+    return seconds_for(
+        (SYSTEMD_UNIT_DIR / unit).read_text(encoding="utf-8"), "TimeoutStopSec"
+    )
+
+
+@pytest.mark.parametrize(
+    "budget, spent",
+    [
+        pytest.param(
+            # park_output_audio stops voice and outputd blocking, inside the
+            # hardware reconciler's own start budget.
+            lambda: seconds_for(
+                (SYSTEMD_UNIT_DIR / "jasper-audio-hardware-reconcile.service").read_text(),
+                "TimeoutStartSec",
+            ),
+            lambda: _stop_sec("jasper-voice.service") + _stop_sec("jasper-outputd.service"),
+            id="hardware-reconcile-outlasts-the-voice-and-outputd-stops",
+        ),
+        pytest.param(
+            # aec-init's settle wait covers one outputd restart's stop.
+            lambda: aec_init.OUTPUTD_ENV_SETTLE_SEC,
+            lambda: _stop_sec("jasper-outputd.service"),
+            id="aec-init-settle-outlasts-the-outputd-stop",
+        ),
+    ],
+)
+def test_code_budgets_outlast_the_unit_stop_timeouts(budget, spent):
+    assert budget() > spent()
 
 
 @pytest.mark.parametrize(

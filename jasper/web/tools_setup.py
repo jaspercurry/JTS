@@ -25,7 +25,7 @@ Toggle stages, Apply commits — two-step on purpose:
     converges instantly without waiting on — or being raced by — a restart.
   * POST /apply restarts jasper-voice ONCE so the staged changes go live. It
     is rate-limited (and reports honestly when a restart won't happen — no
-    provider / bonded follower) so a burst of Apply calls can't trip reboot.
+    provider / bonded follower) so a burst of Apply calls can't park voice.
 
 Persistence: tool_state.env at mode 0644 (a list of names, not a secret).
 Fail-safe: a missing/malformed file = nothing disabled (every tool ON).
@@ -85,9 +85,9 @@ logger = logging.getLogger(__name__)
 TOOLS_PAGE_CSS_HREF = "/assets/tools/tools.css"
 _JSON_BODY_LIMIT = 65536
 
-# Minimum seconds between /assistant/tools/-driven voice restarts. jasper-voice has
-# StartLimitBurst=20 / StartLimitIntervalSec=600; 40s caps Apply-driven
-# restarts at ~15 per 600s, safely under that burst, so neither a key-mashing
+# Minimum seconds between /assistant/tools/-driven voice restarts: one start
+# limit window holds fewer Apply-driven restarts than jasper-voice's burst
+# (tests/test_web_tools_setup.py reads both from the unit), so neither a key-mashing
 # household member nor a scripted LAN client can park the assistant `failed`
 # by spamming Apply. The staged change is
 # already persisted, so a throttled Apply loses nothing — the in-flight (or a
