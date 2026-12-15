@@ -214,11 +214,9 @@ def check_mic_card_matches_config(cfg: Config) -> CheckResult:
             return CheckResult(label, "ok", f"card {card_index} device {device} present")
         return _soften_for_push_to_talk(CheckResult(
             label, "fail",
-            f"no card {card_index} / device {device} in `arecord -l` output. "
-            f"The AEC bridge migrated to UDP in PR 2 and the old "
-            f"LoopbackAEC card no longer exists — update "
-            f"JASPER_MIC_DEVICE to `udp:9876` (or `Array` for chip-direct). "
-            f"Verify with `systemctl status jasper-aec-bridge`.",
+            f"no card {card_index} / device {device} in `arecord -l` output; "
+            f"set JASPER_MIC_DEVICE to `udp:9876` (AEC bridge) or `Array` "
+            f"(chip-direct).",
             reason=REASON_MIC_CARD_ABSENT,
         ), presence)
     card = _extract_card_name(cfg.mic_device)

@@ -52,7 +52,7 @@ def _transport_state(
     means.  The capability gap says *why* it cannot self-heal when the saved
     layout needs hardware the DAC does not have.
     """
-    from jasper.audio_control.transport_coherence import transport_coherence_report  # lazy: import cost, keeps route assembly off control startup
+    from jasper.route.transport_coherence import transport_coherence_report  # lazy: import cost, keeps route assembly off control startup
 
     report = transport_coherence_report(
         outputd_env=dict(outputd_env),

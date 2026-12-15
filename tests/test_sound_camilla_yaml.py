@@ -544,7 +544,7 @@ def test_solo_default_uses_alsa_capture_without_resampler():
 
 
 def test_the_flat_startup_graph_names_both_ring_devices_s32le(monkeypatch):
-    # RENAMED from ..._s16le: jasper.dsp_control.fanin_coupling.resolve_ring_wire()'s
+    # RENAMED from ..._s16le: jasper.route.ring_wire.resolve_ring_wire()'s
     # default flipped WIDE in PR #2601, and the cutover emitter has no way
     # to take an explicit wire — it always resolves through that function
     # (unlike jasper.dsp_control.ring_conf.render_ring_conf_wire, which takes a RingWire
@@ -555,10 +555,11 @@ def test_the_flat_startup_graph_names_both_ring_devices_s32le(monkeypatch):
     # that ever ran the installer) would reach this test — the same hazard
     # tests/test_fanin_coupling_reconcile.py's setup fixture documents.
     import jasper.dsp_control.fanin_coupling as fc
+    import jasper.route.ring_wire as ring_wire
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     monkeypatch.setattr(
-        fc,
+        ring_wire,
         "resolve_ring_wire",
         lambda topology=None: fc.RingWire(
             sample_format=fc.RING_WIRE_FORMAT_WIDE,

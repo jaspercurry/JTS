@@ -167,7 +167,7 @@ def test_audio_hardware_reconciler_is_installed_and_udev_triggered():
     install_sh = installer_text()
     unit = (REPO / "deploy" / "systemd" / "jasper-audio-hardware-reconcile.service").read_text()
     rule = (REPO / "deploy" / "udev" / "99-jasper-audio-hardware-reconcile.rules").read_text()
-    outputd_active_lane = (REPO / "jasper" / "dsp_control" / "outputd_active_lane.py").read_text()
+    outputd_active_lane = (REPO / "jasper" / "route" / "outputd_lane.py").read_text()
     assert "deploy/systemd/jasper-audio-hardware-reconcile.service" in install_sh
     assert "deploy/bin/jasper-audio-hardware-reconcile" in install_sh
     assert "deploy/bin/jasper-output-hardware-hotplug" in install_sh

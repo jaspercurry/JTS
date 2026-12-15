@@ -26,7 +26,7 @@ from jasper.dsp_control.camilla_config_contract import (
 )
 from jasper.platform.env_load import read_env_file_state
 from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE, RING_PLAYBACK_DEVICE
-from jasper.audio_control.transport_coherence import transport_coherence_report
+from jasper.route.transport_coherence import transport_coherence_report
 
 # lazy: import cost — callers can supply a parsed topology (ADR-0226).
 if TYPE_CHECKING:
@@ -95,7 +95,7 @@ def validate_outputd_env(
         active_cap = active_outputd_lane_channels_for(
             str(base.values.get("JASPER_AUDIO_DAC_ID") or "")
         )
-        from jasper.dsp_control.outputd_active_lane import (  # lazy: active-endpoint import cost (ADR-0226)
+        from jasper.route.outputd_lane import (  # lazy: active-endpoint import cost (ADR-0226)
             outputd_active_lane_decision,
         )
 

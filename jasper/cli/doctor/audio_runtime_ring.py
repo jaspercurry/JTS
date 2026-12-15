@@ -17,7 +17,7 @@ import subprocess
 import time
 from typing import Any
 
-from jasper.audio_control import ring_assets
+from jasper.route import ring_assets
 from jasper.dsp_control import ring_conf
 from jasper.platform import ring_header
 from ...output.dac import latency_floor_for
@@ -115,7 +115,7 @@ def _jts_ring_probe_wire(pcm: str) -> tuple[int, str] | None:
     block, or a torn declaration — nothing safe to ask ALSA for).
 
     From the conf.d block itself, NOT from
-    :func:`~jasper.dsp_control.fanin_coupling.resolve_ring_wire`: the ioplug advertises
+    :func:`~jasper.route.ring_wire.resolve_ring_wire`: the ioplug advertises
     exactly what the file on disk declares as its hw_params constraint, and conf
     rendering and ring coupling are independently gated, so a box can carry a
     per-box-rendered conf.d while sitting coupling-inert (or the reverse). An
@@ -484,7 +484,7 @@ def check_ring_platform_assets() -> CheckResult:
 def _resolved_ring_wire():
     """The ring wire an arm would render, or None when evidence is unavailable."""
     try:
-        from jasper.dsp_control.fanin_coupling import resolve_ring_wire
+        from jasper.route.ring_wire import resolve_ring_wire
 
         wire = resolve_ring_wire(evidence.saved_topology_for_wire())
     except (ImportError, OSError):
@@ -797,7 +797,7 @@ def check_ring_reader_stall() -> CheckResult:
         reader resumes, and the household's remedy is the same either way.
     """
     from jasper.multiroom.grouping_ring import GROUPING_RING_FILE
-    from jasper.audio_control.ring_assets import (
+    from jasper.route.ring_assets import (
         RING_A_PROGRAM_FILE,
         RING_ACTIVE_CONTENT_FILE,
         RING_B_CONTENT_FILE,

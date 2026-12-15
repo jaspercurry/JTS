@@ -777,11 +777,8 @@ def test_playback_format_ok_for_the_fixed_wide_ring(
     monkeypatch, tmp_path
 ):
     """The armed ring uses its fixed S32 program format."""
-    from jasper.dsp_control.fanin_coupling import (
-        DEFAULT_PLAYBACK_FORMAT,
-        RING_PLAYBACK_DEVICE,
-        resolve_ring_wire,
-    )
+    from jasper.dsp_control.fanin_coupling import DEFAULT_PLAYBACK_FORMAT, RING_PLAYBACK_DEVICE
+    from jasper.route.ring_wire import resolve_ring_wire
 
     assert resolve_ring_wire().sample_format == DEFAULT_PLAYBACK_FORMAT
     assert RING_PLAYBACK_DEVICE in _S32_RING_PLAYBACK_CFG
@@ -836,8 +833,8 @@ def test_expected_playback_format_names_one_owner_per_lane(monkeypatch, tmp_path
         DEFAULT_PLAYBACK_FORMAT,
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_PLAYBACK_DEVICE,
-        resolve_ring_wire,
     )
+    from jasper.route.ring_wire import resolve_ring_wire
 
     ring_wire = resolve_ring_wire().sample_format
 

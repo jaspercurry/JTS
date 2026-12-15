@@ -29,11 +29,8 @@ from jasper.active_speaker.runtime_contract import (
     classify_camilla_graph as _classify_camilla_graph,
 )
 from jasper.platform.biquad import PeqFilter
-from jasper.dsp_control.fanin_coupling import (
-    RING_CAPTURE_DEVICE,
-    RING_PLAYBACK_DEVICE,
-    capture_kwargs_for_coupling,
-)
+from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
+from jasper.route.ring_wire import capture_kwargs_for_coupling
 from jasper.sound.camilla_yaml import BASE_CONFIG_PATH, emit_sound_config
 from jasper.fanin.coupling_reconcile import SPEAKER_PARKED_REFUSAL
 from jasper.sound.graph_carrier import (
