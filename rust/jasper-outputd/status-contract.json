@@ -188,6 +188,7 @@
   "uptime_seconds": "number",
   "watchdog": {
     "last_progress_age_ms": "number",
-    "pings_sent": "number"
+    "pings_sent": "number",
+    "pings_skipped": "number"
   }
 }

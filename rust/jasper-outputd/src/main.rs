@@ -16,10 +16,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
-use jasper_daemon::{watchdog_interval, ConfigClassError, DaemonHooks, NotifyState, EXIT_CONFIG};
+use jasper_daemon::{ConfigClassError, NotifyState, EXIT_CONFIG};
 use jasper_outputd::alsa_backend::{
     prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters, NegotiatedPcm,
     PairedCompositeSink,
@@ -51,21 +51,16 @@ enum ContentSource {
     ShmRing(ShmRingSource),
 }
 
-/// Outputd's voice for shared code that emits on its behalf. Every channel
-/// is stderr: this daemon installs no `log` implementation.
-const HOOKS: DaemonHooks = DaemonHooks {
-    event_prefix: "outputd",
-    info: |message| eprintln!("{message}"),
-    warn: |message| eprintln!("{message}"),
-    error: |message| eprintln!("{message}"),
-};
+/// Outputd's `event=` and helper-thread prefix for shared code.
+const EVENT_PREFIX: &str = "outputd";
 
 fn main() -> Result<()> {
+    jasper_daemon::init_logging(log::LevelFilter::Info);
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(e) => {
-            eprintln!("event=outputd.config_invalid detail={e:#}");
-            eprintln!(
+            log::error!("event=outputd.config_invalid detail={e:#}");
+            log::error!(
                 "Error: invalid JASPER_OUTPUTD_* configuration (exit {EXIT_CONFIG}; \
                  the unit does not restart on config errors — fix the env and \
                  `systemctl restart jasper-outputd`)"
@@ -79,7 +74,7 @@ fn main() -> Result<()> {
     flag::register(SIGINT, Arc::clone(&shutdown)).context("registering SIGINT handler")?;
 
     let state = Arc::new(OutputdState::new(&config));
-    state.latch_sched_policy(sched_policy_name());
+    state.latch_sched_policy(jasper_daemon::sched_policy_name());
 
     if let Some(socket_path) = &config.control_socket_path {
         spawn_state_server(
@@ -89,7 +84,13 @@ fn main() -> Result<()> {
         )?;
     }
 
-    jasper_daemon::lock_memory(HOOKS);
+    // Every period path records progress through `OutputdState::mark_period`.
+    // Spawned before `lock_memory` (see there).
+    state
+        .heartbeat()
+        .spawn()
+        .context("spawning outputd-heartbeat thread")?;
+    jasper_daemon::lock_memory(EVENT_PREFIX);
 
     let result = match config.backend {
         BackendMode::Fake => {
@@ -109,7 +110,7 @@ fn main() -> Result<()> {
     // open/negotiation; neither can be repaired by restarting the daemon.
     if let Err(e) = &result {
         if let Some(exit_code) = runtime_error_exit_code(e) {
-            eprintln!("event=outputd.config_invalid_runtime detail={e:#}");
+            log::error!("event=outputd.config_invalid_runtime detail={e:#}");
             std::process::exit(exit_code);
         }
     }
@@ -146,10 +147,10 @@ fn main() -> Result<()> {
 /// by this same kind split, which is right: the incumbent may exit.
 fn classify_ring_attach_error(lane: &str, path: &str, e: io::Error) -> anyhow::Error {
     if jasper_ring::ring_open_error_is_config_class(&e) {
-        eprintln!("event=outputd.{lane}.config_error path={path} detail={e}");
+        log::error!("event=outputd.{lane}.config_error path={path} detail={e}");
         anyhow::Error::new(e).context(ConfigClassError)
     } else {
-        eprintln!(
+        log::warn!(
             "event=outputd.{lane}.attach_error path={path} kind={:?} detail={e}",
             e.kind()
         );
@@ -157,23 +158,12 @@ fn classify_ring_attach_error(lane: &str, path: &str, e: io::Error) -> anyhow::E
     }
 }
 
-/// Send a systemd notification without letting a failed ping mask the
-/// daemon's real error (`result` in `main`) or abort its run loop.
-/// jasper-fanin's `watchdog.rs::notify_stopping`/heartbeat `run()` use the
-/// same non-fatal match-and-log pattern for the same reason: a `NOTIFY_SOCKET`
-/// hiccup is not a reason to stop mixing or to lose a runtime error's exit
-/// classification. Returns whether the send succeeded so a watchdog ping is
-/// counted only on success — jasper-fanin's heartbeat `fetch_add`s
-/// `pings_sent` only in its `Ok` arm for the same reason: a climbing
-/// `pings_sent` must never mask a live `NOTIFY_SOCKET` failure until
-/// `WatchdogSec` kills the unit.
-fn notify_best_effort(state: NotifyState<'_>, event: &str) -> bool {
-    match jasper_daemon::notify(state) {
-        Ok(()) => true,
-        Err(e) => {
-            eprintln!("event={event} detail={e}");
-            false
-        }
+/// Send a systemd notification without letting a failed send mask the
+/// daemon's real error (`result` in `main`): a `NOTIFY_SOCKET` hiccup is not a
+/// reason to lose a runtime error's exit classification.
+fn notify_best_effort(state: NotifyState<'_>, event: &str) {
+    if let Err(e) = jasper_daemon::notify(state) {
+        log::warn!("event={event} detail={e}");
     }
 }
 
@@ -197,8 +187,6 @@ fn run_fake(
     shutdown: &Arc<AtomicBool>,
 ) -> Result<()> {
     let period = period_duration(config.period_frames);
-    let watchdog_interval = watchdog_interval();
-    let mut last_watchdog = Instant::now();
     notify_ready(config, state)?;
 
     while !shutdown.load(Ordering::Relaxed) {
@@ -211,12 +199,6 @@ fn run_fake(
         if once {
             log_once(report);
             return Ok(());
-        }
-        if last_watchdog.elapsed() >= watchdog_interval {
-            if notify_best_effort(NotifyState::Watchdog, "outputd.sd_notify_watchdog_failed") {
-                state.mark_watchdog_ping();
-            }
-            last_watchdog = Instant::now();
         }
         thread::sleep(period);
     }
@@ -357,7 +339,7 @@ fn observe_dac_delay(sink: &RuntimeAlsaSink, state: &OutputdState, warned: &mut 
         }
         Err(e) => {
             if !*warned {
-                eprintln!("event={} detail={e:#}", sink.dac_delay_unavailable_event());
+                log::warn!("event={} detail={e:#}", sink.dac_delay_unavailable_event());
                 *warned = true;
             }
             sink.dac_negotiated().buffer_frames as u64
@@ -411,7 +393,7 @@ fn run_alsa(
     // `mlockall`.
     let shm_ring = match config.shm_ring.as_ref() {
         Some(path) => {
-            eprintln!(
+            log::info!(
                 "event=outputd.shm_ring.enabled path={} slots={} slot_frames={} channels={} format={} sample_rate={}",
                 path,
                 jasper_ring::RING_SLOTS,
@@ -440,7 +422,7 @@ fn run_alsa(
     // An armed lane is the sole content source; starvation emits silence.
     let dac_content = match config.dac_content_ring.as_deref() {
         Some(path) => {
-            eprintln!(
+            log::info!(
                 "event=outputd.dac_content.enabled transport=ring path={} channel={}",
                 path,
                 config.dac_content_channel.as_str(),
@@ -490,9 +472,11 @@ fn run_alsa(
         let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(MAX_PENDING_FRAMES);
         spawn_tts_server(PathBuf::from(path), tx, flush_tx, epoch, metrics.clone())?;
         state.set_tts(path.clone(), metrics.clone());
-        eprintln!(
+        log::info!(
             "event=outputd.tts.enabled socket={} budget_frames={} program_duck_db={}",
-            path, MAX_PENDING_FRAMES, config.tts_program_duck_db,
+            path,
+            MAX_PENDING_FRAMES,
+            config.tts_program_duck_db,
         );
         let mut core =
             OutputCore::new_for_daemon(config.period_frames, AssistantLoudnessConfig::default());
@@ -503,18 +487,18 @@ fn run_alsa(
         // the persistence writer, mirroring fan-in. Best-effort — a writer
         // failure degrades to no learning and never blocks final output.
         let reference =
-            assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), HOOKS);
+            assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), EVENT_PREFIX);
         core.set_held_assistant_reference(reference);
         match assistant_reference::spawn_writer(
             PathBuf::from(ASSISTANT_REFERENCE_PATH),
             reference,
-            HOOKS,
+            EVENT_PREFIX,
         ) {
             Ok((reference_tx, handle)) => {
                 core.set_assistant_reference_sink(reference_tx);
                 _assistant_reference_writer = Some(handle);
             }
-            Err(e) => eprintln!(
+            Err(e) => log::warn!(
                 "event=outputd.assistant_reference.writer_unavailable path={ASSISTANT_REFERENCE_PATH} detail={e}"
             ),
         }
@@ -543,7 +527,7 @@ fn run_alsa(
             .context(sink.prime_context())?;
     }
     sink.start()?;
-    eprintln!(
+    log::info!(
         "event={} prime_periods={} buffer_frames={} period_frames={}",
         sink.primed_event(),
         prime_periods,
@@ -552,8 +536,6 @@ fn run_alsa(
     );
     notify_ready(config, state)?;
 
-    let watchdog_interval = watchdog_interval();
-    let mut last_watchdog = Instant::now();
     let mut dac_delay_warning_logged = false;
     let mut reference_sequence = 0u64;
 
@@ -590,13 +572,13 @@ fn run_alsa(
             }
         };
         match content_fill.observe(period_served) {
-            Some(ContentFillEdge::Deaf) => eprintln!(
+            Some(ContentFillEdge::Deaf) => log::warn!(
                 "event=outputd.content.deaf source={} threshold_periods={} \
                  action=emit_silence",
                 content_fill.source(),
                 content_fill.deaf_threshold_periods(),
             ),
-            Some(ContentFillEdge::Recovered { empty_periods }) => eprintln!(
+            Some(ContentFillEdge::Recovered { empty_periods }) => log::info!(
                 "event=outputd.content.recovered source={} empty_periods={}",
                 content_fill.source(),
                 empty_periods,
@@ -679,19 +661,13 @@ fn run_alsa(
             state.mark_period(state_counters(&sink), reference_sequence, clipped);
         }
         if once {
-            eprintln!(
+            log::info!(
                 "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
                 sink.counters().dac_frames_written,
                 reference_sequence,
                 period_clipped_samples,
             );
             return Ok(());
-        }
-        if last_watchdog.elapsed() >= watchdog_interval {
-            if notify_best_effort(NotifyState::Watchdog, "outputd.sd_notify_watchdog_failed") {
-                state.mark_watchdog_ping();
-            }
-            last_watchdog = Instant::now();
         }
     }
     Ok(())
@@ -825,7 +801,7 @@ fn apply_linear_gain(samples: &mut [ProgramSample], gain: f64) {
 
 fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
     jasper_daemon::notify(NotifyState::Ready).context("notifying systemd READY=1")?;
-    eprintln!(
+    log::info!(
         "event=outputd.ready backend={} sink_mode={} period_frames={} sched_policy={}",
         config.backend.as_str(),
         config.sink_mode.as_str(),
@@ -833,22 +809,6 @@ fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
         state.sched_policy(),
     );
     Ok(())
-}
-
-/// The scheduling policy the kernel actually gave this process. The unit asks
-/// for `CPUSchedulingPolicy=fifo`; whether it got it is only knowable here.
-fn sched_policy_name() -> String {
-    // SAFETY: a pure read of the calling process's own policy (pid 0 = self);
-    // no pointers, no state changed.
-    match unsafe { libc::sched_getscheduler(0) } {
-        libc::SCHED_FIFO => "fifo".to_string(),
-        libc::SCHED_RR => "rr".to_string(),
-        libc::SCHED_OTHER => "other".to_string(),
-        libc::SCHED_BATCH => "batch".to_string(),
-        libc::SCHED_IDLE => "idle".to_string(),
-        libc::SCHED_DEADLINE => "deadline".to_string(),
-        other => format!("unknown:{other}"),
-    }
 }
 
 fn fake_counters(frames_written: u64) -> IoCounters {
@@ -890,7 +850,7 @@ impl ReferenceSideOutputs {
                 Ok(target) => Some(target),
                 Err(e) => {
                     state.mark_reference_udp_error();
-                    eprintln!(
+                    log::warn!(
                         "event=outputd.reference_udp.unavailable action=continue_without_reference reason=invalid_target target={raw:?} detail={e}"
                     );
                     None
@@ -913,7 +873,7 @@ impl ReferenceSideOutputs {
                 }
                 Err(e) => {
                     state.mark_reference_udp_error();
-                    eprintln!(
+                    log::warn!(
                         "event=outputd.reference_udp.unavailable action=continue_without_reference target={target} detail={e:#}"
                     );
                     None
@@ -930,7 +890,7 @@ impl ReferenceSideOutputs {
                 Err(e) => {
                     state.mark_chip_ref_open_error();
                     state.mark_chip_ref_terminal_failure();
-                    eprintln!(
+                    log::warn!(
                         "event=outputd.chip_ref.unavailable action=continue_without_reference reason=downsampler_config detail={e:#}"
                     );
                     None
@@ -954,7 +914,7 @@ impl ReferenceSideOutputs {
                 Err(e) => {
                     state.mark_chip_ref_open_error();
                     state.mark_chip_ref_terminal_failure();
-                    eprintln!(
+                    log::warn!(
                         "event=outputd.chip_ref.unavailable action=continue_without_reference reason=worker_spawn_failed pcm={pcm_name} detail={e:#}"
                     );
                     None
@@ -965,10 +925,10 @@ impl ReferenceSideOutputs {
         };
 
         if let (Some(_), Some(target)) = (&udp_socket, udp_target) {
-            eprintln!("event=outputd.reference_udp.enabled target={target}");
+            log::info!("event=outputd.reference_udp.enabled target={target}");
         }
         if let Some(pcm) = &config.chip_ref_pcm {
-            eprintln!("event=outputd.chip_ref.desired pcm={pcm}");
+            log::info!("event=outputd.chip_ref.desired pcm={pcm}");
         }
 
         // Only pay for the tap staging when a tap will actually consume it. Same
@@ -1022,7 +982,7 @@ impl ReferenceSideOutputs {
         // point an operator at the wrong leg (and at a socket that is working).
         // The `event=` line is the whole observable, deliberately.
         if let Err(e) = narrow_period(stereo_samples, &mut self.narrow_staging) {
-            eprintln!(
+            log::warn!(
                 "event=outputd.reference.narrow_failed action=skip_reference_period \
                  samples={} staging={} detail={e:#}",
                 stereo_samples.len(),
@@ -1044,7 +1004,7 @@ impl ReferenceSideOutputs {
                 }
                 Err(e) => {
                     self.state.mark_reference_udp_error();
-                    eprintln!("event=outputd.reference_udp.send_failed detail={e}");
+                    log::warn!("event=outputd.reference_udp.send_failed detail={e}");
                 }
             }
         }
@@ -1057,9 +1017,11 @@ impl ReferenceSideOutputs {
 }
 
 fn log_once(report: PeriodReport) {
-    eprintln!(
+    log::info!(
         "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
-        report.frames_written, report.reference_sequence, report.clipped_samples
+        report.frames_written,
+        report.reference_sequence,
+        report.clipped_samples
     );
 }
 
@@ -1068,10 +1030,10 @@ fn spawn_state_server(
     state: Arc<OutputdState>,
     shutdown: Arc<AtomicBool>,
 ) -> Result<()> {
-    let server = StateServer::bind(path, state, HOOKS)?;
+    let server = StateServer::bind(path, state)?;
     jasper_daemon::spawn_helper("outputd-state".into(), move || {
         if let Err(e) = server.run(&shutdown) {
-            eprintln!("event=outputd.state_server.failed detail={e:#}");
+            log::error!("event=outputd.state_server.failed detail={e:#}");
         }
     })
     .context("spawning outputd state thread")?;
