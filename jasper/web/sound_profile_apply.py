@@ -90,7 +90,7 @@ def _state_payload(
     ),
     eq_block: Any = _EQ_CARRIER_NOT_PROBED,
 ) -> dict[str, Any]:
-    from jasper.dsp_control.dsp_apply import dsp_write_epoch_from_state, last_dsp_apply_state
+    from jasper.camilla.apply import dsp_write_epoch_from_state, last_dsp_apply_state
 
     if last_dsp_apply_snapshot is _LAST_DSP_APPLY_SNAPSHOT_UNSET:
         last_dsp_apply = last_dsp_apply_state()
@@ -342,7 +342,7 @@ async def _apply_settings(
             apply_state, out_path, _ = apply_result
             last_dsp_apply_snapshot = apply_state.to_dict()
         else:
-            from jasper.dsp_control.dsp_apply import last_dsp_apply_state
+            from jasper.camilla.apply import last_dsp_apply_state
 
             last_dsp_apply_snapshot = last_dsp_apply_state()
 
@@ -406,7 +406,7 @@ async def _live_draft_profile(
     nothing else from this response (`runLiveDraft` in
     `deploy/assets/sound-profile/js/main.js`).
     """
-    from jasper.dsp_control.dsp_apply import dsp_write_epoch, dsp_writer_lock
+    from jasper.camilla.apply import dsp_write_epoch, dsp_writer_lock
     from jasper.dsp_control.fanin_coupling import capture_kwargs_for_coupling
     from jasper.sound.graph_carrier import carrier_for_loaded_config
     from jasper.sound.live_edit import does_live_edits, plan_live_edit_for
@@ -424,7 +424,7 @@ async def _live_draft_profile(
     # match_loudness does move the trim, at one swap; the property this buys
     # is only "not draft-derived". Safe because the trim is comfort accounting,
     # not a clip guard — `devices.volume_limit` stays the hard ceiling regardless
-    # (`jasper.audio_routes.camilla_stereo_prefix`). The cost is that match-loudness stops
+    # (`jasper.camilla.stereo_prefix`). The cost is that match-loudness stops
     # tracking the draft until save.
     output_trim_db = _output_trim(load_profile(profile_path), settings)
     sound_filter_count = len(build_sound_filters(profile))

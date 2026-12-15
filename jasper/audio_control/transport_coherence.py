@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_SAMPLE_RATE,
     POST_DSP_PLAYBACK_DEVICES,
 )

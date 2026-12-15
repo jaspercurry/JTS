@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.camilla.client import CamillaController, CamillaUnavailable, primary_controller
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_PIPE_SINK_FORMAT,
     VolumeLimitViolation,
     check_volume_limit,

@@ -9,7 +9,7 @@ from typing import Any, Collection, Mapping, Sequence
 
 import yaml as yaml_lib
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CAPTURE_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_SAMPLE_RATE,

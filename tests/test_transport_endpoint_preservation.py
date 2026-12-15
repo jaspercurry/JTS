@@ -23,7 +23,7 @@ from jasper.active_speaker.state_paths import (
     BASELINE_PROFILE_STATE_ENV as STATE_PATH_ENV,
 )
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
     DEFAULT_PLAYBACK_DEVICE,
     parse_camilla_devices_config,

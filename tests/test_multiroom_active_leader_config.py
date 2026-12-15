@@ -30,7 +30,7 @@ import jasper.active_speaker.baseline_profile as baseline_profile_mod
 import jasper.active_speaker.design_draft as design_draft_mod
 from jasper.active_speaker.graph import bass_extension
 from jasper.active_speaker import graph_selector, graph_types
-import jasper.dsp_control.dsp_apply as dsp_apply_mod
+import jasper.camilla.apply as dsp_apply_mod
 import jasper.sound.profile as sound_profile_mod
 import jasper.sound.settings as sound_settings_mod
 from jasper.multiroom import active_leader_config as alc

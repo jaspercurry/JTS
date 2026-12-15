@@ -19,7 +19,7 @@ from typing import Any
 from jasper.service_state.audio_runtime_settings import (
     MAX_LOW_LATENCY_CORRECTION_GROUP_DELAY_FRAMES,
 )
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 
 
 @dataclass(frozen=True)

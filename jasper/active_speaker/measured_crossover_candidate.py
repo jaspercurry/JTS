@@ -37,7 +37,7 @@ from jasper.audio_measurement.room_boundary import (
     ROOM_BOUNDARY_MIN_HZ,
 )
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.platform.biquad import (
     EVALUABLE_HZ_MAX,
