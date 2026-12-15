@@ -112,7 +112,8 @@ Read further:
 jasper/            Product Python: daemons, wizards, CLIs, tool packs
   mux.py             Renderer arbitration (latest-source-wins)
   local_sources/     Music sources: registry, renderer and session state
-  volume/ camilla/   Speaker volume (curve, state, reconcile); the CamillaDSP client and limit
+  volume/            Speaker volume: the percent-to-dB curve, persisted level, reconcile
+  camilla/           CamillaDSP client, config apply and emit, the volume floor and 0 dB ceiling
   measurement_window/ The measurement window, its control hold and voice lease
   voice/             Wake loop (wake → LLM → tools → TTS), its Config, provider adapters
   tools/             LLM tool packs and the tool registry
