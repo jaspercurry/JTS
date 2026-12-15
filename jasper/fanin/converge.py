@@ -1,21 +1,10 @@
-"""Move this box's ACTIVE endpoint onto the ring, once, per unattended pass.
+"""Move this box's active endpoint onto the ring, once per unattended pass
+(boot, deploy, DAC hotplug).
 
-Pulled at the three events that already exist: boot, deploy, and a DAC hotplug.
-Admission is decided entirely by the ring readiness gates (see ``_ring_gates``);
-this step only asks the two questions those gates cannot — is the graph already
-at the ring, and is the applied baseline record still what CamillaDSP plays —
-and then re-emits the graph through ``baseline-reemit``.
-
-There is no restore point, by idempotence: every write is atomic and durable, so
-each crash point leaves a state the next pass either reports converged or simply
-re-emits. While the moved graph and the endpoint marker disagree,
-``check_content_transport_coherence`` names it with a runnable remedy.
-
-It writes the graph artifact, the canonical copy and the statefile pointer, all
-by calling the CLI rather than reimplementing it. It writes no env: the hardware
-reconciler stays the single writer of ``outputd.env``'s active-lane marker pair
-and is only asked to re-derive from the moved graph. It never decides the
-coupling — there is one (ADR-0100).
+The ring readiness gates decide admission. There is no restore point: every
+write is atomic and durable, so each crash point leaves a state the next pass
+reports converged or re-emits. It writes no env (the hardware reconciler owns
+``outputd.env``) and never decides the coupling; there is one (ADR-0100).
 """
 from __future__ import annotations
 

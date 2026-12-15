@@ -2,38 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Grouping prerequisite provisioning — install Snapcast on the grouping opt-in.
+"""Snapcast install on the grouping opt-in; ``install.sh`` ships only the units.
 
-``install.sh`` ships the JTS snap *units* (``jasper-snapserver`` /
-``jasper-snapclient``) but deliberately does **not** install the snapcast
-binaries — an off-by-default footprint posture (most speakers are solo; the
-snapcast apt packages pull extra deps + a rogue auto-enabled distro daemon).
-The install.sh comment says installing the binaries is "the grouping opt-in's
-job", but that opt-in never had an implementation: a box where grouping was
-enabled but snapcast was never installed had the units present yet failing on
-every start — invisible until a bond, and on an active leader it was the
-2026-06-23 reboot-loop trigger.
-
-This module IS that opt-in. The grouping reconciler calls
-:func:`ensure_snapcast_installed` on every reconcile pass while grouping is
-active, so the household's "set up multi-room" click installs Snapcast
-automatically — ``apt-get`` from the distro repos (GPL-3.0 snapcast run as a
-separate process; never bundled into a JTS artifact, never linked, so no
-copyleft reaches JTS and no redistribution obligation attaches), with a status
-the ``/rooms`` wizard surfaces ("Installing Snapcast…").
-
-**Total + fail-soft + bounded.** A present install is a fast no-op — this
-function, not its caller, is what gates on "snapcast is missing" (the
-``snapcast_present`` check below short-circuits before any apt call), so the
-one-time apt work happens once per box rather than on every reconcile pass.
-The install refreshes a stale index + waits out the dpkg lock first (the two
-most common Pi apt failures); if it still fails — genuinely offline, a broken
-mirror — it is logged + recorded as a ``failed`` status (which ``/grouping``'s
-``provision`` field and the doctor's ``check_grouping_snapcast_installed``
-surface) and NEVER raises. The reconcile
-continues, the snap units simply fail to start, and the box stays solo-safe (the
-same fail-closed posture the #965 active-leader gate guarantees). Offline, apt
-fails fast (no multi-minute boot hang); the next reconcile / boot retries.
+Snapcast (GPL-3.0) is installed from the distro repos and runs as a separate
+process: never bundled or linked into a JTS artifact. A present install is a
+fast no-op. A failed install records a ``failed`` status and never raises;
+the snap units then fail to start and the box stays solo-safe. The next
+reconcile or boot retries.
 """
 from __future__ import annotations
 

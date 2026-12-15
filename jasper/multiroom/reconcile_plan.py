@@ -2,16 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Multiroom grouping — the pure plan, unit names, and argv/derived-args
-builders. A leaf: stdlib plus sibling PURE multiroom modules only, no
-subprocess/systemctl/camilla/dsp_apply, so a caller that only needs
-``plan()``, an argv builder, or ``ARGS_FILE`` does not pay
-``jasper.multiroom.reconcile``'s heavier import cost (ADR-0226; a
-Type=oneshot on a Pi Zero 2 W).
+"""Multiroom grouping's pure plan, unit names and argv builders.
 
-Every name below is PURE and total: no I/O, no subprocess, no clock.
-``jasper.multiroom.reconcile`` re-imports what it still uses so existing
-importers keep working unchanged. ``SNAPFIFO`` lives in :mod:`.snapfifo`.
+A leaf: stdlib and sibling pure modules only, with no I/O, subprocess or clock,
+so a caller that needs only the plan does not pay the reconciler's import cost
+on a Pi Zero 2 W (ADR-0226).
 """
 
 from __future__ import annotations

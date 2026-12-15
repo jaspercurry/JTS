@@ -2,18 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read-only snapshot of jasper-camilla-topology-gate's refusal record.
+"""Read-only snapshot of ``jasper-camilla-topology-gate``'s refusal record.
 
-``deploy/bin/jasper-camilla-topology-gate`` runs as
-``jasper-camilla.service``'s ``ExecCondition=``. When the graph the statefile
-names was proved against a different speaker topology than the one the last
-convergence was working on, it writes a record to
-``/run/jasper-camilla-topology-gate.state`` and skips the start (#4416 R8). The
-gate clears the record on every start it allows, so a present record always
-describes the CURRENT refusal.
-
-The shared read half, and its fail-soft posture, live in
-:mod:`jasper.control.park_record`.
+The gate (``jasper-camilla.service``'s ``ExecCondition=``) skips the start
+when the graph was proved against a different topology (#4416 R8), and clears
+the record on every start it allows, so a present record is the current
+refusal. The read half lives in ``jasper.control.park_record``.
 """
 from __future__ import annotations
 

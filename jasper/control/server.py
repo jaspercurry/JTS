@@ -2,24 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HTTP control surface for local and household-network clients.
+"""HTTP control surface (stdlib ``ThreadingHTTPServer``) for local and
+household-network clients.
 
-Stack: stdlib http.server (bounded ThreadingHTTPServer), pycamilladsp
-client, VolumeCoordinator (source-aware dispatch). `_GET_ROUTES` /
-`_POST_ROUTES` are the route tables; `do_GET`/`do_POST` own dispatch in one
-place.
-
-- /state: cross-daemon JSON snapshot — voice / audio / renderers;
-  consumable from the management UI, jasper-doctor, or `curl`.
-- /cue/play: proxy to voice_daemon's UDS so a cue plays through
-  the daemon's already-correctly-gained TtsPlayout.
-
-Volume dispatch builds a fresh VolumeCoordinator per call: it reads the
-canonical volume state (`volume_persistence.configured_path()`), applies
-the change, dispatches the derived effective level to the active source
-(or CamillaDSP when idle), and persists it. This daemon runs no inbound
-observers — that's voice_daemon's job; both converge through persistence
-and share the same VolumeState interpretation.
+Volume dispatch builds a fresh ``VolumeCoordinator`` per call from the
+persisted volume state. This daemon runs no inbound volume observers; that is
+the voice daemon's job, and both converge through persistence.
 """
 from __future__ import annotations
 

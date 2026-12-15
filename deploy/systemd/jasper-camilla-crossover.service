@@ -17,8 +17,7 @@ StartLimitBurst=5
 [Service]
 # Same audio-protection slice as camilla#1: MemorySwapMax=0 keeps
 # CamillaDSP's biquad/limiter DSP state off zram so it cannot suffer
-# zstd-decompression jitter under memory pressure (the 2026-05-24
-# stress-test finding).
+# zstd-decompression jitter under memory pressure.
 Slice=jts-audio.slice
 Type=simple
 # --statefile + NO positional CONFIGFILE, for the SAME reason as

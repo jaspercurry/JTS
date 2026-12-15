@@ -2,17 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pi-side helpers for interpreting jasper-fanin's ``STATUS`` JSON.
+"""Pi-side field contracts for jasper-fanin's ``STATUS`` JSON, kept once for
+every reader.
 
-The Rust jasper-fanin daemon answers ``STATUS\\n`` on its control socket with a
-JSON snapshot (per-input lanes, output transport, watchdog metrics). Several
-Pi-side surfaces need to interpret that snapshot — jasper-control's ``/state``
-aggregator, the mux source arbiter, jasper-doctor —
-so the load-bearing field contracts live here, once, rather than as a copy of a
-magic string in each caller.
-
-Import-light on purpose (no heavy deps) so any surface can use it, including the
-socket-activated wizard process and CI without hardware.
+Import-light, so the socket-activated wizard and CI without hardware can use
+it.
 """
 from __future__ import annotations
 

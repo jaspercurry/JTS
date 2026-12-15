@@ -2,25 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring readiness: what this box can be PROVED to declare about the ring.
+"""Ring readiness: what this box can be proved to declare about the ring.
 
-Everything here READS — the ring platform assets, both geometry axes, the wire
-each declaring end states, the loaded CamillaDSP graph, the ACTIVE-ring
-endpoint's staging. Nothing here writes env, moves a daemon, or decides an
-order; that is :mod:`jasper.fanin.coupling_reconcile`, which composes these
-answers into the ordered convergence and is the single writer of the keys they
-read. The dependency is one-way: this module imports nothing from that one.
-
-The ``*_ready`` / ``*_proof`` / ``*_converged`` gates answer ``(ok, detail)``
-and fail CLOSED, so a box whose ring cannot be proved is left exactly as
-it was found and the move is declined (never a fallback — ADR-0100); each
-gate's own docstring owns why.
-
-A ``# lazy: import cost`` below defers :mod:`jasper.active_speaker` or
-:mod:`jasper.audio_routes.output_topology` unless its own note names another tree.
-``tests/test_audio_runtime_plan.py`` pins those two out of
-:mod:`jasper.route.plan`'s import closure, which reaches this module
-at module scope (ADR-0226).
+Read-only. ``coupling_reconcile`` composes these answers and is the single
+writer of the keys they read; the dependency is one-way. Every gate answers
+``(ok, detail)`` and fails closed, never to a fallback (ADR-0100). Heavy trees
+stay lazy because ``jasper.route.plan`` reaches this module at import time
+(ADR-0226).
 """
 
 from __future__ import annotations

@@ -4,14 +4,8 @@
 
 """The AEC bridge's far-end reference transport.
 
-outputd's final speaker monitor arrives here as 48 kHz stereo UDP and leaves
-as the 16 kHz mono frames the bridge's RMS window reports as `ref`.
-Conversion, the queue publish, and the clip accounting all sit behind this
-one surface.
-
-The process-wide `BridgeStats` this transport counts into arrives as an
-argument, the way the telemetry emitters take theirs, and the shutdown
-signal and endpoint arrive from the caller that owns them.
+outputd's final speaker monitor arrives as 48 kHz stereo UDP and leaves as
+16 kHz mono frames that the bridge's RMS window reports as ``ref``.
 """
 from __future__ import annotations
 

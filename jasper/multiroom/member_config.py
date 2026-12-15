@@ -2,31 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Grouping member-config policy — the ONE place that decides what a bonded
-member's local CamillaDSP config needs.
+"""Grouping member-config policy: what a bonded member's local CamillaDSP needs.
 
-CANONICAL MODEL (wired by Increment 5): the LEADER's one CamillaDSP bakes the
-shared stereo program and writes it to snapserver's pipe; every member —
-including the leader itself — plays the round-tripped stream through outputd's
-``dac_content`` lane, picking its channel THERE (outputd ``ChannelPick``), never
-in a local CamillaDSP weave. So the ONLY member policy is the leader's: the pipe
-sink, plus any leader-owned L/R acoustic delays (room/pair correction state, not
-follower-local policy). Every other shape — dumb follower, solo, off, invalid —
-needs nothing: its local CamillaDSP keeps producing the normal direct lane,
-which is the inv-B fallback feed, byte-for-byte the solo config.
-
-An ACTIVE follower (multi-driver, distributed-active Slice 3) is not this path
-at all: it relocates Layer A onto its OWN CamillaDSP IN the bonded path, and
-that config comes from :mod:`jasper.multiroom.follower_config`.
-
-``enable_rate_adjust`` is not member policy — see ADR-0218.
-
-This module owns the decision so every config-apply path — ``/sound``
-and the grouping reconciler's bond apply
-(:mod:`jasper.multiroom.leader_config`) — applies the SAME transform instead of
-threading it per call site (and is what stops a ``/sound`` save while bonded
-from silently yanking the leader's CamillaDSP off the pipe). Pure except for the
-optional fresh read of ``grouping.env``.
+Only the leader needs a transform (the snapserver pipe sink plus leader-owned
+L/R delays); members pick their channel in outputd, so every other shape keeps
+the solo config. Every apply path uses this one policy, so a ``/sound`` save
+while bonded keeps the leader on the pipe. Active followers use
+``follower_config``. ``enable_rate_adjust`` is not member policy (ADR-0218).
 """
 from __future__ import annotations
 

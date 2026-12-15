@@ -2,18 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Live device-list observer.
+"""Live Bluetooth device-list observer over BlueZ ObjectManager signals.
 
-Subscribes to bluez's ObjectManager and Device1 PropertiesChanged signals
-and exposes them as an async iterator of `(action, device)` tuples. The
-web layer turns these into SSE events.
-
-`action` is one of: "add" (device newly seen), "update" (existing
-device's properties changed — RSSI, Connected, Paired), "remove"
-(device dropped from cache).
-
-The observer maintains the full device list in memory so it can
-materialise an initial snapshot for clients that subscribe mid-flight.
+Actions are ``add``, ``update`` and ``remove``. The full list stays in memory
+so a client that subscribes mid-flight gets an initial snapshot.
 """
 
 from __future__ import annotations

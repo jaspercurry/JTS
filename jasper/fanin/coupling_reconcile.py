@@ -2,27 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ordered convergence of the fan-in -> CamillaDSP ring coupling.
+"""Ordered convergence of the fan-in to CamillaDSP ring coupling across the
+three audio daemons.
 
-:mod:`jasper.dsp_control.fanin_coupling` owns the *vocabulary* (the ring device names, the
-emit kwargs); this module owns the *convergence* across the three audio daemons.
-
-ONE TRANSPORT (ADR-0100). fan-in writes Ring A (program.ring) that CamillaDSP
-captures via ``jts_ring_capture``; CamillaDSP writes its post-DSP program to
-Ring B (content.ring) via ``jts_ring_playback`` that jasper-outputd reads — or,
-on a roleful box whose active endpoint is armed, to the ACTIVE ring
-(active-content.ring) via ``jts_ring_active_playback``. outputd reads the
-central ring by default; ``jasper-audio-hardware-reconcile``, the single writer
-of outputd.env, writes the ring's path with the endpoint marker. Ring A needs
-no declaration — fan-in fills it unconditionally.
-
-NO FALLBACK. A step that fails reports ``ok=False`` and the box PARKS visibly
-through :mod:`jasper.control.transport_eligibility`; recovery from a bad deploy is
-``git revert`` + redeploy (ADR-0100).
-
-NOT a per-tick hot path. A pass whose env and ring geometry are already coherent
-re-confirms CamillaDSP only and bounces nothing — a real convergence restarts the
-SHARED fan-in daemon (a brief all-source glitch), so it is change-gated.
+One transport, no fallback (ADR-0100): a failed step reports ``ok=False`` and
+the box parks visibly. A pass that finds the env and ring geometry coherent
+re-confirms CamillaDSP and bounces nothing; a real convergence restarts the
+shared fan-in daemon (a brief glitch on every source), so it is change-gated.
 """
 
 from __future__ import annotations

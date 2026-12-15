@@ -934,7 +934,7 @@ int jts_ring_writer_open(const char *path, const jts_ring_geometry_t *expected,
     // writer is a renderer whose device name is public, resolvable by every user
     // on the box, and DELIBERATELY probed — jasper-doctor's
     // `check_renderer_device_resolvable` runs `aplay -D <device>` as the renderer
-    // user on every install (the PR #214 class), and an operator debugging a lane
+    // user on every install, and an operator debugging a lane
     // will do the same by hand. On an snd-aloop lane that second open returns
     // EBUSY and the doctor accepts it as proof the incumbent owns the lane. With
     // no guard here the ring's second open would SUCCEED, and two writers
