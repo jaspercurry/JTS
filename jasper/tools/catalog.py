@@ -25,10 +25,8 @@ from .tool_catalog_view import (
     build_pack_payloads,
 )
 from .registry import ToolRegistry
-from .bus import make_bus_tools
-from .citibike import make_citibike_tools
 from .packs import TOOL_PACKS, CapabilityPack, CatalogPack, ToolDeps, register_packs
-from .subway import make_subway_tools
+from .transit_pack import TRANSIT_TOOL_FACTORIES
 
 if TYPE_CHECKING:
     from jasper.local_sources.renderer import RendererClient
@@ -37,7 +35,6 @@ if TYPE_CHECKING:
     from jasper.service_state.timers import TimerScheduler
     from jasper.voice.wake_events import WakeEventStore
     from jasper.service_state.weather import WeatherClient
-    from jasper.transit.citibike import CitiBikeClient
     from jasper.volume.volume_coordinator import VolumeCoordinator
     from .google_routes import GoogleRoutesClient
 
@@ -87,11 +84,8 @@ def _sentinel_transit_tools() -> list[Any]:
     """The 3 shipped transit tools, built hardware-free with lazy stubs.
     Shared with tests/_tool_pack_contract.py::transit_tool_stubs so the
     two sentinel-registry builders can't drift apart."""
-    transit: list[Any] = []
-    transit += list(make_subway_tools(object()))
-    transit += list(make_bus_tools(types.SimpleNamespace(enabled=True)))
-    transit += list(make_citibike_tools(cast("CitiBikeClient", types.SimpleNamespace(enabled=True))))
-    return transit
+    stub = types.SimpleNamespace(enabled=True)
+    return [tool for factory in TRANSIT_TOOL_FACTORIES.values() for tool in factory(stub)]
 
 
 def _sentinel_tool_deps() -> ToolDeps:

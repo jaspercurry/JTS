@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.bluetooth.handlers import REGISTRY, pick
+from jasper.bluetooth.handlers.registry import REGISTRY, pick
 from jasper.bluetooth.handlers.a2dp_sink import A2DPSinkHandler
 from jasper.bluetooth.handlers.default import DefaultHandler
 from jasper.bluetooth.handlers.hid import HIDHandler
