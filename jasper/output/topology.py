@@ -28,8 +28,8 @@ from jasper.platform.json_fields import (
     JsonFields,
     lenient_json_fingerprint,
 )
-from jasper.audio_routes.output_hardware import normalize_output_device_id
-from jasper.audio_routes.output_topology_evaluation import evaluate_output_topology
+from jasper.output.classify import normalize_output_device_id
+from jasper.output.topology_evaluation import evaluate_output_topology
 from jasper.platform.speaker_layout import (
     MAIN_GROUP_KINDS,
     OUTPUT_VARIANT_SCHEMA_VERSION,

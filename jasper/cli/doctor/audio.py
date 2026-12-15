@@ -12,7 +12,7 @@ import socket
 from ...output.dac import APPLE_USB_C_DONGLE_ID, DUAL_APPLE_USB_C_DAC_4CH_ID, MixerControl, by_id as _dac_profile_for
 from ...voice.config import Config
 from ...mics import xvf3800
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputHardwareState,
     mixer_index_for_db as _mixer_index_for_db,
     mixer_pins_for_state as _mixer_pins_for_state,
@@ -476,8 +476,8 @@ def check_active_speaker_output_hardware_match() -> CheckResult:
     """Keep saved active-speaker topology mismatch out of basic playback health."""
 
     from jasper.active_speaker.output_contract import classify_output_contract
-    from jasper.audio_routes.output_topology import OutputTopologyError  # lazy: doctor per-check import budget (ADR-0233)
-    from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch  # lazy: doctor per-check import budget (ADR-0233)
+    from jasper.output.topology import OutputTopologyError  # lazy: doctor per-check import budget (ADR-0233)
+    from jasper.output.topology_observation import declared_hardware_mismatch  # lazy: doctor per-check import budget (ADR-0233)
 
     try:
         topology = evidence.output_topology_strict()

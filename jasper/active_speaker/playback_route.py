@@ -13,7 +13,7 @@ from typing import Any, Mapping
 from jasper.output.dac import by_id as _dac_by_id
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.platform.json_fields import issue as _issue
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputTopology,
     SpeakerGroup,
 )

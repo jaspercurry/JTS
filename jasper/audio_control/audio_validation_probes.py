@@ -20,7 +20,7 @@ from jasper.platform import control_client as control
 from jasper.platform.env_load import env_file_path, parse_env_file
 from jasper.platform.log_event import log_event
 from jasper.platform.systemd_probe import UNKNOWN as UNKNOWN_STATE, unit_states
-from jasper.audio_routes.output_hardware import published_dac_id
+from jasper.output.classify import published_dac_id
 from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, read_status_socket_or_none
 
 if TYPE_CHECKING:

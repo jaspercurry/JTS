@@ -7,20 +7,19 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
-    by_id as _dac_profile_by_id,
     clock_domain_contract_for as _dac_clock_domain_contract_for,
     kind_for,
     output_identity_id,
 )
 from jasper.platform.json_fields import issue as _issue
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     ObservedOutput,
     OutputCardFact,
     OutputHardwareState,
@@ -28,12 +27,12 @@ from jasper.audio_routes.output_hardware import (
     apple_output_card_ids,
     normalize_output_device_id,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     SCHEMA_VERSION,
     OutputHardware,
     OutputTopology,
 )
-from jasper.audio_routes.output_topology_store import load_output_topology, topology_path
+from jasper.output.topology_store import topology_path
 
 CLOCK_DOMAIN_REPORT_KIND = "jts_output_clock_domain_report"
 
@@ -446,7 +445,7 @@ def _runtime_identity_candidates(raw: Any) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _read_topology_hardware(
+def read_topology_hardware(
     path: str | Path | None = None,
 ) -> tuple[bool, Mapping[str, Any] | None]:
     """Read saved hardware, distinguishing absent intent from corrupt intent.
@@ -474,7 +473,7 @@ def _read_topology_hardware(
 def _load_dual_apple_topology_children(
     path: str | Path | None = None,
 ) -> tuple[Mapping[str, Any], ...] | None:
-    exists, hardware = _read_topology_hardware(path)
+    exists, hardware = read_topology_hardware(path)
     if not exists:
         return None
     if hardware is None:
@@ -501,7 +500,7 @@ def _child_topology_order(child: Mapping[str, Any]) -> int:
     return min(values) if values else 999
 
 
-def _declared_child_devices(
+def declared_child_devices(
     hardware: Mapping[str, Any],
 ) -> tuple[Mapping[str, Any], ...]:
     """The child devices the saved topology declares, if it declares any."""
@@ -512,7 +511,7 @@ def _declared_child_devices(
     return tuple(item for item in children if isinstance(item, Mapping))
 
 
-def _missing_topology_child_labels(
+def missing_topology_child_labels(
     hardware: Mapping[str, Any],
     observed: Iterable[OutputCardFact],
 ) -> tuple[str, ...]:
@@ -522,7 +521,7 @@ def _missing_topology_child_labels(
     for card in observed:
         observed_tokens.update(_identity_tokens(card))
     missing: list[str] = []
-    for child in _declared_child_devices(hardware):
+    for child in declared_child_devices(hardware):
         tokens = _identity_tokens(child)
         if tokens and observed_tokens.intersection(tokens):
             continue
@@ -533,78 +532,6 @@ def _missing_topology_child_labels(
             or "unidentified child"
         )
     return tuple(missing)
-
-
-def _saved_topology_requires_roleful_graph(
-    path: str | Path | None = None,
-) -> bool:
-    """Ask the runtime owner whether saved intent needs per-driver DSP.
-
-    Malformed intent deliberately does not park: the store returns an empty
-    draft, which is not roleful. Broadening this would silence boxes beyond
-    the partly present composite this policy covers.
-    """
-
-    from jasper.active_speaker.output_contract import active_topology_requires_roleful_graph  # lazy: import cost only on a composite mismatch
-
-    return active_topology_requires_roleful_graph(load_output_topology(path))
-
-
-def apply_saved_topology_policy(
-    state: OutputHardwareState,
-    observed_cards: Iterable[OutputCardFact],
-    *,
-    topology_path: str | Path | None = None,
-) -> OutputHardwareState:
-    """Fail closed when a saved ROLEFUL composite is only partly present.
-
-    A survivor can classify as ordinary stereo, but saved driver assignments
-    still require the roleful graph. A passive composite can put all speakers
-    on one child, so compositeness alone must not park it. Malformed intent
-    also leaves classification alone. Unreadable saved hardware separately
-    refuses dual runtime mapping.
-    """
-
-    exists, hardware = _read_topology_hardware(topology_path)
-    if not exists or hardware is None:
-        return state
-    declared_id = normalize_output_device_id(text(hardware.get("device_id")))
-    declared = _dac_profile_by_id(declared_id)
-    if declared is None or declared.kind != "composite":
-        return state
-    if state.profile_id == declared_id:
-        return state
-    if not _saved_topology_requires_roleful_graph(topology_path):
-        return state
-
-    # Diffed against every observed CARD, not against the classified record's
-    # children: a record can carry children that are not the Apple pair at all
-    # (attach a registered single DAC beside both dongles and the record's
-    # children are that DAC), which would report a plugged-in child missing.
-    missing = _missing_topology_child_labels(hardware, observed_cards)
-    if missing:
-        detail = f"missing child devices: {', '.join(missing)}"
-    elif not _declared_child_devices(hardware):
-        detail = "the saved topology declares no child devices to look for"
-    else:
-        detail = (
-            "every declared child device is attached; other output hardware is "
-            "also present and was classified first — detach it so the declared "
-            "children are recognized as one device"
-        )
-    return replace(
-        state,
-        status="partial" if state.status == "ready" else state.status,
-        issues=state.issues + (
-            _issue(
-                "blocker",
-                "saved_composite_partially_present",
-                f"saved topology declares the composite {declared.label} "
-                f"({declared.physical_output_count} outputs) but observed output "
-                f"hardware is {state.profile_id}; {detail}",
-            ),
-        ),
-    )
 
 
 def dual_apple_runtime_mapping(

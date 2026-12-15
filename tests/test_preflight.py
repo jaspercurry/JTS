@@ -32,7 +32,7 @@ from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.calibration import MicSensitivity
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.program import FrequencyBand, RoleBand
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology_store import save_output_topology
 from jasper.cli import tune, tune_run
 from jasper.platform.speaker_layout import measurement_target_id
 from jasper.platform import control_client
