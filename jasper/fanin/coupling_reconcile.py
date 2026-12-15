@@ -47,7 +47,7 @@ from jasper.platform import (
 )
 
 from jasper.platform.env_load import FANIN_ENV_PATH
-from jasper.fanin.ring_readiness import (
+from jasper.route.ring_readiness import (
     read_snapshot,
     ring_endpoint_anchor_converged,
 )

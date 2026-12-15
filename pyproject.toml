@@ -404,6 +404,7 @@ exhaustive = true
 layers = [
   "plan : observe",
   "transport_coherence",
+  "ring_readiness",
   "correction_latency : outputd_lane : ring_assets",
   "ring_wire",
 ]

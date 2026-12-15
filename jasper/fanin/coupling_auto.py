@@ -147,7 +147,7 @@ def converge_usb_combo(
     gadget_present: bool | None = None,
     usb_intent_enabled: bool | None = None,
 ) -> UsbComboResult:
-    from jasper.fanin.ring_readiness import read_snapshot  # lazy: import cost; doctor uses the decision helpers without ring readers
+    from jasper.route.ring_readiness import read_snapshot  # lazy: import cost; doctor uses the decision helpers without ring readers
 
     fanin_snapshot = read_snapshot(env_path)
     gadget = (
