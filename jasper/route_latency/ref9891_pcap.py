@@ -9,13 +9,9 @@ stereo int16 @ 48 kHz, one DAC period per datagram. The PERIOD is a per-box
 declaration, not a constant, so callers pass it in (outputd's STATUS
 ``dac.period_frames``) or let the first datagram establish it.
 
-This module owns what a ``:9891`` datagram IS for every reader of the port:
-:func:`parse_udp_payload` (which packets are datagrams at all),
-:func:`is_tap_period` (which datagrams are the tap), :func:`classify_frame`
-(what to call the rest), and the ``unexpected_by_length`` / ``REFUSAL_*``
-vocabulary for reporting them (#3509). ``scripts/jasper-pipe-probe``
-consumes all of it -- including from the sniffer it runs on the box, which
-imports this module out of ``/opt/jasper`` rather than copying it.
+``scripts/jasper-pipe-probe`` consumes this module, including from the sniffer
+it runs on the box, which imports it out of ``/opt/jasper`` rather than copying
+it (#3509).
 """
 from __future__ import annotations
 

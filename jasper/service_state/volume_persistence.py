@@ -4,49 +4,23 @@
 
 """Persist + restore the speaker's volume setting across daemon restarts.
 
-The Pi is stationary. Speaker volume should not reset on every reboot.
-We write the user-perceived listening level to disk whenever it changes,
-and restore it at daemon boot.
+- `listening_level` (0-100): the canonical user-facing volume that "volume up",
+  "set volume to 50%" and remote-knob ticks drive.
+- `main_volume_db`: the CamillaDSP setting captured for boot restore. The
+  coordinator (`jasper/volume/volume_coordinator.py`) pins it at 0 dB during
+  Spotify/BT push-mode playback (no double attenuation) and tracks
+  `listening_level` during idle and AirPlay.
+- `pre_mute_level` + `mute_token`: the temporary-mute latch and its transition
+  identity. The token lets a different process tell a stale pre-mute renderer
+  observation from a later user change after that exact mute has reached the
+  renderer. A record with one and not the other loads unmuted.
 
-Core fields tracked:
+Soft regression at boot: a saved `listening_level` older than 30 min is clamped
+into [20%, 70%] before applying, so yesterday's late-night 90% is not a blast
+in the morning. Within-session restarts keep continuity.
 
-- `listening_level` (0-100): the canonical user-facing volume. With
-  source-aware coordination (volume_coordinator.py), this is the
-  number "volume up" / "set volume to 50%" / remote-knob ticks all
-  drive. Spotify and Bluetooth push the level to their own sliders.
-  AirPlay and idle map the level to CamillaDSP main_volume.
-
-- `main_volume_db`: the CamillaDSP setting captured for boot restore. With
-  the coordinator running, main_volume is pinned at 0 dB during
-  Spotify/BT push-mode playback (so we don't double-attenuate) and
-  tracks listening_level during idle and AirPlay.
-
-- `pre_mute_level` + `mute_token`: the temporary-mute latch and its
-  transition identity. The token lets a different process distinguish a
-  stale pre-mute renderer observation from a later user change after that
-  exact mute has reached the renderer. A record with one and not the other
-  loads unmuted.
-
-Soft regression at boot. If the saved listening_level is from "long
-enough ago" (default 30 min), we clamp into a safe range [20%, 70%]
-before applying. Yesterday's late-night 90% gets clamped to safe_high
-so the morning isn't a blast. Within-session restarts (deploys, fast
-crash recovery) preserve continuity.
-
-File format (JSON, atomic write via tmp+rename, v2):
-
-    {
-        "version": 2,
-        "listening_level": 70,
-        "last_used_at": "2026-05-07T15:30:00Z",
-        "pre_mute_level": 70,
-        "mute_token": "8d2a1c...",
-        "main_volume_db": 0.0,
-        "updated_at": "2026-05-07T15:30:00Z"
-    }
-
-A record without a valid `listening_level` loads it as None, and boot applies
-the first-boot default.
+JSON, atomic tmp+rename, `"version": 2`. A record without a valid
+`listening_level` loads it as None, and boot applies the first-boot default.
 """
 from __future__ import annotations
 

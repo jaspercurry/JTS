@@ -4,19 +4,9 @@
 
 """Shared primitives for the jasper-doctor check package.
 
-The base layer every per-domain check module imports from: the output
-contract re-exported from :mod:`jasper.platform.doctor_contract`, the
-subprocess/env-file wrappers, the ANSI colour constants, and the
-helpers and ``REASON_*`` codes more than one domain uses — each declared
-beside the helper it belongs to.
-
-Not here: the daemon ``STATUS`` control-socket reader, which is
-:mod:`jasper.platform.status_socket` reached through
-:mod:`jasper.cli.doctor._evidence`, and the per-run evidence cache itself.
-
-``run`` is re-imported into the domain modules that call it, so a check
-resolves it in its OWN namespace and a test patch must target that module,
-not this one."""
+The base layer every per-domain check module imports from. ``run`` is
+re-imported into the domain modules that call it, so a check resolves it in
+its OWN namespace and a test patch must target that module, not this one."""
 from __future__ import annotations
 
 import grp
