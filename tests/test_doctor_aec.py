@@ -996,7 +996,7 @@ def test_aec_bridge_down_separates_a_withheld_verdict_from_a_dead_bridge(
     monkeypatch.setattr(
         xvf3800,
         "capture_channels",
-        lambda: xvf3800.RECOMMENDED_FIRMWARE.capture_channels,
+        lambda: xvf3800.VARIANT_6CH.capture_channels,
     )
 
     withheld = aec.check_aec_bridge_running()
