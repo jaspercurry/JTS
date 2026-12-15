@@ -9,7 +9,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from jasper.device_probe.usb_network import ALLOCATION_SUPERNET, LEGACY_MANAGEMENT_CIDR
+from jasper.net.usb_network import ALLOCATION_SUPERNET, LEGACY_MANAGEMENT_CIDR
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "scripts" / "_lib.sh"
@@ -39,7 +39,7 @@ def test_management_cidrs_match_the_plan_owner():
 
 
 def test_management_cidrs_follow_the_module_rather_than_hardcoded_copies(tmp_path):
-    package = tmp_path / "jasper" / "device_probe"
+    package = tmp_path / "jasper" / "net"
     package.mkdir(parents=True)
     (package / "usb_network.py").write_text(
         'print("10.99.0.0/16")\nprint("10.98.7.1/25")\n'
