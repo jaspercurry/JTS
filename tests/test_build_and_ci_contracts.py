@@ -332,14 +332,6 @@ def test_fast_lane_routes_untracked_tests_before_staging(tmp_path: Path) -> None
     assert any("tests/test_new_feature.py" in call for call in calls), calls
 
 
-def test_python_resolution_artifacts_are_committed() -> None:
-    """Local dev/CI and Pi deploys intentionally use different Python
-    resolution artifacts; keep both present."""
-
-    assert (ROOT / "uv.lock").is_file()
-    assert (ROOT / "deploy" / "constraints-pi.pins").is_file()
-
-
 def test_linux_only_c_extensions_have_platform_markers() -> None:
     """Keep macOS contributor installs from trying to build Linux-only wheels."""
 

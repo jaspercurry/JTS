@@ -2,61 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Userspace-liveness supervisor (the box floor of ADR-0487).
+"""Userspace-liveness supervisor: reboots a box whose userspace is starved.
 
-Background
-----------
-systemd PID 1 patting `/dev/watchdog0` is a very weak liveness signal
-— it just means PID 1's main loop got CPU at least once in the last
-60 s. It does not confirm that sshd accepts connections, that
-jasper-control answers HTTP, or that the kernel can satisfy a read
-of `/proc/loadavg` within a reasonable time. On the 1 GB Pi 5, zram
-thrash can starve userspace while PID 1 keeps the hardware watchdog alive.
-
-What this supervisor does
--------------------------
-Runs inside `jasper-control` on one dedicated daemon thread and asyncio
-event loop (no new process or systemd unit). Every 30 s ± jitter, probes:
-
-  1. The sshd banner on 127.0.0.1:22, skipped when systemd reports
-     ssh/sshd disabled, masked, or absent.
-  2. Read `/proc/loadavg` within 1 s (catches kernel I/O stall —
-     even at heavy thrash, /proc reads should return)
-
-A hung jasper-control is not probed here: its own progress-gated
-`WatchdogSec=` heartbeat covers that (ADR-0487 decision 5).
-
-After `failure_threshold` consecutive cycles where ANY probe fails,
-rate-limited at 1 reboot per 24 hours, we issue `systemctl reboot`
-(clean — filesystems unmount, journal flushes, dirty zram pages
-sync). This sits *below* the kernel hardware watchdog and *above* per-service
-`Restart=on-failure`.
-
-The 24-hour rate-limit is enforced against a WALL-CLOCK timestamp
-persisted to `/var/lib/jasper/system_supervisor_reboot.json`, loaded
-on construction. This is load-bearing: the rate-limit must survive the
-reboot it just issued, or a *permanent* userspace wedge would
-reboot-loop roughly every cold-start window (~3.5 min) forever and the
-household could never reach jts.local to fix it. An in-memory or
-monotonic-clock window would reset to nothing on the fresh post-reboot
-process. The persisted read fails open — a missing or corrupt file
-never blocks a genuinely-needed reboot.
-
-Why not session-gated like ShairportSupervisor
------------------------------------------------
-A live voice session implies functioning mic capture + audio
-playback + LLM session. `_run_all_probes` returns on the FIRST
-failing probe (any-fail, not all-fail), so a cycle counts as failed
-the moment either sshd or loadavg is unhealthy.
-By the time even one probe has failed for 3 consecutive cycles, the
-box is wedged badly enough that no live session is going through
-anyway. The 24-hour rate-limit is the defensive guardrail; a
-per-session gate would add complexity for no realistic payoff in
-the failure-mode this supervisor targets.
-
-Design rationale
-----------------
-See ADR-0146 (docs/adr/).
+A PID 1 watchdog pat does not prove userspace runs (zram thrash). Probes are the
+sshd banner and a 1 s ``/proc/loadavg`` read; any failure counts. The 24 h
+reboot rate limit is a wall-clock time persisted to disk so it survives the
+reboot it issues: otherwise a permanent wedge reboot-loops forever. A bad record
+fails open. See ADR-0146 and ADR-0487.
 """
 from __future__ import annotations
 

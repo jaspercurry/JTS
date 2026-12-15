@@ -4,55 +4,11 @@
 
 """Pure ranking function for multi-device wake arbitration.
 
-Given a list of WakeReport messages (one per peer that heard the
-same utterance), `rank()` returns the peer_id of the winner. The
-function is **deterministic** — every peer applying it to the same
-input set reaches the same conclusion. That property is the safety
-property of the whole arbitration: no consensus protocol, no leader
-election, just identical pure functions running on identical inputs.
-
-Ranking proceeds as a *cascade of tiers*. Each tier filters the
-candidate pool down; the next tier only sees what survived. A peer
-that "loses" a tier is gone for good. A tier with a single survivor
-returns that survivor as the winner; a tier with multiple survivors
-falls through to the next tier.
-
-Tier 1: can_serve = True > can_serve = False
-  A peer with a paused connection / spend cap reached can still
-  bid (so the fleet knows the wake happened), but doesn't beat a
-  peer that can actually serve. If NO peer can serve, the
-  highest-confidence one still wins — exactly one peer plays the
-  failure cue rather than all of them.
-
-Tier 2: confidence band (within CONFIDENCE_TIE_EPS of the top)
-  openWakeWord's per-frame probability score. Designed to be
-  roughly gain-invariant across mics. A peer outside the band loses
-  to the band's contents. We use a *band* rather than a strict
-  ordering so that detection-jitter (0.83 vs 0.85 from the same
-  audio) doesn't dominate over physical positioning.
-
-Tier 3: primary flag (a single primary in the band wins)
-  When the user has marked one peer as the household primary via
-  `JASPER_PEER_PRIMARY=1`, that peer wins any tie *inside the
-  confidence band*. This is the soft-affinity knob — meaningful in
-  close calls (`primary` is set ⇒ it almost certainly heard the
-  wake clearly), invisible when a different peer is clearly better
-  positioned.
-
-Tier 4: SNR (higher wins; tiebreaker eps SNR_TIE_EPS_DB)
-  Gain-sensitive across heterogeneous mics, so it's a tiebreaker
-  not a primary signal. Missing SNR ranks as worst.
-
-Tier 5: RMS (higher wins, exact compare)
-  Last numeric signal. Mostly only useful when the fleet is
-  homogeneous (identical mic hardware).
-
-Tier 6: peer_id (lowest UUID wins, lex compare)
-  Final deterministic tiebreaker. Guarantees that even if every
-  other signal is identical, every peer picks the same winner.
-
-These priorities are deliberately self-contained here so the peering
-contract does not depend on an unrelated hardware design.
+Every peer runs ``rank()`` on the same reports and must pick the same winner,
+so it must stay pure, order-independent and free of I/O. Tiers filter in
+order: can serve, confidence band, primary flag, SNR band, RMS, lowest
+peer_id. When no peer can serve, one peer still wins and plays the failure
+cue. See ADR-0127.
 """
 from __future__ import annotations
 

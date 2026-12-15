@@ -2,56 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Home Assistant control tool.
+"""Home Assistant control tool: a relay to HA's conversation API.
 
-`home_assistant(query)` delegates the user's utterance to HA's conversation
-pipeline (HA owns NLU, entity resolution, sentence triggers, custom intents,
-and any LLM-backed agent); JTS is a relay. A second tool,
-`home_assistant_confirm()`, completes a consequential action the user was
-asked to confirm.
-
-Summary:
-
-  - Sentence triggers (the household's "bedroom medium" → automation
-    wirings) only fire through HA's conversation pipeline. They are
-    invisible to HA's MCP server.
-  - Automations cannot be triggered via MCP at all (HA's MCP server has
-    no `automation.trigger` tool surface). The conversation API is the
-    only path that reaches them.
-  - "Works with whatever HA is set up for" therefore requires the
-    conversation API. MCP is a richer surface for a narrower problem
-    (cross-tool orchestration); we'll revisit in v1.1+ when a concrete
-    use case demands it.
-
-Consequential-action confirmation (prompt-injection defense). HA is the
-only tool on this speaker that performs a real-world action, which makes
-it the confused-deputy target: untrusted content the model has read (an
-email body, a calendar invite) could steer it into calling
-`home_assistant("unlock the front door")` with no human intent. Per OWASP
-LLM01 "human oversight for high-risk operations" and the design-patterns
-literature, high-impact actions get an explicit user confirmation:
-`classify_consequential` flags them, the tool stashes the request and
-returns `needs_confirmation` WITHOUT acting, and only `home_assistant_confirm`
-— after the user audibly says yes — carries it out. This is a structural
-gate: a consequential action is never executed in the same call that
-requests it, so a silent injected unlock becomes an audible "Do you want
-me to…?" the household answers.
-
-The confirmation is **conditional on recent untrusted content** (an
-`UntrustedContentMonitor`, shared with the gmail/calendar tools): it fires
-only within ~10 minutes of reading email/calendar — the window where an
-injected instruction could be in play. A clean voice-only session runs the
-action directly, so the household isn't nagged on an ordinary "unlock the
-door". This is a deliberately dumb wall-clock window, not tied to the
-model's context window or per-provider session persistence; voice/acoustic
-injection is out of scope by design. Residual (a fully-hijacked model that
-self-confirms in one breath) needs privilege separation / dual-LLM; tracked
-as future work.
-
-The tool's description teaches the model both WHEN to call and WHEN NOT
-to call — conditional rules per the OpenAI Realtime Prompting Guide
-pattern that CLAUDE.md already cites. Absolute bans get partially
-ignored; conditional rules stick.
+Not MCP: sentence triggers and automations are reachable only through the
+conversation API (ADR-0116). Within the untrusted-content window after an
+email or calendar read, a consequential action is stashed and runs only on
+``home_assistant_confirm`` after the user says yes, never in the call that
+asks for it (ADR-0117, ADR-0157).
 """
 from __future__ import annotations
 

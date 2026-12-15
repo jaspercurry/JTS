@@ -2,97 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Reserve BLE connection-event time for the WiiM Remote 2 microphone link.
+"""Reserve BLE connection-event (CE) time for the WiiM Remote 2 microphone link.
 
-Why this exists
----------------
-The remote's mic arrives as GATT notifications carrying 16 ms of audio each,
-so realtime needs 62.5 notifications/second. One notification is 131 B of
-value + 3 B ATT + 4 B L2CAP = 138 B, and the link's negotiated ``Max RX time``
-of 328 us on the 1M PHY is the legacy ~27-octet packet duration — so each
-notification takes about **6 Link Layer PDUs**.
-
-BlueZ hardcodes ``min_ce_len = max_ce_len = 0`` (``net/bluetooth/hci_sync.c``).
-On the Pi Zero 2 W's BCM43436 controller that default admits roughly *one* PDU
-per connection event: 6 events x 11.25 ms = 67.5 ms per notification, about
-15 notifications/second — a quarter of realtime. Reserving connection-event
-length lets one event carry ~4 PDUs.
-
-Measured back-to-back on jts4, same interval (11.25 ms), same latency (0),
-counting mic packets over a fixed window:
-
-===========================  ======  ======  ===========
-CE length                    run 1   run 2   ~ realtime
-===========================  ======  ======  ===========
-0x0008 / 0x000c (5.0-7.5ms)     794     805       ~100 %
-0x0000 / 0x0000 (BlueZ dflt)    196     190        ~24 %
-===========================  ======  ======  ===========
-
-Within-condition spread was 1.4 % / 3.2 %; between conditions 4.1x. Decoding
-was never the problem (``bad_packets=0`` throughout) — only delivery was.
-
-Connection *latency* is not the lever: latency 0 with the default CE length
-still gave 196 packets. Do not "fix" throughput by changing latency.
-
-The Pi 5 always worked because its controller's *default* event scheduling
-already admits the ~4 PDUs/event realtime needs (62.5 notifications/s x 6 PDUs
-= 375 PDUs/s, over 88.9 connection events/s at 11.25 ms). Same lever,
-different default.
-
-What the reservation costs the rest of the radio — **INFERRED, not measured.**
-5.0-7.5 ms of CE against an 11.25 ms interval is nominally 44-67 % of the
-interval budget, on a BCM43436 where Bluetooth and WiFi share one antenna by
-time-division coexistence, and JTS also runs A2DP and the voice websocket over
-that radio. This is believed benign because Min/Max_CE_Length are *scheduler
-hints*, not a fixed allocation: a connection event ends as soon as either side
-sends More Data = 0, so the reservation is only genuinely consumed while the
-remote is streaming — during push-to-talk holds, which is exactly when the mic
-should win the radio. The jts4 end-to-end (owner spoke, speaker answered over
-WiFi across several turns) is functional evidence the concurrent path survived,
-but no coexistence measurement was taken. If A2DP or the websocket is ever seen
-to stutter *only* while the remote's button is held, this is the first place to
-look.
-
-What it does
-------------
-This is a short-lived root oneshot. It takes **no argument that identifies a
-connection** — it discovers and validates the target itself, so the caller
-(the adapter task in jasper-input, via the broker's start-only allowlist) hands
-over nothing this helper trusts:
-
-1. ask BlueZ which connected devices are named like a WiiM Remote 2;
-2. enumerate live connections with the ``HCIGETCONNLIST`` ioctl;
-3. keep only LE links whose BD_ADDR is one of those devices;
-4. exactly one match -> send ``HCI_LE_Connection_Update`` on that handle;
-   zero or several -> log and change nothing;
-5. read HCI events back and only report success on
-   ``LE Connection Update Complete`` with status 0 **and** our handle.
-
-The reservation lives on the connection, so it is lost on every disconnect —
-and it can also be overwritten mid-connection, because ``hci_le_conn_update()``
-zeroes the CE fields when BlueZ services a peripheral-initiated parameter
-update. Nothing here re-arms it.
-
-The BlueZ read comes first on purpose. It is the slow step (bounded at 5 s),
-and **connection handles are recycled**: if the remote dropped while we were
-waiting on the bus and another LE device inherited its handle, we would retune
-a stranger's link. ``LE Connection Update Complete`` carries no address, so the
-journal would happily log success against the WiiM's BD_ADDR. Enumerating last
-shrinks that window to the microseconds inside :func:`select_target`, and
-:func:`apply_reservation` re-reads the connection list one syscall before it
-sends to confirm the handle still belongs to the same address.
-
-What this is NOT: a guarantee that a compromised caller cannot get some other
-device retuned. Anything in the ``bluetooth`` group can set a BlueZ device's
-``Alias``, so a hostile ``jasper-input`` could rename a device into the regex.
-That buys it nothing it does not already have — it can drive the whole adapter
-over D-Bus — but the honest claim is "this helper adds no new authority",
-not "this target can never be spoofed".
-
-Deliberately not done here: no ``main.conf`` edit and no debugfs
-``conn_min_interval``/``conn_max_interval`` write. Those are adapter-global;
-an earlier attempt at the global route broke pairing for the whole adapter.
-``hcitool`` is also avoided — it is deprecated and may not stay installed.
+BlueZ's CE length 0/0 starves the mic to ~24 % of realtime on the Pi Zero 2 W's
+BCM43436; 5.0-7.5 ms restores ~100 %. Read BlueZ first, enumerate HCI handles
+last: handles are recycled. Never set CE adapter-wide (main.conf, debugfs): that
+broke pairing. Adds no authority beyond the ``bluetooth`` group's; the radio
+coexistence cost is inferred, not measured. See ADR-0142.
 """
 from __future__ import annotations
 

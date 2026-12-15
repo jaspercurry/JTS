@@ -2,79 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Privileged restart broker — the mediated systemctl door for non-root daemons.
+"""Privileged restart broker: the mediated systemctl door for non-root daemons.
 
-The JTS service daemons (jasper-web's wizards, jasper-mux's librespot
-recovery, the wiim-remote adapter, and the rest) run as dedicated non-root
-service users, so they cannot ``systemctl`` anything themselves. jasper-control
-hosts this local UNIX-socket broker and performs a tightly-scoped unit action
-on their behalf. It also owns the box's reboot/poweroff, which no client may
-borrow — see :data:`POWER_VERBS`.
-
-Why this is safe to centralise:
-
-- **Peer-credential auth (SO_PEERCRED).** The connecting process's uid is read
-  from the kernel — unforgeable, no token to steal. Only the known JTS service
-  users (and root) may call, and the power verbs narrow that further to root
-  and the broker's own uid. The socket also lives at 0660 under
-  jasper-control's ``RuntimeDirectory``, so filesystem perms are a second gate.
-- **Closed verb vocabulary.** The broker NEVER runs an arbitrary ``systemctl`` verb or
-  argument — :data:`ALLOWED_VERBS` maps each verb to a fixed argv prefix. A compromised
-  client cannot smuggle ``systemctl ... ; rm -rf`` or a ``--property=ExecStart=``
-  injection. No enable/disable verb exists: ``manage-unit-files`` cannot be
-  unit-scoped, so granting it to the non-root broker would re-open
-  restart-of-any-unit; boot-enable is owned by the root ``jasper-aec-reconcile``.
-- **Unit allowlist.** Every requested unit must be in :data:`MANAGED_UNITS` —
-  the single source of truth for "units the privileged surface may generally
-  touch" — or, for graph-transition root helpers, in
-  :data:`START_ONLY_UNITS` with verb ``start``. The *user-drop* work
-  derives the polkit rule (which grants the ``jasper-control`` user
-  ``manage-units`` for exactly these units) from the same constants, so the
-  broker authz and the polkit grant can never drift. The broker, not polkit,
-  enforces start-only semantics for the helper set.
-- **Audit.** Every request and every denial emits a stable ``event=`` log line
-  with the peer uid/pid, verb, units, and reason. Nothing here is a secret, so
-  the lines are safe to journal.
-
-NOT brokered, by design — this is the door for non-root *clients*, not the
-tree's only ``systemctl``. Direct calls elsewhere are the design, not drift:
-
-- **Read-only probes** (``is-active`` / ``is-enabled`` / ``show``): systemd
-  lets any user run them, so callers query directly. Only state-changing verbs
-  need a broker.
-- **jasper-control's own supervisors and endpoints**: they already run as the
-  uid the broker would act as, so a direct ``systemctl`` call is not a
-  privilege escape for them — see ``deploy/systemd/jasper-control.service``.
-  A plain direct call stays fine for simple cases, but several route through
-  :func:`manage_units` / :func:`reset_then_manage` anyway —
-  ``jasper.control.aec_endpoints``'s USB-mic/AEC-commission kicks,
-  ``jasper.control.handlers.aec``'s AEC-bridge restart,
-  ``jasper.control.shairport_supervisor`` — to share the allowlist/audit trail
-  rather than reimplement them. A direct call that changes a unit for a
-  changed config or hardware goes through ``jasper.platform.service_units``'
-  ``*_for_change`` door.
-- **Root oneshots and CLIs** (``deploy/bin/*``, the ``jasper-*-reconcile``
-  units, ``jasper.cli.*`` under sudo): they hold the privilege themselves and
-  are outside the client set. This is also where the un-brokerable verbs live —
-  ``jasper.audio_routes.source_intent`` runs ``enable``/``disable`` directly because the
-  non-root broker deliberately cannot (see the closed-vocabulary note above).
-  Such helpers may still call :func:`manage_units` for the allowlist and audit
-  trail; the root fallback below keeps them working when the broker is down.
-
-**Root fallback.** :func:`manage_units` tries the broker first and, only if the
-broker is unreachable **and** the caller is root (``os.geteuid() == 0``), falls
-back to a direct ``systemctl`` — logged LOUDLY (``event=restart_broker.
-fallback_direct``) so a silently-broken broker path stays visible. The fallback
-re-checks the same verb and unit allowlist the broker applies, so the scope of
-:func:`manage_units` is a property of the API, not of which transport ran. A
-non-root client has no fallback: ``geteuid() != 0``, so the broker is its only
-path.
-The exception is :data:`POWER_VERBS`, which only jasper-control itself issues:
-they keep the direct path so a failed broker bind (non-fatal by design) cannot
-cost the household its reboot button.
-
-Wire format mirrors the other JTS control sockets (voice/mux/peering): a single
-newline-delimited JSON request, a single newline-delimited JSON response.
+Security: SO_PEERCRED uid check, 0660 socket, a closed verb map, and a unit
+allowlist the polkit grant is tested against; no enable/disable verb, because
+manage-unit-files cannot be unit-scoped. Not brokered by design: read-only
+probes, jasper-control's own calls, root oneshots. The root fallback re-checks
+the same allowlists. Wire: one newline-delimited JSON request and response.
 """
 from __future__ import annotations
 

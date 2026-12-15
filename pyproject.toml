@@ -187,6 +187,10 @@ constraint-dependencies = [
     # in 0.32.0.
     "httplib2>=0.32.0",
 ]
+# The Pi: uv lock fails when a locked package has no wheel or sdist for it.
+required-environments = [
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
 
 [tool.setuptools.packages.find]
 # Limit to the `jasper` namespace and its subpackages — without the
