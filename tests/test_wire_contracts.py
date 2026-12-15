@@ -244,7 +244,7 @@ def _python_status_paths(consumer: str, roots: dict[str, str]) -> dict[str, set[
 #: (`evidence.outputd_status()`), whose value is the whole payload. A target
 #: ``daemon.path`` marks a root that is one element at that path.
 STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
-    # `outputd` here is the raw payload of `_read_local_status(OUTPUTD_SOCKET)`.
+    # `outputd` here is the raw payload of `read_outputd_status()`.
     # Its fan-in half is NOT a root: `current["fanin"]` is the AirPlay
     # sampler's normalized model, not what jasper-fanin emitted.
     "jasper/control/audio_health.py": {"outputd": "outputd"},
@@ -455,7 +455,6 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     """
     from jasper import mux
     from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
-    from jasper.control import grouping_supervisor
     from jasper.fanin import status as fanin_status
     from jasper.peering.config import PEERING_UDS_PATH
     from jasper.platform import status_socket, uds
@@ -478,7 +477,6 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     } == {fanin_sock}
     assert {
         status_socket.OUTPUTD_STATUS_SOCKET,
-        grouping_supervisor.OUTPUTD_CONTROL_SOCKET,
         audio_runtime_outputd.OUTPUTD_STATUS_SOCKET,
     } == {outputd_sock}
     assert {

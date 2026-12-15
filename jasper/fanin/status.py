@@ -98,7 +98,6 @@ def read_fanin_status(
         socket_path,
         timeout=timeout_sec,
         max_bytes=max_bytes,
-        event="fanin.status_unavailable",
     ))
 
 
