@@ -54,7 +54,7 @@ from jasper.device_probe.usbgadget import (
     network_wanted,
     udc_host_connected,
 )
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     RELAY_STATUS_FRESH_SECONDS,
     RELAY_STATUS_PATH,
     USB_MIC_BCD_DEVICE,
