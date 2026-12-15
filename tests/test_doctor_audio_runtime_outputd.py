@@ -755,28 +755,6 @@ def _case_tts_ceiling(overrides):
     return _case
 
 
-def _case_loudness_owned_by_fanin(monkeypatch, tmp_path):
-    payload = json.loads(_outputd_status_payload().decode())
-    payload.pop("assistant_loudness", None)
-    _seed_units()
-    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-
-
-def _case_gain_exceeds_peak_cap(monkeypatch, tmp_path):
-    payload = json.loads(_outputd_status_payload().decode())
-    payload["assistant_loudness"].update(
-        {
-            "decision_seen": True,
-            "calibrated": True,
-            "requested_gain_db": -4.0,
-            "peak_cap_gain_db": -6.0,
-            "final_gain_db": -4.0,
-        }
-    )
-    _seed_units()
-    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-
-
 def _case_dual_apple_pcm_link_missing(monkeypatch, tmp_path):
     _seed_units()
     _patch_status_reader(
@@ -859,8 +837,6 @@ _SILENT = {"speaker_silent": True}
         pytest.param(_case_transport_evidence_parked, "ok", "", None, id="test_outputd_service_ok_while_the_box_is_parked"),
         pytest.param(_case_tts_ceiling({"connections_rejected": 3}), "ok", _R.REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED, None, id="test_outputd_service_reports_tts_ceiling_counters_without_escalating[connections-rejected]"),
         pytest.param(_case_tts_ceiling({"frame_timeouts": 2}), "ok", _R.REASON_OUTPUTD_TTS_FRAME_TIMEOUTS, None, id="test_outputd_service_reports_tts_ceiling_counters_without_escalating[frame-timeouts]"),
-        pytest.param(_case_loudness_owned_by_fanin, "ok", "", None, id="test_outputd_service_ok_when_loudness_is_owned_by_fanin"),
-        pytest.param(_case_gain_exceeds_peak_cap, "warn", _R.REASON_OUTPUTD_ASSISTANT_GAIN_OFF_CONTRACT, None, id="test_outputd_service_warns_when_gain_exceeds_the_peak_cap"),
         pytest.param(_case_dual_apple_pcm_link_missing, "warn", _R.REASON_OUTPUTD_DUAL_APPLE_NOT_LINKED, None, id="test_outputd_service_warns_when_dual_apple_pcm_link_missing"),
         pytest.param(_case_dual_apple_status_ok, "ok", "", None, id="test_outputd_service_ok_with_dual_apple_status"),
         pytest.param(_case_fake_backend, "fail", _R.REASON_OUTPUTD_BACKEND_NOT_ALSA, None, id="test_outputd_service_fails_on_fake_backend"),

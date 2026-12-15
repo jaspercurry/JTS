@@ -9,8 +9,7 @@ ring cannot serve **parks loudly**, naming its tracked issue.
 [ADR-0178](../../docs/adr/0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md)
 names the four shapes and why each is a class; this module is the one place
 that answers *which* park a box is in, so the operator and household
-surfaces cannot disagree about it (the shape ``camilla_recover_state``
-already uses for its own out-of-band record).
+surfaces cannot disagree about it.
 
 **Where a park shows.** jasper-doctor FAILs, ``/state`` carries the verdict,
 and the ``/system`` page renders one row per park —

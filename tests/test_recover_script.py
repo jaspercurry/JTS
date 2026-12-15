@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.control import camilla_recover_state, park_record
+from jasper.control import park_record
 from tests.systemd_unit_helpers import values_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -302,14 +302,13 @@ def test_sweep_drops_the_record_of_a_retired_unit(box: Box):
     ("status", "reason"), [(1, "crash"), (78, "deliberate")],
 )
 def test_reader_reads_what_the_hook_wrote(box: Box, status: int, reason: str):
-    assert camilla_recover_state.snapshot()["status"] == "absent"
+    assert park_record.read_unit(CAMILLA)["status"] == "absent"
     box.unit(CAMILLA, "failed", status=status)
     box.run(CAMILLA)
 
-    state = camilla_recover_state.snapshot()
+    record = park_record.read_unit(CAMILLA)
 
-    assert (state["status"], state["parked"], state["reason"]) == ("present", True, reason)
-    assert isinstance(state["parked_at"], float | int)
+    assert (record["status"], record["parked"], record["kind"]) == ("present", True, reason)
 
 
 def test_reader_parses_an_escaped_instance_name(box: Box):
@@ -326,7 +325,7 @@ def test_reader_does_not_trust_a_partial_record(box: Box):
     (box.root / "park").mkdir()
     (box.root / "park" / f"{CAMILLA}.json").write_text('{"unit":"x"')
 
-    assert camilla_recover_state.snapshot()["status"] == "unintelligible"
+    assert park_record.read_unit(CAMILLA)["status"] == "unintelligible"
 
 
 @pytest.mark.parametrize("unit", [VOICE, BRIDGE])

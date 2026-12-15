@@ -9,7 +9,7 @@ import logging
 
 import pytest
 
-from jasper.audio_control import debug_mode as dm
+from jasper.platform import debug_mode as dm
 
 NOW = 1_000_000.0
 

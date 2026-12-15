@@ -28,11 +28,7 @@ from ._shared import (
     service_state_failure,
     systemctl_unavailable_result,
 )
-from .audio_runtime_fanin import (
-    ASOUND_CONF_PATH,
-    asound_pcm_block,
-    assistant_gain_fault,
-)
+from .audio_runtime_fanin import ASOUND_CONF_PATH, asound_pcm_block
 from jasper.platform.service_units import OUTPUTD_SERVICE
 
 REASON_OUTPUTD_UNIT_MISSING = "outputd_unit_missing"
@@ -53,8 +49,6 @@ REASON_OUTPUTD_DAC_PCM_MISMATCH = "outputd_dac_pcm_mismatch"
 REASON_OUTPUTD_RING_FORMAT_SHEAR = "outputd_ring_format_shear"
 REASON_OUTPUTD_RING_CHANNELS_SHEAR = "outputd_ring_channels_shear"
 REASON_OUTPUTD_DUAL_APPLE_NOT_LINKED = "outputd_dual_apple_not_linked"
-REASON_OUTPUTD_ASSISTANT_GAIN_NOT_NUMERIC = "outputd_assistant_gain_not_numeric"
-REASON_OUTPUTD_ASSISTANT_GAIN_OFF_CONTRACT = "outputd_assistant_gain_off_contract"
 REASON_OUTPUTD_DAC_RENDERED_NULL = "outputd_dac_rendered_null"
 REASON_OUTPUTD_DAC_RENDER_NOT_OPENED = "outputd_dac_render_not_opened"
 REASON_OUTPUTD_DAC_RENDER_UNRESOLVED = "outputd_dac_render_unresolved"
@@ -198,39 +192,6 @@ def _outputd_content_bridge_detail(data: dict[str, object]) -> str:
     if not isinstance(mode, str) or not mode:
         return "content_bridge=missing"
     return f"content_bridge={mode}"
-
-
-def _outputd_loudness_health(data: dict[str, object]) -> str | CheckResult:
-    """Validate optional assistant-loudness telemetry and render its detail."""
-    loudness = data.get("assistant_loudness")
-    if not isinstance(loudness, dict):
-        return "assistant_loudness=fan-in-owned"
-    decision_seen = bool(loudness.get("decision_seen", False))
-    calibrated = bool(loudness.get("calibrated", False))
-    final_gain = loudness.get("final_gain_db")
-    content_anchor = loudness.get("content_anchor_lufs")
-    if decision_seen and not isinstance(final_gain, (int, float)):
-        return CheckResult(
-            "jasper-outputd",
-            "warn",
-            "active but assistant_loudness.decision_seen=true without "
-            "numeric final_gain_db.",
-            reason=REASON_OUTPUTD_ASSISTANT_GAIN_NOT_NUMERIC,
-        )
-    gain_fault = assistant_gain_fault(loudness)
-    if gain_fault is not None:
-        return CheckResult(
-            "jasper-outputd",
-            "warn",
-            f"active but assistant_loudness.{gain_fault}.",
-            reason=REASON_OUTPUTD_ASSISTANT_GAIN_OFF_CONTRACT,
-        )
-    return (
-        f"assistant_loudness_decision={decision_seen}, "
-        f"assistant_loudness_calibrated={calibrated}, "
-        f"assistant_final_gain_db={final_gain}, "
-        f"content_anchor_lufs={content_anchor}"
-    )
 
 
 def _outputd_buffer_health(
@@ -591,10 +552,6 @@ def check_outputd_service() -> CheckResult:
     )
     tts_connections_rejected = int(tts.get("connections_rejected", 0) or 0)
     tts_frame_timeouts = int(tts.get("frame_timeouts", 0) or 0)
-    loudness_health = _outputd_loudness_health(data)
-    if isinstance(loudness_health, CheckResult):
-        return loudness_health
-    loudness_detail = loudness_health
     if progress.state == "stale":
         return CheckResult(
             "jasper-outputd",
@@ -665,7 +622,6 @@ def check_outputd_service() -> CheckResult:
         f"tts_frame_timeouts={tts_frame_timeouts}, "
         f"{bridge_detail}, "
         f"{reference_detail}, "
-        f"{loudness_detail}, "
         f"progress_age_ms={progress.age_ms}"
         f"{active_detail}"
         f"{dual_detail}"

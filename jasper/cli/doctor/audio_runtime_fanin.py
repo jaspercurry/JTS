@@ -19,7 +19,6 @@ from typing import Any
 from ...audio_measurement.correction_lane import CORRECTION_SUBSTREAM
 from jasper.dsp_control.camilla_config_contract import devices_playback_is_pipe
 from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
-from jasper.platform.json_fields import finite_float
 from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
 from jasper.playback_state.music_sources import SOURCE_SPECS, Source
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
@@ -52,11 +51,6 @@ REASON_FANIN_STATUS_UNREACHABLE = "fanin_status_unreachable"
 REASON_FANIN_STATUS_MALFORMED = "fanin_status_malformed"
 REASON_FANIN_PROGRESS_STALE = "fanin_progress_stale"
 REASON_FANIN_INPUT_BUFFER_UNDERSIZED = "fanin_input_buffer_undersized"
-
-# One loudness contract, two publishers, one code each: the row's check name
-# and its reason must not need reading together to tell them apart.
-REASON_FANIN_ASSISTANT_GAIN_NOT_NUMERIC = "fanin_assistant_gain_not_numeric"
-REASON_FANIN_ASSISTANT_GAIN_OFF_CONTRACT = "fanin_assistant_gain_off_contract"
 
 REASON_FANIN_TTS_PROTOCOL_ERRORS = "fanin_tts_protocol_errors"
 REASON_FANIN_TTS_AUDIO_DROPPED = "fanin_tts_audio_dropped"
@@ -154,58 +148,6 @@ _ASOUND_EXPECTED_ALIASES = {
     alias: f"hw:{_ALOOP_CARD_ID},0,{pair}"
     for _label, alias, pair in _ALOOP_LANES
 }
-
-
-# The assistant-loudness gain floor, and the only fixed bound the shared Rust
-# engine applies. Its owner is MIN_TTS_GAIN_DB in
-# rust/jasper-tts-protocol/src/loudness.rs; sanitize_tts_gain_db() floors there
-# and maps a malformed value there too. tests/test_audio_safety_pins.py reads
-# the Rust literal and fails if this copy drifts.
-#
-# There is deliberately NO fixed positive ceiling: a pre-DSP (fan-in) decision
-# legitimately goes positive, pre-compensating for CamillaDSP's downstream
-# attenuation. The enforced ceiling is dynamic and per-decision — the peak-aware
-# cap (max_peak_dbfs - source_peak_dbfs), published next to the gain it limited.
-# See docs/audio-paths.md "Hearing safety is peak-aware".
-_ASSISTANT_GAIN_FLOOR_DB = -60.0
-# Under today's publish paths the comparison below is EXACT (both sides round
-# monotonically to 0.1 dB). This tolerance is a cushion against a future publish
-# path that rounds differently, NOT a bound derived from the current arithmetic;
-# a real clamp regression is dB-scale and clears it by an order of magnitude.
-_ASSISTANT_GAIN_ROUNDING_DB = 0.15
-
-
-def assistant_gain_fault(loudness: dict[str, object]) -> str | None:
-    """Return a one-clause WARN reason when ``final_gain_db`` breaks the shared
-    loudness contract, else None.
-
-    The contract is one line of Rust (``AssistantLoudness::decide_gain``):
-
-        final = max(MIN_TTS_GAIN_DB, min(requested_gain, peak_cap_gain))
-
-    A daemon too old to publish the two inputs is held to the floor alone.
-    """
-
-    final = finite_float(loudness.get("final_gain_db"))
-    if final is None:
-        return None
-    if final < _ASSISTANT_GAIN_FLOOR_DB - _ASSISTANT_GAIN_ROUNDING_DB:
-        return (
-            f"final_gain_db={final} is below the {_ASSISTANT_GAIN_FLOOR_DB} dB "
-            "gain floor"
-        )
-    requested = finite_float(loudness.get("requested_gain_db"))
-    peak_cap = finite_float(loudness.get("peak_cap_gain_db"))
-    if requested is None or peak_cap is None:
-        return None
-    expected = max(_ASSISTANT_GAIN_FLOOR_DB, min(requested, peak_cap))
-    if abs(final - expected) > _ASSISTANT_GAIN_ROUNDING_DB:
-        return (
-            f"final_gain_db={final} but the decision it came from asked for "
-            f"requested_gain_db={requested} under peak_cap_gain_db={peak_cap}, "
-            f"so the contract value is {expected}"
-        )
-    return None
 
 
 @doctor_check()
@@ -388,16 +330,6 @@ def check_fanin_service() -> CheckResult:
     decision_seen = bool(loudness.get("decision_seen", False))
     calibrated = bool(loudness.get("calibrated", False))
     final_gain = loudness.get("final_gain_db")
-    if decision_seen and not isinstance(final_gain, (int, float)):
-        faults.append((
-            REASON_FANIN_ASSISTANT_GAIN_NOT_NUMERIC,
-            "assistant_loudness.decision_seen=true without a numeric "
-            "final_gain_db",
-        ))
-    elif (gain_fault := assistant_gain_fault(loudness)) is not None:
-        faults.append(
-            (REASON_FANIN_ASSISTANT_GAIN_OFF_CONTRACT, f"assistant_loudness.{gain_fault}")
-        )
     tts_detail = (
         f"tts_pending_frames={tts.get('pending_frames', 0)}, "
         f"assistant_loudness_decision={decision_seen}, "

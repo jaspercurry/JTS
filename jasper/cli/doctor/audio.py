@@ -17,7 +17,7 @@ from jasper.audio_routes.output_hardware import (
     mixer_index_for_db as _mixer_index_for_db,
     mixer_pins_for_state as _mixer_pins_for_state,
 )
-from jasper.audio_control.mic_presence import MicPresence
+from jasper.voice.mic_presence import MicPresence
 from jasper.service_state.wake_ports import parse_udp_device
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -156,7 +156,7 @@ def check_microphone() -> CheckResult:
     """Single headline for microphone presence.
 
     Reads the reconciler's one canonical record
-    (``jasper.audio_control.mic_presence.read_mic_presence``); the ``mic ALSA card`` / ``mic
+    (``jasper.voice.mic_presence.read_mic_presence``); the ``mic ALSA card`` / ``mic
     capture`` checks defer to the same verdict rather than re-probing ALSA.
     Absent is ``warn``, never ``fail``: voice is parked and auto-starts when a
     mic returns.
@@ -185,7 +185,7 @@ def check_mic_card_matches_config(cfg: Config) -> CheckResult:
     # No usable mic: the reconciler's single source of truth already classified
     # this and parked voice, so defer to the `microphone` headline rather than
     # re-probing `arecord -L` for a red FAILURE on an expected, auto-recovering
-    # state. See jasper/audio_control/mic_presence.py.
+    # state. See jasper/voice/mic_presence.py.
     presence = evidence.mic_presence()
     if presence.absent_confirmed:
         return CheckResult(
@@ -276,7 +276,7 @@ def check_mic_capture(cfg: Config) -> CheckResult:
     # confirms no usable mic and parked jasper-voice, so defer to the
     # `microphone` headline. A genuine open failure (no absent verdict but the
     # device won't open — custom or busy mic) still falls through to the probe
-    # and its fail below. See jasper/audio_control/mic_presence.py.
+    # and its fail below. See jasper/voice/mic_presence.py.
     presence = evidence.mic_presence()
     if presence.absent_confirmed:
         return CheckResult(
