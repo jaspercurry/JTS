@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Mapping
 
 from ..output.dac import by_id as _dac_by_id
 from jasper.platform.env_load import outputd_reconciled_env
-from jasper.audio_routes.output_hardware import load_state as _load_output_hardware_state
+from jasper.output.classify import load_state as _load_output_hardware_state
 from jasper.audio_routes.output_topology_store import load_output_topology_strict
 
 if TYPE_CHECKING:

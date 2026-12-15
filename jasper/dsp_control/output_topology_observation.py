@@ -20,7 +20,7 @@ from jasper.output.dac import (
     output_identity_id,
 )
 from jasper.platform.json_fields import issue as _issue
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     ObservedOutput,
     OutputCardFact,
     OutputHardwareState,

@@ -355,7 +355,7 @@ class Evidence:
         return self.get("boot_config_text", read_boot_config_or_none)
 
     def output_hardware_state(self) -> Any:
-        from jasper.audio_routes.output_hardware import load_state
+        from jasper.output.classify import load_state
 
         return self.get("output_hardware_state", load_state)
 
@@ -363,7 +363,7 @@ class Evidence:
         """Whether the reconciler's last pass hit a probe it depends on
         being unavailable (the marker carries no other detail — see
         ``output_hardware.degraded_marker_path``)."""
-        from jasper.audio_routes.output_hardware import degraded_marker_path
+        from jasper.output.classify import degraded_marker_path
 
         return self.get(
             "output_hardware_degraded", lambda: degraded_marker_path().is_file(),

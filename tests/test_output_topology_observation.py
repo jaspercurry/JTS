@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import jasper.cli.output_hardware as output_hardware_cli
-import jasper.audio_routes.output_hardware as output_hardware
+import jasper.output.classify as output_hardware
 import jasper.dsp_control.output_topology_observation as output_topology_observation
 from jasper.audio_routes import output_topology_store as output_topology
 from jasper.audio_hardware import output_probe
@@ -19,11 +19,11 @@ from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputCardFact,
     classify_output_cards,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     write_state as write_output_hardware_state,
 )
 from jasper.audio_routes.output_topology import (

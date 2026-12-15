@@ -65,7 +65,7 @@ from jasper.platform.paths import (
     camilla_statefile,
     crossover_statefile,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     ObservedOutput,
     degraded_marker_path,
     state_path,

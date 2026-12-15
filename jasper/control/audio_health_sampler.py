@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
-from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
+from jasper.output.classify import load_state as load_output_hardware_state
 from ..platform import wire
 from ..platform.log_event import log_event
 from ..platform.status_socket import OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, read_status_socket_or_none

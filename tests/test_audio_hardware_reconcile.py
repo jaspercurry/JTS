@@ -2102,7 +2102,7 @@ def _assert_publications_agree(tmp_path: Path) -> None:
     """After one reconcile pass, JASPER_AUDIO_DAC_ID names what the record's
     ``active_profile_id`` names — the one contract between the two."""
     from jasper.platform.env_load import parse_env_file
-    from jasper.audio_routes.output_hardware import active_dac_profile_id, published_dac_id
+    from jasper.output.classify import active_dac_profile_id, published_dac_id
 
     env = parse_env_file(str(tmp_path / "jasper.env"))
     recorded = active_dac_profile_id(tmp_path / "output_hardware.json")
@@ -3627,7 +3627,7 @@ def test_a_probe_that_could_not_answer_marks_the_pass_degraded(
 ):
     """A skipped probe leaves an owned value unwritten, so --changed must
     rerun even when the physical inputs match the last successful stamp."""
-    from jasper.audio_routes.output_hardware import degraded_marker_path
+    from jasper.output.classify import degraded_marker_path
 
     patches, expected_rc = _PROBE_FAILURES[probe]
     state_path = tmp_path / "output_hardware.json"
@@ -3650,7 +3650,7 @@ def test_a_probe_that_could_not_answer_marks_the_pass_degraded(
 def test_a_pass_whose_probes_all_answered_is_not_marked_degraded(
     monkeypatch, tmp_path: Path
 ):
-    from jasper.audio_routes.output_hardware import degraded_marker_path
+    from jasper.output.classify import degraded_marker_path
 
     state_path = tmp_path / "output_hardware.json"
     result = _run_reconcile(

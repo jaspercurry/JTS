@@ -23,7 +23,7 @@ from jasper.fanin.latency_mode import (
 )
 from jasper.platform.log_event import log_event
 from jasper.playback_state.music_sources import Source
-from jasper.audio_routes.output_hardware import current_usb_data_role
+from jasper.output.classify import current_usb_data_role
 from jasper.platform.systemd_probe import unit_state
 
 logger = logging.getLogger(__name__)
