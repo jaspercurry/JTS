@@ -109,7 +109,7 @@ async def test_zero_leg_run_ticks_the_heartbeat_without_a_primary_mic(
     wl, ticked, bumps = _zero_leg_loop_with_fast_keepalive(monkeypatch)
     # A list, not a deque: if a tick ever reached the frame body it would be
     # appended here and the assertion below would see it.
-    wl.input_gate.pre_roll = []
+    wl.input_gate._pre_roll = []
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
         task = asyncio.create_task(wl.run())
@@ -118,7 +118,7 @@ async def test_zero_leg_run_ticks_the_heartbeat_without_a_primary_mic(
         await asyncio.wait_for(task, timeout=2.0)
 
     assert bumps
-    assert wl.input_gate.pre_roll == []
+    assert wl.input_gate._pre_roll == []
     # The mode announces itself once, by this exact name: it is what the
     # owed #2205 hardware run greps for in the journal to confirm the box
     # came up push-to-talk rather than silently mic-less.

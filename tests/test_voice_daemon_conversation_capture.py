@@ -149,14 +149,14 @@ async def test_end_turn_records_the_loops_live_mic_muted_state(
     tmp_path,
     monkeypatch,
 ) -> None:
-    """`_release_and_capture` reads `input_gate.mic_muted` at teardown through the
+    """`_release_and_capture` reads `_mic_muted` at teardown through the
     injected callable — a muted turn's transcript must never reach
     capture, and this is the only path that knows the live mic state."""
     wl, _store = _wake_loop(tmp_path, monkeypatch)
     fake_capture = _RecordingCapture()
     wl._turns._conversation_capture = fake_capture
     _put_in_session(wl, _FakeTurn("what is the next train", "Four minutes."))
-    wl.input_gate.mic_muted = True
+    wl.input_gate._mic_muted = True
 
     await wl._turns.end("mic_muted")
     await wl._turns.pending_release

@@ -60,7 +60,7 @@ CUES: tuple[CueDef, ...] = (
         ),
         description=(
             "Played when wake fires, or a push-to-talk press reaches "
-            "ManualSessions.start, after "
+            "WakeLoop.manual_session_start, after "
             "JASPER_DAILY_SPEND_CAP_USD is hit and voice is disabled "
             "until UTC rollover."
         ),
@@ -85,7 +85,7 @@ CUES: tuple[CueDef, ...] = (
         ),
         description=(
             "Played when wake fires, or a push-to-talk press reaches "
-            "ManualSessions.start, and turn-open hits an "
+            "WakeLoop.manual_session_start, and turn-open hits an "
             "UNEXPECTED local/internal error that is NOT a connectivity "
             "problem — e.g. a failed state write — and again at end of turn "
             "when a question was asked and the answer never came or stopped "

@@ -20,10 +20,10 @@ def _wake_loop_for_mute(tmp_path):
     from jasper.voice.turn_lifecycle import State
 
     wl = wake_loop_for_tests()
-    wl.input_gate.mic_muted = False
+    wl.input_gate._mic_muted = False
     wl._turns.state = State.WAKE
-    wl.input_gate.pre_roll = deque([b"pre1", b"pre2"], maxlen=8)
-    wl.input_gate.acquire_buffer.append(b"acq")
+    wl.input_gate._pre_roll = deque([b"pre1", b"pre2"], maxlen=8)
+    wl.input_gate._acquire_buffer.append(b"acq")
     on_ring = wl._wake_legs.capture_ring_on
     on_ring.extend([b"on1", b"on2"])
     wl._cfg.mic_mute_state_path = str(tmp_path / "mic_mute.env")
@@ -38,11 +38,11 @@ def _wake_loop_for_mute(tmp_path):
 async def test_mute_clears_pre_roll_and_capture_ring(tmp_path) -> None:
     wl, on_ring = _wake_loop_for_mute(tmp_path)
 
-    assert await wl.input_gate.mute() == "ok"
+    assert await wl.mute_mic() == "ok"
 
     assert wl.input_gate.mic_muted is True
-    assert len(wl.input_gate.pre_roll) == 0
-    assert len(wl.input_gate.acquire_buffer) == 0
+    assert len(wl.input_gate._pre_roll) == 0
+    assert len(wl.input_gate._acquire_buffer) == 0
     assert len(on_ring) == 0
     # Persisted for the next restart.
     assert "JASPER_MIC_MUTED=1" in (tmp_path / "mic_mute.env").read_text()
@@ -50,11 +50,11 @@ async def test_mute_clears_pre_roll_and_capture_ring(tmp_path) -> None:
 
 async def test_mute_idempotent_second_call_is_noop(tmp_path) -> None:
     wl, on_ring = _wake_loop_for_mute(tmp_path)
-    await wl.input_gate.mute()
+    await wl.mute_mic()
     # Frames that leak in while muted (e.g. a race with the mic loop)
     # are not the concern of the second call — it must just return ok.
     on_ring.append(b"raced")
-    assert await wl.input_gate.mute() == "ok"
+    assert await wl.mute_mic() == "ok"
     assert list(on_ring) == [b"raced"]
 
 
@@ -74,7 +74,7 @@ async def test_session_status_nulls_idle_level_fields_while_mic_not_feeding(
     wl._wake_legs.last_wake_at = 456.0
 
     if hold == "muted":
-        assert await wl.input_gate.mute() == "ok"
+        assert await wl.mute_mic() == "ok"
     else:
         wl._measurement_active.set()
 

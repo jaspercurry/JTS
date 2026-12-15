@@ -155,7 +155,7 @@ class VoiceRoutes(ControlHandlerMixin):
         )
         if result is None:
             return
-        # Result codes from voice_daemon's manual_session_*:
+        # Result codes from WakeLoop.manual_session_start / _end:
         #   OK / BUSY / CAP / PAUSED / MUTED / MEASURING / NOT_READY /
         #   NO_SESSION / ALREADY_ENDED / UNKNOWN_SOURCE / NO_ROOM_MIC / ERROR
         # Map non-OK outcomes to non-2xx so remote and automation

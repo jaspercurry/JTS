@@ -305,9 +305,9 @@ async def test_measurement_between_frames_discards_old_input_and_resets_history(
     old = np.zeros(1280, dtype=np.int16)
     fresh = np.ones(1280, dtype=np.int16)
     captured_at = time.monotonic()
-    wl.input_gate.pre_roll.append(old)
+    wl.input_gate._pre_roll.append(old)
     wl._wake_legs.capture_ring_on.append(old)
-    wl.input_gate.acquire_buffer.append(old, captured_at)
+    wl.input_gate._acquire_buffer.append(old, captured_at)
     detector = wl._wake_legs.on.detector
     detector.reset = Mock()
     wl._handle_wake_frame = AsyncMock()
@@ -322,18 +322,18 @@ async def test_measurement_between_frames_discards_old_input_and_resets_history(
     wl._mic = wl._wake_legs.on.mic = mic
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
     await wl.measurement_hold.resume()
-    assert not wl.input_gate.pre_roll
+    assert not wl.input_gate._pre_roll
     assert not wl._wake_legs.capture_ring_on
-    assert not wl.input_gate.acquire_buffer
+    assert not wl.input_gate._acquire_buffer
     await wl.run()
-    assert len(wl.input_gate.pre_roll) == 1
-    assert wl.input_gate.pre_roll[0] is fresh
+    assert len(wl.input_gate._pre_roll) == 1
+    assert wl.input_gate._pre_roll[0] is fresh
     wl._handle_wake_frame.assert_awaited_once_with(fresh)
     detector.reset.assert_called_once_with()
 
 
 async def test_wake_mid_acquire_is_dropped_when_a_measurement_opens(caplog):
-    """A wake that cleared `InputGate.check_admission` and is queued behind
+    """A wake that cleared `_check_input_admission` and is queued behind
     paused output admission is abandoned the moment the window opens.
     """
     wl = wake_loop_for_tests(cues=_RefusingCues())
@@ -430,7 +430,7 @@ async def test_a_daemon_restarted_mid_window_comes_up_suspended(monkeypatch):
     assert wl._measurement_active.is_set()
     assert wl._output_gate.admission_paused
     assert wl.session_status()["measurement_active"] is True
-    assert await wl.manual_sessions.start() == "MEASURING"
+    assert await wl.manual_session_start() == "MEASURING"
 
     assert await wl.measurement_hold.resume() == "ok"
     assert not wl._measurement_active.is_set()
@@ -586,7 +586,7 @@ async def test_a_window_restores_the_mute_choice_the_user_holds_at_release(
     wl = wake_loop_for_tests(cues=SpyCues())
     wl._cfg.mic_mute_state_path = str(tmp_path / "mute.env")
     if muted_before:
-        assert await wl.input_gate.mute() == "ok"
+        assert await wl.mute_mic() == "ok"
     before = len(writes)
 
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
@@ -594,7 +594,7 @@ async def test_a_window_restores_the_mute_choice_the_user_holds_at_release(
 
     # Concurrent actor: the user flips the mic switch while the sweep runs.
     toggled = not muted_before
-    assert await (wl.input_gate.mute() if toggled else wl.input_gate.unmute()) == "ok"
+    assert await (wl.mute_mic() if toggled else wl.unmute_mic()) == "ok"
 
     assert await wl.measurement_hold.resume() == "ok"
 

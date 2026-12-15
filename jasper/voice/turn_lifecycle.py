@@ -298,7 +298,7 @@ class TurnLifecycle:
         `AssistantOutputGate.begin_turn` queues behind paused admission with
         no bound, and `MeasurementHold` closes admission and sets
         `_measurement_active` without awaiting in between — so a wake that
-        cleared `_check_input_admission` a moment earlier would otherwise wait
+        cleared `InputGate.check_admission` a moment earlier would otherwise wait
         here for the whole window (up to MEASUREMENT_AUTOCLEAR_SEC), deaf and
         uncued. Arbitrating the two bounds that wait by the window's opening
         instead.
@@ -308,7 +308,7 @@ class TurnLifecycle:
         catches at a checkpoint. A wake whose claim lands in the SAME wait as
         the pause keeps its episode and proceeds — the window closed input
         admission before it set `_measurement_active`, so that turn is refused
-        at the next `_check_input_admission` and every emission through the
+        at the next `InputGate.check_admission` and every emission through the
         episode is refused at the seam `play_responses` reads
         (`AssistantOutputGate.admission_refusal`): no audio escapes into the
         capture either way.

@@ -39,7 +39,6 @@ from ._base import SESSION_CLOSE_TIMEOUT_SEC
 from ._tasks import cancel_tracked_tasks, capture_cleanup_error, track_task
 from .input_gate import InputGate
 from .input_policy import contract_from_config
-from .manual_session import PAUSED_CONNECTION_WAIT_SEC, ManualSessions
 from .measurement_hold import MeasurementHold
 from .peering_client import PeeringClient
 from .wake_detect import (
@@ -51,7 +50,6 @@ from .turn_timeline import TurnTimeline
 from .turn_lifecycle import (
     InputAdmissionClosed,
     State,
-    TurnInput,
     TurnLifecycle,
 )
 from .push_to_talk import (
@@ -81,6 +79,16 @@ VOICE_STARTUP_CONFIG_ERROR_EXIT = EX_CONFIG_EXIT
 # restart it on plug-in) instead of crash-looping into a `failed` park.
 VOICE_MIC_UNAVAILABLE_EXIT = 66
 
+
+# How long a wake or a manual (button) session start waits out a paused
+# connection before taking the turn anyway. Most pauses are a planned
+# session rotation, whose gap is one teardown plus one connect (p50
+# ~350 ms, p99 5.3 s); refusing instantly turns the common ones into
+# a dead press and a false 'can't connect' cue. The bound keeps the
+# SUCCESS path — which returns as soon as the turn opens — inside
+# jasper.platform.control_client.DEFAULT_TIMEOUT (2.0 s) with room for the
+# round trip. A refusal outlives that either way: it cues first.
+PAUSED_CONNECTION_WAIT_SEC = 1.2
 
 class WakeLoop:
     """Sole consumer of the primary mic. Dispatches each frame to either
@@ -178,9 +186,6 @@ class WakeLoop:
             ),
             initial_mic_muted=initial_mic_muted,
             on_invalidate=lambda: self._discard_held_input(),
-            session_active=lambda: self._turns.state is State.SESSION,
-            end_turn=lambda reason: self._turns.end(reason),
-            play_click=lambda *, going_on: self._play_mute_click(going_on=going_on),
         )
         self.measurement_hold = MeasurementHold(
             self._assistant_output, self._measurement_active, self._content_activity,
@@ -259,17 +264,8 @@ class WakeLoop:
             conversation_capture=self._conversation_capture,
             measurement_active=self._measurement_active,
             check_admission=self.input_gate.check_admission,
-            turn_input=lambda *, pre_roll: TurnInput(
-                self.input_gate.acquire_input_epoch if self.input_gate.acquiring
-                else self.input_gate.admit_after,
-                (
-                    tuple(self.input_gate.pre_roll) if self.input_gate.frozen_pre_roll is None
-                    else self.input_gate.frozen_pre_roll
-                ) if pre_roll else (),
-            ),
-            acquire_anchor=lambda: (
-                self.input_gate.admit_after if self.input_gate.acquiring else 0.0
-            ),
+            turn_input=self.input_gate.turn_input,
+            acquire_anchor=self.input_gate.acquire_anchor,
             reset_input=lambda: self._reset_session_input(),
             listening_chirp=lambda: self._play_listening_chirp(going_on=True),
             barge_in_reference=lambda: self._barge_in_reference_available,
@@ -279,23 +275,6 @@ class WakeLoop:
             arm_refractory=lambda: self._arm_wake_refractory(),
             play_cue=lambda slug: self._play_cue(slug),
             mic_muted=lambda: self.input_gate.mic_muted,
-        )
-        self.manual_sessions = ManualSessions(
-            push_to_talk=self._push_to_talk,
-            turns=self._turns,
-            input_gate=self.input_gate,
-            spend_cap=spend_cap,
-            connection=connection,
-            begin_turn=lambda **kw: self._begin_turn(**kw),
-            drain_acquire_audio=lambda: self._drain_acquire_audio(),
-            await_connection=lambda timeout_sec: self._await_connection(timeout_sec),
-            cleanup_failed_begin=lambda: self._cleanup_failed_begin_logged(),
-            failure_cue_slug=lambda: self._connection_failure_cue_slug(),
-            end_session_input=lambda where: self._end_session_input(where),
-            spawn=lambda coro, *, name: self._create_fire_and_forget_task(
-                coro, name=name,
-            ),
-            play_cue=lambda slug: self._play_cue(slug),
         )
 
     def _discard_held_input(self) -> None:
@@ -529,7 +508,7 @@ class WakeLoop:
                 # Active sessions never reach this branch: the measurement
                 # hold refuses to set the event while State.SESSION (BUSY).
                 if self._measurement_active.is_set():
-                    self.input_gate.suspended.add("on")
+                    self.input_gate.suspend("on")
                     continue
 
                 # User has muted the mic. Drain the frame (don't backpressure
@@ -540,13 +519,13 @@ class WakeLoop:
                 # era pre-roll would prepend silence (or whatever room
                 # ambience leaked through) to the next turn.
                 if self.input_gate.mic_muted:
-                    self.input_gate.suspended.add("on")
+                    self.input_gate.suspend("on")
                     continue
 
                 captured_at, gap = self._capture_input(self._mic, "on")
                 if captured_at < self.input_gate.admit_after:
                     continue
-                self.input_gate.pre_roll.append(frame)
+                self.input_gate.hold(frame)
                 # Independent capture ring for wake-event telemetry —
                 # sized for the 6 s offline-review window, not the 560 ms
                 # turn-open window. Filled in both states so the pre-fire
@@ -555,7 +534,7 @@ class WakeLoop:
 
                 if self.input_gate.acquiring:
                     if self._push_to_talk.active_source is None:
-                        self.input_gate.acquire_buffer.append(frame, captured_at, discontinuity=gap)
+                        self.input_gate.buffer(frame, captured_at, discontinuity=gap)
                     continue
 
                 if self._turns.state is State.WAKE:
@@ -588,7 +567,7 @@ class WakeLoop:
             if self._stop_event.is_set():
                 return
             if self._measurement_active.is_set() or self.input_gate.mic_muted:
-                self.input_gate.suspended.add(source_id)
+                self.input_gate.suspend(source_id)
                 continue
             if self._push_to_talk.active_source != source_id:
                 continue
@@ -596,7 +575,7 @@ class WakeLoop:
             if captured_at < self.input_gate.admit_after:
                 continue
             if self.input_gate.acquiring:
-                self.input_gate.acquire_buffer.append(frame, captured_at, discontinuity=gap)
+                self.input_gate.buffer(frame, captured_at, discontinuity=gap)
                 continue
             if self._turns.state is State.SESSION:
                 await self._handle_session_frame(frame, captured_at=captured_at)
@@ -610,13 +589,13 @@ class WakeLoop:
         captured_at = captured.captured_at if captured is not None else time.monotonic()
         if source == (self._push_to_talk.active_source or "on"):
             self._note_input_age(captured_at)
-        gap = bool(captured and captured.discontinuity) or source in self.input_gate.suspended
-        self.input_gate.suspended.discard(source)
+        suspended = self.input_gate.resume(source)
+        gap = bool(captured and captured.discontinuity) or suspended
         if gap:
             self._input_gaps += 1
             self._wake_legs.reset_leg(source)
             if source == "on":
-                self.input_gate.pre_roll.clear()
+                self.input_gate.clear_pre_roll()
             if not self.input_gate.acquiring and source == (self._push_to_talk.active_source or "on"):
                 self._reset_session_input()
             log_event(logger, "voice.input_gap", source=source,
@@ -637,6 +616,31 @@ class WakeLoop:
             on_attempt=self._turn_timeline.observer("cue_attempt") if going_on else None,
             on_first_write=self._turn_timeline.observer("cue_accepted") if going_on else None,
         )
+
+    async def mute_mic(self) -> str:
+        """Pause input and end the active turn; repeated calls are no-ops."""
+        if self.input_gate.mic_muted:
+            return "ok"
+        self.input_gate.set_muted(True)
+        if self._turns.state is State.SESSION:
+            try:
+                await self._turns.end("mic_muted")
+            except Exception as e:  # noqa: BLE001
+                logger.warning("ending turn on mic mute: %s", e)
+        self.input_gate.persist_mute(True)
+        log_event(logger, "mic.mute")
+        await self._play_mute_click(going_on=False)
+        return "ok"
+
+    async def unmute_mic(self) -> str:
+        """Resume listening. Idempotent."""
+        if not self.input_gate.mic_muted:
+            return "ok"
+        self.input_gate.set_muted(False)
+        self.input_gate.persist_mute(False)
+        log_event(logger, "mic.unmute")
+        await self._play_mute_click(going_on=True)
+        return "ok"
 
     def _read_music_dbfs(self) -> float | None:
         """Most-recent playback RMS in dBFS, or None when unavailable.
@@ -660,10 +664,7 @@ class WakeLoop:
             return
 
         self._wake_event_at_monotonic = fire.at_monotonic
-        self.input_gate.frozen_pre_roll = tuple(self.input_gate.pre_roll)
-        self.input_gate.acquire_input_epoch = self.input_gate.admit_after
-        self.input_gate.acquiring = True
-        self.input_gate.acquire_buffer.clear()
+        self.input_gate.open_acquire()
 
         # In peering mode `can_serve` is broadcast in the WAKE message so the
         # fleet's ranking function can prefer a peer that can serve. We bid
@@ -736,7 +737,7 @@ class WakeLoop:
             if self._wake_late_cancelled("pre_arb"):
                 await self._wake_telemetry.stage("late_cancel")
                 await self._wake_telemetry.outcome("late_cancel", "pre_arb")
-                return  # finally clears the acquire window
+                return  # finally closes the acquire window
 
             self.input_gate.check_admission(self.input_gate.acquire_input_epoch)
             if wake_event is not None:
@@ -758,7 +759,7 @@ class WakeLoop:
                 log_event(logger, "peering.wake.lost", score=f"{score:.2f}")
                 await self._wake_telemetry.stage("peer_lost")
                 await self._wake_telemetry.outcome("peer_lost")
-                return  # finally clears the acquire window
+                return  # finally closes the acquire window
 
             if self._wake_late_cancelled("post_arb"):
                 await self._wake_telemetry.stage("late_cancel")
@@ -812,16 +813,14 @@ class WakeLoop:
             await self._wake_telemetry.outcome("session_failed", str(e)[:200])
             await self._cleanup_failed_begin_logged()
             await self._play_cue(self._connection_failure_cue_slug())
-            self.input_gate.acquire_buffer.clear()
+            self.input_gate.clear_acquired()
         finally:
             # Flip the flag last: the main loop reads it per mic frame to
             # choose between buffering and dispatch. With state already
             # SESSION and the buffer drained, clearing it hands the live
             # stream to `_handle_session_frame`; on the LOSE, cue and error
             # paths state is still WAKE, so it returns to wake detection.
-            self.input_gate.acquiring = False
-            self.input_gate.acquire_buffer.clear()
-            self.input_gate.frozen_pre_roll = None
+            self.input_gate.close_acquire()
             # Protects against the detector re-firing on the TTS tail (won
             # path) or on a quick repeat-wake (lost path).
             self._wake_legs.refractory_until = max(
@@ -837,7 +836,7 @@ class WakeLoop:
         "post_arb", so the log says which side of the peering arbitration
         await caught it.
 
-        `ManualSessions.start` bypasses wake detection and so checks the same
+        `manual_session_start` bypasses wake detection and so checks the same
         two gates itself."""
         if self.input_gate.mic_muted:
             log_event(
@@ -1044,8 +1043,8 @@ class WakeLoop:
         while self._turns.turn is not None and not self._turns.input.ended:
             if self.input_gate.mic_muted or self._measurement_active.is_set():
                 break
-            frame = self.input_gate.acquire_buffer.pop()
-            drops = self.input_gate.acquire_buffer.dropped_frames
+            frame = self.input_gate.pop_acquired()
+            drops = self.input_gate.acquire_dropped_frames
             if drops != self._acquire_drops_reported:
                 self._input_gaps += 1
                 self._acquire_drops_reported = drops
@@ -1057,9 +1056,9 @@ class WakeLoop:
                 break
             await self._handle_session_frame(frame.pcm, captured_at=frame.captured_at)
             count += 1
-        if self.input_gate.acquire_buffer:
+        if self.input_gate.has_acquired_audio:
             self._reset_session_input()
-        self.input_gate.acquire_buffer.clear()
+        self.input_gate.clear_acquired()
         return count, self._turns.input.speech_seen
 
     async def _await_connection(self, timeout_sec: float) -> bool:
@@ -1077,6 +1076,166 @@ class WakeLoop:
                 return False
             await asyncio.sleep(0.05)
         return True
+
+    def _spawn_manual_refusal_cue(self, slug: str) -> None:
+        """Play a manual-start refusal cue without holding up the reply.
+
+        `manual_session_start` answers a control-socket command whose
+        caller times out at 5 s (`jasper/platform/uds.py`), while a cue runs ~6 s
+        with duck and drain; awaiting one here answers the button with a
+        503 and writes the real result to a closed socket.
+        """
+        self._create_fire_and_forget_task(
+            self._play_cue(slug), name=f"manual-refusal-cue:{slug}",
+        )
+
+    async def manual_session_start(self, source: str | None = None) -> str:
+        """Trigger a voice session from external IPC (remote hold-to-talk).
+        Bypasses the openWakeWord trigger but honors the same gates
+        wake does: the user-deliberate stop-listening signals
+        (mic-mute, room-correction measurement window), spend cap, and
+        connection-paused. Returns one of
+        OK / BUSY / MUTED / MEASURING / CAP / NOT_READY / PAUSED /
+        UNKNOWN_SOURCE / NO_ROOM_MIC / ERROR for the caller's logging.
+        """
+        if source and not self._push_to_talk.known(source):
+            log_event(
+                logger,
+                "session.manual_refused",
+                reason="unknown_source",
+                source=source,
+            )
+            return "UNKNOWN_SOURCE"
+        if source is None and self._push_to_talk.only:
+            # See ADR-0340.
+            log_event(
+                logger,
+                "session.manual_refused",
+                reason="no_room_microphone",
+                sources=",".join(sorted(self._push_to_talk.sources)) or "<none>",
+                detail=(
+                    "this speaker has no always-listening microphone; "
+                    "start the turn with a push-to-talk source id"
+                ),
+                level=logging.WARNING,
+            )
+            return "NO_ROOM_MIC"
+        if self._turns.state is State.SESSION or self.input_gate.acquiring:
+            log_event(logger, "session.manual_refused", reason="busy")
+            return "BUSY"
+        # User-deliberate "stop listening" gates — mirror the wake path's
+        # _wake_late_cancelled. Mic-mute and an open room-correction
+        # measurement window both mean the household has asked the speaker
+        # not to listen; opening a paid LLM turn and ducking music from the
+        # remote long-press / POST /session/start would bypass that. Refuse
+        # silently — like the wake path, no cue and no duck, because the
+        # household just asked for exactly this silence.
+        if self.input_gate.mic_muted:
+            log_event(logger, "session.manual_refused", reason="mic_muted")
+            return "MUTED"
+        if self._measurement_active.is_set():
+            # reason matches the wake path's `event=wake.late_cancel
+            # reason=measurement_active` so one exact-match query covers
+            # both refusal surfaces.
+            log_event(
+                logger,
+                "session.manual_refused",
+                reason="measurement_active",
+            )
+            return "MEASURING"
+        if not self._spend_cap.allowed():
+            log_event(
+                logger,
+                "session.manual_refused",
+                reason="spend_cap_reached",
+            )
+            self._spawn_manual_refusal_cue("spend_cap_reached")
+            return "CAP"
+        if source and (not_ready := self._push_to_talk.not_ready(source)):
+            # A remote waking from sleep is back by the next press, which is
+            # what the cue asks for (issue #3346). One registered but not
+            # armed is cued here too (ADR-0372).
+            log_event(
+                logger,
+                "manual_mic.hold_failed",
+                source=source,
+                reason="not_ready",
+                link=not_ready,
+                level=logging.WARNING,
+            )
+            self._spawn_manual_refusal_cue(INTERNAL_ERROR_CUE_SLUG)
+            return "NOT_READY"
+        self._push_to_talk.active_source = source
+        self.input_gate.open_acquire(pre_roll=not source, readmit=True)
+        try:
+            if self._connection.is_paused() and not await self._await_connection(
+                PAUSED_CONNECTION_WAIT_SEC,
+            ):
+                # Still paused after the wait: this is a real outage, not a
+                # rotation. Cued — a press that produces nothing is the
+                # one refusal the household cannot explain to itself.
+                log_event(
+                    logger,
+                    "session.manual_refused",
+                    reason="connection_paused",
+                    waited_sec=PAUSED_CONNECTION_WAIT_SEC,
+                )
+                self._spawn_manual_refusal_cue(self._connection.wake_cue())
+                self._push_to_talk.active_source = None
+                return "PAUSED"
+            if source:
+                await self._begin_turn(
+                    pre_roll=False,
+                    listening_feedback=True,
+                )
+            else:
+                await self._begin_turn(listening_feedback=True)
+            drained, _ = await self._drain_acquire_audio()
+            if source:
+                if drained:
+                    log_event(
+                        logger,
+                        "manual_mic.acquire_drained",
+                        source=source,
+                        frames=drained,
+                    )
+            log_event(
+                logger,
+                "session.manual_started",
+                source=source or "primary",
+            )
+            return "OK"
+        except InputAdmissionClosed as error:
+            return error.result
+        except Exception as e:  # noqa: BLE001
+            logger.exception("manual session start failed: %s", e)
+            await self._cleanup_failed_begin_logged()
+            self._spawn_manual_refusal_cue(self._connection_failure_cue_slug())
+            return "ERROR"
+        finally:
+            self.input_gate.close_acquire()
+
+    async def manual_session_end(self) -> str:
+        """Finalize the input side of an in-progress session (remote
+        button release). This is the same operation the silence
+        detector performs at end-of-utterance: send activity_end so
+        Gemini stops listening and starts responding.
+        """
+        if self._turns.state is not State.SESSION or self._turns.turn is None:
+            return "NO_SESSION"
+        if self._turns.input.ended:
+            return "OK"
+        if self._turns.input.manual and not self._turns.input.manual_frames:
+            # The remote delivered nothing. Close input against late frames
+            # and end the turn off this reply, whose caller times out at 5 s;
+            # the teardown names the failure and cues it.
+            self._turns.input.close()
+            self._create_fire_and_forget_task(
+                self._turns.end(), name="manual-hold-no-frames",
+            )
+            return "OK"
+        await self._end_session_input("push-to-talk release")
+        return "OK"
 
     def session_status(self) -> dict:
         """Diagnostic snapshot — exposed via the control socket so
@@ -1097,7 +1256,7 @@ class WakeLoop:
                 "last_age_ms": self._input_last_age_ms,
                 "max_age_ms": self._input_max_age_ms,
                 "gaps": self._input_gaps,
-                "acquire_dropped_frames": self.input_gate.acquire_buffer.dropped_frames,
+                "acquire_dropped_frames": self.input_gate.acquire_dropped_frames,
                 "capture_dropped_frames": sum(
                     getattr(rt.mic, "dropped_frames", 0)
                     for rt in (
@@ -1211,7 +1370,7 @@ class WakeLoop:
             if not completed:
                 cleanup_error = await capture_cleanup_error(self._turns.cleanup_after_failed_begin)
                 if acquiring_at_begin:
-                    self.input_gate.acquiring = False
+                    self.input_gate.stop_acquiring()
                 if isinstance(cleanup_error, asyncio.CancelledError) and not isinstance(
                     sys.exception(), asyncio.CancelledError,
                 ):

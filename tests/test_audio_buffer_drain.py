@@ -109,7 +109,7 @@ async def test_delayed_acquire_freezes_prefix_and_drains_concurrent_input(monkey
             mic.queue.put_nowait(_frame(tag))
         await asyncio.wait_for(mic.queue.join(), 1.0)
         if trigger != "wake":
-            starter = asyncio.create_task(wl.manual_sessions.start(
+            starter = asyncio.create_task(wl.manual_session_start(
                 "wiim_remote_2" if trigger == "remote" else None,
             ))
         await asyncio.wait_for(entered.wait(), 1.0)
@@ -141,7 +141,7 @@ async def test_endpoint_is_independent_of_acquire_split(split):
     for index, score in enumerate(frames):
         at = wl._turns.input.started_at + (index + 1) * 0.081
         if index < split:
-            wl.input_gate.acquire_buffer.append(_frame(score), at)
+            wl.input_gate._acquire_buffer.append(_frame(score), at)
         else:
             if index == split:
                 await wl._drain_acquire_audio()
@@ -167,7 +167,7 @@ async def test_acquire_gap_resets_speech_and_silence_runs(armed):
     wl._vad.reset = lambda: reset.append(True)
     wl._vad.predict = lambda frame: float(frame[0])
     at = time.monotonic()
-    wl.input_gate.acquire_buffer.append(_frame(0 if armed else 1), at, discontinuity=True)
+    wl.input_gate._acquire_buffer.append(_frame(0 if armed else 1), at, discontinuity=True)
     await wl._drain_acquire_audio()
     assert wl._turns.input.speech_seen is armed
     assert not wl._turns.input.ended
@@ -218,11 +218,11 @@ async def test_endpoint_discarded_tail_does_not_keep_pre_gap_vad_state():
     wl._turns.input.speech.silence_started_at = time.monotonic() - 1.0
     reset = []
     wl._vad.reset = lambda: reset.append(True)
-    wl.input_gate.acquire_buffer.append(_frame(0))
-    wl.input_gate.acquire_buffer.append(_frame(1), discontinuity=True)
+    wl.input_gate._acquire_buffer.append(_frame(0))
+    wl.input_gate._acquire_buffer.append(_frame(1), discontinuity=True)
     await wl._drain_acquire_audio()
     assert wl._turns.input.ended
-    assert len(wl.input_gate.acquire_buffer) == 0
+    assert len(wl.input_gate._acquire_buffer) == 0
     assert reset == [True]
 
 
@@ -237,7 +237,7 @@ async def test_input_pause_during_acquire_never_uploads_frozen_prefix(
     wl._cfg.mic_mute_state_path = str(tmp_path / "mute.env")
     wl._play_mute_click = AsyncMock()
     wl._play_listening_chirp = AsyncMock()
-    wl.input_gate.pre_roll.append(_frame(99))
+    wl.input_gate._pre_roll.append(_frame(99))
     entered, release = asyncio.Event(), asyncio.Event()
     turn = _stub_turn(send_audio=AsyncMock(), release=AsyncMock())
 
@@ -255,13 +255,13 @@ async def test_input_pause_during_acquire_never_uploads_frozen_prefix(
     elif wait_at == "prefix":
         turn.send_audio.side_effect = hold
     wl._connection.acquire_turn = acquire
-    task = asyncio.create_task(wl.manual_sessions.start())
+    task = asyncio.create_task(wl.manual_session_start())
     await asyncio.wait_for(entered.wait(), 1.0)
     try:
         if gate == "mute":
-            await wl.input_gate.mute()
+            await wl.mute_mic()
             if resume:
-                await wl.input_gate.unmute()
+                await wl.unmute_mic()
         else:
             assert await wl.measurement_hold.pause_response() == {"result": "ok", "drained": False}
             if resume:
@@ -299,7 +299,7 @@ async def test_endpoint_preserves_sustained_speech_and_peak_rules(buffered, scor
         frame = _frame(round(score * 100))
         at = wl._turns.input.started_at + (index + 1) * 0.081
         if buffered:
-            wl.input_gate.acquire_buffer.append(frame, at)
+            wl.input_gate._acquire_buffer.append(frame, at)
         else:
             await wl._handle_session_frame(frame, captured_at=at)
     if buffered:

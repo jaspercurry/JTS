@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 from unittest.mock import AsyncMock, MagicMock
 
@@ -89,10 +88,9 @@ async def test_arbitrate_acquire_drain_aborts_when_mic_muted():
     user just deliberately stopped listening."""
     from jasper.voice.turn_lifecycle import State
     wl = _make_wake_loop(peering_enabled=False)
-    wl.input_gate.mic_muted = True
-    wl._measurement_active = asyncio.Event()
-    wl.input_gate.acquiring = True  # set by caller (_handle_wake_frame)
-    wl.input_gate.acquire_buffer = MagicMock()
+    wl.input_gate._mic_muted = True
+    wl.input_gate._acquiring = True  # set by caller (_handle_wake_frame)
+    wl.input_gate._acquire_buffer = MagicMock()
     wl._wake_legs.refractory_until = 0.0
     wl._turns.state = State.WAKE
 
@@ -114,11 +112,10 @@ async def test_arbitrate_acquire_drain_aborts_when_measurement_active():
     'stop listening' signal from an open measurement window."""
     from jasper.voice.turn_lifecycle import State
     wl = _make_wake_loop(peering_enabled=False)
-    wl.input_gate.mic_muted = False
-    wl._measurement_active = asyncio.Event()
+    wl.input_gate._mic_muted = False
     wl._measurement_active.set()
-    wl.input_gate.acquiring = True
-    wl.input_gate.acquire_buffer = MagicMock()
+    wl.input_gate._acquiring = True
+    wl.input_gate._acquire_buffer = MagicMock()
     wl._wake_legs.refractory_until = 0.0
     wl._turns.state = State.WAKE
 
