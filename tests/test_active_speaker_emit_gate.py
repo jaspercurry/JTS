@@ -548,7 +548,7 @@ def test_program_config_mixer_is_named_split_active_not_program_route() -> None:
 def test_program_config_round_trips_through_camillas_own_check(tmp_path) -> None:
     """Best-effort extra proof beyond the structural closure check above: round
     -trip the emitted program YAML through CamillaDSP's OWN validator."""
-    from jasper.dsp_control.dsp_apply import ValidationStatus, validate_camilla_config
+    from jasper.camilla.apply import ValidationStatus, validate_camilla_config
 
     yaml_text = emit_active_speaker_program_config(
         _preset("mono", 2), role_channels=ROLE_CHANNELS, playback_device=ACTIVE_PCM,

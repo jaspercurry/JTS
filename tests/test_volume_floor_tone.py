@@ -10,7 +10,7 @@ import pytest
 
 from jasper.platform.atomic_io import flock_held
 from jasper.volume.volume_carrier import CamillaCarrier
-from jasper.dsp_control.dsp_apply import dsp_apply_lock_path
+from jasper.camilla.apply import dsp_apply_lock_path
 from jasper.camilla.volume_owner import install_volume_owner
 from jasper.web import volume_floor_tone
 

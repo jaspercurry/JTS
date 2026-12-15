@@ -161,7 +161,7 @@ def _production_seams(tmp_path, monkeypatch, program, readmit):
     """
     from jasper.active_speaker import program_admission
     from jasper.active_speaker.crossover_v2.composition import bind_program_playback_seams
-    from jasper.dsp_control import dsp_apply
+    from jasper.camilla import apply as dsp_apply
 
     wav_path = tmp_path / "program.wav"
     wav_path.write_bytes(_ADMITTED)

@@ -25,7 +25,7 @@ from jasper.route import ring_wire
 from jasper.route import ring_assets
 from jasper.dsp_control import ring_conf
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     devices_playback_is_pipe,
     parse_camilla_devices_config,
 )
@@ -134,7 +134,7 @@ class LoadedCamillaGraph:
     """One snapshot of a selected CamillaDSP graph.
 
     The width gate compares device, format and channels from one revision. ``devices``
-    is :func:`~jasper.dsp_control.camilla_config_contract.parse_camilla_devices_config`'s
+    is :func:`~jasper.camilla.config_contract.parse_camilla_devices_config`'s
     subset over that single read.
 
     ``note`` is empty when the graph WAS read, and otherwise says why not. Never
