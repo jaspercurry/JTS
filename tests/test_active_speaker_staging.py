@@ -50,7 +50,7 @@ from jasper.active_speaker.declaration_vocabulary import (
     supported_declaration_filter_types,
     supported_declaration_slopes_db_per_octave,
 )
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.audio_routes.output_topology import OutputTopology
 from tests._log_events import event_fields, event_records
@@ -1297,7 +1297,7 @@ def test_staged_anchor_lock_fails_open_when_the_lock_file_cannot_be_opened(
 
 def test_build_active_commissioning_context_resolves_single_group():
     from jasper.active_speaker.staging import _build_active_commissioning_context
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
     ctx = _build_active_commissioning_context(
         mono_output_topology(), preset=None, crossover_preview=None, playback_device=None

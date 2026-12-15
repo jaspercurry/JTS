@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from jasper.dsp_control.fanin_coupling import switch_is_on
+from jasper.fanin.coupling import switch_is_on
 from jasper.route.settings import RuntimeEnvAction
 from jasper.platform.env_file import env_value
 from jasper.platform.env_load import FANIN_ENV_PATH

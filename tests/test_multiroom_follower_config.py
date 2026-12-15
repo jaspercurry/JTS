@@ -47,7 +47,7 @@ from jasper.active_speaker.crossover_preview import build_crossover_preview
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.camilla_yaml import active_emit_devices
 from jasper.camilla.config_contract import DEFAULT_CHUNKSIZE
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.multiroom.grouping_ring import (
     GROUPING_RING_FORMAT,
     GROUPING_RING_PCM,

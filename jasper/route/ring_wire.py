@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     DEFAULT_PLAYBACK_FORMAT,
     RING_A_CHANNELS,
     RING_CAPTURE_DEVICE,

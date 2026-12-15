@@ -17,7 +17,7 @@ from jasper.camilla.config_contract import (
 )
 from jasper.platform.biquad import SHELF_Q, SHELF_Q_EMIT_DECIMALS, FilterSpec, PeqFilter
 from jasper.audio_routes.camilla_emit import emit_devices_block
-from jasper.dsp_control.fanin_coupling import DEFAULT_PLAYBACK_FORMAT
+from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 
 from ..camilla_names import blend_correction_name, room_peq_name
 from ..graph_safety import view_from_yaml_dict

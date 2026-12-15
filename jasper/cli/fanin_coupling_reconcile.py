@@ -11,7 +11,7 @@ import argparse
 import logging
 import sys
 
-from jasper.dsp_control.fanin_coupling import COUPLING_SHM_RING
+from jasper.fanin.coupling import COUPLING_SHM_RING
 from jasper.platform.log_event import log_event
 from jasper.platform import (
     env_load, )

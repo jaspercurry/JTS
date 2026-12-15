@@ -328,17 +328,17 @@ layers = [
   "mux : cli : turntable : web",
   "runtime",
   "volume",
-  "route",
   "audio_control",
   "aec : runtime_config",
   "service_state",
+  "route",
   "camilla",
   "dsp_control",
   "audio_routes : route_latency",
   "device_probe : mics : xvf",
   "playback_state",
   "audio_measurement : audio_resources : bass_extension",
-  "identity : net",
+  "fanin : identity : net",
   "platform",
 ]
 exhaustive = true
@@ -352,7 +352,6 @@ exhaustive_ignores = [
   "control",
   "cues",
   "data",
-  "fanin",
   "local_sources",
   "multiroom",
   "peering",
@@ -369,9 +368,7 @@ type = "layers"
 containers = ["jasper.dsp_control"]
 exhaustive = true
 layers = [
-    "ring_conf",
     "output_topology_observation",
-    "fanin_coupling",
 ]
 
 [[tool.importlinter.contracts]]

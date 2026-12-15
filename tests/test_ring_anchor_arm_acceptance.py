@@ -15,7 +15,7 @@ from jasper.route.coupling import (
     CARRIER_TRANSIENT_ACTIVE_REFUSAL,
 )
 from jasper.route.ring_readiness import ring_endpoint_anchor_converged
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,

@@ -29,7 +29,7 @@ from jasper.active_speaker.runtime_contract import (
     classify_camilla_graph as _classify_camilla_graph,
 )
 from jasper.platform.biquad import PeqFilter
-from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
 from jasper.route.ring_wire import capture_kwargs_for_coupling
 from jasper.sound.camilla_yaml import BASE_CONFIG_PATH, emit_sound_config
 from jasper.route.coupling import SPEAKER_PARKED_REFUSAL
@@ -792,7 +792,7 @@ def test_base_flat_shm_ring_coupling_emits_ring_devices(tmp_path):
 def test_solo_reemit_carries_the_ring_geometry(tmp_path, wire):
     """The COMMISSIONED stereo box's devices block, end to end."""
     from jasper.camilla.config_contract import parse_camilla_devices_config
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_CAMILLA_CHUNKSIZE,
         RING_CAMILLA_QUEUELIMIT,
         RING_CAMILLA_TARGET_LEVEL,

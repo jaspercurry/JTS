@@ -37,7 +37,7 @@ from jasper.platform.env_load import (
     OUTPUTD_GROUPING_ENV_FILE,
     VOICE_GROUPING_ENV_FILE,
 )
-from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV, RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV, RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.platform.log_event import log_event
 from jasper.route.ring_assets import RING_ACTIVE_CONTENT_FILE, ring_writer_lock_path
 from jasper.platform.service_units import (

@@ -205,13 +205,13 @@ def _outputd_buffer_health(
     detail.
 
     ``content_hop`` is the resolved transport shape's name
-    (:data:`jasper.dsp_control.fanin_coupling.TRANSPORT_SHAPES`), which decides
+    (:data:`jasper.fanin.coupling.TRANSPORT_SHAPES`), which decides
     whether there is a central ring at all AND which ring's width the observed
     channels are held to — the ACTIVE shape reads the post-crossover per-driver
     ring. The ring and buffer geometry is not judged here: outputd refuses at
     attach and at open any geometry other than the one it publishes.
     """
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_TRANSPORT_SHAPES,
         TRANSPORT_SHM_RING_ACTIVE,
     )
@@ -355,7 +355,7 @@ def _outputd_transport_health(
     Whether that env is the RIGHT one for this box is
     :func:`check_content_transport_coherence`'s.
     """
-    from jasper.dsp_control.fanin_coupling import OUTPUTD_CONTENT_BRIDGE_ENV_VAR
+    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_ENV_VAR
     from jasper.route.observe import output_endpoint_evidence_from_statefiles
     from jasper.platform.paths import crossover_statefile
 

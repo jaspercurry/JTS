@@ -27,14 +27,12 @@ from jasper.control import camilla_topology_gate_state, restart_broker
 from jasper.platform.atomic_io import flock_held
 from jasper.platform.env_file import read_value
 from jasper.route.coupling_auto import converge_usb_combo
-from jasper.dsp_control.fanin_coupling import RING_SLOTS_ENV_VAR
+from jasper.fanin.coupling import RING_SLOTS_ENV_VAR
 from jasper.platform.log_event import log_event
-from jasper.dsp_control import (
-    fanin_coupling, )
+from jasper.fanin import (coupling as fanin_coupling, )
 from jasper.route import (
     ring_assets, )
-from jasper.dsp_control import (
-    ring_conf, )
+from jasper.fanin import (ring_conf, )
 from jasper.platform import (
     service_units, source_intent_units,
 )

@@ -32,8 +32,8 @@ from jasper.audio_hardware.usb_port_role import (
     reconcile_boot_config as _real_boot_config,
 )
 from jasper.route import observe as route_observe
-from jasper.dsp_control import ring_conf
-from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES, RingWire
+from jasper.fanin import ring_conf
+from jasper.fanin.coupling import RING_SLOT_FRAMES, RingWire
 from jasper.route.ring_assets import ring_conf_wire_report
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import parse_event, stderr_event, stderr_events
@@ -575,7 +575,7 @@ def _active_graph_env(
 ) -> dict[str, str]:
     """Stage a legal active-speaker graph at ``channels`` width for the gate."""
     from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
     topology, preset = _preset_and_topology(channels)
     active_config = tmp_path / "active_speaker_baseline.yml"
@@ -627,7 +627,7 @@ def _active_leader_graph_env(
     from jasper.active_speaker.camilla_yaml.emit_program_bake import (
         emit_active_speaker_program_bake_config,
     )
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
     from jasper.sound.profile import SimpleEq, SoundProfile
 
     topology, preset = _preset_and_topology(channels, strict=True)
@@ -3148,7 +3148,7 @@ def test_the_note_prefix_the_reconciler_matches_is_the_one_the_validator_emits(
 ) -> None:
     """The validator's literal note prefix is the only link to the stage
     reader's transient-result classification."""
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
     from tests.test_ring_active_endpoint import (
         _active_topology,
         _emit_active_baseline,

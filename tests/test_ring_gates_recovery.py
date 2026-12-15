@@ -48,7 +48,7 @@ def _ring_assets_present(monkeypatch):
 
 def _wide_wire(monkeypatch):
     """Resolve a wire that renders a conf.d field a pre-ring-v2 ioplug refuses."""
-    import jasper.dsp_control.fanin_coupling as fc
+    import jasper.fanin.coupling as fc
     import jasper.route.ring_wire as ring_wire
 
     monkeypatch.setattr(
@@ -318,7 +318,7 @@ def test_wire_gate_refuses_the_jts3_graph_shear_and_names_the_graph_end(
     resolver does not, while every env end agrees.
     """
     import jasper.route.ring_assets as ra
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_WIRE_FORMAT_WIDE,
     )
@@ -369,7 +369,7 @@ def test_wire_gate_refuses_a_graph_whose_active_width_is_not_the_resolved_one(
 ):
     """The CHANNELS axis of the same end, held to the ACTIVE ring's width."""
     import jasper.route.ring_assets as ra
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_WIRE_FORMAT_WIDE,
     )
@@ -420,7 +420,7 @@ def test_wire_gate_holds_the_active_ring_to_its_OWN_width_not_ring_bs(
 ):
     """THE ONE COINCIDENCE THIS CAMPAIGN KEEPS RESTING ON: active width == 2."""
     import jasper.route.ring_assets as ra
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_WIRE_FORMAT_WIDE,
     )

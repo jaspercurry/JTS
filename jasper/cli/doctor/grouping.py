@@ -770,7 +770,7 @@ def check_grouping_channel_pick() -> CheckResult:
     from jasper.platform.env_load import (  # lazy: tests patch env_load.OUTPUTD_GROUPING_ENV_FILE at call time
         OUTPUTD_GROUPING_ENV_FILE,
     )
-    from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
+    from jasper.fanin.coupling import dac_content_lane_marker_armed
     from ...multiroom.config import is_active_member
     from ...multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
     from ...multiroom.grouping_env import (
