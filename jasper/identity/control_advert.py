@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import logging
 
-from . import avahi_service
-from ..identity.reader import resolve_hostname
-from .avahi_service import RenderResult
+from jasper.net import avahi_service
+from jasper.identity.reader import resolve_hostname
+from jasper.net.avahi_service import RenderResult
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ def _resolve_name(name: str | None) -> str:
             # happy-path value. read_identity() is itself TOTAL; the
             # except stays as defense-in-depth so a read can never break
             # advertising.
-            from ..identity.reader import read_identity
+            from jasper.identity.reader import read_identity
 
             resolved = read_identity().name
         except Exception as e:  # noqa: BLE001 — never let a read break advertising
@@ -81,7 +81,7 @@ def _resolve_peer_id() -> str:
     can never break advertising — same posture as ``_resolve_name``.
     """
     try:
-        from ..identity.reader import read_identity
+        from jasper.identity.reader import read_identity
 
         return (read_identity().peer_id or "").strip()
     except Exception as e:  # noqa: BLE001 — never let a read break advertising
