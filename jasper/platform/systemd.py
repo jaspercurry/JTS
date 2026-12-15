@@ -138,8 +138,8 @@ class _WizardHTTPServer(ThreadingHTTPServer):
 
 
 def make_http_server(target, handler_cls) -> ThreadingHTTPServer:
-    """Build a ThreadingHTTPServer for either an int port (legacy
-    direct bind) or a pre-bound socket.socket (systemd handoff)."""
+    """Build a ThreadingHTTPServer for a ``(host, port)`` tuple or a
+    pre-bound socket.socket (systemd handoff)."""
     if isinstance(target, socket.socket):
         srv = _WizardHTTPServer(("", 0), handler_cls, bind_and_activate=False)
         srv.socket = target
@@ -147,11 +147,9 @@ def make_http_server(target, handler_cls) -> ThreadingHTTPServer:
         return srv
     if isinstance(target, tuple) and len(target) == 2:
         return _WizardHTTPServer(target, handler_cls)
-    if isinstance(target, int):
-        return _WizardHTTPServer(("127.0.0.1", target), handler_cls)
     raise TypeError(
-        f"make_http_server: target must be socket, (host, port) tuple, "
-        f"or int port; got {type(target).__name__}"
+        f"make_http_server: target must be socket or (host, port) tuple; "
+        f"got {type(target).__name__}"
     )
 
 

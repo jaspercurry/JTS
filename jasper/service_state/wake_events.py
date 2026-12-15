@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS wake_events (
   label               TEXT,
   label_notes         TEXT,
 
-  mic_muted           INTEGER,    -- 0/1; null on pre-migration rows
+  mic_muted           INTEGER,    -- 0/1
   mic_rms_dbfs_on     REAL,       -- instantaneous RMS at fire-time, AEC ON leg
   mic_rms_dbfs_off    REAL,       -- same for AEC OFF; null in single-stream
 
@@ -120,7 +120,21 @@ CREATE TABLE IF NOT EXISTS wake_events (
   peak_offset_ms_chip_aec_150 INTEGER,
   peak_offset_ms_chip_aec_210 INTEGER,
   mic_rms_dbfs_chip_aec_150   REAL,
-  mic_rms_dbfs_chip_aec_210   REAL
+  mic_rms_dbfs_chip_aec_210   REAL,
+
+  peak_score_dtln_aec    REAL,
+  peak_offset_ms_dtln    INTEGER,
+  mic_rms_dbfs_dtln      REAL,
+  audio_dtln_path        TEXT,
+  fired_legs             TEXT,
+  max_silero_aec         REAL,
+  max_silero_raw         REAL,
+  silero_aec_armed_at_ms INTEGER,
+  silero_raw_armed_at_ms INTEGER,
+  endpointer             TEXT,
+  transcript_nonempty    INTEGER,
+  music_playing_at_turn  INTEGER,
+  music_db_at_turn       REAL
 );
 
 CREATE INDEX IF NOT EXISTS idx_wake_events_ts       ON wake_events(ts_utc);
@@ -128,36 +142,6 @@ CREATE INDEX IF NOT EXISTS idx_wake_events_outcome  ON wake_events(outcome);
 CREATE INDEX IF NOT EXISTS idx_wake_events_trigger  ON wake_events(trigger_kind);
 CREATE INDEX IF NOT EXISTS idx_wake_events_label    ON wake_events(label);
 """
-
-_MIGRATION_COLUMNS: list[tuple[str, str]] = [
-    ("mic_muted", "INTEGER"),
-    ("mic_rms_dbfs_on", "REAL"),
-    ("mic_rms_dbfs_off", "REAL"),
-    ("peak_score_dtln_aec", "REAL"),
-    ("peak_offset_ms_dtln", "INTEGER"),
-    ("mic_rms_dbfs_dtln", "REAL"),
-    ("audio_dtln_path", "TEXT"),
-    ("audio_chip_aec_150_path", "TEXT"),
-    ("audio_chip_aec_210_path", "TEXT"),
-    ("fired_legs", "TEXT"),
-    ("max_silero_aec", "REAL"),
-    ("max_silero_raw", "REAL"),
-    ("silero_aec_armed_at_ms", "INTEGER"),
-    ("silero_raw_armed_at_ms", "INTEGER"),
-    ("endpointer", "TEXT"),
-    ("transcript_nonempty", "INTEGER"),
-    ("music_playing_at_turn", "INTEGER"),
-    ("music_db_at_turn", "REAL"),
-    ("music_renderer", "TEXT"),
-    ("condition_class", "TEXT"),
-    ("peak_score_chip_aec_150", "REAL"),
-    ("peak_score_chip_aec_210", "REAL"),
-    ("peak_offset_ms_chip_aec_150", "INTEGER"),
-    ("peak_offset_ms_chip_aec_210", "INTEGER"),
-    ("mic_rms_dbfs_chip_aec_150", "REAL"),
-    ("mic_rms_dbfs_chip_aec_210", "REAL"),
-]
-
 
 def make_event_id(now: datetime | None = None) -> str:
     now = now or datetime.now(timezone.utc)
@@ -211,7 +195,7 @@ class WakeEventStore:
         self._last_error: str | None = None
 
     def open(self) -> None:
-        """Startup only: return once the worker has opened and migrated storage."""
+        """Startup only: return once the worker has opened storage."""
         if self._worker is not None:
             return
         ready: Future[None] = Future()
@@ -233,18 +217,6 @@ class WakeEventStore:
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.executescript(_SCHEMA_SQL)
-        cur = conn.execute("PRAGMA table_info(wake_events)")
-        existing_cols = {row[1] for row in cur.fetchall()}
-        added: list[str] = []
-        for col, typ in _MIGRATION_COLUMNS:
-            if col not in existing_cols:
-                conn.execute(f"ALTER TABLE wake_events ADD COLUMN {col} {typ}")
-                added.append(col)
-        if added:
-            logger.info(
-                "wake_events: schema migration added columns: %s",
-                ", ".join(added),
-            )
         # ts_utc is _now_iso() text, so string order is time order. The prune
         # is the only write at open: a locked or full database skips it rather
         # than costing the run its telemetry.
