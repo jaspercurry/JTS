@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from jasper.tools.registry import ToolRegistry
+from jasper.tools import transit_pack
 from jasper.tools.packs import TOOL_PACKS, register_packs
 from jasper.transit import base, registry
 from jasper.transit.providers import nyc_bus, nyc_subway
@@ -432,24 +433,27 @@ def test_enumerate_live_routes_skips_visits_with_blank_line_names():
 def test_transit_tools_follow_provider_config_and_tool_pack(
     env, disabled_packs, registered,
 ):
-    active = registry.active_transit(env)
+    active = transit_pack.active_transit(env)
     assert active.configured is bool(env)
     reg = ToolRegistry()
-    transit_pack = next(p for p in TOOL_PACKS if p.name == "transit")
+    pack = next(p for p in TOOL_PACKS if p.name == "transit")
     register_packs(
         reg, SimpleNamespace(transit_tools=active.tools),
         disabled=frozenset(), disabled_packs=disabled_packs,
-        packs=[transit_pack],
+        packs=[pack],
     )
     assert ("get_subway_arrivals" in reg.tools) is registered
 
 
 def test_active_transit_isolates_a_failing_provider(monkeypatch):
     # The daemon builds transit before its main try/except: a provider whose
-    # build_client or make_tools raises must degrade to "no tools for that
-    # provider", not crash the daemon.
+    # build_client or its tool factory raises must degrade to "no tools for
+    # that provider", not crash the daemon.
     def _good_tool():
         return None
+
+    def _tools_boom(client):
+        raise ImportError("tool factory kaboom")
 
     class _Good:
         id = "good"
@@ -457,17 +461,11 @@ def test_active_transit_isolates_a_failing_provider(monkeypatch):
         def build_client(self, env):
             return object()
 
-        def make_tools(self, client):
-            return [_good_tool]
-
     class _BuildBoom:
         id = "build_boom"
 
         def build_client(self, env):
             raise RuntimeError("build kaboom")
-
-        def make_tools(self, client):
-            return [_good_tool]
 
     class _ToolsBoom:
         id = "tools_boom"
@@ -475,15 +473,19 @@ def test_active_transit_isolates_a_failing_provider(monkeypatch):
         def build_client(self, env):
             return object()
 
-        def make_tools(self, client):
-            raise ImportError("lazy import kaboom")
-
-    monkeypatch.setattr(registry, "REGISTRY", (_BuildBoom(), _ToolsBoom(), _Good()))
-    result = registry.active_transit({})
+    monkeypatch.setattr(
+        transit_pack, "REGISTRY", (_BuildBoom(), _ToolsBoom(), _Good()),
+    )
+    monkeypatch.setattr(transit_pack, "TRANSIT_TOOL_FACTORIES", {
+        "good": lambda client: [_good_tool],
+        "build_boom": lambda client: [_good_tool],
+        "tools_boom": _tools_boom,
+    })
+    result = transit_pack.active_transit({})
     assert result.tools == [_good_tool]
     assert result.configured is True
-    # _ToolsBoom built a client before make_tools raised; it is still owned
-    # for cleanup.
+    # _ToolsBoom built a client before its tool factory raised; it is still
+    # owned for cleanup.
     assert result.provider_ids == ("tools_boom", "good")
     assert len(result.clients) == 2
 
@@ -502,7 +504,7 @@ def test_active_transit_aclose_is_duck_typed_and_failure_safe():
         async def aclose(self):
             raise RuntimeError("boom")
 
-    result = registry.ActiveTransit(
+    result = transit_pack.ActiveTransit(
         tools=[], configured=False,
         clients=[_Pooled(), _PerCall(), _Broken()], provider_ids=(),
     )
