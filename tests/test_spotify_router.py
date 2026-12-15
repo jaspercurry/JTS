@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 import time
@@ -513,6 +514,26 @@ def test_router_refresh_if_empty_propagates_statuses_even_when_clients_still_emp
 
 
 # --- build_router (shared Registry.load -> build_clients -> Router) ---
+
+
+def test_build_router_loads_the_registry_at_accounts_path(tmp_path, monkeypatch):
+    from jasper.service_state.spotify_router import BuildResult, build_router
+
+    def fake_build_clients(registry, *, client_id, redirect_uri):
+        return BuildResult(clients={}, statuses=[], default_name=registry.default_name)
+
+    monkeypatch.setattr("jasper.service_state.spotify_router.build_clients", fake_build_clients)
+    for name in ("alice", "bob"):
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps({
+            "accounts": [{"name": name, "cache_path": str(tmp_path / "none.json")}],
+            "default": name,
+        }))
+        router = build_router(
+            client_id="cid", redirect_uri="http://127.0.0.1/callback",
+            accounts_path=str(path),
+        )
+        assert router.default_name == name
 
 
 def test_build_router_with_registry_skips_reload(monkeypatch):
