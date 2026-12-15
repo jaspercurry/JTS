@@ -339,13 +339,10 @@ class PeeringStateMachine:
         # message belongs to), or it's a stray same-epoch race
         # straggler. Either way it must NOT tear down our live session.
         # This mirrors _on_peer_wake's "out of band" case (state
-        # WINNER/ACTIVE/SUPPRESSED ignore foreign wakes). Before this
-        # guard, ANY foreign claim unconditionally forced SUPPRESSED,
-        # silently clobbering the ACTIVE session's bookkeeping: the
-        # heartbeat-send timer was never rescheduled and the real
-        # session's END broadcast was dropped by _on_voice_ended's
-        # ACTIVE guard — an unrelated wake in another room tore down a
-        # live conversation (DA-0021).
+        # WINNER/ACTIVE/SUPPRESSED ignore foreign wakes). Forcing
+        # SUPPRESSED here would clobber the ACTIVE session's bookkeeping
+        # and let an unrelated wake in another room tear down a live
+        # conversation (DA-0021).
         if self._state is PeerState.ACTIVE:
             logger.debug(
                 "foreign claim (peer=%s epoch=%s) ignored: local session active",

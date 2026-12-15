@@ -4,15 +4,10 @@
 
 """Is a feature a driver defect, a cancellation, or the room?
 
-* ``classify-features <bundle-dir>`` — classify one banked
-  round's spectral features, known-answer controls first, and file
-  ``feature_classification.json`` beside the round, never inside its
-  evidence. ``<bundle-dir>`` is a commissioning bundle; each of its kept
-  speaker takes is read through the impulse its analysis kept, and no
-  recording is opened (ADR-0392). Offline: nothing is re-measured and no
-  capture is re-taken. The answer names ``classifiable_band_hz`` — the span
-  a verdict can be about the SPEAKER rather than about the band edge — on
-  success as well as in the refusal.
+``classify-features <bundle-dir>`` is offline: it reads each kept take's
+impulse and opens no recording (ADR-0392). It files
+``feature_classification.json`` beside the round, never inside its evidence.
+The answer names ``classifiable_band_hz`` on success and in a refusal.
 """
 
 from __future__ import annotations

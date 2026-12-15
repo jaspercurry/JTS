@@ -2,14 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Google Routes API client for destination ETA / directions voice tools.
+"""Google Routes API client for the destination ETA and directions voice tools.
 
-Every reader here — key, origin, travel mode — takes its value from the
-injected ``env`` mapping, so a caller can resolve a config for an environment
-its own process does not run in. The mapping defaults to ``os.environ`` at
-the two public entry points; the speaker's own hostname is the one value that
-does not come from it in that default case, because ``resolve_hostname`` owns
-that precedence for the whole tree.
+Every reader takes its value from the injected ``env`` mapping (default
+``os.environ``), so a caller can resolve config for another process's
+environment. The one exception is the speaker hostname: ``resolve_hostname``
+owns that precedence for the whole tree.
 """
 from __future__ import annotations
 

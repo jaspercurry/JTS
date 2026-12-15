@@ -2,26 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Single source of truth for wake-detection acoustic conditions.
+"""Single source of truth for wake acoustic conditions (quiet, ambient, music).
 
-A *condition* names the acoustic situation a wake event happens in
-(``quiet`` / ``ambient`` / ``music``). The runtime ``ConditionContext``
-estimator in the voice daemon *infers* it (music from the playback-reference
-RMS the AEC bridge already computes; quiet vs ambient from a VAD-negative
-noise-floor proxy), and the wake-event telemetry
-(:mod:`jasper.service_state.wake_events` ``condition_class``) records it per
-fire.
-
-Stability contract — the same frozen-name rule as the wake leg token:
-
-  * Recorded data stores the condition as a plain **string**, never an index
-    into this tuple. Historical rows keep their label even if this set changes.
-  * Consumers MUST tolerate a value outside the current set (older data or a
-    forward-compat label).
-  * **ADD** a condition freely — old data keeps its label and new data gets
-    the new one. **RENAMING**
-    a condition orphans historical data labelled with the old name; treat it
-    like renaming a frozen wake leg token — avoid it, or ship an alias.
+Stability contract, as for wake leg tokens: recorded data stores the plain
+string, never an index; consumers tolerate an unknown value; add a condition
+freely, but a rename orphans historical rows, so avoid it or ship an alias.
 """
 from __future__ import annotations
 

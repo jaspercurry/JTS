@@ -2,16 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""BlueZ pairing agent for JTS.
+"""BlueZ pairing agent with ``NoInputNoOutput`` capability.
 
-JTS is a headless speaker: it has no trusted local display or keyboard, and
-the product pairing UX is deliberately "turn on pairing mode, then pair from
-your phone." The only supported agent capability is therefore
-NoInputNoOutput. BlueZ maps that to Secure Simple Pairing "Just Works" for
-ordinary phones and audio devices, with no PIN/passkey/code prompt.
-
-Interactive pairing requests are rejected on purpose. If a device requires a
-PIN, passkey, or numeric comparison, it is outside the supported JTS flow.
+The speaker is headless: pairing is "turn on pairing mode, pair from the
+phone", which BlueZ maps to SSP Just Works. Requests for a PIN, passkey or
+numeric comparison are rejected on purpose; such devices are unsupported.
 """
 from __future__ import annotations
 

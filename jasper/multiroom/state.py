@@ -411,7 +411,7 @@ def _derive_runtime_health(
 
     # Stream-binding + client-audibility truth (leader only; see the
     # stream_clients docstring). Unit states + the pipe config cannot
-    # see these — the 2026-06-11 silent-bond class.
+    # see these.
     if cfg.role == "leader" and stream_clients is not None:
         if stream_clients == "unreachable":
             return {
@@ -628,8 +628,7 @@ def read_grouping_state(
                     from .leader_config import active_leader_pipe_path
                     tap_path_reader = active_leader_pipe_path
                 tap = tap_path_reader()
-                # Client-binding truth (the 2026-06-11 silent-bond
-                # lesson): probe snapserver's registry fresh; RPC
+                # Client-binding truth: probe snapserver's registry fresh; RPC
                 # failure maps to the explicit "unreachable" verdict
                 # (never silently skipped — an unverifiable bond is a
                 # degraded bond).
@@ -713,11 +712,8 @@ def read_grouping_state(
 #
 # jasper-control's GET /grouping handler (the PRODUCER) and the /rooms
 # /unbond fan-out (the CONSUMER, jasper.web.rooms_peers.get_member_grouping)
-# are in different daemons and exchange JSON over HTTP. The C4 regression
-# (2026-06-09) was exactly this contract drifting: the producer nested the
-# snapshot under a "grouping" key while the consumer read bond_id at the top
-# level, so /unbond matched no real peer. Both sides now go through the builder
-# and paired parsers below, which share the response-key constants — so the
+# are in different daemons and exchange JSON over HTTP. Both sides go through
+# the builder and paired parsers below, which share the response-key constants — so the
 # envelope shape is defined in exactly one place and the two daemons cannot
 # drift by construction. A round-trip test locks parse(build(x)) == x.
 # ----------------------------------------------------------------------

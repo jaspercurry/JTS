@@ -2,21 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Citi Bike transit provider — keyless, GBFS-backed.
+"""Citi Bike transit provider (keyless GBFS): the wizard's nearest-stations adapter.
 
-Implements `TransitProvider` for the wizard at `/assistant/transit/`. The
-GBFS fetcher and runtime client live in `jasper.transit.citibike`; this
-module is the thin wizard adapter that uses the same fetcher to
-present "nearest stations" with a live snapshot of capacity.
-
-Coverage spans NYC (5 boroughs) + Jersey City + Hoboken — one
-network across all three under Lyft's operation. Other GBFS systems
-Lyft also runs (Capital Bikeshare DC, BIXI Montreal, BAY Wheels SF)
-are intentionally NOT collapsed into a single mega-provider: each
-deserves its own bbox, its own provider module, its own wizard card
-so users in those cities get an integration that names their system
-specifically. Adding one means a new module here + an entry in
-`jasper.transit.REGISTRY`.
+One network covers NYC, Jersey City and Hoboken. Other GBFS systems from the
+same operator each get their own provider module, not a parameter
+(ADR-0167).
 """
 from __future__ import annotations
 

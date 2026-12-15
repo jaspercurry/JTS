@@ -2,26 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Mechanics for a single-secret-file gate, parametrised on the path.
+"""Single-secret-file gate mechanics, parametrised on the path.
 
-The caller is :mod:`jasper.control.household_credential`, which keeps its own
-path constant, env override and function names.
-
-Invariants:
-
-- **Fresh read per call.** The path is read on every call, never cached — a
-  re-bond must be visible without a daemon restart.
-- **Read errors resolve to "" , never a raise.** Missing file, permission
-  denied, a directory in its place — all "not paired", so a request handler
-  never 500s because the optional secret file couldn't be read.
-- **Fail-safe-OPEN when absent.** :func:`verify` returns True for any input
-  when the file is absent/empty. The caller relies on this exact direction;
-  do not flip it.
-- **Constant-time compare** via :func:`hmac.compare_digest` once a secret IS
-  stored, so length/prefix never leaks through timing.
-- **Mode 0640, group jasper.** Written via
-  :func:`jasper.platform.atomic_io.atomic_write_text` (tempfile + rename), never
-  world-readable, always group-readable for the sibling non-root daemon.
+Security properties: the file is read fresh on every call (a re-bond needs no
+restart); read errors resolve to "" and never raise; ``verify`` is fail-safe
+OPEN when the file is absent or empty (the caller relies on this direction);
+a stored secret is compared in constant time; the file is mode 0640, group
+jasper.
 """
 from __future__ import annotations
 

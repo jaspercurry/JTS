@@ -80,7 +80,7 @@ DEFAULT_TIMEOUT = 2.0
 PEER_RESPONSE_MAX_BYTES = 64 * 1024
 
 # Cap on a body read from THIS box's jasper-control. The local aggregates are
-# legitimately large and they move: on jts3 (Pi 5, 2026-09-09) /system/snapshot
+# legitimately large and they move: on a Pi 5 /system/snapshot
 # measured 53,407 B and then 62,850 B minutes later — 96% of the peer cap — with
 # /state at 46,858 B and /system/diagnostics at 32,557 B. The peer cap would
 # fail the local dashboard on the next block that grows, so the local read

@@ -22,10 +22,9 @@ from . import wire
 
 logger = logging.getLogger("jasper.platform.status_socket")
 
-# Seconds, TOTAL deadline for connect + send + every recv. 3.0 because the
-# reader used to arm 1.0 s per operation, so a boot-time caller on the
-# 415 MB Pi Zero 2 W keeps the same worst-case budget it had before the
-# deadline was made total.
+# Seconds, TOTAL deadline for connect + send + every recv. 3.0 keeps the
+# 1.0 s-per-operation worst-case budget for a boot-time caller on the
+# 415 MB Pi Zero 2 W.
 DEFAULT_STATUS_TIMEOUT_SECONDS = 3.0
 _RECV_CHUNK_BYTES = 65536
 # 1 MiB: the one ceiling every local STATUS read shares (sync here, async via

@@ -430,7 +430,7 @@ VARIANTS_BY_BLD_MSG = {variant.bld_msg: variant for variant in FIRMWARE_VARIANTS
 # `dfu-util` can write to this interface while the chip is running
 # normally; no button combo or "Safe Mode" entry is required for
 # routine firmware upgrades. Confirmed empirically via `lsusb -v`
-# on both jts and jts2 chips (2026-05-15). The button-combo
+# on two chips. The button-combo
 # procedure on the Seeed wiki is for Safe Mode recovery only —
 # used when the DataPartition is corrupted.
 

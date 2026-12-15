@@ -2,30 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Snapserver JSON-RPC client + the group→stream binding pin.
+"""Snapserver JSON-RPC client and the group-to-stream binding pin.
 
-THE INCIDENT THIS EXISTS FOR (2026-06-11 bring-up): snapcast PERSISTS
-its client→group→stream assignments in server.json across restarts and
-re-installs. Both speakers' groups predated our server (bound to a
-stream named "default" from the distro-snapserver era), our stream is
-named ``jts`` — and a group bound to a nonexistent stream receives no
-chunks, so snapclient's software mixer faithfully played SILENCE into
-the round-trip FIFO while every unit and health surface stayed green.
-Fixed live via ``Group.SetStream``; this module makes that durable:
-
-  - :func:`ensure_groups_on_stream` — the reconciler's binding pin,
-    run after snapserver starts on a leader: every persisted group is
-    re-bound to OUR stream (connected or not — a follower reconnecting
-    later must not land in a stale binding). Bounded retries because
-    snapserver has just been started.
-  - :func:`read_stream_clients` — the health-truthing probe: the
-    leader's runtime health (/state + doctor) derives from WHO is
-    actually connected, bound to WHICH stream, at WHAT volume — the
-    three silence classes unit-state health structurally cannot see.
-
-Stdlib-only (urllib against 127.0.0.1; the RPC port is snapserver's
-packaged default). Every I/O entry point is fail-soft and takes an
-injectable ``transport`` so the logic is hardware-free testable.
+Snapcast persists group-to-stream bindings in ``server.json`` across restarts
+and re-installs. A group bound to a missing stream plays silence while every
+unit stays green, so the leader re-binds every persisted group, connected or
+not, to the ``jts`` stream. Health reads who is connected, to which stream, at
+what volume. Stdlib only; every I/O entry point is fail-soft.
 """
 from __future__ import annotations
 

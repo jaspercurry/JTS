@@ -2,17 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The read half of a park record.
+"""The read half of a park record (ADR-0487).
 
-``deploy/bin/jasper-recover`` writes one JSON record per failed unit under
-:data:`PARK_DIR` (ADR-0487), plus its since-boot ``.counts``;
-:func:`read_unit`, :func:`open_parks` and :func:`recovery_counts` read them.
-``jasper-outputd-failure-reconcile`` and the CamillaDSP topology gate still
-write ``key=value`` records, read through :func:`read`. Both share one
-posture: a record that cannot be read is reported distinctly from one that
-is not there, because a permissions regression must never read as a healthy
-speaker. This module also owns the ``.last`` retirement convention
-``deploy/bin/jasper-unpark`` writes.
+``jasper-recover`` writes one JSON record per failed unit plus its since-boot
+``.counts``; the outputd failure reconcile and the CamillaDSP topology gate
+still write ``key=value`` records. An unreadable record is reported apart from
+an absent one, because a permissions regression must never read as a healthy
+speaker. This module also owns the ``.last`` retirement convention.
 """
 from __future__ import annotations
 

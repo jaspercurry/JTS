@@ -2,29 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unix-domain socket server: voice ↔ peering RPC.
+"""Unix-socket RPC between jasper-voice (client) and the peering daemon.
 
-Mirrors the existing voice/wake_loop.py UDS pattern (newline-delimited
-ASCII commands, single JSON response per command). Owned by
-jasper-control; jasper-voice connects as a client on every wake event
-and on session lifecycle transitions.
-
-Wire protocol (one line in, one JSON line out):
-
-  ARBITRATE <json>   → {"result":"WIN"|"LOSE","epoch":"<uuid>"}
-                       Long-running: blocks up to
-                       jasper.peering.config.ARBITRATE_RPC_TIMEOUT_SEC
-                       before resolving. WIN means voice should
-                       proceed with begin_turn; LOSE means abort.
-  SESSION_STARTED <epoch>           → {"result":"ok"}
-  SESSION_ENDED <epoch> <reason>    → {"result":"ok"}
-
-The ARBITRATE call accepts a JSON arg of shape:
-  {"score":0.87,"snr_db":18.5,"rms_dbfs":-22.3,"can_serve":true}
-
-The daemon is responsible for dispatching the resulting LocalWake to
-the state machine and resolving the Future when StartSession or
-StandDown actions are emitted. See `daemon.py`.
+Wire: one ASCII command line in, one JSON line out. ``ARBITRATE <json>``
+blocks up to ``ARBITRATE_RPC_TIMEOUT_SEC`` and answers WIN (proceed with the
+turn) or LOSE (abort); ``SESSION_STARTED`` and ``SESSION_ENDED`` answer ok.
 """
 from __future__ import annotations
 

@@ -2,16 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""NYC Subway transit provider — keyless, CSV-backed.
+"""NYC Subway transit provider (keyless, backed by the bundled stations CSV).
 
-Loads `jasper/data/mta_stations.csv` (496 stations, ~32 KB) once at
-module import. `find_stops_near` is an O(N) haversine sort — at this
-scale that's sub-millisecond on a Pi 5, so a spatial index would be
-premature complexity.
-
-The CSV is also consumed by `jasper.transit.subway` for voice-direction
-labelling. Same file, same schema, different columns of interest:
-this module needs lat/lon, that one needs north_label/south_label.
+``find_stops_near`` is an O(N) haversine sort over about 500 stations, well
+under a millisecond on a Pi 5, so a spatial index would be premature.
 """
 from __future__ import annotations
 

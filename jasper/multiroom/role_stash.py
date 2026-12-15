@@ -2,16 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CamillaDSP role-swap stash ladder, owned once and bound per grouping
-arm (``leader_config``, ``follower_config``) to that arm's own persistent
-stash path, so the arms never fight over one file. Wraps ``_stash``'s
-read/write/clear + camilla-factory mechanics; each arm keeps its own
-module-level names (``_camilla``, ``read_stash``, ``_write_stash``,
-``_clear_stash``) bound to its own :class:`RoleStash` instance — a test seam
-(each name is monkeypatched per-module in the arm's own tests) and the
-reconcile idiom of re-reading a possibly test-redirected module constant at
-call time (an explicit ``path`` always wins over the bound default, so it
-never goes through a delegation's def-time default)."""
+"""The CamillaDSP role-swap stash ladder, bound per grouping arm to that arm's
+own persistent stash path, so the arms never share a file.
+
+Each arm keeps module-level names bound to its own ``RoleStash``: tests
+monkeypatch them per module. An explicit ``path`` always wins over the bound
+default, so a test-redirected module constant is re-read at call time."""
 from __future__ import annotations
 
 from dataclasses import dataclass

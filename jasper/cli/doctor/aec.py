@@ -406,7 +406,7 @@ def check_aec_bridge_running() -> CheckResult:
             reason=REASON_BRIDGE_WRONG_FIRMWARE,
         )
 
-    # An unproven alignment no longer stops the bridge: the chip arms on the
+    # An unproven alignment does not stop the bridge: the chip arms on the
     # default delay and discloses (ADR-0450). So a bridge that is down here is
     # a bridge that failed OR one the reconciler never admitted.
     # The ready marker separates the two (ADR-0224): PID 1 refuses to even

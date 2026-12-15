@@ -2,35 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Multiroom grouping configuration — env-file loader.
+"""Multiroom grouping configuration: the ``/var/lib/jasper/grouping.env`` loader.
 
-Persisted at /var/lib/jasper/grouping.env, mode 0660 root:jasper (no secrets).
-Written by the grouping web wizard. Privileged reconcilers parse the fixed file
-as data; they never import it into a root process environment. The root
-Snapcast units read only the reconciler-owned derived argv file under `/run`.
-
-Same precedence rule as peering.env / wake_model.env / voice_provider.env:
-wizard-managed values override anything in /etc/jasper/jasper.env.
-
-Two states only:
-  off  — default. Nothing grouping-related runs: no snapserver, no
-         snapclient, no channel split. Cost on a solo speaker: zero.
-  on   — Grouping plumbing active. This speaker plays its assigned
-         channel as part of a bond. The user opts in via the wizard.
-
-This module is the OFF-by-default plumbing increment: the codified
-env contract + the pure loader. The BondedSet / channel-split /
-volume system is a later phase — nothing here opens a socket, spawns
-a thread, or calls Snapcast.
-
-Fail-safe vs fail-loud:
-  - A missing / unreadable / malformed file resolves to grouping OFF
-    with no error. A broken file must never silently leave grouping ON.
-  - A file that is explicitly ON but internally inconsistent
-    (no bond, bad channel/role, follower with no leader address)
-    stays ON and carries a specific `error` string. That is the
-    fail-LOUD path the doctor surfaces — "configured but broken" is
-    a state the operator needs to see, not one we paper over.
+The file is 0660 root:jasper and holds no secrets. Privileged reconcilers parse
+it as data and never import it into a root environment; the root Snapcast
+units read only the reconciler's derived argv file under ``/run``. A missing
+or malformed file is grouping OFF; an explicit ON that is inconsistent stays
+ON with an ``error`` string for the doctor.
 """
 from __future__ import annotations
 
@@ -184,8 +162,7 @@ class GroupingConfig:
     # field existed (resolvers fall back to bond-id inference). Why a
     # roster: inferring membership from "who on the LAN claims my
     # bond_id" is ambiguous whenever a third device transiently claims
-    # the bond (observed live 2026-06-12 — an endpoint-tier test Pi
-    # made every pair operation fail with "found 2").
+    # the bond (every pair operation then fails with "found 2").
     peer_addr: str = ""
     peer_name: str = ""
     # LEADER-only: every follower (addr/name/channel) recorded at bond

@@ -2,24 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asyncio orchestrator for the peering subsystem.
+"""Asyncio orchestrator for peering: the only place with real time, sockets
+and OS calls; the state machine stays pure.
 
-Ties together:
-  - the pure state machine (jasper.peering.state)
-  - the multicast transport (jasper.peering.transport)
-  - the UDS server for voice→peering RPC (jasper.peering.uds)
-  - the Avahi service-file management (jasper.peering.avahi)
-
-This module owns the asyncio plumbing — timer scheduling,
-Future-based RPC response correlation, and the translation of pure
-state-machine Actions into actual I/O. The state machine itself
-remains pure and unit-testable; this layer is the only place where
-real time / real sockets / real OS calls happen.
-
-When PeeringConfig.mode is OFF, `start()` is a fast no-op — no
-sockets opened, no Avahi file written. The user opts in via the
-/sound/pair/ Speakers page, which restarts jasper-control and picks up
-the new config.
+With mode off, ``start()`` is a fast no-op: no socket, no Avahi file. A mode
+change takes effect when jasper-control restarts.
 """
 from __future__ import annotations
 

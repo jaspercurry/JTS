@@ -2,22 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Lifecycle resources for local music sources.
+"""Lifecycle resources for local music sources, plus the source arbiter.
 
-``jasper.playback_state.music_sources`` owns cross-cutting source metadata such as fan-in
-labels, wizard keys, and volume mode. This module owns the operational
-resources that make those sources run or advertise, plus shared local-source
-infrastructure such as the source arbiter.
-
-Keep two concepts separate:
-
-* persistent household intent: whether a source should be enabled when this
-  speaker is solo or a pair leader;
-* effective runtime permission: whether the current role may run/advertise
-  local sources at all.
-
-Source-specific mechanics live in ``jasper.local_sources.reconcile``, including
-USB Audio Input fan-in arming and ConfigFS recomposition.
+Keep two concepts apart: persistent household intent (enable this source when
+solo or leader) and effective runtime permission (may the current role run or
+advertise local sources at all).
 """
 
 from __future__ import annotations
