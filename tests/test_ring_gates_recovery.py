@@ -25,7 +25,7 @@ from tests.test_fanin_coupling_reconcile import (
 
 # Captured at import, BEFORE any fixture can stub the module attribute — see
 # :func:`_real_caps_record_compare`.
-from jasper.audio_control.ring_assets import ring_ioplug_wire_supported as _REAL_WIRE_SUPPORTED
+from jasper.route.ring_assets import ring_ioplug_wire_supported as _REAL_WIRE_SUPPORTED
 from jasper.platform.ring_header import (
     RING_SAMPLE_FORMAT_NAMES,
     RING_SAMPLE_FORMAT_S16LE,
@@ -49,9 +49,10 @@ def _ring_assets_present(monkeypatch):
 def _wide_wire(monkeypatch):
     """Resolve a wire that renders a conf.d field a pre-ring-v2 ioplug refuses."""
     import jasper.dsp_control.fanin_coupling as fc
+    import jasper.route.ring_wire as ring_wire
 
     monkeypatch.setattr(
-        fc,
+        ring_wire,
         "resolve_ring_wire",
         lambda topology=None: fc.RingWire(
             sample_format="S32_LE",
@@ -64,7 +65,7 @@ def _wide_wire(monkeypatch):
 
 def _real_caps_record_compare(monkeypatch):
     """Undo ``force_ring_gates_pass``'s stub of the ioplug RECORD compare."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(ra, "ring_ioplug_wire_supported", _REAL_WIRE_SUPPORTED)
 
@@ -76,7 +77,7 @@ def test_caps_gate_is_live_on_an_undeclared_box(monkeypatch, tmp_path):
     """THE FLIP'S FLEET CONSEQUENCE, at the gate that acts on it.
     See ADR-0178.
     """
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     _real_caps_record_compare(monkeypatch)
     monkeypatch.setattr(ra, "RING_IOPLUG_PROVENANCE", str(tmp_path / "absent"))
@@ -88,7 +89,7 @@ def test_caps_gate_is_live_on_an_undeclared_box(monkeypatch, tmp_path):
 
 
 def test_caps_gate_refuses_a_wide_wire_with_no_record(monkeypatch, tmp_path):
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     _real_caps_record_compare(monkeypatch)
     _wide_wire(monkeypatch)
@@ -119,7 +120,7 @@ def _ring_file(path, *, sample_format, n_slots=2, period=128, channels=2):
 
 def _point_ring_files_at(monkeypatch, tmp_path):
     """Repoint both ring files into the tmpdir. Returns (ring_a, ring_b)."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     ring_a = tmp_path / "program.ring"
     ring_b = tmp_path / "content.ring"
@@ -167,7 +168,7 @@ def test_wire_gate_names_the_end_that_disagrees(
     monkeypatch, outputd_text, expected_substrings
 ):
     """A mismatched or unparseable outputd channel count names that end."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     ok, detail = ring_edge_width_ready(
@@ -180,7 +181,7 @@ def test_wire_gate_names_the_end_that_disagrees(
 
 def test_wire_gate_reads_an_absent_outputd_key_as_the_daemon_default(monkeypatch):
     """An unset ``JASPER_OUTPUTD_CONTENT_FORMAT`` DECLARES ``S16_LE``."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     reconciled = "JASPER_OUTPUTD_BACKEND=alsa\n"
@@ -202,7 +203,7 @@ def test_wire_gate_reads_an_absent_outputd_key_as_the_daemon_default(monkeypatch
 def test_wire_gate_defers_an_absent_conf_d_to_the_asset_gate(monkeypatch, tmp_path):
     """One missing file, one reason. ``ring_assets_ready`` owns the absent
     conf.d; a second refusal here would bury the one that names the fix."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(tmp_path / "nope.conf"))
     monkeypatch.setattr(
@@ -216,7 +217,7 @@ def test_wire_gate_refuses_a_conf_d_that_is_present_but_unreadable(
     monkeypatch, tmp_path
 ):
     """A torn conf.d is nobody else's refusal to own, so it stays this gate's."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(tmp_path / "torn.conf"))
     monkeypatch.setattr(
@@ -231,7 +232,7 @@ def test_wire_gate_refuses_an_indeterminate_channel_count_like_an_indeterminate_
     monkeypatch, tmp_path
 ):
     """SYMMETRY. The two axes must treat "cannot be read" the same way."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     torn = tmp_path / "torn.conf"
     torn.write_text(
@@ -257,7 +258,7 @@ def test_wire_gate_does_not_invent_a_channels_refusal_for_ends_that_state_none(
     monkeypatch,
 ):
     """The CONTROL for the symmetry above: two ends legitimately say nothing."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     ok, detail = ring_edge_width_ready(outputd_text="")
@@ -267,7 +268,7 @@ def test_wire_gate_does_not_invent_a_channels_refusal_for_ends_that_state_none(
 def test_wire_gate_passes_on_the_shipped_wire(monkeypatch):
     """The dormancy bar for the wire gate: a fleet box declares one wire at every
     end, so nothing about this rung changes what it does."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     ok, detail = ring_edge_width_ready(outputd_text="")
@@ -316,7 +317,7 @@ def test_wire_gate_refuses_the_jts3_graph_shear_and_names_the_graph_end(
     """THE DEFECT-B SHAPE: the loaded ACTIVE-ring graph declares a wire the
     resolver does not, while every env end agrees.
     """
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
     from jasper.dsp_control.fanin_coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_WIRE_FORMAT_WIDE,
@@ -367,7 +368,7 @@ def test_wire_gate_refuses_a_graph_whose_active_width_is_not_the_resolved_one(
     monkeypatch, tmp_path
 ):
     """The CHANNELS axis of the same end, held to the ACTIVE ring's width."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
     from jasper.dsp_control.fanin_coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_WIRE_FORMAT_WIDE,
@@ -418,12 +419,12 @@ def test_wire_gate_holds_the_active_ring_to_its_OWN_width_not_ring_bs(
     monkeypatch, tmp_path
 ):
     """THE ONE COINCIDENCE THIS CAMPAIGN KEEPS RESTING ON: active width == 2."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
     from jasper.dsp_control.fanin_coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_WIRE_FORMAT_WIDE,
-        resolve_ring_wire,
     )
+    from jasper.route.ring_wire import resolve_ring_wire
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     monkeypatch.setattr(
@@ -468,7 +469,7 @@ def test_wire_gate_holds_the_active_ring_to_its_OWN_width_not_ring_bs(
 
 def test_wire_gate_holds_a_non_ring_graph_to_nothing(monkeypatch, tmp_path):
     """The dormancy control for the graph end."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     monkeypatch.setattr(
@@ -493,7 +494,7 @@ def test_wire_gate_holds_a_non_ring_graph_to_nothing(monkeypatch, tmp_path):
 
 def test_wire_gate_says_so_when_it_could_not_read_the_graph(monkeypatch, tmp_path):
     """An unreadable graph costs the MESSAGE its claim, never the arm its verdict."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     monkeypatch.setattr(

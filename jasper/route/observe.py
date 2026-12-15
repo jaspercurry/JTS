@@ -26,7 +26,7 @@ from jasper.dsp_control.camilla_config_contract import (
 )
 from jasper.platform.env_load import read_env_file_state
 from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE, RING_PLAYBACK_DEVICE
-from jasper.audio_control.transport_coherence import transport_coherence_report
+from jasper.route.transport_coherence import transport_coherence_report
 
 # lazy: import cost — callers can supply a parsed topology (ADR-0226).
 if TYPE_CHECKING:
