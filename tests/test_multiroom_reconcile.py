@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from jasper.audio_control.ring_assets import (
+from jasper.route.ring_assets import (
     RING_ACTIVE_CONTENT_FILE,
     RING_WRITER_LOCK_SUFFIX,
     ring_writer_lock_path,

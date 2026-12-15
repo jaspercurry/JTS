@@ -34,7 +34,7 @@ from jasper.audio_hardware.usb_port_role import (
 from jasper.route import observe as route_observe
 from jasper.dsp_control import ring_conf
 from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES, RingWire
-from jasper.audio_control.ring_assets import ring_conf_wire_report
+from jasper.route.ring_assets import ring_conf_wire_report
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import parse_event, stderr_event, stderr_events
 from tests.active_speaker_fixtures import driver_domain_graph
@@ -2403,7 +2403,7 @@ def test_dual_apple_park_names_an_unavailable_active_graph_contract(tmp_path: Pa
             "JASPER_OUTPUT_TOPOLOGY_PATH": str(_dual_apple_topology(tmp_path)),
         },
         patches={
-            "jasper.dsp_control.outputd_active_lane.outputd_active_lane_decision": (
+            "jasper.route.outputd_lane.outputd_active_lane_decision": (
                 _raises(RuntimeError("contract module unusable"))
             )
         },
@@ -3233,7 +3233,7 @@ def declare_slot_floor(monkeypatch):
 
         floor = LatencyFloor(outputd_dac_buffer_frames=8 * RING_SLOT_FRAMES)
         monkeypatch.setattr(
-            "jasper.audio_control.ring_assets.latency_floor_for",
+            "jasper.route.ring_assets.latency_floor_for",
             lambda profile_id: floor if profile_id == "hifiberry_dac8x" else None,
         )
 
@@ -3514,7 +3514,7 @@ def test_reconcile_renders_the_golden_when_no_topology_is_saved(tmp_path: Path):
 # --- the content-lane format axis ---------------------------------------------
 # The reconciler is the single writer of JASPER_OUTPUTD_CONTENT_FORMAT, and its
 # value comes from the SAME function that decides what CamillaDSP emits
-# (jasper.dsp_control.fanin_coupling.content_lane_format_for_coupling) — so outputd cannot
+# (jasper.route.ring_wire.content_lane_format_for_coupling) — so outputd cannot
 # ask for a width the emitters do not produce.
 
 
@@ -3576,7 +3576,7 @@ def test_reconcile_no_longer_narrows_for_the_removed_rate_match_bridge(
 
 # The two registry/policy probes that must degrade rather than write a guess.
 _CONTENT_FORMAT_PROBE_FAILS = {
-    "jasper.dsp_control.fanin_coupling.content_lane_format_for_coupling": _raises(
+    "jasper.route.ring_wire.content_lane_format_for_coupling": _raises(
         RuntimeError("coupling policy unavailable")
     )
 }
@@ -3603,7 +3603,7 @@ _PROBE_FAILURES = {
     "active_graph_decision": (
         {
             **_LANE_CAP_ANSWERS_FOUR,
-            "jasper.dsp_control.outputd_active_lane.outputd_active_lane_decision": (
+            "jasper.route.outputd_lane.outputd_active_lane_decision": (
                 _raises(RuntimeError("contract gone"))
             ),
         },

@@ -250,8 +250,8 @@ def _expected_playback_format(
         DEFAULT_PLAYBACK_FORMAT,
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_PLAYBACK_DEVICE,
-        resolve_ring_wire,
     )
+    from jasper.route.ring_wire import resolve_ring_wire
 
     if playback_type == "File":
         return DEFAULT_PIPE_SINK_FORMAT, "DEFAULT_PIPE_SINK_FORMAT"
@@ -417,13 +417,10 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
     CamillaDSP sets ``avail_min`` to its chunksize and ALSA refuses an
     ``avail_min`` above the device's buffer, so a ring config with a chunk over
     the ring's capacity does not degrade: CamillaDSP exits at open, systemd
-    restart-loops it, and the speaker emits nothing. A ring-ended graph takes
-    the whole certified ring geometry now
-    (``resolve_camilla_latency_for_devices``), so this covers the one case that
-    owner cannot reach — a config written by an OLDER build and still on disk.
-
-    Removal condition: delete this check once no supported upgrade path can
-    still carry a pre-ring-geometry config onto a box.
+    restart-loops it, and the speaker emits nothing. A non-ring playback
+    device governs ``resolve_camilla_latency_for_devices``, so a graph with
+    Ring A capture and a DAC playback takes the default chunk, above Ring A's
+    capacity.
     """
     label = "camilla ring chunk"
     config_path = evidence.camilla_config_path()

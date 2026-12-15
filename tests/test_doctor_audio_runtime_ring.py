@@ -819,7 +819,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
     monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
     monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
 
-    import jasper.dsp_control.fanin_coupling as fc
+    import jasper.route.ring_wire as ring_wire
 
     def _must_not_be_called(*a, **k):  # pragma: no cover - must never run
         raise AssertionError(
@@ -827,7 +827,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
             "independently gated from what the conf.d actually declares"
         )
 
-    monkeypatch.setattr(fc, "resolve_ring_wire", _must_not_be_called)
+    monkeypatch.setattr(ring_wire, "resolve_ring_wire", _must_not_be_called)
 
     seen = {}
 
@@ -854,7 +854,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
 def test_probe_asks_for_the_shipped_wire_today(monkeypatch, tmp_path):
     """On the REAL shipped (never-rendered) conf.d, the probe asks for 2
     channels / S32_LE."""
-    from jasper.dsp_control.fanin_coupling import resolve_ring_wire
+    from jasper.route.ring_wire import resolve_ring_wire
 
     shipped = (
         Path(__file__).resolve().parents[1]
@@ -1108,7 +1108,7 @@ def _fanin_payload_with_ring(ring: dict | None) -> bytes:
 def _absent_other_rings(monkeypatch, tmp_path):
     """Point Ring B / ACTIVE at absent paths so only Ring A (its header, or its
     fan-in witness, set separately per test) can produce a verdict."""
-    import jasper.audio_control.ring_assets as ring_assets
+    import jasper.route.ring_assets as ring_assets
 
     for attr in ("RING_B_CONTENT_FILE", "RING_ACTIVE_CONTENT_FILE"):
         monkeypatch.setattr(ring_assets, attr, str(tmp_path / f"absent-{attr}"))
@@ -1119,7 +1119,7 @@ def test_ring_reader_stall_warns_on_ring_a_header_stall(monkeypatch, tmp_path):
     `stall_active` flag is not consulted."""
     import time
 
-    import jasper.audio_control.ring_assets as ring_assets
+    import jasper.route.ring_assets as ring_assets
 
     _absent_other_rings(monkeypatch, tmp_path)
     real_now = time.monotonic_ns()
@@ -1164,7 +1164,7 @@ def test_ring_reader_stall_without_a_ring_a_header(
     monkeypatch, tmp_path, ring_status, expected_status, expected_reason,
 ):
     """No coherent Ring A header: fan-in STATUS decides status and reason."""
-    import jasper.audio_control.ring_assets as ring_assets
+    import jasper.route.ring_assets as ring_assets
 
     _absent_other_rings(monkeypatch, tmp_path)
     monkeypatch.setattr(

@@ -16,8 +16,8 @@ from jasper.dsp_control.fanin_coupling import (
     RING_SLOT_FRAMES,
     RING_WIRE_FORMAT_WIDE,
     RingWire,
-    resolve_ring_wire,
 )
+from jasper.route.ring_wire import resolve_ring_wire
 
 
 NESTED_BLOCK_CONF = """\
