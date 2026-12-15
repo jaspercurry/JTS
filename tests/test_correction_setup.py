@@ -317,7 +317,7 @@ def test_the_v2_dispatch_threads_the_idle_hold_into_the_capture_runner(
         "make_http_server",
         lambda _target, handler_cls: built.setdefault("cls", handler_cls),
     )
-    correction_setup.make_server(0, idle_hold=idle_hold)
+    correction_setup.make_server(("127.0.0.1", 0), idle_hold=idle_hold)
     assert built["cls"].idle_hold is idle_hold
 
 def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(

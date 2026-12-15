@@ -77,22 +77,6 @@ def test_adopt_returns_sockets_for_matching_pid(
         listener.close()
 
 
-def test_make_http_server_from_int_port() -> None:
-    """Legacy bind path: int port creates a server on 127.0.0.1."""
-
-    class _H(BaseHTTPRequestHandler):
-        def log_message(self, *a, **kw) -> None:
-            pass
-
-    srv = _systemd.make_http_server(0, _H)  # port 0 = ephemeral
-    try:
-        host, port = srv.server_address
-        assert host == "127.0.0.1"
-        assert port > 0
-    finally:
-        srv.server_close()
-
-
 def test_make_http_server_from_tuple() -> None:
     """Explicit (host, port) tuple respected — for non-loopback binds."""
 
