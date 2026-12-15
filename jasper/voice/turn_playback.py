@@ -17,7 +17,7 @@ from jasper.platform.log_event import log_event
 from .conversation import WATCHDOG_POLL_SEC
 from .session import AudioOutChunk, Interruptible, LiveTurn
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 #: `_end_turn` reason for a turn the pre-response cap below released: the
 #: model was asked a question, kept making progress, and never answered.

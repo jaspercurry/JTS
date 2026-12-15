@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.config import Config
+from jasper.voice.config import Config
 
 _ENV_EXAMPLE = Path(__file__).resolve().parent.parent / ".env.example"
 

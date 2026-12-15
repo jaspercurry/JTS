@@ -110,12 +110,11 @@ Read further:
 
 ```
 jasper/            Product Python: daemons, wizards, CLIs, tool packs
-  voice_daemon.py    Main loop: wake → real-time LLM → tools → TTS
   mux.py             Renderer arbitration (latest-source-wins)
   audio_control/     DSP, volume and renderer control
   audio_routes/      Output topology, DAC selection and route state
   runtime/           Audio validation, capture, TTS and flight recorder
-  voice/             Provider-agnostic LiveConnection + per-provider adapters
+  voice/             Wake loop (wake → LLM → tools → TTS), its Config, provider adapters
   tools/             LLM tool packs and the tool registry
   web/               Setup wizards (primitives in web/_common.py, shell in web/chrome.py)
   control/           jasper-control: /state, management + automation HTTP API

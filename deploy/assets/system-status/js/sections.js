@@ -5,15 +5,14 @@
 // sections.js — data → view builders, one per dashboard card. Each takes a
 // slice of the /system/snapshot and returns DOM (or, for the in-place audio
 // toggle, mutates its refs). Pure: no fetching, no polling — views.js owns
-// orchestration. Status tones use the named helpers in format.js so the
-// colour thresholds stay aligned with the researched Pi/Linux semantics.
+// orchestration. Memory, memory-pressure and disk tones come judged in the
+// snapshot; the other tones use the named helpers in format.js.
 
 import { h } from "/assets/shared/js/dom.js";
 import { sparkline, cpuBars } from "./charts.js";
 import {
   fmtBytes, fmtAgo, fmtDur, capacityPercent, fanStepInfo, FAN_STEPS,
-  toneForMemoryHeadroom, memoryPressureInfo, loadPressureInfo, cpuUsageInfo,
-  temperatureDisplay, toneForDiskUse,
+  memoryPressureInfo, loadPressureInfo, cpuUsageInfo, temperatureDisplay,
 } from "./format.js";
 import { statCard, defList, badge } from "./components.js";
 
@@ -118,7 +117,7 @@ export function vitalsCards(cur, hist, cores) {
   const memUsed = memTotal - memAvail;
   const swapHist = hist.swap_used_mb || [];
   const swap = swapHist[swapHist.length - 1] || 0;
-  const memTone = toneForMemoryHeadroom(memAvail, memTotal);
+  const memTone = cur.mem_tone;
   const memSub = [Math.round(memAvail) + " MB available"];
   const memCg = cur.memory_cgroup || null;
   if (memCg && memCg.total_mb != null) {
@@ -150,7 +149,7 @@ export function vitalsCards(cur, hist, cores) {
       label: "Memory pressure",
       value: psiInfo.value,
       sub: psiInfo.sub,
-      tone: psiInfo.tone,
+      tone: cur.mem_psi_tone,
       chart: psiInfo.killed ? badge("OOM killed", "danger") : null,
     }));
   }
@@ -206,7 +205,7 @@ export function vitalsCards(cur, hist, cores) {
   // Disk
   const diskPct = cur.disk_used_pct || 0;
   const diskTotal = cur.disk_total_gb || 0;
-  const diskTone = toneForDiskUse(diskPct);
+  const diskTone = cur.disk_tone;
   cards.push(statCard({
     label: "Disk", value: diskPct.toFixed(1) + "%", sub: "of " + diskTotal.toFixed(0) + " GB",
     tone: diskTone,

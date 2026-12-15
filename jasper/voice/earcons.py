@@ -49,7 +49,7 @@ from jasper.runtime_config.assistant_loudness import (
 )
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 # 24 kHz mono — what TtsPlayout.write() / outputd accept, and the rate every
 # supported voice provider streams. The SAMPLE WIDTH is the box's, not this

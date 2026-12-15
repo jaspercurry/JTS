@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 from ...transit.bus import parse_bus_stops
-from ...config import Config
+from ...voice.config import Config
 from jasper.platform.env_load import bounded_env_int, parse_bool_value
 from jasper.platform.paths import WAKE_EVENTS_DIR
 from jasper.service_state.wake_events import DEFAULT_MAX_AUDIO_BYTES

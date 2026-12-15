@@ -21,7 +21,7 @@ from jasper.service_state.wake_events import (
     make_event_id,
 )
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 
 class WakeTelemetry:

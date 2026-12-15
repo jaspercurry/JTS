@@ -13,7 +13,7 @@ from inspect import isawaitable
 
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 
 async def capture_cleanup_error(

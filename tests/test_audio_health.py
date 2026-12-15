@@ -280,11 +280,30 @@ def test_the_household_shapes_cover_every_signal_path_code() -> None:
         snapshot["signal_path"]["code"]
         for snapshot in _household_shapes().values()
     }
-    assert swept == audio_signal_path.SIGNAL_PATH_CODES, (
+    assert swept == set(audio_signal_path.SIGNAL_PATH_CODES), (
         "every signal-path shape must reach the household-register sweep: "
-        f"unswept={sorted(audio_signal_path.SIGNAL_PATH_CODES - swept)} "
-        f"unregistered={sorted(swept - audio_signal_path.SIGNAL_PATH_CODES)}"
+        f"unswept={sorted(set(audio_signal_path.SIGNAL_PATH_CODES) - swept)} "
+        f"unregistered={sorted(swept - set(audio_signal_path.SIGNAL_PATH_CODES))}"
     )
+
+
+@pytest.mark.parametrize(
+    "shape, silent",
+    [
+        ("clean", False),
+        ("tts_queue_full", False),
+        ("output_stalled", True),
+        ("camilla_stopped", True),
+        ("transport_unservable", True),
+        ("starting", None),
+        ("path_unreported", None),
+    ],
+)
+def test_the_published_signal_path_carries_the_silence_verdict(
+    shape: str, silent: bool | None,
+) -> None:
+    """ADR-0270 rule 3: control publishes `silent`; the doctor only reads it."""
+    assert _household_shapes()[shape]["signal_path"]["silent"] is silent
 
 
 def _every_incident_row() -> list[dict]:

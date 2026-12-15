@@ -164,7 +164,7 @@ _PEERING_FILES = [
     "jasper/web/rooms_setup.py",
     "jasper/web/rooms_peers.py",
     "jasper/web/__main__.py",
-    "jasper/voice_daemon.py",
+    "jasper/voice/wake_loop.py",
     "jasper/control/server.py",
     "jasper/cli/doctor/",  # whole subtree — doctor is a package since the decomposition
 ]

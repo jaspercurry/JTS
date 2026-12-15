@@ -165,7 +165,7 @@ def _run_reconcile(
     fake_systemctl, systemctl_log = _fake_systemctl(tmp_path)
     env = os.environ.copy()
     # The reconciler falls back to $JASPER_VOICE_PROVIDER when the provider
-    # file says nothing, and CI exports it so jasper.config loads. Drop it, or
+    # file says nothing, and CI exports it so jasper.voice.config loads. Drop it, or
     # the provider-park cases see a valid provider and never park.
     env.pop("JASPER_VOICE_PROVIDER", None)
     env.update(

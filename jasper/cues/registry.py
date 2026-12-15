@@ -14,7 +14,7 @@ Adding a new cue:
   2. Run `jasper-cues regenerate` (or just restart jasper-voice — its
      startup task will detect the missing file and bake it).
   3. Wire `manager.play("<slug>")` into the failure path that should
-     trigger it (see jasper/voice_daemon.py for examples).
+     trigger it (see jasper/voice/wake_loop.py for examples).
 
 Cues must be PROVIDER-AGNOSTIC. Don't say "Google" or "Gemini" — the
 project may switch voice backends and audio files baked with

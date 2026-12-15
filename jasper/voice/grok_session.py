@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from .openai_session import OpenAIRealtimeConnection
 
 if TYPE_CHECKING:
-    from jasper.config import Config
+    from jasper.voice.config import Config
     from .input_policy import EffectiveSpeechInputPolicy
 
 logger = logging.getLogger(__name__)

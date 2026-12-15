@@ -242,7 +242,7 @@ jobs:
     runs-on: ubuntu-latest
     # About twice the 13-15 minute full run (#5288).
     timeout-minutes: 30
-    # Default provider for tests that load jasper.config (the config
+    # Default provider for tests that load jasper.voice.config (the config
     # loader hard-fails without this set). Individual tests can override.
     env:
       JASPER_VOICE_PROVIDER: gemini

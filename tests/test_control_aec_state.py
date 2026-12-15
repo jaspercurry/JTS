@@ -219,7 +219,7 @@ def test_read_wake_threshold_uses_saved_base_before_shell(wake_model_file, monke
 def test_read_wake_threshold_default_matches_daemon_config(wake_model_file, monkeypatch):
     """The control-plane unconfigured fallback MUST equal the daemon's
     compiled-in default."""
-    from jasper.config import Config
+    from jasper.voice.config import Config
 
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     # Config.from_env() requires a provider + key to construct; supply
