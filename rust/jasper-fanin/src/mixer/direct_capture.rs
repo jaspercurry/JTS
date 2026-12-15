@@ -889,7 +889,7 @@ mod tests {
                 TEST_DEVICE,
                 "usbsink",
                 PERIOD_FRAMES,
-                DEFAULT_SAMPLE_RATE,
+                SAMPLE_RATE,
                 None,
             )
         }

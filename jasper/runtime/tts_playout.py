@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 _OUTPUTD_AUDIO_FRAME_BYTES = 8  # stereo S32_LE
 _OUTPUTD_SAMPLE_RATE = 48_000
 
-# Matches the i16-to-i32 shift in jasper_resampler::widen_i16_to_i32.
+# Matches the i16-to-i32 shift in jasper_pcm::widen_i16_to_i32.
 _SPINE_SCALE = 65_536
 _I32_MIN = -(2 ** 31)
 _I32_MAX = 2 ** 31 - 1

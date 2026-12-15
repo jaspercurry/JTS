@@ -10,7 +10,7 @@
 
 use std::collections::VecDeque;
 
-use crate::types::ProgramSample;
+use jasper_pcm::ProgramSample;
 
 pub struct FakeContentSource {
     periods: VecDeque<Vec<ProgramSample>>,

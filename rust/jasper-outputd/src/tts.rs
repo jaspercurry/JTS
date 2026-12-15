@@ -52,7 +52,8 @@ use anyhow::Result;
 use crate::core::OutputCore;
 use crate::ledger::{PlayoutEvent, SegmentId};
 use crate::mixer::gain_db_to_linear;
-use crate::types::{SegmentKind, SAMPLE_RATE};
+use crate::types::SegmentKind;
+use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
 use jasper_tts_protocol::loudness::TtsLoudnessSnapshot;
 use jasper_tts_protocol::{
@@ -444,12 +445,12 @@ impl TtsBridge {
 
 #[cfg(test)]
 mod tests {
-    use crate::types::ProgramSample;
+    use jasper_pcm::ProgramSample;
     use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
     use std::sync::mpsc;
 
     fn w(sample: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(sample)
+        jasper_pcm::widen_i16_to_i32(sample)
     }
 
     use super::*;

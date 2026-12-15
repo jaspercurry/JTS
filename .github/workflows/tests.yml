@@ -321,11 +321,11 @@ jobs:
         working-directory: rust
         run: cargo +"$RUST_TOOLCHAIN" test --workspace --release --locked
 
-      - name: Host clock without ALSA
+      - name: ALSA-free crates with default features
         if: needs.classify.outputs.rust == 'true'
-        # A workspace build enables fan-in's ALSA feature on the host clock.
+        # The workspace build unifies jasper-pcm's alsa feature on.
         working-directory: rust
-        run: cargo +"$RUST_TOOLCHAIN" test -p jasper-host-clock --release --locked
+        run: cargo +"$RUST_TOOLCHAIN" test -p jasper-pcm -p jasper-ring -p jasper-tts-protocol --release --locked
 
       - name: jts-ring-ioplug — C core host test + plugin compile check
         if: needs.classify.outputs.rust == 'true'

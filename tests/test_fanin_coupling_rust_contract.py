@@ -34,7 +34,7 @@ _FANIN_MIXER_MODULE_RS = (
     _REPO_ROOT / "rust" / "jasper-fanin" / "src" / "mixer" / "pcm_open.rs",
     _REPO_ROOT / "rust" / "jasper-fanin" / "src" / "mixer" / "ring_output.rs",
 )
-_OUTPUTD_TYPES_RS = _REPO_ROOT / "rust" / "jasper-outputd" / "src" / "types.rs"
+_PCM_RS = _REPO_ROOT / "rust" / "jasper-pcm" / "src" / "lib.rs"
 _RING_IOPLUG_C = _REPO_ROOT / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
 
 
@@ -91,13 +91,8 @@ def test_shm_ring_env_var_names_and_defaults_agree():
 
 _CHANNEL_DECLARATIONS = (
     (
-        "rust/jasper-fanin/src/mixer.rs (CHANNELS)",
-        _FANIN_MIXER_RS,
-        r"^pub const CHANNELS:\s*u32\s*=\s*(\d+);",
-    ),
-    (
-        "rust/jasper-outputd/src/types.rs (CHANNELS)",
-        _OUTPUTD_TYPES_RS,
+        "rust/jasper-pcm/src/lib.rs (CHANNELS)",
+        _PCM_RS,
         r"^pub const CHANNELS:\s*u16\s*=\s*(\d+);",
     ),
     (

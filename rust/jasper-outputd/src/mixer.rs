@@ -16,7 +16,7 @@ pub use jasper_tts_protocol::loudness::{
     MIN_TTS_GAIN_DB,
 };
 
-use crate::types::ProgramSample;
+use jasper_pcm::ProgramSample;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MixStats {
@@ -61,7 +61,7 @@ mod tests {
     /// One S16 sample at the program spine's scale — the same conversion ingest
     /// applies, so these fixtures read as plain S16 values.
     fn w(sample: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(sample)
+        jasper_pcm::widen_i16_to_i32(sample)
     }
 
     #[test]

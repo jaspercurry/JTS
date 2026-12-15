@@ -31,7 +31,7 @@
 //! |---|---|---|---|
 //! | 0  | magic | u32 | [`MAGIC`] `0x4A52494E` ("JRIN" LE). Written LAST during init, Release. Attach validity gate. |
 //! | 4  | version | u32 | [`VERSION`] = 1 |
-//! | 8  | rate | u32 | [`RATE_HZ`] = 48000 |
+//! | 8  | rate | u32 | [`jasper_pcm::SAMPLE_RATE`] = 48000 |
 //! | 12 | channels | u32 | 2..=8 ([`MAX_RING_CHANNELS`]) |
 //! | 16 | sample_format | u32 | 1 = S16LE ([`SAMPLE_FORMAT_S16LE`]), 2 = S32LE ([`SAMPLE_FORMAT_S32LE`]) |
 //! | 20 | period_frames | u32 | frames per slot |
@@ -144,7 +144,7 @@ pub fn ring_open_error_is_config_class(error: &io::Error) -> bool {
 
 pub use layout::{
     layout_json, Geometry, HEADER_BYTES, MAGIC, MAX_N_SLOTS, MAX_RING_CHANNELS, MAX_SLOT_BYTES,
-    MIN_N_SLOTS, MIN_RING_CHANNELS, RATE_HZ, RING_SLOTS, RING_SLOT_FRAMES, SAMPLE_FORMAT_S16LE,
+    MIN_N_SLOTS, MIN_RING_CHANNELS, RING_SLOTS, RING_SLOT_FRAMES, SAMPLE_FORMAT_S16LE,
     SAMPLE_FORMAT_S32LE, VERSION,
 };
 pub use writer::{
@@ -1538,7 +1538,7 @@ mod tests {
 
     fn proto_geometry() -> Geometry {
         Geometry {
-            rate: RATE_HZ,
+            rate: jasper_pcm::SAMPLE_RATE,
             channels: 2,
             sample_format: SAMPLE_FORMAT_S16LE,
             period_frames: 128,
@@ -1793,7 +1793,7 @@ mod tests {
 
     fn wide_geometry(sample_format: u32, channels: u32) -> Geometry {
         Geometry {
-            rate: RATE_HZ,
+            rate: jasper_pcm::SAMPLE_RATE,
             channels,
             sample_format,
             period_frames: 128,
