@@ -359,7 +359,7 @@ def check_grouping_ring_device() -> CheckResult:
       - fail — the conf.d block is missing, or the name did not resolve on a
                bonded box.
     """
-    from ...multiroom.grouping_ring import GROUPING_RING_CONF_D, GROUPING_RING_PCM
+    from ...route.grouping_ring import GROUPING_RING_CONF_D, GROUPING_RING_PCM
     from jasper.route.ring_assets import RING_ALSA_PLUGIN_DIR, RING_IOPLUG_SO
 
     label = "grouping ring device"
@@ -776,7 +776,7 @@ def check_grouping_channel_pick() -> CheckResult:
     )
     from jasper.fanin.coupling import dac_content_lane_marker_armed
     from ...grouping.config import is_active_member
-    from ...multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+    from ...route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
     from ...multiroom.grouping_env import (
         LANE_REFUSED_ACTIVE_ENDPOINT,
         LANE_REFUSED_FLAT_OUTPUT_DENIED,

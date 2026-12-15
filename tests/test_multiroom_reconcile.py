@@ -35,14 +35,14 @@ from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
 from jasper.fanin.coupling import dac_content_lane_marker_armed
 from jasper.multiroom import grouping_env as grouping_env_mod
 from jasper.multiroom import reconcile as reconcile_mod
-from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PCM
+from jasper.route.dac_content_ring import DAC_CONTENT_RING_PCM
 from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 from jasper.multiroom.grouping_env import (
     LANE_REFUSED_ACTIVE_ENDPOINT,
     LANE_REFUSED_FLAT_OUTPUT_DENIED,
     airplay_grouping_env,
 )
-from jasper.multiroom.grouping_ring import GROUPING_RING_PCM
+from jasper.route.grouping_ring import GROUPING_RING_PCM
 from jasper.multiroom.reconcile import (
     RoleDecision,
     _write_args_file,

@@ -18,7 +18,7 @@ from jasper.camilla.emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer
 from jasper.camilla.apply import CamillaConfigValidationResult, validate_camilla_config
 from jasper.output.topology import OutputTopology
 
-from .grouping_ring import GROUPING_RING_FORMAT, GROUPING_RING_PCM
+from jasper.route.grouping_ring import GROUPING_RING_FORMAT, GROUPING_RING_PCM
 
 
 def build_grouped_profile(

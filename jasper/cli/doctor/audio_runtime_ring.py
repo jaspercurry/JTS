@@ -796,7 +796,7 @@ def check_ring_reader_stall() -> CheckResult:
         daemon to check. WARN not FAIL: the ring self-recovers the instant the
         reader resumes, and the household's remedy is the same either way.
     """
-    from jasper.multiroom.grouping_ring import GROUPING_RING_FILE
+    from jasper.route.grouping_ring import GROUPING_RING_FILE
     from jasper.route.ring_assets import (
         RING_A_PROGRAM_FILE,
         RING_ACTIVE_CONTENT_FILE,

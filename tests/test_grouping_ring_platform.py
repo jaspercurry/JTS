@@ -16,7 +16,7 @@ from jasper.fanin import ring_header
 from jasper.cli.doctor import audio_runtime_ring
 from jasper.fanin.coupling import RING_SLOT_FRAMES
 from jasper.grouping.config import GroupingConfig
-from jasper.multiroom.grouping_ring import (
+from jasper.route.grouping_ring import (
     GROUPING_RING_CHANNELS,
     GROUPING_RING_CONF_D,
     GROUPING_RING_FILE,
@@ -201,7 +201,7 @@ def _confd_field(key: str) -> str:
     ],
 )
 def test_the_confd_block_and_the_python_constants_agree(key, constant):
-    """The ALSA file and :mod:`jasper.multiroom.grouping_ring` are one fact."""
+    """The ALSA file and :mod:`jasper.route.grouping_ring` are one fact."""
     assert _confd_field(key) == str(constant), (
         f"{_GROUPING_CONF.name}'s `{key}` and grouping_ring.py disagree: "
         f"conf.d={_confd_field(key)!r} vs constant={constant!r}"

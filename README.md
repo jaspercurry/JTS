@@ -127,12 +127,12 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
   aec/                Input-path reconciler and the chip-AEC bridge
   chip_aec/           Chip-AEC alignment, policy, health and commission records
   audio_validation/   Live chip-AEC and hardware validation checks, probes, artifacts
-  route/              Audio runtime plan, route policy, ring readiness, latency mode
+  route/              Audio runtime plan, route policy, ring readiness, latency mode, Snapcast rings
   route_latency/      Latency click track and reference-tap helpers for the pipe probe
   fanin/              Python helpers for jasper-fanin: coupling, ring config, route health
   output/             DAC registry, HAT EEPROM, output topology, speaker layout
   audio_hardware/     Output probe, topology runtime and audio-hardware reconcilers
-  multiroom/          Speaker grouping (bonds): leader, followers, rings, snapcast config
+  multiroom/          Speaker grouping (bonds): leader, followers, snapcast config
   grouping/           Grouping facts: config reader, snapcast FIFO path, member config, effective role
   transit/            Transit providers: registry, subway, bus, bike-share, geocoding
   cues/               Pre-rendered audio cues played when a wake would otherwise fail silently

@@ -1184,7 +1184,7 @@ _MARKER_ARMED_ENV = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
 
 def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
     """A DUMB bonded member is a shape of its own, not the off-ring one."""
-    from jasper.multiroom.dac_content_ring import (
+    from jasper.route.dac_content_ring import (
         DAC_CONTENT_RING_FILE,
         DAC_CONTENT_RING_PCM,
     )

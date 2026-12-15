@@ -190,7 +190,7 @@ async def apply_prebuilt_follower_config(*, camilla_factory=_camilla) -> str:
     """
     from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
 
-    from .grouping_ring import GROUPING_RING_PCM
+    from jasper.route.grouping_ring import GROUPING_RING_PCM
 
     cam = camilla_factory()
     async with dsp_writer_lock(
