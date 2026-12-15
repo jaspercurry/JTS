@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import types
 
-from jasper.tools import (
+from jasper.tools.registry import (
     PackOutcome,
     PythonExecutor,
     Tool,

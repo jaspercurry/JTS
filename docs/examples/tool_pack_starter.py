@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from jasper.tools import PythonExecutor, Tool, ToolDefinition
+from jasper.tools.registry import PythonExecutor, Tool, ToolDefinition
 from jasper.tools.packs import CapabilityPack, CatalogPack
 
 STARTER_TOOL_NAME = "example_postcard"

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 
-from jasper.tools import Tool, ToolDefinition, ToolRegistry
+from jasper.tools.registry import Tool, ToolDefinition, ToolRegistry
 from jasper.tools.catalog import (
     _CATALOG_HIDDEN,
     CATALOG_SCHEMA_VERSION,

@@ -29,7 +29,8 @@ from jasper.tools.google_routes import build_google_routes_client
 from jasper.service_state.home_assistant import build_ha_client
 from jasper.audio_control.renderer import RendererClient
 from jasper.service_state.timers import TimerScheduler, TimerStore
-from jasper.tools import ToolRegistry, UntrustedContentMonitor
+from jasper.tools.registry import ToolRegistry
+from jasper.tools.untrusted import UntrustedContentMonitor
 from jasper.tools.packs import ToolDeps, register_packs
 from jasper.service_state.usage import UsageStore, load_pricing_overrides, pricing_for_model
 from jasper.voice.daemon_main import (

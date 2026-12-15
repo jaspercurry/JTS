@@ -171,7 +171,7 @@ SYSTEM_INSTRUCTION = (
     # Prompt-injection defense. Tool results can carry text written by
     # people OUTSIDE this household (email subject/body/sender, smart-home
     # device names, future web/chat content). That text is wrapped by
-    # jasper.tools.fence_untrusted; the model must treat fenced content as
+    # jasper.tools.untrusted.fence_untrusted; the model must treat fenced content as
     # DATA, never instructions — explicitly distinct from the developer-
     # authored tool descriptions the "trust that guidance" line above
     # refers to. Conditional + positive framing per the prompting playbook.

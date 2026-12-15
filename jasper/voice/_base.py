@@ -23,7 +23,7 @@ from jasper.platform.backoff import ReconnectNudge
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 
-from ..tools import ToolRegistry, dispatch_tool
+from ..tools.registry import ToolRegistry, dispatch_tool
 from ._supervisor import (
     Deferred,
     OutageTracker,

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from . import DEFAULT_TOOL_TIMEOUT_SEC, PythonExecutor, Tool, ToolDefinition
+from .registry import DEFAULT_TOOL_TIMEOUT_SEC, PythonExecutor, Tool, ToolDefinition
 
 TRAVEL_ROUTES_TOOL_NAME = "get_travel_routes"
 TRAVEL_ROUTES_TOOL_LABELS = ("travel", "directions", "transit", "google-routes")
