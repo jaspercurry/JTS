@@ -3,7 +3,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 [workspace]
-members = ["jasper-*"]
+# Dependabot's cargo fetcher cannot expand a `name-*` glob; list crates explicitly.
+members = [
+    "jasper-daemon",
+    "jasper-env",
+    "jasper-fanin",
+    "jasper-outputd",
+    "jasper-pcm",
+    "jasper-resampler",
+    "jasper-ring",
+    "jasper-tts-protocol",
+]
 resolver = "2"
 
 [workspace.package]
