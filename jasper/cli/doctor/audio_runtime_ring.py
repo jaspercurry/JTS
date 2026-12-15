@@ -76,7 +76,6 @@ REASON_RING_READER_STALLED = "ring_reader_stalled"
 REASON_RING_READER_NO_LIVE_RING = "ring_reader_no_live_ring"
 REASON_RING_READER_STALL_DROPS = "ring_reader_stall_drops"
 
-REASON_RING_GEOMETRY_MODULES_UNAVAILABLE = "ring_geometry_modules_unavailable"
 REASON_RING_SLOTS_ENV_INVALID = "ring_slots_env_invalid"
 REASON_RING_CONF_SLOTS_INDETERMINATE = "ring_conf_slots_indeterminate"
 REASON_RING_SLOTS_ENV_CONF_MISMATCH = "ring_slots_env_conf_mismatch"
@@ -897,16 +896,8 @@ def check_ring_geometry_coherence() -> CheckResult:
     start creates it coherently.
     """
     label = "ring geometry"
-    try:
-        from jasper.fanin.ring_readiness import resolve_effective_fanin_ring_slots
-        from jasper.dsp_control.fanin_coupling import RING_SLOTS_ENV_VAR
-    except ImportError as e:  # pragma: no cover - always importable in prod
-        return CheckResult(
-            label,
-            "skipped",
-            f"ring modules unavailable: {e}",
-            reason=REASON_RING_GEOMETRY_MODULES_UNAVAILABLE,
-        )
+    from jasper.fanin.ring_readiness import resolve_effective_fanin_ring_slots
+    from jasper.dsp_control.fanin_coupling import RING_SLOTS_ENV_VAR
 
     # Axis 1: fan-in's resolved env slot count (fail-loud on a bad value).
     # Off the per-run memo instead of re-opening fanin.env (ADR-0233 rule 4).

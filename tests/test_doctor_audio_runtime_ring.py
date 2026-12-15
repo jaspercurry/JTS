@@ -1101,7 +1101,7 @@ _RING_A_STATUS_STALLED = {
 
 def _fanin_payload_with_ring(ring: dict | None) -> bytes:
     """A shm_ring-transport fan-in STATUS payload with (or without) a ring block."""
-    payload = json.loads(_fanin_status_payload(transport="shm_ring").decode())
+    payload = json.loads(_fanin_status_payload().decode())
     if ring is not None:
         payload["output"]["ring"] = ring
     return json.dumps(payload).encode()
