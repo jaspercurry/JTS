@@ -43,8 +43,8 @@ from jasper.active_speaker.startup_load import (
     reemit_staged_startup_anchor,
     startup_anchor_from_decision,
 )
-from jasper.audio_routes.output_topology import OutputTopology, OutputTopologyError
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.output.topology_store import load_output_topology_strict
 from jasper.platform.paths import camilla_statefile
 
 

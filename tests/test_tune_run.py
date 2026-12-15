@@ -54,7 +54,7 @@ from tests.test_correction_crossover_v2_endpoints import _inline_context
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker import design_draft
 from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
-from jasper.audio_routes import output_topology_store
+from jasper.output import topology_store as output_topology_store
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
 from jasper.active_speaker.preflight import PreflightIssue
 from tests.test_preflight import ready_facts

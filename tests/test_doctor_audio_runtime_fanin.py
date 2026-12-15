@@ -4,7 +4,7 @@
 
 """Unit tests for the jasper-doctor jasper-fanin checks."""
 
-from jasper.audio_routes import output_topology_store as output_topology
+from jasper.output import topology_store as output_topology
 import json
 import re
 from pathlib import Path
@@ -14,7 +14,7 @@ import pytest
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence
-from jasper.audio_routes.output_topology import OutputTopologyError
+from jasper.output.topology import OutputTopologyError
 from jasper.platform.status_socket import FANIN_STATUS_SOCKET
 
 from ._doctor_audio_runtime_fixtures import (

@@ -50,7 +50,7 @@ from jasper.audio_measurement.admission.excitation_artifacts import (
 )
 from jasper.platform.json_fields import sha256_file
 from jasper.platform.log_event import log_event
-from jasper.audio_routes.output_topology import OutputTopology, canonical_fingerprint
+from jasper.output.topology import OutputTopology, canonical_fingerprint
 from jasper.platform.paths import resolve_state_path
 
 from . import measurement as _measurement

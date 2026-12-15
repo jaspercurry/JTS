@@ -117,7 +117,7 @@ def check_active_speaker_runtime_graph() -> CheckResult:
     from jasper.active_speaker.environment import active_graph_is_parked, camilla_config_is_parked
     from jasper.active_speaker.graph_selector import parked_muted_exits
     from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
-    from jasper.audio_routes.output_topology import OutputTopologyError
+    from jasper.output.topology import OutputTopologyError
 
     name = "active speaker runtime graph"
     try:

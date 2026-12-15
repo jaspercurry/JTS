@@ -44,7 +44,7 @@ from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import V2ConductorContext
 from jasper.active_speaker import design_draft
 from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
-from jasper.audio_routes import output_topology_store
+from jasper.output import topology_store as output_topology_store
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
@@ -78,7 +78,7 @@ from tests.crossover_v2_fixtures import (
     _preset,
     _roles,
 )
-from jasper.audio_routes.output_topology_store import save_output_topology, load_output_topology
+from jasper.output.topology_store import save_output_topology, load_output_topology
 
 
 @pytest.fixture(autouse=True)
@@ -2397,7 +2397,7 @@ def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monke
     from jasper.active_speaker import preflight_live
     from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
     from jasper.active_speaker.candidate_parts import tuning_base
-    from jasper.audio_routes.output_topology_store import save_output_topology
+    from jasper.output.topology_store import save_output_topology
     from tests.active_speaker_fixtures import standard_design_draft
     from tests.test_preflight import ready_facts
 

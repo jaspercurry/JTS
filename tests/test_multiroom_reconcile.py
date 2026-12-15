@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.audio_routes import output_topology_store as topology_mod
+from jasper.output import topology_store as topology_mod
 import dataclasses
 import fcntl
 import os
@@ -61,8 +61,8 @@ from jasper.multiroom.reconcile_plan import (
     snapclient_argv,
     snapserver_argv,
 )
-from jasper.audio_routes.output_topology import OutputTopologyError
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology import OutputTopologyError
+from jasper.output.topology_store import save_output_topology
 
 
 def _desired(plan_: ReconcilePlan, unit: str) -> str:
