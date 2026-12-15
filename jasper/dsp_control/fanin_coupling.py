@@ -352,12 +352,6 @@ RING_PCM_DEVICES = (
     RING_ACTIVE_PLAYBACK_DEVICE,
 )
 
-# The transport's observability token, reported by the driver-commission journal
-# lines and ``/state``'s commissioning block. Observability, not config: nothing
-# parses it back.
-TRANSPORT_RING = "ring"
-
-
 def resolve_ring_path(raw_path: str | None) -> str:
     """Resolve the Ring A SHM ring file path from a raw env value.
 

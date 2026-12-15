@@ -245,14 +245,6 @@ class Reconcile:
         self.write_legs("0")
         self.outputd_restart()
 
-    def start_aec(self) -> None:
-        self.voice_restart_needed = True
-        self.ready(True)
-        self.system("enable", "jasper-aec-init.service", "jasper-aec-bridge.service")
-        self.bridge_want(True)
-        self.restart("jasper-aec-init.service")
-        self.restart("jasper-aec-bridge.service")
-
     def park(self, code: str, reason: str) -> None:
         self.mark_absent(code, reason)
         self.ready(False)
