@@ -261,10 +261,7 @@ def apply_latency_floor_env(run: Pass, dac_id: str) -> None:
         return
     run.latency_floor_changed = run.set_env_file_var(
         run.outputd_env_target,
-        [env_key_action(action) for action in actions]
-        # Retired key (ADR-0490). Remove after both speakers ran one reconcile
-        # pass on this build.
-        + [("JASPER_OUTPUTD_PERIOD_FRAMES", None)],
+        [env_key_action(action) for action in actions],
     )
     run.log(
         "latency_floor",

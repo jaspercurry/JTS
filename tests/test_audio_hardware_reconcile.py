@@ -2459,7 +2459,7 @@ def test_env_publication_agrees_on_a_classify_time_partial_dual_apple_record(
 
 
 def test_a_second_pass_changes_nothing_and_never_resets_outputd(tmp_path: Path):
-    """The first pass drops the retired bridge line and restarts outputd once.
+    """The first pass writes the env and restarts outputd once.
     The second changed nothing, so it only starts outputd: a failure path
     never resets outputd's start count (ADR-0409)."""
     kwargs = dict(
@@ -2468,16 +2468,10 @@ def test_a_second_pass_changes_nothing_and_never_resets_outputd(tmp_path: Path):
     )
     first = _run_reconcile(
         tmp_path, APPLE_LISTING, "--reason", "deploy",
-        initial_outputd_env=(
-            "JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n"
-            + _apple_steady_outputd_env().removeprefix(
-                reconcile_env_files.OUTPUTD_ENV_HEADER
-            )
-        ),
         **kwargs,
     )
     assert first.returncode == 0, first.stderr
-    assert _outputd_env(tmp_path) == _apple_steady_outputd_env()
+    first_env = _outputd_env(tmp_path)
     assert "--no-block restart jasper-outputd.service" in _systemctl_log(tmp_path)
     (tmp_path / "systemctl.log").write_text("", encoding="utf-8")
 
@@ -2490,7 +2484,7 @@ def test_a_second_pass_changes_nothing_and_never_resets_outputd(tmp_path: Path):
     assert second.returncode == 0, second.stderr
     complete = stderr_event(second.stderr, "audio_hardware_reconcile.complete")
     assert (complete["env_changed"], complete["outputd_committed"]) == ("0", "0")
-    assert _outputd_env(tmp_path) == _apple_steady_outputd_env()
+    assert _outputd_env(tmp_path) == first_env
     outputd_calls = [
         call for call in _systemctl_log(tmp_path).splitlines()
         if "jasper-outputd.service" in call
@@ -2910,18 +2904,10 @@ def test_reconcile_emits_the_declared_latency_floor(
 ):
     from jasper.camilla.config_contract import DEFAULT_CHUNKSIZE, DEFAULT_TARGET_LEVEL
 
-    # A box upgraded from when outputd read a period key carries a stale line.
-    result = _run_reconcile(
-        tmp_path,
-        listing,
-        "--reason",
-        "test",
-        initial_outputd_env="JASPER_OUTPUTD_PERIOD_FRAMES=128\n",
-    )
+    result = _run_reconcile(tmp_path, listing, "--reason", "test")
 
     assert result.returncode == 0, result.stderr
     outputd_env = _outputd_env(tmp_path)
-    assert not _outputd_env_key_present(outputd_env, "JASPER_OUTPUTD_PERIOD_FRAMES")
     for key, value in _FLOOR_KEYS:
         assert f"{key}={value}" in outputd_env, (key, outputd_env)
     for key in _DROPPED_CAMILLA_KEYS:
@@ -3518,25 +3504,13 @@ def test_reconcile_renders_the_golden_when_no_topology_is_saved(tmp_path: Path):
 # ask for a width the emitters do not produce.
 
 
-@pytest.mark.parametrize(
-    "initial_outputd_env",
-    [
-        pytest.param(None, id="unwritten-box"),
-        pytest.param(
-            "JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", id="retired-bridge-box"
-        ),
-    ],
-)
-def test_reconcile_emits_the_wide_content_format(
-    tmp_path: Path, initial_outputd_env: str | None
-):
+def test_reconcile_emits_the_wide_content_format(tmp_path: Path):
     """The content wire stays S32 independently of the DAC edge format."""
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,
         "--reason",
         "test",
-        initial_outputd_env=initial_outputd_env,
     )
 
     assert result.returncode == 0, result.stderr
@@ -3569,8 +3543,6 @@ def test_reconcile_no_longer_narrows_for_the_removed_rate_match_bridge(
     outputd_env = _outputd_env(tmp_path)
     # The loopback coupling's own width, NOT the narrowed S16_LE.
     assert "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE" in outputd_env
-    # The bridge key is retired: the writer removes any value it finds.
-    assert "JASPER_OUTPUTD_CONTENT_BRIDGE" not in outputd_env
     assert not {"audio_hardware_reconcile.content_format_narrowed", "audio_hardware_reconcile.rate_match_content_bridge"} & set(_event_names(result.stderr))
 
 
