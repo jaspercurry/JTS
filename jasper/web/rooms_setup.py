@@ -125,6 +125,8 @@ def _build_rooms_payload() -> dict:
 
     stage = time.perf_counter()
     grouping = with_airplay_latency_fit(read_grouping_state())
+    # read_grouping_state always returns a dict, so the fit returns one too.
+    assert grouping is not None
     stages["grouping_ms"] = round((time.perf_counter() - stage) * 1000)
 
     stage = time.perf_counter()
@@ -187,9 +189,7 @@ def _build_rooms_payload() -> dict:
         log_event(
             logger,
             "rooms.snapshot",
-            total_ms=total_ms,
-            peer_count=len(peers),
-            **stages,
+            fields={"total_ms": total_ms, "peer_count": len(peers), **stages},
         )
     return payload
 
@@ -281,7 +281,7 @@ def _save_peering(handler: BaseHTTPRequestHandler) -> None:
     Fail-soft: a parse/IO error returns a 4xx/5xx JSON error and never raises
     out of the handler."""
     parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
-    if err is not None:
+    if parsed is None:
         log_event(logger, "rooms.peering.save.reject", reason=err, level=logging.WARNING)
         send_json_response(handler, {"ok": False, "error": err}, status=HTTPStatus.BAD_REQUEST)
         return
@@ -346,7 +346,7 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
     household retries, and `/state` shows the half-formed bond as degraded.
     """
     parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
-    if err is not None:
+    if parsed is None:
         log_event(logger, "rooms.bond.save.reject", reason=err, level=logging.WARNING)
         send_json_response(handler, {"ok": False, "error": err}, status=HTTPStatus.BAD_REQUEST)
         return
@@ -736,7 +736,7 @@ def _swap_channels(handler: BaseHTTPRequestHandler) -> None:
         return
 
     known = rooms_peers.self_addresses()
-    peer_addr_r, peer_grouping, perr = resolve_bond_peer(grouping, known)
+    peer_addr, peer_grouping, perr = resolve_bond_peer(grouping, known)
     if perr:
         send_json_response(
             handler,
@@ -744,9 +744,7 @@ def _swap_channels(handler: BaseHTTPRequestHandler) -> None:
             status=HTTPStatus.BAD_REQUEST,
         )
         return
-    peers = [(peer_addr_r, peer_grouping)]
-
-    peer_addr, peer_grouping = peers[0]
+    assert peer_grouping is not None
     self_channel = str(grouping.get("channel") or "").strip()
     peer_channel = str(peer_grouping.get("channel") or "").strip()
     repairing = (
@@ -966,7 +964,7 @@ def _set_pair_balance(handler: BaseHTTPRequestHandler, parsed: dict) -> None:
         )
         return
     try:
-        balance_db = float(parsed.get("balance_db"))
+        balance_db = float(parsed["balance_db"])
     except (TypeError, ValueError):
         send_json_response(
             handler,
@@ -1123,7 +1121,7 @@ def _set_member_trim(handler: BaseHTTPRequestHandler) -> None:
     Body ``{target: "pair", balance_db}`` — the rooms slider's only trim
     write."""
     parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
-    if err is not None:
+    if parsed is None:
         send_json_response(handler, {"ok": False, "error": err},
                    status=HTTPStatus.BAD_REQUEST)
         return
