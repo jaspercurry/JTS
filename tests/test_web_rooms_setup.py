@@ -415,24 +415,24 @@ def test_unknown_get_route_404s(lan):
 @pytest.mark.parametrize(
     ("seeded", "request_body", "written"),
     [
-        ("JASPER_PEERING=off\nJASPER_PEER_ROOM=kitchen\n"
+        ("JASPER_PEERING=off\nJASPER_PEER_BREAK_THRESHOLD=0.9\n"
          "JASPER_PEER_ARB_WINDOW_MS=250\n",
          {"enabled": True, "primary": True},
          {"JASPER_PEERING": "on", "JASPER_PEER_PRIMARY": "1",
-          "JASPER_PEER_ROOM": "kitchen", "JASPER_PEER_ARB_WINDOW_MS": "250"}),
-        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_ROOM=den\n",
+          "JASPER_PEER_BREAK_THRESHOLD": "0.9", "JASPER_PEER_ARB_WINDOW_MS": "250"}),
+        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_BREAK_THRESHOLD=0.9\n",
          {"enabled": True, "primary": False},
-         {"JASPER_PEERING": "on", "JASPER_PEER_ROOM": "den"}),
-        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_ROOM=den\n",
+         {"JASPER_PEERING": "on", "JASPER_PEER_BREAK_THRESHOLD": "0.9"}),
+        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_BREAK_THRESHOLD=0.9\n",
          {"enabled": False, "primary": False},
-         {"JASPER_PEERING": "off", "JASPER_PEER_ROOM": "den"}),
+         {"JASPER_PEERING": "off", "JASPER_PEER_BREAK_THRESHOLD": "0.9"}),
     ],
     ids=["enable-primary", "drop-primary", "disable"],
 )
 def test_post_peering_rewrites_only_the_wake_response_keys(
     lan, restarts, tmp_path, seeded, request_body, written,
 ):
-    """The legacy JASPER_PEER_ROOM fallback and operator tuning knobs survive,
+    """Operator tuning knobs survive,
     both daemons restart to pick the mode up, and /rooms.json reads the new
     state back fresh."""
     env = tmp_path / "peering.env"

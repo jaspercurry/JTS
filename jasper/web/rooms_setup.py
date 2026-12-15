@@ -274,11 +274,9 @@ def _save_peering(handler: BaseHTTPRequestHandler) -> None:
     REUSES jasper.peering.config for the PEERING_ENV_FILE and state readers
     so there is ONE owner of the peering env contract.
 
-    Locked: peering.env can carry JASPER_PEER_ROOM (a legacy fallback key
-    nothing writes anymore — see identity.reader.LEGACY_PEER_ROOM_ENV) or an
-    operator-set JASPER_PEER_ARB_WINDOW_MS. locked_transform_env_file holds
-    the file's lock across the read and write so this save can't clobber
-    either.
+    Locked: peering.env can carry an operator-set JASPER_PEER_ARB_WINDOW_MS.
+    locked_transform_env_file holds the file's lock across the read and write
+    so this save can't clobber it.
 
     Fail-soft: a parse/IO error returns a 4xx/5xx JSON error and never raises
     out of the handler."""
