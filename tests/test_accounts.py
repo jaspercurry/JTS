@@ -20,8 +20,8 @@ from jasper.local_sources.spotify_accounts import (
     SPOTIFY_CACHE_FILE_MODE,
     build_cache_handler,
     default_cache_path_for,
-    valid_account_name,
 )
+from jasper.platform.account_registry import valid_account_name
 
 
 def _tmp_registry(tmp_path: Path) -> str:
