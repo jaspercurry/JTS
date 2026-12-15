@@ -24,7 +24,7 @@ EnvironmentFile=-/var/lib/jasper/weather.env
 EnvironmentFile=-/var/lib/jasper/transit.env
 ExecStart=/opt/jasper/.venv/bin/python -m jasper.web
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # Needs /var/lib/jasper for wizard state, /var/lib/jasper-intsecrets for
 # Spotify/HA wizard credentials, /var/lib/jasper-secrets for the LLM keys the

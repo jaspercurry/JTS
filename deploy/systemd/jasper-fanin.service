@@ -3,12 +3,9 @@ Description=Jasper renderer fan-in (per-substream → summed music reference)
 After=sound.target
 Before=jasper-camilla.service shairport-sync.service librespot.service bluealsa-aplay.service jasper-usbsink.service jasper-aec-bridge.service
 
-# Tighter burst than the default-4/300 sidecar pattern: fan-in is hot-path
-# infrastructure (CamillaDSP and the AEC bridge consume its output), but the
-# window still absorbs a transient USB de-enumeration or suspend resume. Five
-# failures in five minutes escalate to a clean reboot, matching the ladder on
-# jasper-camilla / jasper-aec-bridge / jasper-voice / jasper-control. See
-# ADR-0146.
+# Core restart class (docs/daemons.md): a spent burst reboots, because a reboot
+# can clear a driver wedge. The boot-loop guard greps the exact
+# StartLimitAction=reboot line. See ADR-0487.
 StartLimitIntervalSec=300
 StartLimitBurst=5
 StartLimitAction=reboot

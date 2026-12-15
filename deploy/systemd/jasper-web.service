@@ -84,7 +84,7 @@ ExecStart=/opt/jasper/.venv/bin/python -m jasper.web
 # the .socket re-spawns us on next request. Restart=always would
 # defeat the whole memory-saving point.
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # jasper-web is the most network-exposed
 # surface (untrusted SSID / form / OAuth input), so de-rooting it is the highest-
