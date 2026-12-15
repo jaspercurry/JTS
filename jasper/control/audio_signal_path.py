@@ -547,7 +547,7 @@ def undeclared_hardware_signal(
     ``output_hardware`` is the reconciler-published
     :class:`~jasper.output.classify.OutputHardwareState` (or ``None`` when
     unreadable); ``output_topology_snapshot`` is a
-    :class:`~jasper.audio_routes.output_topology_store.OutputTopologySnapshot` (or ``None``
+    :class:`~jasper.output.topology_store.OutputTopologySnapshot` (or ``None``
     before the sampler's first read) — the bare topology is not enough, see
     below.
 

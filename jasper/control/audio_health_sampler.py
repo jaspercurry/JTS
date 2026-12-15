@@ -48,7 +48,7 @@ from .audio_signal_path import (
 )
 from .audio_state_issues import state_issues
 from .audio_stream_card import fresh_dac_delay_ms
-from jasper.audio_routes.output_topology_store import load_output_topology_snapshot
+from jasper.output.topology_store import load_output_topology_snapshot
 
 if TYPE_CHECKING:
     from jasper.platform.status_types import OutputdStatus

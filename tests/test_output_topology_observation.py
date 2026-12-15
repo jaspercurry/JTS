@@ -12,7 +12,7 @@ import pytest
 import jasper.cli.output_hardware as output_hardware_cli
 import jasper.output.classify as output_hardware
 import jasper.dsp_control.output_topology_observation as output_topology_observation
-from jasper.audio_routes import output_topology_store as output_topology
+from jasper.output import topology_store as output_topology
 from jasper.audio_hardware import output_probe
 from jasper.output import dac
 from jasper.output.dac import (
@@ -26,7 +26,7 @@ from jasper.output.classify import (
 from jasper.output.classify import (
     write_state as write_output_hardware_state,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputHardware,
     OutputTopology,
@@ -38,7 +38,7 @@ from jasper.dsp_control.output_topology_observation import (
     dual_apple_runtime_mapping,
     observed_output,
 )
-from jasper.audio_routes.output_topology_store import load_output_topology, new_topology_draft
+from jasper.output.topology_store import load_output_topology, new_topology_draft
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo
 from tests.output_topology_fixtures import (
     _dual_apple_hardware,

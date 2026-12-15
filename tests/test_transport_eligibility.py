@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.audio_routes import output_topology_store as ot
+from jasper.output import topology_store as ot
 from types import SimpleNamespace
 
 import pytest
@@ -27,7 +27,7 @@ from jasper.control.transport_eligibility import (
     PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
 )
 from jasper.fanin.coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 
 from tests.active_speaker_fixtures import _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
 from tests.test_composite_ring_arm_enabling import (

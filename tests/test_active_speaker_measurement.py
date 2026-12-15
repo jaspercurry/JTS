@@ -8,7 +8,7 @@ from jasper.active_speaker.measurement import (
     active_driver_targets,
     active_summed_targets,
 )
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
 
 

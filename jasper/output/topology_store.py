@@ -24,7 +24,7 @@ from jasper.output.dac import (
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_text
 from jasper.platform.log_event import log_event
 from jasper.output.classify import OutputHardwareState, load_state as load_output_hardware_state
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputHardware,
     OutputTopology,
     OutputTopologyError,

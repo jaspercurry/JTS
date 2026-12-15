@@ -52,7 +52,7 @@ from .profile import (
 
 if TYPE_CHECKING:  # `jasper.audio_routes.output_topology` has no jasper imports, but keep
     # the runtime edge out of this hot emitter module all the same.
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
 
 logger = logging.getLogger(__name__)
 
@@ -726,8 +726,8 @@ def flat_graph_channel_plan(
         flat_graph_muted_outputs,
         flat_graph_program_dest_map,
     )
-    from jasper.audio_routes.output_topology import OutputTopologyError  # lazy: keep topology off the base emitter path
-    from jasper.audio_routes.output_topology_store import load_output_topology_strict  # lazy: keep topology off the base emitter path
+    from jasper.output.topology import OutputTopologyError  # lazy: keep topology off the base emitter path
+    from jasper.output.topology_store import load_output_topology_strict  # lazy: keep topology off the base emitter path
 
     try:
         if topology is None:
@@ -902,7 +902,7 @@ def render_flat_cutover_configs(
         # Explicitly, so a corrupt artifact raises HERE rather than being
         # swallowed downstream into "mute nothing". A missing file returns an
         # empty draft (the golden case) and does not raise.
-        from jasper.audio_routes.output_topology_store import load_output_topology_strict  # lazy: topology needed only for cutover
+        from jasper.output.topology_store import load_output_topology_strict  # lazy: topology needed only for cutover
 
         topology = load_output_topology_strict()
     directory = Path(config_dir) if config_dir is not None else BASE_CONFIG_PATH.parent

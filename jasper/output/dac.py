@@ -7,7 +7,7 @@
 This module is deliberately IO-free. It describes known output hardware
 capabilities and quirks; it does not probe ALSA, read env files, render
 system config, or restart services. Runtime ownership stays with
-``jasper.audio_routes.output_topology``, ``jasper.output.classify``,
+``jasper.output.topology``, ``jasper.output.classify``,
 ``jasper-audio-hardware-reconcile``, and ``jasper-outputd``.
 """
 from __future__ import annotations

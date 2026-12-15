@@ -25,7 +25,7 @@ from jasper.active_speaker.tuning_calls import TUNE, tune_call
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint, connection_args,
 )
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.output.topology_store import load_output_topology_strict
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 
