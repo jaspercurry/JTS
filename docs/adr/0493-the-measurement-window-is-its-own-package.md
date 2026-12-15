@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-15
 - **Status:** Accepted
-- **Context:** Three modules make the measurement window: the window record
+- **Context:** Three modules make the measurement window: the window coordinator
   (`runtime/measurement_window`), the control daemon's hold
   (`control/measurement_hold`) and the voice daemon's lease
   (`voice/measurement_hold`). The tuning engine, the volume owner, the voice
@@ -10,8 +10,9 @@
   in three packages, one of them a bucket package that ADR-0489 removes, and
   that made three two-way package pairs. No package on the ADR-0489 map can
   own them: with `volume` as the owner the tuning engine imports `volume`,
-  which reaches `sound` and the tuning engine again; `control` and `voice`
-  rank far above the tuning engine.
+  which reaches `sound` and the tuning engine again; `control` is a shell
+  and `voice` is the voice daemon's package, and the ADR-0489 target order
+  puts both above the tuning engine, which must not import them.
 - **Decision:** The three modules are one package,
   `jasper/measurement_window/` (`window.py`, `hold.py`, `voice_lease.py`),
   ranked one line above `platform` in the layers contract. The ADR-0489
