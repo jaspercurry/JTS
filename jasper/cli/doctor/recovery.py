@@ -19,7 +19,7 @@ from jasper.platform.service_units import (
     USB_HCD_RECOVER_UNIT,
     read_manager_properties,
 )
-from jasper.runtime import outputd_failure_reconcile_state
+from jasper.control import outputd_failure_reconcile_state
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (

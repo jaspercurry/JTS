@@ -190,7 +190,7 @@ _CAMILLA_START_TIMEOUT_SEC = (
 # How long the ENDPOINT-CONVERGENCE kick (``jasper.control.fanin_converge``) may wait
 # on a blocking start of the audio-hardware reconciler: the same bound the
 # topology save/reset wizard surfaces use
-# (``jasper.runtime.output_topology_runtime.trigger_reconcile``), because a
+# (``jasper.audio_hardware.output_topology_runtime.trigger_reconcile``), because a
 # timeout there costs only a delayed marker re-derivation, which the next
 # udev/boot/deploy event converges anyway.
 _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0

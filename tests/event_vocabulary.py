@@ -41,7 +41,7 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "local_sources": ("local_sources",),
     "measurement": ("control", "voice"),
     "mic": ("control", "voice"),
-    "output_topology": ("output", "runtime"),
+    "output_topology": ("audio_hardware", "output"),
     "peering": ("control", "peering", "voice"),
     "pricing": ("voice", "web"),
     "sound": ("cli", "sound", "web"),
