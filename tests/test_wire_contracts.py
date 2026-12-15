@@ -16,7 +16,7 @@ import pytest
 from jasper import mux as mux_module
 from jasper.audio_control.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
-from jasper.cli.aec_init import RECENT_WRITES_KEY, _reference_writes
+from jasper.aec.chip_init import RECENT_WRITES_KEY, _reference_writes
 from jasper.mics import xvf3800
 from jasper.mux import _CONTROL_VERBS
 
@@ -255,7 +255,7 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # the keys are read here, under the parameter it forwards into.
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
     "jasper/control/grouping_supervisor.py": {"status": "outputd"},
-    "jasper/cli/aec_init.py": {"status": "outputd"},
+    "jasper/aec/chip_init.py": {"status": "outputd"},
     "jasper/platform/status_socket.py::work_loop_progress": {"status": "fanin"},
     "jasper/platform/status_socket.py::outputd_backend": {"status": "outputd"},
     "jasper/control/state_aggregate.py::outputd_section": {"status": "outputd"},

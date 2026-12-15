@@ -65,7 +65,7 @@ from jasper.chip_aec.record import (
     write as write_outcome_record,
 )
 from jasper.chip_aec.shipped import render_entry
-from jasper.cli import aec_init
+from jasper.aec import chip_init
 from jasper.runtime.measurement_window import (
     HeldWindow,
     MEASUREMENT_GATE_COMMAND_TIMEOUT_SEC,
@@ -406,7 +406,7 @@ def _writer_counters(window: QueueWindow) -> tuple[int, ...]:
     refs = window.status["reference_outputs"]
     writer = refs["chip_ref_writer"]
     return tuple(
-        int(writer[name]) for name in aec_init.REFERENCE_WRITER_COUNTER_NAMES
+        int(writer[name]) for name in chip_init.REFERENCE_WRITER_COUNTER_NAMES
     )
 
 
@@ -707,7 +707,7 @@ class SystemIO:
             raise CommissioningError("XVF control interface is unavailable")
         transfer_error = None
         try:
-            old_serial = aec_init.xvf_factory_serial(old)
+            old_serial = chip_init.xvf_factory_serial(old)
             try:
                 old.reboot_once()
             except Exception as exc:  # noqa: BLE001  # disappearance can race USB
@@ -731,15 +731,15 @@ class SystemIO:
         if dev is None:
             raise CommissioningError("XVF did not re-enumerate after reset")
         try:
-            if aec_init.xvf_factory_serial(dev) != old_serial:
+            if chip_init.xvf_factory_serial(dev) != old_serial:
                 raise CommissioningError("XVF physical identity changed across reset")
             current = self.detect()
             if (current.variant, current.card, current.plan.plan_id) != (
                 hardware.variant, hardware.card, hardware.plan.plan_id
             ):
                 raise CommissioningError("XVF identity changed across reset")
-            aec_init.write_required(dev, "SHF_BYPASS", [1])
-            aec_init.set_uac_unity(hardware.card)
+            chip_init.write_required(dev, "SHF_BYPASS", [1])
+            chip_init.set_uac_unity(hardware.card)
         except BaseException:  # noqa: BLE001 - never leak a rejected USB handle
             dev.close()
             raise
@@ -749,18 +749,18 @@ class SystemIO:
         _run(("systemctl", "start", OUTPUTD_SERVICE))
 
     def queue(self, hardware: Hardware) -> QueueWindow:
-        status, samples = aec_init.collect_reference_queue(
-            aec_init.native_reference_pcm(hardware.card)
+        status, samples = chip_init.collect_reference_queue(
+            chip_init.native_reference_pcm(hardware.card)
         )
         return QueueWindow(status, samples)
 
     def identity(self, dev, hardware: Hardware, status: Mapping[str, Any]):
         env = dict(self.env)
         env["JASPER_XVF_VARIANT"] = hardware.variant
-        return aec_init.build_identity(dev, hardware.plan, status, env=env)
+        return chip_init.build_identity(dev, hardware.plan, status, env=env)
 
     def apply(self, dev, hardware: Hardware, delay: int, *, arm: bool) -> None:
-        aec_init.apply_profile(dev, hardware.plan, delay, card=hardware.card, arm=arm)
+        chip_init.apply_profile(dev, hardware.plan, delay, card=hardware.card, arm=arm)
 
     def convergence(self, dev) -> int:
         value = dev.read("AEC_AECCONVERGED")
@@ -800,8 +800,8 @@ class SystemIO:
         reference: np.ndarray, directory: Path, label: str,
         lease: IsolationLease,
     ) -> tuple[int, ...]:
-        aec_init.write_required(dev, "AUDIO_MGR_OP_L", [3, mic])
-        aec_init.write_required(dev, "AUDIO_MGR_OP_R", [12, 0])
+        chip_init.write_required(dev, "AUDIO_MGR_OP_L", [3, mic])
+        chip_init.write_required(dev, "AUDIO_MGR_OP_R", [12, 0])
         trials = []
         for trial in range(TIMING_TRIALS):
             capture = self._capture(
@@ -859,7 +859,7 @@ class SystemIO:
         active: np.ndarray, directory: Path, lease: IsolationLease,
     ) -> ProductResult:
         on = self._capture(hardware, stimulus, directory / "aec-on.wav", lease)
-        aec_init.write_required(dev, "SHF_BYPASS", [1])
+        chip_init.write_required(dev, "SHF_BYPASS", [1])
         try:
             off = self._capture(
                 hardware, stimulus, directory / "aec-off.wav", lease

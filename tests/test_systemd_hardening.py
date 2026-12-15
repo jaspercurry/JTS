@@ -27,7 +27,7 @@ from jasper.platform import source_intent_units as units
 from jasper.accessories import reconcile as accessory_reconcile
 from jasper.accessories import status as accessory_status
 from jasper.audio_hardware.dac import APPLE_DONGLE_USB_ID
-from jasper.cli import aec_init
+from jasper.aec import chip_init as aec_init
 from jasper.cli.doctor import drift as doctor_drift
 from jasper.multiroom import reconcile as multiroom_reconcile
 from tests.systemd_unit_helpers import (

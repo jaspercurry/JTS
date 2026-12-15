@@ -45,7 +45,7 @@ _EXPECTED_XVF_COMMANDS_BY_CALLER = {
         "AUDIO_MGR_SYS_DELAY",
         "SHF_BYPASS",
     },
-    "jasper/cli/aec_init.py": {"BLD_REPO_HASH", "SHF_BYPASS"},
+    "jasper/aec/chip_init.py": {"BLD_REPO_HASH", "SHF_BYPASS"},
     "jasper/cli/aec_commission.py": {
         "AEC_AECCONVERGED", "AUDIO_MGR_OP_L", "AUDIO_MGR_OP_R", "SHF_BYPASS",
     },

@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 
 from jasper.accessories.constants import WIIM_REMOTE_2_NAME_RE
-from jasper.cli import wiim_remote_ce as ce
+from jasper.accessories import wiim_remote_ce as ce
 
 WIIM_BDADDR = "AA:BB:CC:DD:EE:01"
 OTHER_BDADDR = "11:22:33:44:55:66"
 
-_CE_MODULE = Path(__file__).resolve().parents[1] / "jasper/cli/wiim_remote_ce.py"
+_CE_MODULE = Path(__file__).resolve().parents[1] / "jasper/accessories/wiim_remote_ce.py"
 _CE_SOURCE = _CE_MODULE.read_text(encoding="utf-8")
 
 
