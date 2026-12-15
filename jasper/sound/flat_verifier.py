@@ -37,8 +37,8 @@ from jasper.camilla.config_contract import playback_is_pipe
 from jasper.audio_routes.camilla_emit import FLAT_PROGRAM_WIDTH, mono_sum_sources
 from jasper.platform.json_fields import issue as _issue
 from jasper.multiroom.snapfifo import SNAPFIFO
-from jasper.audio_routes.output_topology import OutputTopology, OutputTopologyError
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.output.topology_store import load_output_topology_strict
 from jasper.sound.camilla_yaml import flat_graph_channel_plan
 
 # Callers may add display text, but must never infer policy from it.

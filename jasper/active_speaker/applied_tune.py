@@ -11,8 +11,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from jasper.platform.biquad import FilterSpec
 from jasper.platform.json_fields import issue as _issue, sha256_text
-from jasper.audio_routes import output_topology_store as output_topology
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output import topology_store as output_topology
+from jasper.output.topology import OutputTopology
 from jasper.sound import settings as sound_settings
 
 from . import baseline_profile, baseline_record, candidate_bank, measurement_emit

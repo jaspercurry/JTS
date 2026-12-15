@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from jasper.active_speaker.crossover_preview import current_crossover_preview
-from jasper.audio_routes.output_topology import OutputTopology, topology_is_passive_mains
+from jasper.output.topology import OutputTopology, topology_is_passive_mains
 
 from ._common import coerce_finite_float
 

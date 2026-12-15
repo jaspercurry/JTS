@@ -22,8 +22,8 @@ from jasper.output.dac import (
 )
 from jasper.output.hat_eeprom import HatEeprom
 from jasper.cli.doctor import audio
-from jasper.audio_routes import output_hardware
-from jasper.audio_routes.output_hardware import (
+from jasper.output import classify as output_hardware
+from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     write_state,

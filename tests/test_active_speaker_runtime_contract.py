@@ -92,8 +92,8 @@ from tests.active_speaker_fixtures import (
     _topology, _full_range_stereo, _full_range_mono,
     _active_topology, _subwoofer_topology, _dual_apple_stereo,
 )
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import (
     read_topology_fingerprint_stamp,
     statefile_topology_stamp_path,
     topology_fingerprint_stamp,

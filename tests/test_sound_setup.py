@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.audio_routes import output_topology_store as topology_mod
+from jasper.output import topology_store as topology_mod
 
 import asyncio
 import io
@@ -60,14 +60,14 @@ from jasper.camilla.apply import (
     last_dsp_apply_state,
     record_dsp_apply_state,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
     load_state as load_output_hardware_state,
     write_state as write_output_hardware_state,
 )
-from jasper.dsp_control.output_topology_observation import clock_domain_report
+from jasper.output.topology_observation import clock_domain_report
 from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import (
     ParametricBand,
@@ -117,13 +117,13 @@ from ._web_test_helpers import (
     json_post_with_csrf,
     make_csrf_session,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
     OutputTopologyError,
 )
-from jasper.audio_routes.output_topology_store import new_topology_draft
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import new_topology_draft
+from jasper.output.topology_store import (
     OutputTopologyMutation,
     load_output_topology,
     output_topology_mutation,
