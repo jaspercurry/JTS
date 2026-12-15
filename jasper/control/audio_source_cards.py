@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ..fanin.latency_mode import MODE_LABELS, classify_runtime
+from ..route.latency_mode import MODE_LABELS, classify_runtime
 from ..local_sources.registry import local_source_lifecycles
 from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS, Source
 from jasper.platform.service_units import unit_failed

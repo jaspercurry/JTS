@@ -26,7 +26,7 @@ from typing import IO
 from jasper.control import camilla_topology_gate_state, restart_broker
 from jasper.platform.atomic_io import flock_held
 from jasper.platform.env_file import read_value
-from jasper.fanin.coupling_auto import converge_usb_combo
+from jasper.route.coupling_auto import converge_usb_combo
 from jasper.dsp_control.fanin_coupling import RING_SLOTS_ENV_VAR
 from jasper.platform.log_event import log_event
 from jasper.dsp_control import (

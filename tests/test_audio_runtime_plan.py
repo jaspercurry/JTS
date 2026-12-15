@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state import audio_runtime_settings as audio_settings
+from jasper.route import settings as audio_settings
 from jasper.route import plan as audio_plan
 from jasper.route import transport_coherence
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     HIFIBERRY_DAC8X_ID,
 )
-from jasper.service_state.audio_runtime_settings import (
+from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     FANIN_USB_DIRECT_PERIOD_KEY,
     OUTPUTD_DAC_BUFFER_KEY,

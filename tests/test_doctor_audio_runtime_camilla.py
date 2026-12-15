@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.service_state import audio_runtime_settings as audio_settings
+from jasper.route import settings as audio_settings
 from jasper.route import plan as route_plan
 from jasper.camilla.client import CamillaUnavailable
 from jasper.cli.doctor import (

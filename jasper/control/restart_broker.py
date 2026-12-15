@@ -119,7 +119,7 @@ MANAGED_UNITS = frozenset({
 START_ONLY_UNITS = frozenset({
     AUDIO_HARDWARE_RECONCILE_UNIT,
     # Root oneshot that resolves the fan-in coupling + USB low-latency combo
-    # (jasper.fanin.coupling_auto). Normally runs at boot/deploy, but the
+    # (jasper.route.coupling_auto). Normally runs at boot/deploy, but the
     # /system USB-latency apply (jasper-control, non-root) starts it so the
     # saved mode lands now. Start-only: a client may kick a reconcile pass, not
     # stop/restart the reconciler (mirrors jasper-wifi-scan-repair).

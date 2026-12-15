@@ -13,11 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jasper.dsp_control.fanin_coupling import switch_is_on
-from jasper.service_state.audio_runtime_settings import RuntimeEnvAction
+from jasper.route.settings import RuntimeEnvAction
 from jasper.platform.env_file import env_value
 from jasper.platform.env_load import FANIN_ENV_PATH
-from jasper.fanin.env_actions import _apply_actions, _write_env_actions
-from jasper.fanin.latency_mode import (
+from jasper.route.fanin_env_actions import _apply_actions, _write_env_actions
+from jasper.route.latency_mode import (
     DEFAULT_MODE, STATE_ENV_KEY, normalize_mode,
     read_requested_mode as read_usb_latency_mode,
 )
