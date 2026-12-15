@@ -419,11 +419,6 @@ def test_check_camilla_ring_chunk_not_applicable_off_the_ring(monkeypatch, tmp_p
             audio_runtime_fanin.REASON_FANIN_STATUS_MALFORMED,
         ),
         (
-            audio_runtime_fanin.check_fanin_tts_drops,
-            "skipped",
-            audio_runtime_fanin.REASON_FANIN_TTS_STATUS_NOT_PROBED,
-        ),
-        (
             audio_runtime_outputd.check_outputd_service,
             "fail",
             audio_runtime_outputd.REASON_OUTPUTD_STATUS_MALFORMED,

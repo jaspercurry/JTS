@@ -61,7 +61,7 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
     },
     # check_fanin_service
     "jasper/cli/doctor/audio_runtime_fanin.py": {
-        "output", "pcm", "frames_written", "xrun_count",
+        "output", "frames_written", "xrun_count",
         "inputs", "label", "input_buffer_frames",
     },
     # work_loop_progress, shared by every fan-in reader

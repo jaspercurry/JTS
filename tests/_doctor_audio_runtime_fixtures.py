@@ -7,7 +7,7 @@
 import json
 
 from jasper.audio_control import audio_runtime_plan
-from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_outputd
+from jasper.cli.doctor import _evidence, audio_runtime_outputd
 from jasper.cli.doctor._evidence import evidence
 
 #: Every unit the audio-runtime checks ask about, so a seeded run never falls
@@ -62,30 +62,26 @@ def _fanin_status_payload(
     *,
     input_buffer_frames: int = 4096,
     progress_age_ms: int = 2,
-    transport: str = "shm_ring",
-    ring: dict | None = _FANIN_RING_BLOCK,
 ) -> bytes:
-    """A fan-in STATUS payload. Defaults to the ONLY shape a live daemon can
-    report: transport=shm_ring with a ring block. Pass ``ring=None`` to build
-    the malformed no-ring-block shape."""
+    """A fan-in STATUS payload of the shape a live daemon reports."""
     output = {
-        "transport": transport,
+        "transport": "shm_ring",
         "frames_written": 1234,
+        "ring": dict(_FANIN_RING_BLOCK),
     }
-    if ring is not None:
-        output["ring"] = dict(ring)
     return json.dumps(
         {
             "input_buffer_frames": input_buffer_frames,
             "output": output,
             "inputs": [
                 {"label": label, "pcm": pcm, "xrun_count": 0}
+                # rust/jasper-fanin/src/config.rs INPUT_LANES.
                 for label, pcm in (
-                    *audio_runtime_fanin._FANIN_EXPECTED_ALOOP_INPUTS,
-                    # The USB lane, as a live daemon reports it: the gadget
-                    # capture it reads directly, or "" with direct off. Not an
-                    # aloop lane either way.
+                    ("spotify", "hw:Loopback,1,0"),
+                    ("airplay", "hw:Loopback,1,1"),
+                    ("bluealsa", "hw:Loopback,1,2"),
                     ("usbsink", ""),
+                    ("correction", "hw:Loopback,1,4"),
                 )
             ],
             "tts": {
