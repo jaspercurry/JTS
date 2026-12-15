@@ -7,7 +7,7 @@
 The gate (``jasper-camilla.service``'s ``ExecCondition=``) skips the start
 when the graph was proved against a different topology (#4416 R8), and clears
 the record on every start it allows, so a present record is the current
-refusal. The read half lives in ``jasper.control.park_record``.
+refusal. The read half lives in ``jasper.platform.park_record``.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from typing import Any
 
 from jasper.platform.json_fields import parse_utc_iso
 from jasper.platform.paths import resolve_state_path
-from . import park_record
+from jasper.platform import park_record
 
 #: Must equal ``GATE_STATE``'s default in
 #: ``deploy/bin/jasper-camilla-topology-gate``. Pinned against that script by
@@ -26,7 +26,7 @@ DEFAULT_STATE_PATH = "/run/jasper-camilla-topology-gate.state"
 def snapshot(path: str | None = None) -> dict[str, Any]:
     """Fail-soft read of the gate's refusal record.
 
-    ``absent`` and ``unreadable`` come from :mod:`jasper.control.park_record`;
+    ``absent`` and ``unreadable`` come from :mod:`jasper.platform.park_record`;
     on top of those a record carrying no ``reason`` is ``unintelligible`` (a
     partial write that still renamed). A ``present`` record carries the gate's
     own ``reason``/``detail``/``unproved``/``proved``/``action``/``re_arm``

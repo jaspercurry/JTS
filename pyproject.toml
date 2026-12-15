@@ -380,6 +380,7 @@ type = "layers"
 containers = ["jasper.camilla"]
 exhaustive = true
 layers = [
+  "topology_gate_state",
   "client",
   "apply : latency : volume_owner",
   "config_contract : stereo_prefix : volume_latch",
@@ -457,6 +458,7 @@ type = "layers"
 containers = ["jasper.platform"]
 exhaustive = true
 layers = [
+  "park_record",
   "restart_broker",
   "flight_recorder : logging_setup : boot_id",
   "atomic_io : backoff : biquad : debug_mode : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : status_socket : status_types : systemd : uds : wire : secret_redaction : service_units : shell_env : source_intent_units : systemd_probe : transition_log : volume_floor : watchdog",

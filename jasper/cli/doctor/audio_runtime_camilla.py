@@ -571,7 +571,7 @@ def check_camilla_topology_gate() -> CheckResult:
     """
     label = "camilla statefile topology"
 
-    from ...control import camilla_topology_gate_state
+    from jasper.camilla import topology_gate_state as camilla_topology_gate_state
 
     state = camilla_topology_gate_state.snapshot()
     status = state.get("status")
