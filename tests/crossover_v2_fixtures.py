@@ -616,18 +616,6 @@ def _way1_measure_analysis(program) -> ProgramAnalysis:
     )
 
 
-def _absolute(max_db, *, band=(1000.0, 4000.0), worst_db=None, worst_hz=1700.0):
-    """A kernel ``verify_absolute`` record, in the shape the analyzer emits."""
-    return {
-        "band_hz": [band[0], band[1]],
-        "rms_db": max_db / 2.0,
-        "max_db": max_db,
-        "worst_db": -max_db if worst_db is None else worst_db,
-        "worst_hz": worst_hz,
-        "n_bins": 16384,
-    }
-
-
 CAPTURE_RATE = 48_000
 
 CAPTURE_AZIMUTHS_DEG = (-22.0, -7.0, 0.0, 7.0, 22.0)
@@ -984,15 +972,6 @@ class _RecordingCheckStore:
 
     def identify_artifact(self, relpath: str) -> Any:
         return SimpleNamespace(fingerprint="fp-check-pin")
-
-
-def _regradable_fixture() -> tuple[Any, Any, Any]:
-    import numpy as np
-
-    freqs = np.logspace(math.log10(100.0), math.log10(20_000.0), 2048)
-    commanded = np.full_like(freqs, 6.0)
-    error = np.where((freqs >= 2_000.0) & (freqs <= 3_000.0), 6.0, 0.0)
-    return freqs, commanded, error
 
 
 _PERSISTED_TOP_LEVEL_KEYS = {

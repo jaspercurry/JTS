@@ -388,23 +388,6 @@ _GOLDEN_REMOTE_PLAN_BYTES = {
 }
 
 
-def _opened_conductor(monkeypatch, v2host, prepared):
-    """Run a prepared session's real ``_open`` and hand back its conductor."""
-    captured: dict = {}
-
-    def _builder(conductor, **_kwargs):
-        captured["conductor"] = conductor
-
-        async def _run(_client, _pi_session):
-            return None
-
-        return _run
-
-    monkeypatch.setattr(v2host, "_build_wired_run", _builder)
-    prepared.open()
-    return captured["conductor"]
-
-
 # --------------------------------------------------------------------------- #
 # the driver's transport
 # --------------------------------------------------------------------------- #

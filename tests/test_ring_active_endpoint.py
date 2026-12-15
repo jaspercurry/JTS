@@ -737,49 +737,6 @@ def test_the_roleful_gate_fails_closed_on_an_unreadable_topology(monkeypatch):
 # --- the steps-1-2 corollary: the auto pass now finishes step 3 --------------
 
 
-def _steps_one_and_two_box(monkeypatch, tmp_path):
-    """Stage a roleful box that has completed ladder steps 1 and 2, NOT step 3."""
-    import jasper.route.ring_assets as ra
-    from tests.test_composite_ring_arm_enabling import _composite_active_2way
-    from tests.test_fanin_coupling_reconcile import force_ring_gates_pass
-    from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
-
-    force_ring_gates_pass(monkeypatch)
-
-    _stage_box(
-        tmp_path,
-        monkeypatch,
-        graph_yaml=_graph_yaml(
-            capture_device=RING_CAPTURE_DEVICE,
-            playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-            fmt="S32_LE",
-        ),
-    )
-    monkeypatch.setattr(
-        "jasper.audio_routes.output_topology_store.load_output_topology_strict", _composite_active_2way
-    )
-    monkeypatch.setattr(
-        "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",
-        lambda *a, **k: None,
-    )
-
-    outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text(
-        f"{OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR}=1\n", encoding="utf-8"
-    )
-    monkeypatch.setattr("jasper.platform.env_load.OUTPUTD_ENV_PATH", str(outputd_env))
-
-    conf_d = tmp_path / "60-jts-ring.conf"
-    conf_d.write_text(
-        "pcm.jts_ring_capture {\n    format S32_LE\n}\n"
-        "pcm.jts_ring_playback {\n    format S32_LE\n}\n"
-        f"pcm.{ring_conf.RING_ACTIVE_CONF_PCM} {{\n"
-        "    format S32_LE\n    channels 4\n}\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(ra, "RING_CONF_D", str(conf_d))
-
-
 # --- the two proven arms (§4.7, owner ruling §12 decision 1) -----------------
 
 

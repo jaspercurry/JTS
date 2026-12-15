@@ -16,7 +16,6 @@ import logging
 import re
 from contextlib import nullcontext
 from http import HTTPStatus
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -782,41 +781,6 @@ def test_service_start_restores_the_fader_a_killed_run_left(
 # ---------------------------------------------------------------------------
 # P4 auto-revert wiring (the verify-upload handler → session.auto_revert).
 # ---------------------------------------------------------------------------
-
-
-class _FakeSession:
-    """Minimal stand-in for the auto-revert helper: it exposes just the
-    verdict accessor and an async auto_revert that records the target."""
-
-    def __init__(self, verdict: str | None, config_dir: Path) -> None:
-        self._verdict = verdict
-        self.cfg = SimpleNamespace(config_dir=config_dir)
-        self.revert_calls: list[str | None] = []
-
-    @property
-    def acceptance_verdict(self) -> str | None:
-        return self._verdict
-
-    async def auto_revert(self, camilla_set_config, *, target_config_path=None):
-        self.revert_calls.append(target_config_path)
-        # A real revert flips to IDLE; the fake just reports it acted.
-        return True
-
-
-def _patch_no_op_camilla(monkeypatch) -> None:
-    class _FakeCam:
-        async def set_config_file_path(self, path, *, best_effort=False):
-            return True
-
-        async def get_config_file_path(self, *, best_effort=False):
-            return "/etc/camilladsp/outputd-cutover.yml"
-
-    monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: _FakeCam())
-    # Resolve target without touching the topology-aware carrier.
-    async def resolve(_sess, _cam):
-        return Path("/etc/camilladsp/no-room.yml")
-
-    monkeypatch.setattr(correction_handlers, "_resolve_reset_target_async", resolve)
 
 
 class _RecordingCam:

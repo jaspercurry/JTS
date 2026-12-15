@@ -94,13 +94,6 @@ def _subwoofer_topology() -> OutputTopology:
     return OutputTopology.from_mapping(raw)
 
 
-def _invalid_passive_topology() -> OutputTopology:
-    raw = _passive_topology().to_dict()
-    raw["topology_id"] = "invalid_passive_stereo"
-    raw["speaker_groups"][1]["channels"][0]["physical_output_index"] = 0
-    return OutputTopology.from_mapping(raw)
-
-
 def _save_topology(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, topology) -> Path:
     path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(path))

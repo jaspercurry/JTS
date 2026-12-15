@@ -65,33 +65,6 @@ class _FakeCoordinator:
 # ---------- Spotify reader -------------------------------------------------
 
 
-class _FakeHTTPResponse:
-    def __init__(self, status_code: int = 200, content: bytes = b"{}", json_data: dict | None = None) -> None:
-        self.status_code = status_code
-        self.content = content
-        self._json = json_data or {}
-
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
-
-    def json(self) -> dict:
-        return self._json
-
-
-class _FakeHTTPClient:
-    def __init__(self, response) -> None:
-        self._response = response
-        self.calls: list[str] = []
-
-    async def get(self, url):
-        self.calls.append(url)
-        return self._response
-
-    async def aclose(self) -> None:
-        return None
-
-
 async def test_read_spotify_percent_maps_raw_to_pct(tmp_path):
     """librespot reports volume as raw 0-65535 (16-bit) in the state
     file written by --onevent. Observer maps to 0-100 percent."""

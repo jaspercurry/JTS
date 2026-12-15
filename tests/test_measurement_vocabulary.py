@@ -193,14 +193,6 @@ def _html_rendered_text(source: str) -> list[str]:
     ]
 
 
-def _excerpt(literal: str) -> str:
-    """A readable pointer at the offending word, not the whole page template."""
-    match = PHONE_WORD_RE.search(literal)
-    assert match is not None
-    flat = " ".join(literal[max(0, match.start() - 70) : match.end() + 70].split())
-    return f"…{flat}…"
-
-
 def _readable_strings(name: str) -> list[str]:
     """Everything this guard can read out of ``name``, per its extension."""
     source = (_REPO / name).read_text(encoding="utf-8")
@@ -209,21 +201,6 @@ def _readable_strings(name: str) -> list[str]:
     if name.endswith(".html"):
         return _html_rendered_text(source)
     return _js_string_literals(source)
-
-
-def _offending_excerpts(name: str) -> list[str]:
-    """Every un-exempt standalone "phone" in what ``name`` shows a household."""
-    literals = _readable_strings(name)
-    offenders = []
-    for literal in literals:
-        if literal in ALLOWED_PHONE_LITERALS:
-            continue
-        residue = literal
-        for fragment in ALLOWED_PHONE_FRAGMENTS:
-            residue = residue.replace(fragment, " ")
-        if PHONE_WORD_RE.search(residue):
-            offenders.append(_excerpt(residue))
-    return offenders
 
 
 # --- The guards ---------------------------------------------------------------

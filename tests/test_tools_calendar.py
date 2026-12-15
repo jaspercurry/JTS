@@ -64,13 +64,6 @@ def _make_clients(monkeypatch, *, accounts=("jasper", "brittany"), service=None)
     ), {}
 
 
-def _tool_by_name(tools, name):
-    for fn in tools:
-        if getattr(fn, "__jasper_tool_name__", fn.__name__) == name:
-            return fn
-    raise AssertionError(f"tool {name!r} not in {[fn.__name__ for fn in tools]}")
-
-
 # --- factory: gates -----------------------------------------------
 
 

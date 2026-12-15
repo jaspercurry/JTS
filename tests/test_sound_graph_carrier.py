@@ -86,25 +86,6 @@ def _real_active_applied_baseline(tmp_path):
     return topology, applied
 
 
-def _write_program_overlay_sources(
-    tmp_path,
-    *,
-    profile: SoundProfile,
-    settings: SoundSettings,
-):
-    preference_path = tmp_path / "sound-profile.json"
-    preference_path.write_text(
-        json.dumps(profile.to_dict()),
-        encoding="utf-8",
-    )
-    settings_path = tmp_path / "sound-settings.json"
-    settings_path.write_text(
-        json.dumps(settings.to_dict()),
-        encoding="utf-8",
-    )
-    return preference_path, settings_path
-
-
 def _program_bake_yaml() -> str:
     from jasper.active_speaker.camilla_yaml import ACTIVE_PROGRAM_BAKE_SOURCE
 
