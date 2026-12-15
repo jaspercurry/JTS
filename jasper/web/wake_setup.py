@@ -4,54 +4,21 @@
 
 """Microphone + wake page at /assistant/wake/.
 
-The page is backend-driven. `jasper-control` owns the microphone/AEC
-truth, including the user-facing `mic_settings` view model layered over
-the storage/runtime profile ids. Browser JavaScript renders that model
-and posts intent back through the existing proxy routes; it does not
-decide what hardware can safely run.
-
-Three stacked sections, one page:
-
-  1. **Microphone** — compact read-only hardware/capability summary
-     hydrated from `/aec.mic_settings.mic`.
-
-  2. **Echo cancellation** — read-only status, the firmware-update
-     prompt and the chip-AEC commission button.
-
-  3. **Wake word** — wake model picker + sensitivity.
+The page is backend-driven. `jasper-control` owns the microphone/AEC truth,
+including the user-facing `mic_settings` view model layered over the
+storage/runtime profile ids. Browser JavaScript renders that model and posts
+intent back through the proxy routes; it does not decide what hardware can
+safely run.
 
 The model picker and the sensitivity slider write the same
-/var/lib/jasper/wake_model.env so a model save preserves any
-JASPER_WAKE_THRESHOLD the slider wrote, and vice versa. Both kick
-jasper-voice directly.
+/var/lib/jasper/wake_model.env, so a model save preserves any
+JASPER_WAKE_THRESHOLD the slider wrote, and vice versa. wake_model.env is mode
+0644 (path + a number, not a secret) and jasper-voice sources it AFTER
+/etc/jasper/jasper.env so wizard-written values win.
 
-Persistence: wake_model.env at mode 0644 (path + a number, not a
-secret). The jasper-voice systemd unit sources it AFTER
-/etc/jasper/jasper.env so wizard-written values win over operator-
-managed defaults — same pattern as voice_provider.env.
-
-Presentation runs on the canonical design system: the page renders
-through ``canonical_page`` + ``canonical_header`` (app.css from
-/assets/), and its behaviour lives in the ES module at
-deploy/assets/wake/js/main.js (loaded as ``type="module"``). The
-page-specific card / slider / model-picker visuals are in
-deploy/assets/wake/wake.css. There is no inline ``<script>``.
-
-URL surface (after nginx strips the /assistant/wake/ prefix):
-  GET  /                page render
-  GET  /detection.json  proxy jasper-control /aec — includes the
-                        backend-owned mic_settings view model
-  POST /firmware/update proxy jasper-control /aec/firmware/update — start
-                        a required mic firmware update job
-  POST /commission      proxy jasper-control /aec/commission — start the
-                        audible chip-AEC re-measurement oneshot
-  POST /usb-mic         body {enabled: bool} — expose/remove the cleaned mic
-                        as the UAC2 host-input direction
-  POST /usb-mic-leg     body {leg: str} — choose the server-advertised source
-                        sent to the computer microphone
-  POST /sensitivity     body {value: float}  — proxy jasper-control
-                        /aec/threshold on 127.0.0.1:8780
-  POST /save            write wake_model.env + restart voice daemon
+Behaviour lives in deploy/assets/wake/js/main.js; there is no inline
+``<script>``. The sensitivity route proxies jasper-control /aec/threshold on
+127.0.0.1:8780.
 """
 from __future__ import annotations
 
