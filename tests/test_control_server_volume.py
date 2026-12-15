@@ -18,7 +18,7 @@ import jasper.active_speaker.baseline_profile as baseline
 import jasper.active_speaker.setup_status as setup
 from jasper.control.server import _make_handler
 from jasper.output.topology_store import save_output_topology
-from jasper.audio_routes.volume_curve import percent_to_db
+from jasper.volume.volume_curve import percent_to_db
 
 from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import mono_output_topology
@@ -720,10 +720,10 @@ async def test_control_builds_one_router_and_hides_an_empty_one(
     left to `Router.refresh_if_empty`'s rate limit."""
     from unittest.mock import patch, MagicMock
     from jasper.control import volume_ops
-    from jasper.service_state.spotify_router import (
+    from jasper.local_sources.spotify_router import (
         ACCOUNT_OK, ACCOUNT_REVOKED, AccountClient, AccountStatus, BuildResult,
     )
-    from jasper.service_state.accounts import Account
+    from jasper.local_sources.spotify_accounts import Account
 
     monkeypatch.setattr(volume_ops, "_spotify_router", None)
     monkeypatch.setenv("SPOTIFY_CLIENT_ID", "a" * 32)
@@ -751,7 +751,7 @@ async def test_control_builds_one_router_and_hides_an_empty_one(
         )
 
     with patch(
-        "jasper.service_state.spotify_router.build_clients",
+        "jasper.local_sources.spotify_router.build_clients",
         side_effect=fake_build_clients,
     ):
         first = await volume_ops.spotify_router_or_none()

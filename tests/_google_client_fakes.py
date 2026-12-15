@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from jasper.service_state import google_creds as gc
-from jasper.service_state.google_creds import GoogleAccount, GoogleClients, GoogleRegistry
+from jasper.tools import google_creds as gc
+from jasper.tools.google_creds import GoogleAccount, GoogleClients, GoogleRegistry
 
 
 class FakeExecutable:

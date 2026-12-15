@@ -25,7 +25,7 @@ from .untrusted import fence_untrusted
 from .google_errors import api_error, no_account_error, no_credentials_error
 
 if TYPE_CHECKING:
-    from jasper.service_state.google_creds import GoogleClients
+    from jasper.tools.google_creds import GoogleClients
 
 logger = logging.getLogger(__name__)
 

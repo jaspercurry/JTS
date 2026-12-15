@@ -404,7 +404,7 @@ def test_config_import_chain_does_not_require_httpx():
         "import sys\n"
         "sys.modules['httpx'] = None\n"  # makes `import httpx` raise
         "import jasper.voice.config\n"
-        "import jasper.service_state.home_assistant, jasper.transit.bus, jasper.transit.citibike\n"
+        "import jasper.tools.home_assistant_client, jasper.transit.bus, jasper.transit.citibike\n"
         "import jasper.transit.registry\n"
         "print('ok')\n"
     )

@@ -27,7 +27,7 @@ from .config import Config
 from jasper.voice.conversation_history import ConversationStore
 from jasper.platform.watchdog import Heartbeat
 from jasper.tools.timers import Timer, announcement_text
-from jasper.service_state.usage import (
+from jasper.voice.usage import (
     SpendCap,
     UsageStore,
 )

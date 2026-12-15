@@ -17,14 +17,14 @@ from typing import TYPE_CHECKING
 
 from jasper.platform import busctl
 from jasper.bluetooth.bluealsa_probe import active_transport_path
-from jasper.service_state.spotify_router import DEVICES_TIMEOUT_SEC
+from jasper.local_sources.spotify_router import DEVICES_TIMEOUT_SEC
 from jasper.volume.volume_scales import (
     listening_level_to_bt_volume,
     listening_level_to_spotify_percent,
 )
 
 if TYPE_CHECKING:
-    from jasper.service_state.spotify_router import Router
+    from jasper.local_sources.spotify_router import Router
 
 logger = logging.getLogger("jasper.volume_push_sources")
 _bluez_alsa_active_transport_path = partial(active_transport_path, logger)

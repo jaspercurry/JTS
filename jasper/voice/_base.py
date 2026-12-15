@@ -47,7 +47,7 @@ from .session import (
 )
 
 if TYPE_CHECKING:
-    from jasper.service_state.usage import BillableActivityMeter
+    from jasper.voice.usage import BillableActivityMeter
 
 logger = logging.getLogger(__name__)
 

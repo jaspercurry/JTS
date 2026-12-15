@@ -31,9 +31,9 @@ from jasper.platform.control_client import DEFAULT_TIMEOUT, ControlError
 from jasper.measurement_window import voice_lease as voice_measurement
 from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
 from jasper.volume.volume_coordinator import VolumeCoordinator
-from jasper.audio_routes.volume_curve import percent_to_db
+from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_observers import VolumeObserver
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.volume.volume_persistence import VolumePersistence
 
 
 # ---------- maybe_reconcile_camilla ------------------------------------------

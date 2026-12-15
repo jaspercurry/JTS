@@ -31,12 +31,12 @@ from tests.volume_coordinator_fixtures import (
 from jasper.bluetooth import bluealsa_probe
 from jasper.camilla import client as camilla
 from jasper.volume import volume_process
-from jasper.service_state import spotify_router as spotify_router_mod
+from jasper.local_sources import spotify_router as spotify_router_mod
 from jasper.volume import volume_push_sources as vps_mod
-from jasper.service_state.accounts import Account
+from jasper.local_sources.spotify_accounts import Account
 from jasper.control.volume_ops import with_coordinator
 from jasper.platform.control_client import ControlError
-from jasper.service_state.spotify_router import AccountClient, Router
+from jasper.local_sources.spotify_router import AccountClient, Router
 from jasper.local_sources.music_sources import Source
 from jasper.measurement_window import voice_lease as voice_measurement
 from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
@@ -55,8 +55,8 @@ from jasper.camilla.volume_owner import (
     VolumeOwner,
     volume_owner,
 )
-from jasper.service_state.volume_persistence import FIRST_BOOT_DEFAULT_PCT, VolumePersistence
-from jasper.audio_routes.volume_curve import percent_to_db
+from jasper.volume.volume_persistence import FIRST_BOOT_DEFAULT_PCT, VolumePersistence
+from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_state import VolumeState
 from jasper.web import sound_profile_apply
 

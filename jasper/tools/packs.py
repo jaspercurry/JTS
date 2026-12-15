@@ -32,11 +32,11 @@ from .travel_routes import make_travel_routes_tools
 from .weather import make_weather_tools
 
 if TYPE_CHECKING:
-    from jasper.service_state.google_creds import GoogleClients
+    from jasper.tools.google_creds import GoogleClients
     from jasper.tools.google_routes import GoogleRoutesClient
-    from jasper.service_state.home_assistant import HAClient
+    from jasper.tools.home_assistant_client import HAClient
     from jasper.local_sources.renderer import RendererClient
-    from jasper.service_state.spotify_router import Router
+    from jasper.local_sources.spotify_router import Router
     from jasper.tools.timers import TimerScheduler
     from jasper.volume.volume_coordinator import VolumeCoordinator
     from jasper.voice.wake_events import WakeEventStore

@@ -315,16 +315,18 @@ containers = ["jasper"]
 broken_contract_guidance = "A lower layer must not import a higher one, directly or through any chain. grimp counts function-local imports, so deferring the import does not fix it: move the fact into the module that owns it."
 layers = [
   "mux : cli : turntable : web",
+  "voice",
+  "tools",
   "volume",
   "audio_validation",
   "aec",
-  "service_state",
   "route",
+  "local_sources",
   "camilla",
-  "audio_routes : route_latency",
+  "route_latency",
   "chip_aec | peering",
   "output",
-  "device_probe : mics : xvf",
+  "mics : xvf",
   "playback_state",
   "audio_measurement : bass_extension",
   "fanin : identity : net",
@@ -340,23 +342,10 @@ exhaustive_ignores = [
   "bluetooth",
   "control",
   "cues",
-  "local_sources",
   "multiroom",
   "sound",
-  "tools",
   "transit",
   "usbsink",
-  "voice",
-]
-
-[[tool.importlinter.contracts]]
-name = "Service state layers"
-type = "layers"
-containers = ["jasper.service_state"]
-exhaustive = true
-layers = [
-  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : spotify_router : spotify_routing : usage",
-  "oauth_redirect",
 ]
 
 [[tool.importlinter.contracts]]
@@ -385,6 +374,7 @@ layers = [
   "apply : latency : volume_owner",
   "config_contract : stereo_prefix : volume_latch",
   "emit",
+  "volume_floor",
 ]
 
 [[tool.importlinter.contracts]]
@@ -398,6 +388,8 @@ layers = [
   "volume_coordinator",
   "assistant_volume : volume_echo : volume_handoff : volume_measurement_gate : volume_push_sources : volume_reconcile",
   "volume_scales : volume_state : volume_carrier",
+  "volume_persistence",
+  "volume_curve",
 ]
 
 [[tool.importlinter.contracts]]
@@ -416,23 +408,6 @@ source_modules = [
   "jasper.volume.volume_state",
 ]
 forbidden_modules = ["jasper.camilla.client"]
-
-[[tool.importlinter.contracts]]
-name = "Audio routes layers"
-type = "layers"
-containers = ["jasper.audio_routes"]
-exhaustive = true
-layers = [
-  "volume_curve",
-]
-
-[[tool.importlinter.contracts]]
-name = "Audio routes retain route latency rank"
-type = "forbidden"
-source_modules = [
-  "jasper.audio_routes.volume_curve",
-]
-forbidden_modules = ["jasper.route_latency"]
 
 [[tool.importlinter.contracts]]
 name = "Output layers"
@@ -460,6 +435,6 @@ exhaustive = true
 layers = [
   "park_record",
   "restart_broker",
-  "flight_recorder : logging_setup : boot_id",
-  "atomic_io : backoff : biquad : debug_mode : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : status_socket : status_types : systemd : uds : wire : secret_redaction : service_units : shell_env : source_intent_units : systemd_probe : transition_log : volume_floor : watchdog",
+  "account_registry : flight_recorder : logging_setup : boot_id",
+  "atomic_io : backoff : biquad : debug_mode : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : status_socket : status_types : systemd : uds : wire : secret_redaction : service_units : shell_env : source_intent_units : systemd_probe : transition_log : watchdog",
 ]

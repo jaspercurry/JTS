@@ -30,8 +30,8 @@ from .transit_pack import TRANSIT_TOOL_FACTORIES
 
 if TYPE_CHECKING:
     from jasper.local_sources.renderer import RendererClient
-    from jasper.service_state.google_creds import GoogleClients
-    from jasper.service_state.home_assistant import HAClient
+    from jasper.tools.google_creds import GoogleClients
+    from jasper.tools.home_assistant_client import HAClient
     from jasper.tools.timers import TimerScheduler
     from jasper.voice.wake_events import WakeEventStore
     from jasper.tools.weather_client import WeatherClient

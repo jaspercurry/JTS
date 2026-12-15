@@ -127,7 +127,7 @@ def _hostname_label(server: str) -> str:
 
 def _peer_label(props: dict, server: str, full_name: str) -> str:
     """Pick the directory label for a discovered speaker, best-first:
-      1. the `name=` TXT record `jasper.net.control_advert` publishes on
+      1. the `name=` TXT record `jasper.identity.control_advert` publishes on
          `_jasper-control._tcp` (the production path),
       2. the resolved SRV hostname (`jts3.local.` -> `jts3`),
       3. the raw mDNS instance name — a last resort, since the default

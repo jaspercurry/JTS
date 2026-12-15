@@ -5,8 +5,8 @@
 """Google OAuth credential storage + lookup for the per-household-
 member Calendar + Gmail voice tools.
 
-Mirrors `jasper.service_state.accounts` (Spotify multi-user registry) and
-`jasper.service_state.spotify_router.build_clients` (lazy per-account API client
+Mirrors `jasper.local_sources.spotify_accounts` (Spotify multi-user registry) and
+`jasper.local_sources.spotify_router.build_clients` (lazy per-account API client
 construction). One file because Google's surface is smaller than
 Spotify's and a separate router buys nothing.
 
@@ -57,7 +57,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, ClassVar
 
-from jasper.service_state.accounts import RecordRegistry, account_file_stem
+from jasper.platform.account_registry import RecordRegistry, account_file_stem
 from jasper.platform.atomic_io import atomic_write_json
 
 logger = logging.getLogger("jasper.google_creds")

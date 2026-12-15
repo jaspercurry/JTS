@@ -42,7 +42,7 @@ from jasper.local_sources import mux_mode_persistence
 from ...active_speaker.design_draft import DEFAULT_DESIGN_DRAFT_PATH
 from ...sound.profile import PROFILE_PATH
 from ...sound.settings import SETTINGS_PATH
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.volume.volume_persistence import VolumePersistence
 from ...accessories.mic_env import DEFAULT_ACCESSORY_ADAPTER_PLAN_FILE
 from jasper.platform.env_load import (
     GROUPING_ENV_FILE,

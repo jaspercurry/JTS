@@ -44,7 +44,7 @@ from . import (
     system_supervisor,
 )
 from jasper.measurement_window import hold as measurement_hold
-from jasper.playback_state.install_profile import (
+from jasper.identity.install_profile import (
     STREAMBOX_INSTALL_PROFILE,
     Capability,
     install_profile_has_capability,
@@ -55,7 +55,7 @@ from . import reboot_record
 from jasper.platform import restart_broker
 from . import state_aggregate as _state_aggregate
 from . import volume_ops as _volume_ops
-from jasper.audio_routes.volume_curve import percent_to_db
+from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.watchdog import Heartbeat
 from .audio_incidents import IncidentStore

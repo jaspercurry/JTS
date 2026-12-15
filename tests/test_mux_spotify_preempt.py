@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from jasper.service_state import spotify_router
+from jasper.local_sources import spotify_router
 from jasper.mux import Mux, Source
-from jasper.service_state.spotify_router import Router
+from jasper.local_sources.spotify_router import Router
 
 
 @pytest.fixture

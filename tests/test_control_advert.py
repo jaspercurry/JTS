@@ -14,7 +14,7 @@ from xml.dom import minidom
 import pytest
 
 from jasper.net import avahi_service
-from jasper.net import control_advert as ca
+from jasper.identity import control_advert as ca
 from tests._log_events import event_records
 
 _REPO = Path(__file__).resolve().parent.parent
