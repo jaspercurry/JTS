@@ -14,7 +14,7 @@ import time
 from collections.abc import Mapping
 from typing import Any, Callable
 
-from jasper.service_state import home_assistant
+from jasper.tools import home_assistant_client as home_assistant
 from jasper.platform.json_fields import json_fingerprint
 from jasper.platform.log_event import log_event
 

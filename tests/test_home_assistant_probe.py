@@ -8,8 +8,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
-import jasper.service_state.home_assistant as ha_mod
-from jasper.service_state.home_assistant import HAClient, probe_status
+import jasper.tools.home_assistant_client as ha_mod
+from jasper.tools.home_assistant_client import HAClient, probe_status
 from tests._log_events import event_fields, event_records
 
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
 from typing import Any, Literal
 
-from jasper.service_state import home_assistant as _ha_env
+from jasper.tools import home_assistant_client as _ha_env
 from jasper.service_state import volume_persistence as _volume_persistence
 from jasper.service_state.accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
@@ -30,12 +30,12 @@ from jasper.voice.assistant_loudness import (
     DEFAULT_PROFILE_PATH as DEFAULT_ASSISTANT_LOUDNESS_PROFILE_PATH,
 )
 from ..identity.speaker_name import runtime_name as _speaker_runtime_name
-from jasper.service_state.google_creds import registry_path as google_registry_path
-from jasper.service_state.google_oauth import resolved_google_redirect_uri
+from jasper.tools.google_creds import registry_path as google_registry_path
+from jasper.tools.google_oauth import resolved_google_redirect_uri
 from ..identity.reader import resolve_hostname
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
-from jasper.service_state.usage import (
+from jasper.voice.usage import (
     DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER,
     DEFAULT_DAILY_SPEND_CAP_USD,
     DEFAULT_USAGE_DB,

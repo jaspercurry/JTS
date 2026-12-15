@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state import google_creds as gc
-from jasper.service_state.google_creds import (
+from jasper.tools import google_creds as gc
+from jasper.tools.google_creds import (
     GoogleAccount,
     GoogleClients,
     GoogleRegistry,

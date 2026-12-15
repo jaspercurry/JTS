@@ -33,14 +33,14 @@ from jasper.service_state.accounts import ACCOUNT_NAME_PATTERN, valid_account_na
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import GOOGLE_CREDENTIALS_ENV_PATH as CREDS_FILE
-from jasper.service_state.google_creds import (
+from jasper.tools.google_creds import (
     GOOGLE_SCOPES,
     GoogleAccount,
     GoogleRegistry,
     default_token_path_for,
     save_token,
 )
-from jasper.service_state.google_oauth import resolved_google_redirect_uri
+from jasper.tools.google_oauth import resolved_google_redirect_uri
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 from ._common import (

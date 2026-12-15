@@ -17,7 +17,7 @@ from .untrusted import fence_untrusted
 from .google_errors import api_error, no_account_error, no_credentials_error
 
 if TYPE_CHECKING:
-    from jasper.service_state.google_creds import GoogleClients
+    from jasper.tools.google_creds import GoogleClients
 
 
 # Cap on items per response. Voice output is slow (~3 words/second) and

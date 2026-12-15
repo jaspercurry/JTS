@@ -41,7 +41,7 @@ from jasper.camilla.client import primary_controller
 
 from jasper.service_state.accounts import registry_path as spotify_registry_path
 from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH, VOICE_PROVIDER_ENV_PATH
-from jasper.service_state.google_creds import registry_path as google_registry_path
+from jasper.tools.google_creds import registry_path as google_registry_path
 from ..platform import systemd as _systemd
 from . import (
     google_setup,

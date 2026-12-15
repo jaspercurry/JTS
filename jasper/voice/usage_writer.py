@@ -13,7 +13,7 @@ import time
 import uuid
 
 from jasper.platform.log_event import log_event
-from jasper.service_state.usage import (
+from jasper.voice.usage import (
     AggregateUsageReader, Pricing, UsageStore, UNRECORDED_SESSION,
     USAGE_READS, UsageRow, household_usage_reader,
 )

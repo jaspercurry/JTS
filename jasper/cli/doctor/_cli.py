@@ -36,7 +36,7 @@ from jasper.platform.log_event import render_logfmt
 from jasper.platform.secret_redaction import redact_secrets
 from ...identity.speaker_name import runtime_name as _speaker_runtime_name
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
-from jasper.service_state.usage import DEFAULT_USAGE_DB
+from jasper.voice.usage import DEFAULT_USAGE_DB
 
 from ._evidence import PROBES_NOT_RUN, evidence
 from ._harness import run_async
