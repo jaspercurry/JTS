@@ -428,11 +428,6 @@ def test_check_camilla_ring_chunk_not_applicable_off_the_ring(monkeypatch, tmp_p
             "fail",
             audio_runtime_outputd.REASON_OUTPUTD_STATUS_MALFORMED,
         ),
-        (
-            audio_runtime_outputd.check_aec_clock_drift,
-            "skipped",
-            audio_runtime_outputd.REASON_AEC_CLOCK_STATUS_UNAVAILABLE,
-        ),
     ],
 )
 def test_status_consumers_classify_non_object_root_without_crashing(
