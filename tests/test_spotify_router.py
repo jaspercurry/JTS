@@ -512,37 +512,7 @@ def test_router_refresh_if_empty_propagates_statuses_even_when_clients_still_emp
     assert r.statuses[0].state == ACCOUNT_REVOKED
 
 
-# --- build_router (shared Registry.load -> migrate -> build_clients -> Router) ---
-
-
-def test_build_router_migrates_legacy_cache_before_building_clients(
-    tmp_path, monkeypatch,
-):
-    """Migration runs before build_clients, so a legacy single cache
-    becomes the "default" account build_clients then builds a client
-    for."""
-    from jasper.service_state import accounts as accounts_mod
-    from jasper.service_state.spotify_router import BuildResult, build_router
-
-    monkeypatch.setattr(accounts_mod, "DEFAULT_CACHE_DIR", str(tmp_path / "caches"))
-    legacy_cache = tmp_path / ".spotify-cache"
-    legacy_cache.write_text('{"access_token": "xyz"}')
-    seen_account_names: list[str] = []
-
-    def fake_build_clients(registry, *, client_id, redirect_uri):
-        seen_account_names.extend(a.name for a in registry.accounts)
-        return BuildResult(clients={}, statuses=[], default_name=registry.default_name)
-
-    monkeypatch.setattr("jasper.service_state.spotify_router.build_clients", fake_build_clients)
-    router = build_router(
-        client_id="cid",
-        redirect_uri="http://127.0.0.1/callback",
-        accounts_path=str(tmp_path / "accounts.json"),
-        cache_path=str(legacy_cache),
-    )
-    assert seen_account_names == ["default"]
-    assert router.default_name == "default"
-    assert router.rebuild_fn is None
+# --- build_router (shared Registry.load -> build_clients -> Router) ---
 
 
 def test_build_router_with_registry_skips_reload(monkeypatch):

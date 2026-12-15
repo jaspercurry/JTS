@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from jasper.service_state import home_assistant as _ha_env
 from jasper.service_state import volume_persistence as _volume_persistence
-from jasper.service_state.accounts import legacy_cache_path, registry_path
+from jasper.service_state.accounts import registry_path
 from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import VOICE_PROVIDER_ENV_PATH, parse_bool_value
 from jasper.playback_state.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
@@ -341,8 +341,6 @@ def _parse_spotify_env(hostname: str) -> dict[str, Any]:
         spotify_client_id=_env("SPOTIFY_CLIENT_ID"),
         # Manual mode uses http://127.0.0.1:8888/callback, Spotify's loopback exception.
         spotify_redirect_uri=resolved_spotify_redirect_uri(),
-        # See jasper.service_state.accounts.maybe_migrate_legacy for the one-shot migration.
-        spotify_cache_path=legacy_cache_path(),
         # The speaker wizard name also sets librespot's name; device matching
         # uses a case-insensitive substring of sp.devices()[].name.
         spotify_device_name=_speaker_runtime_name(),
@@ -572,7 +570,6 @@ class Config:
 
     spotify_client_id: str
     spotify_redirect_uri: str
-    spotify_cache_path: str
     spotify_device_name: str
     spotify_accounts_path: str
     spotify_setup_url: str
