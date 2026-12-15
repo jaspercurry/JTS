@@ -18,7 +18,7 @@ from typing import Any
 
 from jasper.platform.log_event import log_event
 
-from jasper.service_state.wake_events import make_event_id
+from jasper.voice.wake_events import make_event_id
 from .wake_telemetry import WakeTelemetry
 
 logger = logging.getLogger(__name__)

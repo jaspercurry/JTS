@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Any, cast
 
-from jasper.service_state import wake_models
+from jasper.voice import wake_models
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
 from jasper.audio_routes.usb_mic import (

@@ -211,8 +211,8 @@ def pyproject_requirement_urls(path: Path) -> set[str]:
 
 def registry_urls() -> set[str]:
     sys.path.insert(0, str(ROOT))
-    from jasper.service_state.wake_models import REGISTRY as WAKE_REGISTRY
-    from jasper.service_state.wake_models import OPENWAKEWORD_ASSETS
+    from jasper.voice.wake_models import REGISTRY as WAKE_REGISTRY
+    from jasper.voice.wake_models import OPENWAKEWORD_ASSETS
 
     urls: set[str] = set()
     for entry in WAKE_REGISTRY:
@@ -339,8 +339,8 @@ def _validate_model_registries(
     errors: list[str],
 ) -> None:
     sys.path.insert(0, str(root))
-    from jasper.service_state.wake_models import REGISTRY as WAKE_REGISTRY
-    from jasper.service_state.wake_models import OPENWAKEWORD_ASSETS
+    from jasper.voice.wake_models import REGISTRY as WAKE_REGISTRY
+    from jasper.voice.wake_models import OPENWAKEWORD_ASSETS
 
     artifacts = iter_artifacts(data)
     for entry in WAKE_REGISTRY:

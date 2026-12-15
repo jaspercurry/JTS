@@ -52,7 +52,7 @@ from .input_policy import (
     validate_openai_noise_reduction,
 )
 from jasper.service_state.wake_ports import DEFAULT_AEC_ON_PORT, DEFAULT_AEC_UDP_HOST
-from jasper.service_state.wake_events import (
+from jasper.voice.wake_events import (
     DEFAULT_MAX_AUDIO_BYTES as DEFAULT_WAKE_EVENTS_MAX_AUDIO_BYTES,
 )
 from jasper.platform.paths import SOUNDS_DIR, WAKE_EVENTS_DIR
@@ -202,7 +202,7 @@ def _parse_provider_env(
 
 def _parse_wake_input_env() -> dict[str, Any]:
     return dict(
-        # See jasper/service_state/wake_models.py for the picker and install assets.
+        # See jasper/voice/wake_models.py for the picker and install assets.
         # The fallback is a required hash-checked openWakeWord package asset.
         wake_model=_env("JASPER_WAKE_MODEL", "hey_jarvis"),
         wake_threshold=_env_float("JASPER_WAKE_THRESHOLD", 0.3),
@@ -233,7 +233,7 @@ def _parse_wake_input_env() -> dict[str, Any]:
             "JASPER_WAKE_EVENTS_DIR",
             WAKE_EVENTS_DIR,
         ),
-        # See jasper/service_state/wake_events.py for retention-cap sizing.
+        # See jasper/voice/wake_events.py for retention-cap sizing.
         wake_events_max_audio_bytes=_env_int(
             "JASPER_WAKE_EVENTS_MAX_AUDIO_BYTES",
             DEFAULT_WAKE_EVENTS_MAX_AUDIO_BYTES,

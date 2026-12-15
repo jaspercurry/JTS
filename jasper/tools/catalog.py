@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from jasper.service_state.google_creds import GoogleClients
     from jasper.service_state.home_assistant import HAClient
     from jasper.service_state.timers import TimerScheduler
-    from jasper.service_state.wake_events import WakeEventStore
+    from jasper.voice.wake_events import WakeEventStore
     from jasper.service_state.weather import WeatherClient
     from jasper.transit.citibike import CitiBikeClient
     from jasper.volume.volume_coordinator import VolumeCoordinator

@@ -17,8 +17,8 @@ import pytest
 from tests._log_events import event_fields
 
 from jasper.platform import atomic_io
-from jasper.service_state import wake_events
-from jasper.service_state.wake_events import (
+from jasper.voice import wake_events
+from jasper.voice.wake_events import (
     DEFAULT_MAX_AUDIO_BYTES,
     ROLLED_OFF_SENTINEL,
     SAMPLE_RATE_HZ,
@@ -664,7 +664,7 @@ async def test_retention_marks_dtln_path_as_rolled_off(tmp_path: Path):
         assert row["audio_dtln_path"] == ROLLED_OFF_SENTINEL, (
             "audio_dtln_path still points at the deleted file; the "
             "sentinel update missed the third leg. Check "
-            "_mark_audio_rolled_off in jasper/service_state/wake_events.py."
+            "_mark_audio_rolled_off in jasper/voice/wake_events.py."
         )
         # Second event keeps its real paths
         row2 = await s.get_event("evt-2")

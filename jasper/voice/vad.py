@@ -9,8 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
-from jasper.service_state.openwakeword_guard import ensure_openwakeword_import_safe
-from jasper.service_state.wake_models import required_openwakeword_assets
+from jasper.voice.openwakeword_guard import ensure_openwakeword_import_safe
+from jasper.voice.wake_models import required_openwakeword_assets
 
 logger = logging.getLogger("jasper.vad")
 
@@ -61,8 +61,8 @@ class SpeechVAD:
         # Lazy import — keeps daemon startup fast and avoids loading
         # openwakeword's resources at module-import time in tests.
         filename = _silero_asset_filename()
-        # Must precede the openwakeword import; see jasper/service_state/openwakeword_guard.py.
-        # This module is imported by jasper-voice *after* jasper.service_state.wake, but it is
+        # Must precede the openwakeword import; see jasper/voice/openwakeword_guard.py.
+        # This module is imported by jasper-voice *after* jasper.voice.wake, but it is
         # also constructible on its own — the guard belongs here, not in
         # whatever happened to be imported first.
         ensure_openwakeword_import_safe()
