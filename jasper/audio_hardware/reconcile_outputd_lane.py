@@ -17,7 +17,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from jasper.fanin.coupling import (
-    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR,
     OUTPUTD_RING_PATH_ENV_VAR,
     RING_ACTIVE_PLAYBACK_DEVICE,
@@ -170,9 +169,7 @@ def apply_audio_runtime_env(run: Pass) -> bool:
     # content lane; the pass is marked degraded below.
     except Exception:  # noqa: BLE001
         content_format = ""
-    # Retired key: it only ever held outputd's own default. Remove after both
-    # speakers ran one reconcile pass on this build.
-    prelude: list[EnvAction] = [(OUTPUTD_CONTENT_BRIDGE_ENV_VAR, None)]
+    prelude: list[EnvAction] = []
     if content_format:
         prelude.append(("JASPER_OUTPUTD_CONTENT_FORMAT", content_format))
     else:
