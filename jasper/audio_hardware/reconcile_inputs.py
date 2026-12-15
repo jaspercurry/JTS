@@ -15,7 +15,7 @@ from jasper.device_probe import usbgadget
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
 
-from . import config_txt, usb_port_role
+from jasper.output import config_txt, usb_port_role
 
 if TYPE_CHECKING:
     from .reconcile import Pass

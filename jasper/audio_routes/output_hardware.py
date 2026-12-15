@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
-from jasper.audio_hardware.dac import (
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE,
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH,
@@ -29,8 +29,8 @@ from jasper.audio_hardware.dac import (
     by_id as _dac_profile_by_id,
     label_for as _dac_label_for,
 )
-from jasper.audio_hardware.hat_eeprom import HatEeprom
-from jasper.audio_hardware.usb_port_role import (
+from jasper.output.hat_eeprom import HatEeprom
+from jasper.output.usb_port_role import (
     UsbPortRoleState,
     resolve_system_usb_port_role,
 )

@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from jasper.audio_hardware.dac import by_id as _dac_by_id
+from jasper.output.dac import by_id as _dac_by_id
 from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.platform.json_fields import issue as _issue
 from jasper.audio_routes.output_topology import (

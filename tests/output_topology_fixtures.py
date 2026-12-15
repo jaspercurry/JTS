@@ -4,7 +4,7 @@
 
 """Shared topology declarations and observed hardware inputs."""
 
-from jasper.audio_hardware.dac import (
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
 )
