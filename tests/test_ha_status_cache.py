@@ -8,7 +8,7 @@ import logging
 import subprocess
 import time
 
-from jasper.service_state import home_assistant
+from jasper.tools import home_assistant_client as home_assistant
 from jasper.control import ha_status_cache
 from jasper.control.ha_status_cache import HomeAssistantStatusCache
 

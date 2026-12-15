@@ -46,9 +46,9 @@ from ..cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
     VOICE_NOT_SET_UP_CUE_SLUG,
 )
-from jasper.service_state.google_creds import GoogleClients, build_google_clients
+from jasper.tools.google_creds import GoogleClients, build_google_clients
 from jasper.tools.google_routes import build_google_routes_client
-from jasper.service_state.home_assistant import HAClient, build_ha_client
+from jasper.tools.home_assistant_client import HAClient, build_ha_client
 from jasper.identity.install_profile import (
     install_profile_supports_wake_detection,
     read_install_profile,
@@ -63,7 +63,7 @@ from ..tools.tool_prompt_overrides import read_prompt_overrides
 from ..tools.tool_state import read_tool_state
 from ..tools.catalog import DEFAULT_CATALOG_PATH, write_catalog
 from .catalog import provider_by_id, resolve
-from jasper.service_state.usage import (
+from jasper.voice.usage import (
     BillableActivityMeter,
     Pricing,
     SpendCap,

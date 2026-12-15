@@ -10,7 +10,7 @@ from typing import Callable, NamedTuple
 
 import pytest
 
-from jasper.service_state.google_oauth import (
+from jasper.tools.google_oauth import (
     GOOGLE_OAUTH_CALLBACK_BASE,
     resolved_google_redirect_uri,
 )
@@ -49,7 +49,7 @@ PROVIDERS = [
             base="https://jaspercurry.github.io/google-oauth-callback/",
             resolved_uri=resolved_google_redirect_uri,
             env_var="GOOGLE_REDIRECT_URI",
-            owner="jasper/service_state/google_oauth.py",
+            owner="jasper/tools/google_oauth.py",
         ),
         id="google",
     ),

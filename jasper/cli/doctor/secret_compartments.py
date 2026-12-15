@@ -40,10 +40,10 @@ from jasper.platform.env_load import (
     SPOTIFY_CREDENTIALS_ENV_PATH,
     GOOGLE_ROUTES_ENV_PATH as GOOGLE_ROUTES_SECRET_FILE,
 )
-from jasper.service_state.home_assistant import HA_ENV_FILE
+from jasper.tools.home_assistant_client import HA_ENV_FILE
 from ...voice.provider_state import KEYS_FILE
-from jasper.service_state.google_creds import DEFAULT_TOKEN_DIR as GOOGLE_DEFAULT_TOKEN_DIR
-from jasper.service_state.google_creds import registry_path as google_registry_path
+from jasper.tools.google_creds import DEFAULT_TOKEN_DIR as GOOGLE_DEFAULT_TOKEN_DIR
+from jasper.tools.google_creds import registry_path as google_registry_path
 from . import privsep
 from ._registry import doctor_check
 from ._shared import CheckResult, systemctl_unavailable_result

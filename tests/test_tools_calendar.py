@@ -16,8 +16,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from jasper.service_state import google_creds as gc
-from jasper.service_state.google_creds import GoogleAccount, GoogleClients, GoogleRegistry
+from jasper.tools import google_creds as gc
+from jasper.tools.google_creds import GoogleAccount, GoogleClients, GoogleRegistry
 from jasper.tools.registry import build_tool
 from jasper.tools.untrusted import UntrustedContentMonitor
 from jasper.tools.untrusted import _FENCE_CLOSE, _FENCE_TAG  # fence markers for adversarial asserts
