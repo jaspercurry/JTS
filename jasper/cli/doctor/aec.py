@@ -38,6 +38,7 @@ from ...aec.bridge_telemetry import (
     BRIDGE_STATS_SCHEMA_VERSION,
     RMS_LOG_INTERVAL_SEC,
     RMS_WINDOW_HISTORY,
+    bridge_stats_freshness,
     read_bridge_stats,
 )
 from ._evidence import evidence
@@ -529,10 +530,6 @@ _AEC_REF_SILENT_THRESHOLD = 50
 # is not diluted by older history.
 _AEC_RMS_WINDOW_SPAN_SEC = RMS_WINDOW_HISTORY * RMS_LOG_INTERVAL_SEC
 
-# The bridge rewrites its stats snapshot every 0.5 s. A snapshot older than
-# this belongs to a stopped/wedged writer.
-_BRIDGE_STATS_FRESH_SEC = 30.0
-
 # A bridge younger than this has not necessarily bound its receiver yet.
 _AEC_REFERENCE_INPUT_STARTUP_GRACE_SEC = 10.0
 # outputd publishes a 20 ms reference frame continuously, so a gap this long
@@ -683,10 +680,11 @@ def _assess_aec_reference_input_from_stats(
             "reference_input.process_age_ms exceeds the same-boot monotonic snapshot",
             REASON_REF_CONTRACT_PROCESS_AGE_EXCEEDS_SNAPSHOT,
         )
-    if snapshot_age_sec > _BRIDGE_STATS_FRESH_SEC:
+    freshness = bridge_stats_freshness(stats, current_monotonic_sec)
+    if freshness.state == "stale":
         return fail_contract(
             f"stats writer has not advanced for {snapshot_age_sec:.2f}s "
-            f"(limit {_BRIDGE_STATS_FRESH_SEC:g}s)",
+            f"(limit {freshness.stale_sec:g}s)",
             REASON_REF_STATS_WRITER_STALE,
         )
 

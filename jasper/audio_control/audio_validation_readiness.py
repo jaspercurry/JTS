@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import os
 import socket
+import time
 from datetime import datetime
 from typing import Any, Mapping
 
+from jasper.aec.bridge_telemetry import bridge_stats_freshness
 from jasper.audio_resources import audio_validation_artifacts as artifacts
 from jasper.platform.env_load import parse_env_file
 from jasper.platform.service_units import (
@@ -254,10 +256,12 @@ def _bridge_stats_check(
     counters = stats.get("counters")
     if not isinstance(counters, Mapping):
         return _check("unknown", summary="AEC bridge stats snapshot has no counters.")
-    updated = stats.get("updated_epoch_sec")
-    age_sec = None
-    if isinstance(updated, (int, float)):
-        age_sec = max(0.0, now.timestamp() - float(updated))
+    # Judged at `now`, not at call time: the hardware run judges its first
+    # sample again after the observe window.
+    freshness = bridge_stats_freshness(
+        stats, time.monotonic() - (time.time() - now.timestamp()),
+    )
+    age_sec = freshness.age_sec
     queue_drops = counters.get("queue_drops")
     udp_drops = counters.get("udp_send_drops_by_leg")
     ref_starved = int(counters.get("ref_starved_frames", 0) or 0)
@@ -269,7 +273,7 @@ def _bridge_stats_check(
         "udp_send_drops_by_leg": udp_drops if isinstance(udp_drops, dict) else None,
         "packets_sent_by_leg": counters.get("packets_sent_by_leg"),
     }
-    if age_sec is not None and age_sec > 10:
+    if freshness.state == "stale":
         return _check("warn", summary="AEC bridge stats are stale.", observed=observed)
     drop_total = ref_starved
     for group in (queue_drops, udp_drops):

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from jasper.aec.bridge_telemetry import BRIDGE_STATS_SCHEMA_VERSION
+from jasper.aec.bridge_telemetry import BRIDGE_STATS_SCHEMA_VERSION, BRIDGE_STATS_STALE_SEC
 from jasper.chip_aec import health as chip_aec_health
 from jasper.runtime_config.audio_profile_state import MicProbe, RuntimeAecEnv
 from jasper.cli.doctor import _evidence, aec
@@ -732,12 +732,10 @@ def test_check_reference_freshness_and_content(
 @pytest.mark.parametrize(
     ("snapshot_age_sec", "reason"),
     [
-        # Under the 30s writer-freshness limit: the snapshot itself is
-        # trusted, so this is a genuinely stale RECEIVER, not a malformed
-        # writer.
-        (29.0, "REASON_REF_RECEIVER_STALE"),
-        # Past the limit: the snapshot itself can no longer be trusted.
-        (31.0, "REASON_REF_STATS_WRITER_STALE"),
+        # Inside the writer-freshness limit the snapshot is trusted, so this
+        # is a stale RECEIVER, not a stale writer.
+        (BRIDGE_STATS_STALE_SEC - 0.5, "REASON_REF_RECEIVER_STALE"),
+        (BRIDGE_STATS_STALE_SEC + 0.5, "REASON_REF_STATS_WRITER_STALE"),
     ],
     ids=["receiver-stale", "writer-stale"],
 )
@@ -752,7 +750,7 @@ def test_check_declared_schema_never_ages_from_fail_into_a_skip(
         tmp_path,
         stats=_reference_input_stats(
             snapshot_age_sec=snapshot_age_sec,
-            last_frame_age_ms=100,
+            last_frame_age_ms=1_000,
         ),
     )
 
