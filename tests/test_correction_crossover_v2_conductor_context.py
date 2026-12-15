@@ -29,7 +29,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import (
 from jasper.active_speaker import excitation_safety_plan as excitation_safety_plan_mod
 from jasper.active_speaker.tone_plan import load_active_speaker_preset
 from jasper.active_speaker.profile import ActiveSpeakerPreset, DRIVER_ROLES_BY_WAY
-from jasper.audio_hardware.dac import HIFIBERRY_DAC8X
+from jasper.output.dac import HIFIBERRY_DAC8X
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.audio_routes.output_topology import (

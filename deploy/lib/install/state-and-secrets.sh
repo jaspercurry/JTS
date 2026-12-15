@@ -59,8 +59,6 @@ ensure_state_dir() {
 # group-readable. Only the known group-shared, multi-writer state is touched.
 # Fresh installs no-op (the files don't exist until a daemon first creates them).
 heal_shared_state_modes() {
-    # An old build could revive this stale preview after a rollback.
-    rm -f "${STATE_DIR}/active_speaker_crossover_preview.json"
     local group_line jasper_gid base sidecar web_uid
     group_line="$(getent group jasper 2>/dev/null || true)"
     [[ -n "${group_line}" ]] || return 0
@@ -307,7 +305,6 @@ reassert_intsecrets_compartment_perms() {
 
     local new_ha="${INTSECRETS_DIR}/home_assistant.env"
     local new_spotify_creds="${INTSECRETS_DIR}/spotify_credentials.env"
-    local new_legacy_cache="${INTSECRETS_DIR}/.spotify-cache"
     local new_spotify="${INTSECRETS_DIR}/spotify"
 
     # (Re-)assert the tree layout + perms. The recursive chown repairs anything
@@ -319,7 +316,6 @@ reassert_intsecrets_compartment_perms() {
     chown -R root:jasper-intsecrets "${INTSECRETS_DIR}" 2>/dev/null || true
     chmod 0640 "${new_ha}" 2>/dev/null || true
     chmod 0640 "${new_spotify_creds}" 2>/dev/null || true
-    chmod 0640 "${new_legacy_cache}" 2>/dev/null || true
     chmod 0640 "${new_spotify}/accounts.json" 2>/dev/null || true
     find "${new_spotify}/caches" -type f -name '*.json' \
         -exec chmod 0640 {} + 2>/dev/null || true

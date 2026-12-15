@@ -13,7 +13,7 @@ import pytest
 from jasper.service_state import audio_runtime_settings as audio_settings
 from jasper.route import plan as audio_plan
 from jasper.route import transport_coherence
-from jasper.audio_hardware.dac import (
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     HIFIBERRY_DAC8X_ID,
 )

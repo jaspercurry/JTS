@@ -10,15 +10,16 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_hardware import dac, output_probe
-from jasper.audio_hardware.hat_eeprom import HatEeprom
+from jasper.audio_hardware import output_probe
+from jasper.output import dac
+from jasper.output.hat_eeprom import HatEeprom
 from jasper.audio_hardware.output_probe import (
     parse_aplay_listing,
     probe_aplay_listing,
     probe_system_cards,
 )
 import jasper.cli.output_hardware as output_hardware_cli
-from jasper.audio_hardware.dac import APPLE_USB_C_DONGLE_ID
+from jasper.output.dac import APPLE_USB_C_DONGLE_ID
 from jasper.audio_routes.output_hardware import (
     OutputHardwareState,
     classify_output_cards,

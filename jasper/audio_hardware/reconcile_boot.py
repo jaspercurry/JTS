@@ -28,7 +28,7 @@ def reconcile_i2s_hat_boot(run: Pass, logger: logging.Logger) -> None:
     ``__main__``, so the boot role events are logged through it."""
     # lazy: patch target — the tests replace it on the source module, which
     # only a per-call import sees.
-    from jasper.audio_hardware.usb_port_role import (
+    from jasper.output.usb_port_role import (
         reconcile_boot_config, boot_role_events,
     )
 
