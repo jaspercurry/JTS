@@ -9,10 +9,10 @@ from dataclasses import replace
 import pytest
 
 from jasper.audio_routes import output_topology as output_topology_mod
-from jasper.audio_routes import output_topology_evaluation
+from jasper.output import topology_evaluation as output_topology_evaluation
 from jasper.output import dac
 from jasper.output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputHardwareState,
 )
 from jasper.audio_routes.output_topology import (

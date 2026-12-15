@@ -854,7 +854,7 @@ def test_the_active_endpoint_remedy_names_the_overlay_check_only_for_an_unrecogn
 ):
     """#2575: the recorded remedy re-emits onto a ring endpoint and converges
     it — neither step has a DAC to drive while none is RECOGNIZED."""
-    from jasper.audio_routes.output_hardware import OutputHardwareState, write_state
+    from jasper.output.classify import OutputHardwareState, write_state
 
     monkeypatch.setenv(
         "JASPER_OUTPUT_HARDWARE_STATE_PATH", str(tmp_path / "output_hardware.json")

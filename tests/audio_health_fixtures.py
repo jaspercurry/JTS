@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from jasper.control.audio_health import compose_audio_health
 from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
-from jasper.audio_routes.output_hardware import OutputHardwareState
+from jasper.output.classify import OutputHardwareState
 from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.audio_routes.output_topology_store import OutputTopologySnapshot
 

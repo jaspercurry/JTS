@@ -447,8 +447,6 @@ layers = [
   "audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : usb_mic",
   "source_intent : volume_curve : output_topology_store",
   "output_topology",
-  "output_topology_evaluation",
-  "output_hardware",
 ]
 
 [[tool.importlinter.contracts]]
@@ -459,8 +457,6 @@ source_modules = [
   "jasper.audio_routes.volume_curve",
   "jasper.audio_routes.output_topology_store",
   "jasper.audio_routes.output_topology",
-  "jasper.audio_routes.output_topology_evaluation",
-  "jasper.audio_routes.output_hardware",
 ]
 forbidden_modules = ["jasper.route_latency"]
 
@@ -470,11 +466,12 @@ type = "layers"
 containers = ["jasper.output"]
 exhaustive = true
 layers = [
+  "classify",
   "usb_port_role",
   "i2s_hat",
   "dac",
   "hat_eeprom",
-  "config_txt : text_property",
+  "config_txt : text_property : topology_evaluation",
 ]
 
 [[tool.importlinter.contracts]]

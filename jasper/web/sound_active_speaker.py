@@ -57,7 +57,7 @@ from jasper.audio_routes.output_topology_store import (
     output_topology_mutation,
     topology_hardware_from_state,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     detected_hardware_adoption_precondition,
     load_state as load_output_hardware_state,
 )

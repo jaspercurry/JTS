@@ -332,7 +332,7 @@ def compose_audio_health(
     """Compose the public, presentation-ready audio-health contract.
 
     ``output_hardware`` is an
-    :class:`~jasper.audio_routes.output_hardware.OutputHardwareState` or ``None``, and
+    :class:`~jasper.output.classify.OutputHardwareState` or ``None``, and
     ``output_topology_snapshot`` is a
     :class:`~jasper.audio_routes.output_topology_store.OutputTopologySnapshot` or ``None``
     (before the sampler's first slow-cadence read) — deliberately the

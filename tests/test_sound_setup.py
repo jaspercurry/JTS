@@ -60,7 +60,7 @@ from jasper.camilla.apply import (
     last_dsp_apply_state,
     record_dsp_apply_state,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
