@@ -31,6 +31,9 @@ def test_tts_envelope_tracks_user_level():
     assert tts_envelope_lufs_for_level(50) == -41.0
     assert tts_envelope_lufs_for_level(100) == -28.0
     assert tts_envelope_lufs_for_level("bad") == -41.0
+    assert tts_envelope_lufs_for_level(250) == tts_envelope_lufs_for_level(100)
+    assert tts_envelope_lufs_for_level(-10) == tts_envelope_lufs_for_level(0)
+    assert tts_envelope_lufs_for_level(None) == tts_envelope_lufs_for_level(50)
 
 
 @pytest.mark.parametrize(
