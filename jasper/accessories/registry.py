@@ -196,7 +196,7 @@ VK01 = RemoteProfile(
 
 # WiiM Voice Remote 2 (BLE HID over GATT).
 #
-# Captured on jts5.local with Linux evdev on 2026-06-25:
+# Captured with Linux evdev:
 #   - Consumer Control: volume, play/pause, next, previous, mute
 #   - Keyboard: input/source as KEY_BACK
 #   - Consumer Control: voice as KEY_SEARCH

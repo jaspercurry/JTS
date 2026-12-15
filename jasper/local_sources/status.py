@@ -320,7 +320,7 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
     usbsink_main_active = unit_active(records_map.get(USBSINK_UNIT))
     # Host-visible audio device presence is the uac2 ALSA card, NOT gadget-unit
     # activity: the composite gadget can outlive audio (it also carries the USB
-    # management network), so its being active no longer implies audio is
+    # management network), so its being active does not imply audio is
     # advertised. The card exists iff the uac2 function is composed.
     usbsink_card_present = uac2_card_present()
     usbsink_starting = unit_activating(records_map.get(USBSINK_UNIT))

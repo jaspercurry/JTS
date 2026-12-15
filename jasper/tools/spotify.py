@@ -279,8 +279,8 @@ async def _resolve_playlist(
     # account's configured-via-web-UI playlists merged with their
     # Spotify library. Configured wins ties (stable sort).
     # Fall back to Spotify-owned catalog search (Discover Weekly,
-    # Release Radar, Daily Mix N) — but per the 2026 API, that
-    # endpoint no longer returns the real Spotify-owned versions
+    # Release Radar, Daily Mix N) — but that endpoint does not
+    # return the real Spotify-owned versions
     # for newly-issued credentials, so the configured map is the
     # only reliable path for those. Kept for the rare account that
     # still has access.

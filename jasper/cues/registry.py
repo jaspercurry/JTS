@@ -40,7 +40,7 @@ class CueDef:
     # Played instead while this cue has no baked WAV of its own — e.g. a
     # cue whose outage announcement needs the very provider it is
     # reporting down, or a newer slug an older install hasn't baked yet.
-    # A never-configured box no longer needs this: build_env_cue_manager
+    # A never-configured box does not need this: build_env_cue_manager
     # bakes every slug with a provider-free chime instead (issue #4814).
     fallback: str | None = None
 

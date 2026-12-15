@@ -65,8 +65,8 @@ logger = logging.getLogger("jasper.google_creds")
 
 # The Google token tree lives in the group-`jasper-secrets` dir (readable only by
 # jasper-voice + jasper-web), NOT under the shared /var/lib/jasper StateDirectory.
-# No legacy tree remains to migrate; reassert_secrets_compartment_perms only
-# re-narrows ownership/modes here on every deploy.
+# reassert_secrets_compartment_perms re-narrows ownership/modes here on every
+# deploy.
 DEFAULT_REGISTRY_PATH = "/var/lib/jasper-secrets/google/accounts.json"
 DEFAULT_TOKEN_DIR = "/var/lib/jasper-secrets/google/tokens"
 
