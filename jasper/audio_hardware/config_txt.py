@@ -35,7 +35,6 @@ _ROLE_LINE_RE = re.compile(
     r"^\s*dtoverlay\s*=\s*dwc2\s*,\s*dr_mode\s*=\s*(host|peripheral)\s*(?:#.*)?$",
     re.IGNORECASE,
 )
-_LEGACY_COMMENT_START = "# JTS install — required for the composite USB gadget"
 
 
 def global_or_all_lines(content: str) -> tuple[str, ...]:
@@ -175,35 +174,6 @@ def _removable_dwc2_line(line: str) -> bool:
     )
 
 
-def _without_legacy_comment(content: str) -> str:
-    """Remove only the contiguous comment paragraph from the old installer.
-
-    The old role directive itself is removed by the ordinary DWC2 pass.  This
-    deliberately refuses a DOTALL pattern: intervening hardware directives
-    can never become part of a migration match.
-    """
-
-    lines = content.splitlines(keepends=True)
-    remove: set[int] = set()
-    for index, line in enumerate(lines):
-        if not line.strip().startswith(_LEGACY_COMMENT_START):
-            continue
-        cursor = index
-        while cursor < len(lines) and lines[cursor].lstrip().startswith("#"):
-            cursor += 1
-        if cursor >= len(lines) or _SECTION_RE.match(lines[cursor]) is None:
-            continue
-        section = _SECTION_RE.match(lines[cursor])
-        if section is None or section.group(1).strip().lower() != "all":
-            continue
-        role_index = cursor + 1
-        while role_index < len(lines) and not lines[role_index].strip():
-            role_index += 1
-        if role_index < len(lines) and _ROLE_LINE_RE.match(lines[role_index]):
-            remove.update(range(index, cursor))
-    return "".join(line for index, line in enumerate(lines) if index not in remove)
-
-
 def _without_managed_role_lines(content: str) -> str:
     lines = content.splitlines(keepends=True)
     output: list[str] = []
@@ -245,8 +215,7 @@ def _without_managed_role_lines(content: str) -> str:
 def render_boot_config(content: str, desired_role: UsbDataRole) -> str:
     if desired_role == "unknown":
         return content
-    cleaned = _without_legacy_comment(content)
-    cleaned = _without_managed_role_lines(cleaned).rstrip()
+    cleaned = _without_managed_role_lines(content).rstrip()
     purpose = (
         "reserve the shared OTG port for output-DAC host mode"
         if desired_role == "host"

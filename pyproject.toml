@@ -391,8 +391,8 @@ containers = ["jasper.audio_control"]
 exhaustive = true
 layers = [
   "audio_validation_hardware_checks",
-  "audio_validation_readiness : transport_coherence",
-  "audio_validation_probes : ring_assets",
+  "audio_validation_readiness",
+  "audio_validation_probes",
   "renderer",
 ]
 
@@ -403,7 +403,9 @@ containers = ["jasper.route"]
 exhaustive = true
 layers = [
   "plan : observe",
-  "correction_latency : outputd_lane",
+  "transport_coherence",
+  "correction_latency : outputd_lane : ring_assets",
+  "ring_wire",
 ]
 
 [[tool.importlinter.contracts]]

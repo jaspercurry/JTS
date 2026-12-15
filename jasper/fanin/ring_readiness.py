@@ -21,7 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from jasper.dsp_control import fanin_coupling
-from jasper.audio_control import ring_assets
+from jasper.route import ring_wire
+from jasper.route import ring_assets
 from jasper.dsp_control import ring_conf
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
 from jasper.camilla.config_contract import (
@@ -358,7 +359,7 @@ def ring_wire_declarations(
             end="CamillaDSP emitted stanzas",
             source="capture_kwargs_for_coupling(shm_ring)",
             ring=RING_B,
-            sample_format=fanin_coupling.content_lane_format_for_coupling(),
+            sample_format=ring_wire.content_lane_format_for_coupling(),
             note="counterfactual: what arming would emit",
             # The coupling's kwargs carry a format and no channel count — this
             # end genuinely has nothing to say on that axis, ever.
@@ -404,7 +405,7 @@ def ring_edge_width_ready(
     """The shm_ring PREFLIGHT gate: do ALL the declaring ends state one wire?
 
     THE INVARIANT. For each ring, ``(sample_format, channels)`` is resolved once
-    per box by ``jasper.dsp_control.fanin_coupling.resolve_ring_wire``, and every end that
+    per box by ``jasper.route.ring_wire.resolve_ring_wire``, and every end that
     declares a geometry must declare exactly that. Any end that cannot ⇒ refuse
     to arm: the gate fails closed and retains applied changes —
     never a fallback (ADR-0100) — naming the end and the value it declared.
@@ -449,7 +450,7 @@ def ring_edge_width_ready(
     if graph is None:
         graph = read_loaded_camilla_graph()
 
-    wire = fanin_coupling.resolve_ring_wire(load_topology_for_wire())
+    wire = ring_wire.resolve_ring_wire(load_topology_for_wire())
     declarations = ring_wire_declarations(
         outputd_text=outputd_text,
         graph=graph,
@@ -538,7 +539,7 @@ def ring_wire_caps_ready() -> tuple[bool, str]:
     armed-skip exists to avoid. The installer records the sha and capability set
     of the ``.so`` it installed (``deploy/lib/install/ring-platform.sh``) and
     this compares that record against the resolved wire's needs — see
-    :func:`jasper.audio_control.ring_assets.ring_ioplug_wire_supported`.
+    :func:`jasper.route.ring_assets.ring_ioplug_wire_supported`.
 
     THE WALK IT CLOSES. The ioplug build degrades to a WARN, so a failed rebuild
     leaves the PREVIOUS ``.so`` installed beside freshly-installed Rust daemons.
@@ -550,7 +551,7 @@ def ring_wire_caps_ready() -> tuple[bool, str]:
     ``jasper-doctor``'s ``ring ioplug provenance`` check reports the state with
     the redeploy remedy first.
     """
-    wire = fanin_coupling.resolve_ring_wire(load_topology_for_wire())
+    wire = ring_wire.resolve_ring_wire(load_topology_for_wire())
     support = ring_assets.ring_ioplug_wire_supported(wire)
     return support.ok, support.detail
 
@@ -565,7 +566,7 @@ def ring_assets_ready() -> tuple[bool, str]:
     retaining applied changes (ADR-0100).
 
     Presence-only; the doctor owns the deep open-probe, and
-    ``jasper.audio_control.ring_assets`` is the SSOT shared with ``check_ring_platform_assets``.
+    ``jasper.route.ring_assets`` is the SSOT shared with ``check_ring_platform_assets``.
     """
     presence = ring_assets.ring_asset_presence()
     if presence.all_present:
@@ -770,7 +771,7 @@ def graph_at_active_ring_endpoint(
             f"playback {RING_ACTIVE_PLAYBACK_DEVICE!r})"
         )
 
-    wire = fanin_coupling.resolve_ring_wire(load_topology_for_wire())
+    wire = ring_wire.resolve_ring_wire(load_topology_for_wire())
     problems: list[str] = []
     for decl in (decl for stage in graphs for decl in graph_wire_declarations(stage)):
         if decl.sample_format != wire.sample_format:

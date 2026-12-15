@@ -39,7 +39,7 @@ from jasper.platform.env_load import (
 )
 from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV, RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.platform.log_event import log_event
-from jasper.audio_control.ring_assets import RING_ACTIVE_CONTENT_FILE, ring_writer_lock_path
+from jasper.route.ring_assets import RING_ACTIVE_CONTENT_FILE, ring_writer_lock_path
 from jasper.platform.service_units import (
     AEC_RECONCILE_SERVICE, CAMILLA_SERVICE, OUTPUTD_SERVICE,
     SHAIRPORT_SYNC_SERVICE, run_systemctl,
@@ -394,7 +394,7 @@ def _probe_active_content_pcm_once(
     peer under a different uid.
 
     ``lock_path=None`` resolves :data:`ACTIVE_CONTENT_WRITER_LOCK_PATH` at CALL
-    time, never as a bound default (the rule :mod:`jasper.audio_control.ring_assets` states on
+    time, never as a bound default (the rule :mod:`jasper.route.ring_assets` states on
     ``ring_ioplug_so_path``): a def-time binding would make a caller that
     repoints the module constant silently probe the original path while every log
     line still names the constant.

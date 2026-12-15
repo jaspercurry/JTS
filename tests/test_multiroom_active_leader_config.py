@@ -203,7 +203,8 @@ def test_leader_bake_captures_ring_a_and_keeps_the_snapfifo_sink(
 ) -> None:
     """The bake captures Ring A at the box's resolved wire format — and its sink
     is STILL the snapfifo `File`, never Ring B."""
-    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, resolve_ring_wire
+    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE
+    from jasper.route.ring_wire import resolve_ring_wire
     from jasper.multiroom.snapfifo import SNAPFIFO
 
     topology = _dual_apple_topology()

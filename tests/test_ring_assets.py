@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from jasper.audio_control import ring_assets
+from jasper.route import ring_assets
 from jasper.dsp_control import ring_conf
 from jasper.platform.ring_header import MAX_RING_CHANNELS
 from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES

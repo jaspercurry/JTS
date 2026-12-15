@@ -519,8 +519,6 @@ def test_check_arecord_l_does_not_match_wrong_card():
             "card 7: LoopbackAEC [Loopback], device 1: Loopback PCM\n",
             "ok", "",
         ),
-        # The shorthand points at a card/device that is gone: the most common
-        # cause is the bridge having moved to UDP with JASPER_MIC_DEVICE stale.
         (
             "card 0: dongle [USB Audio], device 0: USB Audio\n",
             "fail", audio.REASON_MIC_CARD_ABSENT,

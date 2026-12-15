@@ -15,8 +15,8 @@ from jasper.dsp_control.fanin_coupling import (
     RING_CAMILLA_GEOMETRY,
     RING_CAPTURE_DEVICE,
     RING_PCM_DEVICES,
-    resolve_ring_wire,
 )
+from jasper.route.ring_wire import resolve_ring_wire
 from jasper.platform.json_fields import JsonFields
 
 from jasper.platform.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS

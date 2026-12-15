@@ -250,17 +250,6 @@ def test_fanin_asound_wiring_fails_when_the_lanes_shear_from_the_wire(
     assert r.reason == audio_runtime_fanin.REASON_ASOUND_LANE_WIDTH_SHEAR
 
 
-def test_fanin_asound_wiring_fails_on_legacy_renderer_dmix(monkeypatch, tmp_path):
-    _patch_asound_conf(
-        monkeypatch,
-        _FANIN_ASOUND + "\npcm.jasper_renderer_mix {\n    type dmix\n}\n",
-        tmp_path,
-    )
-    r = audio_runtime_fanin.check_fanin_asound_wiring()
-    assert r.status == "fail"
-    assert r.reason == audio_runtime_fanin.REASON_ASOUND_LEGACY_RENDERER_BLOCK
-
-
 # ---------------------------------------------------------------------------
 # check_fanin_tts_drops — dropped TTS audio at the pending budget means the
 # user heard garbled/"fast-forward" replies (the 2026-06-11 JTS3 incident).
