@@ -33,7 +33,7 @@ from jasper.platform.log_event import log_event
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.sound.settings import SoundSettings, load_sound_settings
 from jasper.volume.volume_carrier import write_main_mute
-from jasper.audio_routes.volume_curve import percent_to_db
+from jasper.volume.volume_curve import percent_to_db
 from jasper.camilla.volume_owner import ClaimKind, VolumeClaimHandle, holding, volume_owner
 
 logger = logging.getLogger(__name__)

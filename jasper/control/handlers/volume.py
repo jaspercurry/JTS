@@ -18,7 +18,7 @@ from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
 from ...platform import wire
 from ...platform.uds import mux_socket_command
-from jasper.audio_routes.volume_curve import db_to_percent
+from jasper.volume.volume_curve import db_to_percent
 from jasper.measurement_window import hold as measurement_hold
 from .. import volume_ops
 from ._base import ControlHandlerMixin, logger

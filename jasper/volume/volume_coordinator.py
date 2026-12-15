@@ -60,7 +60,7 @@ from jasper.volume.volume_carrier import CamillaCarrier
 from jasper.volume.volume_measurement_gate import MeasurementGate
 from jasper.camilla.volume_owner import VolumeOwner, volume_owner as registered_volume_owner
 from jasper.volume.volume_scales import native_to_listening_level
-from jasper.audio_routes.volume_curve import (
+from jasper.volume.volume_curve import (
     canonical_target_db,
     main_mute_for_level,
     percent_to_db,
@@ -68,7 +68,7 @@ from jasper.audio_routes.volume_curve import (
 from jasper.volume.volume_handoff import VolumeHandoff
 from jasper.volume.volume_reconcile import VolumeReconciler, converged, read_fader_hold
 from jasper.volume.volume_state import VolumeState, OutboundStamp
-from jasper.service_state.volume_persistence import (
+from jasper.volume.volume_persistence import (
     FIRST_BOOT_DEFAULT_PCT,
     REGRESS_AFTER_SEC,
     REGRESS_SAFE_HIGH_PCT,

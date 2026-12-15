@@ -55,7 +55,7 @@ from . import reboot_record
 from jasper.platform import restart_broker
 from . import state_aggregate as _state_aggregate
 from . import volume_ops as _volume_ops
-from jasper.audio_routes.volume_curve import percent_to_db
+from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.watchdog import Heartbeat
 from .audio_incidents import IncidentStore

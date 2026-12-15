@@ -22,8 +22,8 @@ from jasper.volume.assistant_volume import (
 )
 from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
-from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.volume.volume_curve import percent_to_db
+from jasper.volume.volume_persistence import VolumePersistence
 
 
 def test_tts_envelope_tracks_user_level():

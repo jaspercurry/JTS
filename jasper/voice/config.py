@@ -11,7 +11,7 @@ from types import MappingProxyType, ModuleType
 from typing import Any, Literal
 
 from jasper.tools import home_assistant_client as _ha_env
-from jasper.service_state import volume_persistence as _volume_persistence
+from jasper.volume import volume_persistence as _volume_persistence
 from jasper.local_sources.spotify_accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import VOICE_PROVIDER_ENV_PATH, parse_bool_value
