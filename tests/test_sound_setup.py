@@ -87,8 +87,8 @@ from jasper.sound.settings import (
     SoundSettings,
     load_sound_settings,
 )
-from jasper.audio_control.volume_carrier import CamillaCarrier
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_carrier import CamillaCarrier
+from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.audio_routes.volume_curve import percent_to_db
 from jasper.audio_resources.volume_owner import install_volume_owner
 from jasper.platform.control_client import ControlError
@@ -4500,7 +4500,7 @@ def test_web_startup_recovers_after_installing_idle_hold(monkeypatch):
     monkeypatch.setattr(web_main, "primary_controller", lambda: object())
     monkeypatch.setattr(web_main, "_specs_for_role", lambda role: (spec,))
     monkeypatch.setattr(web_main, "_active_install_role", lambda: "speaker")
-    monkeypatch.setattr("jasper.audio_control.volume_process.install_env_canonical_target_provider", lambda: None)
+    monkeypatch.setattr("jasper.volume.volume_process.install_env_canonical_target_provider", lambda: None)
     monkeypatch.setattr(web_main._systemd, "IdleShutdownTracker", lambda: tracker)
     monkeypatch.setattr(web_main._systemd, "adopt_systemd_sockets", lambda: [])
     monkeypatch.setattr(web_main._systemd, "install_request_idle_bump", lambda *args: None)

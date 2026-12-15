@@ -42,7 +42,7 @@ from ..platform.status_socket import (
 )
 from jasper.audio_routes.volume_diagnostics import build_volume_policy_snapshot
 from jasper.service_state.volume_persistence import VolumePersistence, configured_path as volume_state_path
-from jasper.audio_control.volume_state import VolumeState
+from jasper.volume.volume_state import VolumeState
 from . import (
     debug_control,
     grouping_supervisor,

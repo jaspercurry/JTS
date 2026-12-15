@@ -39,7 +39,7 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from jasper.audio_control.assistant_volume import (
+from jasper.volume.assistant_volume import (
     EffectiveVolumeContext,
     VolumeContextPublication,
     VolumeContextPublisher,
@@ -49,25 +49,25 @@ from jasper.identity.speaker_name import runtime_name as speaker_runtime_name
 from jasper.platform.log_event import log_event
 from jasper.playback_state import librespot_state
 from jasper.playback_state.music_sources import Source, VolumeMode, volume_mode
-from jasper.audio_control import volume_push_sources
+from jasper.volume import volume_push_sources
 from jasper.audio_control.renderer import RendererClient, audible_source
-from jasper.audio_control.volume_echo import (
+from jasper.volume.volume_echo import (
     is_own_echo,
     is_recent_cross_process_write,
     stamp_outbound,
 )
-from jasper.audio_control.volume_carrier import CamillaCarrier
-from jasper.audio_control.volume_measurement_gate import MeasurementGate
+from jasper.volume.volume_carrier import CamillaCarrier
+from jasper.volume.volume_measurement_gate import MeasurementGate
 from jasper.audio_resources.volume_owner import VolumeOwner, volume_owner as registered_volume_owner
-from jasper.audio_control.volume_scales import native_to_listening_level
+from jasper.volume.volume_scales import native_to_listening_level
 from jasper.audio_routes.volume_curve import (
     canonical_target_db,
     main_mute_for_level,
     percent_to_db,
 )
-from jasper.audio_control.volume_handoff import VolumeHandoff
-from jasper.audio_control.volume_reconcile import VolumeReconciler, converged, read_fader_hold
-from jasper.audio_control.volume_state import VolumeState, OutboundStamp
+from jasper.volume.volume_handoff import VolumeHandoff
+from jasper.volume.volume_reconcile import VolumeReconciler, converged, read_fader_hold
+from jasper.volume.volume_state import VolumeState, OutboundStamp
 from jasper.service_state.volume_persistence import (
     FIRST_BOOT_DEFAULT_PCT,
     REGRESS_AFTER_SEC,
@@ -79,7 +79,7 @@ from jasper.service_state.volume_persistence import (
 )
 
 if TYPE_CHECKING:
-    from jasper.audio_control.volume_handoff import SourceHandoff
+    from jasper.volume.volume_handoff import SourceHandoff
     from jasper.audio_control.camilla import CamillaController
 
 logger = logging.getLogger("jasper.volume_coordinator")

@@ -657,7 +657,7 @@ def test_main_drains_exactly_the_ports_no_granted_wizard_claimed(
     """main() hands the drain every inherited fd its granted specs skipped."""
     import dataclasses
 
-    from jasper.audio_control import volume_process
+    from jasper.volume import volume_process
     from jasper.web import __main__ as web_main
 
     served, unserved = _listener(), _listener()

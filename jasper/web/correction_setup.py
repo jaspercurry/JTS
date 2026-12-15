@@ -47,7 +47,7 @@ from jasper.active_speaker import session_volume_plan as volume_plan
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_GRAPH_RESTORE_FAILED
 from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT
 from jasper.audio_control.camilla import CamillaUnavailable
-from jasper.audio_control.volume_process import install_env_canonical_target_provider
+from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.control.measurement_hold import read_measurement_hold
 from jasper.runtime.measurement_window import MEASUREMENT_GATE_OWNER

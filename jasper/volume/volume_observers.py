@@ -54,8 +54,8 @@ from jasper.playback_state import librespot_state
 from jasper.device_probe.bluealsa_probe import active_transport_path
 from jasper.platform.log_event import log_event
 from jasper.playback_state.music_sources import Source
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.audio_control.volume_reconcile import read_fader_hold
+from jasper.volume.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_reconcile import read_fader_hold
 
 logger = logging.getLogger("jasper.volume_observers")
 _bluez_alsa_active_transport_path = partial(active_transport_path, logger)

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from jasper import mux as mux_module
-from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+from jasper.volume.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
 from jasper.aec.chip_init import RECENT_WRITES_KEY, _reference_writes
 from jasper.mics import xvf3800
