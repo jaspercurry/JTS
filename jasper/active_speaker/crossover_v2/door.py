@@ -15,7 +15,7 @@ from jasper.platform.log_event import log_event
 from jasper.audio_measurement.wired_capture import WiredSplMonitor
 from jasper.camilla.apply import dsp_writer_lock
 from jasper.camilla.volume_owner import volume_owner
-from jasper.voice.input_presence import voice_parked_no_mic
+from jasper.mics.input_presence import voice_parked_no_mic
 
 from ..candidate_bank import CandidateBankRefusal, find_banked_candidate
 from ..design_draft import load_design_draft

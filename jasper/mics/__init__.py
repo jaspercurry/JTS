@@ -8,4 +8,3 @@ One family exists today. Do not add a ``MicProfile`` interface or a registry
 until a second family lands with its detection wiring; derive the interface
 from the diff of the two profiles.
 """
-from __future__ import annotations

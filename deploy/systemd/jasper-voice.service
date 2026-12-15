@@ -50,7 +50,7 @@ OnFailure=jasper-recover@%n.service
 # ExecCondition). This is what stops a no-mic box from crash-looping into
 # `failed` and the park cue; on plug-in, udev → jasper-aec-reconcile removes the marker and
 # restart_voice brings us up. Marker path is duplicated as a literal in
-# deploy/bin/jasper-aec-reconcile and jasper/voice/input_presence.py; the
+# deploy/bin/jasper-aec-reconcile and jasper/mics/input_presence.py; the
 # agreement is pinned by tests/test_voice_input_gate.py.
 ConditionPathExists=!/var/lib/jasper/voice-input-absent
 
