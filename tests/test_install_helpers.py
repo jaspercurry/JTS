@@ -931,9 +931,9 @@ def test_a_deleted_package_leaves_no_directory_in_the_installed_tree(
         live = paths["repo"] / "jasper/live/__init__.py"
         live.parent.mkdir()
         live.write_text("live\n", encoding="utf-8")
-        skill = paths["repo"] / "jasper/skills/tool/SKILL.md"
+        skill = paths["repo"] / "jasper/skills/tool/manifest.json"
         skill.parent.mkdir(parents=True)
-        skill.write_text("skill\n", encoding="utf-8")
+        skill.write_text("{}\n", encoding="utf-8")
 
     result, paths = _run_install_streambox_jasper(tmp_path, prepare=prepare)
 
