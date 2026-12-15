@@ -20,7 +20,6 @@ from jasper.platform.service_units import (
     OUTPUTD_SERVICE,
 )
 from jasper.audio_validation.readiness import (
-    JsonInput,
     _check,
     _readiness_recommendation,
 )
@@ -386,7 +385,7 @@ def _chip_profile_readback_check(
         key: _normalize_xvf_values(readback.get(key))
         for key in CHIP_AEC_PROFILE_READBACK_COMMANDS
     }
-    mismatches: dict[str, JsonInput] = {
+    mismatches: dict[str, artifacts.JsonInput] = {
         key: {"expected": value, "observed": observed.get(key, [])}
         for key, value in expected.items()
         if not _values_equal(value, observed.get(key, []))
@@ -440,7 +439,7 @@ def _chip_convergence_check(
                 values.append(int(value[0]))
             except (TypeError, ValueError):
                 errors.append(f"invalid value {value[0]!r}")
-    observed: dict[str, JsonInput] = {
+    observed: dict[str, artifacts.JsonInput] = {
         "poll_count": len(polls),
         "values": values,
         "errors": errors,
