@@ -371,6 +371,7 @@ layers = [
   "ring_readiness",
   "correction_latency : fanin_env_actions : outputd_lane : ring_assets",
   "latency_mode : ring_wire : settings",
+  "audio_quality : runtime_overrides",
 ]
 
 [[tool.importlinter.contracts]]
@@ -420,7 +421,7 @@ type = "layers"
 containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
-  "audio_quality : audio_runtime_overrides : camilla_emit : usb_mic",
+  "camilla_emit",
   "volume_curve",
 ]
 
