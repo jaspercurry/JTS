@@ -100,7 +100,7 @@ def _zero_leg_loop_with_fast_keepalive(monkeypatch):
 async def test_zero_leg_run_ticks_the_heartbeat_without_a_primary_mic(
     monkeypatch, caplog,
 ):
-    """run() must keep the Tier-1 heartbeat alive on a speaker with no
+    """run() must keep the watchdog heartbeat alive on a speaker with no
     primary mic, and must not mistake a tick for audio.
     """
     import asyncio

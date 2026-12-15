@@ -15,13 +15,11 @@ StartLimitBurst=20
 StartLimitAction=none
 
 [Service]
-# Tier 1 — `Type=notify` + `WatchdogSec` mirror jasper-voice: the daemon
-# sends READY=1 at startup and `WATCHDOG=1` only while the HTTP accept
-# loop is actually spinning (ControlHTTPServer.service_actions bumps the
-# progress sentinel in jasper/platform/watchdog.py from inside serve_forever's
-# poll loop). Before this a wedged loop was invisible to systemd — the
-# process looked alive while the remote / dashboard / /state surface was
-# dead. Restart=on-failure below also covers watchdog expiry.
+# `Type=notify` + `WatchdogSec` mirror jasper-voice: the daemon sends
+# READY=1 at startup and `WATCHDOG=1` only while the HTTP accept loop is
+# actually spinning (ControlHTTPServer.service_actions bumps the progress
+# sentinel in jasper/platform/watchdog.py from inside serve_forever's poll
+# loop). Restart=on-failure below also covers watchdog expiry.
 Type=notify
 WatchdogSec=30s
 # Stop grace period: teardown is bounded (peering join up to 5 s, plus
@@ -146,7 +144,7 @@ PrivateTmp=true
 NoNewPrivileges=true
 # jasper-control writes:
 #   - /var/lib/jasper state: wizard env files it owns (wake_model.env,
-#     debug.env), speaker_volume.json, and the T5.2
+#     debug.env), speaker_volume.json, and the system
 #     supervisor's reboot rate-limit at
 #     /var/lib/jasper/system_supervisor_reboot.json.
 #   - /var/lib/jasper-asound/asound.conf, rendered by jasper-render-asound-conf.

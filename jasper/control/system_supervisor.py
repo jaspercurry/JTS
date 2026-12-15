@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Userspace-liveness supervisor — Tier 4.6 of the JTS resilience ladder.
+"""Userspace-liveness supervisor (the box floor of ADR-0487).
 
 Background
 ----------
@@ -29,8 +29,8 @@ A hung jasper-control is not probed here: its own progress-gated
 After `failure_threshold` consecutive cycles where ANY probe fails,
 rate-limited at 1 reboot per 24 hours, we issue `systemctl reboot`
 (clean — filesystems unmount, journal flushes, dirty zram pages
-sync). This is one tier *below* the kernel hardware watchdog (Tier
-5) and one *above* per-service `Restart=on-failure` (Tier 2).
+sync). This sits *below* the kernel hardware watchdog and *above* per-service
+`Restart=on-failure`.
 
 The 24-hour rate-limit is enforced against a WALL-CLOCK timestamp
 persisted to `/var/lib/jasper/system_supervisor_reboot.json`, loaded
