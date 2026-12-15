@@ -4,39 +4,26 @@
 
 """jasper-doctor checks — secret-compartment on-disk posture.
 
-The secret-side complement to :mod:`~jasper.cli.doctor.privsep`, which
-verifies a ONE-sided contract (each non-root daemon can read the
-group-``jasper`` config it needs) and excludes the secret compartments
-because a secret's contract is two-sided:
+The secret-side complement to :mod:`~jasper.cli.doctor.privsep`, whose
+one-sided check passes an over-readable secret. A secret's contract is
+two-sided:
 
-1. **Availability.** The secret must be readable by the daemons IN its
-   compartment. A ``0600``-root or wrong-group secret silently breaks the
-   Gmail / Calendar / Spotify / Home-Assistant tools and looks identical to
-   "not configured" (a caught ``OSError`` → benign default).
-2. **Confidentiality.** The secret must NOT be readable outside its
-   compartment. Regressed to ``o+r`` or back to the shared ``jasper`` group,
-   the compartmentalization dissolves and every daemon regains the LLM keys
-   and identity-grade OAuth tokens. privsep's one-sided check PASSES an
-   over-readable secret, so it structurally cannot catch this.
+1. **Availability.** Daemons IN the compartment must be able to read it; a
+   ``0600``-root or wrong-group secret silently breaks the Gmail / Calendar /
+   Spotify / Home-Assistant tools and looks like "not configured".
+2. **Confidentiality.** Nothing outside the compartment may read it. With
+   ``o+r`` or the shared ``jasper`` group, every daemon regains the LLM keys
+   and OAuth tokens.
 
-The secrets live in two sibling compartments OUTSIDE the ``/var/lib/jasper``
-StateDirectory, whose recursive chown would force them back to group
-``jasper`` — see :data:`COMPARTMENTS`. The install/writer code is pinned by
-static tests; this module is the runtime signal for the live box, where a
-manual ``chmod``, a half-applied migration or a backup restore can drift in
-either direction.
+The compartments live OUTSIDE the ``/var/lib/jasper`` StateDirectory, whose
+recursive chown would force them back to group ``jasper`` (see
+:data:`COMPARTMENTS`). ``os.access`` cannot answer this (doctor runs as
+root), so each check ``stat()``s the path against the member and non-member
+identities, reusing :mod:`privsep`'s read-side core.
 
-``os.access`` cannot answer this: jasper-doctor runs as root, so it reports
-every file readable. Each check ``stat()``s the path and reasons about the
-member and non-member *identities* (uid + group set from each unit's live
-``systemctl show``), reusing :mod:`privsep`'s read-side core.
-
-Severity diverges from the rest of the doctor on purpose: under-permission
-(a member daemon cannot read; a re-deploy heals it) WARNs, but over-permission
-(a non-member, or the world, CAN read) FAILs — a confidentiality regression is
-invisible everywhere else and re-tightens only on an explicit re-deploy.
-
-Reports show metadata only, never secret content.
+Severity diverges on purpose: under-permission WARNs (a re-deploy heals it),
+over-permission FAILs (invisible elsewhere; re-tightens only on an explicit
+re-deploy). Reports show metadata only, never secret content.
 """
 from __future__ import annotations
 

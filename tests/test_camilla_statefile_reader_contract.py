@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_control import audio_runtime_plan as audio_plan
+from jasper.route import plan as audio_plan
 from jasper.active_speaker import environment as env_mod
 from jasper.cli.doctor import correction as doctor_correction
 from jasper.multiroom import leader_config

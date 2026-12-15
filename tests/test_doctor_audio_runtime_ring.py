@@ -45,9 +45,7 @@ def test_the_arm_waypoint_is_reported_once_by_the_check_that_owns_it(
     monkeypatch, tmp_path
 ):
     """ONE fact, ONE check. This pins the de-duplication, in both directions."""
-    from jasper.audio_control.audio_runtime_plan import (
-        output_endpoint_evidence_from_statefiles as _real_endpoint_evidence,
-    )
+    from jasper.route.observe import output_endpoint_evidence_from_statefiles as _real_endpoint_evidence
     from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
     # ONE on-disk statefile pair drives BOTH halves — no stubbed evidence
@@ -95,7 +93,7 @@ def test_the_arm_waypoint_is_reported_once_by_the_check_that_owns_it(
     # payload, and fatal for this one, whose subject IS the evidence resolution.
     # Put the real reader back so both halves resolve the statefiles above.
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
         _real_endpoint_evidence,
     )
 

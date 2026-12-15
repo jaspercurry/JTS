@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from jasper.playback_state.music_sources import Source
 from jasper.platform.service_units import (
@@ -47,6 +47,9 @@ from .audio_source_cards import (
     usb_timing,
 )
 from .audio_stream_card import build_current_stream
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 SCHEMA_VERSION = 1
 
@@ -93,7 +96,7 @@ def _yields_to_a_named_cause(signal_path: Mapping[str, Any]) -> bool:
 
 def health_prelude(
     ap: Mapping[str, Any],
-    outputd: Mapping[str, Any] | None,
+    outputd: OutputdStatus | None,
     mux: Mapping[str, Any] | None,
     route_state: Mapping[str, Any],
 ) -> tuple[str | None, bool, dict[str, Any], dict[str, Any]]:
@@ -266,7 +269,7 @@ def _activity_unknown_stream(
 
 def _technical(
     ap: Mapping[str, Any],
-    outputd: Mapping[str, Any] | None,
+    outputd: OutputdStatus | None,
     route_state: Mapping[str, Any],
 ) -> dict[str, Any]:
     """The daemons' own readings behind the household card."""
@@ -313,7 +316,7 @@ def _technical(
 def compose_audio_health(
     *,
     airplay: Mapping[str, Any] | None,
-    outputd: Mapping[str, Any] | None,
+    outputd: OutputdStatus | None,
     route: Mapping[str, Any] | None,
     issues: list[dict[str, Any]],
     sampled_at: float,

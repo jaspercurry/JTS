@@ -4,39 +4,28 @@
 
 """Single source of truth for the runtime **debug-logging toggle**.
 
-The ``/system`` Debug card lets an operator raise one subsystem's
-logging to ``DEBUG`` on demand — for an *occasional* debug session,
-never as a default. State is persisted by ``jasper-control`` to
-``/var/lib/jasper/debug.env`` (the same wizard-owned ``*.env`` SSOT
-convention as ``voice_provider.env``).
-
-Schema (all keys optional; absence ⇒ that subsystem is at normal
-INFO logging)::
+Persisted by ``jasper-control`` to ``/var/lib/jasper/debug.env`` (a
+wizard-owned ``*.env`` SSOT, like ``voice_provider.env``). Schema, all keys
+optional (absence means normal INFO)::
 
     JASPER_DEBUG_VOICE=1            # one per subsystem id (see SUBSYSTEMS)
     JASPER_DEBUG_AEC=1
     JASPER_DEBUG_CONTROL=1
     JASPER_DEBUG_EXPIRES_AT=1717000000   # unix epoch; shared auto-expiry
 
-**Design invariant — additive only.** This module can only *raise*
-verbosity (INFO → DEBUG). It never lowers a logger and never touches
-WARNING/ERROR or the structured ``event=`` lines the resilience layer
-depends on. There is no "quiet mode" here.
+**Additive only.** It only raises verbosity (INFO to DEBUG); it never lowers a
+logger and never touches WARNING/ERROR or the structured ``event=`` lines.
 
-**Auto-expiry.** A single shared ``JASPER_DEBUG_EXPIRES_AT`` bounds the
-whole debug session (default 2 h, re-armed on each toggle change). Once
-it passes, :func:`resolve_debug_state` reports everything inactive even
-if the per-subsystem flags are still ``1`` — so a daemon that reads the
-file after expiry comes up at normal INFO. Each daemon owns its
-in-process self-quiet timer, so expiry restarts nothing and nothing
-rewrites the file at expiry.
+**Auto-expiry.** One shared ``JASPER_DEBUG_EXPIRES_AT`` bounds the session
+(default 2 h, re-armed on each toggle change). Once it passes,
+:func:`resolve_debug_state` reports everything inactive even if the flags are
+still ``1``. Each daemon owns its in-process self-quiet timer; nothing rewrites
+the file at expiry.
 
-**Why a fresh file read, not ``os.environ``.** Mirrors
-:mod:`jasper.voice.provider_state`: long-lived daemons freeze their
-env at process start, so the apply path reads the file directly. A
-daemon's logging level is set once at startup (``apply_for`` is called
-right after ``logging_setup.configure_logging``). A toggle applies
-in process or by restarting the unit, per the subsystem policy.
+Daemons read the file, not ``os.environ`` (frozen at process start; see
+:mod:`jasper.voice.provider_state`). The level is set once at startup
+(``apply_for`` right after ``logging_setup.configure_logging``); a toggle
+applies in process or by restarting the unit, per subsystem policy.
 """
 from __future__ import annotations
 

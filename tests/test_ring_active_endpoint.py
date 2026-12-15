@@ -640,7 +640,7 @@ def test_a_ring_device_under_an_off_ring_plan_is_reported_not_ignored():
 
 def test_the_active_ring_is_a_recognized_output_endpoint():
     """An unrecognized endpoint degrades every consumer to "coherence unknown"."""
-    from jasper.audio_control.audio_runtime_plan import output_endpoint_evidence_from_statefiles
+    from jasper.route.observe import output_endpoint_evidence_from_statefiles
 
     def _statefile(tmp, config_path):
         tmp.write_text(f"config_path: {config_path}\n", encoding="utf-8")
@@ -1872,7 +1872,7 @@ def _run_validate_outputd_env(
     dac_id: str = "hifiberry_dac8x",
 ) -> tuple[int, str]:
     """Run the REAL validator the audio-hardware reconciler runs."""
-    from jasper.audio_control.audio_runtime_plan import validate_outputd_env
+    from jasper.route.observe import validate_outputd_env
 
     graph = tmp_path / "graph.yml"
     graph.write_text(graph_yaml, encoding="utf-8")

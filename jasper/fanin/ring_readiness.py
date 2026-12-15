@@ -7,7 +7,7 @@
 Read-only. ``coupling_reconcile`` composes these answers and is the single
 writer of the keys they read; the dependency is one-way. Every gate answers
 ``(ok, detail)`` and fails closed, never to a fallback (ADR-0100). Heavy trees
-stay lazy because ``audio_runtime_plan`` reaches this module at import time
+stay lazy because ``jasper.route.plan`` reaches this module at import time
 (ADR-0226).
 """
 

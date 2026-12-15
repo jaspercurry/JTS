@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from jasper.service_state import audio_runtime_settings as audio_settings
-from jasper.audio_control import audio_runtime_plan as audio_plan
+from jasper.route import plan as audio_plan
 from jasper.audio_control import transport_coherence
 from jasper.audio_hardware.dac import (
     APPLE_USB_C_DONGLE_ID,
@@ -24,17 +24,18 @@ from jasper.service_state.audio_runtime_settings import (
     ROUTE_CORRECTED_48K,
     ROUTE_USB_LOW_LATENCY_48K,
 )
-from jasper.audio_control.audio_runtime_plan import (
+from jasper.route.correction_latency import (
+    correction_latency_eligibility,
+    correction_latency_eligibility_for_config,
+)
+from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
+from jasper.route.plan import (
     ROUTE_POLICY_OUTPUTD_OFF_RING,
     apply_capture_precedence,
     build_audio_runtime_plan,
-    correction_latency_eligibility,
-    correction_latency_eligibility_for_config,
     outputd_latency_floor_actions,
-    output_endpoint_evidence_from_statefiles,
     resolve_audio_route_profile,
     route_owned_env_actions,
-    validate_outputd_env,
 )
 from jasper.audio_control.transport_coherence import (
     transport_coherence_report,
@@ -191,7 +192,7 @@ def test_audio_runtime_plan_import_does_not_load_runtime_contract():
         [
             sys.executable,
             "-c",
-            "import sys, jasper.audio_control.audio_runtime_plan; "
+            "import sys, jasper.route.plan, jasper.route.observe; "
             f"print([m for m in {heavy!r} if m in sys.modules])",
         ],
         capture_output=True,

@@ -10,10 +10,13 @@ verdict — see ADR-0185.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
-from jasper.fanin.status import DIRECT_HEALTH_CAPTURING, DIRECT_HEALTH_IDLE
+from jasper.fanin.status import DIRECT_HEALTH_CAPTURING, DIRECT_HEALTH_IDLE, fanin_inputs_by_label
 from jasper.platform.json_fields import as_mapping
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 
 JsonValue = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
@@ -28,25 +31,10 @@ def _int_or_none(value: Any) -> int | None:
         return None
 
 
-def _fanin_input_status(
-    fanin_status: Mapping[str, Any] | None,
-    lane: str,
-) -> Mapping[str, Any] | None:
-    if not isinstance(fanin_status, Mapping):
-        return None
-    inputs = fanin_status.get("inputs")
-    if not isinstance(inputs, list):
-        return None
-    for item in inputs:
-        if isinstance(item, Mapping) and item.get("label") == lane:
-            return item
-    return None
-
-
 def route_live_state_issues(
     expected_identity: Mapping[str, JsonValue],
     *,
-    fanin_status: Mapping[str, Any] | None = None,
+    fanin_status: FaninStatus | None = None,
 ) -> tuple[str, ...]:
     """Return the ways live fan-in departs from the route's declared identity.
 
@@ -67,7 +55,7 @@ def route_live_state_issues(
     )
     if direct_expected:
         lane = str(direct_expected.get("lane") or "usbsink")
-        lane_status = _fanin_input_status(fanin_status, lane)
+        lane_status = fanin_inputs_by_label(fanin_status).get(lane)
         if lane_status is None:
             issues.append(f"live_fanin_input_missing:{lane}")
         else:
@@ -140,7 +128,7 @@ def route_live_state_issues(
     )
     if resampler_expected.get("enabled") is True:
         lane = str(resampler_expected.get("lane") or "usbsink")
-        lane_status = _fanin_input_status(fanin_status, lane)
+        lane_status = fanin_inputs_by_label(fanin_status).get(lane)
         if lane_status is None:
             issues.append(f"live_fanin_input_missing:{lane}")
         else:

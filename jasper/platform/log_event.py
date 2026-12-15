@@ -4,16 +4,10 @@
 
 """Canonical structured-log emitter for JTS `event=` lines.
 
-This module renders the grep-friendly ``event=<domain>.<action> k=v`` shape,
-quotes logfmt field values, and escapes control characters onto one line. It
-also offers an opt-in JSON sink
-(``JASPER_LOG_JSON=1``) for machine consumers that would rather parse
-one object per line than logfmt.
-
-Stdlib-only, tiny, and built on the ``logging`` module the codebase
-already uses — ``log_event(logger, "domain.action", key=value)``
-emits through the caller's own logger so handler levels, the flight
-recorder, and journald routing all keep working unchanged.
+Renders the grep-friendly ``event=<domain>.<action> k=v`` shape, with an
+opt-in JSON sink (``JASPER_LOG_JSON=1``). Stdlib-only; it emits through the
+caller's own logger so handler levels, the flight recorder and journald
+routing keep working.
 """
 from __future__ import annotations
 

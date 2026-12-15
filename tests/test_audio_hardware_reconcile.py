@@ -31,7 +31,7 @@ from jasper.audio_hardware.output_probe import observe as _REAL_OBSERVE
 from jasper.audio_hardware.usb_port_role import (
     reconcile_boot_config as _real_boot_config,
 )
-from jasper.audio_control import audio_runtime_plan
+from jasper.route import observe as route_observe
 from jasper.dsp_control import ring_conf
 from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES, RingWire
 from jasper.audio_control.ring_assets import ring_conf_wire_report
@@ -902,7 +902,7 @@ def test_a_candidate_refused_after_convergence_keeps_the_preliminary_env(
         "--reason",
         "test",
         initial_outputd_env="JASPER_OUTPUTD_BACKEND=stale\n",
-        patches={"jasper.audio_control.audio_runtime_plan.validate_outputd_env": accept_then_refuse},
+        patches={"jasper.route.observe.validate_outputd_env": accept_then_refuse},
     )
 
     assert result.returncode == 78, result.stderr
@@ -1486,12 +1486,12 @@ def _lane_less_registry():
 
 
 #: The lane-cap probe has TWO names: the dac module's, and the module-scope
-#: from-import in jasper/audio_control/audio_runtime_plan.py that the pass reaches lazily.
+#: from-import in jasper/route/observe.py that the pass reaches lazily.
 #: Patch both, and import that module ABOVE any patch — a first import taken
 #: while the dac copy is a raising stub binds the stub for the whole session.
 _LANE_CAP_TARGETS = (
     "jasper.audio_hardware.dac.active_outputd_lane_channels_for",
-    f"{audio_runtime_plan.__name__}.active_outputd_lane_channels_for",
+    f"{route_observe.__name__}.active_outputd_lane_channels_for",
 )
 
 
@@ -2893,7 +2893,7 @@ _FLOOR_KEYS = (("JASPER_OUTPUTD_DAC_BUFFER_FRAMES", "256"),)
 _DROPPED_CAMILLA_KEYS = ("JASPER_CAMILLA_CHUNKSIZE", "JASPER_CAMILLA_TARGET_LEVEL")
 
 _FLOOR_PLAN_PROBE_FAILS = {
-    "jasper.audio_control.audio_runtime_plan.outputd_floor_plan": _raises(RuntimeError("gone"))
+    "jasper.route.plan.outputd_floor_plan": _raises(RuntimeError("gone"))
 }
 
 
@@ -3177,7 +3177,7 @@ def test_the_note_prefix_the_reconciler_matches_is_the_one_the_validator_emits(
     run.outputd_env_stage = str(tmp_path / "candidate.env")
     with (
         mock.patch(
-            "jasper.audio_control.audio_runtime_plan.validate_outputd_env",
+            "jasper.route.observe.validate_outputd_env",
             lambda **_kwargs: (True, (out.strip(),)),
         ),
         _captured_events() as events,
@@ -3597,7 +3597,7 @@ _LANE_CAP_ANSWERS_FOUR = _lane_cap(lambda _id: 4)
 _PROBE_FAILURES = {
     "observe": ({"jasper.audio_hardware.reconcile_hardware.observe": _raises(OSError("no /proc"))}, 0),
     "outputd_env_validator": (
-        {"jasper.audio_control.audio_runtime_plan.validate_outputd_env": _raises(RuntimeError("gone"))},
+        {"jasper.route.observe.validate_outputd_env": _raises(RuntimeError("gone"))},
         78,
     ),
     "active_graph_decision": (
@@ -3613,7 +3613,7 @@ _PROBE_FAILURES = {
     "edge_format": (_EDGE_FORMAT_PROBE_FAILS, 0),
     "content_format": (_CONTENT_FORMAT_PROBE_FAILS, 0),
     "route_plan": (
-        {"jasper.audio_control.audio_runtime_plan.route_owned_env_actions": _raises(ValueError("x"))},
+        {"jasper.route.plan.route_owned_env_actions": _raises(ValueError("x"))},
         0,
     ),
     "latency_floor": (_FLOOR_PLAN_PROBE_FAILS, 0),
