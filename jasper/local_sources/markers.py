@@ -22,7 +22,7 @@ from ..multiroom.effective_role import (
     read_effective_role_status,
 )
 from jasper.output.classify import current_usb_data_role
-from jasper.audio_routes.source_intent import source_intent_enabled
+from jasper.local_sources.source_intent import source_intent_enabled
 from .registry import local_source_lifecycles
 
 logger = logging.getLogger(__name__)

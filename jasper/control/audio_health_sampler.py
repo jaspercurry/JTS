@@ -23,7 +23,7 @@ from ..platform import wire
 from ..platform.log_event import log_event
 from ..platform.status_socket import OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, read_status_socket_or_none
 from ..platform.uds import mux_socket_command
-from jasper.audio_routes.source_intent import read_source_intents
+from jasper.local_sources.source_intent import read_source_intents
 from jasper.local_sources.music_sources import Source
 from .airplay_health import AirPlayHealthSampler, SAMPLE_INTERVAL_SEC
 from ._health_fields import MONITOR_ERRORS, mapping

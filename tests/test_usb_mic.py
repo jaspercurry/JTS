@@ -37,7 +37,7 @@ from jasper.usbsink.mic_relay import (
     _source_age_percentiles,
 )
 from jasper.local_sources.music_sources import Source
-from jasper.audio_routes.source_intent import intent_env_key
+from jasper.local_sources.source_intent import intent_env_key
 from jasper.audio_routes.usb_mic import (
     USB_MIC_LEG_KEY,
     USB_MIC_PRIMARY_LEG,
