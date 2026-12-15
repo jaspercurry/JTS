@@ -690,14 +690,9 @@ def test_unbond_disables_self_and_every_same_bond_peer_it_can_read(lan, caplog):
     ("grouping", "peer_groupings", "disabled"),
     [
         pytest.param(
-            _leader(peer_addr="192.168.1.9", peer_name="JTS3"),
-            {"192.168.1.9": {"enabled": True, "bond_id": "bond-1"},
-             "192.168.1.162": {"enabled": True, "bond_id": "bond-1"}},
-            ["", "192.168.1.9"],
-            id="recorded-sibling-not-the-foreign-claimer",
-        ),
-        pytest.param(
-            _leader(peer_addr="192.168.1.9", peer_name="JTS3"),
+            _leader(peer_addr="192.168.1.9", peer_name="JTS3", roster=[
+                {"addr": "192.168.1.9", "name": "JTS3", "channel": "right"},
+            ]),
             {"192.168.1.9": None},
             ["", "192.168.1.9"],
             id="offline-sibling-still-gets-its-disable",

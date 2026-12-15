@@ -543,7 +543,6 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
     # different bond, is simply not added to the disable set.
     known = rooms_peers.self_addresses()
     roster = grouping.get("roster")
-    roster_addr = str(grouping.get("peer_addr") or "").strip()
     candidate_groupings: list = []
     if isinstance(roster, list) and roster:
         # The leader recorded EVERY follower at bond time, so the roster is
@@ -556,16 +555,9 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
                 for m in roster if isinstance(m, dict)
             ) if a
         ]
-    elif roster_addr:
-        # Legacy pair-roster: disable exactly the recorded sibling, never a
-        # foreign device that happens to claim our bond_id — a transient
-        # claimer would get its grouping DISABLED, worse than the read-path
-        # ambiguity. When the resolver cannot confirm the peer, the disable is
-        # still aimed at its last known address and the fan-out reports the
-        # failure.
-        resolved_addr, _pg, _err = resolve_bond_peer(grouping, known)
-        peer_addrs = [resolved_addr or roster_addr]
     else:
+        # A follower holds no roster: every reachable device claiming our
+        # bond_id is a member.
         candidate_addrs = [
             a for a in (
                 str(s.get("address") or "").strip()
@@ -624,13 +616,7 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
         logger,
         "rooms.unbond",
         bond=bond_id,
-        # Keyed on the branch taken, not on the legacy peer_addr, which a
-        # full-roster bond also sets to its primary L/R sibling.
-        path=(
-            "full" if (isinstance(roster, list) and roster)
-            else "legacy" if roster_addr
-            else "discovery"
-        ),
+        path="full" if (isinstance(roster, list) and roster) else "discovery",
         roster_n=len(roster or []),
         unreachable=unreachable,
         peers=len(peer_addrs),
@@ -658,9 +644,9 @@ def resolve_bond_peer(
     transiently claiming our bond_id cannot create ambiguity — that was the
     observed failure mode, a device cycling through bond states making
     swap/trim/balance fail with "found 2" — and an unreachable roster peer is
-    a hard, NAMED error, never an excuse to guess. Bonds recorded before the
-    roster existed fall back to the legacy inference (every discovered device
-    claiming our bond_id), which still errors on ambiguity.
+    a hard, NAMED error, never an excuse to guess. A follower holds no roster
+    and infers its sibling (every discovered device claiming our bond_id),
+    which still errors on ambiguity.
 
     ``grouping_reader`` is the one I/O policy seam: mutations use the default
     full-timeout reader, read-only UI snapshots a shorter one, without
