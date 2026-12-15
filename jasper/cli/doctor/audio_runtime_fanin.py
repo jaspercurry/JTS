@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 from ...audio_measurement.correction_lane import CORRECTION_SUBSTREAM
 from jasper.dsp_control.camilla_config_contract import devices_playback_is_pipe
@@ -506,10 +507,33 @@ def _host_clock_health_from_status(data: dict[str, object]) -> CheckResult:
     )
 
 
+def _fanin_payload(label: str) -> dict[str, Any] | CheckResult:
+    """The fan-in STATUS reply, or a ``skipped`` row for a read that failed.
+
+    ``needs=`` blocks a row only when the service row FAILED; a service row
+    skipped for systemctl leaves the read unjudged, so it is named here.
+    """
+    status = evidence.fanin_status()
+    if status.payload is not None:
+        return status.payload
+    return CheckResult(
+        label,
+        "skipped",
+        f"STATUS not read: {status.error}",
+        reason=(
+            REASON_FANIN_STATUS_UNREACHABLE if status.unreachable
+            else REASON_FANIN_STATUS_MALFORMED
+        ),
+    )
+
+
 @doctor_check(needs=("check_fanin_service",))
 def check_fanin_host_clock() -> CheckResult:
     """Report persistent USB host-clock recovery/fallback with exact cause."""
-    return _host_clock_health_from_status(evidence.fanin_status().payload or {})
+    data = _fanin_payload("USB host clock")
+    if isinstance(data, CheckResult):
+        return data
+    return _host_clock_health_from_status(data)
 
 @doctor_check(needs=("check_fanin_service",))
 def check_fanin_tts_drops() -> CheckResult:
@@ -534,7 +558,9 @@ def check_fanin_tts_drops() -> CheckResult:
         the counter branch that fired as its reason.
     """
     name = "fan-in TTS delivery"
-    data = evidence.fanin_status().payload or {}
+    data = _fanin_payload(name)
+    if isinstance(data, CheckResult):
+        return data
     tts_raw = data.get("tts")
     tts = tts_raw if isinstance(tts_raw, dict) else {}
 
@@ -627,7 +653,10 @@ def check_fanin_sched_policy() -> CheckResult:
     ever publishes `sched_policy`: a permanently skipped row is noise.
     """
     name = "fan-in scheduling policy"
-    raw = (evidence.fanin_status().payload or {}).get("sched_policy")
+    data = _fanin_payload(name)
+    if isinstance(data, CheckResult):
+        return data
+    raw = data.get("sched_policy")
     policy = raw.strip() if isinstance(raw, str) else ""
     # "unknown" is the daemon's sched_getscheduler() error return: nothing was
     # observed, which is unreported, not a demotion.

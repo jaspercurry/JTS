@@ -1083,8 +1083,16 @@ def test_check_fanin_service_status(monkeypatch, tmp_path, setup, expected_statu
         ({}, "check_fanin_host_clock", ("ok", _F.REASON_HOST_CLOCK_DISABLED)),
         ({}, "check_fanin_tts_drops", ("ok", "")),
         ({}, "check_fanin_sched_policy", ("skipped", _F.REASON_FANIN_SCHED_POLICY_UNREPORTED)),
+        # A reply that is not an object is no payload at all: a dependent row
+        # skips even when the service row did not fail (systemctl skipped it).
+        ([], "check_fanin_host_clock", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
+        ([], "check_fanin_tts_drops", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
+        ([], "check_fanin_sched_policy", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
     ],
-    ids=["service-empty", "service-sparse", "host-clock-empty", "tts-empty", "sched-empty"],
+    ids=[
+        "service-empty", "service-sparse", "host-clock-empty", "tts-empty",
+        "sched-empty", "host-clock-unread", "tts-unread", "sched-unread",
+    ],
 )
 def test_an_absent_status_block_is_a_named_result(monkeypatch, payload, check, expected):
     _seed_units()
@@ -1093,3 +1101,11 @@ def test_an_absent_status_block_is_a_named_result(monkeypatch, payload, check, e
     r = getattr(audio_runtime_fanin, check)()
 
     assert (r.status, r.reason) == expected
+
+
+def test_a_dependent_row_skips_when_status_is_unreachable(monkeypatch):
+    _patch_unreachable_status(monkeypatch)
+
+    r = audio_runtime_fanin.check_fanin_tts_drops()
+
+    assert (r.status, r.reason) == ("skipped", _F.REASON_FANIN_STATUS_UNREACHABLE)

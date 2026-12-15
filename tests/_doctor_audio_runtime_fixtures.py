@@ -7,7 +7,7 @@
 import json
 
 from jasper.audio_control import audio_runtime_plan
-from jasper.cli.doctor import _evidence, audio_runtime_outputd
+from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_outputd
 from jasper.cli.doctor._evidence import evidence
 
 #: Every unit the audio-runtime checks ask about, so a seeded run never falls
@@ -75,13 +75,13 @@ def _fanin_status_payload(
             "output": output,
             "inputs": [
                 {"label": label, "pcm": pcm, "xrun_count": 0}
-                # rust/jasper-fanin/src/config.rs INPUT_LANES.
                 for label, pcm in (
-                    ("spotify", "hw:Loopback,1,0"),
-                    ("airplay", "hw:Loopback,1,1"),
-                    ("bluealsa", "hw:Loopback,1,2"),
+                    *(
+                        (label, f"hw:Loopback,1,{pair}")
+                        for label, _alias, pair in audio_runtime_fanin._ALOOP_LANES
+                    ),
+                    # The USB lane reads the gadget directly, or "" with direct off.
                     ("usbsink", ""),
-                    ("correction", "hw:Loopback,1,4"),
                 )
             ],
             "tts": {
