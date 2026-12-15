@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from jasper.cli.doctor import recovery
+from jasper.cli.doctor._shared import REASON_SYSTEMCTL_UNAVAILABLE
 from jasper.control import reboot_record
 
 _BOOT = "2b0d6f0e-0d6e-4f57-9a43-5c1e1c0a7a11"
@@ -84,16 +85,21 @@ def test_last_boot_cause(monkeypatch, record, status, reason, cause):
 
 
 @pytest.mark.parametrize(
-    ("value", "status", "reason"),
+    ("props", "status", "reason"),
     [
-        ("1min", "ok", ""),
-        ("0", "warn", recovery.REASON_WATCHDOG_OFF),
-        ("infinity", "warn", recovery.REASON_WATCHDOG_OFF),
-        (None, "warn", recovery.REASON_WATCHDOG_UNREADABLE),
+        ({"RuntimeWatchdogUSec": "1min", "WatchdogLastPingTimestampMonotonic": "9012345"},
+         "ok", recovery.REASON_WATCHDOG_ARMED),
+        ({"RuntimeWatchdogUSec": "infinity", "WatchdogLastPingTimestampMonotonic": "9012345"},
+         "ok", recovery.REASON_WATCHDOG_ARMED),
+        ({"RuntimeWatchdogUSec": "0"}, "warn", recovery.REASON_WATCHDOG_OFF),
+        ({"RuntimeWatchdogUSec": "1min", "WatchdogLastPingTimestampMonotonic": "0"},
+         "warn", recovery.REASON_WATCHDOG_NOT_PINGED),
+        ({"RuntimeWatchdogUSec": "1min"}, "warn", recovery.REASON_WATCHDOG_NOT_PINGED),
+        (None, "skipped", REASON_SYSTEMCTL_UNAVAILABLE),
     ],
+    ids=["armed", "armed-device-default", "off", "not-pinged", "ping-unreadable", "unreadable"],
 )
-def test_hardware_watchdog(monkeypatch, value, status, reason):
-    monkeypatch.setattr(recovery, "read_manager_property", lambda prop: value)
+def test_hardware_watchdog(monkeypatch, props, status, reason):
+    monkeypatch.setattr(recovery, "read_manager_properties", lambda *p: props)
     result = recovery.check_hardware_watchdog()
     assert (result.status, result.reason) == (status, reason)
-    assert result.evidence["runtime_watchdog"] == value

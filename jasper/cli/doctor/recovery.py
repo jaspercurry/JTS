@@ -7,21 +7,23 @@ lowest first. It reads the owners' records and never heals (ADR-0488)."""
 from __future__ import annotations
 
 from jasper.control import park_record, reboot_record
-from jasper.platform.service_units import read_manager_property
+from jasper.platform.service_units import read_manager_properties
 from ._registry import doctor_check
-from ._shared import CheckResult
+from ._shared import CheckResult, systemctl_unavailable_result
 
 REASON_UNITS_PARKED = "recovery_units_parked"
 REASON_PARK_RECORD_UNREADABLE = "park_record_unreadable"
 REASON_RECOVERY_REBOOT = "last_boot_recovery_reboot"
 REASON_WATCHDOG_OFF = "hardware_watchdog_off"
-REASON_WATCHDOG_UNREADABLE = "hardware_watchdog_unreadable"
+REASON_WATCHDOG_NOT_PINGED = "hardware_watchdog_not_pinged"
+REASON_WATCHDOG_ARMED = "hardware_watchdog_armed"
 
 _RECOVER_JOURNAL = "journalctl -u 'jasper-recover*'"
 # Causes a person or an unrecorded event gives; any other cause is a reboot
 # the recovery ladder asked for.
 _PLAIN_BOOT_CAUSES = frozenset({reboot_record.CAUSE_REQUESTED, reboot_record.CAUSE_UNKNOWN})
-_WATCHDOG_OFF_VALUES = frozenset({"0", "infinity"})
+_WATCHDOG_USEC = "RuntimeWatchdogUSec"
+_WATCHDOG_PING = "WatchdogLastPingTimestampMonotonic"
 
 
 @doctor_check()
@@ -83,21 +85,31 @@ def check_last_boot_cause() -> CheckResult:
 @doctor_check()
 def check_hardware_watchdog() -> CheckResult:
     """The floor of the ladder: systemd pets the kernel hardware watchdog.
-    The OS image arms it; the repo does not pin it."""
+    The OS image arms it; the repo does not pin it. A configured value does
+    not prove a device is there; a non-zero last-ping stamp does.
+    ``infinity`` is the device's own timeout, not off (systemd-system.conf(5))."""
     label = "hardware watchdog"
-    value = read_manager_property("RuntimeWatchdogUSec")
-    evidence: dict[str, str | int | float | bool | None] = {"runtime_watchdog": value}
-    if value is None:
+    props = read_manager_properties(_WATCHDOG_USEC, _WATCHDOG_PING)
+    value = (props or {}).get(_WATCHDOG_USEC)
+    if props is None or value is None:
+        return systemctl_unavailable_result(label)
+    ping = props.get(_WATCHDOG_PING, "")
+    facts: dict[str, str | int | float | bool | None] = {
+        "runtime_watchdog": value, "last_ping_monotonic_us": ping or None,
+    }
+    if value == "0":
         return CheckResult(
-            label, "warn", "systemd's RuntimeWatchdogUSec could not be read",
-            reason=REASON_WATCHDOG_UNREADABLE, evidence=evidence,
-            remedy="systemctl show -p RuntimeWatchdogUSec",
-        )
-    if value in _WATCHDOG_OFF_VALUES:
-        return CheckResult(
-            label, "warn",
-            f"not armed (RuntimeWatchdogUSec={value}): a hung kernel stays hung",
-            reason=REASON_WATCHDOG_OFF, evidence=evidence,
+            label, "warn", "not armed (RuntimeWatchdogUSec=0): a hung kernel stays hung",
+            reason=REASON_WATCHDOG_OFF, evidence=facts,
             remedy="set RuntimeWatchdogSec= in a /etc/systemd/system.conf.d/ drop-in",
         )
-    return CheckResult(label, "ok", f"armed, {value}", evidence=evidence)
+    timeout = "device default timeout" if value == "infinity" else value
+    if not ping.isdigit() or int(ping) == 0:
+        return CheckResult(
+            label, "warn", f"configured ({timeout}) but no watchdog device is being pinged",
+            reason=REASON_WATCHDOG_NOT_PINGED, evidence=facts,
+            remedy="ls -l /dev/watchdog*; systemctl show -p WatchdogDevice",
+        )
+    return CheckResult(
+        label, "ok", f"armed, {timeout}", reason=REASON_WATCHDOG_ARMED, evidence=facts,
+    )
