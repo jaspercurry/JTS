@@ -9,7 +9,6 @@ StartLimitBurst=20
 
 [Service]
 Type=notify
-WatchdogSec=30s
 EnvironmentFile=/etc/jasper/jasper.env
 # Room correction pulls in NumPy/SciPy for sweep design,
 # deconvolution, PEQ generation, and calibration-curve handling.

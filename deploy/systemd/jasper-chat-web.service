@@ -10,7 +10,6 @@ StartLimitBurst=20
 
 [Service]
 Type=notify
-WatchdogSec=30s
 User=jasper-web
 Group=jasper
 UMask=0007

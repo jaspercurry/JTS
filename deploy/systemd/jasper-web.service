@@ -19,11 +19,9 @@ StartLimitBurst=20
 
 [Service]
 # Type=notify — daemon sends READY=1 after binding so nginx's
-# proxy_pass doesn't see a half-up service. WATCHDOG=1 every ~15s
-# keeps systemd happy; a hang gets killed and re-spawned by the
-# next incoming request.
+# proxy_pass doesn't see a half-up service. No WatchdogSec=: no heartbeat
+# here proves the serve loops progress (ADR-0487 decision 5).
 Type=notify
-WatchdogSec=30s
 EnvironmentFile=/etc/jasper/jasper.env
 EnvironmentFile=-/var/lib/jasper/speaker_name.env
 # Optional file written by the Spotify setup wizard when the user
