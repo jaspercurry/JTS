@@ -6,7 +6,7 @@
   `__init__.py`. Python runs a package's init before any module in it, so an
   import of one small module loaded the whole package and everything that
   imports: one tool module loaded 160 `jasper` modules (73 without the init
-  code), one control handler 219 (40 without). The same init files hid import
+  code), one control handler 217 (39 without). The same init files hid import
   edges between packages, and made patch targets unclear (a name patched on
   the package object is not the name the caller reads). ADR-0489 moves files
   between packages; a file that moves into a package with a loaded init
