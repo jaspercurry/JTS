@@ -1098,13 +1098,15 @@ def main() -> int:
             logger,
             "chip_aec_init.result",
             level=logging.WARNING if disclosure else logging.INFO,
-            outcome=record.status,
-            sys_delay=banked.sys_delay,
-            commissioned_sys_delay=banked.commissioned_sys_delay,
-            k_samples=banked.k_samples,
-            **queue_fields,
-            **({"reason": disclosure} if disclosure else {}),
-            **({"action": "run jasper-aec-commission"} if banked.k_samples is None else {}),
+            fields={
+                "outcome": record.status,
+                "sys_delay": banked.sys_delay,
+                "commissioned_sys_delay": banked.commissioned_sys_delay,
+                "k_samples": banked.k_samples,
+                **queue_fields,
+                **({"reason": disclosure} if disclosure else {}),
+                **({"action": "run jasper-aec-commission"} if banked.k_samples is None else {}),
+            },
         )
         return 0
     except OutputdEnvStale as exc:

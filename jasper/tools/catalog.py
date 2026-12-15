@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import types
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable, cast
 
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.log_event import log_event
@@ -29,6 +29,17 @@ from .bus import make_bus_tools
 from .citibike import make_citibike_tools
 from .packs import TOOL_PACKS, CapabilityPack, CatalogPack, ToolDeps, register_packs
 from .subway import make_subway_tools
+
+if TYPE_CHECKING:
+    from jasper.audio_control.renderer import RendererClient
+    from jasper.service_state.google_creds import GoogleClients
+    from jasper.service_state.home_assistant import HAClient
+    from jasper.service_state.timers import TimerScheduler
+    from jasper.service_state.wake_events import WakeEventStore
+    from jasper.service_state.weather import WeatherClient
+    from jasper.transit.citibike import CitiBikeClient
+    from jasper.volume.volume_coordinator import VolumeCoordinator
+    from .google_routes import GoogleRoutesClient
 
 logger = logging.getLogger(__name__)
 
@@ -79,22 +90,28 @@ def _sentinel_transit_tools() -> list[Any]:
     transit: list[Any] = []
     transit += list(make_subway_tools(object()))
     transit += list(make_bus_tools(types.SimpleNamespace(enabled=True)))
-    transit += list(make_citibike_tools(types.SimpleNamespace(enabled=True)))
+    transit += list(make_citibike_tools(cast("CitiBikeClient", types.SimpleNamespace(enabled=True))))
     return transit
 
 
 def _sentinel_tool_deps() -> ToolDeps:
     """Gate-satisfying sentinel deps for the complete shipped registry.
     Shared with tests/_tool_pack_contract.py::full_tool_deps so the two
-    sentinel-registry builders can't drift apart."""
+    sentinel-registry builders can't drift apart. The stubs stand in for the
+    real types: each factory captures its dep lazily (see ToolDeps)."""
     return ToolDeps(
-        volume_coordinator=None, renderer=None, router=None, weather=None,
+        volume_coordinator=cast("VolumeCoordinator", None),
+        renderer=cast("RendererClient", None), router=None,
+        weather=cast("WeatherClient", None),
         spotify_device_name="JTS", spotify_setup_url="",
         google_setup_url="http://sentinel.invalid/google",
-        transit_tools=_sentinel_transit_tools(), google_routes=object(),
-        ha=object(), timer_scheduler=object(),
-        google_clients=types.SimpleNamespace(list_account_names=lambda: ["seed"]),
-        wake_event_store=object(),
+        transit_tools=_sentinel_transit_tools(),
+        google_routes=cast("GoogleRoutesClient", object()),
+        ha=cast("HAClient", object()), timer_scheduler=cast("TimerScheduler", object()),
+        google_clients=cast(
+            "GoogleClients", types.SimpleNamespace(list_account_names=lambda: ["seed"]),
+        ),
+        wake_event_store=cast("WakeEventStore", object()),
     )
 
 
