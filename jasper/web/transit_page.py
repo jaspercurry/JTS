@@ -11,7 +11,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 from jasper.tools import google_routes
-from jasper.service_state import location_state
+from jasper.tools import location_state
 from ..transit import citibike
 from ..transit.base import Stop, TransitError, TransitProvider
 from ..transit.registry import covering

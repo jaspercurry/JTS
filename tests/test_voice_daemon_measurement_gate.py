@@ -22,7 +22,7 @@ from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.audio_buffer import InputFrame
 from jasper.cues.manager import AudioCueManager
 from jasper.mics.mute_persistence import read_mic_muted, write_mic_muted
-from jasper.service_state.timers import Timer, TimerScheduler, TimerStore
+from jasper.tools.timers import Timer, TimerScheduler, TimerStore
 from jasper.voice import daemon_main
 from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
 from jasper.voice.turn_lifecycle import InputAdmissionClosed

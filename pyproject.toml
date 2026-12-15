@@ -355,7 +355,7 @@ type = "layers"
 containers = ["jasper.service_state"]
 exhaustive = true
 layers = [
-  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : location_state : spotify_router : spotify_routing : timers : usage : weather",
+  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : spotify_router : spotify_routing : usage",
   "oauth_redirect",
 ]
 

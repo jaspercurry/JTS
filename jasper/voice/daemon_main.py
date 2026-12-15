@@ -55,7 +55,7 @@ from jasper.playback_state.install_profile import (
 )
 from jasper.local_sources.renderer import RendererClient
 from jasper.service_state.spotify_router import Router, build_router_or_none
-from jasper.service_state.timers import Timer, TimerScheduler, announcement_text
+from jasper.tools.timers import Timer, TimerScheduler, announcement_text
 from ..tools.registry import ToolRegistry
 from ..tools.untrusted import UntrustedContentMonitor
 from ..tools.packs import ToolDeps, outcomes_to_state, register_packs
@@ -86,7 +86,7 @@ from jasper.camilla.volume_owner import install_volume_owner
 from jasper.voice.wake import WakeWordDetector
 from jasper.voice.wake_events import WakeEventStore
 from jasper.platform.watchdog import Heartbeat
-from jasper.service_state.weather import WeatherClient
+from jasper.tools.weather_client import WeatherClient
 from .wake_loop import (
     VOICE_MIC_UNAVAILABLE_EXIT,
     VOICE_PROVIDER_NOT_CONFIGURED_EXIT,

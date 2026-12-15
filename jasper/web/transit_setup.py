@@ -31,7 +31,7 @@ from typing import Any
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from jasper.tools import google_routes
-from jasper.service_state import location_state
+from jasper.tools import location_state
 from ..transit.base import TransitProvider
 from ..transit.registry import all_env_keys, by_id
 from jasper.platform.atomic_io import locked_transform_env_file, write_env_file

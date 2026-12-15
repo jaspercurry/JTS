@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from jasper.service_state import location_state
+from jasper.tools import location_state
 from jasper.identity.reader import DEFAULT_HOSTNAME, resolve_hostname
 from jasper.platform.log_event import log_event
 from jasper.tools.untrusted import fence_untrusted
