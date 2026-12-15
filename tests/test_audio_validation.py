@@ -4,11 +4,16 @@
 
 from __future__ import annotations
 
+import time
+from datetime import datetime, timezone
+
 import pytest
 
 from jasper.runtime import audio_validation
 from jasper.audio_resources import audio_validation_artifacts as artifacts
+from jasper.aec.bridge_telemetry import BRIDGE_STATS_STALE_SEC
 from jasper.audio_control import audio_validation_hardware_checks
+from jasper.audio_control.audio_validation_readiness import _bridge_stats_check
 from jasper.runtime_config.audio_profile_state import MicProbe
 from jasper.audio_routes.audio_validation_route import route_live_state_issues
 from tests.audio_validation_fixtures import (
@@ -549,3 +554,26 @@ def test_chip_readback_fails_when_a_fixed_parameter_is_wrong_or_missing(broken):
     )
     assert check["status"] == "fail"
     assert list(check["observed"]["mismatches"]) == ["AEC_FIXEDBEAMSGATING"]
+
+
+@pytest.mark.parametrize(
+    ("stamp_offset_sec", "status", "age_seconds"),
+    [
+        (-1.0, "pass", 1.0),
+        (-(BRIDGE_STATS_STALE_SEC + 1), "warn", BRIDGE_STATS_STALE_SEC + 1),
+        (2.0, "pass", 0.0),
+    ],
+    ids=["fresh", "stale", "sampled-after-now"],
+)
+def test_bridge_counters_judges_the_sample_at_now(stamp_offset_sec, status, age_seconds):
+    stats = {
+        "reference_input": {
+            "snapshot_monotonic_ms": (time.monotonic() + stamp_offset_sec) * 1000,
+        },
+        "counters": {"frames_processed": 1, "ref_starved_frames": 0},
+    }
+
+    check = _bridge_stats_check(stats, datetime.now(timezone.utc))
+
+    assert check["status"] == status
+    assert check["observed"]["age_seconds"] == pytest.approx(age_seconds, abs=0.05)
