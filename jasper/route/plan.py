@@ -90,7 +90,6 @@ from jasper.audio_control.transport_coherence import (
 )
 from jasper.route.correction_latency import (
     CorrectionLatencyEligibility,
-    correction_latency_eligibility,
     correction_latency_eligibility_for_config,
 )
 
