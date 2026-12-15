@@ -23,6 +23,7 @@ from dbus_next.errors import DBusError  # type: ignore
 
 from jasper.platform.log_event import log_event
 
+from .accessory_request import request_reconcile
 from .adapter import (
     BLUEZ_CALL_TIMEOUT_SEC,
     BLUEZ_ERRORS,
@@ -55,8 +56,6 @@ async def _default_accessory_reconcile(reason: str) -> object:
     publishes a request file that jasper-accessory-reconcile.path acts on. One
     small atomic write, so it stays inline on the request's own task.
     """
-    from jasper.accessories.reconcile import request_reconcile  # lazy: import cost, the accessory reconciler stays out of jasper-web until a device action needs it
-
     request_reconcile(reason)
     return None
 
