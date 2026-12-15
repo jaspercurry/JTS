@@ -42,7 +42,7 @@ from jasper.playback_state.install_profile import (
     install_profile_has_capability,
     read_install_profile,
 )
-from jasper.audio_control import volume_process
+from jasper.volume import volume_process
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.audition import recover_web_audition
 from jasper.audio_control.camilla import primary_controller

@@ -332,6 +332,7 @@ broken_contract_guidance = "A lower layer must not import a higher one, directly
 layers = [
   "mux : cli : turntable : web",
   "runtime",
+  "volume",
   "audio_control",
   "aec : runtime_config",
   "service_state",
@@ -395,10 +396,22 @@ type = "layers"
 containers = ["jasper.audio_control"]
 exhaustive = true
 layers = [
-  "audio_runtime_plan : audio_validation_hardware_checks : volume_observers",
-  "audio_validation_readiness : transport_coherence : volume_process",
-  "audio_validation_probes : camilla : ring_assets : volume_coordinator",
-  "assistant_volume : renderer : volume_echo : volume_handoff : volume_measurement_gate : volume_push_sources : volume_reconcile",
+  "audio_runtime_plan : audio_validation_hardware_checks",
+  "audio_validation_readiness : transport_coherence",
+  "audio_validation_probes : camilla : ring_assets",
+  "renderer",
+]
+
+[[tool.importlinter.contracts]]
+name = "Volume layers"
+type = "layers"
+containers = ["jasper.volume"]
+exhaustive = true
+layers = [
+  "volume_observers : volume_diagnostics : volume_bridge",
+  "volume_process",
+  "volume_coordinator",
+  "assistant_volume : volume_echo : volume_handoff : volume_measurement_gate : volume_push_sources : volume_reconcile",
   "volume_scales : volume_state : volume_carrier",
 ]
 
@@ -408,7 +421,7 @@ type = "layers"
 containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
-  "audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : camilla_stereo_prefix : usb_mic : volume_diagnostics",
+  "audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : camilla_stereo_prefix : usb_mic",
   "source_intent : volume_curve : output_topology_store",
   "output_topology",
   "output_topology_evaluation",

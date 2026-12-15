@@ -13,7 +13,7 @@ from jasper.platform.log_event import log_event
 from ..platform.control_client import AsyncControlClient, ControlError
 
 if TYPE_CHECKING:
-    from jasper.audio_control.volume_coordinator import VolumeCoordinator
+    from jasper.volume.volume_coordinator import VolumeCoordinator
 
 
 logger = logging.getLogger(__name__)

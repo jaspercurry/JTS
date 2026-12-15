@@ -19,7 +19,7 @@ from jasper.platform import wire
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
-    from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+    from jasper.volume.assistant_volume import EffectiveVolumeContext
 
 logger = logging.getLogger("jasper.tts_playout")
 

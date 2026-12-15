@@ -57,8 +57,8 @@ from jasper.playback_state.source_state import (
 )
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.service_state.spotify_router import Router, build_router_or_none
-from jasper.audio_control.volume_coordinator import build_volume_coordinator
-from jasper.audio_control.volume_observers import VolumeObserver
+from jasper.volume.volume_coordinator import build_volume_coordinator
+from jasper.volume.volume_observers import VolumeObserver
 from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)

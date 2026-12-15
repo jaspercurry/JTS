@@ -23,7 +23,7 @@ from jasper.runtime_config.assistant_loudness import (
     update_profile_from_measurement,
     upsample_2x,
 )
-from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+from jasper.volume.assistant_volume import EffectiveVolumeContext
 from jasper.platform.log_event import log_event
 from jasper.fanin import tts_client
 from jasper.service_state.tts_routing import FANIN_TTS_SOCKET

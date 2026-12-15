@@ -40,7 +40,7 @@ from jasper.voice.daemon_main import (
 from jasper.voice.prompt import build_system_instruction
 from jasper.voice.session import LiveTurn, TurnCapture, TurnUsage
 from jasper.voice.turn_playback import play_responses
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.service_state.volume_persistence import VolumePersistence
 from jasper.service_state.wake_events import WakeEventStore
 from jasper.service_state.weather import WeatherClient

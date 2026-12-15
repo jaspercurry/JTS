@@ -380,7 +380,7 @@ async def _reconcile_volume_curve_after_settings(
     DSP writer or, before a louder write, a measurement; the floor then lands
     on jasper-mux's next reconcile tick (ADR-0368, ADR-0455).
     """
-    from jasper.audio_control.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a floor is saved
+    from jasper.volume.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a floor is saved
 
     coord = load_one_shot_coordinator(camilla_factory())
     await coord.maybe_reconcile_camilla()

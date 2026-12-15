@@ -80,7 +80,7 @@ from ..voice.input_policy import (
 )
 from ..voice.prompt import build_system_instruction
 from ..voice.session import LiveConnection
-from jasper.audio_control.volume_coordinator import VolumeCoordinator, build_volume_coordinator
+from jasper.volume.volume_coordinator import VolumeCoordinator, build_volume_coordinator
 from jasper.audio_resources.volume_owner import install_volume_owner
 from jasper.service_state.wake import WakeWordDetector
 from jasper.service_state.wake_events import WakeEventStore

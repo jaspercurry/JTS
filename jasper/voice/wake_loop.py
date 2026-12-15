@@ -67,7 +67,7 @@ from .assistant_output import (
     FanInDucker,
 )
 from .output_gate import AssistantOutputGate
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.service_state.mic_mute_persistence import read_mic_muted, write_mic_muted
 
 logger = logging.getLogger(__name__)

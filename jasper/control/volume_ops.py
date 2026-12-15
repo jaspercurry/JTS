@@ -19,7 +19,7 @@ from jasper.service_state.volume_persistence import (
     VolumePersistence,
     configured_path as volume_state_path,
 )
-from jasper.audio_control.volume_state import VolumeState
+from jasper.volume.volume_state import VolumeState
 
 if TYPE_CHECKING:
     from jasper.service_state.spotify_router import Router
@@ -80,7 +80,7 @@ async def with_coordinator(
     Per-request like `dispatch_transport`, so this stdlib HTTP server never
     holds a long-lived asyncio loop. `op` is an async callable taking the live
     coordinator and returning the request's result."""
-    from jasper.audio_control.volume_coordinator import build_volume_coordinator  # lazy: import cost, see module header
+    from jasper.volume.volume_coordinator import build_volume_coordinator  # lazy: import cost, see module header
 
     coord = build_volume_coordinator(
         camilla=CamillaController(host=camilla_host, port=camilla_port),
