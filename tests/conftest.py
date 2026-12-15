@@ -214,6 +214,7 @@ def _isolate_host_state_paths(tmp_path_factory, monkeypatch):
 def _isolate_canonical_target_provider():
     """Reset the process-global canonical main_volume target around each test."""
     from jasper.camilla import client as camilla
+
     saved = camilla._canonical_target_db_provider
     camilla.set_canonical_target_db_provider(None)
     try:
@@ -226,6 +227,7 @@ def _isolate_canonical_target_provider():
 def _isolate_process_volume_owner():
     """Reset the process-global fader owner around each test."""
     from jasper.camilla import volume_owner
+
     saved = volume_owner.volume_owner()
     volume_owner.install_volume_owner(None)
     try:
