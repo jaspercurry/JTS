@@ -22,7 +22,7 @@ from jasper.route.latency_mode import (
     read_requested_mode as read_usb_latency_mode,
 )
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.output.classify import current_usb_data_role
 from jasper.platform.systemd_probe import unit_state
 

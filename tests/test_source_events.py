@@ -13,7 +13,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.service_state import source_events
 from jasper.service_state.source_events import classify_source_signal, inotify_changed_names
 

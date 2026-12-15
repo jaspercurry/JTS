@@ -10,7 +10,7 @@ matching `<source>_playing_observed()` probes, whose third ``None`` state means
 "the probe failed, do not reinterpret that as the source stopping." This keeps
 a transient D-Bus/CLI/status failure from creating a false stop/start edge.
 
-Both `jasper.audio_control.renderer.RendererClient.active_renderers` (consumed
+Both `jasper.local_sources.renderer.RendererClient.active_renderers` (consumed
 by voice tools, transport, volume coordinator) and `jasper.mux`'s
 source-arbiter tick loop call into here.
 """
@@ -23,7 +23,7 @@ import logging
 import re
 from pathlib import Path
 
-from jasper.playback_state import librespot_state
+from jasper.local_sources import librespot_state
 from jasper.bluetooth.avrcp import a2dp_sink_playing
 from jasper.platform.busctl import name_is_absent, run_busctl
 from jasper.fanin.status import (

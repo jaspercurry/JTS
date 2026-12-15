@@ -41,7 +41,7 @@ from jasper.fanin.status import (
     fanin_usbsink_input,
     fanin_usbsink_lane_is_direct,
 )
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.output.classify import current_usb_data_role
 from jasper.platform.status_socket import FANIN_STATUS_SOCKET
 from jasper.audio_routes.source_intent import source_intent_enabled

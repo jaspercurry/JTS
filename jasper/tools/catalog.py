@@ -31,7 +31,7 @@ from .packs import TOOL_PACKS, CapabilityPack, CatalogPack, ToolDeps, register_p
 from .subway import make_subway_tools
 
 if TYPE_CHECKING:
-    from jasper.audio_control.renderer import RendererClient
+    from jasper.local_sources.renderer import RendererClient
     from jasper.service_state.google_creds import GoogleClients
     from jasper.service_state.home_assistant import HAClient
     from jasper.service_state.timers import TimerScheduler

@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from jasper.local_sources.registry import local_source_lifecycle
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.bluetooth.rfkill import BluetoothRfkillState, read_bluetooth_rfkill_state
 
 BLUETOOTH_ADAPTER_PATH = "/sys/class/bluetooth/hci0"

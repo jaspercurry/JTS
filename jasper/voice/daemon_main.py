@@ -53,7 +53,7 @@ from jasper.playback_state.install_profile import (
     install_profile_supports_wake_detection,
     read_install_profile,
 )
-from jasper.audio_control.renderer import RendererClient
+from jasper.local_sources.renderer import RendererClient
 from jasper.service_state.spotify_router import Router, build_router_or_none
 from jasper.service_state.timers import Timer, TimerScheduler, announcement_text
 from ..tools.registry import ToolRegistry

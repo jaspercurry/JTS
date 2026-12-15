@@ -37,7 +37,7 @@ from jasper.service_state.accounts import Account
 from jasper.control.volume_ops import with_coordinator
 from jasper.platform.control_client import ControlError
 from jasper.service_state.spotify_router import AccountClient, Router
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.voice import measurement_hold as voice_measurement
 from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
 from jasper.volume.volume_coordinator import VolumeCoordinator

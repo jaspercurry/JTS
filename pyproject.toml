@@ -317,7 +317,6 @@ layers = [
   "mux : cli : turntable : web",
   "runtime",
   "volume",
-  "audio_control",
   "audio_validation",
   "aec",
   "service_state",
@@ -358,15 +357,6 @@ exhaustive = true
 layers = [
   "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : location_state : source_events : spotify_router : spotify_routing : timers : usage : weather",
   "oauth_redirect",
-]
-
-[[tool.importlinter.contracts]]
-name = "Audio control layers"
-type = "layers"
-containers = ["jasper.audio_control"]
-exhaustive = true
-layers = [
-  "renderer",
 ]
 
 [[tool.importlinter.contracts]]

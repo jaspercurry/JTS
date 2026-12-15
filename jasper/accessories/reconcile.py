@@ -46,7 +46,7 @@ from jasper.playback_state.install_profile import (
 )
 from jasper.local_sources.markers import local_sources_allowed
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.platform.service_units import (
     AEC_RECONCILE_SERVICE,
     JASPER_VOICE_SERVICE,

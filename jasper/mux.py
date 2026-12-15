@@ -25,13 +25,14 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, cast
 
 from jasper.platform.log_event import log_event
 
-from jasper.playback_state import librespot_state, mux_mode_persistence
-from jasper.playback_state.airplay_session import AirplaySessionCleanup
+from jasper.local_sources import librespot_state
+from jasper.local_sources import mux_mode_persistence
+from jasper.local_sources.airplay_session import AirplaySessionCleanup
 from .bluetooth.avrcp import bluetooth_avrcp_call
 from jasper.camilla.client import primary_controller
 from jasper.platform import restart_broker
 from .identity.speaker_name import runtime_name as speaker_runtime_name
-from jasper.playback_state.music_sources import (
+from jasper.local_sources.music_sources import (
     MUSIC_SOURCE_VALUES,
     MUSIC_SOURCES,
     SOURCE_TO_FANIN_LABEL,
@@ -42,11 +43,11 @@ from jasper.playback_state.music_sources import (
 from .platform import wire
 from .platform.status_socket import FANIN_STATUS_SOCKET, MUX_CONTROL_SOCKET_PATH
 from .platform.uds import fanin_command, local_status_json
-from jasper.audio_control.renderer import RendererClient
+from jasper.local_sources.renderer import RendererClient
 from jasper.platform.service_units import LIBRESPOT_SERVICE
 from jasper.service_state.source_events import start_source_event_tasks
 from jasper.fanin.status import fanin_usbsink_input
-from jasper.playback_state.source_state import (
+from jasper.local_sources.source_state import (
     airplay_playing_observed as airplay_playing,
     bluetooth_playing_observed as bluetooth_playing,
     spotify_playing_observed as spotify_playing,

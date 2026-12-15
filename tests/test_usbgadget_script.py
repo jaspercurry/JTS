@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from jasper.local_sources.markers import marker_path
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 
 ROOT = Path(__file__).resolve().parents[1]
 UP = ROOT / "deploy" / "usbsink" / "jasper-usbgadget-up"

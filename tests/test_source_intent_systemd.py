@@ -11,7 +11,7 @@ from jasper.platform import restart_broker
 from jasper.local_sources import reconcile
 from jasper.local_sources.registry import local_source_lifecycles
 from jasper.multiroom.effective_role import FOLLOWER_STATUS_FILE
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from tests import nginx_site
 from tests.install_surface import installer_text
 from tests.systemd_unit_helpers import (

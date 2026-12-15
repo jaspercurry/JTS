@@ -14,11 +14,11 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Optional
-from jasper.playback_state.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
+from jasper.local_sources.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
 from ...bluetooth.rfkill import read_bluetooth_rfkill_state
 from ...voice.config import Config
-from jasper.playback_state.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
-from jasper.playback_state.music_sources import MUSIC_SOURCES, Source
+from jasper.local_sources.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
+from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
 from jasper.audio_routes.source_intent import source_intent_enabled
 from jasper.platform.service_units import LIBRESPOT_SERVICE
 from ._evidence import evidence
