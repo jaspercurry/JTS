@@ -8,13 +8,15 @@ After=bluetooth.service
 # cascade-stop the bridge. The bridge's HTTP calls just fail and
 # retry on the next keypress.
 Wants=jasper-control.service
+StartLimitIntervalSec=600
+StartLimitBurst=20
 
 [Service]
 Type=simple
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES
 ExecStart=/opt/jasper/.venv/bin/jasper-input
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # Non-root service user; `input`
 # (supplementary) grants /dev/input/event* (root:input on Trixie), `jasper`

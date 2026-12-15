@@ -12,11 +12,10 @@ ConditionPathExists=!/run/jasper-outputd-failure-reconcile.park
 
 StartLimitIntervalSec=300
 StartLimitBurst=5
-# The policy for all three audio units: an exhausted burst reboots only where
-# a reboot can clear the failure class (here a wedged USB/I2S driver, which
-# nothing in userspace un-wedges) AND an EX_CONFIG exit fences the config
-# class out of the burst (RestartPreventExitStatus=78 below); a unit that is
-# neither parks instead, which is why jasper-camilla carries none (ADR-0175).
+# Core restart class (docs/daemons.md): a spent burst reboots, because a
+# reboot can clear a wedged USB/I2S driver that nothing in userspace un-wedges;
+# RestartPreventExitStatus=78 below keeps config faults out of the burst.
+# See ADR-0487.
 StartLimitAction=reboot
 
 [Service]

@@ -44,6 +44,8 @@ TimeoutStartSec=180s
 # one transient failure. ExecStartPost failure makes the oneshot fail, so PID 1
 # retries the complete desired-state apply with a bounded backoff.
 Restart=on-failure
+# The window above is sized from TimeoutStartSec and this backoff: change them
+# together.
 RestartSec=2s
 User=root
 Group=root

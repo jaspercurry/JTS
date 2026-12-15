@@ -27,6 +27,7 @@ from jasper.tools.tool_state import (
 from jasper.web import tools_setup
 from jasper.web._common import RestartOutcome
 from tests._log_events import event_records
+from tests.systemd_unit_helpers import seconds_for, value_for
 from tests._web_test_helpers import assert_canonical_page, make_real_handler
 
 
@@ -809,9 +810,19 @@ def test_post_apply_reports_a_non_ran_restart_honestly(
     assert payload["reason"] == reason
 
 
+def test_apply_throttle_keeps_restarts_under_the_voice_start_limit():
+    unit = (
+        Path(__file__).resolve().parents[1] / "deploy/systemd/jasper-voice.service"
+    ).read_text(encoding="utf-8")
+    burst = int(value_for(unit, "StartLimitBurst") or 5)
+    window = seconds_for(unit, "StartLimitIntervalSec", default=10.0)
+
+    assert tools_setup._APPLY_MIN_INTERVAL_SEC * burst >= window
+
+
 def test_post_apply_is_rate_limited(tmp_path, monkeypatch):
     """A second Apply inside the min-interval is throttled — no restart — so
-    Apply-spam can't feed jasper-voice's StartLimitAction=reboot ladder."""
+    Apply-spam can't spend jasper-voice's start burst and park it."""
     cat = tmp_path / "tools.json"
     state = tmp_path / "state.env"
     _write_catalog(cat, [_tool("spotify_play")])

@@ -21,7 +21,7 @@ EnvironmentFile=-/etc/jasper/jasper.env
 ExecStart=/opt/jasper/.venv/bin/jasper-bluetooth-web --host 127.0.0.1 --port 8769
 # Restart=on-failure (NOT always) so clean idle-exit stays exited.
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # Runs as the shared wizard identity, like jasper-chat-web. Each privileged
 # surface this panel drives has a non-root mechanism:
