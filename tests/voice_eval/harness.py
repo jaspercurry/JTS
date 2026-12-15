@@ -43,7 +43,7 @@ from jasper.voice.session import LiveTurn, TurnCapture, TurnUsage
 from jasper.voice.turn_playback import play_responses
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.service_state.volume_persistence import VolumePersistence
-from jasper.service_state.wake_events import WakeEventStore
+from jasper.voice.wake_events import WakeEventStore
 from jasper.service_state.weather import WeatherClient
 from tests.voice_replay import RecordingPlayout
 

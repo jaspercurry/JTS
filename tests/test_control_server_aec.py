@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.service_state import wake_models
+from jasper.voice import wake_models
 from jasper.control import aec_endpoints
 from jasper.control.handlers import aec as aec_routes
 

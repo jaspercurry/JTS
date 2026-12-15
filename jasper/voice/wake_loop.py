@@ -20,9 +20,9 @@ from jasper.platform.log_event import log_event
 from jasper.voice.audio_buffer import AudioBuffer
 from jasper.voice.mic_capture import InputDeviceUnavailable, MicCapture
 from jasper.runtime.tts_playout import TtsPlayout
-from jasper.service_state.wake_events import WakeEventStore
+from jasper.voice.wake_events import WakeEventStore
 from ..cues import AudioCueManager
-from jasper.service_state.vad import SpeechVAD
+from jasper.voice.vad import SpeechVAD
 from .config import Config
 from jasper.voice.conversation_history import ConversationStore
 from jasper.platform.watchdog import Heartbeat

@@ -72,7 +72,7 @@ from jasper.service_state.usage import (
     pricing_for_model,
 )
 from jasper.voice.usage_writer import VoiceUsageStore
-from jasper.service_state.vad import SpeechVADSetupError
+from jasper.voice.vad import SpeechVADSetupError
 from ..voice import control_socket as control_socket_mod
 from ..voice.assistant_output import FanInDucker
 from ..voice.input_policy import (
@@ -83,8 +83,8 @@ from ..voice.prompt import build_system_instruction
 from ..voice.session import LiveConnection
 from jasper.volume.volume_coordinator import VolumeCoordinator, build_volume_coordinator
 from jasper.camilla.volume_owner import install_volume_owner
-from jasper.service_state.wake import WakeWordDetector
-from jasper.service_state.wake_events import WakeEventStore
+from jasper.voice.wake import WakeWordDetector
+from jasper.voice.wake_events import WakeEventStore
 from jasper.platform.watchdog import Heartbeat
 from jasper.service_state.weather import WeatherClient
 from .wake_loop import (

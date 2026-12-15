@@ -32,7 +32,7 @@ from typing import Any
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from jasper.platform.log_event import log_event
-from jasper.service_state import wake_models
+from jasper.voice import wake_models
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH
 from ._common import (

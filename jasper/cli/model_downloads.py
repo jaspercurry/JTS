@@ -5,7 +5,7 @@
 """CLI entry point for install.sh's model staging: the composition root that
 maps a ``--registry`` name to its asset registry.
 
-``jasper.audio_resources.model_downloads`` is a leaf that knows no registry;
+``jasper.voice.model_downloads`` is a leaf that knows no registry;
 ``jasper.cli`` sits above every registry, so it may import them (#4726).
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ import argparse
 import os
 import sys
 
-from jasper.audio_resources.model_downloads import (
+from jasper.voice.model_downloads import (
     DEFAULT_MAX_BYTES,
     DEFAULT_RETRIES,
     DEFAULT_TIMEOUT_SECONDS,
@@ -22,7 +22,7 @@ from jasper.audio_resources.model_downloads import (
     active_wake_model,
     stage_model_assets,
 )
-from jasper.service_state.wake_models import (
+from jasper.voice.wake_models import (
     openwakeword_stage_assets,
     seed_default_wake_model_env,
     wake_model_stage_assets,

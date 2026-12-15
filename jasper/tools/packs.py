@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from jasper.service_state.spotify_router import Router
     from jasper.service_state.timers import TimerScheduler
     from jasper.volume.volume_coordinator import VolumeCoordinator
-    from jasper.service_state.wake_events import WakeEventStore
+    from jasper.voice.wake_events import WakeEventStore
     from jasper.service_state.weather import WeatherClient
     from .registry import Tool, ToolRegistry
     from .untrusted import UntrustedContentMonitor

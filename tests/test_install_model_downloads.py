@@ -7,13 +7,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jasper.audio_resources.model_downloads import (
+from jasper.voice.model_downloads import (
     DEFAULT_MAX_BYTES,
     ModelDownloadError,
     StageAsset,
     stage_model_assets,
 )
-from jasper.service_state.wake_models import openwakeword_stage_assets
+from jasper.voice.wake_models import openwakeword_stage_assets
 
 
 def _asset(path: Path, *, required: bool = True) -> StageAsset:

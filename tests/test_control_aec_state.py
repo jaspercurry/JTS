@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io
-from jasper.service_state import wake_models
+from jasper.voice import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV, BRIDGE_STATS_STALE_SEC
 from jasper.chip_aec.health import (
     ACTION_RECOMMISSION, ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth,

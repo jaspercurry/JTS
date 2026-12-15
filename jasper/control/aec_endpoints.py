@@ -27,9 +27,9 @@ from jasper.audio_routes.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
 )
-from jasper.service_state.wake_models import WAKE_MODEL_FILE, read_wake_threshold
+from jasper.voice.wake_models import WAKE_MODEL_FILE, read_wake_threshold
 from jasper.platform import env_load, systemd_probe
-from jasper.service_state import wake_models
+from jasper.voice import wake_models
 from ..mics import xvf3800
 from jasper.platform.paths import XVF_FIRMWARE_UPDATE_STATE_PATH
 
