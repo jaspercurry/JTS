@@ -2,36 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active wireless follower CamillaDSP apply + solo restore — the grouping
-reconciler's *active-follower* arm.
+"""Active wireless follower CamillaDSP apply and solo restore (Layer A on the follower).
 
-A *dumb* (passive, single-DAC) follower plays the round-tripped stream through
-outputd's ``dac_content`` lane, dropping its channel with a ``ChannelPick``;
-its CamillaDSP stays out of the bonded path (jasper.multiroom.leader_config +
-member_config own that). An *active* (multi-driver) follower cannot do that —
-sending the full-range program to a tweeter would destroy it. So this module
-relocates **Layer A** (the ``2->N`` split + per-driver crossover / limiter /
-tweeter high-pass) onto the follower's own CamillaDSP, fed by the grouping ring
-(:mod:`jasper.multiroom.grouping_ring`) — ONE PCM name, written at one end and
-captured at the other:
-
-    snapclient --player alsa --soundcard jts_ring_grouping   (writes)
-    CamillaDSP captures            jts_ring_grouping         (reads)
-      -> driver-domain Layer A (channel-select -> split -> per-driver chain)
-      -> outputd active sink -> DACs
-
-The graph is ALWAYS the re-proven driver-domain baseline, so no capture
-content — stream, silence, or garbage — can produce a full-range driver feed
-(graph-resident protection, the active-crossover analogue of inv-1).
-
-This mirrors :mod:`jasper.multiroom.leader_config`'s structure (an apply flow
-and a solo-restore flow, both fail-LOUD; the reconciler catches, logs
-``event=multiroom.reconcile.camilla_*``, plays a cue, and keeps managing
-units). The crucial difference from the leader/passive restore: an active
-speaker's solo restore re-applies the **active baseline** (Layer A intact),
-**never** a passive ``emit_sound_config`` — a flat graph on an active sink is
-exactly the full-range-to-tweeter hazard this whole increment exists to
-prevent.
+The graph is always the driver-domain baseline fed from the grouping ring, so
+no capture content reaches a driver full-range. Solo restore re-applies the
+active baseline, never a passive config: a flat graph on an active sink sends
+full range to the tweeter. Entry points raise; the reconciler logs and keeps
+managing units. See ADR-0122.
 """
 from __future__ import annotations
 
@@ -143,8 +120,8 @@ async def precheck_active_follower(
     # topology explicitly to classify_camilla_graph, so a fail-SOFT loader
     # would hand it an empty draft (requires_roleful_graph=False) on a corrupt
     # topology.json — and a flat full-range graph then RE-PROVES as allowed
-    # (the tweeter guard is keyed on a roleful topology). The 2026-05-23
-    # filesystem-loss class corrupts topology.json too, so the soft loader goes
+    # (the tweeter guard is keyed on a roleful topology). Filesystem loss
+    # corrupts topology.json too, so the soft loader goes
     # blind exactly when it matters. Refuse to bond on an unreadable topology.
     try:
         topology = load_output_topology_strict()

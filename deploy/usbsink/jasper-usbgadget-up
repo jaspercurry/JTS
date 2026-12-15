@@ -18,7 +18,7 @@
 # so this script stays side-effect-free beyond ConfigFS writes.
 #
 # NAMING DEBT: the ConfigFS gadget dir name stays `jts-usb-audio` even
-# though the gadget is no longer audio-only — the doctor's low-latency
+# though the gadget is not audio-only — the doctor's low-latency
 # contract check reads that exact path, and renaming it would break the
 # byte-identical attribute contract. Accepted debt.
 #
@@ -165,8 +165,8 @@ echo 0x0200 > bcdUSB      # USB 2.0
 
 # Device strings (English / 0x409). Serial is the Pi's CPU serial so a host
 # pairing multiple JTS units doesn't see them as the same device — and it is
-# ALSO the seed for the deterministic NCM MACs below. Product string is now
-# just the speaker name (the gadget is no longer audio-only; the host-side
+# ALSO the seed for the deterministic NCM MACs below. Product string is
+# just the speaker name (the gadget is not audio-only; the host-side
 # audio label is owned by the name-patch, and the NIC label shouldn't say
 # "USB Audio"). HARDWARE-VERIFY: host audio device label unchanged.
 mkdir -p strings/0x409

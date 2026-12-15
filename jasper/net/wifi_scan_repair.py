@@ -4,15 +4,10 @@
 
 """Bounded repair for Pi 5 brcmfmac Wi-Fi scan suppression.
 
-The Pi 5's brcmfmac firmware can leave BRCMF_SCAN_STATUS_SUPPRESS set
-after a DHCP or coexistence event. When that happens, scan requests
-return EAGAIN and NetworkManager usually shows only the current SSID.
-
-The least disruptive repair we found in live testing is to send
-NL80211_CMD_CRIT_PROTOCOL_STOP. That nudges the kernel/driver path
-that normally clears scan suppression after a critical protocol window
-without intentionally disconnecting Wi-Fi. This module keeps that
-single primitive isolated, observable, and rate-limited.
+The firmware can leave ``BRCMF_SCAN_STATUS_SUPPRESS`` set after a DHCP or
+coexistence event: scans return EAGAIN and NetworkManager shows only the
+current SSID. ``NL80211_CMD_CRIT_PROTOCOL_STOP`` clears it without dropping
+Wi-Fi (found in live testing); the primitive is rate-limited.
 """
 from __future__ import annotations
 

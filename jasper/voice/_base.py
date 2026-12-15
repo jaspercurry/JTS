@@ -2,18 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The skeleton every live-voice adapter subclasses: Gemini Live, OpenAI
-Realtime (and Grok, its subclass) and OpenAI Live.
+"""The skeleton every live-voice adapter subclasses (Gemini Live, OpenAI
+Realtime and its Grok subclass, OpenAI Live).
 
-`BaseLiveTurn` and `BaseLiveConnection` hold what the adapters share: the
-per-turn playout queue and its counters, the connection state machine,
-turn acquisition and its billable-activity meter, the initial-connect
-hand-off, one pre-emptive reconnect watchdog, one receive-loop exit. A
-subclass adds wire logic — how its provider frames audio, tools and turn
-boundaries — and overrides a shared step only where its wire differs.
-
-Lines logged from here go to the subclass's own `_logger` and carry a
-`provider` field, so a journal line still names the provider that produced it.
+A subclass adds its wire logic and overrides a shared step only where its wire
+differs. Lines logged here go to the subclass's ``_logger`` with a
+``provider`` field, so a journal line names its provider.
 """
 from __future__ import annotations
 

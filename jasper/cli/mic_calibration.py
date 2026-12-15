@@ -4,18 +4,10 @@
 
 """``jts-tune setup mic``: register the household's measurement mic.
 
-One household microphone record serves every product (ADR-0255 §3), and this
-is the door that establishes it: fetch a vendor calibration by serial, or
-store a file the household already has, then remember that mic in
-``jasper.audio_measurement.household_mic``. Every measurement resolves its
-calibration context from that record, so a box with no record measures
-uncalibrated.
-
-``fetch`` is the one verb that reaches the network. Both writing verbs file
-their result under ``configured_calibration_root()``, installed root-owned
-and group ``jasper`` (``install -d -m 2770 -g jasper``, deploy/install.sh);
-the login account is in neither, so they run under ``sudo``, and so does
-``show``, which reads that result back.
+One household mic record serves every product (ADR-0255); with no record a box
+measures uncalibrated. ``fetch`` is the only verb that reaches the network.
+The calibration root is root-owned, group ``jasper``, mode 2770, so every verb
+runs under ``sudo``.
 """
 from __future__ import annotations
 

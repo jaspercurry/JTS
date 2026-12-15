@@ -2,14 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Turn a persisted issue record into the presentation-ready incident shape
-the dashboard renders: impact sentence, likely area, evidence rows, and the
-30-minute recurrence rollup.
+"""A persisted issue record turned into the dashboard's incident shape:
+impact sentence, likely area, evidence rows and the 30 min recurrence rollup.
 
-:func:`~jasper.control.audio_health.compose_audio_health` and
-:class:`~jasper.control.audio_health_sampler.AudioHealthSampler` are this
-module's only callers; a raw ``IssueTracker``/``IncidentStore`` record never
-reaches a management surface unmapped by :func:`present_incident`.
+A raw tracker or store record never reaches a management surface without
+``present_incident``.
 """
 from __future__ import annotations
 

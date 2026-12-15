@@ -4,18 +4,8 @@
 
 """Per-device-class post-pair handlers.
 
-Adding a new device class is one file: implement the `BluetoothHandler`
-protocol from `base.py` and append it to `REGISTRY`. The engine walks
-REGISTRY in order and picks the first whose `applies_to(device)`
-returns True. The default handler at the tail always applies.
-
-Today's handlers:
-  - HID — wires the device into jasper-input (the accessories bridge
-    from Phase A) so kernel-exposed evdev events drive volume etc.
-  - A2DP-sink — Pi-as-speaker source; bluez-alsa picks the device
-    up automatically once connected, so this is largely a no-op.
-  - Default — trust + connect, no extra routing. Catches GATT-only
-    devices and anything we don't have specialised behaviour for.
+The engine picks the first ``REGISTRY`` entry whose ``applies_to`` is true, so
+order matters and the default handler, which always applies, stays last.
 """
 from __future__ import annotations
 

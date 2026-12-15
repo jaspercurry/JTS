@@ -67,7 +67,7 @@ class ShippedAlignment:
 
 # Harvested rows are pasted here.
 REGISTRY: tuple[ShippedAlignment, ...] = (
-    # Measured jts.local 2026-09-02, K reproducible ±3 frames over 4 runs.
+    # Measured on jts.local: K reproducible ±3 frames over 4 runs.
     ShippedAlignment(
         label='xvf3800_legacy_square_6ch on apple_usb_c_dongle',
         identity={

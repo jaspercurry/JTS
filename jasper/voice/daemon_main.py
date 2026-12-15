@@ -28,7 +28,7 @@ from .. import transit
 from jasper.voice.mic_capture import InputDeviceUnavailable, make_mic_capture
 from jasper.runtime.tts_playout import TtsPlayout
 from jasper.runtime_config.assistant_loudness import active_voice_identity, ensure_seed_profile
-from jasper.audio_control.camilla import (
+from jasper.camilla.client import (
     CamillaController,
     set_canonical_target_db_provider,
 )
@@ -81,7 +81,7 @@ from ..voice.input_policy import (
 from ..voice.prompt import build_system_instruction
 from ..voice.session import LiveConnection
 from jasper.volume.volume_coordinator import VolumeCoordinator, build_volume_coordinator
-from jasper.audio_resources.volume_owner import install_volume_owner
+from jasper.camilla.volume_owner import install_volume_owner
 from jasper.service_state.wake import WakeWordDetector
 from jasper.service_state.wake_events import WakeEventStore
 from jasper.platform.watchdog import Heartbeat

@@ -4,15 +4,8 @@
 
 """Shared types for the transit-provider registry.
 
-The wizard at `/assistant/transit/` and the provider modules under
-`jasper.transit.providers.` all agree on these shapes. New providers
-implement the `TransitProvider` Protocol (structural — no inheritance
-required) and are listed in `jasper.transit.REGISTRY`.
-
-Design intent: keep this file as small as the contract. Anything
-provider-specific (CSV parsers, MTA API quirks) belongs in the
-provider module; anything wizard-specific belongs in
-`jasper.web.transit_setup`.
+Keep this file as small as the contract: provider-specific parsing belongs in
+the provider module, wizard-specific code in ``jasper.web.transit_setup``.
 """
 from __future__ import annotations
 

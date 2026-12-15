@@ -45,7 +45,7 @@ from jasper.playback_state.install_profile import (
 from jasper.volume import volume_process
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.audition import recover_web_audition
-from jasper.audio_control.camilla import primary_controller
+from jasper.camilla.client import primary_controller
 
 from jasper.service_state.accounts import registry_path as spotify_registry_path
 from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH, VOICE_PROVIDER_ENV_PATH

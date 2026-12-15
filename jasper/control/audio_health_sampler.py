@@ -4,12 +4,8 @@
 
 """The one resident audio-health sampling loop.
 
-:class:`AudioHealthSampler` runs the fast (per-tick) and slow (route/topology,
-60 s) cadences, sampling the AirPlay collector inline plus cheap local
-outputd/mux STATUS reads, then feeds everything into
-:func:`~jasper.control.audio_health.compose_audio_health` to produce the
-snapshot management surfaces read. Only this loop's thread is resident; the
-AirPlay collector is sampled inline from it.
+Two cadences: fast (every tick) and slow (route and topology, 60 s). Only this
+loop's thread is resident; the AirPlay collector is sampled inline from it.
 """
 from __future__ import annotations
 

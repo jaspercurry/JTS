@@ -2,28 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""System metrics sampler for jasper-control.
+"""System metrics sampler for jasper-control's ``/system`` dashboard.
 
-Polls /proc, thermal sysfs, and vcgencmd at a fixed cadence (5s for cheap
-metrics — memory, load, network, disk, uptime; 30s for the slower thermal
-and throttled-bit reads) and keeps a 60-min ring buffer that the /system
-dashboard reads via /system/snapshot.
-
-Why in-process here:
-  - We need a 60-min history for the sparkline in the dashboard, and
-    nothing else in the daemon was already collecting it.
-  - jasper-control is the natural place — it's the always-on HTTP
-    aggregator for state, volume, transport, etc.
-  - Cost: ~0.05% of one core idle, plus ~35 KB RAM for the ring buffer
-    (six 5-second arrays plus the slower temperature history).
-
-What we DON'T do here:
-  - No psutil dep. /proc + thermal sysfs + vcgencmd via subprocess.run
-    is enough.
-  - No persistent storage. History is in-memory; lost on restart.
-    Acceptable: a recently-restarted box has no useful history anyway.
-  - No on-disk caching of the latest snapshot. The /state and /system/
-    snapshot HTTP handlers serialize from the live arrays directly.
+Cadence: 5 s for cheap ``/proc`` reads, 30 s for vcgencmd and thermal; history
+is a 60 min in-memory ring (about 35 KB), lost on restart. No psutil
+dependency.
 """
 from __future__ import annotations
 

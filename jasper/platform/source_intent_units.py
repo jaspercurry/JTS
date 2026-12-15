@@ -62,8 +62,8 @@ _CONTROL_UNIT_SYSTEMD_TIMEOUT_SEC: dict[str, tuple[float, float]] = {
     BLUETOOTH_SERVICE: (10.0, 10.0),
 }
 # A unit's declared TimeoutStartSec is not always the bound PID 1 enforces on
-# the whole start phase. Measured on jts4 across all 13 gadget starts since its
-# 2026-08-17 boot: every one ran past the declared TimeoutStartSec=5s without
+# the whole start phase. Measured across 13 gadget starts on one boot: every
+# one ran past the declared TimeoutStartSec=5s without
 # being terminated (6.48 s to 25.51 s), with no drop-in and `systemctl show`
 # still reporting TimeoutStartUSec=5s. systemd 257's systemd.service(5)
 # describes TimeoutStartSec= only as "the time to wait for start-up" and does
@@ -277,7 +277,7 @@ COUPLING_AUTO_TIMEOUT_START_SEC = (
 
 # Owner oneshots are different: a synchronous ``systemctl start`` may join and
 # wait for their full Type=oneshot activation. USB starts coupling once.
-# Bluetooth no longer starts the accessory owner at all — it publishes a
+# Bluetooth does not start the accessory owner at all — it publishes a
 # request file (jasper.accessories.reconcile.request_reconcile) — so that entry
 # and the two accessory barriers below are unspent headroom in the budget, not
 # a bound this coordinator can reach. Their 5-second margin includes

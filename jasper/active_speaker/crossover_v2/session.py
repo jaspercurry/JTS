@@ -17,7 +17,7 @@ from typing import Any, Awaitable, Callable, Coroutine, Mapping
 from jasper.audio_measurement.admission.playback import PlaybackObservation
 
 from jasper.platform.log_event import log_event
-from jasper.platform.volume_latch import fader_matches
+from jasper.camilla.volume_latch import fader_matches
 from ..restore_wait import resilient_restore
 from .contracts import DESIGN_AXIS_DEG, POSITION_AXIS_VERTICAL
 from .measure_spec import MeasureSpec, branch_channels_for
@@ -406,7 +406,7 @@ class TuningSession:
 
         :meth:`~.session_seams.VolumeClaim.prove` returns a reading only when it
         agrees with the declared level; this re-checks with
-        :func:`~jasper.platform.volume_latch.fader_matches` rather than trusting
+        :func:`~jasper.camilla.volume_latch.fader_matches` rather than trusting
         it, so two fields of one block never disagree.
         """
         reading = await self.seams.volume.prove()

@@ -2,20 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""AEC bridge — `jasper-aec-bridge` (Python).
+"""``jasper-aec-bridge``: feeds jasper-voice's UDP mic legs from the XVF3800.
 
-Feeds jasper-voice's UDP mic legs from the XVF3800 capture stream. The bridge
-runs no echo canceller: outputd routes the final speaker buffer into the
-XVF3800 USB-IN reference, the chip cancels, and the bridge forwards the
-chip's selected primary beam on the `on` leg (ADR-0450, ADR-0458).
-
-XVF3800 channel map (6-ch firmware, `SHF_BYPASS=0`): channels 0/1 are the
-chip's fixed 150°/210° ASR beams. Channels 2-5 bypass every chip DSP stage:
-no BF, NS, AGC, HPF, not even MIC_GAIN.
-
-Why UDP rather than an snd-aloop card: see `UdpMicCapture` in
-jasper/voice/mic_capture.py. outputd's final speaker monitor arrives on
-UDP as well; the bridge only reports its RMS beside the mic's.
+The bridge runs no echo canceller: the chip does, from the outputd reference
+(ADR-0450, ADR-0458). XVF3800 6-ch map (``SHF_BYPASS=0``): channels 0 and 1 are
+the fixed 150 and 210 degree ASR beams; channels 2 to 5 bypass every chip DSP
+stage, ``MIC_GAIN`` included.
 """
 from __future__ import annotations
 

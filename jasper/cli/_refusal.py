@@ -2,19 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The tuning CLIs' shared source reader, exit-code rule, its output, and the
+"""The tuning CLIs' shared source reader, exit-code rule and output, and the
 ``--help`` they render from their catalog rows (ADR-0393).
 
-A failure is an output, not an error, and there are three of them: the
-instrument REFUSED a round it could read, the input was UNREADABLE, or the
-result was UNWRITABLE. The machine-readable record goes to stdout, one
-sentence goes to stderr, and the exit code says which of the three it was,
-because that is what tells an operator where to go. The refusal record's own
-fields and each tool's ``--help`` are the reference.
-
-Every tuning tool takes its codes from here; a tool whose
-own failures are finer-grained than three says so in its ``reason`` slug,
-never by numbering them itself.
+A failure is an output: REFUSED, UNREADABLE or UNWRITABLE, each with its own
+exit code; the record goes to stdout and one sentence to stderr (ADR-0237).
+Every tuning tool takes its codes from here; a finer failure goes in the
+``reason`` slug, never in a new exit code.
 """
 from __future__ import annotations
 

@@ -2,15 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The lane arming rule, the per-service env derived from a resolved
-``GroupingConfig``, and the read-side box-state probes that feed both.
+"""The lane arming rule, the per-service env derived from a ``GroupingConfig``,
+and the box-state probes that feed both.
 
-The arming rule and env derivation are PURE. The box-state probes below do
-real I/O (the saved output topology, outputd's loaded env) and are fail-soft.
-
-Split out of ``jasper.multiroom.reconcile`` (the single writer of these env
-files, and the root oneshot); this module holds the derivation and the
-reads, never the write.
+The rule and the derivation are pure; the probes do I/O and are fail-soft.
+``jasper.multiroom.reconcile`` is the single writer of these env files; this
+module never writes.
 """
 from __future__ import annotations
 

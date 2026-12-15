@@ -2,19 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Lightweight AirPlay health sampler for the /system dashboard.
+"""Lightweight AirPlay health sampler for the ``/system`` dashboard, inside
+jasper-control.
 
-The sampler runs inside jasper-control, next to SystemSampler, but is
-kept in its own module because the domain is audio-path observability
-rather than generic host metrics.
-
-Design constraints:
-  - Keep the hot loop cheap. Fan-in STATUS is a local UDS read with a
-    short timeout; journal and DBus/Camilla probes run less often.
-  - Keep history in memory. /system wants a recent operator view, not
-    a long-term metrics database.
-  - Fail soft. Observability must never break /system/snapshot or the
-    audio path.
+The hot loop stays cheap (fan-in STATUS is a short-timeout local read; journal
+and DBus probes run less often), history is in memory only, and every failure
+is soft: observability must never break ``/system/snapshot`` or audio.
 """
 from __future__ import annotations
 

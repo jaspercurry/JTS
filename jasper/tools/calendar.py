@@ -2,19 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Calendar voice tools — read-only views of a household member's
-Google Calendar.
+"""Calendar voice tools: read-only views of a household member's Google Calendar.
 
-Backed by `jasper.service_state.google_creds.GoogleClients`; each tool resolves the
-model's `account` arg ("" → default registered account, or a named
-member like "brittany"), refreshes that account's OAuth token, builds
-a `calendar` v3 service, and returns a flat dict the model can read
-aloud.
-
-Errors are returned as structured `{ok: false, error: ...}` dicts so
-the model speaks the reason verbatim — no silent failures. Rules in
-jasper.voice.prompt.SYSTEM_INSTRUCTION tell the model when to ask for
-disambiguation vs. just speak the result.
+Errors return ``{ok: false, error}`` dicts so the model speaks the reason.
 """
 from __future__ import annotations
 

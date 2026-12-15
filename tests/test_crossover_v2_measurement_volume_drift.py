@@ -28,7 +28,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import (
 )
 from tests.conftest import owner_door
 from jasper.active_speaker.fader_hold import MeasurementFaderDrift, hold_fader_at
-from jasper.platform.volume_latch import READBACK_TOLERANCE_DB, fader_matches
+from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB, fader_matches
 from jasper.audio_measurement.program import (
     FrequencyBand,
     RoleBand,

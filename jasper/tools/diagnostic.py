@@ -2,22 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Diagnostic / self-observation tools.
+"""Diagnostic voice tool ``flag_recent_issue``: the user labels the last wake
+interaction as wrong, for offline review of the wake-event corpus.
 
-One tool today: ``flag_recent_issue``. Lets the user point at the
-previous wake-event interaction and say "that one was wrong" in
-their own words, so the corpus at ``/var/lib/jasper/wake-events/``
-accumulates a labeled set of real-world failures that can be
-reviewed offline.
-
-The persistence layer is ``WakeEventStore.record_flag`` — this file
-is just the LLM-facing surface. See that method's docstring for the
-"which event gets flagged" semantics.
-
-The tool's description teaches the model WHEN to call (positive
-framing — phrases that should trigger it) and WHEN NOT to call
-(failure modes we caught in early iteration). Per-tool conditional
-rules live here, not in ``SYSTEM_INSTRUCTION``.
+``WakeEventStore.record_flag`` owns which event gets flagged. When to call
+and when not to call live in the tool description (ADR-0155).
 """
 from __future__ import annotations
 

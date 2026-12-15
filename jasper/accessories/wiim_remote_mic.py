@@ -2,18 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""WiiM Remote 2 BLE microphone adapter.
+"""WiiM Remote 2 BLE microphone adapter: GATT voice report to a local UDP mic.
 
-The remote exposes button presses as ordinary HID events, but its built-in
-microphone is a vendor-shaped HID-over-GATT voice report rather than a Linux
-capture device. This adapter is intentionally narrow: subscribe to the WiiM
-voice GATT report, decode the remote's 16 kHz ADPCM stream, and forward PCM
-frames to a local UDP mic source. The voice daemon owns push-to-talk session
-routing through ``JASPER_MANUAL_MIC_SOURCES``.
-
-``run`` is a task inside the ``jasper-input`` process, not a daemon of its own
-(ADR-0225): it owns its own reconnect retry, and jasper.accessories.supervisor
-is the backstop that keeps a fault here away from the HID button bridge.
+The remote's mic is a vendor HID-over-GATT report of 16 kHz ADPCM, not a Linux
+capture device. The voice daemon owns push-to-talk routing
+(``JASPER_MANUAL_MIC_SOURCES``). It runs as a task in ``jasper-input``, owns its
+reconnect retry, and the supervisor keeps its faults away from the HID bridge
+(ADR-0225).
 """
 from __future__ import annotations
 

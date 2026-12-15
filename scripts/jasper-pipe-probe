@@ -188,7 +188,7 @@ from jasper.route_latency.ref9891_pcap import read_capture_manifest
 # ControlPath lives under /tmp itself, NOT tempfile.gettempdir(): macOS's
 # default TMPDIR is a deep per-user path, and AF_UNIX sun_path caps at
 # ~104 bytes. %C is ssh's own fixed-length connection hash (host+port+
-# user), so path length no longer depends on TMPDIR depth or hostname
+# user), so path length does not depend on TMPDIR depth or hostname
 # length either. The uid suffix keeps two local users from colliding on
 # one dir; ssh_opts() (below, in the ssh/scp section) creates it LAZILY
 # on first real ssh/scp use, never at import, and verifies we own

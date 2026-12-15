@@ -767,7 +767,7 @@ static int jts_ring_capture_poll_revents(snd_pcm_ioplug_t *io, struct pollfd *pf
     // (poll -> THIS demangle) and the raw-poll consumer flow (poll ->
     // avail_update -> pointer) get the identical per-wake service work — see
     // the "CONSUMER REALITY" banner for why poll_revents alone was dead code
-    // for CamillaDSP. The drain no longer keys on pfd[0].revents: the tick may
+    // for CamillaDSP. The drain does not key on pfd[0].revents: the tick may
     // already have been consumed by an interleaved pointer call, and a spare
     // nonblocking read is free.
     capture_service_tick(p);
