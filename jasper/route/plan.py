@@ -72,7 +72,7 @@ from jasper.platform.env_load import (
     env_file_path,
     read_env_file_state,
 )
-from jasper.fanin.ring_readiness import saved_topology_reader
+from jasper.route.ring_readiness import saved_topology_reader
 from jasper.dsp_control.fanin_coupling import (
     OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     OUTPUTD_CONTENT_BRIDGE_SHM_RING,

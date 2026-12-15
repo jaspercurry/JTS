@@ -170,7 +170,7 @@ def _endpoint_graph_refusal() -> str | None:
     and the surfaces that own that shape (``active_speaker_parked``,
     ``camilla_recover``) are already loud about it.
     """
-    from ..fanin.ring_readiness import (  # lazy: import cost, ring_readiness stays out of jasper-doctor; test patch boundary (tests/test_transport_eligibility.py)
+    from ..route.ring_readiness import (  # lazy: import cost, ring_readiness stays out of jasper-doctor; test patch boundary (tests/test_transport_eligibility.py)
         graph_at_active_ring_endpoint,
         read_loaded_camilla_graph,
     )

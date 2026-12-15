@@ -430,7 +430,7 @@ def test_the_wire_is_resolved_through_the_arm_gates_own_two_calls(monkeypatch):
         return "RESOLVED-WIRE"
 
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.load_topology_for_wire", lambda: topology
+        "jasper.route.ring_readiness.load_topology_for_wire", lambda: topology
     )
     monkeypatch.setattr("jasper.route.ring_wire.resolve_ring_wire", _spy)
     assert audio._resolved_ring_wire() == "RESOLVED-WIRE"
@@ -454,7 +454,7 @@ def test_the_arm_gate_itself_refuses_an_undeclared_box_with_no_record(
     monkeypatch, tmp_path, _wire_topology
 ):
     """§10.4(13): the capability gate is LIVE, asserted at the gate, not the doctor."""
-    import jasper.fanin.ring_readiness as rr
+    import jasper.route.ring_readiness as rr
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     so_path = _doctor_env(monkeypatch, tmp_path, so_bytes=b"\x7fELF plugin")
@@ -590,7 +590,7 @@ def test_the_build_failure_warn_hands_off_to_the_check_by_its_real_name(
 
 @pytest.fixture
 def _wire_topology(monkeypatch):
-    monkeypatch.setattr("jasper.fanin.ring_readiness.load_topology_for_wire", lambda: None)
+    monkeypatch.setattr("jasper.route.ring_readiness.load_topology_for_wire", lambda: None)
 
 
 @pytest.fixture

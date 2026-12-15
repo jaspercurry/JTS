@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 
 from jasper.active_speaker.output_contract import active_ring_channels_for_topology
-from jasper.fanin import ring_readiness as rr
+from jasper.route import ring_readiness as rr
 from jasper.fanin.coupling_reconcile import start_audio_hardware_reconcile
 from jasper.platform.log_event import log_event
 from jasper.audio_routes.output_topology import OutputTopologyError

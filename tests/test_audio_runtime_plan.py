@@ -1295,7 +1295,7 @@ def test_an_undeclared_bridge_under_a_ring_plan_is_coherent(marker):
 
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
     """The pass-scoped saved-topology reader is an optimization, not a verdict."""
-    import jasper.fanin.ring_readiness as rh
+    import jasper.route.ring_readiness as rh
 
     outputd_env = {
         "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT": "1",
