@@ -10,10 +10,10 @@ import os
 
 import pytest
 
-import jasper.audio_routes.volume_curve as volume_curve
+import jasper.volume.volume_curve as volume_curve
 from jasper.local_sources.music_sources import VolumeMode
 from jasper.sound import settings as sound_settings
-from jasper.audio_routes.volume_curve import (
+from jasper.volume.volume_curve import (
     canonical_target_db,
     configured_volume_floor_db,
     db_to_percent,
@@ -21,7 +21,7 @@ from jasper.audio_routes.volume_curve import (
     main_mute_for_level,
     percent_to_db,
 )
-from jasper.platform.volume_floor import (
+from jasper.camilla.volume_floor import (
     DEFAULT_VOLUME_FLOOR_DB,
     VOLUME_CEILING_DB,
     VOLUME_FLOOR_MAX_DB,

@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timezone
 
 from jasper.local_sources.music_sources import Source
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.volume.volume_persistence import VolumePersistence
 from jasper.volume.volume_state import OutboundStamp
 
 # Window during which an observed source-side change is treated as

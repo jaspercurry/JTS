@@ -55,8 +55,8 @@ from jasper.camilla.volume_owner import (
     VolumeOwner,
     volume_owner,
 )
-from jasper.service_state.volume_persistence import FIRST_BOOT_DEFAULT_PCT, VolumePersistence
-from jasper.audio_routes.volume_curve import percent_to_db
+from jasper.volume.volume_persistence import FIRST_BOOT_DEFAULT_PCT, VolumePersistence
+from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_state import VolumeState
 from jasper.web import sound_profile_apply
 

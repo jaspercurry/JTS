@@ -9,9 +9,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from jasper.audio_routes.volume_curve import db_to_percent, percent_to_db
-from jasper.platform.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
-from jasper.service_state.volume_persistence import (
+from jasper.volume.volume_curve import db_to_percent, percent_to_db
+from jasper.camilla.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
+from jasper.volume.volume_persistence import (
     VolumePersistence,
     VolumeRecord,
     regress_listening_level_if_stale,

@@ -38,8 +38,8 @@ from jasper.platform.atomic_io import (
     advisory_file_lock_async,
     atomic_write_text,
 )
-from jasper.audio_routes.volume_curve import db_to_percent, percent_to_db
-from jasper.platform.volume_floor import VOLUME_CEILING_DB, VOLUME_FLOOR_MIN_DB
+from jasper.volume.volume_curve import db_to_percent, percent_to_db
+from jasper.camilla.volume_floor import VOLUME_CEILING_DB, VOLUME_FLOOR_MIN_DB
 
 logger = logging.getLogger("jasper.volume_persistence")
 

@@ -21,7 +21,7 @@ from jasper.control.system_metrics import read_build_info
 from jasper.local_sources.spotify_accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
-from jasper.service_state.volume_persistence import configured_path as volume_state_path
+from jasper.volume.volume_persistence import configured_path as volume_state_path
 from ...voice.config import Config
 from jasper.platform.env_load import (
     bounded_env_int,

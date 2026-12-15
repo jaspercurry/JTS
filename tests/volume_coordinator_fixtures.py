@@ -15,7 +15,7 @@ from jasper.camilla.client import CamillaController, CamillaUnavailable
 from jasper.measurement_window import hold as measurement_hold
 from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.volume.volume_persistence import VolumePersistence
 
 _REAL_PUSHES = (vps_mod.push_spotify_volume, vps_mod.push_bluetooth_volume)
 
