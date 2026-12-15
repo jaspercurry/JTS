@@ -30,7 +30,7 @@ Wants=network-online.target jasper-fanin.service jasper-camilla.service jasper-o
 # the park cue once per park, and jasper-recover's timer starts the unit
 # again every 3 minutes. See ADR-0487.
 StartLimitBurst=20
-StartLimitIntervalSec=300
+StartLimitIntervalSec=600
 StartLimitAction=none
 OnFailure=jasper-recover@%n.service
 
@@ -198,10 +198,6 @@ Restart=on-failure
 #                     mics. jasper-aec-reconcile (udev) restarts us on plug-in.
 SuccessExitStatus=66 78
 RestartPreventExitStatus=66 78
-# 5 s backoff (was 2 s). Audio-device transients (dongle enumerate
-# blip, ALSA card reorder) typically settle within a few seconds; a
-# longer backoff means fewer wasted restart cycles before the device
-# stabilises, and pairs with StartLimitBurst above to cap the spiral.
 RestartSec=5
 # jasper-voice runs as a dedicated non-root
 # service user in the shared `jasper` group so it can reach the cross-daemon

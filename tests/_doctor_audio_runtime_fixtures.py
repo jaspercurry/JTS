@@ -122,7 +122,6 @@ def _outputd_status_payload(
     # outputd opens no content ALSA PCM at all, so there is no negotiated
     # content buffer behind this number (ADR-0100).
     content_buffer_frames: int = 1024,
-    dac_buffer_frames: int = 3072,
     period_frames: int = 1024,
     progress_age_ms: int = 2,
     dual_apple_status: dict | None = None,
@@ -132,8 +131,6 @@ def _outputd_status_payload(
     # states can still stage a daemon that came up on the retired route.
     content_source: str = "shm_ring",
     shm_ring_slots: int = 2,
-    shm_ring_slot_frames: int | None = None,
-    shm_ring_capacity_frames: int | None = None,
     shm_ring_occupancy: int = 0,
 ) -> bytes:
     content = {
@@ -150,18 +147,10 @@ def _outputd_status_payload(
         # Ring B: outputd reports the honest capacity contract in content.ring
         # next to the synthetic content.buffer_frames (period-sized). Full runtime
         # health rides the top-level shm_ring block. Mirror both here.
-        _slot_frames = (
-            shm_ring_slot_frames if shm_ring_slot_frames is not None else period_frames
-        )
-        _capacity = (
-            shm_ring_capacity_frames
-            if shm_ring_capacity_frames is not None
-            else shm_ring_slots * _slot_frames
-        )
         content["ring"] = {
             "slots": shm_ring_slots,
-            "slot_frames": _slot_frames,
-            "capacity_frames": _capacity,
+            "slot_frames": period_frames,
+            "capacity_frames": shm_ring_slots * period_frames,
         }
     payload = {
         "backend": backend,
@@ -171,7 +160,7 @@ def _outputd_status_payload(
             "pcm": dac_pcm,
             "sample_rate": 48000,
             "period_frames": period_frames,
-            "buffer_frames": dac_buffer_frames,
+            "buffer_frames": 3072,
             "frames_written": 2048,
             "xrun_count": 0,
         },

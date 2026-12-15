@@ -16,19 +16,18 @@ Description=Jasper Snapcast server — multi-room grouping leader (synchronised 
 After=jasper-fanin.service jasper-camilla.service sound.target
 Wants=jasper-fanin.service
 
-# Anti-storm: cap restart attempts WITHOUT rebooting. The essential
-# audio units (camilla/fanin/outputd/voice) use StartLimitAction=reboot
-# because a dead one means a dead speaker. This unit is the opposite:
+# Anti-storm: cap restart attempts WITHOUT rebooting. Only the core class
+# (fan-in, outputd) reboots at a spent burst. This unit is the opposite:
 # grouping is OPTIONAL, off by default, and its binary may not even be
 # installed (install.sh deliberately skips the snapcast packages). A
 # start failure here must DEGRADE — go `failed`, surfaced on /state +
 # jasper-doctor — never reboot the whole household speaker (rebooting
 # would be a remote-triggerable brick loop: enable grouping w/o the
-# binary → ExecStart fails → reboot → repeat). After the burst systemd
-# stops retrying (default StartLimitAction=none). Design doc §7:
+# binary → ExecStart fails → reboot → repeat). After the burst the unit is
+# `failed` and jasper-recover retries it every 3 minutes. Design doc §7:
 # "follower degrades, visible; never reboots the household."
-StartLimitIntervalSec=300
-StartLimitBurst=4
+StartLimitIntervalSec=600
+StartLimitBurst=20
 
 [Service]
 # Output-side audio: never let pages swap to zram (decompression
@@ -57,7 +56,7 @@ UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES
 # blocks.
 ExecStart=/usr/bin/snapserver $JASPER_SNAPSERVER_ARGS
 Restart=on-failure
-RestartSec=2s
+RestartSec=5
 # Per-unit runtime dir — never share a daemon-owned RuntimeDirectory with
 # another service. A RuntimeDirectory is reaped when its unit stops; sharing
 # would let snapserver teardown remove another daemon's sockets. Hosts the
