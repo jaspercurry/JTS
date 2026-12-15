@@ -269,9 +269,9 @@ def ring_active_endpoint_armed(env: "Mapping[str, str] | None" = None) -> bool:
 
     Reads :data:`OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR`, whose single writer is
     ``jasper-audio-hardware-reconcile``. Truthy is the same vocabulary outputd's
-    ``env_bool`` accepts (``1`` / ``true`` / ``yes`` / ``on``, case-insensitive)
-    so the Python control plane and the Rust reader cannot disagree about what
-    "armed" means; ``tests/test_ring_active_endpoint.py`` pins the two together.
+    ``env_switch`` accepts (:data:`SWITCH_ON_WORDS`, case-insensitive) so
+    the Python control plane and the Rust reader cannot disagree about what
+    "armed" means.
 
     ``env`` is authoritative when passed. ``None`` reads the persisted
     ``outputd.env`` FILE FRESH: the socket-activated wizards and the long-lived
@@ -290,18 +290,18 @@ def ring_active_endpoint_armed(env: "Mapping[str, str] | None" = None) -> bool:
             return False
     else:
         raw = env.get(OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR)
-    return _outputd_env_bool(raw)
+    return switch_is_on(raw)
 
 
-def _outputd_env_bool(raw: "str | None") -> bool:
-    """Read one BARE outputd marker the way outputd's ``env_bool`` reads it."""
-    return (raw or "").strip().lower() in OUTPUTD_ENV_BOOL_TRUE
+def switch_is_on(raw: "str | None") -> bool:
+    """Read one on/off env value the way both Rust daemons' ``env_switch`` reads it."""
+    return (raw or "").strip().lower() in SWITCH_ON_WORDS
 
 
-#: outputd's ``env_bool`` accept-set (``rust/jasper-outputd/src/config.rs``).
+#: The armed half of ``env_switch`` (``rust/jasper-env/src/lib.rs``).
 #: Spelled here so "armed" means one thing across the two languages, for every
-#: bare outputd marker — the ACTIVE endpoint's and the dac-content lane's alike.
-OUTPUTD_ENV_BOOL_TRUE = frozenset(("1", "true", "yes", "on"))
+#: on/off key the daemons read (fan-in's feature gates, outputd's lane markers).
+SWITCH_ON_WORDS = frozenset(("1", "true", "yes", "on", "enabled"))
 
 #: The outputd env key that arms the bonded dac-content ring as a box's content
 #: source. A BARE marker, never a path: outputd derives the file from its own
@@ -491,12 +491,12 @@ def dac_content_lane_marker_armed(env: "Mapping[str, str]") -> bool:
 
     Reads :data:`DAC_CONTENT_LANE_ENV`, whose
     single writer is ``jasper.multiroom.reconcile.outputd_grouping_env``. A BARE
-    marker, so the accept-set is outputd's own ``env_bool`` vocabulary
-    (:data:`OUTPUTD_ENV_BOOL_TRUE`) and ``=0`` is not armed — a reader testing
+    marker, so the accept-set is outputd's own ``env_switch`` vocabulary
+    (:data:`SWITCH_ON_WORDS`) and ``=0`` is not armed — a reader testing
     mere PRESENCE would call a cleared bond armed, since that writer clears by
     writing the key EMPTY.
     """
-    return _outputd_env_bool(env.get(DAC_CONTENT_LANE_ENV))
+    return switch_is_on(env.get(DAC_CONTENT_LANE_ENV))
 
 
 def dac_content_ring_served(env: "Mapping[str, str]") -> bool:

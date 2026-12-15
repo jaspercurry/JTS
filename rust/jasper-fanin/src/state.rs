@@ -56,13 +56,13 @@ use jasper_daemon::json::{
     event_age_ms, json_string, push_kv_bool, push_kv_f64, push_kv_str, push_kv_u64, push_kv_u64_opt,
 };
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
+use jasper_daemon::Heartbeat;
 
 use crate::lane_resampler::LaneResamplerObservability;
 use crate::lane_resampler::LatencyMode;
 use crate::mixer::ring_output::RingObservability;
 use crate::mixer::{event_stamp_ms, DirectObservability, LaneSource, Mixer};
 use crate::tts::TtsMetrics;
-use crate::watchdog::Heartbeat;
 
 /// What one control exchange may cost fan-in's single server thread. The cap
 /// leaves room to spare over the longest command (`SELECT`/`MUTE` + a lane
@@ -82,8 +82,9 @@ pub struct StateServer {
     inputs: Vec<InputSnapshotSource>,
     /// Output state (shared with the mixer).
     output_frames_written: Arc<AtomicU64>,
-    /// `sched_getscheduler(0)` as `main` sampled it before this server spawned.
-    sched_policy: i32,
+    /// [`jasper_daemon::sched_policy_name`] as `main` sampled it before this
+    /// server spawned.
+    sched_policy: String,
     /// Ring A observability. Cloned from the mixer so STATUS reads the same
     /// atomics the work loop writes.
     ring: RingObservability,
@@ -151,8 +152,8 @@ pub struct StateServerConfig {
     /// thread. Always present so STATUS carries a definite top-level
     /// `host_clock` key.
     pub host_clock_fragment: Arc<Mutex<String>>,
-    /// `sched_getscheduler(0)`, sampled by `main` at startup.
-    pub sched_policy: i32,
+    /// [`jasper_daemon::sched_policy_name`], sampled by `main` at startup.
+    pub sched_policy: String,
 }
 
 impl StateServer {
@@ -217,8 +218,12 @@ impl StateServer {
             }
         }
 
-        let server = UdsCommandServer::bind(self.socket_path.clone(), crate::HOOKS, COMMAND_LIMITS)
-            .with_context(|| format!("binding UDS socket at {}", self.socket_path.display()))?;
+        let server = UdsCommandServer::bind(
+            self.socket_path.clone(),
+            crate::EVENT_PREFIX,
+            COMMAND_LIMITS,
+        )
+        .with_context(|| format!("binding UDS socket at {}", self.socket_path.display()))?;
         server.serve(shutdown, |command| self.response_for_command(command));
         Ok(())
     }
@@ -370,11 +375,7 @@ impl StateServer {
         // What the work loop is actually scheduled as, sampled by the loop
         // itself — the unit asks for SCHED_FIFO, and losing it is silent
         // otherwise.
-        push_kv_str(
-            &mut buf,
-            "sched_policy",
-            &sched_policy_name(self.sched_policy),
-        );
+        push_kv_str(&mut buf, "sched_policy", &self.sched_policy);
         buf.push(',');
 
         self.push_output_json(&mut buf);
@@ -899,19 +900,6 @@ impl StateServer {
     }
 }
 
-/// Scheduling-policy name for STATUS and the startup log line; the raw integer
-/// for a policy neither the unit nor this daemon expects (SCHED_BATCH/IDLE/
-/// DEADLINE), "unknown" for `sched_getscheduler`'s -1 error return.
-pub(crate) fn sched_policy_name(policy: i32) -> String {
-    match policy {
-        libc::SCHED_FIFO => "SCHED_FIFO".to_string(),
-        libc::SCHED_RR => "SCHED_RR".to_string(),
-        libc::SCHED_OTHER => "SCHED_OTHER".to_string(),
-        -1 => "unknown".to_string(),
-        other => other.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1098,7 +1086,7 @@ mod tests {
                 },
             ],
             output_frames_written: Arc::new(AtomicU64::new(98765)),
-            sched_policy: libc::SCHED_FIFO,
+            sched_policy: "SCHED_FIFO".to_string(),
             ring: RingObservability {
                 nominal_clock: Arc::new(AtomicBool::new(false)),
                 path: "/dev/shm/jts-ring/program.ring".to_string(),
@@ -1115,7 +1103,7 @@ mod tests {
                 stall_log_dropped: Arc::new(AtomicU64::new(2)),
             },
             selected_input_index: Arc::new(AtomicI32::new(-2)),
-            heartbeat: Arc::new(Heartbeat::new()),
+            heartbeat: Arc::new(Heartbeat::new("test")),
             sample_rate: 48000,
             period_frames: 256,
             input_buffer_frames: 4096,

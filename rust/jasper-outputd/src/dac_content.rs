@@ -188,7 +188,7 @@ impl DacContentSource {
         } else if !self.logged_first_starvation {
             // Once per process, so a chronically dry producer cannot spam
             // the journal.
-            eprintln!(
+            log::warn!(
                 "event=outputd.dac_content.starved transport=ring action=emit_silence \
                  detail=D4: the return lane has no fallback source"
             );

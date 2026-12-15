@@ -125,7 +125,7 @@ def outputd_grouping_env(
         flat_output_allowed=flat_output_allowed,
     ).armed:
         env.update({
-            # The BARE marker outputd's env_bool reads (never a path — outputd
+            # The BARE marker outputd's env_switch reads (never a path — outputd
             # derives the ring file from its own DEFAULT_DAC_CONTENT_RING_PATH,
             # so the two ends have no second spelling to disagree on).
             DAC_CONTENT_LANE_ENV: "1",

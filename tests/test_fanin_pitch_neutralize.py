@@ -108,14 +108,16 @@ def test_no_write_when_usb_direct_off(tmp_path: Path):
     )
 
 
-@pytest.mark.parametrize("flag", ["Enabled", "ENABLED", "eNaBlEd"])
-def test_gate_is_case_insensitive(tmp_path: Path, flag: str):
-    """The config parser arms on eq_ignore_ascii_case; the belt must match, or a
-    box armed with `Enabled` runs the servo with a DEAD belt (review F3)."""
+@pytest.mark.parametrize(
+    "flag", ["Enabled", "ENABLED", "eNaBlEd", "1", "true", "Yes", "ON", " on "]
+)
+def test_gate_takes_every_word_the_daemon_arms_on(tmp_path: Path, flag: str):
+    """The daemon arms on any `env_switch` on-word; the belt must match, or a
+    box armed with one runs the servo with a DEAD belt (review F3)."""
     proc, log = _run(tmp_path, host_clock=flag, usb_direct=flag)
     assert proc.returncode == 0, proc.stderr
     assert log.exists() and "1000000" in log.read_text(), (
-        f"helper must treat {flag!r} as enabled (case-insensitive gate)"
+        f"helper must treat {flag!r} as on"
     )
 
 
