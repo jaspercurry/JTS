@@ -67,7 +67,7 @@ from jasper.output.classify import (
     load_state as load_output_hardware_state,
     write_state as write_output_hardware_state,
 )
-from jasper.dsp_control.output_topology_observation import clock_domain_report
+from jasper.output.topology_observation import clock_domain_report
 from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import (
     ParametricBand,

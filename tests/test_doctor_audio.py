@@ -34,7 +34,7 @@ from jasper.output.classify import (
 from ._sounddevice_stub import stub_sounddevice
 from .active_speaker_fixtures import mono_output_topology
 from .doctor_test_support import _fresh_cfg, record_active_dac
-from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch
+from jasper.output.topology_observation import declared_hardware_mismatch
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.output.topology_store import save_output_topology
 
