@@ -116,13 +116,18 @@ def _apply_save(
             return current, err
     if loc is None:
         loc = location_state.parse_home_location(current)
-    if loc is None:
-        return current, "Enter a location first."
 
     new = dict(current)
     for key in _owned_env_keys():
         new.pop(key, None)
-    new.update(location_state.weather_env_for_location(loc, units=units))
+    if loc is not None:
+        new.update(location_state.weather_env_for_location(loc, units=units))
+    else:
+        legacy = _value_for(current, DEFAULT_LOCATION_ENV).strip()
+        if not legacy:
+            return current, "Enter a location first."
+        new[DEFAULT_LOCATION_ENV] = legacy
+        new[UNITS_ENV] = units
     return new, None
 
 
@@ -140,6 +145,19 @@ def _current_location_html(weather_state: dict[str, str]) -> str:
     <span class="badge badge--ok">Saved</span>
   </div>
   <p class="loc-coords">{loc.lat:.3f}, {loc.lon:.3f} (~110&nbsp;m precision)</p>
+</div>"""
+
+    legacy = _value_for(weather_state, DEFAULT_LOCATION_ENV).strip()
+    if legacy:
+        return f"""
+<div class="info-card info-card--accent">
+  <div class="loc-head">
+    <strong class="loc-name">{html.escape(legacy)}</strong>
+    <span class="badge badge--warn">Legacy</span>
+  </div>
+  <p class="info-card__hint">Legacy place-name default. Save this page to
+  store rounded coordinates for faster, more reliable bare weather
+  questions.</p>
 </div>"""
     return '<div class="info-card"><p class="info-card__note">No weather default is set yet.</p></div>'
 
