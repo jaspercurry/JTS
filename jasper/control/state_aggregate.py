@@ -40,7 +40,7 @@ from ..platform.status_socket import (
     FANIN_STATUS_SOCKET,
     OUTPUTD_STATUS_SOCKET,
 )
-from jasper.audio_routes.volume_diagnostics import build_volume_policy_snapshot
+from jasper.volume.volume_diagnostics import build_volume_policy_snapshot
 from jasper.service_state.volume_persistence import VolumePersistence, configured_path as volume_state_path
 from jasper.volume.volume_state import VolumeState
 from . import (
