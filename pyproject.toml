@@ -324,7 +324,7 @@ layers = [
   "audio_routes : route_latency",
   "chip_aec | peering",
   "output",
-  "device_probe : mics : xvf",
+  "mics : xvf",
   "playback_state",
   "audio_measurement : bass_extension",
   "fanin : identity : net",
