@@ -191,10 +191,8 @@ _HOST_STATE_FILES = (
     # tests.
     ("JASPER_BOOTLOOP_MARKER_FILE", "state.json"),
     # jasper.control.reboot_record and park_record: a reboot request in a test must not
-    # write the host's /var/lib/jasper, and /state must not read the host's boot or parks.
-    ("JASPER_REBOOT_RECORD", "reboot_record.json"),
-    ("JASPER_LAST_BOOT_RECORD", "last_boot.json"),
-    ("JASPER_BOOT_ID_FILE", "boot_id"),
+    # write the host's /var/lib/jasper, and /state must not read the host's parks or firmware.
+    ("JASPER_REBOOT_RECORD_DIR", "reboot"),
     ("JASPER_FIRMWARE_RSTS", "rsts"),
     ("JASPER_PARK_DIR", "jasper-park"),
 )
@@ -209,6 +207,7 @@ def _isolate_host_state_paths(tmp_path_factory, monkeypatch):
     scratch.mkdir()
     for env_var, name in _HOST_STATE_FILES:
         monkeypatch.setenv(env_var, str(scratch / name))
+    (scratch / "reboot").mkdir()
 
 
 @pytest.fixture(autouse=True)

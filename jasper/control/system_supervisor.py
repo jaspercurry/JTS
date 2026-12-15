@@ -240,7 +240,7 @@ class SystemSupervisor:
             return
         self.last_reboot_at = now
         _write_reboot_state(self._reboot_state_path, now)
-        reboot_record.write(reboot_record.CAUSE_SUPERVISOR, failed_probe or "-")
+        reboot_record.write(reboot_record.CAUSE_SUPERVISOR, failed_probe)
         self.reboot_count += 1
         self.consecutive_failures = 0
         log_event(

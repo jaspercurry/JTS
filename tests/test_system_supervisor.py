@@ -147,7 +147,7 @@ async def test_three_consecutive_failures_trigger_one_reboot():
     assert sup.consecutive_failures == 0   # reset after reboot
     assert sup.reboot_count == 1
     assert sup.last_reboot_at is not None
-    pending = json.loads(Path(os.environ["JASPER_REBOOT_RECORD"]).read_text())
+    pending = json.loads(Path(os.environ["JASPER_REBOOT_RECORD_DIR"], "reboot_record.json").read_text())
     assert (pending["cause"], pending["detail"]) == ("supervisor", "sshd")
 
 
@@ -166,7 +166,7 @@ async def test_reboot_failed_is_logged_when_reboot_system_raises(caplog):
         for _ in range(3):
             await sup._tick()
     assert event_records(caplog, "system_supervisor.reboot_failed")
-    assert not Path(os.environ["JASPER_REBOOT_RECORD"]).exists()
+    assert not Path(os.environ["JASPER_REBOOT_RECORD_DIR"], "reboot_record.json").exists()
 
 
 async def test_recovery_before_threshold_resets_counter():
@@ -465,27 +465,31 @@ async def test_probe_loadavg_succeeds_in_normal_conditions():
     assert result is True
 
 
-def test_the_reboot_record_names_only_the_boot_after_it():
+def test_the_reboot_record_names_only_the_boot_after_it(monkeypatch):
     """Taken over at control start in the next boot, kept across a second
     control start, and gone the boot after (power loss leaves no record)."""
     from jasper.control import reboot_record
 
-    boot_id = Path(os.environ["JASPER_BOOT_ID_FILE"])
+    boot_a, boot_b, boot_c = (str(uuid.UUID(int=n)) for n in (1, 2, 3))
     Path(os.environ["JASPER_FIRMWARE_RSTS"]).write_bytes(bytes.fromhex("00001000"))
-    boot_id.write_text("boot-a\n")
+
+    def boot(boot_id: str) -> None:
+        monkeypatch.setattr(reboot_record, "read_current_boot_id", lambda: boot_id)
+
+    boot(boot_a)
     reboot_record.write(reboot_record.CAUSE_SUPERVISOR, "sshd")
     reboot_record.take_over()
     assert reboot_record.read_last_boot().cause == "unknown"  # still this boot's
 
-    boot_id.write_text("boot-b\n")
+    boot(boot_b)
     reboot_record.take_over()
     reboot_record.take_over()
     last = reboot_record.read_last_boot()
     assert (last.cause, last.detail, last.boot_id, last.firmware_reset_status) == (
-        "supervisor", "sshd", "boot-a", "00001000",
+        "supervisor", "sshd", boot_a, "00001000",
     )
 
-    boot_id.write_text("boot-c\n")
+    boot(boot_c)
     reboot_record.take_over()
     assert reboot_record.read_last_boot() == reboot_record.LastBoot(
         "unknown", firmware_reset_status="00001000",
