@@ -351,9 +351,9 @@ async def test_every_ring_pcm_shares_one_capture_transport():
 
 @pytest.mark.parametrize("route", ["marker", "explicit"])
 async def test_boot_anchor_derives_the_ring_device_block(
-    commissioning_box, tmp_path, monkeypatch, route,
+    commissioning_box, tmp_path, route,
 ):
-    """On an armed box the anchor is NOT refused, and every half of its device
+    """On a ring box the anchor is NOT refused, and every half of its device
     contract is the ring's — each value asserted against its OWNER, since a
     literal would pass against a graph that had drifted from what fan-in
     declares."""
@@ -367,9 +367,6 @@ async def test_boot_anchor_derives_the_ring_device_block(
     from jasper.route.ring_wire import resolve_ring_wire
 
     topology, preset = commissioning_box
-    monkeypatch.setattr(
-        "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: True
-    )
     yaml = _anchor_yaml(
         topology,
         preset,
