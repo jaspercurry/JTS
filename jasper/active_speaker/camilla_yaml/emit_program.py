@@ -17,7 +17,7 @@ from jasper.camilla.config_contract import (
     DEFAULT_SAMPLE_RATE,
     resolve_enable_rate_adjust,
 )
-from jasper.audio_routes.camilla_emit import emit_devices_block
+from jasper.camilla.emit import emit_devices_block
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 from jasper.platform.log_event import log_event
 

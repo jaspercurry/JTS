@@ -14,7 +14,7 @@ from jasper.active_speaker.output_contract import ACTIVE_DRIVER_DOMAIN_SOURCE
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
-from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer
+from jasper.camilla.emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer
 from jasper.camilla.apply import CamillaConfigValidationResult, validate_camilla_config
 from jasper.output.topology import OutputTopology
 
