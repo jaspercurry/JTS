@@ -499,7 +499,7 @@ def test_system_action_reboot_survives_a_dead_broker(
     """The broker's socket bind is deliberately non-fatal, so the dashboard
     reboot/poweroff must not hard-depend on it: with the socket unreachable
     jasper-control still spawns the action itself and answers 202."""
-    import jasper.control.restart_broker as rb
+    import jasper.platform.restart_broker as rb
 
     base, _ = server_with_coordinator
     popens: list[list[str]] = []

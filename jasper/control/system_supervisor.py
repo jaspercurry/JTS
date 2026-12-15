@@ -23,7 +23,8 @@ from jasper.platform.log_event import log_event
 
 from jasper.platform.atomic_io import atomic_write_text, read_json_mapping
 from jasper.platform.systemd_probe import async_unit_probe
-from . import reboot_record, restart_broker
+from . import reboot_record
+from jasper.platform import restart_broker
 from .supervisor_runtime import (
     run_supervisor_loop,
     snapshot_or_disabled,

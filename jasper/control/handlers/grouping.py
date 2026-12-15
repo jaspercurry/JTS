@@ -31,7 +31,7 @@ from ...multiroom.runtime_balance import apply_local_trim as apply_live_grouping
 from ...multiroom.state import grouping_response, read_grouping_state
 from .. import grouping_supervisor
 from .. import household_credential
-from .. import restart_broker
+from jasper.platform import restart_broker
 from ._base import ControlHandlerMixin, logger
 
 _GROUPING_RECONCILE_TRAILING_UNIT = "jasper-grouping-reconcile-trailing.service"

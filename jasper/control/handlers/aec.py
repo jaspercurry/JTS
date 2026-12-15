@@ -22,7 +22,7 @@ from jasper.audio_routes.usb_mic import (
     write_usb_mic_leg,
 )
 from .. import aec_endpoints
-from .. import restart_broker
+from jasper.platform import restart_broker
 from ._base import ControlHandlerMixin, logger
 
 

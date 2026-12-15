@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from jasper.accessories import status as accessory_status
 from jasper.audio_routes.source_intent import source_intent_enabled
-from jasper.control.restart_broker import SELF_UNIT as _CONTROL_UNIT
+from jasper.platform.restart_broker import SELF_UNIT as _CONTROL_UNIT
 from jasper.platform import source_intent_units
 from jasper.platform.service_units import (
     AEC_BRIDGE_SERVICE,

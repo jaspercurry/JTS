@@ -26,7 +26,7 @@ from jasper.platform.atomic_io import (
     locked_update_env_file,
     read_regular_bytes_nofollow,
 )
-from jasper.control.restart_broker import manage_units
+from jasper.platform.restart_broker import manage_units
 from jasper.platform.env_file import parse_env_lines
 from jasper.platform.env_load import SOURCE_INTENT_ENV
 from jasper.platform.json_fields import sha256_text

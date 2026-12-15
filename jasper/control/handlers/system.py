@@ -49,7 +49,7 @@ from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_t
 from .. import camilla_topology_gate_state
 from .. import debug_control
 from .. import reboot_record
-from .. import restart_broker
+from jasper.platform import restart_broker
 from .. import state_aggregate
 from .. import transport_eligibility
 from . import peering as _peering

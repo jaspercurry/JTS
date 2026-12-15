@@ -7,7 +7,7 @@
 from pathlib import Path
 
 from jasper.platform import source_intent_units as units
-from jasper.control import restart_broker
+from jasper.platform import restart_broker
 from jasper.local_sources import local_source_lifecycles, reconcile
 from jasper.multiroom.effective_role import FOLLOWER_STATUS_FILE
 from jasper.playback_state.music_sources import Source

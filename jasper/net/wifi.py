@@ -17,7 +17,7 @@ import subprocess
 import time
 from typing import Any
 
-from jasper.control.restart_broker import manage_units
+from jasper.platform.restart_broker import manage_units
 from jasper.platform.atomic_io import read_json_mapping
 from jasper.platform.json_fields import as_float
 from jasper.platform.log_event import log_event
