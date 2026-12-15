@@ -18,6 +18,7 @@ import pytest
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S
 
 from jasper.control.server import _make_handler
+from jasper.platform import restart_broker
 from jasper.volume.volume_state import VolumeState
 from jasper.audio_routes.output_topology_store import save_output_topology
 
@@ -47,7 +48,6 @@ def _record_broker(
     """Replace the restart broker's client entry point, returning the
     ``(verb, units, timeout, no_block)`` tuples the handler asks for. Nothing
     real restarts."""
-    import jasper.control.server as srv_mod
 
     calls: list[tuple[str, list[str], float, bool]] = []
     rc_by_unit = unit_rc or {}
@@ -60,7 +60,7 @@ def _record_broker(
         )
         return {"ok": rc == 0, "action": verb, "units": list(units), "rc": rc}
 
-    monkeypatch.setattr(srv_mod.restart_broker, "manage_units", fake_manage_units)
+    monkeypatch.setattr(restart_broker, "manage_units", fake_manage_units)
     return calls
 
 

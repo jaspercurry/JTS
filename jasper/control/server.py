@@ -52,7 +52,7 @@ from jasper.playback_state.install_profile import (
 )
 from . import household_credential
 from . import reboot_record
-from jasper.platform import restart_broker
+from .restart_broker_server import start_broker
 from . import state_aggregate as _state_aggregate
 from . import volume_ops as _volume_ops
 from jasper.audio_routes.volume_curve import percent_to_db
@@ -795,7 +795,7 @@ def _start_companion_services() -> Any:
     # so those daemons need no privilege of their own. Bind failure is
     # non-fatal (logged): callers fall back to their fail-soft "restart didn't
     # happen, logged" behaviour.
-    restart_broker_server = restart_broker.start_broker()
+    restart_broker_server = start_broker()
     reboot_record.take_over()
     # Multi-device peering daemon. The coroutine always starts; it reads
     # /var/lib/jasper/peering.env and returns immediately (no multicast

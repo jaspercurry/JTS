@@ -44,6 +44,7 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "output_topology": ("audio_routes", "runtime"),
     "peering": ("control", "peering", "voice"),
     "pricing": ("voice", "web"),
+    "restart_broker": ("control", "platform"),
     "sound": ("cli", "sound", "web"),
     # Source events span the unprivileged client and root reconciler boundary.
     "source": ("audio_routes", "control", "jasper", "local_sources"),

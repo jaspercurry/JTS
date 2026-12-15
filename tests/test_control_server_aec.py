@@ -9,6 +9,7 @@ import pytest
 from jasper.voice import wake_models
 from jasper.control import aec_endpoints
 from jasper.control.handlers import aec as aec_routes
+from jasper.platform import restart_broker
 
 from tests._log_events import event_fields
 from tests.control_server_fixtures import (
@@ -193,7 +194,6 @@ def test_raw_usb_mic_leg_persists_then_restarts_only_aec_bridge(
 ):
     base, _ = server_with_coordinator
     import jasper.control.handlers.aec as aec_mod
-    import jasper.control.server as srv_mod
 
     events = []
     choices = [
@@ -236,7 +236,7 @@ def test_raw_usb_mic_leg_persists_then_restarts_only_aec_bridge(
         events.append(("restart", unit, kwargs))
         return {"ok": True}
 
-    monkeypatch.setattr(srv_mod.restart_broker, "manage_units", fake_manage)
+    monkeypatch.setattr(restart_broker, "manage_units", fake_manage)
     monkeypatch.setattr(aec_endpoints, "aec_full_status", lambda: final_status)
     monkeypatch.setattr(
         aec_routes,
@@ -282,7 +282,6 @@ def test_usb_mic_leg_rejects_choice_not_advertised_by_server(
 ):
     base, _ = server_with_coordinator
     import jasper.control.handlers.aec as aec_mod
-    import jasper.control.server as srv_mod
 
     choices = [{"value": "primary", "label": "Same as JTS voice"}]
     monkeypatch.setattr(aec_endpoints, "fresh_jasper_env", lambda: {})
@@ -293,7 +292,7 @@ def test_usb_mic_leg_rejects_choice_not_advertised_by_server(
         lambda _leg: pytest.fail("unavailable choice must not be persisted"),
     )
     monkeypatch.setattr(
-        srv_mod.restart_broker,
+        restart_broker,
         "manage_units",
         lambda *_args, **_kwargs: pytest.fail(
             "unavailable choice must not restart any unit"
@@ -316,7 +315,6 @@ def test_usb_mic_leg_same_value_is_noop(
 ):
     base, _ = server_with_coordinator
     import jasper.control.handlers.aec as aec_mod
-    import jasper.control.server as srv_mod
 
     final_status = {
         "usb_mic": {
@@ -339,7 +337,7 @@ def test_usb_mic_leg_same_value_is_noop(
         lambda _leg: pytest.fail("same-value save must not write"),
     )
     monkeypatch.setattr(
-        srv_mod.restart_broker,
+        restart_broker,
         "manage_units",
         lambda *_args, **_kwargs: pytest.fail("same-value save must not restart"),
     )
@@ -357,7 +355,6 @@ def test_usb_mic_leg_coalesces_pending_apply_then_retries_after_timeout(
 ):
     base, _ = server_with_coordinator
     import jasper.control.handlers.aec as aec_mod
-    import jasper.control.server as srv_mod
 
     state = {"leg": "primary"}
     clock = {"now": 100.0}
@@ -385,7 +382,7 @@ def test_usb_mic_leg_coalesces_pending_apply_then_retries_after_timeout(
         lambda leg: state.__setitem__("leg", leg),
     )
     monkeypatch.setattr(
-        srv_mod.restart_broker,
+        restart_broker,
         "manage_units",
         lambda unit, **kwargs: calls.append((unit, kwargs["verb"])) or {"ok": True},
     )
@@ -433,7 +430,6 @@ def test_usb_mic_leg_failed_schedule_does_not_suppress_immediate_retry(
 ):
     base, _ = server_with_coordinator
     import jasper.control.handlers.aec as aec_mod
-    import jasper.control.server as srv_mod
 
     state = {"leg": "primary"}
     calls = []
@@ -463,7 +459,7 @@ def test_usb_mic_leg_failed_schedule_does_not_suppress_immediate_retry(
         calls.append((unit, kwargs["verb"]))
         return {"ok": len(calls) != 2}
 
-    monkeypatch.setattr(srv_mod.restart_broker, "manage_units", manage)
+    monkeypatch.setattr(restart_broker, "manage_units", manage)
     monkeypatch.setattr(aec_endpoints, "aec_full_status", lambda: pending_status)
 
     first_status, first_body = _post(
@@ -492,7 +488,6 @@ def test_usb_mic_leg_repeated_changes_reset_reboot_budget_before_restart(
 ):
     base, _ = server_with_coordinator
     import jasper.control.handlers.aec as aec_mod
-    import jasper.control.server as srv_mod
 
     state = {"leg": "primary"}
     calls = []
@@ -509,7 +504,7 @@ def test_usb_mic_leg_repeated_changes_reset_reboot_budget_before_restart(
         lambda leg: state.__setitem__("leg", leg),
     )
     monkeypatch.setattr(
-        srv_mod.restart_broker,
+        restart_broker,
         "manage_units",
         lambda unit, **kwargs: calls.append((unit, kwargs["verb"])) or {"ok": True},
     )

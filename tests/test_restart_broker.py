@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.platform import source_intent_units as units
+from jasper.control import restart_broker_server
 from jasper.platform import restart_broker
 from jasper.local_sources import (
     local_source_audio_refresh_units,
@@ -222,10 +223,10 @@ def broker(tmp_path, monkeypatch):
         return _FakeProc(returncode=rc_holder["rc"], stderr=rc_holder["stderr"])
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {os.getuid(), 0})
+    monkeypatch.setattr(restart_broker_server, "_allowed_uids", lambda: {os.getuid(), 0})
 
     sock_path = str(tmp_path / "restart.sock")
-    server = restart_broker.start_broker(sock_path)
+    server = restart_broker_server.start_broker(sock_path)
     assert server is not None
     # serve_forever runs on a daemon thread started by start_broker.
     yield sock_path, calls, rc_holder
@@ -341,8 +342,8 @@ _HANDLER_ACTIVITY = {"entered": 0, "crashed": 0}
 @pytest.fixture(autouse=True)
 def _watch_broker_handler_activity(monkeypatch):
     _HANDLER_ACTIVITY.update(entered=0, crashed=0)
-    real_handle = restart_broker._BrokerHandler.handle
-    real_handle_error = restart_broker._BrokerServer.handle_error
+    real_handle = restart_broker_server._BrokerHandler.handle
+    real_handle_error = restart_broker_server._BrokerServer.handle_error
 
     def counting_handle(self):
         _HANDLER_ACTIVITY["entered"] += 1
@@ -352,9 +353,9 @@ def _watch_broker_handler_activity(monkeypatch):
         _HANDLER_ACTIVITY["crashed"] += 1
         return real_handle_error(self, request, client_address)
 
-    monkeypatch.setattr(restart_broker._BrokerHandler, "handle", counting_handle)
+    monkeypatch.setattr(restart_broker_server._BrokerHandler, "handle", counting_handle)
     monkeypatch.setattr(
-        restart_broker._BrokerServer, "handle_error", counting_handle_error,
+        restart_broker_server._BrokerServer, "handle_error", counting_handle_error,
     )
 
 
@@ -494,7 +495,7 @@ def test_power_verbs_run_unit_less_and_detached(broker, monkeypatch, verb):
     spawned = _record_popen(monkeypatch)
     # The peer is this test process; grant it explicitly rather than relying
     # on the runner's own uid being root or jasper-control.
-    monkeypatch.setattr(restart_broker, "_power_verb_uids", lambda: (os.getuid(),))
+    monkeypatch.setattr(restart_broker_server, "_power_verb_uids", lambda: (os.getuid(),))
 
     resp = _request_restart_retrying_transient_failures(
         verb=verb, reason="dashboard", socket_path=sock_path,
@@ -650,7 +651,7 @@ def test_power_verb_is_refused_from_a_non_control_peer(broker, monkeypatch):
     spawned = _record_popen(monkeypatch)
     # Any uid but the caller's: the peer is neither root nor jasper-control.
     monkeypatch.setattr(
-        restart_broker, "_power_verb_uids", lambda: (os.getuid() + 1,),
+        restart_broker_server, "_power_verb_uids", lambda: (os.getuid() + 1,),
     )
 
     resp = _request_restart_retrying_transient_failures(
@@ -1115,9 +1116,9 @@ def test_a_denied_peer_receives_its_rejection_not_a_broken_pipe(
     """The two pre-auth rejections answer from peer credentials alone, so the
     handler can reply and close before the client's send completes.
     """
-    monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {999999})
+    monkeypatch.setattr(restart_broker_server, "_allowed_uids", lambda: {999999})
     sock_path = str(tmp_path / "restart.sock")
-    server = restart_broker.start_broker(sock_path)
+    server = restart_broker_server.start_broker(sock_path)
     assert server is not None
 
     # Signal from the instance, not the class: socketserver closes the
@@ -1173,7 +1174,7 @@ def test_a_crashed_handler_is_not_retried_away(tmp_path, monkeypatch):
     ConnectionResetError and a causeless "empty broker response", depending on
     where the crash lands relative to the client's send.
     """
-    monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {os.getuid(), 0})
+    monkeypatch.setattr(restart_broker_server, "_allowed_uids", lambda: {os.getuid(), 0})
     monkeypatch.setattr(
         subprocess, "run", lambda argv, **kw: _FakeProc(),
     )
@@ -1184,9 +1185,9 @@ def test_a_crashed_handler_is_not_retried_away(tmp_path, monkeypatch):
     def crash(_connection):
         raise RuntimeError("synthetic handler crash")
 
-    monkeypatch.setattr(restart_broker, "_peer_cred", crash)
+    monkeypatch.setattr(restart_broker_server, "_peer_cred", crash)
     sock_path = str(tmp_path / "restart.sock")
-    server = restart_broker.start_broker(sock_path)
+    server = restart_broker_server.start_broker(sock_path)
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -1219,10 +1220,10 @@ def test_retry_recovers_the_real_accept_then_close_race(tmp_path, monkeypatch):
         subprocess, "run",
         lambda argv, **kw: calls.append(list(argv)) or _FakeProc(),
     )
-    monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {os.getuid(), 0})
+    monkeypatch.setattr(restart_broker_server, "_allowed_uids", lambda: {os.getuid(), 0})
 
     budget = {"n": 0}
-    spawn_handler = restart_broker._BrokerServer.process_request
+    spawn_handler = restart_broker_server._BrokerServer.process_request
 
     def failing_process_request(self, request, client_address):
         if budget["n"] > 0:
@@ -1231,10 +1232,10 @@ def test_retry_recovers_the_real_accept_then_close_race(tmp_path, monkeypatch):
         return spawn_handler(self, request, client_address)
 
     monkeypatch.setattr(
-        restart_broker._BrokerServer, "process_request", failing_process_request,
+        restart_broker_server._BrokerServer, "process_request", failing_process_request,
     )
     sock_path = str(tmp_path / "restart.sock")
-    server = restart_broker.start_broker(sock_path)
+    server = restart_broker_server.start_broker(sock_path)
     try:
         budget["n"] = 1
         with pytest.raises(restart_broker.BrokerUnavailable) as excinfo:
@@ -1270,9 +1271,9 @@ def test_unauthorized_peer_uid_rejected(tmp_path, monkeypatch):
         lambda argv, **kw: calls.append(list(argv)) or _FakeProc(),
     )
     # Allow nobody the test runner is (use an impossible uid set).
-    monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {999999})
+    monkeypatch.setattr(restart_broker_server, "_allowed_uids", lambda: {999999})
     sock_path = str(tmp_path / "restart.sock")
-    server = restart_broker.start_broker(sock_path)
+    server = restart_broker_server.start_broker(sock_path)
     try:
         resp = _request_restart_retrying_transient_failures(
             "jasper-voice.service", verb="restart", socket_path=sock_path,
@@ -1718,9 +1719,9 @@ def test_broker_bounds_systemctl_to_client_exec_timeout(tmp_path, monkeypatch):
         return _FakeProc(returncode=0)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {os.getuid(), 0})
+    monkeypatch.setattr(restart_broker_server, "_allowed_uids", lambda: {os.getuid(), 0})
     sock_path = str(tmp_path / "restart.sock")
-    server = restart_broker.start_broker(sock_path)
+    server = restart_broker_server.start_broker(sock_path)
     try:
         resp = _request_restart_retrying_transient_failures(
             "jasper-voice.service", verb="restart", no_block=False,
