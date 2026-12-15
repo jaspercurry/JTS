@@ -445,8 +445,6 @@ def test_the_unit_only_runs_where_a_controller_is_bound_and_restarts_itself():
     )
     assert value_for(unit, "ConditionPathExists") is None
     assert value_for(unit, "Restart") == "always"
-    assert value_for(unit, "StartLimitBurst") is not None
-    assert value_for(unit, "StartLimitIntervalSec") is not None
 
 
 def test_the_unit_grants_write_access_to_the_driver_directory_only():

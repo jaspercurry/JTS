@@ -377,26 +377,6 @@ def test_snapclient_restarts_slower_than_the_ring_liveness_window():
     )
 
 
-def test_snapclient_tolerates_a_burst_of_ring_refusals():
-    """RestartSec alone does not save the unit: systemd's default limit (5 starts
-    in 10 s) is what turns a transient refusal loop into a PARKED unit, and a
-    parked snapclient is a bonded endpoint that stays silent until an operator
-    intervenes.
-    """
-    text = _read(_SNAPCLIENT_UNIT)
-    burst = re.search(r"^StartLimitBurst=(\d+)$", text, re.M)
-    interval = re.search(r"^StartLimitIntervalSec=(\d+)$", text, re.M)
-    assert burst and interval, "jasper-snapclient.service declares no start limit"
-    assert int(burst.group(1)) > 5, (
-        f"StartLimitBurst={burst.group(1)} is no better than systemd's default"
-    )
-    # A DIRECTIVE line, not a substring: the unit's own comment explains the
-    # default in prose, and a substring test would read that as a declaration.
-    assert re.search(r"^StartLimitAction=", text, re.M) is None, (
-        "a follower degrades, visible; it never reboots the household"
-    )
-
-
 def test_snapclient_creates_the_ring_group_writable():
     """``UMask=0007``, because whichever end opens first CREATES the ring file."""
     assert re.search(r"^UMask=0007$", _read(_SNAPCLIENT_UNIT), re.M), (

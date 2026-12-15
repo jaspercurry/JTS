@@ -17,7 +17,7 @@ EnvironmentFile=-/etc/jasper/jasper.env
 # fd) but kept for direct CLI invocation in dev.
 ExecStart=/opt/jasper/.venv/bin/jasper-system-web --host 127.0.0.1 --port 8772
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # Runs as the shared wizard identity, like jasper-chat-web: the dashboard
 # renders a page shell and proxies JSON to jasper-control on 127.0.0.1:8780.

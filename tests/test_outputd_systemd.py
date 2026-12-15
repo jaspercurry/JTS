@@ -38,9 +38,6 @@ def test_outputd_unit_is_notify_and_watchdog_managed():
     unit = _read_unit()
     assert _value_for(unit, "Type") == "notify"
     assert _value_for(unit, "WatchdogSec") == "30s"
-    # TimeoutStopSec=5s and Restart=on-failure are pinned, with the rest of
-    # the restart ladder, by tests/test_systemd_hardening.py's
-    # RESTART_POLICY table (R22, #4416).
 
 
 def test_outputd_unit_blocks_every_start_while_config_fault_is_parked():
@@ -48,7 +45,6 @@ def test_outputd_unit_blocks_every_start_while_config_fault_is_parked():
     assert _values_for(unit, "ConditionPathExists") == (
         "!/run/jasper-outputd-failure-reconcile.park",
     )
-    # StartLimitAction=reboot is pinned by RESTART_POLICY (R22, #4416).
 
 
 def test_outputd_starts_before_camilla_for_local_pipe_reader():
@@ -165,12 +161,6 @@ def test_voice_unit_routes_tts_to_fanin_pre_dsp_on_mainline():
     assert "EnvironmentFile=-/var/lib/jasper/tts.env" not in unit
 
 
-# StartLimitAction=reboot and the exact "66 78" SuccessExitStatus /
-# RestartPreventExitStatus set for jasper-voice are pinned, with the rest of
-# the restart ladder, by tests/test_systemd_hardening.py's RESTART_POLICY
-# table (R22, #4416).
-
-
 def test_every_config_fault_parks_on_the_code_the_unit_calls_clean():
     """The join this file owns."""
     # lazy: import cost — jasper.voice.wake_loop pulls numpy/onnx, and every
@@ -180,8 +170,10 @@ def test_every_config_fault_parks_on_the_code_the_unit_calls_clean():
         VOICE_STARTUP_CONFIG_ERROR_EXIT,
     )
 
-    assert VOICE_PROVIDER_NOT_CONFIGURED_EXIT == 78
-    assert VOICE_STARTUP_CONFIG_ERROR_EXIT == 78
+    unit = VOICE_UNIT_PATH.read_text()
+    for code in {VOICE_PROVIDER_NOT_CONFIGURED_EXIT, VOICE_STARTUP_CONFIG_ERROR_EXIT}:
+        assert str(code) in _values_for(unit, "SuccessExitStatus")
+        assert str(code) in _values_for(unit, "RestartPreventExitStatus")
 
 
 def test_voice_unit_has_stage2_memory_high_throttle():

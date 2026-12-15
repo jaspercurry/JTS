@@ -78,6 +78,7 @@ DOCS_TEST_FILES = (
     "tests/test_ci_classifier.py",
     "tests/test_docs_linkcheck.py",
     "tests/test_launch_blocker_docs_exist.py",
+    "tests/test_restart_classes.py",
     "tests/test_tune_docs.py",
     "tests/test_voice_eval_registry.py",
 )

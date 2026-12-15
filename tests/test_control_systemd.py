@@ -164,7 +164,3 @@ def test_unit_caps_tasks_without_memorymax_kill_boundary():
     assert _value_for(unit, "TasksMax") == "256"
     assert _value_for(unit, "MemoryMax") is None
 
-
-# TimeoutStopSec=10s (a wedged shutdown must not block whatever stopped the
-# unit indefinitely) is pinned, with the rest of the restart ladder, by
-# tests/test_systemd_hardening.py's RESTART_POLICY table (R22, #4416).
