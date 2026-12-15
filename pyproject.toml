@@ -272,7 +272,6 @@ follow_imports = "skip"
 [[tool.mypy.overrides]]
 # Keep type debt explicit; remove entries as local type fixes land.
 module = [
-    "jasper.accessories.bridge",
     "jasper.active_speaker.camilla_yaml",
     "jasper.active_speaker.commissioning_coordinator",
     "jasper.active_speaker.crossover_preview",
@@ -287,24 +286,13 @@ module = [
     "jasper.audio_measurement.peq",
     "jasper.audio_control.audio_validation_readiness",
     "jasper.audio_control.audio_validation_hardware_checks",
-    "jasper.bluetooth.scan",
     "jasper.aec.chip_init",
     "jasper.cli.doctor.aec",
     "jasper.cli.doctor.grouping",
-    "jasper.control.airplay_health",
-    "jasper.control.server",
-    "jasper.control.state_aggregate",
-    "jasper.control.system_metrics",
-    "jasper.control.system_supervisor",
-    "jasper.multiroom.leader_config",
-    "jasper.mux",
-    "jasper.net.wifi_scan_repair",
     "jasper.dsp_control.outputd_active_lane",
     "jasper.service_state.spotify_routing",
     "jasper.tools.catalog",
-    "jasper.tools.spotify",
     "jasper.runtime.tts_playout",
-    "jasper.voice.daemon_main",
     "jasper.voice.wake_loop",
     "jasper.web.rooms_setup",
     "jasper.web.sound_active_speaker",
@@ -407,7 +395,7 @@ type = "layers"
 containers = ["jasper.audio_control"]
 exhaustive = true
 layers = [
-  "audio_buffer : audio_runtime_plan : audio_validation_hardware_checks : debug_mode : mic_presence : volume_observers",
+  "audio_runtime_plan : audio_validation_hardware_checks : volume_observers",
   "audio_validation_readiness : transport_coherence : volume_process",
   "audio_validation_probes : camilla : ring_assets : volume_coordinator",
   "assistant_volume : renderer : volume_echo : volume_handoff : volume_measurement_gate : volume_push_sources : volume_reconcile",
@@ -446,6 +434,6 @@ type = "layers"
 containers = ["jasper.platform"]
 exhaustive = true
 layers = [
-  "logging_setup : boot_id",
-  "atomic_io : backoff : biquad : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : volume_latch : watchdog",
+  "flight_recorder : logging_setup : boot_id",
+  "atomic_io : backoff : biquad : debug_mode : dsp_numpy : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : volume_latch : watchdog",
 ]

@@ -12,9 +12,9 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.accessories.mic_env import DEFAULT_ACCESSORY_MIC_ENV_FILE
-from jasper.runtime.mic_capture import InputDeviceUnavailable
+from jasper.voice.mic_capture import InputDeviceUnavailable
 from jasper.platform.env_load import ENV_FILES
-from jasper.audio_control.mic_presence import (
+from jasper.voice.mic_presence import (
     MIC_ABSENT_NO_LOCAL_OR_ACCESSORY,
 )
 from jasper.voice.input_presence import (

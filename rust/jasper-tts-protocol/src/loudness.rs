@@ -1179,6 +1179,20 @@ mod tests {
     }
 
     #[test]
+    fn gain_floor_wins_over_a_quieter_target() {
+        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
+            default_tts_envelope_lufs: -90.0,
+            ..AssistantLoudnessConfig::default()
+        });
+
+        let decision = loudness.decide_gain(None);
+
+        assert_eq!(decision.requested_gain_db, -66.0);
+        assert_eq!(decision.final_gain_db, MIN_TTS_GAIN_DB);
+        assert_eq!(decision.clamp_reason, "gain_floor");
+    }
+
+    #[test]
     fn cue_without_context_uses_default_tts_envelope_not_fallback_gain() {
         let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
             assistant_offset_lu: 1.5,

@@ -244,7 +244,7 @@ class SystemSampler:
         with self._lock:
             mem_available = self._mem_available_mb[-1] if self._mem_available_mb else 0.0
             disk_used_pct = round(self._disk_used_pct, 1)
-            snap = {
+            snap: dict[str, Any] = {
                 "sample_interval_sec": self._sample_interval,
                 "history_points": self._history_points,
                 "last_sample_at": self._last_sample_at,
@@ -663,7 +663,7 @@ class SystemSampler:
         result = str(state.get("result") or "")
         restarts = state.get("n_restarts")
         try:
-            n_restarts = int(restarts)
+            n_restarts = int(restarts) if restarts is not None else 0
         except (TypeError, ValueError):
             n_restarts = 0
         if active in {"active", "activating", "deactivating", "failed"}:

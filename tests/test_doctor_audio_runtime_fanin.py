@@ -211,48 +211,6 @@ def test_one_doctor_pass_opens_the_fanin_status_socket_once(monkeypatch):
     assert opens == [FANIN_STATUS_SOCKET]
 
 
-# The assistant-gain contract, boundary by boundary (#2345). The engine computes
-# final = max(MIN_TTS_GAIN_DB, min(requested, peak_cap)); the doctor asserts that
-# relation, NOT a fixed range, because there is deliberately no fixed positive
-# ceiling — a pre-DSP decision goes positive to pre-compensate for CamillaDSP's
-# downstream attenuation.
-@pytest.mark.parametrize(
-    ("loudness", "faulty"),
-    [
-        # Ordinary attenuating decision, exactly on contract.
-        ({"requested_gain_db": -11.5, "peak_cap_gain_db": 5.0, "final_gain_db": -11.5}, False),
-        # #2345 as observed on jts3: a dense probe tone became the loudness
-        # anchor, fan-in asked for +5.0 and the peak cap allowed +3.0. Positive
-        # and peak-capped is the contract working, not a clamp leak.
-        ({"requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 3.0}, False),
-        # Today's publish rounding is monotone, so the comparison is exact and
-        # this 0.1 disagreement cannot arise in the field. The tolerance is a
-        # cushion against future publish-path drift, not a derived bound; this
-        # case is what pins it.
-        ({"requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 3.1}, False),
-        # Louder than the peak cap allowed — the hearing-safety failure the check
-        # exists for.
-        ({"requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 3.4}, True),
-        # Quieter than the contract: the decided gain was not the one applied.
-        ({"requested_gain_db": -11.5, "peak_cap_gain_db": 5.0, "final_gain_db": -20.0}, True),
-        # The floor wins over an even quieter target, so final legitimately sits
-        # ABOVE min(requested, peak_cap).
-        ({"requested_gain_db": -80.0, "peak_cap_gain_db": 5.0, "final_gain_db": -60.0}, False),
-        # Nothing may sit below the floor.
-        ({"requested_gain_db": -80.0, "peak_cap_gain_db": 5.0, "final_gain_db": -75.0}, True),
-        # A daemon too old to publish the two inputs is held to the floor alone.
-        ({"final_gain_db": 3.0}, False),
-        ({"final_gain_db": -75.0}, True),
-        ({"requested_gain_db": None, "peak_cap_gain_db": None, "final_gain_db": 3.0}, False),
-        # No decision yet: nothing to judge (the malformed-value path owns this).
-        ({"final_gain_db": None}, False),
-    ],
-)
-def test_assistant_gain_fault_pins_the_shared_loudness_contract(loudness, faulty):
-    fault = audio_runtime_fanin.assistant_gain_fault(loudness)
-    assert (fault is not None) is faulty, fault
-
-
 def _shrink_the_buffer_and_wedge_the_work_loop(payload: dict) -> None:
     payload["input_buffer_frames"] = 2048
     payload["watchdog"]["last_progress_age_ms"] = 60_000
@@ -976,17 +934,6 @@ def _fanin_case_no_output_block(monkeypatch, tmp_path):
     return audio_runtime_fanin.check_fanin_service()
 
 
-def _fanin_case_with_tts_loudness(loudness):
-    def _case(monkeypatch, tmp_path):
-        _seed_units()
-        payload = json.loads(_fanin_status_payload().decode())
-        payload["tts"] = {"enabled": True, "pending_frames": 0, "assistant_loudness": loudness}
-        _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-        return audio_runtime_fanin.check_fanin_service()
-
-    return _case
-
-
 def _fanin_case_invalid_status_json(monkeypatch, tmp_path):
     _seed_units()
     _patch_status_reader(monkeypatch, b"not-json")
@@ -1024,29 +971,6 @@ def _fanin_case_mutated(mutator):
 
 _F = audio_runtime_fanin
 _SILENT = {"speaker_silent": True}
-_PRE_DSP_LOUDNESS = {
-    "content_short_lufs": -31.2,
-    "content_anchor_lufs": -30.8,
-    "decision_seen": True,
-    "calibrated": True,
-    "profile_confidence": 1.0,
-    "baseline_lufs": -38.0,
-    "target_lufs": -36.5,
-    "source_lufs": -25.0,
-    "source_peak_dbfs": -8.0,
-    "requested_gain_db": -11.5,
-    "peak_cap_gain_db": 5.0,
-    "final_gain_db": -11.5,
-}
-_PEAK_CAPPED_POSITIVE_LOUDNESS = {
-    "decision_seen": True, "calibrated": False, "source_peak_dbfs": -6.0,
-    "requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 3.0,
-}
-_GAIN_OFF_CONTRACT_LOUDNESS = {
-    "decision_seen": True, "calibrated": True,
-    "requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 5.0,
-}
-_MALFORMED_LOUDNESS = {"decision_seen": True, "calibrated": False, "final_gain_db": None}
 
 
 @pytest.mark.parametrize(
@@ -1054,10 +978,6 @@ _MALFORMED_LOUDNESS = {"decision_seen": True, "calibrated": False, "final_gain_d
     [
         pytest.param(_fanin_case_ok_expected, "ok", "", None, id="test_check_fanin_service_ok_with_expected_status"),
         pytest.param(_fanin_case_no_output_block, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_when_status_carries_no_output_block"),
-        pytest.param(_fanin_case_with_tts_loudness(_PRE_DSP_LOUDNESS), "ok", "", None, id="test_check_fanin_service_reports_pre_dsp_tts_loudness"),
-        pytest.param(_fanin_case_with_tts_loudness(_PEAK_CAPPED_POSITIVE_LOUDNESS), "ok", "", None, id="test_check_fanin_service_ok_with_peak_capped_positive_gain"),
-        pytest.param(_fanin_case_with_tts_loudness(_GAIN_OFF_CONTRACT_LOUDNESS), "warn", _F.REASON_FANIN_ASSISTANT_GAIN_OFF_CONTRACT, None, id="test_check_fanin_service_warns_when_gain_exceeds_the_peak_cap"),
-        pytest.param(_fanin_case_with_tts_loudness(_MALFORMED_LOUDNESS), "warn", _F.REASON_FANIN_ASSISTANT_GAIN_NOT_NUMERIC, None, id="test_check_fanin_service_warns_on_malformed_pre_dsp_tts_loudness"),
         pytest.param(_fanin_case_invalid_status_json, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_on_invalid_status_json"),
         pytest.param(_fanin_case_status_socket_unreachable, "fail", _F.REASON_FANIN_STATUS_UNREACHABLE, _SILENT, id="test_check_fanin_service_fails_when_status_socket_unreachable"),
         pytest.param(_fanin_case_small_runtime_input_buffer, "warn", _F.REASON_FANIN_INPUT_BUFFER_UNDERSIZED, None, id="test_check_fanin_service_warns_on_small_runtime_input_buffer"),

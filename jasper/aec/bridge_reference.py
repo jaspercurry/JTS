@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from jasper.playback_state.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
+from jasper.platform.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
 from jasper.aec.bridge_capture import FRAME_SAMPLES, SAMPLE_RATE
 from jasper.aec.bridge_telemetry import (
     DropLogDebouncer,
@@ -157,7 +157,7 @@ def enqueue_reference_frames(
         else drop_log.flush(now)
     )
     if report is not None:
-        # stacklevel=2: see jasper/runtime/flight_recorder.py — the auto-dump key is
+        # stacklevel=2: see jasper/platform/flight_recorder.py — the auto-dump key is
         # the record's file:line, so the caller's must survive.
         logger.warning(drop_message, *report, stacklevel=2)
 

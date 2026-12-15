@@ -9,9 +9,9 @@ import logging
 
 import pytest
 
-from jasper.audio_control import debug_mode
-from jasper.runtime import flight_recorder as fr
-from jasper.runtime.conversation_history import ConversationStore
+from jasper.platform import debug_mode
+from jasper.platform import flight_recorder as fr
+from jasper.voice.conversation_history import ConversationStore
 from jasper.platform.log_event import log_event
 
 

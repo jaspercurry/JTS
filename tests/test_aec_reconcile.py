@@ -26,7 +26,7 @@ from jasper.chip_aec.health import AlignmentHealth, alignment_health
 from jasper.aec import bridge_telemetry
 from jasper.aec.bridge_config import OUTPUTD_REF_UDP_HOST_ENV, OUTPUTD_REF_UDP_PORT_ENV
 from jasper.platform.env_load import parse_env_file
-from jasper.audio_control.mic_presence import (
+from jasper.voice.mic_presence import (
     MIC_ABSENT_ACCESSORY_UNKNOWN,
     MIC_ABSENT_CHIP_AEC_VALIDATING,
     MIC_ABSENT_NO_LOCAL_OR_ACCESSORY,
