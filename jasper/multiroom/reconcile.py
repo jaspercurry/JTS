@@ -53,7 +53,7 @@ from jasper.platform.boot_id import normalise_boot_id, read_current_boot_id
 from jasper.platform.systemd_probe import state_is_live, unit_query, unit_state
 from jasper.grouping import config
 from jasper.grouping.config import SNAP_STREAM_ID, GroupingConfig
-from .dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
 from jasper.grouping.effective_role import (
     FOLLOWER_STATUS_FILE,
     grouping_request_fingerprint,
@@ -145,7 +145,7 @@ _RECONCILE_SYSTEMD_TIMEOUT_SEC = (
 # The dumb member's round-trip rides the dac-content SHM ring: snapclient writes
 # DAC_CONTENT_RING_PCM through its `alsa` player and outputd reads that ring as
 # its sole content source. The transport's identity — PCM name, ring file, wire,
-# slot geometry — is owned by jasper.multiroom.dac_content_ring. Still never
+# slot geometry — is owned by jasper.route.dac_content_ring. Still never
 # snd-aloop (snapclient's snd_pcm_delay would lie, inv-2) and never the raw DAC,
 # which outputd owns.
 

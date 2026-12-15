@@ -5,7 +5,7 @@
 """Snapclient ingress read by the bonded endpoint's CamillaDSP (ADR-0261)."""
 
 from jasper.fanin.coupling import RING_CAMILLA_CHUNKSIZE
-from jasper.multiroom.aux_ring import AuxRing
+from jasper.route.aux_ring import AuxRing
 from jasper.route.ring_assets import RING_SHM_DIR
 
 GROUPING_RING = AuxRing(

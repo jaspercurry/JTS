@@ -13,7 +13,7 @@ import pytest
 
 from jasper.fanin import ring_conf
 from jasper.fanin.coupling import RING_SLOT_FRAMES
-from jasper.multiroom.dac_content_ring import (
+from jasper.route.dac_content_ring import (
     DAC_CONTENT_RING_CHANNELS,
     DAC_CONTENT_RING_CONF_D,
     DAC_CONTENT_RING_FILE,
@@ -206,7 +206,7 @@ def _confd_field(key: str) -> str:
     ],
 )
 def test_the_confd_block_and_the_python_constants_agree(key, constant):
-    """The ALSA file and :mod:`jasper.multiroom.dac_content_ring` are one fact."""
+    """The ALSA file and :mod:`jasper.route.dac_content_ring` are one fact."""
     assert _confd_field(key) == str(constant), (
         f"{_DAC_CONTENT_CONF.name}'s `{key}` and dac_content_ring.py disagree: "
         f"conf.d={_confd_field(key)!r} vs constant={constant!r}"
@@ -233,7 +233,7 @@ def test_the_reader_side_rust_constants_agree_with_the_python_ones(
     needle = f"pub const {rust_const}: {rust_type} = {literal};"
     assert _rust_declares_line(_OUTPUTD_CONFIG_RS, needle), (
         f"{_OUTPUTD_CONFIG_RS.name} must spell `{needle}` as a declaration — "
-        f"outputd's reader and jasper.multiroom.dac_content_ring disagree about "
+        f"outputd's reader and jasper.route.dac_content_ring disagree about "
         f"{rust_const}"
     )
 
@@ -252,13 +252,13 @@ def test_the_rust_ring_arm_opens_the_wire_python_and_the_confd_declare():
     channels, sample_format = calls[0]
     assert int(channels) == DAC_CONTENT_RING_CHANNELS, (
         f"the reader opens {channels} channels where the conf.d block and "
-        f"jasper.multiroom.dac_content_ring declare {DAC_CONTENT_RING_CHANNELS}"
+        f"jasper.route.dac_content_ring declare {DAC_CONTENT_RING_CHANNELS}"
     )
     assert sample_format.replace("_", "").lower() == (
         DAC_CONTENT_RING_FORMAT.replace("_", "").lower()
     ), (
         f"the reader opens SampleFormat::{sample_format} where the conf.d "
-        f"block and jasper.multiroom.dac_content_ring declare "
+        f"block and jasper.route.dac_content_ring declare "
         f"{DAC_CONTENT_RING_FORMAT}"
     )
 

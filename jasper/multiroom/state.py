@@ -19,7 +19,7 @@ from jasper.platform.systemd_probe import unit_states
 from jasper.grouping import config
 from jasper.grouping.config import SNAP_STREAM_ID, GroupingConfig
 from jasper.grouping.effective_role import read_effective_role_status
-from .grouping_ring import GROUPING_RING_FILE, GROUPING_RING_PCM
+from jasper.route.grouping_ring import GROUPING_RING_FILE, GROUPING_RING_PCM
 
 if TYPE_CHECKING:
     from jasper.platform.status_types import OutputdStatus

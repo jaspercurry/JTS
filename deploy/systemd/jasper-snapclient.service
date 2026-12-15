@@ -62,7 +62,7 @@ UMask=0007
 # `active_endpoint`); ExecStart itself is indifferent.
 #
 #   DUMB member (active_endpoint false) — `--player alsa --soundcard
-#   jts_ring_dac_content` (`jasper.multiroom.dac_content_ring.
+#   jts_ring_dac_content` (`jasper.route.dac_content_ring.
 #   DAC_CONTENT_RING_PCM`), the dac-content RETURN ring. An SHM ring,
 #   never the raw DAC: an ALSA sink on the card would fight outputd for
 #   it (the observed `Device or resource busy` failure of the first
@@ -73,7 +73,7 @@ UMask=0007
 #   ACTIVE-speaker endpoint (active_endpoint true — an active follower
 #   or an active-speaker leader, distributed-active Slice 3) — `--player
 #   alsa --soundcard jts_ring_grouping`
-#   (`jasper.multiroom.grouping_ring.GROUPING_RING_PCM`). That IS an ALSA
+#   (`jasper.route.grouping_ring.GROUPING_RING_PCM`). That IS an ALSA
 #   sink, and it does not contend for the DAC: it writes the grouping
 #   ring, this box's CamillaDSP captures THE SAME PCM (one ring device,
 #   opened in both directions) and runs the crossover inside the bonded

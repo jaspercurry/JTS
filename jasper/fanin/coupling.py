@@ -306,7 +306,7 @@ SWITCH_ON_WORDS = frozenset(("1", "true", "yes", "on", "enabled"))
 #: The outputd env key that arms the bonded dac-content ring as a box's content
 #: source. A BARE marker, never a path: outputd derives the file from its own
 #: ``DEFAULT_DAC_CONTENT_RING_PATH``, pinned equal to
-#: :data:`jasper.multiroom.dac_content_ring.DAC_CONTENT_RING_FILE`, so no env
+#: :data:`jasper.route.dac_content_ring.DAC_CONTENT_RING_FILE`, so no env
 #: can name that ring and the two ends have no second spelling to disagree on.
 DAC_CONTENT_LANE_ENV = "JASPER_OUTPUTD_DAC_CONTENT_LANE"
 

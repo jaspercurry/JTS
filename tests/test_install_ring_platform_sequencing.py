@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_FILE
+from jasper.route.dac_content_ring import DAC_CONTENT_RING_FILE
 from jasper.route.ring_assets import (
     RING_A_PROGRAM_FILE,
     RING_ACTIVE_CONTENT_FILE,

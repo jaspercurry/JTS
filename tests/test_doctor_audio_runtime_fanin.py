@@ -571,7 +571,7 @@ def test_check_never_raises_on_hostile_status(proc_root, tmp_path):
 # set (`test_registered_pairs_are_within_the_module_range` below), which reads
 # every owner of the allocation. It once had a second, narrower copy over the
 # grouping round-trip's own two constants; those are gone — the bonded ingress
-# rides `jasper.multiroom.grouping_ring`'s SHM ring and names no aloop pair.
+# rides `jasper.route.grouping_ring`'s SHM ring and names no aloop pair.
 # --------------------------------------------------------------------------
 
 def _modprobe_substreams() -> int:

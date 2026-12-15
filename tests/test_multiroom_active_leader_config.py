@@ -146,7 +146,7 @@ def test_precheck_emits_reproves_both_configs(monkeypatch, tmp_path) -> None:
     """Happy path: precheck builds camilla#2's driver-domain graph AND camilla#1's
     program bake, RE-PROVES BOTH with the real classifier, and returns both
     paths."""
-    from jasper.multiroom.grouping_ring import (
+    from jasper.route.grouping_ring import (
         GROUPING_RING_FORMAT,
         GROUPING_RING_PCM,
     )

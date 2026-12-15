@@ -497,7 +497,7 @@ def test_channel_pick_check_skips_when_env_is_unreadable(monkeypatch, tmp_path):
 
 
 def test_channel_pick_check_warns_on_channel_drift(monkeypatch, tmp_path):
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+    from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
 
     env = tmp_path / "grouping-outputd.env"
     r = _channel_pick_check(
@@ -555,7 +555,7 @@ def test_channel_pick_check_active_endpoint_names_the_grouping_ring(
     monkeypatch, tmp_path,
 ):
     from jasper.multiroom.grouping_env import outputd_grouping_env
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+    from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
     cfg = _cfg(enabled=True, role="leader", channel="right", bond_id="b")
     derived = outputd_grouping_env(cfg, active_endpoint=True)
     assert DAC_CONTENT_LANE_ENV not in derived
@@ -573,7 +573,7 @@ def test_channel_pick_check_active_endpoint_names_the_grouping_ring(
 def test_channel_pick_check_active_endpoint_warns_on_stale_dumb_lane(
     monkeypatch, tmp_path,
 ):
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+    from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
 
     cfg = _cfg(enabled=True, role="leader", channel="right", bond_id="b")
     env = tmp_path / "grouping-outputd.env"
@@ -1041,7 +1041,7 @@ def test_outputd_grouping_env_carries_the_trim():
     (always written, so a cleared trim converges to 0.0); solo clears
     with EMPTY (outputd's env_f32 reads empty as unset -> default 0)."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_TRIM_ENV
+    from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_TRIM_ENV
     bonded = bonded_grouping_env(
         _cfg(enabled=True, role="follower", channel="right",
              bond_id="b", leader_addr="jts.local", trim_db=-2.5),

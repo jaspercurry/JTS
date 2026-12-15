@@ -5,7 +5,7 @@
 //! An armed bonded member's return ring (ADR-0220).
 //!
 //! snapclient writes through the C ioplug; outputd reads one DAC period at
-//! a time. Transport identity belongs to `jasper.multiroom.dac_content_ring`.
+//! a time. Transport identity belongs to `jasper.route.dac_content_ring`.
 //! An armed ring is the sole content source: starvation emits silence, with
 //! no last-good replay or fallback. Health is reported in STATUS.
 //!
@@ -147,7 +147,7 @@ impl DacContentSource {
     /// contract (snapclient decodes to the snapserver-pinned `48000:16:2`)
     /// and the slot is one DAC period, so the only free field is `n_slots`,
     /// which the caller passes from the same constant the conf.d block and
-    /// `jasper.multiroom.dac_content_ring` spell. `RingReader::create_or_attach`
+    /// `jasper.route.dac_content_ring` spell. `RingReader::create_or_attach`
     /// compares every field against the live header and refuses a mismatch
     /// with `InvalidData`, so a writer that disagrees on ANY of them parks
     /// this daemon instead of being reinterpreted at the wrong stride.
