@@ -35,7 +35,7 @@ from jasper.output.usb_port_role import (
     UsbPortRoleState,
     gadget_unavailable_detail,
 )
-from jasper.service_state.audio_runtime_settings import UAC2_LOW_LATENCY_EXPECTED_ATTRS
+from jasper.route.settings import UAC2_LOW_LATENCY_EXPECTED_ATTRS
 from jasper.audio_routes.audio_validation_route import route_live_state_issues
 from jasper.fanin.status import (
     fanin_usbsink_input,
@@ -825,7 +825,7 @@ def check_usb_combo_consistency() -> CheckResult:
 
     Skip-if-not-applicable: a box whose resolved USB role cannot carry a gadget
     reports ok with a skip note (check_usb_data_role owns the reason)."""
-    from jasper.fanin.coupling_auto import (
+    from jasper.route.coupling_auto import (
         combo_armed_from_env,
         read_usb_gadget_available,
     )

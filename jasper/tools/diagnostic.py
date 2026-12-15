@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from jasper.platform import flight_recorder
 from jasper.platform.log_event import log_event
-from . import tool
+from .registry import tool
 
 if TYPE_CHECKING:
     from jasper.service_state.wake_events import WakeEventStore

@@ -4,12 +4,12 @@
 
 from __future__ import annotations
 
-from jasper.tools import (
+from jasper.tools.untrusted import (
     UNTRUSTED_CONTENT_WINDOW_SEC,
     UntrustedContentMonitor,
     fence_untrusted,
 )
-from jasper.tools import _FENCE_CLOSE, _FENCE_TAG
+from jasper.tools.untrusted import _FENCE_CLOSE, _FENCE_TAG
 
 
 # --- envelope shape -----------------------------------------------------

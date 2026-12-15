@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from jasper.route import ring_assets
-from jasper.dsp_control import ring_conf
-from jasper.dsp_control.fanin_coupling import RingWire
+from jasper.fanin import ring_conf
+from jasper.fanin.coupling import RingWire
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _RING_PLATFORM_SH = _REPO_ROOT / "deploy" / "lib" / "install" / "ring-platform.sh"

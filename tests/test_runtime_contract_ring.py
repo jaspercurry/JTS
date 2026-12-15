@@ -19,7 +19,7 @@ from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, 
 
 def test_ring_stereo_program_channels_agrees_with_the_ring_a_declaration():
     """One number, reached from the topology side and from the wire side."""
-    from jasper.dsp_control.fanin_coupling import RING_A_CHANNELS
+    from jasper.fanin.coupling import RING_A_CHANNELS
 
     assert RING_STEREO_PROGRAM_CHANNELS == RING_A_CHANNELS
 

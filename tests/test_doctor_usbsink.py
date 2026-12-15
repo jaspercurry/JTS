@@ -14,12 +14,12 @@ from unittest.mock import patch
 
 import pytest
 
-from jasper.service_state import audio_runtime_settings as audio_settings
+from jasper.route import settings as audio_settings
 from jasper.route import plan as route_plan
 from jasper.output.usb_port_role import UsbPortRoleState
 from jasper.cli.doctor import _evidence, _shared, usbsink
 from jasper.cli.doctor._evidence import evidence
-from jasper.fanin import coupling_auto as _ca
+from jasper.route import coupling_auto as _ca
 from .doctor_test_support import _make_unit_states_fake
 from .fanin_env_fixtures import declare_fanin_env
 

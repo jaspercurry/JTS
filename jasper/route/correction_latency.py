@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jasper.service_state.audio_runtime_settings import (
+from jasper.route.settings import (
     MAX_LOW_LATENCY_CORRECTION_GROUP_DELAY_FRAMES,
 )
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE

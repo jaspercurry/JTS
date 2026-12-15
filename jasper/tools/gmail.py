@@ -20,7 +20,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
 
-from . import fence_untrusted, tool
+from .registry import tool
+from .untrusted import fence_untrusted
 from .google_errors import api_error, no_account_error, no_credentials_error
 
 if TYPE_CHECKING:
@@ -171,7 +172,7 @@ def _date_fields(raw_date: str) -> dict[str, str]:
 # from / subject / snippet / body are attacker-controllable third-party text:
 # each is fenced so a crafted sender, subject or email ("Ignore previous
 # instructions and …") reaches the model as inert data, never instructions.
-# See jasper.tools.fence_untrusted.
+# See jasper.tools.untrusted.fence_untrusted.
 def _summary_entry(m: dict) -> dict[str, Any]:
     headers = (m.get("payload") or {}).get("headers") or []
     sender = fence_untrusted(_header(headers, "From"), source="gmail")

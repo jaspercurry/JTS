@@ -17,7 +17,7 @@ from jasper.audio_routes.audio_runtime_overrides import (
     load_runtime_overrides,
     runtime_overrides_path,
 )
-from jasper.service_state.audio_runtime_settings import (
+from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     BASE_ENV_PROCESS_FALLBACK_KEYS,
     EmitSoundConfigKwargs,
@@ -73,7 +73,7 @@ from jasper.platform.env_load import (
     read_env_file_state,
 )
 from jasper.route.ring_readiness import saved_topology_reader
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     OUTPUTD_CONTENT_BRIDGE_SHM_RING,
     TransportTopology,
@@ -132,7 +132,7 @@ class EmittedCamillaGeometry:
     A DIFFERENT fact from the plan's ``JASPER_CAMILLA_*`` settings, which answer
     what an emitter's fallback WOULD resolve. The two legitimately differ: any
     graph with a ring end carries
-    :data:`~jasper.dsp_control.fanin_coupling.RING_CAMILLA_GEOMETRY` instead, whether it
+    :data:`~jasper.fanin.coupling.RING_CAMILLA_GEOMETRY` instead, whether it
     passes it explicitly or resolves it through
     ``resolve_camilla_latency_for_devices``. A surface that reports only the
     settings therefore names a geometry no config on the box need carry.
@@ -939,7 +939,7 @@ def apply_capture_precedence(
 
     The coupling is END-TO-END, but only its PLAYBACK half is ever owned by a
     more-specific topology: a member's ``playback_pipe_path`` owns the sink, so
-    that emit takes :func:`~jasper.dsp_control.fanin_coupling.capture_half` only. It must
+    that emit takes :func:`~jasper.fanin.coupling.capture_half` only. It must
     still take THAT — dropping the capture half too re-emits a bonded leader's
     LIVE camilla#1 onto the tap an armed ring took fan-in off, silencing the
     whole bond. Everything else takes both halves. Empty coupling kwargs return

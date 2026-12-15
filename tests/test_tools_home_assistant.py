@@ -32,13 +32,8 @@ from jasper.service_state.home_assistant import (
     OUTCOME_NETWORK,
     OUTCOME_OK,
 )
-from jasper.tools import (
-    DEFAULT_TOOL_TIMEOUT_SEC,
-    ToolRegistry,
-    UntrustedContentMonitor,
-    build_tool,
-    dispatch_tool,
-)
+from jasper.tools.registry import DEFAULT_TOOL_TIMEOUT_SEC, ToolRegistry, build_tool, dispatch_tool
+from jasper.tools.untrusted import UntrustedContentMonitor
 from jasper.tools.home_assistant import classify_consequential, make_home_assistant_tools
 from tests._log_events import event_fields, event_records, leaked_lines
 

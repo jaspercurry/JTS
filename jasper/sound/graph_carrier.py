@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.route.plan import apply_capture_precedence
-from jasper.service_state.audio_runtime_settings import EmitSoundConfigKwargs
+from jasper.route.settings import EmitSoundConfigKwargs
 from jasper.sound.camilla_yaml import (
     FLAT_GRAPH_WIDTH,
     FlatChannelPlan,

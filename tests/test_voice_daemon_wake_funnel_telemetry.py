@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 
 
-from jasper.tools import ToolRegistry, dispatch_tool
+from jasper.tools.registry import ToolRegistry, dispatch_tool
 from jasper.service_state.wake_events import WakeEventStore
 from tests._async_wait import wait_signalled
 from tests._wake_loop import wake_loop_for_tests

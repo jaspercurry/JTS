@@ -4,12 +4,7 @@
 
 from __future__ import annotations
 
-from . import (
-    DEFAULT_TOOL_TIMEOUT_SEC,
-    PythonExecutor,
-    Tool,
-    ToolDefinition,
-)
+from .registry import DEFAULT_TOOL_TIMEOUT_SEC, PythonExecutor, Tool, ToolDefinition
 
 WEATHER_TOOL_NAME = "get_weather"
 WEATHER_TOOL_LABELS = ("weather", "utility")

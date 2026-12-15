@@ -2101,16 +2101,6 @@ def test_a_shelf_may_only_sit_where_the_emitter_can_name_it(tmp_path, filters, l
     assert "shelf may only lead" in excinfo.value.detail
 
 
-def _shelf_pair(lead_hz: float, taper_hz: float, gain: float) -> list[dict[str, Any]]:
-    """The one shelf shape the emitter can name: Lowshelf lead, Highshelf taper."""
-    return [
-        {"role": "tweeter", "biquad_type": "Lowshelf", "freq": lead_hz,
-         "gain": gain},
-        {"role": "tweeter", "biquad_type": "Highshelf", "freq": taper_hz,
-         "gain": gain},
-    ]
-
-
 def test_a_negative_gain_shelf_never_puts_the_branch_above_unity(tmp_path):
     """``branch_chain_peak_db``'s cut-only short-circuit, re-proved for shelves."""
     worst = 0.0

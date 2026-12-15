@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any, Collection, Mapping, Sequence
 
 from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_mixer, mono_sum_sources
-from jasper.dsp_control.fanin_coupling import RING_A_CHANNELS
+from jasper.fanin.coupling import RING_A_CHANNELS
 from jasper.platform.speaker_layout import measurement_target_id
 
 from ..camilla_names import (

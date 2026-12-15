@@ -4,7 +4,7 @@
 
 """Ring readiness: what this box can be proved to declare about the ring.
 
-Read-only. ``coupling_reconcile`` composes these answers and is the single
+Read-only. :mod:`jasper.route.coupling` composes these answers and is the single
 writer of the keys they read; the dependency is one-way. Every gate answers
 ``(ok, detail)`` and fails closed, never to a fallback (ADR-0100). Heavy trees
 stay lazy because ``jasper.route.plan`` reaches this module at import time
@@ -20,10 +20,10 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from jasper.dsp_control import fanin_coupling
+from jasper.fanin import coupling as fanin_coupling
 from jasper.route import ring_wire
 from jasper.route import ring_assets
-from jasper.dsp_control import ring_conf
+from jasper.fanin import ring_conf
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
 from jasper.camilla.config_contract import (
     devices_playback_is_pipe,
@@ -31,7 +31,7 @@ from jasper.camilla.config_contract import (
 )
 from jasper.platform.env_file import env_value, read_value
 from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH, OUTPUTD_ENV_PATH
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     OUTPUTD_CONTENT_FORMAT_ENV_VAR,
     OUTPUTD_DEFAULT_CONTENT_FORMAT,
     RING_A_CHANNELS,
@@ -254,7 +254,7 @@ def graph_wire_declarations(
     """What the LOADED CamillaDSP graph declares, for each lane that IS a ring.
 
     The graph is a declaring end only for a lane whose device is one of the three
-    ring PCMs (:data:`~jasper.dsp_control.fanin_coupling.RING_PCM_DEVICES`): a lane on the
+    ring PCMs (:data:`~jasper.fanin.coupling.RING_PCM_DEVICES`): a lane on the
     dsnoop capture or the ALSA active lane declares a width for a transport that
     is not the ring. So this returns ZERO declarations on an unarmed box and one
     or two on an armed one.
@@ -723,7 +723,7 @@ def graph_at_active_ring_endpoint(
     are read and both are proved.
 
     TWO CALLERS. :func:`ring_endpoint_anchor_converged` asks this between its
-    anchor-identity and all-muted axes; :mod:`jasper.fanin.converge` asks it
+    anchor-identity and all-muted axes; :mod:`jasper.control.fanin_converge` asks it
     alone, because its question is narrower — "has the transport move already
     happened to whatever graph is loaded". A COMMISSIONED box rides an applied
     baseline, so anchor identity is false there forever and all-muted is false by
@@ -836,7 +836,7 @@ def ring_endpoint_anchor_converged(
     anchor, a record that is not ``staged``, a lane that declares no format or no
     channel count, an unparseable or unmuted graph.
 
-    NOT a gate in :func:`jasper.fanin.converge._ring_gates` and not a preflight —
+    NOT a gate in :func:`jasper.control.fanin_converge._ring_gates` and not a preflight —
     it is the camilla step's own acceptance criterion, consulted only after
     ``reconcile_current_dsp`` has already declined.
     """

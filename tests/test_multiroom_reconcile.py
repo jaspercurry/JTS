@@ -32,11 +32,11 @@ from tests.multiroom_reconcile_fixtures import (
 
 from jasper.platform import systemd_probe
 from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
-from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
+from jasper.fanin.coupling import dac_content_lane_marker_armed
 from jasper.multiroom import grouping_env as grouping_env_mod
 from jasper.multiroom import reconcile as reconcile_mod
 from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PCM
-from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
+from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 from jasper.multiroom.grouping_env import (
     LANE_REFUSED_ACTIVE_ENDPOINT,
     LANE_REFUSED_FLAT_OUTPUT_DENIED,
@@ -2923,7 +2923,7 @@ def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
 ):
     """THE SHAPE OUTPUTD ACTUALLY BOOTS ON, through both env layers."""
     from jasper.platform.env_load import outputd_reconciled_env
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         dac_content_marker_contradicted,
         dac_content_ring_served,
     )

@@ -15,7 +15,7 @@ from jasper.audio_routes.audio_runtime_overrides import (
     load_runtime_overrides,
     runtime_overrides_path,
 )
-from jasper.service_state.audio_runtime_settings import (
+from jasper.route.settings import (
     AUDIO_RUNTIME_OVERRIDE_KEYS,
     outputd_env_buffer_pair_error,
 )
@@ -25,7 +25,7 @@ from jasper.camilla.config_contract import (
     read_camilla_devices_config,
 )
 from jasper.platform.env_load import read_env_file_state
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE, RING_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE, RING_PLAYBACK_DEVICE
 from jasper.route.transport_coherence import transport_coherence_report
 
 # lazy: import cost — callers can supply a parsed topology (ADR-0226).
