@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.service_state.wake_ports import ON_LEG
+from jasper.aec.wake_ports import ON_LEG
 from jasper.voice.mic_capture import InputDeviceUnavailable
 from jasper.voice import daemon_main
 

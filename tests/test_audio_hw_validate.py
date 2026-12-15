@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-from jasper.runtime import audio_validation
-from jasper.audio_resources import audio_validation_artifacts as artifacts
-from jasper.audio_control import audio_validation_hardware_checks
+from jasper.audio_validation import live as audio_validation
+from jasper.audio_validation import artifacts
+from jasper.audio_validation import hardware_checks as audio_validation_hardware_checks
 from jasper.cli import audio_hw_validate
 from tests.audio_validation_fixtures import (
     NOW,

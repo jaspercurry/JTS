@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.platform import source_intent_units as units
-from jasper.control import restart_broker
+from jasper.platform import restart_broker
 from jasper.local_sources import (
     local_source_audio_refresh_units,
     local_source_lifecycles,
@@ -1797,7 +1797,7 @@ def test_restart_unit_routes_through_broker(
     """Each call site asks the broker to reset-failed the target FIRST, then
     run the verb/no_block/timeout combination it selected — reconcile.py no
     longer builds a systemctl argv of its own."""
-    from jasper.control import restart_broker as rb
+    from jasper.platform import restart_broker as rb
 
     calls: list[tuple[str, str, bool, float]] = []
 
@@ -1827,7 +1827,7 @@ def test_restart_unit_surfaces_broker_refusal(monkeypatch, caplog):
     """A broker-side refusal (crash budget, allowlist, unreachable broker)
     reaches the caller as the same False a direct-systemctl failure used to,
     still observable in the journal."""
-    from jasper.control import restart_broker as rb
+    from jasper.platform import restart_broker as rb
 
     def fake_manage_units(*units, verb="restart", **_kw):
         if verb == "reset-failed":

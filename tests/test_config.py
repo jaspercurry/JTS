@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from jasper.voice.config import Config, VoiceConfigError, VoiceProviderNotConfigured
-from jasper.service_state.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
+from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from jasper.voice import catalog
 
 _ENV_EXAMPLE = Path(__file__).resolve().parent.parent / ".env.example"

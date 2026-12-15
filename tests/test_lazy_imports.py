@@ -398,9 +398,9 @@ def test_every_openwakeword_import_site_is_guarded() -> None:
 
     unguarded = [f"{path}:{line}" for path, line, guarded in sites if not guarded]
     assert not unguarded, (
-        "openwakeword is imported without jasper.service_state.openwakeword_guard."
+        "openwakeword is imported without jasper.voice.openwakeword_guard."
         f"{_GUARD_FUNCTION}() running first at: {', '.join(unguarded)}. "
-        "That pulls scikit-learn into the process; jasper/service_state/openwakeword_guard.py "
+        "That pulls scikit-learn into the process; jasper/voice/openwakeword_guard.py "
         "has the measured cost. Call the guard as the statement immediately "
         "before the import."
     )
@@ -427,16 +427,16 @@ def test_run_probe_runs_against_the_checkout_under_test(
 
 
 def test_importing_wake_has_no_openwakeword_side_effect() -> None:
-    """jasper.service_state.wake must not touch sys.modules just by being imported."""
+    """jasper.voice.wake must not touch sys.modules just by being imported."""
     probe = (
         "import sys\n"
-        "import jasper.service_state.wake  # noqa: F401\n"
+        "import jasper.voice.wake  # noqa: F401\n"
         "touched = any(m.split('.')[0] == 'openwakeword' for m in sys.modules)\n"
         "print(f'openwakeword_touched={str(touched).lower()}')\n"
     )
     result = _run_probe(probe)
     assert result.get("openwakeword_touched") is False, (
-        "importing jasper.service_state.wake wrote an openwakeword entry into sys.modules. "
+        "importing jasper.voice.wake wrote an openwakeword entry into sys.modules. "
         "The guard belongs at each import site, not at a module top — a "
         "module-top side effect reads as dead code and silently protects "
         "unrelated modules by import order."
@@ -445,12 +445,12 @@ def test_importing_wake_has_no_openwakeword_side_effect() -> None:
 
 @_needs_openwakeword
 def test_vad_alone_does_not_load_sklearn() -> None:
-    """A process that imports ONLY jasper.service_state.vad must still dodge sklearn."""
+    """A process that imports ONLY jasper.voice.vad must still dodge sklearn."""
     probe = (
         "import sys\n"
-        "import jasper.service_state.vad\n"
+        "import jasper.voice.vad\n"
         "try:\n"
-        "    jasper.service_state.vad.SpeechVAD()\n"
+        "    jasper.voice.vad.SpeechVAD()\n"
         "except BaseException:\n"
         "    pass  # missing Silero assets are fine; the import already ran\n"
         "assert 'openwakeword' in sys.modules, 'probe never reached openwakeword'\n"
@@ -458,15 +458,15 @@ def test_vad_alone_does_not_load_sklearn() -> None:
     )
     result = _run_probe(probe)
     assert result.get("sklearn_loaded") is False, (
-        "constructing jasper.service_state.vad.SpeechVAD pulled scikit-learn into the "
-        "process. jasper/service_state/vad.py must call ensure_openwakeword_import_safe() "
+        "constructing jasper.voice.vad.SpeechVAD pulled scikit-learn into the "
+        "process. jasper/voice/vad.py must call ensure_openwakeword_import_safe() "
         "before its openwakeword import."
     )
 
 
 @_needs_openwakeword
 def test_doctor_wake_check_does_not_load_sklearn() -> None:
-    """jasper-doctor is its own process and never imports jasper.service_state.wake."""
+    """jasper-doctor is its own process and never imports jasper.voice.wake."""
     probe = (
         "import sys\n"
         "from types import SimpleNamespace\n"

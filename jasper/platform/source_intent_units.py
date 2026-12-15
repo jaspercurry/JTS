@@ -112,7 +112,7 @@ _SOURCE_UNIT_START_DEPENDENCY_TIMEOUT_SEC: dict[str, float] = {
     USBGADGET_SERVICE: sum(_USB_GADGET_START_DEPENDENCY_SEC.values()),
 }
 # `reset-failed` is a bookkeeping call against PID 1 with no unit transition to
-# wait on, so :func:`~jasper.control.restart_broker.reset_then_manage` bounds it
+# wait on, so :func:`~jasper.platform.restart_broker.reset_then_manage` bounds it
 # independently of the action it precedes.
 _RESET_TIMEOUT_SEC = 5.0
 

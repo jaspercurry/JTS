@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from jasper.control.restart_broker import MANAGED_UNITS, START_ONLY_UNITS
+from jasper.platform.restart_broker import MANAGED_UNITS, START_ONLY_UNITS
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = ROOT / "deploy/polkit/49-jasper-control.rules"
@@ -44,13 +44,13 @@ def test_rule_unit_allowlists_equal_broker_constants():
 
     assert managed_in_rule == set(MANAGED_UNITS), (
         "deploy/polkit/49-jasper-control.rules MANAGED_UNITS drifted from "
-        "jasper.control.restart_broker.MANAGED_UNITS.\n"
+        "jasper.platform.restart_broker.MANAGED_UNITS.\n"
         f"  only in rule:   {sorted(managed_in_rule - set(MANAGED_UNITS))}\n"
         f"  only in broker: {sorted(set(MANAGED_UNITS) - managed_in_rule)}"
     )
     assert start_only_in_rule == set(START_ONLY_UNITS), (
         "deploy/polkit/49-jasper-control.rules START_ONLY_UNITS drifted from "
-        "jasper.control.restart_broker.START_ONLY_UNITS.\n"
+        "jasper.platform.restart_broker.START_ONLY_UNITS.\n"
         f"  only in rule:   {sorted(start_only_in_rule - set(START_ONLY_UNITS))}\n"
         f"  only in broker: {sorted(set(START_ONLY_UNITS) - start_only_in_rule)}"
     )
@@ -103,7 +103,7 @@ def test_rule_does_not_grant_manage_unit_files():
 def test_source_intent_reconcile_is_start_only_scoped():
     """The /sources enable/disable root helper (jasper-source-intent-reconcile)
     is granted START-ONLY, mirroring the other fixed helpers."""
-    from jasper.control.restart_broker import MANAGED_UNITS, START_ONLY_UNITS
+    from jasper.platform.restart_broker import MANAGED_UNITS, START_ONLY_UNITS
 
     unit = "jasper-source-intent-reconcile.service"
     assert unit in START_ONLY_UNITS, "helper must be start-only in the broker"

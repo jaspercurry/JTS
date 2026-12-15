@@ -318,17 +318,19 @@ layers = [
   "runtime",
   "volume",
   "audio_control",
-  "aec : runtime_config",
+  "audio_validation",
+  "aec",
   "service_state",
   "route",
   "camilla",
   "audio_routes : route_latency",
+  "chip_aec | peering",
   "output",
   "device_probe : mics : xvf",
   "playback_state",
-  "audio_measurement : audio_resources : bass_extension",
+  "audio_measurement : bass_extension",
   "fanin : identity : net",
-  "platform",
+  "platform | data",
 ]
 exhaustive = true
 # Not yet ranked.
@@ -337,13 +339,10 @@ exhaustive_ignores = [
   "active_speaker",
   "audio_hardware",
   "bluetooth",
-  "chip_aec",
   "control",
   "cues",
-  "data",
   "local_sources",
   "multiroom",
-  "peering",
   "sound",
   "tools",
   "transit",
@@ -357,7 +356,7 @@ type = "layers"
 containers = ["jasper.service_state"]
 exhaustive = true
 layers = [
-  "google_oauth : home_assistant : spotify_oauth : tts_routing : volume_persistence : wake_ports : accounts : aec_ready : google_creds : location_state : mic_mute_persistence : openwakeword_guard : source_events : spotify_router : spotify_routing : timers : usage : vad : wake : wake_events : wake_models : weather",
+  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : location_state : source_events : spotify_router : spotify_routing : timers : usage : weather",
   "oauth_redirect",
 ]
 
@@ -367,9 +366,6 @@ type = "layers"
 containers = ["jasper.audio_control"]
 exhaustive = true
 layers = [
-  "audio_validation_hardware_checks",
-  "audio_validation_readiness",
-  "audio_validation_probes",
   "renderer",
 ]
 
@@ -434,7 +430,7 @@ type = "layers"
 containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
-  "audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : usb_mic",
+  "audio_quality : audio_runtime_overrides : camilla_emit : usb_mic",
   "source_intent : volume_curve",
 ]
 
@@ -470,6 +466,7 @@ type = "layers"
 containers = ["jasper.platform"]
 exhaustive = true
 layers = [
+  "restart_broker",
   "flight_recorder : logging_setup : boot_id",
-  "atomic_io : backoff : biquad : debug_mode : dsp_numpy : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : status_types : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : watchdog",
+  "atomic_io : backoff : biquad : debug_mode : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : status_types : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : watchdog",
 ]

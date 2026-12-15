@@ -27,9 +27,9 @@ from typing import Any
 
 from jasper.platform import atomic_io
 from jasper.platform.env_file import parse_env_mapping, read_env_file_text
-from jasper.service_state import tts_routing as _tts_routing
+from jasper.fanin import tts_routing as _tts_routing
 from jasper.camilla.client import CamillaUnavailable
-from ..control import restart_broker
+from jasper.platform import restart_broker
 from jasper.camilla.apply import DspApplyError
 from jasper.platform.env_load import (
     AIRPLAY_BONDED_EXTRA_DELAY_ENV,
@@ -697,7 +697,7 @@ def _restart_unit(
     accumulated crash-reboot budget, and enforces the broker's unit/verb
     allowlist. Never raises: an unreachable broker falls back to a direct
     ``systemctl`` here because this reconciler runs as root (see the module
-    docstring on :mod:`jasper.control.restart_broker`).
+    docstring on :mod:`jasper.platform.restart_broker`).
 
     `no_block` is for cross-owner kicks whose target owns its own downstream
     startup graph (grouping -> AEC -> voice). Ordered, same-owner restarts stay

@@ -24,7 +24,7 @@ from jasper.platform.service_units import SHAIRPORT_SYNC_SERVICE
 from jasper.playback_state.source_state import airplay_playbackstatus_observed
 from jasper.platform.systemd_probe import async_unit_probe
 
-from . import restart_broker
+from jasper.platform import restart_broker
 from .supervisor_runtime import (
     run_supervisor_loop,
     snapshot_or_disabled,

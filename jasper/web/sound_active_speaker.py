@@ -159,7 +159,7 @@ def _i2s_hat_payload(
 def _save_i2s_hat_payload(
     profile_id: str | None,
 ) -> tuple[dict[str, Any], Mapping[str, Any]]:
-    from jasper.control.restart_broker import manage_units
+    from jasper.platform.restart_broker import manage_units
 
     with _sound_state_write_lock:
         status = _i2s_hat_payload()

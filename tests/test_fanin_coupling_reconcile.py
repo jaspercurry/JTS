@@ -957,7 +957,7 @@ def test_default_kick_targets_audio_hardware_reconcile_via_broker_start(monkeypa
     """Pin the default kick's broker contract: blocking ``start`` of the
     audio-hardware reconcile oneshot (mirrors output_topology_reset's kick)."""
     import jasper.route.coupling as cr
-    from jasper.control import restart_broker
+    from jasper.platform import restart_broker
 
     seen: dict[str, object] = {}
 
@@ -1087,7 +1087,7 @@ def test_camilla_dependency_path_follows_the_shipped_ordering_edges():
 def test_camilla_start_uses_the_derived_bound_through_the_broker(monkeypatch):
     """Pin the broker contract for the resume that was timing out."""
     import jasper.route.coupling as cr
-    from jasper.control import restart_broker
+    from jasper.platform import restart_broker
 
     seen: dict[str, object] = {}
 
@@ -1121,7 +1121,7 @@ def test_a_camilla_start_that_returned_zero_is_read_back(
     so the broker's ok is not evidence CamillaDSP came up. The reconciler reads
     the unit back and names the gate's record when it did not."""
     import jasper.route.coupling as cr
-    from jasper.control import restart_broker
+    from jasper.platform import restart_broker
 
     monkeypatch.setattr(
         restart_broker, "manage_units", lambda *_u, **_k: {"ok": True},
@@ -1153,7 +1153,7 @@ def test_a_camilla_start_on_a_box_without_the_unit_stays_unknown(monkeypatch):
     unknown — and unknown must not turn a working start into a reported
     failure."""
     import jasper.route.coupling as cr
-    from jasper.control import restart_broker
+    from jasper.platform import restart_broker
 
     monkeypatch.setattr(
         restart_broker, "manage_units", lambda *_u, **_k: {"ok": True},
@@ -1168,7 +1168,7 @@ def test_a_camilla_start_on_a_box_without_the_unit_stays_unknown(monkeypatch):
 def test_camilla_stop_keeps_its_bound_because_a_stop_pulls_nothing(monkeypatch):
     """A stop re-queues no dependency, so the start's dominant term is absent."""
     import jasper.route.coupling as cr
-    from jasper.control import restart_broker
+    from jasper.platform import restart_broker
 
     seen: dict[str, object] = {}
 
@@ -1237,7 +1237,7 @@ def test_audio_hardware_reconcile_unit_is_broker_start_permitted():
     """Guard the allowlist lockstep (the jts 2026-06-27 fan-in class): the unit
     the disarm kick starts must stay ``start``-permitted in the broker."""
     import jasper.route.coupling as cr
-    from jasper.control import restart_broker
+    from jasper.platform import restart_broker
 
     assert restart_broker._unit_allowed_for_verb(
         cr.AUDIO_HARDWARE_RECONCILE_UNIT, "start"
@@ -1366,7 +1366,7 @@ def test_camilla_stop_start_are_broker_authorized():
     """Contract pin (AGENTS.md 'pin promises with tests'): the coordinated restart
     stops+starts jasper-camilla through the broker, so pin that the broker + polkit
     already authorize exactly that."""
-    from jasper.control import restart_broker as rb
+    from jasper.platform import restart_broker as rb
 
     assert "jasper-camilla.service" in rb.MANAGED_UNITS
     assert "stop" in rb.ALLOWED_VERBS
@@ -1423,7 +1423,7 @@ def test_repeated_config_applies_never_reach_fanin_start_limit_reboot(monkeypatc
         f"no longer declares StartLimitAction=reboot, revisit it (got {action!r})"
     )
     fake = _FakeSystemd(cr.FANIN_UNIT, burst=burst)
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units",
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units",
                         fake.manage_units)
 
     for _ in range(burst * 2):
@@ -1450,7 +1450,7 @@ def test_fake_systemd_models_start_limit_escalation():
 def test_start_budget_reset_covers_only_crash_budget_daemon_starts(monkeypatch):
     """Scope pin."""
     import jasper.route.coupling as cr
-    from jasper.control import restart_broker as rb
+    from jasper.platform import restart_broker as rb
 
     calls: list[tuple[str, str]] = []
 
@@ -1458,7 +1458,7 @@ def test_start_budget_reset_covers_only_crash_budget_daemon_starts(monkeypatch):
         calls.append((units[0], verb))
         return {"ok": True}
 
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", fake_manage)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", fake_manage)
 
     cr._restart_outputd(reason="t")
     cr._stop_camilla(reason="t")
@@ -1483,7 +1483,7 @@ def test_crash_budget_units_are_broker_reset_failed_permitted():
     start budget this module clears must stay ``reset-failed``-permitted in the
     broker, or the defence silently degrades to a warning per restart."""
     import jasper.route.coupling as cr
-    from jasper.control import restart_broker as rb
+    from jasper.platform import restart_broker as rb
 
     assert "reset-failed" in rb.ALLOWED_VERBS
     for unit in cr._CRASH_BUDGET_UNITS:

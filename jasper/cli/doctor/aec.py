@@ -9,8 +9,8 @@ import os
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, TypeGuard
-from jasper.service_state.aec_ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
-from jasper.runtime_config.audio_profile_state import (
+from jasper.aec.ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
+from jasper.aec.audio_profile_state import (
     MicProbe,
     PROFILE_DIRECT_MIC,
     RuntimeAecEnv,
@@ -19,9 +19,9 @@ from jasper.runtime_config.audio_profile_state import (
     probe_xvf_mic,
     runtime_env_from_mapping,
 )
-from jasper.runtime.audio_validation import CHIP_AEC_PROFILE
-from jasper.audio_control.audio_validation_probes import current_artifact_filter_kwargs as _audio_validation_filter_kwargs
-from jasper.audio_resources.audio_validation_artifacts import latest_artifact_summary as _audio_validation_summary
+from jasper.audio_validation.live import CHIP_AEC_PROFILE
+from jasper.audio_validation.probes import current_artifact_filter_kwargs as _audio_validation_filter_kwargs
+from jasper.audio_validation.artifacts import latest_artifact_summary as _audio_validation_summary
 from ...chip_aec.health import STATUS_READY
 from jasper.platform.env_load import (
     env_file_path,

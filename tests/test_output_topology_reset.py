@@ -161,7 +161,7 @@ def test_grouping_reconcile_failure_blocks_hardware_reconcile(
         return {"ok": False, "error": "grouping failed"}
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         fail_grouping,
     )
 
@@ -176,7 +176,7 @@ def test_reconcile_reports_converging_when_the_wait_times_out_but_job_runs(
 ) -> None:
     """A start that outlives trigger_reconcile's 15s wait is not a failure."""
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         lambda unit, **_kwargs: {
             "ok": False,
             "error": "systemctl invocation failed: timed out after 15.0 seconds",
@@ -199,7 +199,7 @@ def test_reconcile_stays_failed_when_the_probe_shows_no_activity(
 ) -> None:
     """A genuine failure (unit not activating) keeps the plain not-ok verdict."""
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         lambda unit, **_kwargs: {"ok": False, "error": "grouping failed"},
     )
     monkeypatch.setattr(

@@ -44,7 +44,7 @@ def _frames(batch) -> np.ndarray:
 
 
 def _scipy_pipeline(interleaved: np.ndarray) -> np.ndarray:
-    """The conversion exactly as it read before jasper.platform.dsp_numpy replaced it."""
+    """The conversion exactly as it read before jasper.aec.dsp_numpy replaced it."""
     from scipy.signal import butter, resample_poly, sosfilt
 
     left = interleaved[0::REF_CHANNELS].astype(np.float32)

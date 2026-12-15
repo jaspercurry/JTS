@@ -64,7 +64,7 @@ def read_before(path: str | Path | None) -> dict[str, Any]:
 def trigger_reconcile(*, reason: str = "output_topology_reset") -> dict[str, Any]:
     """Synchronously ask both topology consumers to apply saved state."""
 
-    from jasper.control.restart_broker import manage_units  # lazy: test patch boundary (tests/test_output_topology_reset.py)
+    from jasper.platform.restart_broker import manage_units  # lazy: test patch boundary (tests/test_output_topology_reset.py)
 
     result: dict[str, Any] = {"ok": True}
     for unit in RECONCILE_UNITS:

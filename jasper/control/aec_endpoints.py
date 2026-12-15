@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 from ..chip_aec import record as commission_record
 from ..aec.bridge_telemetry import bridge_stats_freshness, read_bridge_stats
-from jasper.runtime_config.audio_profile_state import (
+from jasper.aec.audio_profile_state import (
     audio_profile_status,
     probe_xvf_mic,
     runtime_env_from_mapping,
@@ -27,9 +27,9 @@ from jasper.audio_routes.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
 )
-from jasper.service_state.wake_models import WAKE_MODEL_FILE, read_wake_threshold
+from jasper.voice.wake_models import WAKE_MODEL_FILE, read_wake_threshold
 from jasper.platform import env_load, systemd_probe
-from jasper.service_state import wake_models
+from jasper.voice import wake_models
 from ..mics import xvf3800
 from jasper.platform.paths import XVF_FIRMWARE_UPDATE_STATE_PATH
 

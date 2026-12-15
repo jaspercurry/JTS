@@ -20,7 +20,7 @@ import wave
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from jasper.runtime_config.assistant_loudness import AssistantLoudnessProfile, measure_pcm_24k_mono
+from jasper.voice.assistant_loudness import AssistantLoudnessProfile, measure_pcm_24k_mono
 from jasper.platform.json_fields import age_seconds
 from jasper.platform.log_event import log_event
 from .generator import (

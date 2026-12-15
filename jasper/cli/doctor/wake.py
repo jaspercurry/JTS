@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from ...voice.config import Config, local_mic_present_from_env
 from jasper.platform.json_fields import sha256_file
-from jasper.service_state.openwakeword_guard import ensure_openwakeword_import_safe
+from jasper.voice.openwakeword_guard import ensure_openwakeword_import_safe
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult
@@ -38,13 +38,13 @@ REASON_WAKE_RECENCY_UNKNOWN = "wake_recency_unknown"
 
 @doctor_check(label="openWakeWord models", needs_cfg=True, probe=True)
 def check_openwakeword_model(cfg: Config) -> CheckResult:
-    # Must precede the openwakeword import; see jasper/service_state/openwakeword_guard.py.
-    # jasper-doctor never imports jasper.service_state.wake, so without this the check pays
+    # Must precede the openwakeword import; see jasper/voice/openwakeword_guard.py.
+    # jasper-doctor never imports jasper.voice.wake, so without this the check pays
     # the full scikit-learn cost on every run.
     ensure_openwakeword_import_safe()
     try:
         import openwakeword
-        from jasper.service_state.wake_models import (
+        from jasper.voice.wake_models import (
             by_model,
             openwakeword_assets,
             required_openwakeword_assets,

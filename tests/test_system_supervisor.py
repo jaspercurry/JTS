@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from jasper.control import restart_broker
+from jasper.platform import restart_broker
 from jasper.control.system_supervisor import (
     SystemSupervisor,
     _read_reboot_state,

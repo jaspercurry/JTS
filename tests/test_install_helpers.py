@@ -910,6 +910,54 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         assert install_dir.joinpath(name).read_text(encoding="utf-8") == "old\n"
 
 
+@pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
+@pytest.mark.parametrize("function", ["install_jasper", "install_streambox_jasper"])
+def test_a_deleted_package_leaves_no_directory_in_the_staged_tree(
+    tmp_path: Path, function: str
+):
+    """The checkout on the speaker keeps a deleted package's directory while it
+    still holds excluded `__pycache__`; that directory must not reach the tree
+    that is published whole as the installed one, where an empty directory
+    imports as a namespace package. That holds at any depth, also for a
+    sub-directory of a live package."""
+    repo, install_dir = tmp_path / "repo", tmp_path / "opt/jasper"
+    (repo / "jasper/gone_empty").mkdir(parents=True)
+    for stale in ("jasper/gone_cached", "jasper/live/gone_sub"):
+        cached = repo / stale / "__pycache__"
+        cached.mkdir(parents=True)
+        cached.joinpath("mod.cpython-313.pyc").write_bytes(b"pyc")
+    (repo / "jasper/live/__init__.py").write_text("live\n", encoding="utf-8")
+    skill = repo / "jasper/skills/tool/manifest.json"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("{}\n", encoding="utf-8")
+    pip = install_dir / ".venv/bin/pip"
+    pip.parent.mkdir(parents=True)
+    pip.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    pip.chmod(0o755)
+    # Stops the run right after the copy, before anything is published.
+    script = f"""
+source {shlex.quote(str(_INSTALL_LIB_DIR / 'python-runtime.sh'))}
+REPO_DIR={shlex.quote(str(repo))}
+INSTALL_DIR={shlex.quote(str(install_dir))}
+ENV_DIR={shlex.quote(str(tmp_path / 'etc'))}
+STATE_DIR={shlex.quote(str(tmp_path / 'state'))}
+ensure_state_dir() {{ :; }}; ensure_secrets_dir() {{ :; }}
+ensure_intsecrets_dir() {{ :; }}; remove_staged_install_tree() {{ :; }}
+install() {{ command install -d "${{@: -1}}"; }}
+install_staged_dependencies() {{ exit 23; }}
+{function}
+"""
+    result = run_bash(["-c", script], timeout=30)
+
+    assert result.returncode == 23, result.stdout + result.stderr
+    staged = install_dir / ".staging"
+    dirs = {
+        str(d.relative_to(staged)) for d in staged.joinpath("jasper").rglob("*")
+        if d.is_dir()
+    }
+    assert dirs == {"jasper/live", "jasper/skills", "jasper/skills/tool"}
+
+
 def test_a_failed_publish_rename_never_deletes_the_staging_tree(tmp_path: Path):
     """The publish's renames return rather than falling through to its own
     delete: a caller with errexit disarmed — the shape `_call_if_defined` gives

@@ -50,7 +50,7 @@ from .profile import (
     build_sound_filter_slots,
 )
 
-if TYPE_CHECKING:  # `jasper.audio_routes.output_topology` has no jasper imports, but keep
+if TYPE_CHECKING:  # `jasper.output.topology` has no jasper imports, but keep
     # the runtime edge out of this hot emitter module all the same.
     from jasper.output.topology import OutputTopology
 

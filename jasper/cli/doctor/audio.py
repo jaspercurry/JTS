@@ -18,7 +18,7 @@ from jasper.output.classify import (
     mixer_pins_for_state as _mixer_pins_for_state,
 )
 from jasper.voice.mic_presence import MicPresence
-from jasper.service_state.wake_ports import parse_udp_device
+from jasper.aec.wake_ports import parse_udp_device
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (

@@ -84,7 +84,7 @@ def test_runtime_publisher_rereads_the_grouping_file_every_publish(
         sent.append((path, context, timeout))
 
     monkeypatch.setattr("jasper.volume.assistant_volume._send_volume_context", fake_send)
-    from jasper.service_state import tts_routing
+    from jasper.fanin import tts_routing
 
     real_parse = tts_routing.parse_env_file
 

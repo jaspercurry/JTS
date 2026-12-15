@@ -159,7 +159,7 @@ class _RuntimeMutation:
 
 def _commit_topology_runtime(_topology, commit, **_kwargs):
     from jasper.active_speaker.runtime_convergence import OUTPUTD_UNIT
-    from jasper.control.restart_broker import manage_units
+    from jasper.platform.restart_broker import manage_units
 
     stopped = manage_units(
         OUTPUTD_UNIT,
@@ -182,7 +182,7 @@ def _no_privileged_unit_actions(monkeypatch, tmp_path: Path):
         return {"ok": False, "error": "stubbed in tests"}
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         fake_manage_units,
     )
     monkeypatch.setenv(
@@ -950,7 +950,7 @@ def test_i2s_hat_save_reuses_start_only_reconcile_broker(monkeypatch):
         calls.append((unit, kwargs))
         return {"ok": True}
 
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", manage)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", manage)
 
     payload, result = sound_setup._save_i2s_hat_payload("innomaker_hifi_amp_pro")
 
@@ -966,7 +966,7 @@ def test_i2s_hat_save_reuses_start_only_reconcile_broker(monkeypatch):
     def fail_apply(*_args, **_kwargs):
         raise OSError("broker unavailable")
 
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", fail_apply)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", fail_apply)
     refreshed, failed = sound_setup._save_i2s_hat_payload(None)
     assert refreshed["restart_required"] is True
     assert refreshed["warnings"] == ["collision"]
@@ -1425,7 +1425,7 @@ def test_topology_save_kicks_hardware_and_grouping_reconcile(
         return sentinel
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units", fake_manage_units
+        "jasper.platform.restart_broker.manage_units", fake_manage_units
     )
 
     saved = sound_active_speaker._save_output_topology_payload(
@@ -1531,7 +1531,7 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
     controller.get_config_file_path.return_value = prior_path
     controller.set_config_file_path.return_value = applied
     manage_units = Mock()
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", manage_units)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", manage_units)
     monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: controller)
     monkeypatch.setattr(
         "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
@@ -2251,7 +2251,7 @@ def _stale_setup_state(
         events.append("clear")
         return clear_active_speaker_setup_state()
 
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", stop_outputd)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", stop_outputd)
     monkeypatch.setattr(
         "jasper.active_speaker.reset.clear_active_speaker_setup_state",
         clear_and_record,

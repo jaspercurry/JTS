@@ -34,7 +34,7 @@ from jasper.accessories.wiim_remote_mic import (
     _find_voice_characteristic,
     voice_characteristic_candidates,
 )
-from jasper.control import restart_broker
+from jasper.platform import restart_broker
 
 
 class _FakeDescriptor:
