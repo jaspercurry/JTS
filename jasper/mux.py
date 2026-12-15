@@ -85,7 +85,7 @@ import os
 import signal
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, NamedTuple, Optional
+from typing import Any, Callable, NamedTuple, Optional, cast
 
 from jasper.platform.log_event import log_event
 
@@ -107,6 +107,7 @@ from .platform import wire
 from .platform.status_socket import (
     FANIN_STATUS_SOCKET,
     MUX_CONTROL_SOCKET_PATH,
+    FaninStatus,
 )
 from .platform.uds import fanin_command, local_status_json
 from jasper.audio_control.renderer import RendererClient
@@ -556,14 +557,15 @@ class Mux:
         state; do not issue a second STATUS probe.
         """
         status = await self._fanin_status_best_effort()
-        muted = (fanin_usbsink_input(status) or {}).get("muted")
+        lane = fanin_usbsink_input(status)
+        muted = lane.get("muted") if lane else None
         self._usbsink_fanin_muted = muted if isinstance(muted, bool) else None
         return usbsink_direct_streaming(status)
 
-    async def _fanin_status_best_effort(self) -> dict[str, Any] | None:
-        return await local_status_json(
+    async def _fanin_status_best_effort(self) -> FaninStatus | None:
+        return cast(FaninStatus | None, await local_status_json(
             FANIN_CONTROL_SOCKET, timeout=1.0, max_bytes=65_536,
-        )
+        ))
 
     async def _tick(
         self, *, defer_probes: frozenset[Source] = frozenset(),

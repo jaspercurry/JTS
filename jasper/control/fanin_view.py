@@ -24,6 +24,7 @@ from jasper.control._health_fields import (
 )
 from jasper.fanin.status import fanin_inputs_by_label, read_fanin_status
 from jasper.platform.json_fields import as_float
+from jasper.platform.status_socket import FaninStatus
 from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS, MusicSourceSpec
 
 # The fields of each STATUS block the view keeps.
@@ -113,7 +114,7 @@ def _lane_counters(inputs_by_label: Mapping[str, Any], key: str) -> dict[str, in
 
 
 def _counts(
-    now: float, inputs_by_label: Mapping[str, Any], output: dict[str, Any],
+    now: float, inputs_by_label: Mapping[str, Any], output: Mapping[str, Any],
 ) -> dict[str, Any]:
     """The monotonic counters one STATUS carries, stamped ``now`` — what the
     next sample's rates delta against."""
@@ -210,9 +211,9 @@ def _output_ring_observation(
 
 
 def _observation(
-    status: dict[str, Any],
+    status: FaninStatus,
     inputs_by_label: Mapping[str, Any],
-    output: dict[str, Any],
+    output: Mapping[str, Any],
     counts: dict[str, Any],
     rates: dict[str, Any],
 ) -> dict[str, Any]:
@@ -270,7 +271,7 @@ class FaninView:
     """
 
     def __init__(
-        self, *, probe: Callable[[], dict[str, Any] | None] | None = None,
+        self, *, probe: Callable[[], FaninStatus | None] | None = None,
     ) -> None:
         self._probe = probe or read_fanin_status
         self._current: dict[str, Any] | None = None

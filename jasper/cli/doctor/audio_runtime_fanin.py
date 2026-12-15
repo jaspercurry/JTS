@@ -14,7 +14,6 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any
 
 from ...audio_measurement.correction_lane import CORRECTION_SUBSTREAM
 from jasper.dsp_control.camilla_config_contract import devices_playback_is_pipe
@@ -22,7 +21,7 @@ from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
 from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
 from jasper.playback_state.music_sources import SOURCE_SPECS, Source
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
-from ...platform.status_socket import FANIN_STATUS_SOCKET, work_loop_progress
+from ...platform.status_socket import FANIN_STATUS_SOCKET, FaninStatus, work_loop_progress
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
@@ -355,7 +354,7 @@ def check_fanin_service() -> CheckResult:
     return CheckResult("jasper-fanin service", "ok", detail)
 
 
-def _host_clock_health_from_status(data: dict[str, object]) -> CheckResult:
+def _host_clock_health_from_status(data: FaninStatus) -> CheckResult:
     """Classify fan-in's additive host-clock state without touching hardware."""
     label = "USB host clock"
     host_clock_raw = data.get("host_clock")
@@ -439,7 +438,7 @@ def _host_clock_health_from_status(data: dict[str, object]) -> CheckResult:
     )
 
 
-def _fanin_payload(label: str) -> dict[str, Any] | CheckResult:
+def _fanin_payload(label: str) -> FaninStatus | CheckResult:
     """The fan-in STATUS reply, or a ``skipped`` row for a read that failed.
 
     ``needs=`` blocks a row only when the service row FAILED; a service row

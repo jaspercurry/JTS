@@ -10,12 +10,14 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import get_args, get_origin, get_type_hints, is_typeddict
 
 import pytest
 
 from jasper import mux as mux_module
 from jasper.audio_control.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
+from jasper.platform.status_socket import FaninStatus
 from jasper.aec.chip_init import RECENT_WRITES_KEY, _reference_writes
 from jasper.mics import xvf3800
 from jasper.mux import _CONTROL_VERBS
@@ -56,7 +58,7 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
     "jasper/mux.py": {"muted"},
     "jasper/playback_state/source_state.py": {"source", "direct", "streaming", "rms_dbfs"},
     "jasper/audio_routes/audio_validation_route.py": {
-        "inputs", "source", "resampler", "locked", "target_fill_frames",
+        "source", "resampler", "locked", "target_fill_frames",
         "direct", "health", "device", "period_frames", "buffer_frames",
     },
     # check_fanin_service
@@ -67,6 +69,25 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
     # work_loop_progress, shared by every fan-in reader
     "jasper/platform/status_socket.py": {"watchdog", "last_progress_age_ms"},
 }
+
+
+def _typed_blocks(shape: type, path: tuple[str, ...] = ()):
+    """Each TypedDict of a STATUS shape with its key path; lists are walked through."""
+    yield path, shape
+    for key, hint in get_type_hints(shape).items():
+        while get_origin(hint) is list:
+            (hint,) = get_args(hint)
+        if is_typeddict(hint):
+            yield from _typed_blocks(hint, (*path, key))
+
+
+@pytest.mark.parametrize("daemon, shape", [("fanin", FaninStatus)])
+def test_status_types_carry_the_contract_keys(daemon, shape):
+    for path, block in _typed_blocks(shape):
+        contract = contract_at(daemon, path)
+        while isinstance(contract, list):
+            (contract,) = contract
+        assert set(get_type_hints(block)) == set(contract), path
 
 
 def test_fanin_status_keys_match_python_consumers():

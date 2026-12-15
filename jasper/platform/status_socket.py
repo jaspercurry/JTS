@@ -13,7 +13,7 @@ import socket
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, NotRequired, TypedDict
 
 from jasper.platform.log_event import log_event
 
@@ -47,6 +47,109 @@ VOICE_CONTROL_SOCKET_PATH = "/run/jasper/voice.sock"
 FANIN_STALE_MS = 5000
 OUTPUTD_STALE_MS = 3000
 _STALE_MS = {"fanin": FANIN_STALE_MS, "outputd": OUTPUTD_STALE_MS}
+
+
+# The STATUS replies' shapes. The key lists are the daemons' committed
+# ``rust/jasper-<daemon>/status-contract.json``; tests/test_wire_contracts.py
+# pins these types to them. A block typed ``dict[str, Any]`` is one no reader
+# indexes by name. ``NotRequired`` marks a block the daemon omits.
+
+
+class Watchdog(TypedDict):
+    last_progress_age_ms: float
+    pings_sent: float
+    pings_skipped: float
+
+
+class FaninDirect(TypedDict):
+    buffer_frames: float
+    card_gen_reopens: float
+    device: str
+    drain_avail: dict[str, Any]
+    health: str
+    notify_attempts: float
+    notify_failures: float
+    opens: float
+    period_frames: float
+    present: bool
+    reopen_pending: bool
+    reopens: float
+    retries: float
+    stream_starts: float
+    stream_stops: float
+    streaming: bool
+
+
+class FaninResampler(TypedDict):
+    anti_windup_count: float
+    armed: bool
+    clamp_count: float
+    decay: dict[str, Any]
+    fill_frames: float
+    held_target_frames: float
+    input_frames: float
+    lock_count: float
+    locked: bool
+    output_frames: float
+    overrun_frames: float
+    ratio_ppm: float
+    silence_frames: float
+    target_fill_frames: float
+    unlock_count: float
+
+
+class FaninInput(TypedDict):
+    catchup_events: float
+    catchup_resync_frames: float
+    # Only on the USB DIRECT lane (state.rs `input.direct`).
+    direct: NotRequired[FaninDirect]
+    frames_read: float
+    label: str
+    last_xrun_age_ms: float | None
+    muted: bool
+    pcm: str
+    # Only on a lane whose resampler is armed (state.rs `input.resampler`).
+    resampler: NotRequired[FaninResampler]
+    rms_dbfs: float
+    source: str
+    xrun_count: float
+
+
+class FaninRing(TypedDict):
+    channels: float
+    clockless_paces: float
+    drop_no_reader: float
+    full_waits: float
+    last_stall_ms: float
+    nominal_clock: bool
+    occupancy: float
+    path: str
+    published: float
+    slots: float
+    stall_active: bool
+    stall_log_dropped: float
+    stuck_reader_drops: float
+
+
+class FaninOutput(TypedDict):
+    frames_written: float
+    period_frames: float
+    ring: FaninRing
+    sample_rate: float
+    transport: str
+
+
+class FaninStatus(TypedDict):
+    host_clock: dict[str, Any]
+    input_buffer_frames: float
+    inputs: list[FaninInput]
+    output: FaninOutput
+    sched_policy: str
+    selected_input: str | None
+    selection_mode: str
+    tts: dict[str, Any]
+    uptime_seconds: float
+    watchdog: Watchdog
 
 
 @dataclass(frozen=True)

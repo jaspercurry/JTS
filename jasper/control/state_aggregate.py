@@ -39,6 +39,7 @@ from ..platform import wire
 from ..platform.status_socket import (
     FANIN_STATUS_SOCKET,
     OUTPUTD_STATUS_SOCKET,
+    FaninStatus,
 )
 from jasper.audio_routes.volume_diagnostics import build_volume_policy_snapshot
 from jasper.service_state.volume_persistence import VolumePersistence, configured_path as volume_state_path
@@ -138,7 +139,7 @@ _VOICE_STATUS_WITHHELD_KEYS = frozenset({
 })
 
 
-def _usbsink_renderer_playing(fanin_status: dict[str, Any] | None) -> bool:
+def _usbsink_renderer_playing(fanin_status: FaninStatus | None) -> bool:
     """Whether the USB-sink DIRECT lane is audible: the level predicate, not
     mux's streaming edge (see :func:`jasper.playback_state.source_state.usbsink_streaming`).
     False when fan-in exposes no DIRECT lane.

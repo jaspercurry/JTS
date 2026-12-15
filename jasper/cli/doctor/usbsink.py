@@ -28,7 +28,8 @@ from pathlib import Path
 import re
 import subprocess
 import time
-from typing import NamedTuple
+from collections.abc import Mapping
+from typing import Any, NamedTuple
 
 from jasper.audio_hardware.usb_port_role import (
     UsbPortRoleState,
@@ -573,7 +574,7 @@ def check_usbsink_low_latency_contract() -> CheckResult:
             reason=REASON_LOW_LATENCY_LIVE_MISMATCH,
         )
 
-    lane = fanin_usbsink_input(fanin_status) or {}
+    lane: Mapping[str, Any] = fanin_usbsink_input(fanin_status) or {}
     direct = lane.get("direct")
 
     missing: list[str] = []

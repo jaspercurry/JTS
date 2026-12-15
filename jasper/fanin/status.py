@@ -17,10 +17,12 @@ socket-activated wizard process and CI without hardware.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from jasper.platform.status_socket import (
     FANIN_STATUS_SOCKET,
+    FaninInput,
+    FaninStatus,
     read_status_socket_or_none,
 )
 
@@ -68,7 +70,7 @@ def _as_int(raw: Any) -> int:
 
 
 def extract_direct_sample(
-    fanin_status: dict[str, Any] | None,
+    fanin_status: FaninStatus | None,
 ) -> DirectHealthSample | None:
     """Return the USB DIRECT lane's health projection, or ``None``.
 
@@ -97,20 +99,20 @@ def read_fanin_status(
     *,
     timeout_sec: float = 1.0,
     max_bytes: int = 64 * 1024,
-) -> dict[str, Any] | None:
+) -> FaninStatus | None:
     if timeout_sec <= 0 or max_bytes <= 0:
         return None
-    return read_status_socket_or_none(
+    return cast(FaninStatus | None, read_status_socket_or_none(
         socket_path,
         timeout=timeout_sec,
         max_bytes=max_bytes,
         event="fanin.status_unavailable",
-    )
+    ))
 
 
 def fanin_inputs_by_label(
-    fanin_status: dict[str, Any] | None,
-) -> dict[str, dict[str, Any]]:
+    fanin_status: FaninStatus | None,
+) -> dict[str, FaninInput]:
     """Project a raw fan-in STATUS's ``inputs`` list into ``{label: lane}``.
 
     Fail-soft to ``{}`` — a missing / malformed STATUS, an absent ``inputs``,
@@ -135,8 +137,8 @@ def fanin_inputs_by_label(
 
 
 def fanin_usbsink_input(
-    fanin_status: dict[str, Any] | None,
-) -> dict[str, Any] | None:
+    fanin_status: FaninStatus | None,
+) -> FaninInput | None:
     """Return fan-in's identity-bound USB input entry, if present.
 
     Input order is not stable and other lanes may also use ``source=direct`` in
@@ -148,7 +150,7 @@ def fanin_usbsink_input(
     return fanin_inputs_by_label(fanin_status).get(USBSINK_INPUT_LABEL)
 
 
-def fanin_usbsink_lane_is_direct(fanin_status: dict[str, Any] | None) -> bool:
+def fanin_usbsink_lane_is_direct(fanin_status: FaninStatus | None) -> bool:
     """True when fan-in's ``usbsink`` input lane is in DIRECT capture mode.
 
     Fan-in DIRECT-captures the UAC2 gadget when ``source=="direct"``.  That

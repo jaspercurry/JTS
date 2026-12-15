@@ -20,7 +20,6 @@ import asyncio
 import logging
 import re
 from pathlib import Path
-from typing import Any
 
 from jasper.playback_state import librespot_state
 from jasper.bluetooth.avrcp import a2dp_sink_playing
@@ -31,6 +30,7 @@ from jasper.fanin.status import (
     read_fanin_status,
 )
 from jasper.platform.json_fields import finite_float
+from jasper.platform.status_socket import FaninStatus
 
 logger = logging.getLogger("jasper.source_state")
 
@@ -199,7 +199,7 @@ async def usbsink_streaming() -> bool:
 
 
 def usbsink_direct_streaming(
-    fanin_status: dict[str, Any] | None,
+    fanin_status: FaninStatus | None,
 ) -> bool | None:
     """Fan-in's edge-detected USB streaming state.
 
@@ -222,7 +222,7 @@ def usbsink_direct_streaming(
 
 
 def usbsink_direct_rms_dbfs(
-    fanin_status: dict[str, Any] | None,
+    fanin_status: FaninStatus | None,
 ) -> float | None:
     """Most-recent-period content level (dBFS) on fan-in's USB DIRECT lane, else
     ``None``.
@@ -242,7 +242,7 @@ def usbsink_direct_rms_dbfs(
 
 
 def usbsink_direct_audible(
-    fanin_status: dict[str, Any] | None,
+    fanin_status: FaninStatus | None,
     *,
     threshold_dbfs: float = USBSINK_PLAYING_RMS_DBFS,
 ) -> bool | None:
