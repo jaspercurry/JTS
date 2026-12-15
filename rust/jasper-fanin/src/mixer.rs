@@ -30,6 +30,7 @@ use std::sync::Arc;
 use alsa::pcm::{Frames, State, IO, PCM};
 use anyhow::{Context, Result};
 use jasper_alsa::is_xrun_errno;
+use jasper_daemon::Heartbeat;
 use log::{info, warn};
 
 use jasper_ring::{Geometry, RingWriter, SAMPLE_FORMAT_S32LE};
@@ -45,7 +46,6 @@ use crate::log_writer::{
     run_ring_stall_log_writer, FaninLogEvent, LaneEvent, LaneLog, FANIN_LOG_CHANNEL_CAPACITY,
 };
 use crate::tts::{TtsInput, TtsMixer};
-use crate::watchdog::Heartbeat;
 
 pub use direct_capture::DirectObservability;
 use direct_capture::{read_direct_and_render, DirectCapture};

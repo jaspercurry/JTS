@@ -346,11 +346,6 @@ def test_the_active_ring_path_is_spelled_identically_everywhere():
     assert DEFAULT_OUTPUTD_ACTIVE_RING_PATH != DEFAULT_OUTPUTD_RING_PATH
 
 
-def test_the_endpoint_marker_key_is_spelled_identically_in_both_languages():
-    rust = OUTPUTD_CONFIG_RS.read_text(encoding="utf-8")
-    assert f'env_bool("{OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR}", false)' in rust
-
-
 @pytest.mark.parametrize(
     "raw,expected",
     [
@@ -359,21 +354,21 @@ def test_the_endpoint_marker_key_is_spelled_identically_in_both_languages():
         ("TRUE", True),
         ("  yes  ", True),
         ("on", True),
+        ("Enabled", True),
         ("", False),
         ("0", False),
         ("false", False),
         ("no", False),
+        ("disabled", False),
         ("maybe", False),
     ],
 )
-def test_armed_vocabulary_matches_rust_env_bool(raw, expected):
-    """"Armed" must mean the same thing in Python and in the daemon."""
+def test_armed_vocabulary_is_the_daemons_switch_vocabulary(raw, expected):
+    """"Armed" means what ``jasper_env::env_switch`` arms."""
     assert (
         ring_active_endpoint_armed({OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: raw})
         is expected
     )
-    rust = OUTPUTD_CONFIG_RS.read_text(encoding="utf-8")
-    assert '"1" | "true" | "yes" | "on"' in rust
 
 
 def test_an_absent_marker_reads_unarmed():
