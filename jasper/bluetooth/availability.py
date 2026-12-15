@@ -9,7 +9,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..local_sources import local_source_lifecycle
+from ..local_sources.registry import local_source_lifecycle
 from jasper.playback_state.music_sources import Source
 from .rfkill import BluetoothRfkillState, read_bluetooth_rfkill_state
 

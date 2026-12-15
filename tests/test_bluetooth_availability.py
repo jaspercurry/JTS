@@ -11,7 +11,7 @@ from jasper.bluetooth.availability import (
     probe_bluetooth_availability,
 )
 from jasper.bluetooth.rfkill import BluetoothRfkillState
-from jasper.local_sources import local_source_lifecycle
+from jasper.local_sources.registry import local_source_lifecycle
 from jasper.playback_state.music_sources import Source
 
 

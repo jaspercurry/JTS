@@ -11,7 +11,8 @@ from __future__ import annotations
 import pytest
 
 from jasper.bluetooth.availability import BluetoothAvailability
-from jasper.local_sources import local_source_lifecycle, status
+from jasper.local_sources import status
+from jasper.local_sources.registry import local_source_lifecycle
 from jasper.playback_state.music_sources import Source
 
 AIRPLAY_UNIT = local_source_lifecycle(Source.AIRPLAY).intent_unit
