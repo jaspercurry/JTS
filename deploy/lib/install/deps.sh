@@ -4,20 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Package, pip-constraint and pinned source-archive dependencies for deploy/install.sh.
-
-# Pi-generated pip constraints (scripts/generate-pi-constraints.sh).
-# Echoes the file path when the repo carries one, nothing otherwise —
-# the install path turns that into `-c <file>` args for the unpinned
-# pip installs, and a missing file is a graceful no-op (open-range
-# resolution, the pre-constraints behavior). Kept as a tiny helper so
-# tests can source install.sh and pin the contract.
-jasper_pip_constraints_file() {
-    local constraints="${REPO_DIR}/deploy/constraints-pi.pins"
-    if [[ -f "${constraints}" ]]; then
-        printf '%s\n' "${constraints}"
-    fi
-}
+# Package and pinned source-archive dependencies for deploy/install.sh.
 
 fetch_verified_source_archive() {
     # Fetch-to-temp-then-swap: download, hash-check, and extract into a

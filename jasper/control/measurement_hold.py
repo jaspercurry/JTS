@@ -284,7 +284,7 @@ class MeasurementHold:
         repetition is not. The declined caller is the USB volume bridge, which
         re-presents the host's slider on a backoff schedule for as long as the
         decline lasts — up to ~720 posts/hour against the bridge's 5 s ceiling
-        (``usbsink.volume_bridge.POST_RETRY_CEILING_SEC``), i.e. ~360 lines in
+        (``volume.volume_bridge.POST_RETRY_CEILING_SEC``), i.e. ~360 lines in
         one 30-minute measurement, which is this feature's ORDINARY case rather
         than an edge one. Logging every one at INFO would re-create the journal
         spam #2791 removed one commit earlier. The count is not lost: the

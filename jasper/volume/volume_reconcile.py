@@ -22,8 +22,8 @@ from jasper.audio_routes.volume_curve import main_mute_for_level, percent_to_db
 from jasper.platform.volume_floor import RECONCILE_DRIFT_DB
 
 if TYPE_CHECKING:
-    from jasper.audio_control.volume_carrier import CamillaCarrier
-    from jasper.audio_control.volume_measurement_gate import MeasurementGate
+    from jasper.volume.volume_carrier import CamillaCarrier
+    from jasper.volume.volume_measurement_gate import MeasurementGate
 
 logger = logging.getLogger("jasper.volume_reconcile")
 
