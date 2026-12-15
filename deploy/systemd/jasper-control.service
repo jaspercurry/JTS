@@ -148,8 +148,7 @@ NoNewPrivileges=true
 #   - /var/lib/jasper state: wizard env files it owns (wake_model.env,
 #     debug.env), speaker_volume.json, and the T5.2
 #     supervisor's reboot rate-limit at
-#     /var/lib/jasper/system_supervisor_reboot.json, and the reboot record
-#     /var/lib/jasper/reboot_record.json.
+#     /var/lib/jasper/system_supervisor_reboot.json.
 #   - /var/lib/jasper-asound/asound.conf, rendered by jasper-render-asound-conf.
 #   - /var/lib/camilladsp/configs/.dsp_apply.lock: the /system USB-latency
 #     control runs the coupling reconcile in-process, which takes the shared

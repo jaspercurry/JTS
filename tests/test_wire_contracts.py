@@ -554,7 +554,9 @@ _STATE_KEY_SETS: dict[tuple[str, ...], set[str]] = {
         "open_parks", "counts", "last_boot",
     },
     ("resilience", "counts"): {"parked", "retried", "recovered"},
-    ("resilience", "last_boot"): {"cause", "detail", "at", "boot_id"},
+    ("resilience", "last_boot"): {
+        "cause", "detail", "at", "boot_id", "firmware_reset_status",
+    },
 }
 
 
