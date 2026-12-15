@@ -140,7 +140,7 @@ def _run_entry_verb(args) -> int:
     # found it and the box parks under its own name if nothing carries its
     # program.
     if args.auto:
-        from jasper.control.fanin_converge import converge_active_endpoint  # lazy: cycle with jasper.control.fanin_converge
+        from jasper.control.fanin_converge import converge_active_endpoint  # lazy: test patch boundary (tests/test_active_endpoint_convergence.py); --auto only
 
         # Guarded because this step runs BEFORE the rest of the pass: a
         # convergence that cannot decide must cost the box its convergence, never
