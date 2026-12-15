@@ -350,7 +350,7 @@ class Evidence:
     def boot_config_text(self) -> str | None:
         """``config.txt``'s content, read once; None when it could not be
         read."""
-        from ...audio_hardware.config_txt import read_boot_config_or_none
+        from ...output.config_txt import read_boot_config_or_none
 
         return self.get("boot_config_text", read_boot_config_or_none)
 

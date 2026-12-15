@@ -13,9 +13,9 @@ drift: the managed I2S HAT block left in config.txt after its HAT is gone
 """
 from __future__ import annotations
 
-from ...audio_hardware.config_txt import boot_config_path, overlay_declared_anywhere
+from ...output.config_txt import boot_config_path, overlay_declared_anywhere
 from ...output.dac import by_id, family_profiles
-from ...audio_hardware.i2s_hat import (
+from ...output.i2s_hat import (
     configured_i2s_overlays,
     i2s_hat_managed,
     managed_i2s_hat_block_present,

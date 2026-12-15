@@ -30,7 +30,7 @@ from jasper.output.dac import (
     label_for as _dac_label_for,
 )
 from jasper.output.hat_eeprom import HatEeprom
-from jasper.audio_hardware.usb_port_role import (
+from jasper.output.usb_port_role import (
     UsbPortRoleState,
     resolve_system_usb_port_role,
 )

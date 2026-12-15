@@ -28,9 +28,9 @@ from jasper.active_speaker.playback_route import (
 from jasper.active_speaker.tuning_handoff import build_tuning_handoff
 from jasper.active_speaker.measurement_programs import program_entries
 
-from jasper.audio_hardware.config_txt import DEFAULT_BOOT_CONFIG_PATH
+from jasper.output.config_txt import DEFAULT_BOOT_CONFIG_PATH
 from jasper.output.hat_eeprom import DEFAULT_HAT_DIR
-from jasper.audio_hardware.i2s_hat import (
+from jasper.output.i2s_hat import (
     DEFAULT_I2S_HAT_INTENT_PATH,
     detected_i2s_hat_profile,
     read_i2s_hat_intent,

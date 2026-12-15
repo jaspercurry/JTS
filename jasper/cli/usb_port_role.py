@@ -14,10 +14,10 @@ import argparse
 import os
 import sys
 
-from jasper.audio_hardware.config_txt import DEFAULT_BOOT_CONFIG_PATH
+from jasper.output.config_txt import DEFAULT_BOOT_CONFIG_PATH
 from jasper.output.hat_eeprom import DEFAULT_HAT_DIR
-from jasper.audio_hardware.i2s_hat import I2sHatCollision
-from jasper.audio_hardware.usb_port_role import (
+from jasper.output.i2s_hat import I2sHatCollision
+from jasper.output.usb_port_role import (
     DEFAULT_MODEL_PATH,
     boot_role_events,
     reconcile_boot_config,

@@ -31,7 +31,7 @@ import time
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
-from jasper.audio_hardware.usb_port_role import (
+from jasper.output.usb_port_role import (
     UsbPortRoleState,
     gadget_unavailable_detail,
 )

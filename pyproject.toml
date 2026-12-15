@@ -483,9 +483,11 @@ type = "layers"
 containers = ["jasper.output"]
 exhaustive = true
 layers = [
+  "usb_port_role",
+  "i2s_hat",
   "dac",
   "hat_eeprom",
-  "text_property",
+  "config_txt : text_property",
 ]
 
 [[tool.importlinter.contracts]]

@@ -28,7 +28,7 @@ from jasper.audio_hardware import reconcile as reconcile_module
 from jasper.audio_hardware import reconcile_env_files, reconcile_units
 from jasper.output.dac import final_edge_format_for
 from jasper.audio_hardware.output_probe import observe as _REAL_OBSERVE
-from jasper.audio_hardware.usb_port_role import (
+from jasper.output.usb_port_role import (
     reconcile_boot_config as _real_boot_config,
 )
 from jasper.route import observe as route_observe
@@ -1106,7 +1106,7 @@ def _not_durable_boot_config(**kwargs: Any):
     return state, True, True, "innomaker_hifi_amp_pro", True, collision
 
 
-_BOOT_CONFIG_TARGET = "jasper.audio_hardware.usb_port_role.reconcile_boot_config"
+_BOOT_CONFIG_TARGET = "jasper.output.usb_port_role.reconcile_boot_config"
 
 
 def test_published_not_durable_boot_change_still_sets_marker(tmp_path: Path):
