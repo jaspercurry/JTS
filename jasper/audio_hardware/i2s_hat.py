@@ -171,7 +171,7 @@ def read_i2s_hat_intent(
         raise ValueError("I2S HAT intent names an unsupported profile")
     # A HAT that declares its own EEPROM product is resolved from the fitted
     # hardware only, so a saved intent naming one is void rather than an error
-    # -- the operator can no longer write one, but an old file may say it.
+    # -- the operator cannot write one, but an old file may say it.
     return choice if _selectable_i2s_profile(choice) is not None else None
 
 

@@ -407,8 +407,7 @@ class Pass:
             env_files.finish_outputd_env_stage(self)
         if self.outputd_env_stage_rejected:
             # Stopping anything here would convert a healthy box into a silent
-            # one on behalf of a change that never landed (jts3 2026-08-11 lost
-            # the assistant that way, with no cue and no journal line saying so).
+            # one on behalf of a change that never landed.
             return self.rejected_stage_exit(
                 "outputd_candidate_rejected",
                 action="preserve_runtime_env",
