@@ -65,7 +65,7 @@ from jasper.platform.source_intent_units import (
     unit_action_timeout_sec,
 )
 from jasper.platform.systemd_probe import unit_query, unit_state
-from jasper.device_probe.usbgadget import uac2_card_present
+from jasper.output.usbgadget import uac2_card_present
 
 logger = logging.getLogger(__name__)
 

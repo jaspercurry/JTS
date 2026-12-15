@@ -46,7 +46,7 @@ from jasper.output.classify import current_usb_data_role
 from jasper.platform.status_socket import FANIN_STATUS_SOCKET
 from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.service_units import USBGADGET_SERVICE
-from jasper.device_probe.usbgadget import (
+from jasper.output.usbgadget import (
     DEFAULT_UDC_CLASS_DIR,
     GADGET_CONFIGFS_PATH,
     UAC2_CARD_NAME,

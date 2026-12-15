@@ -14,7 +14,7 @@ from jasper.route.runtime_overrides import (
     DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
     RuntimeOverrideEntry,
 )
-from jasper.device_probe.usbgadget import UAC2_CARD_NAME
+from jasper.output.usbgadget import UAC2_CARD_NAME
 from jasper.fanin.coupling import RING_SLOT_FRAMES
 
 
