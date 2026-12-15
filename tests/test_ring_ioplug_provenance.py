@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_control import ring_assets
+from jasper.route import ring_assets
 from jasper.dsp_control import ring_conf
 from jasper.dsp_control.fanin_coupling import RingWire
 

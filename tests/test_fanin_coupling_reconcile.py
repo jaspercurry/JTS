@@ -667,7 +667,7 @@ def _ring_assets_present(monkeypatch):
 
 def force_ring_gates_pass(monkeypatch):
     """Force the shm_ring activation gates to pass (assets + wire capability)."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
     import jasper.fanin.coupling_reconcile as cr
 
     monkeypatch.setattr(
@@ -696,7 +696,7 @@ def _stub_ring_ioplug_wire_supported(monkeypatch) -> None:
     OWN inline `ring_asset_presence` / `RING_CONF_D` stubs instead of using the
     `_ring_assets_present` fixture.
     """
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(
         ra,
@@ -805,7 +805,7 @@ def test_convergence_preserves_slot_settings(tmp_path, monkeypatch, _ring_assets
 
 
 def test_convergence_keeps_matching_operator_ring_slots(tmp_path, monkeypatch):
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(
         ra, "ring_asset_presence", lambda **kw: ra.RingAssetPresence(True, True, True)
@@ -838,7 +838,7 @@ def test_convergence_deletes_a_stale_on_disk_ring_before_the_spine(tmp_path, mon
     # file is left untouched.
     import struct
 
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(
         ra, "ring_asset_presence", lambda **kw: ra.RingAssetPresence(True, True, True)
@@ -894,7 +894,7 @@ def test_confirm_shm_ring_coherent_stays_lightweight(tmp_path, monkeypatch):
     # must NOT bounce fan-in/outputd on every reconcile tick — only re-load camilla.
     # This pins that the escalation is gated on POSITIVE incoherence evidence, so a
     # healthy box keeps the cheap confirm rather than always running the spine.
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(
         ra, "ring_asset_presence", lambda **kw: ra.RingAssetPresence(True, True, True)

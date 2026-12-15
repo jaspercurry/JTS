@@ -38,7 +38,7 @@ from jasper.platform import (
     env_load, )
 from jasper.dsp_control import (
     fanin_coupling, )
-from jasper.audio_control import (
+from jasper.route import (
     ring_assets, )
 from jasper.dsp_control import (
     ring_conf, )
@@ -762,7 +762,7 @@ def _delete_stale_ring_files(reason: str, fanin_text: str = "") -> bool:
     whose geometry differs from what fan-in / the conf.d will create, on ANY of
     the four attach-compared axes: ``n_slots``, ``period_frames`` (the ring slot
     IS one outputd period), ``sample_format`` and ``channels``. The comparison
-    is :func:`jasper.audio_control.ring_assets.ring_header_matches_conf`, shared with the
+    is :func:`jasper.route.ring_assets.ring_header_matches_conf`, shared with the
     doctor so the two cannot mean different things by "coherent".
 
     A magic-less / absent / correct-geometry file is left untouched (the writer

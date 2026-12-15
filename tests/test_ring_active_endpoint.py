@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.audio_control import ring_assets
+from jasper.route import ring_assets
 from jasper.dsp_control import ring_conf
 from jasper.platform import ring_header
 from jasper.platform.env_file import read_env_file
@@ -555,7 +555,7 @@ def test_runtime_env_writes_both_lane_keys_from_the_accepted_endpoint(
 def test_the_active_shape_is_selected_by_the_marker_not_by_the_observed_device():
     """E4's discriminator, pinned where it would be tempting to use the device."""
     from jasper.dsp_control.fanin_coupling import COUPLING_SHM_RING, TRANSPORT_SHM_RING_ACTIVE
-    from jasper.audio_control.transport_coherence import transport_topology_for_coupling
+    from jasper.route.transport_coherence import transport_topology_for_coupling
 
     stereo = transport_topology_for_coupling(outputd_env={})
     assert stereo.name == COUPLING_SHM_RING
@@ -576,7 +576,7 @@ def test_the_active_shape_is_selected_by_the_marker_not_by_the_observed_device()
 def test_every_declared_transport_shape_is_reachable_and_vice_versa():
     """Exhaustiveness, both directions — a shape nobody produces is a dead arm."""
     from jasper.dsp_control.fanin_coupling import TRANSPORT_SHAPES
-    from jasper.audio_control.transport_coherence import transport_topology_for_coupling
+    from jasper.route.transport_coherence import transport_topology_for_coupling
 
     from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
 
@@ -600,7 +600,7 @@ def test_every_declared_transport_shape_is_reachable_and_vice_versa():
 
 def test_a_ring_device_under_an_off_ring_plan_is_reported_not_ignored():
     """Both rings have NO outputd capture pairing, and the absence is meaningful."""
-    from jasper.audio_control.transport_coherence import transport_coherence_report
+    from jasper.route.transport_coherence import transport_coherence_report
 
     stereo = transport_coherence_report(
         outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "direct"},
@@ -739,7 +739,7 @@ def test_the_roleful_gate_fails_closed_on_an_unreadable_topology(monkeypatch):
 
 def _steps_one_and_two_box(monkeypatch, tmp_path):
     """Stage a roleful box that has completed ladder steps 1 and 2, NOT step 3."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
     from tests.test_composite_ring_arm_enabling import _composite_active_2way
     from tests.test_fanin_coupling_reconcile import force_ring_gates_pass
     from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
@@ -976,7 +976,7 @@ def test_the_roleful_gate_does_not_ask_the_divergence_question(monkeypatch, tmp_
 
 def _point_all_ring_files_at(monkeypatch, tmp_path):
     """Repoint all THREE ring files into a tmpdir, against the shipped conf.d."""
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     paths = {
         "a": tmp_path / "program.ring",
@@ -1794,7 +1794,7 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(monkeypatch):
 
 
 def _coherence_errors(*, capture, playback, outputd_env=None):
-    from jasper.audio_control.transport_coherence import transport_coherence_report
+    from jasper.route.transport_coherence import transport_coherence_report
 
     env = {
         "JASPER_OUTPUTD_ACTIVE_LANE": "1",
@@ -1958,7 +1958,7 @@ def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
     # hands it the same roleful topology the emit used — otherwise the box under
     # test has no active-ring width and the gate would be answering about a
     # different speaker.
-    import jasper.audio_control.ring_assets as ring_assets_module
+    import jasper.route.ring_assets as ring_assets_module
 
     monkeypatch.setattr(
         "jasper.fanin.ring_readiness.load_topology_for_wire", lambda: topology

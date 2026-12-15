@@ -17,7 +17,7 @@ import subprocess
 import time
 from typing import Any
 
-from jasper.audio_control import ring_assets
+from jasper.route import ring_assets
 from jasper.dsp_control import ring_conf
 from jasper.platform import ring_header
 from ...audio_hardware.dac import latency_floor_for
@@ -797,7 +797,7 @@ def check_ring_reader_stall() -> CheckResult:
         reader resumes, and the household's remedy is the same either way.
     """
     from jasper.multiroom.grouping_ring import GROUPING_RING_FILE
-    from jasper.audio_control.ring_assets import (
+    from jasper.route.ring_assets import (
         RING_A_PROGRAM_FILE,
         RING_ACTIVE_CONTENT_FILE,
         RING_B_CONTENT_FILE,

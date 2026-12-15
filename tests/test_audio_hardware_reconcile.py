@@ -34,7 +34,7 @@ from jasper.audio_hardware.usb_port_role import (
 from jasper.route import observe as route_observe
 from jasper.dsp_control import ring_conf
 from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES, RingWire
-from jasper.audio_control.ring_assets import ring_conf_wire_report
+from jasper.route.ring_assets import ring_conf_wire_report
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import parse_event, stderr_event, stderr_events
 from tests.active_speaker_fixtures import driver_domain_graph
@@ -3233,7 +3233,7 @@ def declare_slot_floor(monkeypatch):
 
         floor = LatencyFloor(outputd_dac_buffer_frames=8 * RING_SLOT_FRAMES)
         monkeypatch.setattr(
-            "jasper.audio_control.ring_assets.latency_floor_for",
+            "jasper.route.ring_assets.latency_floor_for",
             lambda profile_id: floor if profile_id == "hifiberry_dac8x" else None,
         )
 

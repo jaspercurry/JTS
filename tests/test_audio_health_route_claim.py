@@ -22,7 +22,7 @@ def _plan_for(outputd_env: dict[str, str] | None = None):
     """A plan stub carrying the transport faces the real ``AudioRuntimePlan`` has."""
     from types import SimpleNamespace
 
-    from jasper.audio_control.transport_coherence import transport_topology_for_coupling
+    from jasper.route.transport_coherence import transport_topology_for_coupling
 
     return SimpleNamespace(
         transport_topology=transport_topology_for_coupling(

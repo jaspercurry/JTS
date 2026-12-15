@@ -12,7 +12,7 @@ import pytest
 
 from jasper.service_state import audio_runtime_settings as audio_settings
 from jasper.route import plan as audio_plan
-from jasper.audio_control import transport_coherence
+from jasper.route import transport_coherence
 from jasper.audio_hardware.dac import (
     APPLE_USB_C_DONGLE_ID,
     HIFIBERRY_DAC8X_ID,
@@ -37,7 +37,7 @@ from jasper.route.plan import (
     resolve_audio_route_profile,
     route_owned_env_actions,
 )
-from jasper.audio_control.transport_coherence import (
+from jasper.route.transport_coherence import (
     transport_coherence_report,
     transport_topology_for_coupling,
 )
@@ -1076,7 +1076,7 @@ def test_shm_ring_transport_reports_the_resolved_wire_not_a_literal(monkeypatch)
     import jasper.dsp_control.fanin_coupling as fc
 
     monkeypatch.setattr(
-        "jasper.audio_control.transport_coherence.resolve_ring_wire",
+        "jasper.route.transport_coherence.resolve_ring_wire",
         lambda topology=None: fc.RingWire(
             sample_format="S32_LE",
             ring_a_channels=2,
