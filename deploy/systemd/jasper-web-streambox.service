@@ -41,7 +41,7 @@ RestartSec=5
 # lands group-writable (0660), not 0644. Mirrors jasper-voice/-mux/-control.
 UMask=0007
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon
 OOMScoreAdjust=200
 ProtectSystem=full
 ProtectHome=true

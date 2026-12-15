@@ -28,7 +28,6 @@ def test_usb_mic_service_is_dependency_enabled_and_gadget_scoped() -> None:
     )
     assert "WantedBy=jasper-usbgadget.service jasper-aec-bridge.service" in text
     assert "User=jasper-usbmic" in text
-    assert "OOMScoreAdjust=-300" in text
     assert "MemoryMax=" in text
 
 

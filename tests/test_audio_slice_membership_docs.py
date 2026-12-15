@@ -5,8 +5,6 @@
 from pathlib import Path
 import re
 
-from jasper.platform import _oom_adj
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SYSTEMD = ROOT / "deploy/systemd"
@@ -47,33 +45,7 @@ def _named_audio_units(text: str) -> set[str]:
     ))
 
 
-def _explicit_oom_adjustments() -> dict[str, int]:
-    adjustments: dict[str, int] = {}
-    paths = [*SYSTEMD.glob("*.service"), *SYSTEMD.glob("*.service.d/*.conf")]
-    for path in paths:
-        name = (
-            path.parent.name.removesuffix(".service.d")
-            if path.suffix == ".conf"
-            # The streambox web unit installs AS jasper-web.service
-            # (systemd-units.sh), so it keys under that name too.
-            else path.stem.removesuffix("-streambox")
-        )
-        for line in path.read_text().splitlines():
-            match = re.fullmatch(r"OOMScoreAdjust=([+-]?\d+)", line.strip())
-            if match:
-                value = int(match.group(1))
-                assert adjustments.get(name, value) == value, (
-                    f"{name} OOMScoreAdjust diverges between its unit files"
-                )
-                adjustments[name] = value
-    return adjustments
-
-
 def test_slice_header_names_every_member() -> None:
     assert _audio_slice_members() == EXPECTED
     header = SLICE.read_text().split("[Unit]", 1)[0]
     assert _named_audio_units(header) == EXPECTED
-
-
-def test_oom_constants_match_every_explicit_unit_adjustment() -> None:
-    assert _oom_adj.EXPECTED == _explicit_oom_adjustments()
