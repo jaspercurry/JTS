@@ -330,10 +330,5 @@ class _NycBus:
             stop_labels={sid: label for sid, label in stops if label},
         )
 
-    def make_tools(self, client: object):
-        from ...tools.bus import make_bus_tools  # lazy
-
-        return make_bus_tools(client)
-
 
 PROVIDER = _NycBus()

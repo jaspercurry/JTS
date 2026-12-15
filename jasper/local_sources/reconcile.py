@@ -19,7 +19,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from jasper.accessories.reconcile import request_reconcile
+from jasper.bluetooth.accessory_request import request_reconcile
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_text
 from jasper.output.usb_port_role import UsbPortRoleState
 from jasper.bluetooth.rfkill import BluetoothRfkillState, read_bluetooth_rfkill_state
@@ -705,7 +705,7 @@ def _reconcile_bluetooth(
     def reconcile_accessories() -> None:
         # Optional Bluetooth accessories own their own adapter-unit registry.
         # Request a fresh pass; the owner's freshness barrier is the request
-        # file it claims — see jasper.accessories.reconcile.request_reconcile.
+        # file it claims — see jasper.bluetooth.accessory_request.request_reconcile.
         request_reconcile("source-intent")
 
     if desired and not allowed:

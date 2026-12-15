@@ -20,7 +20,7 @@ from datetime import datetime, time as datetime_time
 from pathlib import Path
 from typing import Literal
 
-from jasper.transit.registry import active_transit
+from jasper.tools.transit_pack import active_transit
 from jasper.voice.mic_capture import MicCapture
 from jasper.camilla.client import CamillaController
 from jasper.voice.config import Config
