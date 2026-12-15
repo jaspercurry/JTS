@@ -20,7 +20,7 @@ from jasper.volume.assistant_volume import (
     tts_envelope_lufs_for_level,
     volume_context_publisher_for_runtime,
 )
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.audio_routes.volume_curve import percent_to_db
 from jasper.service_state.volume_persistence import VolumePersistence

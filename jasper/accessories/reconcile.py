@@ -48,7 +48,7 @@ from jasper.playback_state.install_profile import (
 )
 from jasper.local_sources.markers import local_sources_allowed
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.platform.service_units import (
     AEC_RECONCILE_SERVICE,
     JASPER_VOICE_SERVICE,
@@ -56,7 +56,7 @@ from jasper.platform.service_units import (
     run_systemctl as _systemctl,
     show_blocks,
 )
-from jasper.audio_routes.source_intent import source_intent_enabled
+from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.systemd_probe import unit_state
 
 from . import status as accessory_status
@@ -377,7 +377,7 @@ def _gate_owner_state(*, systemctl: Systemctl) -> str:
       owns that unit with start/stop only (ADR-0217).
 
     Reads ``LoadState``/``UnitFileState`` rather than branching on an exit code,
-    matching ``jasper/audio_routes/source_intent.py``. Any unexpected failure answers
+    matching ``jasper/local_sources/source_intent.py``. Any unexpected failure answers
     ``absent``, which is the conservative direction: we do not start anything.
     """
     try:

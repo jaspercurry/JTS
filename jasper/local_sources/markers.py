@@ -15,14 +15,14 @@ import logging
 from pathlib import Path
 
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from ..multiroom.config import load_config
 from ..multiroom.effective_role import (
     effective_local_sources_park_reason,
     read_effective_role_status,
 )
 from jasper.output.classify import current_usb_data_role
-from jasper.audio_routes.source_intent import source_intent_enabled
+from jasper.local_sources.source_intent import source_intent_enabled
 from .registry import local_source_lifecycles
 
 logger = logging.getLogger(__name__)

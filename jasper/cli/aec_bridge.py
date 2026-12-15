@@ -64,7 +64,7 @@ from jasper.aec.bridge_telemetry import (
     add_loop_emitter,
     logger,
 )
-from jasper.audio_routes.usb_mic import USB_MIC_RAW_XVF_LEG
+from jasper.usbsink.usb_mic import USB_MIC_RAW_XVF_LEG
 from ..mics import xvf3800 as _mic_profile
 from jasper.platform.logging_setup import configure_logging
 

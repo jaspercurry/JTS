@@ -10,7 +10,7 @@ import pytest
 from jasper.cli.doctor import _evidence, _shared, renderers, units
 from jasper.cli.doctor._registry import registered_checks
 from jasper.platform import service_units
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.voice.mic_presence import MicPresence
 from jasper.voice.provider_state import ActiveProviderState
 

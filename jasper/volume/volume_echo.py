@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from datetime import datetime, timezone
 
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.service_state.volume_persistence import VolumePersistence
 from jasper.volume.volume_state import OutboundStamp
 

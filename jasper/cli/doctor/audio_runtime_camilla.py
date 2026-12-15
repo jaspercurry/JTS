@@ -21,7 +21,7 @@ from jasper.camilla.config_contract import (
     parse_camilla_devices_config,
     read_camilla_devices_config,
 )
-from jasper.audio_routes.camilla_emit import DEFAULT_VOLUME_LIMIT_DB
+from jasper.camilla.emit import DEFAULT_VOLUME_LIMIT_DB
 from ...voice.config import Config
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as CAMILLA_CONFIGS_DIR
 from jasper.fanin.coupling import RING_PCM_DEVICES, ring_capacity_frames

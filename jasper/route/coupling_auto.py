@@ -22,7 +22,7 @@ from jasper.route.latency_mode import (
     read_requested_mode as read_usb_latency_mode,
 )
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.output.classify import current_usb_data_role
 from jasper.platform.systemd_probe import unit_state
 
@@ -118,7 +118,7 @@ def usbsink_effectively_enabled() -> bool:
     function. A malformed or unreadable intent raises visibly.
     """
     from jasper.local_sources.markers import local_sources_allowed  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
-    from jasper.audio_routes.source_intent import source_intent_enabled  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
+    from jasper.local_sources.source_intent import source_intent_enabled  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
 
     if not source_intent_enabled(Source.USBSINK):
         return False

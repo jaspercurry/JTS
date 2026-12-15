@@ -26,7 +26,7 @@ from typing import Any, Literal
 
 from jasper.platform.atomic_io import atomic_write_text, read_json_mapping
 from jasper.platform.log_event import log_event
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     USB_MIC_HEADER_STRUCT,
     USB_MIC_PACKET_MAGIC,
     USB_MIC_PACKET_VERSION,

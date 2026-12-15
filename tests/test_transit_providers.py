@@ -425,6 +425,12 @@ def test_enumerate_live_routes_skips_visits_with_blank_line_names():
 # ---- Runtime: active_transit + the tool-pack switch (ADR-0459) -------------
 
 
+def test_every_registered_provider_has_a_tool_factory():
+    assert set(transit_pack.TRANSIT_TOOL_FACTORIES) == {
+        p.id for p in registry.REGISTRY
+    }
+
+
 @pytest.mark.parametrize(("env", "disabled_packs", "registered"), [
     ({"JASPER_SUBWAY_STATION_ID": "127"}, frozenset(), True),
     ({}, frozenset(), False),

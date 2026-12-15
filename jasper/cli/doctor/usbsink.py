@@ -41,12 +41,12 @@ from jasper.fanin.status import (
     fanin_usbsink_input,
     fanin_usbsink_lane_is_direct,
 )
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.output.classify import current_usb_data_role
 from jasper.platform.status_socket import FANIN_STATUS_SOCKET
-from jasper.audio_routes.source_intent import source_intent_enabled
+from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.service_units import USBGADGET_SERVICE
-from jasper.device_probe.usbgadget import (
+from jasper.output.usbgadget import (
     DEFAULT_UDC_CLASS_DIR,
     GADGET_CONFIGFS_PATH,
     UAC2_CARD_NAME,
@@ -54,7 +54,7 @@ from jasper.device_probe.usbgadget import (
     network_wanted,
     udc_host_connected,
 )
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     RELAY_STATUS_FRESH_SECONDS,
     RELAY_STATUS_PATH,
     USB_MIC_BCD_DEVICE,

@@ -25,7 +25,7 @@ from jasper.output import dac as dac_registry
 from jasper.cli import tune_document
 from jasper.output.dac import DacProfile
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
-from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer, emit_gain_filter
+from jasper.camilla.emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer, emit_gain_filter
 from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
 from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
