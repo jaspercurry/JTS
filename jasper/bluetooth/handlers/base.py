@@ -26,7 +26,7 @@ class StatusEvent(TypedDict, total=False):
 
 class BluetoothHandler(Protocol):
     """One device-class handler. Add a new class by implementing
-    this and registering in handlers/__init__.py."""
+    this and registering in handlers/registry.py."""
 
     def applies_to(self, device: BluetoothDevice) -> bool:
         """Does this device match this handler? Inspect `device.uuids`,
