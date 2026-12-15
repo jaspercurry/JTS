@@ -106,10 +106,6 @@ def _codes(payload: dict) -> set[str]:
     return {issue.get("code") for issue in payload.get("issues") or []}
 
 
-def _issue(payload: dict, code: str) -> dict:
-    return next(i for i in payload["issues"] if i.get("code") == code)
-
-
 # --------------------------------------------------------------------------
 # 2. #2339 / #2337 — the deploy reconcile and the /sound/ + /sound/eq/ save.
 # --------------------------------------------------------------------------

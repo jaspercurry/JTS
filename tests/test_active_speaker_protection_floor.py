@@ -62,15 +62,6 @@ BELOW_FLOOR_DRAFT = REAL_BOX_FIXTURES / "design-draft-2000hz-below-floor.json"
 AT_FLOOR_DRAFT = REAL_BOX_FIXTURES / "design-draft-5000hz-at-floor.json"
 
 
-def _highpass_filters(cutoff_hz: float) -> list[dict[str, Any]]:
-    return [{
-        "kind": "highpass",
-        "cutoff_hz": cutoff_hz,
-        "minimum_slope_db_per_octave": 24.0,
-        "family_or_equivalent": "equivalent_or_steeper",
-    }]
-
-
 def _driver_research(
     *,
     fc_hz: float,
