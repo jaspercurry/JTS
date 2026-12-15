@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal, Mapping
 
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
-from jasper.dsp_control.dsp_apply import DspApplyError, DspApplyState, apply_dsp_config, dsp_writer_lock
+from jasper.camilla.apply import DspApplyError, DspApplyState, apply_dsp_config, dsp_writer_lock
 from jasper.platform.json_fields import issue as _issue, sha256_text, utc_now_iso as _utc_now
 from jasper.platform.log_event import log_event
 from jasper.audio_routes.output_topology import OutputTopology, canonical_fingerprint as _fingerprint

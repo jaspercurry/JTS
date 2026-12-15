@@ -271,7 +271,7 @@ async def start_audition(
         applied_profile_displacement,
         load_applied_baseline_profile_state,
     )
-    from jasper.dsp_control.dsp_apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
+    from jasper.camilla.apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
 
     _refuse_if_graph_is_claimed()
     applied = load_applied_baseline_profile_state()
@@ -372,7 +372,7 @@ async def stop_audition(
     worst possible reading of a corrupt byte.
     """
 
-    from jasper.dsp_control.dsp_apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
+    from jasper.camilla.apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
 
     if not audition_state_path(state_path).exists():
         return {"status": "not_auditioning", "layer": AUDITION_LAYER_FULL}

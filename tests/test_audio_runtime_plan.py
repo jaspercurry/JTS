@@ -1009,10 +1009,10 @@ def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wir
 ):
     """The axis can still fail (the doctor-can-fail / mutation rule)."""
     import jasper.dsp_control.fanin_coupling as coupling
-    import jasper.route.ring_wire as ring_wire
+    import jasper.route.transport_coherence as transport_coherence
 
     monkeypatch.setattr(
-        ring_wire,
+        transport_coherence,
         "resolve_ring_wire",
         lambda topology=None: coupling.RingWire(
             sample_format="S32_LE",
@@ -1295,7 +1295,7 @@ def test_an_undeclared_bridge_under_a_ring_plan_is_coherent(marker):
 
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
     """The pass-scoped saved-topology reader is an optimization, not a verdict."""
-    import jasper.fanin.ring_readiness as rh
+    import jasper.route.ring_readiness as rh
 
     outputd_env = {
         "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT": "1",

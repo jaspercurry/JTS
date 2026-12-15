@@ -33,7 +33,7 @@ from jasper.active_speaker.output_contract import (
     flat_full_range_outputs,
     topology_allows_flat_dac_graph,
 )
-from jasper.dsp_control.camilla_config_contract import playback_is_pipe
+from jasper.camilla.config_contract import playback_is_pipe
 from jasper.audio_routes.camilla_emit import FLAT_PROGRAM_WIDTH, mono_sum_sources
 from jasper.platform.json_fields import issue as _issue
 from jasper.multiroom.snapfifo import SNAPFIFO
@@ -131,7 +131,7 @@ def _flat_output_terminally_muted(
 
     The three-fact proof itself was PROMOTED to ``graph_safety`` when a second
     caller appeared — the ring arm's anchor acceptance
-    (``jasper.fanin.ring_readiness._anchor_is_all_muted``) needs the same
+    (``jasper.route.ring_readiness._anchor_is_all_muted``) needs the same
     three facts about the same shape of graph, and a mirrored copy would be a
     drift site on a hearing-safety path. What stays here is the binding this
     module owns: the flat graph's commission-mute NAME for ``index`` and the

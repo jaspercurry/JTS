@@ -254,7 +254,7 @@ async def apply_active_leader_bake(*, camilla_factory=_stash.camilla) -> str:
     is up (the pipe's reader exists — a FIFO write-open blocks until a reader
     exists, exactly like the passive leader's apply_bonded_leader_config).
     """
-    from jasper.dsp_control.dsp_apply import apply_dsp_config, dsp_writer_lock
+    from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
 
     cam = camilla_factory()
     async with dsp_writer_lock(

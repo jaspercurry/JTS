@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 from ...audio_measurement.correction_lane import CORRECTION_SUBSTREAM
-from jasper.dsp_control.camilla_config_contract import devices_playback_is_pipe
+from jasper.camilla.config_contract import devices_playback_is_pipe
 from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
 from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
 from jasper.playback_state.music_sources import SOURCE_SPECS, Source

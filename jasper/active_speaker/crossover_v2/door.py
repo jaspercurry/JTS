@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator, Callable, Mapping, cast
 
 from jasper.platform.log_event import log_event
 from jasper.audio_measurement.wired_capture import WiredSplMonitor
-from jasper.dsp_control.dsp_apply import dsp_writer_lock
+from jasper.camilla.apply import dsp_writer_lock
 from jasper.camilla.volume_owner import volume_owner
 from jasper.voice.input_presence import voice_parked_no_mic
 

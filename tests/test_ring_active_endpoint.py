@@ -34,7 +34,7 @@ from jasper.active_speaker.camilla_yaml.devices import (
 )
 from jasper.audio_hardware import reconcile as audio_hardware_reconcile
 from jasper.audio_hardware import reconcile_outputd_lane
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_CAPTURE_DEVICE,
@@ -703,7 +703,7 @@ def test_the_roleful_gate_admits_a_passive_box_and_refuses_a_roleful_one(
     monkeypatch, tmp_path
 ):
     """The fail-closed DEFAULT, both polarities."""
-    from jasper.fanin import ring_readiness
+    from jasper.route import ring_readiness
 
     _no_applied_profile_and_no_anchor(monkeypatch, tmp_path)
     monkeypatch.setattr(
@@ -723,7 +723,7 @@ def test_the_roleful_gate_admits_a_passive_box_and_refuses_a_roleful_one(
 
 
 def test_the_roleful_gate_fails_closed_on_an_unreadable_topology(monkeypatch):
-    from jasper.fanin import ring_readiness
+    from jasper.route import ring_readiness
 
     def _boom(*a, **k):
         raise OutputTopologyError("corrupt")
@@ -799,7 +799,7 @@ def test_arm_one_admits_an_applied_baseline_that_still_matches_the_hardware(
     monkeypatch, tmp_path, same_topology
 ):
     """Arm 1: the graph a human already approved for THESE drivers."""
-    from jasper.fanin import ring_readiness
+    from jasper.route import ring_readiness
 
     topology = _active_topology("mono", "active_2_way")
     from tests.active_speaker_fixtures import declare_applied_fixture
@@ -825,7 +825,7 @@ def test_arm_one_refuses_a_baseline_whose_fingerprint_no_longer_matches(
     monkeypatch, tmp_path
 ):
     """A real DAC swap: the record is applied, the hardware moved under it."""
-    from jasper.fanin import ring_readiness
+    from jasper.route import ring_readiness
 
     topology = _active_topology("mono", "active_2_way")
     from tests.active_speaker_fixtures import declare_applied_fixture
@@ -862,7 +862,7 @@ def test_arm_two_admits_only_the_terminally_muted_anchor(
     monkeypatch, tmp_path, mute_gains_db, expected_ok, detail_contains
 ):
     """Arm 2, both polarities — and why it cannot be ``ring_endpoint_anchor_converged``."""
-    from jasper.fanin import ring_readiness
+    from jasper.route import ring_readiness
     from tests.test_composite_ring_arm_enabling import _composite_active_2way
     from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
 
@@ -896,7 +896,7 @@ def test_the_roleful_gate_refuses_a_corrupt_applied_record_with_a_remedy(
 ):
     """A corrupt applied record refuses LOCALLY, with the runnable arm named."""
     import jasper.active_speaker.baseline_profile as bp
-    from jasper.fanin import ring_readiness
+    from jasper.route import ring_readiness
 
     record = tmp_path / "baseline_profile.json"
     record.write_bytes(b'{"status": "applied", "x": "\xff\xfe not utf-8"}')
@@ -921,7 +921,7 @@ def test_the_roleful_gate_refuses_a_corrupt_applied_record_with_a_remedy(
 def test_the_roleful_gate_does_not_ask_the_divergence_question(monkeypatch, tmp_path):
     """SCOPE PIN: ``applied_profile_displacement`` is phase 0c's, not this gate's."""
     import jasper.active_speaker.baseline_profile as bp
-    from jasper.fanin import ring_readiness
+    from jasper.route import ring_readiness
     from tests.test_composite_ring_arm_enabling import _composite_active_2way
     from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
 
@@ -1902,7 +1902,7 @@ def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
 ):
     """The missing layer: the walk goes THROUGH `validate_outputd_env`."""
     from jasper.cli.active_speaker import _baseline_reemit_endpoint
-    from jasper.fanin.ring_readiness import (
+    from jasper.route.ring_readiness import (
         LoadedCamillaGraph,
         ring_edge_width_ready,
     )
@@ -1961,7 +1961,7 @@ def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
     import jasper.route.ring_assets as ring_assets_module
 
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.load_topology_for_wire", lambda: topology
+        "jasper.route.ring_readiness.load_topology_for_wire", lambda: topology
     )
     monkeypatch.setattr(ring_assets_module, "RING_CONF_D", str(RING_CONF))
 
@@ -2028,7 +2028,7 @@ def test_an_armed_marker_over_a_graph_off_the_active_ring_fails(
     # wire resolver answers about the topology under test.
     topology = _active_topology("mono", "active_2_way")
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.load_topology_for_wire", lambda: topology
+        "jasper.route.ring_readiness.load_topology_for_wire", lambda: topology
     )
 
     rc, out = _run_validate_outputd_env(

@@ -25,7 +25,7 @@ from tests.volume_coordinator_fixtures import (
 
 from jasper.platform.atomic_io import advisory_file_lock
 from jasper.camilla.client import CamillaUnavailable
-from jasper.dsp_control.dsp_apply import camilla_graph_mutation
+from jasper.camilla.apply import camilla_graph_mutation
 from jasper.playback_state.music_sources import Source
 from jasper.platform.control_client import DEFAULT_TIMEOUT, ControlError
 from jasper.voice import measurement_hold as voice_measurement
