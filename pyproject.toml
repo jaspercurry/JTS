@@ -323,12 +323,13 @@ layers = [
   "route",
   "camilla",
   "audio_routes : route_latency",
+  "chip_aec | peering",
   "output",
   "device_probe : mics : xvf",
   "playback_state",
   "audio_measurement : audio_resources : bass_extension",
   "fanin : identity : net",
-  "platform",
+  "platform | data",
 ]
 exhaustive = true
 # Not yet ranked.
@@ -337,13 +338,10 @@ exhaustive_ignores = [
   "active_speaker",
   "audio_hardware",
   "bluetooth",
-  "chip_aec",
   "control",
   "cues",
-  "data",
   "local_sources",
   "multiroom",
-  "peering",
   "sound",
   "tools",
   "transit",
