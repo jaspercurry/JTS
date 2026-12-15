@@ -48,8 +48,8 @@ FLUSH_LEVEL = logging.WARNING
 # Minimum gap between two AUTOMATIC dumps triggered by the same WARNING+
 # call site. This bounds how OFTEN a chronic warning dumps; RingFlushHandler's
 # flush cursor bounds how MUCH each dump writes, which is what buried the
-# journal the ring was meant to illuminate (2026-09-03: the Gemini reconnect
-# churn on jts4 produced 42k of 44k lines/day). Explicit dumps (`dump()`,
+# journal the ring was meant to illuminate (a Gemini reconnect churn
+# produced 42k of 44k lines/day). Explicit dumps (`dump()`,
 # SIGUSR1, "flag that") are never rate-limited.
 AUTO_FLUSH_MIN_INTERVAL_SEC = 21600.0
 # Hard cap on tracked signatures. Only binds when a daemon logs WARNING+
