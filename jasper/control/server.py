@@ -52,7 +52,7 @@ from jasper.playback_state.install_profile import (
 )
 from . import household_credential
 from . import reboot_record
-from . import restart_broker
+from jasper.platform import restart_broker
 from . import state_aggregate as _state_aggregate
 from . import volume_ops as _volume_ops
 from jasper.audio_routes.volume_curve import percent_to_db

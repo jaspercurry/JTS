@@ -370,7 +370,7 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
 _JSON_BODY_LIMIT = 4096
 
 # /aec/usb-mic, /aec/usb-mic-leg and /aec/commission each kick a unit through
-# jasper.control.restart_broker.reset_then_manage: up to two broker round
+# jasper.platform.restart_broker.reset_then_manage: up to two broker round
 # trips (a reset-failed leg, then the verb leg), each waiting its own exec
 # bound plus the broker's client socket margin
 # (source_intent_units._CLIENT_SOCKET_MARGIN_SEC, 5 s) rather than the bare exec

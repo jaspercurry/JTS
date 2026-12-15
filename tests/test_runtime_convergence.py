@@ -74,7 +74,7 @@ class _Controller:
 @pytest.fixture(autouse=True)
 def _successful_outputd_stop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         lambda *_units, **_kwargs: {"ok": True},
     )
 
@@ -99,7 +99,7 @@ def test_commit_failure_keeps_proved_parked_graph_inside_transaction(
         raise ValueError("commit failed")
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         stop_outputd,
     )
 
@@ -129,7 +129,7 @@ def test_outputd_stop_failure_prevents_park_and_commit(
         return topology
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         lambda *_units, **_kwargs: {"ok": False, "error": "stop failed"},
     )
 

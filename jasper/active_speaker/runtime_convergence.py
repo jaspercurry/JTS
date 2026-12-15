@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from jasper.camilla import client as camilla
 from jasper.camilla import apply as dsp_apply
-from jasper.control import restart_broker
+from jasper.platform import restart_broker
 from jasper.sound import runtime as sound_runtime
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
 from jasper.active_speaker.baseline_reemit import reemit_applied_baseline

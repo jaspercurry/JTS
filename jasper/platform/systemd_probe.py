@@ -5,7 +5,7 @@
 """Read-side ``systemctl`` probes: the one place that asks whether a unit runs.
 
 The WRITE side (verbs, polkit roster, transition timeouts) belongs to
-:mod:`jasper.control.restart_broker`; ``systemctl show`` records and
+:mod:`jasper.platform.restart_broker`; ``systemctl show`` records and
 properties belong to :mod:`jasper.platform.service_units`. This module owns the
 ``is-active`` / ``is-enabled`` / ``is-failed`` reads.
 

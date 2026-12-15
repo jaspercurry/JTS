@@ -22,7 +22,7 @@ from jasper.platform import debug_mode
 from jasper.platform.atomic_io import locked_update_env_file
 from jasper.platform.debug_mode import SUBSYSTEMS
 from jasper.platform.env_file import read_env_file
-from . import restart_broker
+from jasper.platform import restart_broker
 
 logger = logging.getLogger(__name__)
 
