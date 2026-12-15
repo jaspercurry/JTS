@@ -13,7 +13,7 @@ from typing import Any, Mapping, Sequence
 
 from jasper.platform.biquad import RESPONSE_NYQUIST_HZ
 from jasper.platform.json_fields import CodedFieldError, finite_float, issue
-from jasper.audio_routes.output_topology import OutputTopology, SpeakerChannel, SpeakerGroup
+from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup
 
 from ._common import (
     DriverFields,

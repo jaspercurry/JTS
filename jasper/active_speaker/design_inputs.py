@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 from jasper.platform.speaker_layout import measurement_target_id
 
 

@@ -13,8 +13,8 @@ All transit env vars live in `/var/lib/jasper/transit.env` at mode 0640. The
 jasper-voice unit sources it AFTER `/etc/jasper/jasper.env`, so wizard-written
 values win (same pattern as `voice_provider.env` and `wake_model.env`).
 
-`jasper.transit.REGISTRY` owns the provider registry and
-`jasper.transit.__init__` the provider contribution checklist; the on/off
+`jasper.transit.registry` owns the provider registry and the provider
+contribution checklist; the on/off
 switch for transit is the tool pack at `/tools/` (ADR-0459). Every successful
 save restarts jasper-voice (non-blocking, see
 `control.service_restart.restart_voice_daemon`); the transit tools re-register
@@ -32,7 +32,8 @@ from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from jasper.tools import google_routes
 from jasper.service_state import location_state
-from .. import transit
+from ..transit.base import TransitProvider
+from ..transit.registry import all_env_keys, by_id
 from jasper.platform.atomic_io import locked_transform_env_file, write_env_file
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.log_event import log_event
@@ -80,7 +81,7 @@ def _owned_env_keys() -> set[str]:
     survive unchanged."""
     return {
         TRAVEL_DEFAULT_MODE_ENV,
-        *transit.all_env_keys(),
+        *all_env_keys(),
     }
 
 
@@ -132,7 +133,7 @@ def _validate_google_routes_key(key: str) -> str | None:
 def _apply_save(
     form: dict[str, str], current: dict[str, str],
     *,
-    bus_provider: transit.TransitProvider | None = None,
+    bus_provider: TransitProvider | None = None,
 ) -> tuple[dict[str, str], str | None]:
     """Apply submitted picks to state. Validates BusTime key if pasted.
 
@@ -140,7 +141,7 @@ def _apply_save(
     callers default to the registry's bus provider.
     """
     if bus_provider is None:
-        bus_provider = transit.by_id("nyc_bus")
+        bus_provider = by_id("nyc_bus")
 
     new = dict(current)
 
