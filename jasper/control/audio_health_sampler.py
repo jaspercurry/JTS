@@ -301,6 +301,15 @@ class AudioHealthSampler:
             outputd = None
         try:
             mux_status = self._mux_probe()
+        except (OSError, TimeoutError) as exc:
+            log_event(
+                logger,
+                "audio_health.mux_status_unavailable",
+                level=logging.DEBUG,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            mux_status = None
         except MONITOR_ERRORS:
             logger.debug("audio health mux STATUS probe failed", exc_info=True)
             mux_status = None
