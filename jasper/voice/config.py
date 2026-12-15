@@ -16,7 +16,7 @@ from jasper.service_state.accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import VOICE_PROVIDER_ENV_PATH, parse_bool_value
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
-from jasper.service_state.location_state import (
+from jasper.tools.location_state import (
     WEATHER_DEFAULT_LOCATION_ENV,
     WEATHER_DISPLAY_NAME_ENV,
     WEATHER_LAT_ENV,
@@ -660,7 +660,7 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         from jasper.mics import mute_persistence  # lazy: keep config imports light
-        from jasper.service_state import timers  # lazy: keep config imports light
+        from jasper.tools import timers  # lazy: keep config imports light
         from ..peering import config as peering_config  # lazy: keep config imports light
 
         # No default — the user MUST pick a provider via the wizard at

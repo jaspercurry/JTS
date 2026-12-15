@@ -10,7 +10,7 @@ from contextlib import closing
 
 import pytest
 
-from jasper.service_state.timers import (
+from jasper.tools.timers import (
     Timer,
     TimerScheduler,
     TimerStore,

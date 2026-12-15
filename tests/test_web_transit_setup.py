@@ -16,7 +16,7 @@ import urllib.parse
 import pytest
 
 from jasper.platform import atomic_io
-from jasper.service_state.location_state import parse_home_location
+from jasper.tools.location_state import parse_home_location
 from jasper.web import transit_page, transit_setup
 from jasper.web._common import RESTART_CLAUSE, RestartOutcome
 

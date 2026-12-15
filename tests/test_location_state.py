@@ -4,7 +4,7 @@
 
 import pytest
 
-from jasper.service_state.location_state import (
+from jasper.tools.location_state import (
     CoordinateError,
     SavedLocation,
     parse_home_location,

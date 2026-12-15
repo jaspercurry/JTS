@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io, env_file
-from jasper.service_state.location_state import SavedLocation
+from jasper.tools.location_state import SavedLocation
 from jasper.web import transit_page, transit_setup
 from jasper.web._common import RestartOutcome
 

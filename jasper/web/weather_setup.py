@@ -7,7 +7,7 @@
 The only writer of the speaker's home location (/var/lib/jasper/weather.env,
 read via ``location_state.parse_home_location``). Bare weather questions, the
 transit page's nearby stops and the travel-time origin use it; questions that
-name a place are resolved by jasper.service_state.weather through Open-Meteo
+name a place are resolved by jasper.tools.weather_client through Open-Meteo
 geocoding.
 
 It stores rounded coordinates plus a display label; the raw address typed into
@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
-from jasper.service_state import location_state
+from jasper.tools import location_state
 from jasper.platform.atomic_io import locked_transform_env_file
 from ..transit import geocode as geocode_mod
 from jasper.platform.log_event import log_event
