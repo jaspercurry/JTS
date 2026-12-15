@@ -14,7 +14,7 @@ former third tier (``endpoint`` / ``satellite``) is GONE as an install
 tier — "endpoint behavior" is now purely the multiroom *follower*
 grouping role at runtime (a full/streambox box bonded as a follower
 parks its brain, then hands source parking to the canonical source coordinator;
-see jasper.multiroom.reconcile and jasper.audio_routes.source_intent).
+see jasper.multiroom.reconcile and jasper.local_sources.source_intent).
 
 What a tier *grants* is named on its own axis: ``Capability``, with the
 per-profile grant table in ``PROFILE_CAPABILITIES`` and one predicate,

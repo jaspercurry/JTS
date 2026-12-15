@@ -46,7 +46,7 @@ from jasper.platform.service_units import (
     USBGADGET_SERVICE,
     run_systemctl,
 )
-from jasper.audio_routes.source_intent import (
+from jasper.local_sources.source_intent import (
     SOURCE_STATUS_PATH,
     intent_fingerprint,
     parse_source_intents,

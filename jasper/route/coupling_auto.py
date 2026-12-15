@@ -118,7 +118,7 @@ def usbsink_effectively_enabled() -> bool:
     function. A malformed or unreadable intent raises visibly.
     """
     from jasper.local_sources.markers import local_sources_allowed  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
-    from jasper.audio_routes.source_intent import source_intent_enabled  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
+    from jasper.local_sources.source_intent import source_intent_enabled  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
 
     if not source_intent_enabled(Source.USBSINK):
         return False

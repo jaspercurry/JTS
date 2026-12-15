@@ -19,7 +19,7 @@ from ...bluetooth.rfkill import read_bluetooth_rfkill_state
 from ...voice.config import Config
 from jasper.local_sources.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
 from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
-from jasper.audio_routes.source_intent import source_intent_enabled
+from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.service_units import LIBRESPOT_SERVICE
 from ._evidence import evidence
 from ._registry import doctor_check

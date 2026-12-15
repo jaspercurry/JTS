@@ -46,8 +46,8 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "pricing": ("voice", "web"),
     "sound": ("cli", "sound", "web"),
     # Source events span the unprivileged client and root reconciler boundary.
-    "source": ("audio_routes", "control", "jasper", "local_sources"),
-    "source_intent": ("audio_routes", "local_sources"),
+    "source": ("control", "jasper", "local_sources"),
+    "source_intent": ("local_sources",),
     "spotify": ("service_state", "voice", "web"),
     "transit": ("tools", "transit", "web"),
     "tts_fanin": ("fanin", "voice"),

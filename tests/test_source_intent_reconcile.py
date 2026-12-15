@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.audio_routes import source_intent
+from jasper.local_sources import source_intent
 from jasper.platform.restart_broker import START_ONLY_UNITS
 from jasper.platform.json_fields import sha256_text
 from jasper.local_sources.music_sources import Source

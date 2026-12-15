@@ -45,7 +45,7 @@ from .platform.status_socket import FANIN_STATUS_SOCKET, MUX_CONTROL_SOCKET_PATH
 from .platform.uds import fanin_command, local_status_json
 from jasper.local_sources.renderer import RendererClient
 from jasper.platform.service_units import LIBRESPOT_SERVICE
-from jasper.service_state.source_events import start_source_event_tasks
+from jasper.local_sources.source_events import start_source_event_tasks
 from jasper.fanin.status import fanin_usbsink_input
 from jasper.local_sources.source_state import (
     airplay_playing_observed as airplay_playing,
@@ -99,7 +99,7 @@ def event_backed_probes() -> dict[Source, Callable[[], Any]]:
 
     AirPlay forks busctl for the MPRIS properties; Bluetooth reads BlueZ
     `MediaTransport1` over dbus_next. Both sources also have a signal adapter
-    in jasper.service_state.source_events, so for them the patrol probe is a lost-signal
+    in jasper.local_sources.source_events, so for them the patrol probe is a lost-signal
     repair rather than the detection path. Resolved per call so the probes
     stay patchable by name.
     """

@@ -355,7 +355,7 @@ type = "layers"
 containers = ["jasper.service_state"]
 exhaustive = true
 layers = [
-  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : location_state : source_events : spotify_router : spotify_routing : timers : usage : weather",
+  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : location_state : spotify_router : spotify_routing : timers : usage : weather",
   "oauth_redirect",
 ]
 
@@ -421,14 +421,13 @@ containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
   "audio_quality : audio_runtime_overrides : camilla_emit : usb_mic",
-  "source_intent : volume_curve",
+  "volume_curve",
 ]
 
 [[tool.importlinter.contracts]]
 name = "Audio routes retain route latency rank"
 type = "forbidden"
 source_modules = [
-  "jasper.audio_routes.source_intent",
   "jasper.audio_routes.volume_curve",
 ]
 forbidden_modules = ["jasper.route_latency"]
