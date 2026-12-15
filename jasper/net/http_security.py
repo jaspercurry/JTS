@@ -18,6 +18,9 @@ import os
 import socket
 import urllib.parse
 from collections.abc import Callable, Mapping, Set as AbstractSet
+from email.message import Message
+
+HeadersLike = Mapping[str, str] | Message
 
 
 DEFAULT_MANAGEMENT_HOSTNAME = "jts.local"
@@ -30,7 +33,7 @@ _RFC1918_IPV4_NETWORKS = (
 _ULA_IPV6_NETWORK = ipaddress.ip_network("fc00::/7")
 
 
-def _header(headers: Mapping[str, str], name: str) -> str:
+def _header(headers: HeadersLike, name: str) -> str:
     value = headers.get(name)
     if value is not None:
         return str(value)
@@ -202,7 +205,7 @@ def _same_request_origin(raw_host: str, origin: str) -> bool:
     return host_port == str(origin_port) if host_port else origin_port == default
 
 
-def _fetch_metadata_allowed(headers: Mapping[str, str]) -> tuple[bool, str]:
+def _fetch_metadata_allowed(headers: HeadersLike) -> tuple[bool, str]:
     fetch_site = _header(headers, "Sec-Fetch-Site").strip().lower()
     if fetch_site == "cross-site":
         return False, "cross_site_request"
@@ -210,7 +213,7 @@ def _fetch_metadata_allowed(headers: Mapping[str, str]) -> tuple[bool, str]:
 
 
 def management_read_allowed(
-    headers: Mapping[str, str],
+    headers: HeadersLike,
     *,
     configured_hostname: str | None = None,
     extra_hosts: Callable[[], AbstractSet[str]] = frozenset,
@@ -227,7 +230,7 @@ def management_read_allowed(
 
 
 def mutating_request_allowed(
-    headers: Mapping[str, str],
+    headers: HeadersLike,
     *,
     configured_hostname: str | None = None,
     extra_hosts: Callable[[], AbstractSet[str]] = frozenset,

@@ -438,4 +438,6 @@ def _sender_peer_id(msg: IncomingMessage) -> str:
     """WAKE nests the sender in `.report.peer_id`; the rest carry it flat."""
     if isinstance(msg, IncomingWake):
         return msg.report.peer_id
-    return msg.peer_id
+    if isinstance(msg, (IncomingClaim, IncomingHeartbeat, IncomingEnd)):
+        return msg.peer_id
+    raise TypeError(f"unknown peering message: {type(msg).__name__}")

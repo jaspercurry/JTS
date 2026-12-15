@@ -131,11 +131,18 @@ class TransitProvider(Protocol):
 
     id: str
     label: str
-    kind: ProviderKind
     help_url: str
     bbox: BoundingBox
-    env_keys: tuple[str, ...]
-    credentials: tuple[CredentialSpec, ...]
+
+    # Properties, so providers may declare narrower literals and tuples.
+    @property
+    def kind(self) -> ProviderKind: ...
+
+    @property
+    def env_keys(self) -> tuple[str, ...]: ...
+
+    @property
+    def credentials(self) -> tuple[CredentialSpec, ...]: ...
 
     def find_stops_near(
         self,
