@@ -3,24 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Mux activity truth, the live signal-path classifier, and its cause-naming
-overrides.
+detectors for the audio-health composer (read every fast tick).
 
-A leaf the audio-health composer reads every fast tick: whether mux's
-canonical per-source ``playing`` truth can even be trusted right now
-(:func:`resolve_active_source`, :func:`activity_truth_unknown`), and —
-given that verdict — the ordered precedence ladder that turns
-fan-in/outputd/ring observations into one ``signal_path`` shape
-(:func:`classify_signal_path`). The TTS-backlog derivation lives here too:
-it feeds only this classifier.
-
-The cause-naming detectors ``compose_audio_health`` layers onto that verdict
-also live here: a parked transport (:func:`parked_signal`,
-:func:`transport_park_signal`), a stopped CamillaDSP
-(:func:`stopped_dsp_signal`, :func:`camilla_stopped_verdict`), and hardware the
-reconciler has found but the household never declared
-(:func:`undeclared_hardware_signal`). The override SEQUENCE and its guard
-(``_yields_to_a_named_cause``) are the composer's own ladder logic and stay
-there — only the detectors moved.
+The override sequence and its guard stay in the composer; only the detectors
+live here.
 """
 from __future__ import annotations
 

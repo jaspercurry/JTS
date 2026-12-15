@@ -2,20 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Fresh effective-role facts derived by the grouping reconciler.
+"""Fresh effective-role facts the grouping reconciler publishes.
 
-``grouping.env`` remains the household's requested bond.  A safe reconcile can
-refuse that request and land in solo mode without erasing it.  Runtime consumers
-therefore need one small, reconciler-owned fact that distinguishes "requested
-follower" from "follower actually active".
-
-The status file lives in a dedicated root-owned state directory. Every grant is
-also bound to both a fingerprint of the exact parsed request and the Linux boot
-that produced it. Missing, malformed, prior-boot, or otherwise stale status
-never grants a follower local sources: callers park fail-safe until grouping
-reconciles again. The persistent prior role also keeps a newly requested
-solo/leader role parked across an interrupted transition or reboot until
-grouping publishes the completed transition.
+``grouping.env`` is the requested bond; a safe reconcile can refuse it and
+land solo. Each grant is bound to a fingerprint of the parsed request and to
+the current Linux boot. Missing, malformed, prior-boot or stale status never
+grants a follower local sources: callers park until grouping reconciles. The
+prior role keeps a new solo or leader role parked across an interrupted
+transition.
 """
 
 from __future__ import annotations

@@ -4,19 +4,11 @@
 
 """One bounded, normalized audio-health snapshot for management surfaces.
 
-Composes the AirPlay collector -- which owns the expensive monitoring cadence
-(fan-in STATUS, shairport/Camilla journals, MPRIS, Camilla status) -- with
-cheap local outputd and mux STATUS reads plus a slow route-claim read.  Mux
-owns the canonical per-source ``playing`` predicates; the dashboard does not
-duplicate them.  Only
-:class:`~jasper.control.audio_health_sampler.AudioHealthSampler`'s thread is
-resident; the AirPlay collector is sampled inline.
-
-Continuity and timing are separate axes.  A USB host-clock ``l2_fallback``
-keeps audio playing safely, so it degrades the latency axis but does not
-claim the signal path failed.  ``l0_locked`` is live clocking state, not an
-end-to-end latency number; ``current_stream.latency`` is where the summed
-queues are reported.
+Mux owns the per-source ``playing`` predicates; this module does not copy
+them. Continuity and timing are separate axes: a USB host-clock
+``l2_fallback`` keeps audio playing, so it degrades latency, not the signal
+path. ``l0_locked`` is clock state, not a latency; the summed queues are in
+``current_stream.latency``.
 """
 from __future__ import annotations
 

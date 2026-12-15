@@ -2,27 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""NYC MTA Bus transit provider — requires a BusTime API key.
+"""NYC MTA bus transit provider; needs a BusTime API key.
 
-Uses three BusTime endpoints:
-
-1. `/api/where/stops-for-location.json` — nearest stops to a lat/lon.
-   The wizard calls this when the user has both coords and a key.
-2. `/api/where/agencies-with-coverage.json` — credential probe.
-   Cheap call (no parameters except `key=`); used to test a
-   freshly-pasted key before persisting it.
-3. `/api/siri/stop-monitoring.json` — per-stop live arrivals; used
-   here purely to **enumerate the routes actually serving each
-   candidate stop** during the wizard's nearest-stops render. The
-   OBA `routes` field on `stops-for-location` is GTFS-static-derived
-   and lags real-world dispatch (per the BusTime wiki, OBA at MTA
-   explicitly excludes real-time data). SIRI is the ground truth.
-
-The SIRI runtime client at `jasper/transit/bus.py` hits the same endpoint
-for live arrivals. Same key is shared per the BusTime wiki.
-
-The provider is stateless. The wizard supplies the credential at call
-time so an unsaved key can be tested without disk IO.
+Routes per stop come from SIRI stop-monitoring, not the OBA ``routes`` field,
+which is GTFS-static and lags real dispatch. The provider is stateless: the
+wizard passes the key per call, so an unsaved key can be tested without disk
+IO.
 """
 from __future__ import annotations
 

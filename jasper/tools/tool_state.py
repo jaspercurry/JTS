@@ -2,25 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Wizard-owned SSOT for voice tool pack/tool UI state.
+"""Wizard-owned SSOT for tool pack and tool UI state in ``tool_state.env``.
 
-Keys in /var/lib/jasper/tool_state.env:
-
-    JASPER_DISABLED_TOOL_PACKS=spotify,google
-    JASPER_DISABLED_TOOLS=spotify_play,gmail_unread_summary
-    JASPER_ENABLED_SETUP_TOOL_PACKS=home-assistant
-
-FAIL-SAFE toward MORE configured runtime functionality, mirroring
-mic_mute_persistence: a missing, unreadable, or malformed file resolves to
-"nothing disabled" for tools/packs that can already run. A disabled tool simply
-does not register — the model never sees it. This is the user's explicit
-choice, NOT a failure, so no audible cue (contrast mic mute / wake-blocking
-paths).
-
-The setup-enabled pack set is UI-only intent for optional integrations that
-are not configured yet. Unconfigured packs default to off/no nag; when a user
-turns one on, the wizard can surface "Needs setup" and its setup page without
-registering any runtime tool until configuration actually exists.
+A missing or malformed file means nothing disabled. A disabled tool does not
+register, and it plays no cue: it is the user's choice, not a failure. The
+setup-enabled pack set is UI intent only; nothing registers until the pack is
+configured.
 """
 from __future__ import annotations
 

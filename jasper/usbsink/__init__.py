@@ -2,26 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""USB gadget audio source helpers for JTS.
+"""USB gadget (UAC2) audio source helpers: the host computer as a music source.
 
-Surfaces a connected host computer as a fourth music source alongside
-AirPlay, Spotify Connect, and Bluetooth A2DP. The host sees the
-configured speaker name as a USB audio output device (UAC2 gadget);
-jasper-fanin DIRECT-captures the gadget and sums those frames into the same
-music chain as the other renderers.
-
-Production audio data plane:
-  rust/jasper-fanin
-                    ALSA UAC2Gadget DIRECT capture, bounded periods, live
-                    activity/level/mute/resampler telemetry over STATUS.
-  jasper-usbsink.service
-                    Process-free oneshot readiness/lifecycle marker. Its
-                    bounded card gate is not data-plane liveness.
-  jasper.device_probe.usbgadget  Import-light kernel UDC connection-state reader used by
-                    management surfaces instead of a copied daemon state file.
-
-Package layout:
-  volume_bridge.py  Event-driven gadget-mixer observer → jasper-control.
-                    Runs in jasper-usbsink-volume while USB Audio Input
-                    is enabled.
+``jasper-fanin``'s direct capture of the gadget is the only data plane
+(ADR-0107). ``jasper-usbsink.service`` is a process-free readiness marker; its
+card gate is not data-plane liveness.
 """
