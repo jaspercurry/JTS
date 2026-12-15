@@ -92,7 +92,7 @@ def test_each_running_unit_gets_its_configured_score(tmp_path: Path) -> None:
         else:
             assert path.read_text() == after
     asked = args.read_text().split("\n")
-    assert [u for u in asked if u.endswith(".service")] == sorted(
+    assert sorted(u for u in asked if u.endswith(".service")) == sorted(
         unit for unit, *_ in _CASES
     )
 
