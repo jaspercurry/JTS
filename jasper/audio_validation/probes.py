@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, cast
+from typing import Any, Mapping
 
 from jasper.audio_validation import artifacts
 from jasper.aec.audio_profile_state import (
@@ -21,10 +21,7 @@ from jasper.platform.env_load import env_file_path, parse_env_file
 from jasper.platform.log_event import log_event
 from jasper.platform.systemd_probe import UNKNOWN as UNKNOWN_STATE, unit_states
 from jasper.output.classify import published_dac_id
-from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, read_status_socket_or_none
-
-if TYPE_CHECKING:
-    from jasper.platform.status_types import OutputdStatus
+from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET
 
 
 logger = logging.getLogger("jasper.audio_validation")
@@ -54,23 +51,12 @@ def _mic_details(mic: MicProbe) -> dict[str, artifacts.JsonValue]:
     }
 
 
-def outputd_socket_path(system_env: Mapping[str, str]) -> Path:
-    raw = (
+def outputd_socket_path(system_env: Mapping[str, str]) -> str:
+    return (
         system_env.get("JASPER_OUTPUTD_CONTROL_SOCKET")
         or os.environ.get("JASPER_OUTPUTD_CONTROL_SOCKET")
         or OUTPUTD_STATUS_SOCKET
     )
-    return Path(raw)
-
-
-def query_outputd_status(
-    socket_path: Path, timeout: float = 1.0
-) -> OutputdStatus | None:
-    return cast("OutputdStatus | None", read_status_socket_or_none(
-        str(socket_path),
-        timeout=timeout,
-        event="audio_validation.outputd_status_unavailable",
-    ))
 
 
 def service_state(unit: str) -> str:
