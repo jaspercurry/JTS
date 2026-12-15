@@ -1455,7 +1455,7 @@ RECONCILE_FAILED = {"ok": False, "error": "private backend detail"}
 
 def _stub_reconcile(monkeypatch, result: dict) -> None:
     monkeypatch.setattr(
-        "jasper.runtime.output_topology_runtime.trigger_reconcile",
+        "jasper.audio_hardware.output_topology_runtime.trigger_reconcile",
         lambda **_kwargs: result,
     )
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.runtime import output_topology_runtime as topology_runtime
+from jasper.audio_hardware import output_topology_runtime as topology_runtime
 from jasper.output.classify import OutputHardwareState, write_state
 from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import load_output_topology_strict, save_output_topology
