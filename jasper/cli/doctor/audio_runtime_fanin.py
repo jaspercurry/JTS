@@ -39,7 +39,6 @@ REASON_FANIN_BINARY_NOT_EXECUTABLE = "fanin_binary_not_executable"
 
 REASON_ASOUND_CONF_MISSING = "asound_conf_missing"
 REASON_ASOUND_CONF_UNREADABLE = "asound_conf_unreadable"
-REASON_ASOUND_LEGACY_RENDERER_BLOCK = "asound_legacy_renderer_block"
 REASON_ASOUND_LANE_MISSING = "asound_lane_missing"
 REASON_ASOUND_LANE_WRONG_SLAVE = "asound_lane_wrong_slave"
 REASON_ASOUND_LANE_WIDTH_SHEAR = "asound_lane_width_shear"
@@ -174,21 +173,6 @@ def check_fanin_asound_wiring() -> CheckResult:
             "fail",
             f"can't read {path}",
             reason=REASON_ASOUND_CONF_UNREADABLE,
-        )
-
-    legacy_blocks = [
-        name for name in ("jasper_renderer_mix", "jasper_renderer_in")
-        if re.search(rf"^pcm\.{name}\s*\{{", active, re.MULTILINE)
-    ]
-    if legacy_blocks:
-        return CheckResult(
-            label,
-            "fail",
-            f"{path} still defines legacy renderer dmix block(s): "
-            f"{', '.join(legacy_blocks)}. Fan-in-only installs must "
-            f"define private renderer lanes and no jasper_renderer_* "
-            f"front end. Re-run deploy/install.sh.",
-            reason=REASON_ASOUND_LEGACY_RENDERER_BLOCK,
         )
 
     # snd-aloop pins both halves of a cable to one format, and the reader half
