@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from jasper.audio_resources import audio_validation_artifacts as artifacts
+from jasper.audio_validation import artifacts
 from jasper.mics.xvf3800 import (
     SQUARE_FIXED_150_210_PLAN,
     chip_aec_fixed_profile_values,
@@ -19,7 +19,7 @@ from jasper.platform.service_units import (
     FANIN_SERVICE,
     OUTPUTD_SERVICE,
 )
-from jasper.audio_control.audio_validation_readiness import (
+from jasper.audio_validation.readiness import (
     JsonInput,
     _check,
     _readiness_recommendation,

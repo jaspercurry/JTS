@@ -13,7 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from jasper.audio_control import audio_validation_probes
+from jasper.audio_validation import probes as audio_validation_probes
 from jasper.control import audio_health_sampler
 from jasper.fanin.status import read_fanin_status
 from jasper.platform import status_socket

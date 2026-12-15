@@ -318,6 +318,7 @@ layers = [
   "runtime",
   "volume",
   "audio_control",
+  "audio_validation",
   "aec",
   "service_state",
   "route",
@@ -327,7 +328,7 @@ layers = [
   "output",
   "device_probe : mics : xvf",
   "playback_state",
-  "audio_measurement : audio_resources : bass_extension",
+  "audio_measurement : bass_extension",
   "fanin : identity : net",
   "platform | data",
 ]
@@ -365,9 +366,6 @@ type = "layers"
 containers = ["jasper.audio_control"]
 exhaustive = true
 layers = [
-  "audio_validation_hardware_checks",
-  "audio_validation_readiness",
-  "audio_validation_probes",
   "renderer",
 ]
 
@@ -432,7 +430,7 @@ type = "layers"
 containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
-  "audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : usb_mic",
+  "audio_quality : audio_runtime_overrides : camilla_emit : usb_mic",
   "source_intent : volume_curve",
 ]
 
