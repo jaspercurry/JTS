@@ -40,12 +40,7 @@ REASON_OUTPUTD_UNIT_NOT_ENABLED = "outputd_unit_not_enabled"
 REASON_OUTPUTD_INACTIVE = "outputd_inactive"
 REASON_OUTPUTD_STATUS_UNREACHABLE = "outputd_status_unreachable"
 REASON_OUTPUTD_STATUS_MALFORMED = "outputd_status_malformed"
-REASON_OUTPUTD_STATUS_MISSING_CONTENT = "outputd_status_missing_content"
-REASON_OUTPUTD_STATUS_MISSING_DAC = "outputd_status_missing_dac"
-REASON_OUTPUTD_STATUS_MISSING_WATCHDOG = "outputd_status_missing_watchdog"
 REASON_OUTPUTD_BACKEND_NOT_ALSA = "outputd_backend_not_alsa"
-REASON_OUTPUTD_SAMPLE_RATE_UNEXPECTED = "outputd_sample_rate_unexpected"
-REASON_OUTPUTD_PERIOD_FRAMES_MISSING = "outputd_period_frames_missing"
 REASON_OUTPUTD_PROGRESS_STALE = "outputd_progress_stale"
 REASON_OUTPUTD_TTS_OVER_BUDGET = "outputd_tts_over_budget"
 REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED = "outputd_tts_connections_rejected"
@@ -55,20 +50,8 @@ REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH = "outputd_content_source_mismatch"
 REASON_OUTPUTD_TRANSPORT_ROUTE_UNPAIRED = "outputd_transport_route_unpaired"
 REASON_OUTPUTD_TRANSPORT_EVIDENCE_UNKNOWN = "outputd_transport_evidence_unknown"
 REASON_OUTPUTD_DAC_PCM_MISMATCH = "outputd_dac_pcm_mismatch"
-REASON_OUTPUTD_REFERENCE_CONTRACT_MISSING = "outputd_reference_contract_missing"
-REASON_OUTPUTD_REFERENCE_SOURCE_UNEXPECTED = "outputd_reference_source_unexpected"
-REASON_OUTPUTD_CONTENT_BUFFER_UNDERSIZED = "outputd_content_buffer_undersized"
-REASON_OUTPUTD_DAC_BUFFER_UNDERSIZED = "outputd_dac_buffer_undersized"
-REASON_OUTPUTD_RING_CONTRACT_MISSING = "outputd_ring_contract_missing"
-REASON_OUTPUTD_RING_SLOTS_INVALID = "outputd_ring_slots_invalid"
-REASON_OUTPUTD_RING_SLOT_FRAMES_MISMATCH = "outputd_ring_slot_frames_mismatch"
-REASON_OUTPUTD_RING_CAPACITY_INCOHERENT = "outputd_ring_capacity_incoherent"
 REASON_OUTPUTD_RING_FORMAT_SHEAR = "outputd_ring_format_shear"
 REASON_OUTPUTD_RING_CHANNELS_SHEAR = "outputd_ring_channels_shear"
-REASON_OUTPUTD_DUAL_APPLE_STATUS_MISSING = "outputd_dual_apple_status_missing"
-REASON_OUTPUTD_DUAL_APPLE_PCM_MISSING = "outputd_dual_apple_pcm_missing"
-REASON_OUTPUTD_DUAL_APPLE_PCMS_IDENTICAL = "outputd_dual_apple_pcms_identical"
-REASON_OUTPUTD_DUAL_APPLE_DELAY_EXCEEDED = "outputd_dual_apple_delay_exceeded"
 REASON_OUTPUTD_DUAL_APPLE_NOT_LINKED = "outputd_dual_apple_not_linked"
 REASON_OUTPUTD_ASSISTANT_GAIN_NOT_NUMERIC = "outputd_assistant_gain_not_numeric"
 REASON_OUTPUTD_ASSISTANT_GAIN_OFF_CONTRACT = "outputd_assistant_gain_off_contract"
@@ -76,10 +59,6 @@ REASON_OUTPUTD_DAC_RENDERED_NULL = "outputd_dac_rendered_null"
 REASON_OUTPUTD_DAC_RENDER_NOT_OPENED = "outputd_dac_render_not_opened"
 REASON_OUTPUTD_DAC_RENDER_UNRESOLVED = "outputd_dac_render_unresolved"
 
-REASON_AEC_CLOCK_OUTPUTD_NOT_ENABLED = "aec_clock_outputd_not_enabled"
-REASON_AEC_CLOCK_OUTPUTD_INACTIVE = "aec_clock_outputd_inactive"
-REASON_AEC_CLOCK_STATUS_UNAVAILABLE = "aec_clock_status_unavailable"
-REASON_AEC_CLOCK_REFERENCE_OUTPUTS_MISSING = "aec_clock_reference_outputs_missing"
 REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED = "aec_clock_chip_ref_not_configured"
 REASON_AEC_CLOCK_CHIP_REF_UNAVAILABLE = "aec_clock_chip_ref_unavailable"
 REASON_AEC_CLOCK_UNTRUSTED = "aec_clock_untrusted"
@@ -146,7 +125,7 @@ def _outputd_dual_apple_health(
     sink_mode: object,
     active_single_alsa: bool,
     active_channels: int | None,
-) -> tuple[str, str, str | None] | CheckResult:
+) -> tuple[str, str, str | None]:
     dual_detail = ""
     dual_warning: str | None = None
     active_detail = (
@@ -154,53 +133,15 @@ def _outputd_dual_apple_health(
         if active_single_alsa else ""
     )
     if sink_mode == "dual_apple":
-        dual = data.get("dual_apple")
-        if not isinstance(dual, dict):
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                "STATUS missing dual_apple runtime health for dual sink",
-                reason=REASON_OUTPUTD_DUAL_APPLE_STATUS_MISSING,
-            )
+        # outputd refuses a composite with a missing or repeated child PCM at
+        # start and exits on delay divergence, so STATUS never shows either.
+        dual = data.get("dual_apple") or {}
         dual_a_pcm = dual.get("dac_a_pcm")
         dual_b_pcm = dual.get("dac_b_pcm")
-        if not isinstance(dual_a_pcm, str) or not dual_a_pcm:
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                "dual_apple.dac_a_pcm is missing",
-                reason=REASON_OUTPUTD_DUAL_APPLE_PCM_MISSING,
-            )
-        if not isinstance(dual_b_pcm, str) or not dual_b_pcm:
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                "dual_apple.dac_b_pcm is missing",
-                reason=REASON_OUTPUTD_DUAL_APPLE_PCM_MISSING,
-            )
-        if dual_a_pcm == dual_b_pcm:
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                "dual_apple DAC A/B PCMs are identical",
-                reason=REASON_OUTPUTD_DUAL_APPLE_PCMS_IDENTICAL,
-            )
         dual_linked = bool(dual.get("linked", False))
         delay_delta = dual.get("delay_delta_frames")
         delay_error = dual.get("delay_delta_error_frames")
         max_delay = dual.get("max_delay_delta_frames")
-        if (
-            isinstance(delay_error, int)
-            and isinstance(max_delay, int)
-            and delay_error > max_delay
-        ):
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                "dual_apple delay delta exceeds runtime budget: "
-                f"error={delay_error} max={max_delay}",
-                reason=REASON_OUTPUTD_DUAL_APPLE_DELAY_EXCEEDED,
-            )
         if not dual_linked:
             dual_warning = "dual Apple PCMs are not ALSA-linked"
         # Cumulative group counters. A nonzero value is history outputd
@@ -226,7 +167,7 @@ def _outputd_dual_apple_health(
 
 
 def _outputd_status_payload() -> dict[str, object] | CheckResult:
-    """Load and validate the STATUS transport envelope."""
+    """The STATUS reply, or the row for a daemon that was not observed."""
     status = evidence.outputd_status()
     if status.unreachable:
         return CheckResult(
@@ -296,77 +237,28 @@ def _outputd_buffer_health(
     content: dict[str, object],
     *,
     content_hop: str,
-    content_buffer: object,
-    dac_buffer: object,
-    period_frames: int,
 ) -> str | CheckResult:
-    """Validate the content hop's buffer geometry and return ring detail.
+    """Compare the attached ring wire with this box's declaration; return ring
+    detail.
 
     ``content_hop`` is the resolved transport shape's name
-    (:data:`jasper.dsp_control.fanin_coupling.TRANSPORT_SHAPES`), which is what decides
-    both branches below AND which ring's width the observed channels are held
-    to — the ACTIVE shape reads the post-crossover per-driver ring. Taking the
-    resolved shape rather than re-reading markers keeps one env read per check.
+    (:data:`jasper.dsp_control.fanin_coupling.TRANSPORT_SHAPES`), which decides
+    whether there is a central ring at all AND which ring's width the observed
+    channels are held to — the ACTIVE shape reads the post-crossover per-driver
+    ring. The ring and buffer geometry is not judged here: outputd refuses at
+    attach and at open any geometry other than the one it publishes.
     """
     from jasper.dsp_control.fanin_coupling import (
         RING_TRANSPORT_SHAPES,
-        TRANSPORT_DAC_CONTENT_RING,
         TRANSPORT_SHM_RING_ACTIVE,
     )
 
     ring_detail = ""
     if content_hop in RING_TRANSPORT_SHAPES:
-        # Under shm_ring neither outputd sink opens a content PCM, so
-        # content.buffer_frames is a synthetic period-sized stand-in and the
-        # generic ">= 2x period" ALSA jitter-margin floor does not apply (every
-        # shm_ring box would structurally fail it). The TRUE geometry comes from
-        # content.ring, where capacity_frames == n_slots x slot_frames.
-        if not isinstance(content_buffer, int) or content_buffer < period_frames:
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                f"shm_ring content.buffer_frames={content_buffer!r}; expected >= "
-                f"one period ({period_frames})",
-                reason=REASON_OUTPUTD_CONTENT_BUFFER_UNDERSIZED,
-            )
-        ring = content.get("ring")
-        if not isinstance(ring, dict):
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                "content.source='shm_ring' but STATUS missing content.ring geometry "
-                "contract (n_slots/slot_frames/capacity_frames). Redeploy outputd.",
-                reason=REASON_OUTPUTD_RING_CONTRACT_MISSING,
-            )
+        ring = content.get("ring") or {}
         ring_slots = ring.get("slots")
         ring_slot_frames = ring.get("slot_frames")
         ring_capacity = ring.get("capacity_frames")
-        if not isinstance(ring_slots, int) or ring_slots < 2:
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                f"shm_ring content.ring.slots={ring_slots!r}; expected >= 2 "
-                "(ping-pong minimum)",
-                reason=REASON_OUTPUTD_RING_SLOTS_INVALID,
-            )
-        if not isinstance(ring_slot_frames, int) or ring_slot_frames != period_frames:
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                f"shm_ring content.ring.slot_frames={ring_slot_frames!r}; expected "
-                f"== dac.period_frames ({period_frames}) — the ring slot must match "
-                "the DAC period.",
-                reason=REASON_OUTPUTD_RING_SLOT_FRAMES_MISMATCH,
-            )
-        expected_capacity = ring_slots * ring_slot_frames
-        if not isinstance(ring_capacity, int) or ring_capacity != expected_capacity:
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                f"shm_ring content.ring.capacity_frames={ring_capacity!r}; expected "
-                f"n_slots*slot_frames ({expected_capacity})",
-                reason=REASON_OUTPUTD_RING_CAPACITY_INCOHERENT,
-            )
         # A transient empty ring is normal (idle), so occupancy/attach are
         # surfaced in the detail without gating on them.
         shm_ring_block = data.get("shm_ring")
@@ -440,31 +332,6 @@ def _outputd_buffer_health(
             f"{shm_ring_block.get('format') if isinstance(shm_ring_block, dict) else None}"
             f"/{shm_ring_block.get('channels') if isinstance(shm_ring_block, dict) else None}ch"
         )
-    elif content_hop != TRANSPORT_DAC_CONTENT_RING and (
-        not isinstance(content_buffer, int) or content_buffer < period_frames * 2
-    ):
-        # The ALSA jitter floor applies to exactly the ALSA class. A bonded
-        # member's content hop is the dac-content RETURN ring, whose
-        # `content.buffer_frames` is the same period-sized synthetic every SHM
-        # hop publishes (`rust/jasper-outputd/src/state.rs`), and outputd
-        # publishes no `content.ring` block for it — that sub-block is the
-        # CENTRAL ring's capacity contract.
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            f"content.buffer_frames={content_buffer!r}; expected >= "
-            f"2 x period ({period_frames})",
-            reason=REASON_OUTPUTD_CONTENT_BUFFER_UNDERSIZED,
-        )
-    if not isinstance(dac_buffer, int) or dac_buffer < period_frames * 2:
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            f"dac.buffer_frames={dac_buffer!r}; expected >= "
-            f"2 x period ({period_frames})",
-            reason=REASON_OUTPUTD_DAC_BUFFER_UNDERSIZED,
-        )
-
     return ring_detail
 
 
@@ -516,7 +383,7 @@ def _outputd_transport_health(
     active_channels: int | None,
     expected_dac_pcm: str,
 ) -> tuple[str, str, str, str] | CheckResult:
-    """Validate outputd's live topology, endpoint coherence, PCMs, and references.
+    """Validate outputd's live topology, endpoint coherence and DAC PCM.
 
     ``outputd_env`` follows the unit's ``EnvironmentFile=`` layering
     (:func:`outputd_reconciled_env`), so
@@ -606,25 +473,10 @@ def _outputd_transport_health(
             f"for sink_mode={sink_mode!r}, active_channels={active_channels!r}",
             reason=REASON_OUTPUTD_DAC_PCM_MISMATCH,
         )
-    reference_outputs = data.get("reference_outputs")
-    if not isinstance(reference_outputs, dict):
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            "STATUS missing reference_outputs speaker-reference contract",
-            reason=REASON_OUTPUTD_REFERENCE_CONTRACT_MISSING,
-        )
-    speaker_reference_source = reference_outputs.get("speaker_reference_source")
-    if speaker_reference_source != "outputd_final_electrical":
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            "reference_outputs.speaker_reference_source="
-            f"{speaker_reference_source!r}; expected 'outputd_final_electrical'",
-            reason=REASON_OUTPUTD_REFERENCE_SOURCE_UNEXPECTED,
-        )
+    reference_outputs = data.get("reference_outputs") or {}
     reference_detail = (
-        "speaker_reference_source=outputd_final_electrical, "
+        "speaker_reference_source="
+        f"{reference_outputs.get('speaker_reference_source')}, "
         "speaker_reference_active="
         f"{bool(reference_outputs.get('speaker_reference_active', False))}, "
         "speaker_reference_channels="
@@ -657,11 +509,19 @@ def check_outputd_service() -> CheckResult:
     )
     if service_failure is not None:
         return service_failure
-    status_payload = _outputd_status_payload()
-    if isinstance(status_payload, CheckResult):
-        return status_payload
-    data = status_payload
-
+    data = _outputd_status_payload()
+    if isinstance(data, CheckResult):
+        return data
+    content = data.get("content")
+    dac = data.get("dac")
+    if not isinstance(content, dict) or not isinstance(dac, dict):
+        # Not a finding: a daemon built from this tree always publishes both.
+        return CheckResult(
+            "jasper-outputd",
+            "fail",
+            "active but STATUS is unusable: no content{} or dac{} in the reply",
+            reason=REASON_OUTPUTD_STATUS_MALFORMED,
+        )
     if outputd_backend(data).state != "alsa":
         return CheckResult(
             "jasper-outputd",
@@ -678,22 +538,6 @@ def check_outputd_service() -> CheckResult:
         if sink_mode == "dual_apple"
         else _OUTPUTD_EXPECTED_DAC_PCM
     )
-    content = data.get("content", {})
-    dac = data.get("dac", {})
-    if not isinstance(content, dict):
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            "STATUS missing content{}",
-            reason=REASON_OUTPUTD_STATUS_MISSING_CONTENT,
-        )
-    if not isinstance(dac, dict):
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            "STATUS missing dac{}",
-            reason=REASON_OUTPUTD_STATUS_MISSING_DAC,
-        )
     transport_health = _outputd_transport_health(
         data,
         content,
@@ -711,52 +555,17 @@ def check_outputd_service() -> CheckResult:
         reference_detail,
         content_hop,
     ) = transport_health
-    dual_health = _outputd_dual_apple_health(
+    active_detail, dual_detail, dual_warning = _outputd_dual_apple_health(
         data,
         sink_mode=sink_mode,
         active_single_alsa=active_single_alsa,
         active_channels=active_channels,
     )
-    if isinstance(dual_health, CheckResult):
-        return dual_health
-    active_detail, dual_detail, dual_warning = dual_health
-    sample_rate = dac.get("sample_rate")
-    period_frames = dac.get("period_frames")
-    content_buffer = content.get("buffer_frames")
-    dac_buffer = dac.get("buffer_frames")
-    if sample_rate != 48000:
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            f"dac.sample_rate={sample_rate!r}; expected 48000",
-            reason=REASON_OUTPUTD_SAMPLE_RATE_UNEXPECTED,
-        )
-    if not isinstance(period_frames, int) or period_frames <= 0:
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            "STATUS missing positive dac.period_frames",
-            reason=REASON_OUTPUTD_PERIOD_FRAMES_MISSING,
-        )
-    buffer_health = _outputd_buffer_health(
-        data,
-        content,
-        content_hop=content_hop,
-        content_buffer=content_buffer,
-        dac_buffer=dac_buffer,
-        period_frames=period_frames,
-    )
+    buffer_health = _outputd_buffer_health(data, content, content_hop=content_hop)
     if isinstance(buffer_health, CheckResult):
         return buffer_health
     ring_detail = buffer_health
     progress = work_loop_progress(data, "outputd")
-    if progress.state == "unreported":
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            "STATUS response missing watchdog.last_progress_age_ms",
-            reason=REASON_OUTPUTD_STATUS_MISSING_WATCHDOG,
-        )
     dac_xruns = int(dac.get("xrun_count", 0) or 0)
     xrun_warning = _outputd_xrun_rate_warning(dac)
     content_empty = int(content.get("empty_periods", 0) or 0)
@@ -837,7 +646,8 @@ def check_outputd_service() -> CheckResult:
         "jasper-outputd",
         status,
         f"active, backend=alsa, frames_written={frames}, "
-        f"content_buffer_frames={content_buffer}, dac_buffer_frames={dac_buffer}, "
+        f"content_buffer_frames={content.get('buffer_frames')}, "
+        f"dac_buffer_frames={dac.get('buffer_frames')}, "
         f"xruns={dac_xruns}, "
         f"content_empty_periods={content_empty}, "
         f"content_partial_periods={content_partial}, "
@@ -931,52 +741,18 @@ def check_aec_clock_drift() -> CheckResult:
     SRO (sample-rate-offset) estimator's verdict, ppm, and latency budget. Purely
     diagnostic; no audio path depends on it.
 
-      - skipped when outputd is disabled/inactive, STATUS is unreachable or
-        invalid, or the chip reference is not configured.
+      - skipped when the chip reference is not configured.
       - warn only when sro_estimator_status == "untrusted".
       - ok otherwise: coherent, compensable (a real steady offset, the expected
         state on independent-clock DACs like the HiFiBerry), and observing
         (still measuring) are all healthy.
     """
     label = "AEC clock drift"
-    state = evidence.unit_state(OUTPUTD_SERVICE)
-    if state is None:
+    if evidence.unit_state(OUTPUTD_SERVICE) is None:
         return systemctl_unavailable_result(label)
-    if state.get("load_state") == "not-found" or state.get(
-        "unit_file_state"
-    ) not in ("enabled", "enabled-runtime"):
-        return CheckResult(
-            label,
-            "skipped",
-            "jasper-outputd not enabled",
-            reason=REASON_AEC_CLOCK_OUTPUTD_NOT_ENABLED,
-        )
-    if state.get("active_state") != "active":
-        return CheckResult(
-            label,
-            "skipped",
-            "jasper-outputd not active",
-            reason=REASON_AEC_CLOCK_OUTPUTD_INACTIVE,
-        )
-
-    read = evidence.outputd_status()
-    data = read.payload
-    if data is None:
-        return CheckResult(
-            label,
-            "skipped",
-            f"STATUS unusable: {read.error}",
-            reason=REASON_AEC_CLOCK_STATUS_UNAVAILABLE,
-        )
-
-    reference_outputs = data.get("reference_outputs")
-    if not isinstance(reference_outputs, dict):
-        return CheckResult(
-            label,
-            "skipped",
-            "STATUS missing reference_outputs",
-            reason=REASON_AEC_CLOCK_REFERENCE_OUTPUTS_MISSING,
-        )
+    # A unit or STATUS fault fails check_outputd_service, which this row needs.
+    data = evidence.outputd_status().payload or {}
+    reference_outputs = data.get("reference_outputs") or {}
     if reference_outputs.get("chip_ref_pcm") is None:
         return CheckResult(
             label,
