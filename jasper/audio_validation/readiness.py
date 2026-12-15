@@ -10,7 +10,7 @@ import os
 import socket
 import time
 from datetime import datetime
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, cast
 
 from jasper.aec.bridge_telemetry import bridge_stats_freshness
@@ -26,18 +26,14 @@ from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 
 DEFAULT_CHIP_WAKE_LEGS = ("on",)
 
-# Read-only JSON: Sequence and Mapping are covariant, so a list[str] or a
-# dict[str, int] fits here where list/dict[str, JsonValue] are invariant.
-JsonInput = None | bool | int | float | str | Sequence["JsonInput"] | Mapping[str, "JsonInput"]
-
 
 def _check(
     status: str,
     *,
     summary: str,
     required: bool = True,
-    observed: JsonInput = None,
-    expected: JsonInput = None,
+    observed: artifacts.JsonInput = None,
+    expected: artifacts.JsonInput = None,
 ) -> dict[str, artifacts.JsonValue]:
     out: dict[str, artifacts.JsonValue] = {
         "status": status,

@@ -13,11 +13,14 @@ import socket
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from jasper.platform.log_event import log_event
 
 from . import wire
+
+if TYPE_CHECKING:
+    from .status_types import OutputdStatus
 
 
 logger = logging.getLogger("jasper.platform.status_socket")
@@ -148,11 +151,10 @@ def read_status_socket_or_none(
     *,
     timeout: float = DEFAULT_STATUS_TIMEOUT_SECONDS,
     max_bytes: int = STATUS_MAX_BYTES,
-    event: str = "status_socket.unavailable",
 ) -> dict[str, Any] | None:
     """Fail-soft wrapper around :func:`read_status_socket`.
 
-    Returns ``None`` (logging at DEBUG under ``event=``) instead of raising
+    Returns ``None`` (logging ``status_socket.unavailable`` at DEBUG) instead of raising
     when the socket is unreachable or its reply is malformed — an unreachable
     daemon is an expected state when snapshotting route health, not an error
     that should abort the caller.
@@ -163,12 +165,19 @@ def read_status_socket_or_none(
     except (OSError, ValueError) as e:
         log_event(
             logger,
-            event,
+            "status_socket.unavailable",
             source=path,
             error=str(e),
             level=logging.DEBUG,
         )
         return None
+
+
+def read_outputd_status(
+    path: str = OUTPUTD_STATUS_SOCKET, *, timeout: float = 1.0,
+) -> OutputdStatus | None:
+    """jasper-outputd's STATUS reply, or ``None`` when it cannot be read."""
+    return cast("OutputdStatus | None", read_status_socket_or_none(path, timeout=timeout))
 
 
 __all__ = [
@@ -183,6 +192,7 @@ __all__ = [
     "OUTPUTD_STATUS_SOCKET",
     "VOICE_CONTROL_SOCKET_PATH",
     "outputd_backend",
+    "read_outputd_status",
     "read_status_socket",
     "read_status_socket_or_none",
     "work_loop_progress",

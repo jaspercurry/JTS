@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any, Mapping
 
 from jasper.platform.atomic_io import atomic_write_text
@@ -25,6 +26,9 @@ DEFAULT_FUTURE_SKEW = timedelta(minutes=5)
 ALLOWED_STATUSES = frozenset({"pass", "warn", "fail", "unknown"})
 
 JsonValue = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
+# Read-only JSON: Sequence and Mapping are covariant, so a list[str] or a
+# dict[str, int] fits here where list/dict[str, JsonValue] are invariant.
+JsonInput = None | bool | int | float | str | Sequence["JsonInput"] | Mapping[str, "JsonInput"]
 
 
 class ValidationArtifactError(ValueError):
