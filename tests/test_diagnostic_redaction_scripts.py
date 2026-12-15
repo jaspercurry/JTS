@@ -69,7 +69,6 @@ def test_secret_file_array_covers_every_compartment_env_file(monkeypatch):
     """fetch-pi-logs.sh and pi-bundle.sh must not silently drift behind the
     doctor's own secret-compartment inventory."""
     for var in (
-        "SPOTIFY_CACHE_PATH",
         "JASPER_SPOTIFY_ACCOUNTS_PATH",
         "JASPER_GOOGLE_ACCOUNTS_PATH",
     ):

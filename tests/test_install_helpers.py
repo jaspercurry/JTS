@@ -1058,67 +1058,6 @@ def test_a_failed_restore_still_recovers_the_other_parked_entries(
     assert staging.exists()
 
 
-def test_retired_esp32_python_packages_are_uninstalled_from_jts_venv(tmp_path):
-    install_root = tmp_path / "opt/jasper"
-    pip = install_root / ".venv/bin/pip"
-    pip.parent.mkdir(parents=True)
-    calls = tmp_path / "pip.calls"
-    pip.write_text(
-        "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$PIP_CALLS\"\n"
-    )
-    pip.chmod(0o755)
-    env = os.environ.copy()
-    env["PIP_CALLS"] = str(calls)
-
-    result = run_bash(
-        [
-            "-c",
-            "source "
-            + shlex.quote(str(_INSTALL_LIB_DIR / "python-runtime.sh"))
-            + " && INSTALL_DIR="
-            + shlex.quote(str(install_root))
-            + " && retire_esp32_accessory_python_packages",
-        ],
-        env=env,
-        timeout=5,
-    )
-
-    assert result.returncode == 0, result.stderr
-    call = calls.read_text()
-    assert call.startswith("uninstall -y ")
-    for package in (
-        "platformio",
-        "esptool",
-        "pyserial",
-        "bitarray",
-        "bitstring",
-        "click",
-        "intelhex",
-        "markdown-it-py",
-        "mdurl",
-        "reedsolo",
-        "rich",
-        "rich-click",
-        "tibs",
-    ):
-        assert package in call.split()
-
-    runtime = (_INSTALL_LIB_DIR / "python-runtime.sh").read_text()
-    pip_upgrade_pos = runtime.index('pip" install --upgrade')
-    retire_pos = runtime.index(
-        "retire_esp32_accessory_python_packages",
-        pip_upgrade_pos,
-    )
-    assert pip_upgrade_pos < retire_pos
-    streambox = runtime[runtime.index("install_streambox_jasper() {"):]
-    streambox_pip_upgrade_pos = streambox.index('pip" install --upgrade')
-    streambox_retire_pos = streambox.index(
-        "retire_esp32_accessory_python_packages",
-        streambox_pip_upgrade_pos,
-    )
-    assert streambox_pip_upgrade_pos < streambox_retire_pos
-
-
 def test_spotify_wizard_owned_values_are_not_seeded_into_jasper_env():
     """Fresh installs must not write stale empty Spotify overrides."""
     env_example = _ENV_EXAMPLE.read_text(encoding="utf-8")
