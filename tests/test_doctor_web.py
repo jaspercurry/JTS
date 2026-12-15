@@ -18,7 +18,7 @@ from jasper.tools import tool_catalog_view
 from jasper.cli import doctor
 from jasper.cli.doctor import _evidence, _shared
 from jasper.cli.doctor import web as doctor_web
-from jasper.runtime.conversation_history import (
+from jasper.voice.conversation_history import (
     CAPTURE_ENABLED_ENV,
     ConversationStore,
     ConversationTurn,

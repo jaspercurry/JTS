@@ -14,7 +14,7 @@ import pytest
 from jasper.platform import service_units
 from jasper.cli.doctor import _evidence, _shared, resilience, units
 from jasper.control.audio_signal_path import SIGNAL_PATH_CODES
-from jasper.audio_control.mic_presence import MicPresence
+from jasper.voice.mic_presence import MicPresence
 from jasper.voice.provider_state import ActiveProviderState
 from jasper.cli.doctor.resilience import (
     _REBOOT_STATE_FUTURE_SKEW_SEC,

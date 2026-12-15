@@ -608,7 +608,7 @@ async def get_state(
         mux_status=mux,
     )
 
-    from jasper.audio_control.mic_presence import read_mic_presence  # lazy: import cost, jasper.voice.* stays off control startup
+    from jasper.voice.mic_presence import read_mic_presence  # lazy: import cost, jasper.voice.* stays off control startup
 
     mic_presence = read_mic_presence()
     counts = park_record.recovery_counts()
@@ -641,7 +641,7 @@ async def get_state(
             "reachable": voice is not None,
             # Disambiguates reachable:false: true means the AEC reconciler
             # parked voice for a missing microphone ("intentionally idle, no
-            # mic", NOT "crashed"). jasper.audio_control.mic_presence owns the rich record;
+            # mic", NOT "crashed"). jasper.voice.mic_presence owns the rich record;
             # a consumer that wants it reads that module (ADR-0270).
             "parked_no_mic": mic_presence.parked,
         },

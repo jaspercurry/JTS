@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Literal
 
 from jasper import transit
-from jasper.runtime.mic_capture import MicCapture
+from jasper.voice.mic_capture import MicCapture
 from jasper.audio_control.camilla import CamillaController
 from jasper.voice.config import Config
 from jasper.service_state.google_creds import build_google_clients

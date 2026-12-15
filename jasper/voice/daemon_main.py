@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 from jasper.platform import flight_recorder
 from .. import transit
-from jasper.runtime.mic_capture import InputDeviceUnavailable, make_mic_capture
+from jasper.voice.mic_capture import InputDeviceUnavailable, make_mic_capture
 from jasper.runtime.tts_playout import TtsPlayout
 from jasper.runtime_config.assistant_loudness import active_voice_identity, ensure_seed_profile
 from jasper.audio_control.camilla import (
@@ -33,7 +33,7 @@ from jasper.audio_control.camilla import (
     set_canonical_target_db_provider,
 )
 from .config import Config, VoiceConfigError, VoiceProviderNotConfigured
-from jasper.runtime.conversation_history import (
+from jasper.voice.conversation_history import (
     ConversationStore,
     read_settings as read_conversation_settings,
 )
@@ -70,7 +70,7 @@ from jasper.service_state.usage import (
     load_pricing_overrides,
     pricing_for_model,
 )
-from jasper.runtime_config.usage_writer import VoiceUsageStore
+from jasper.voice.usage_writer import VoiceUsageStore
 from jasper.service_state.vad import SpeechVADSetupError
 from ..voice import control_socket as control_socket_mod
 from ..voice.assistant_output import FanInDucker

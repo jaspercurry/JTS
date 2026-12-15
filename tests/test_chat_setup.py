@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.runtime.conversation_history import (
+from jasper.voice.conversation_history import (
     CAPTURE_ENABLED_ENV,
     ConversationStore,
     ConversationTurn,

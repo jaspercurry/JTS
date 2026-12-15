@@ -14,7 +14,7 @@ chip's fixed 150°/210° ASR beams. Channels 2-5 bypass every chip DSP stage:
 no BF, NS, AGC, HPF, not even MIC_GAIN.
 
 Why UDP rather than an snd-aloop card: see `UdpMicCapture` in
-jasper/runtime/mic_capture.py. outputd's final speaker monitor arrives on
+jasper/voice/mic_capture.py. outputd's final speaker monitor arrives on
 UDP as well; the bridge only reports its RMS beside the mic's.
 """
 from __future__ import annotations

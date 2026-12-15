@@ -11,7 +11,7 @@ import pytest
 
 from jasper.platform import debug_mode
 from jasper.platform import flight_recorder as fr
-from jasper.runtime.conversation_history import ConversationStore
+from jasper.voice.conversation_history import ConversationStore
 from jasper.platform.log_event import log_event
 
 
