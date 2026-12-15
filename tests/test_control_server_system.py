@@ -351,7 +351,7 @@ def test_system_audio_quality_applies_and_try_restarts_renderers(
     # `intent_saved` is the refusal's consolation prize ("we kept your
     # choice, the restart did not happen"). On an ok it reads as a hedge.
     assert "intent_saved" not in body
-    from jasper.local_sources import local_source_audio_refresh_units
+    from jasper.local_sources.registry import local_source_audio_refresh_units
 
     assert calls == [
         ("try-restart", [unit], 5.0, True)
@@ -1458,7 +1458,7 @@ def test_system_restart_audio_uses_local_source_registry(
     monkeypatch, server_with_coordinator,
 ):
     """restart-audio restarts core audio but only try-restarts local sources."""
-    from jasper.local_sources import local_source_audio_refresh_units
+    from jasper.local_sources.registry import local_source_audio_refresh_units
 
     calls = _record_broker(monkeypatch)
     base, _fake = server_with_coordinator
@@ -1531,7 +1531,7 @@ def test_system_restart_audio_reports_each_renderer_on_its_own(
 ):
     """A renderer this box never installed (rc 5) is skipped, not a failure;
     a renderer that really refused fails alone."""
-    from jasper.local_sources import local_source_audio_refresh_units
+    from jasper.local_sources.registry import local_source_audio_refresh_units
 
     odd_one = local_source_audio_refresh_units()[0]
     _record_broker(monkeypatch, unit_rc={odd_one: rc})

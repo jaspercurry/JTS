@@ -30,7 +30,7 @@ from jasper.fanin.status import (
     extract_direct_sample,
     read_fanin_status,
 )
-from jasper.local_sources import local_source_lifecycle
+from jasper.local_sources.registry import local_source_lifecycle
 from jasper.local_sources.markers import (
     SHARED_LABEL,
     local_sources_allowed,

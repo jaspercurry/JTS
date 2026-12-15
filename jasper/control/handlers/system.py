@@ -38,7 +38,7 @@ from ...route.latency_mode import (
     read_state as _read_usb_latency_state,
     write_requested_mode,
 )
-from ...local_sources import (
+from ...local_sources.registry import (
     local_source_audio_refresh_units,
     local_source_park_units,
 )
