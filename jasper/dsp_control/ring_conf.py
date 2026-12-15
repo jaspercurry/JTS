@@ -372,7 +372,7 @@ def render_ring_conf_wire(
     - ``period_frames`` — every block, one shared value (the ring slot IS one
       outputd DAC period). The CALLER decides whether a render is warranted (the
       rule is "only from a DECLARED
-      :class:`~jasper.audio_hardware.dac.LatencyFloor`"), so this function never
+      :class:`~jasper.output.dac.LatencyFloor`"), so this function never
       consults the DAC registry itself.
     - ``n_slots`` — only the outputd-read blocks
       (:data:`RING_CONF_N_SLOTS_PCMS`: ``jts_ring_playback`` and

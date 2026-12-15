@@ -19,7 +19,7 @@ import pytest
 from jasper.cli.doctor import audio
 from jasper.cli.doctor._evidence import evidence
 from jasper.voice.mic_presence import MIC_ABSENT_NO_LOCAL_OR_ACCESSORY, MicPresence
-from jasper.audio_hardware.dac import (
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
 )

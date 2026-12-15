@@ -16,7 +16,7 @@ import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from ...audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
+from ...output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.platform.json_fields import finite_float
 from ...platform.status_socket import OUTPUTD_STATUS_SOCKET, outputd_backend, work_loop_progress
 from ._evidence import evidence

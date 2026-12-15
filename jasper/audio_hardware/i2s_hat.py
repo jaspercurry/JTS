@@ -25,7 +25,7 @@ from .config_txt import (
     global_or_all_lines,
     overlay_values,
 )
-from .dac import (
+from jasper.output.dac import (
     DacProfile,
     all_profiles,
     by_id,
@@ -33,7 +33,7 @@ from .dac import (
     is_boot_managed_i2s_profile,
     profile_for_hat,
 )
-from .hat_eeprom import DEFAULT_HAT_DIR, read_hat_eeprom
+from jasper.output.hat_eeprom import DEFAULT_HAT_DIR, read_hat_eeprom
 
 
 DEFAULT_I2S_HAT_INTENT_PATH = "/var/lib/jasper/i2s_hat.env"

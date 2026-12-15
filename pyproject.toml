@@ -335,6 +335,7 @@ layers = [
   "camilla",
   "dsp_control",
   "audio_routes : route_latency",
+  "output",
   "device_probe : mics : xvf",
   "playback_state",
   "audio_measurement : audio_resources : bass_extension",
@@ -475,6 +476,17 @@ source_modules = [
   "jasper.audio_routes.output_hardware",
 ]
 forbidden_modules = ["jasper.route_latency"]
+
+[[tool.importlinter.contracts]]
+name = "Output layers"
+type = "layers"
+containers = ["jasper.output"]
+exhaustive = true
+layers = [
+  "dac",
+  "hat_eeprom",
+  "text_property",
+]
 
 [[tool.importlinter.contracts]]
 name = "Platform layers"

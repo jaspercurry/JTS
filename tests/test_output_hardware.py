@@ -16,8 +16,8 @@ from jasper.audio_routes.output_hardware import (
     write_state,
 )
 
-from jasper.audio_hardware import dac
-from jasper.audio_hardware.dac import (
+from jasper.output import dac
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
 )

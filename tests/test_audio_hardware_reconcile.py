@@ -26,7 +26,7 @@ import pytest
 
 from jasper.audio_hardware import reconcile as reconcile_module
 from jasper.audio_hardware import reconcile_env_files, reconcile_units
-from jasper.audio_hardware.dac import final_edge_format_for
+from jasper.output.dac import final_edge_format_for
 from jasper.audio_hardware.output_probe import observe as _REAL_OBSERVE
 from jasper.audio_hardware.usb_port_role import (
     reconcile_boot_config as _real_boot_config,
@@ -1475,7 +1475,7 @@ def _lane_less_registry():
     sentinel is pinned through the real resolver rather than a faked answer."""
     import dataclasses
 
-    from jasper.audio_hardware import dac
+    from jasper.output import dac
 
     lane_less = dataclasses.replace(
         dac.INNOMAKER_HIFI_AMP_PRO,
@@ -1490,7 +1490,7 @@ def _lane_less_registry():
 #: Patch both, and import that module ABOVE any patch — a first import taken
 #: while the dac copy is a raising stub binds the stub for the whole session.
 _LANE_CAP_TARGETS = (
-    "jasper.audio_hardware.dac.active_outputd_lane_channels_for",
+    "jasper.output.dac.active_outputd_lane_channels_for",
     f"{route_observe.__name__}.active_outputd_lane_channels_for",
 )
 
@@ -3229,7 +3229,7 @@ def declare_slot_floor(monkeypatch):
     """Declare a synthetic LatencyFloor for hifiberry_dac8x and nothing else."""
 
     def _declare() -> None:
-        from jasper.audio_hardware.dac import LatencyFloor
+        from jasper.output.dac import LatencyFloor
 
         floor = LatencyFloor(outputd_dac_buffer_frames=8 * RING_SLOT_FRAMES)
         monkeypatch.setattr(
@@ -3581,7 +3581,7 @@ _CONTENT_FORMAT_PROBE_FAILS = {
     )
 }
 _EDGE_FORMAT_PROBE_FAILS = {
-    "jasper.audio_hardware.dac.final_edge_format_for": _raises(
+    "jasper.output.dac.final_edge_format_for": _raises(
         RuntimeError("registry unavailable")
     )
 }

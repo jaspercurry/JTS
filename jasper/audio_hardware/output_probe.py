@@ -22,8 +22,8 @@ from jasper.audio_routes.output_hardware import (
     write_state,
 )
 from jasper.dsp_control.output_topology_observation import apply_saved_topology_policy
-from .dac import APPLE_USB_C_DONGLE, APPLE_USB_C_DONGLE_ID, profile_for_card_label as _dac_profile_for_card_label
-from .hat_eeprom import HatEeprom, read_hat_eeprom
+from jasper.output.dac import APPLE_USB_C_DONGLE, APPLE_USB_C_DONGLE_ID, profile_for_card_label as _dac_profile_for_card_label
+from jasper.output.hat_eeprom import HatEeprom, read_hat_eeprom
 from .usb_port_role import resolve_system_usb_port_role
 
 

@@ -29,8 +29,8 @@ from .config_txt import (
     configured_usb_role,
     render_boot_config,
 )
-from .dac import all_profiles, by_id, is_boot_managed_i2s_profile
-from .hat_eeprom import DEFAULT_HAT_DIR
+from jasper.output.dac import all_profiles, by_id, is_boot_managed_i2s_profile
+from jasper.output.hat_eeprom import DEFAULT_HAT_DIR
 from .i2s_hat import (
     I2sHatCollision,
     configured_i2s_overlays,
@@ -40,7 +40,7 @@ from .i2s_hat import (
     read_i2s_hat_intent,
     render_i2s_hat_boot_config,
 )
-from .text_property import read_text_property
+from jasper.output.text_property import read_text_property
 
 
 DEFAULT_MODEL_PATH = "/proc/device-tree/model"

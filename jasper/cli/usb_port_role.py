@@ -15,7 +15,7 @@ import os
 import sys
 
 from jasper.audio_hardware.config_txt import DEFAULT_BOOT_CONFIG_PATH
-from jasper.audio_hardware.hat_eeprom import DEFAULT_HAT_DIR
+from jasper.output.hat_eeprom import DEFAULT_HAT_DIR
 from jasper.audio_hardware.i2s_hat import I2sHatCollision
 from jasper.audio_hardware.usb_port_role import (
     DEFAULT_MODEL_PATH,
