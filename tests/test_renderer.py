@@ -278,6 +278,16 @@ async def test_currentsong_follows_the_audible_source(
             Source.BLUETOOTH,
             id="falls_back_when_mux_unavailable",
         ),
+        pytest.param(
+            {"renderers": {"btactive": True}, "selected_source": "idle"},
+            Source.IDLE,
+            id="mux_idle_outranks_probes",
+        ),
+        pytest.param(
+            {"renderers": {"btactive": True}, "selected_source": "tts"},
+            Source.BLUETOOTH,
+            id="mux_lane_label_falls_back_to_probes",
+        ),
     ],
 )
 async def test_audible_source(renderer_kwargs, expected):
