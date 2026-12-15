@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.multiroom.config import (
+from jasper.grouping.config import (
     ALLOWED_CODECS,
     BondMember,
     DEFAULT_BUFFER_MS,
@@ -448,7 +448,7 @@ def test_validate_grouping_leader_addr_shape_gate():
     volume forward's URL build, the landing page's leader link) — a value
     with '/', '@', or whitespace would reshape a URL rather than name a
     host, so validation enforces hostname/IPv4 shape."""
-    from jasper.multiroom.config import validate_grouping
+    from jasper.grouping.config import validate_grouping
 
     def err(addr):
         return validate_grouping(
@@ -469,7 +469,7 @@ def test_follower_leader_addr_predicate():
     """The ONE active-bonded-follower predicate behind every pair-forward
     gate (control server + voice tools) — composed from is_active_member
     so bond-validity semantics live in one place."""
-    from jasper.multiroom.config import (
+    from jasper.grouping.config import (
         GroupingConfig,
         follower_leader_addr,
         is_bonded_follower,
@@ -495,7 +495,7 @@ def test_local_sources_park_policy():
     """Role policy only: a valid bonded follower parks local sources; solo,
     leader, and invalid configs do not. Resource/unit ownership is tested
     in the local-source registry and reconciler tests."""
-    from jasper.multiroom.config import (
+    from jasper.grouping.config import (
         LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER,
         GroupingConfig,
         local_sources_park_reason,
@@ -526,7 +526,7 @@ def test_is_active_leader_predicate():
     bonded-AirPlay-offset WRITE gate and its observers (airplay_latency +
     grouping doctor checks), so the surface can never disagree with what is
     armed."""
-    from jasper.multiroom.config import GroupingConfig, is_active_leader
+    from jasper.grouping.config import GroupingConfig, is_active_leader
 
     def cfg(**kw):
         base = dict(enabled=True, role="leader", channel="left",
@@ -545,7 +545,7 @@ def test_trim_db_parse_and_validation_matrix():
     """Pair-balance trim: attenuate-only (the LOUDER speaker comes down),
     floored at -24 (deeper means misconfigured, not unbalanced), absent
     -> 0.0, garbage -> fail-LOUD error."""
-    from jasper.multiroom.config import load_config
+    from jasper.grouping.config import load_config
     import tempfile
     import os
 
@@ -578,7 +578,7 @@ def test_peer_roster_parse_and_validation_matrix():
     env file; peer_addr must be a private/loopback IPv4 (the
     cross-speaker control calls are IP-only by SSRF design); peer_name
     is bounded printable text; both absent -> empty (legacy bonds)."""
-    from jasper.multiroom.config import load_config, validate_grouping
+    from jasper.grouping.config import load_config, validate_grouping
     import tempfile
     import os
 
@@ -619,7 +619,7 @@ def test_peer_roster_parse_and_validation_matrix():
 
 def test_roster_parse_round_trips_format():
     """_parse_roster(format_roster(members)) round-trips a member list."""
-    from jasper.multiroom.config import (
+    from jasper.grouping.config import (
         BondMember,
         _parse_roster,
         format_roster,
@@ -639,7 +639,7 @@ def test_format_roster_sanitizes_name_and_skips_empty_addr():
     """format_roster replaces "|"/","/control chars in the name with a space
     and skips members with an empty addr (a roster slot with no address is
     meaningless)."""
-    from jasper.multiroom.config import (
+    from jasper.grouping.config import (
         BondMember,
         _parse_roster,
         format_roster,
@@ -665,7 +665,7 @@ def test_format_roster_sanitizes_addr_and_channel_no_inject_or_drop():
     """The serialization invariant holds for ALL three fields, not just name: a
     "|"/"," in addr or channel can neither INJECT an extra member (a foreign addr
     smuggled mid-field) nor DROP one (a stray delimiter splitting the record)."""
-    from jasper.multiroom.config import (
+    from jasper.grouping.config import (
         BondMember,
         _parse_roster,
         format_roster,
@@ -700,7 +700,7 @@ def test_validate_roster_rejects_foreign_addr_and_bad_channel():
     """validate_roster (the standalone, not-enabled-gated validator the writer
     runs on every roster) rejects a public/foreign addr and an unknown channel,
     and accepts an empty / clean roster."""
-    from jasper.multiroom.config import BondMember, validate_roster
+    from jasper.grouping.config import BondMember, validate_roster
 
     assert validate_roster(()) is None
     assert validate_roster((
@@ -720,7 +720,7 @@ def test_validate_roster_rejects_foreign_addr_and_bad_channel():
 def test_parse_roster_skips_malformed_entries():
     """_parse_roster is total: entries without exactly addr|name|channel, or
     with an empty addr, are silently skipped; the good ones survive."""
-    from jasper.multiroom.config import BondMember, _parse_roster
+    from jasper.grouping.config import BondMember, _parse_roster
 
     raw = (
         "10.0.0.5|Right|right,"   # good
@@ -739,7 +739,7 @@ def test_validate_grouping_roster_matrix():
     """validate_grouping fails LOUD (naming the bad field) for a non-IPv4
     roster addr, a bad channel, or an over-long name; accepts a valid roster
     and an empty roster (the default)."""
-    from jasper.multiroom.config import BondMember, validate_grouping
+    from jasper.grouping.config import BondMember, validate_grouping
 
     base = dict(role="leader", channel="left", bond_id="b", leader_addr="")
     # Valid + empty both pass.
@@ -775,7 +775,7 @@ def test_validate_grouping_roster_matrix():
 def test_load_config_reads_roster(tmp_path):
     """load_config parses JASPER_GROUPING_ROSTER into cfg.roster (a tuple of
     BondMember); absent -> empty tuple (legacy bonds)."""
-    from jasper.multiroom.config import BondMember
+    from jasper.grouping.config import BondMember
 
     body = (
         "JASPER_GROUPING=on\n"
@@ -800,8 +800,8 @@ def test_load_config_reads_roster(tmp_path):
     "module_name, attr",
     [
         ("jasper.multiroom.airplay_latency", "is_active_leader"),
-        ("jasper.multiroom.member_config", "is_active_leader"),
-        ("jasper.multiroom.member_config", "load_config"),
+        ("jasper.grouping.member_config", "is_active_leader"),
+        ("jasper.grouping.member_config", "load_config"),
         ("jasper.multiroom.reconcile", "is_active_leader"),
         ("jasper.multiroom.reconcile", "is_active_member"),
         ("jasper.multiroom.reconcile", "load_config"),
@@ -821,7 +821,7 @@ def test_multiroom_modules_resolve_config_callables_at_call_time(
     """
     import importlib
 
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
 
     module = importlib.import_module(module_name)
     sentinel = object()

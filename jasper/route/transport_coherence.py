@@ -37,13 +37,13 @@ from jasper.fanin.coupling import (
     ring_active_endpoint_armed,
 )
 from jasper.route.ring_wire import resolve_ring_wire
-from jasper.multiroom.dac_content_ring import (
+from jasper.route.dac_content_ring import (
     DAC_CONTENT_RING_CHANNELS,
     DAC_CONTENT_RING_FILE,
     DAC_CONTENT_RING_FORMAT,
     DAC_CONTENT_RING_PCM,
 )
-from jasper.multiroom.grouping_ring import GROUPING_RING_PCM
+from jasper.route.grouping_ring import GROUPING_RING_PCM
 
 
 def transport_topology_for_coupling(

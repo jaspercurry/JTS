@@ -31,7 +31,7 @@ from ..platform.control_client import (
     post as control_post,
 )
 from ..net.mdns import browse_once, instance_label
-from ..multiroom.config import is_private_or_loopback_ipv4
+from ..grouping.config import is_private_or_loopback_ipv4
 from ..multiroom.state import (
     GROUPING_READINESS_KEY,
     parse_grouping_readiness,

@@ -654,7 +654,7 @@ def test_peering_start_failure_retries_without_restart(_peering_env, monkeypatch
 
 
 def _grouping_cfg(**kw):
-    from jasper.multiroom.config import GroupingConfig
+    from jasper.grouping.config import GroupingConfig
     base = dict(enabled=True, role="follower", channel="right",
                 bond_id="bond-1", leader_addr="jts.local", buffer_ms=400,
                 codec="flac", error=None)
@@ -665,8 +665,8 @@ def _grouping_cfg(**kw):
 def test_pair_follower_leader_addr_resolution(monkeypatch):
     """Only an ACTIVE bonded follower forwards: leader, solo, and
     fail-LOUD-invalid configs all resolve to None (local handling)."""
-    import jasper.multiroom.config as mcfg
-    import jasper.multiroom.effective_role as effective_role
+    import jasper.grouping.config as mcfg
+    import jasper.grouping.effective_role as effective_role
     import jasper.control.handlers.peering as srv_mod
 
     monkeypatch.setattr(
@@ -687,8 +687,8 @@ def test_pair_follower_leader_addr_resolution(monkeypatch):
 
 def test_refused_follower_landed_solo_does_not_forward_volume(monkeypatch):
     import jasper.control.handlers.peering as srv_mod
-    import jasper.multiroom.config as mcfg
-    import jasper.multiroom.effective_role as effective_role
+    import jasper.grouping.config as mcfg
+    import jasper.grouping.effective_role as effective_role
 
     cfg = _grouping_cfg()
     boot_id = "11111111-1111-4111-8111-111111111111"

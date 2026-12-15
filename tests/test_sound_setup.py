@@ -3929,7 +3929,7 @@ def _active_baseline_config() -> str:
 
 def _program_bake_member_kwargs(monkeypatch) -> None:
     monkeypatch.setattr(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         lambda: {"enable_rate_adjust": True, "playback_pipe_path": None},
     )
 

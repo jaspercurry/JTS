@@ -37,7 +37,7 @@ _FOLLOWER = dict(
 
 def _patch_grouping(monkeypatch, cfg, *, unit_states=None):
     """Stub the grouping check's IO."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
 
     overrides = {u: {"active_state": s} for u, s in (unit_states or {}).items()}
     monkeypatch.setattr(mr_config, "load_config", lambda *a, **k: cfg)
@@ -290,7 +290,7 @@ def test_check_grouping_leader_pipe_folds_in_airplay_latency_fit(
 def _active_leader_topology(monkeypatch, tmp_path):
     """An ACTIVE-LEADER context: a roleful/protected output topology plus a
     bonded-leader grouping config. Leaves `grouping.run` patchable."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     from tests.active_speaker_fixtures import _active_topology
 
     topology_path = tmp_path / "output_topology.json"
@@ -492,7 +492,7 @@ def _solo_tts_lane(monkeypatch, voice_env_path):
     """Run the TTS-lane check on a solo box, with the systemctl surface
     limited to the unit's inline `Environment=` directive — all it can ever
     report, since it never reads `EnvironmentFile=` layers."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
 
     # Imported BEFORE the patch below: it copies env_load's constant at import
     # time, so importing it inside the patched window would bake in the tmp path.

@@ -41,8 +41,8 @@ from jasper.fanin.coupling import (
     RING_SLOTS_ENV_VAR,
     RING_WIRE_FORMAT_WIDE,
 )
-from jasper.multiroom.snapfifo import SNAPFIFO
-from jasper.multiroom.grouping_ring import (
+from jasper.grouping.snapfifo import SNAPFIFO
+from jasper.route.grouping_ring import (
     GROUPING_RING_CHANNELS,
     GROUPING_RING_FORMAT,
     GROUPING_RING_PCM,

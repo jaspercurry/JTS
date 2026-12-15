@@ -81,7 +81,7 @@ pub const DEFAULT_ACTIVE_SHM_RING_PATH: &str = "/dev/shm/jts-ring/active-content
 ///
 /// Deliberately not a third `*_SHM_RING_PATH` env: this path is never operator
 /// input, so `JASPER_OUTPUTD_DAC_CONTENT_LANE` is a bare arm/disarm marker.
-/// Mirrored by `jasper.multiroom.dac_content_ring.DAC_CONTENT_RING_FILE` and by
+/// Mirrored by `jasper.route.dac_content_ring.DAC_CONTENT_RING_FILE` and by
 /// `pcm.jts_ring_dac_content`'s `path` in
 /// `deploy/alsa/conf.d/63-jts-ring-dac-content.conf`; the three literals are
 /// pinned equal by `tests/test_dac_content_ring_platform.py`.

@@ -23,7 +23,7 @@ from .snapfifo import SNAPFIFO
 # at call time (``config.load_config`` / ``config.is_active_leader``), NOT
 # captured via ``from .config import ...``: a from-import binds a private
 # reference at import time, so if this module is imported while a test has
-# monkeypatched ``jasper.multiroom.config.load_config`` (the grouping-doctor
+# monkeypatched ``jasper.grouping.config.load_config`` (the grouping-doctor
 # tests do), the reference sticks to the stub past the monkeypatch teardown
 # (#1270). Call-time resolution honours both the patch and its teardown.
 

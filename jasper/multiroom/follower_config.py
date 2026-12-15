@@ -23,7 +23,7 @@ from jasper.active_speaker.graph_types import (
 from ..active_speaker.state_paths import baseline_config_path
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, camilla_statefile
 from jasper.platform.log_event import log_event
-from .config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from .role_stash import RoleStash
 from jasper.output.topology import OutputTopologyError
 
@@ -190,7 +190,7 @@ async def apply_prebuilt_follower_config(*, camilla_factory=_camilla) -> str:
     """
     from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
 
-    from .grouping_ring import GROUPING_RING_PCM
+    from jasper.route.grouping_ring import GROUPING_RING_PCM
 
     cam = camilla_factory()
     async with dsp_writer_lock(

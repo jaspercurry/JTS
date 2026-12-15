@@ -68,7 +68,7 @@ def test_grouping_config_is_read_once_per_registry_run(
     per run — the whole point of routing every consumer through
     ``evidence.grouping_config()`` instead of calling the reader directly.
     """
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     from jasper.cli import doctor
     from jasper.cli.doctor import _cli, _harness
 

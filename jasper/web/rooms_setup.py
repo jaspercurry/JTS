@@ -38,7 +38,7 @@ from ..platform import systemd
 from ..identity import reader as identity
 from ..control import household_credential
 from ..multiroom.airplay_latency import with_airplay_latency_fit
-from ..multiroom.config import TRIM_DB_MIN, TRIM_DB_MAX
+from ..grouping.config import TRIM_DB_MIN, TRIM_DB_MAX
 from ..multiroom.state import read_grouping_state
 from ..peering import config as peering_config
 from jasper.platform.log_event import log_event

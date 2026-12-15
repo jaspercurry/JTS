@@ -7,7 +7,7 @@
 A box may hold both ingress and return rings, so their identities differ.
 """
 
-from jasper.multiroom.aux_ring import AuxRing
+from jasper.route.aux_ring import AuxRing
 from jasper.route.ring_assets import RING_SHM_DIR
 
 DAC_CONTENT_RING = AuxRing(

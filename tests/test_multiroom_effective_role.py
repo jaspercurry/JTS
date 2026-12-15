@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.multiroom.config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from jasper.platform.boot_id import MAX_BOOT_ID_BYTES, read_current_boot_id
-from jasper.multiroom.effective_role import (
+from jasper.grouping.effective_role import (
     effective_follower_leader_addr,
     effective_local_sources_park_reason,
     grouping_request_fingerprint,
@@ -245,7 +245,7 @@ def test_default_authorization_path_rejects_group_writable_parent(
     tmp_path,
     monkeypatch,
 ):
-    import jasper.multiroom.effective_role as effective_role
+    import jasper.grouping.effective_role as effective_role
 
     parent = tmp_path / "replaceable"
     parent.mkdir()
@@ -262,7 +262,7 @@ def test_default_authorization_path_rejects_untrusted_final_inode(
     tmp_path,
     monkeypatch,
 ):
-    import jasper.multiroom.effective_role as effective_role
+    import jasper.grouping.effective_role as effective_role
 
     parent = tmp_path / "trusted-parent"
     parent.mkdir()
@@ -289,7 +289,7 @@ def test_default_authorization_path_rejects_non_root_final_owner(
     tmp_path,
     monkeypatch,
 ):
-    import jasper.multiroom.effective_role as effective_role
+    import jasper.grouping.effective_role as effective_role
 
     parent = tmp_path / "trusted-parent"
     parent.mkdir()

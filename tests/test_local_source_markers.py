@@ -9,13 +9,13 @@ from types import SimpleNamespace
 from jasper.local_sources.registry import local_source_lifecycles
 from jasper.local_sources import markers
 from jasper.local_sources.music_sources import Source
-from jasper.multiroom.config import (
+from jasper.grouping.config import (
     DEFAULT_BUFFER_MS,
     DEFAULT_CODEC,
     LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER,
     GroupingConfig,
 )
-from jasper.multiroom.effective_role import (
+from jasper.grouping.effective_role import (
     effective_local_sources_park_reason,
     grouping_request_fingerprint,
 )
