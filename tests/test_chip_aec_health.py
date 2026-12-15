@@ -5,7 +5,7 @@
 import pytest
 
 from jasper.chip_aec import health as health
-from jasper.runtime_config.audio_profile_state import (
+from jasper.aec.audio_profile_state import (
     MicProbe, build_audio_profile_status, runtime_env_from_mapping,
 )
 

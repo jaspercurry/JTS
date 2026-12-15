@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from jasper.voice.audio_buffer import AudioBuffer, InputFrame
-from jasper.platform.dsp_numpy import resample_poly
+from jasper.aec.dsp_numpy import resample_poly
 from jasper.voice.mic_presence import read_mic_presence
-from jasper.service_state import wake_ports
+from jasper.aec import wake_ports
 
 # `sounddevice` (PortAudio bindings) is a Pi-side dep absent from the dev venv,
 # so the two places that open a stream import it lazily and this module stays

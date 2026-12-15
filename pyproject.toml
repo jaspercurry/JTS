@@ -318,7 +318,7 @@ layers = [
   "runtime",
   "volume",
   "audio_control",
-  "aec : runtime_config",
+  "aec",
   "service_state",
   "route",
   "camilla",
@@ -355,7 +355,7 @@ type = "layers"
 containers = ["jasper.service_state"]
 exhaustive = true
 layers = [
-  "google_oauth : home_assistant : spotify_oauth : volume_persistence : wake_ports : accounts : aec_ready : google_creds : location_state : mic_mute_persistence : source_events : spotify_router : spotify_routing : timers : usage : weather",
+  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : location_state : source_events : spotify_router : spotify_routing : timers : usage : weather",
   "oauth_redirect",
 ]
 
@@ -470,5 +470,5 @@ exhaustive = true
 layers = [
   "restart_broker",
   "flight_recorder : logging_setup : boot_id",
-  "atomic_io : backoff : biquad : debug_mode : dsp_numpy : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : status_types : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : watchdog",
+  "atomic_io : backoff : biquad : debug_mode : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : status_types : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : watchdog",
 ]

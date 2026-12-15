@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.platform.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
+from jasper.aec.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
 
 REF_RATE = 48_000
 MIC_RATE = 16_000

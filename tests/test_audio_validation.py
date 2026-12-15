@@ -14,7 +14,7 @@ from jasper.audio_resources import audio_validation_artifacts as artifacts
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_STALE_SEC
 from jasper.audio_control import audio_validation_hardware_checks
 from jasper.audio_control.audio_validation_readiness import _bridge_stats_check
-from jasper.runtime_config.audio_profile_state import MicProbe
+from jasper.aec.audio_profile_state import MicProbe
 from jasper.audio_routes.audio_validation_route import route_live_state_issues
 from tests.audio_validation_fixtures import (
     _active_chip_inputs,

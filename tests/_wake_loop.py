@@ -15,7 +15,7 @@ from jasper.voice.conversation_history import ConversationStore
 from jasper.voice.catalog import InterruptReconcile
 from jasper.voice.wake_detect import CAPTURE_RING_FRAMES, LegRuntime
 from jasper.voice.wake_loop import WakeEventStore, WakeLoop
-from jasper.service_state.wake_ports import ON_LEG
+from jasper.aec.wake_ports import ON_LEG
 from tests._playout import FakeTts
 
 # Sentinel for `wake_loop_for_tests` constructor-time knobs, so a test can

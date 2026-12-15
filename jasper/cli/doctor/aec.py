@@ -9,8 +9,8 @@ import os
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, TypeGuard
-from jasper.service_state.aec_ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
-from jasper.runtime_config.audio_profile_state import (
+from jasper.aec.ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
+from jasper.aec.audio_profile_state import (
     MicProbe,
     PROFILE_DIRECT_MIC,
     RuntimeAecEnv,

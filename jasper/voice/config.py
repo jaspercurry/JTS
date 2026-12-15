@@ -51,7 +51,7 @@ from .input_policy import (
     normalize_openai_noise_reduction,
     validate_openai_noise_reduction,
 )
-from jasper.service_state.wake_ports import DEFAULT_AEC_ON_PORT, DEFAULT_AEC_UDP_HOST
+from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT, DEFAULT_AEC_UDP_HOST
 from jasper.voice.wake_events import (
     DEFAULT_MAX_AUDIO_BYTES as DEFAULT_WAKE_EVENTS_MAX_AUDIO_BYTES,
 )
@@ -659,7 +659,8 @@ class Config:
 
     @classmethod
     def from_env(cls) -> "Config":
-        from jasper.service_state import mic_mute_persistence, timers  # lazy: keep config imports light
+        from jasper.mics import mute_persistence  # lazy: keep config imports light
+        from jasper.service_state import timers  # lazy: keep config imports light
         from ..peering import config as peering_config  # lazy: keep config imports light
 
         # No default — the user MUST pick a provider via the wizard at
@@ -719,7 +720,7 @@ class Config:
             weather_units=_env(WEATHER_UNITS_ENV, "celsius"),
             **_parse_home_assistant_env(),
             **_parse_volume_env(),
-            **_parse_control_env(mic_mute_persistence, peering_config),
+            **_parse_control_env(mute_persistence, peering_config),
         ))
 
     @property

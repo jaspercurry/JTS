@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from jasper.service_state import aec_ready
+from jasper.aec import ready as aec_ready
 from tests.systemd_unit_helpers import (
     value_for as _value_for,
     values_for as _values_for,

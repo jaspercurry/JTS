@@ -16,7 +16,7 @@ from pathlib import Path
 
 from jasper.aec.bridge_config import OUTPUTD_REF_UDP_PORT
 from jasper.aec.reconcile.observe import card_id, observe
-from jasper.service_state.aec_ready import aec_bridge_ready_marker_path
+from jasper.aec.ready import aec_bridge_ready_marker_path
 from jasper.platform.atomic_io import atomic_write_json, locked_upsert_env_file
 from jasper.chip_aec.health import (
     ACTION_KEY, ACTION_WAIT_FOR_OUTPUTD, STATUS_DISCLOSED_STALE, STATUS_KEY, STATUS_READY,

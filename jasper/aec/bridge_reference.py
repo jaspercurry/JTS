@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from jasper.platform.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
+from jasper.aec.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
 from jasper.aec.bridge_capture import FRAME_SAMPLES, SAMPLE_RATE
 from jasper.aec.bridge_telemetry import (
     DropLogDebouncer,

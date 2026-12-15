@@ -12,7 +12,7 @@ import pytest
 
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_SCHEMA_VERSION, BRIDGE_STATS_STALE_SEC
 from jasper.chip_aec import health as chip_aec_health
-from jasper.runtime_config.audio_profile_state import MicProbe, RuntimeAecEnv
+from jasper.aec.audio_profile_state import MicProbe, RuntimeAecEnv
 from jasper.cli.doctor import _evidence, aec
 
 from .doctor_test_support import _stub_unit_active_states

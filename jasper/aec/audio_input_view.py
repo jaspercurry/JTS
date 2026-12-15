@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from jasper.runtime_config.audio_profile_state import (
+from jasper.aec.audio_profile_state import (
     PROFILE_DIRECT_MIC,
     PROFILE_XVF_CHIP_AEC,
 )

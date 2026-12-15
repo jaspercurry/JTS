@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone
 
 from jasper.output import dac
-from jasper.runtime_config.audio_profile_state import MicProbe
+from jasper.aec.audio_profile_state import MicProbe
 
 
 NOW = datetime(2026, 6, 1, 16, 0, tzinfo=timezone.utc)
