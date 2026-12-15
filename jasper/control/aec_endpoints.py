@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 from ..chip_aec import record as commission_record
 from ..aec.bridge_telemetry import bridge_stats_freshness, read_bridge_stats
-from jasper.runtime_config.audio_profile_state import (
+from jasper.aec.audio_profile_state import (
     audio_profile_status,
     probe_xvf_mic,
     runtime_env_from_mapping,

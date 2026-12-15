@@ -16,8 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.service_state.wake_ports import DEFAULT_AEC_ON_PORT
-from jasper.service_state.aec_ready import read_aec_bridge_ready
+from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT
+from jasper.aec.ready import read_aec_bridge_ready
 from jasper.aec.reconcile.runtime import VOICE_IRRELEVANT_ENV_KEYS
 from jasper.aec.reconcile import runtime as reconcile_runtime
 from jasper.chip_aec import health as chip_aec_health

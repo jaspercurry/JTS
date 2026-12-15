@@ -10,7 +10,7 @@ import logging
 import os
 from pathlib import Path
 
-from jasper.service_state.wake_ports import (
+from jasper.aec.wake_ports import (
     DEFAULT_AEC_ON_PORT,
     DEFAULT_AEC_UDP_HOST as OUT_HOST,
 )

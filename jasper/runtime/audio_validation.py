@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from jasper.audio_resources import audio_validation_artifacts as artifacts
-from jasper.runtime_config.audio_profile_state import (
+from jasper.aec.audio_profile_state import (
     PROFILE_XVF_CHIP_AEC as CHIP_AEC_PROFILE,
     MicProbe,
     build_audio_profile_status,

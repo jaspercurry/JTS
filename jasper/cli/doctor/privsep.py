@@ -37,7 +37,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from jasper.voice import conversation_history
-from jasper.service_state import mic_mute_persistence
+from jasper.mics import mute_persistence
 from jasper.playback_state import mux_mode_persistence
 from ...active_speaker.design_draft import DEFAULT_DESIGN_DRAFT_PATH
 from ...sound.profile import PROFILE_PATH
@@ -232,7 +232,7 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             # repeated here.
             TOOL_STATE_ENV_PATH,
             VOICE_PROVIDER_ENV_PATH,
-            mic_mute_persistence.DEFAULT_PATH,
+            mute_persistence.DEFAULT_PATH,
         ),
     ),
     # jasper-input's one on-disk read is the accessory reconciler's adapter

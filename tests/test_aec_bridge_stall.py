@@ -36,7 +36,7 @@ from jasper.mics import xvf3800
 from tests._playout import FakeTts
 from tests.test_voice_input_gate import _ParkCues
 
-from jasper.service_state.wake_ports import DEFAULT_AEC_ON_PORT as OUT_PORT
+from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT as OUT_PORT
 PLAN = xvf3800.SQUARE_FIXED_150_210_PLAN
 
 

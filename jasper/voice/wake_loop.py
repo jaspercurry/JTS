@@ -69,7 +69,7 @@ from .assistant_output import (
 )
 from .output_gate import AssistantOutputGate
 from jasper.volume.volume_coordinator import VolumeCoordinator
-from jasper.service_state.mic_mute_persistence import read_mic_muted, write_mic_muted
+from jasper.mics.mute_persistence import read_mic_muted, write_mic_muted
 
 logger = logging.getLogger(__name__)
 EX_CONFIG_EXIT = 78
