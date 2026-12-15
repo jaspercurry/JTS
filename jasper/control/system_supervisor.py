@@ -71,7 +71,7 @@ from jasper.platform.log_event import log_event
 
 from jasper.platform.atomic_io import atomic_write_text, read_json_mapping
 from jasper.platform.systemd_probe import async_unit_probe
-from . import restart_broker
+from . import reboot_record, restart_broker
 from .supervisor_runtime import (
     run_supervisor_loop,
     snapshot_or_disabled,
@@ -240,6 +240,7 @@ class SystemSupervisor:
             return
         self.last_reboot_at = now
         _write_reboot_state(self._reboot_state_path, now)
+        reboot_record.write(reboot_record.CAUSE_SUPERVISOR, failed_probe)
         self.reboot_count += 1
         self.consecutive_failures = 0
         log_event(
@@ -253,6 +254,7 @@ class SystemSupervisor:
         try:
             await self.reboot_system()
         except Exception:  # noqa: BLE001
+            reboot_record.clear()
             log_event(
                 logger,
                 "system_supervisor.reboot_failed",

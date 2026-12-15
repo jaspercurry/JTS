@@ -48,6 +48,7 @@ from jasper.platform.service_units import CAMILLA_SERVICE, JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
 from .. import camilla_topology_gate_state
 from .. import debug_control
+from .. import reboot_record
 from .. import restart_broker
 from .. import state_aggregate
 from .. import transport_eligibility
@@ -729,10 +730,12 @@ class SystemRoutes(ControlHandlerMixin):
             client=self.address_string(),
         )
         if action in ("reboot", "poweroff"):
+            reboot_record.write(reboot_record.CAUSE_REQUESTED, action)
             result = restart_broker.manage_units(
                 verb=action, reason=action,
             )
             if not result.get("ok"):
+                reboot_record.clear()
                 self._send_refused(
                     error=f"The {action} could not be scheduled.",
                     code="system_restart_failed",

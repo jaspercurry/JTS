@@ -13,6 +13,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Mapping
+from dataclasses import asdict
 from typing import Any, Callable, Sequence, TypeVar
 
 from jasper.playback_state import librespot_state
@@ -47,6 +48,8 @@ from . import (
     grouping_supervisor,
     ha_status_cache,
     measurement_hold,
+    park_record,
+    reboot_record,
     shairport_supervisor,
     system_supervisor,
 )
@@ -64,7 +67,7 @@ _CAMILLA_PROBE_TIMEOUT_SEC = 2.0
 
 # Bump when the key sets pinned in tests/test_wire_contracts.py change shape,
 # so a consumer can branch on the number instead of probing for keys.
-STATE_SCHEMA_VERSION = 6
+STATE_SCHEMA_VERSION = 7
 
 # One deadline for the whole payload: the daemon fan-out and every section
 # read spend from it. NOT a latency control — the normal path finishes well
@@ -613,6 +616,7 @@ async def get_state(
     from jasper.audio_control.mic_presence import read_mic_presence  # lazy: import cost, jasper.voice.* stays off control startup
 
     mic_presence = read_mic_presence()
+    counts = park_record.recovery_counts()
     return {
         "schema_version": STATE_SCHEMA_VERSION,
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
@@ -665,10 +669,12 @@ async def get_state(
         # Final-output owner; jasper-doctor owns the actionable failure.
         "outputd": outputd,
         "source_selection": mux,
-        # The three supervisors this process runs, and nothing else: every
-        # other resilience fact has a module of its own that jasper-doctor
-        # reads directly (ADR-0270).
+        # The three supervisors this process runs, plus the open parks, the
+        # recovery counts and the cause of the last boot (ADR-0487 decision 9).
         "resilience": {
+            "open_parks": [asdict(park) for park in park_record.open_parks()],
+            "counts": None if counts is None else asdict(counts),
+            "last_boot": asdict(reboot_record.read_last_boot()),
             "shairport": shairport_supervisor.snapshot(),
             # Bonded-member runtime liveness: dac_content starvation watch
             # + snapcast binding read-repair. Not running when solo.
