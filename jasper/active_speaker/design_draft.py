@@ -22,7 +22,7 @@ from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.json_fields import CodedFieldError
 from jasper.platform.json_fields import utc_now_iso as _utc_now
 from jasper.output.topology import OutputTopology
-from jasper.platform.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
+from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
 from jasper.platform.paths import resolve_state_path
 from ._common import (
     DRIVER_CLASSES,

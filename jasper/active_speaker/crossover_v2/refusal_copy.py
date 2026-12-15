@@ -18,7 +18,7 @@ from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNRE
 from jasper.audio_measurement.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
-from jasper.platform.speaker_layout import MAIN_DRIVER_ROLES_BY_MODE, measurement_target_name, measurement_target_parts
+from jasper.output.speaker_layout import MAIN_DRIVER_ROLES_BY_MODE, measurement_target_name, measurement_target_parts
 
 logger = logging.getLogger(__name__)
 

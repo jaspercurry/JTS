@@ -32,7 +32,7 @@ from jasper.audio_measurement.excitation import NEAR_FIELD_SILENCE_S
 from jasper.audio_measurement.ramp import MAX_STEP_DB
 
 from jasper.audio_measurement.branch_program import build_branch_program
-from jasper.platform.speaker_layout import measurement_target_parts
+from jasper.output.speaker_layout import measurement_target_parts
 
 from .measure_spec import branch_channels_for, solo_target
 from .journey import PHASE_CHECK

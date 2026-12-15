@@ -8,7 +8,7 @@ from typing import Any, Collection, Mapping, Sequence
 
 from jasper.camilla.emit import CHANNEL_SELECT_MIXER, emit_mixer, mono_sum_sources
 from jasper.fanin.coupling import RING_A_CHANNELS
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 
 from ..camilla_names import (
     bass_management_hp_name,

@@ -32,7 +32,7 @@ from .refusal_copy import (
     driver_sensitivity_undeclared_message,
 )
 from jasper.output.topology import topology_is_subless_passive_mains
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 from jasper.active_speaker._common import BASELINE_TOPOLOGY_CHANGED
 from jasper.active_speaker.design_inputs import declared_by_target
 from jasper.active_speaker.playback_route import resolve_active_playback_device
