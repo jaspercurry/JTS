@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from jasper.control import audio_health_sampler, audio_signal_path
@@ -114,6 +116,27 @@ def test_mux_outage_is_unknown_and_preserves_the_observed_session() -> None:
     idle = sampler.snapshot()
     assert idle["overall"]["status"] == "idle"
     assert idle["current_stream"] is None
+
+
+@pytest.mark.parametrize("error", [ConnectionRefusedError, FileNotFoundError, TimeoutError])
+def test_mux_socket_away_is_unknown_without_a_traceback(
+    error: type[OSError], caplog: pytest.LogCaptureFixture,
+) -> None:
+    def away() -> None:
+        raise error()
+
+    sampler = AudioHealthSampler(
+        airplay_sampler=_FakeAirPlay([_airplay(selected="usbsink", ladder="l0_locked")]),
+        outputd_probe=_outputd,
+        mux_probe=away,
+        route_probe=_route,
+        time_fn=lambda: 1000.0,
+    )
+    with caplog.at_level(logging.DEBUG):
+        sampler._tick()
+
+    assert sampler.snapshot()["current_incident"]["key"] == "monitor.mux_status_unavailable"
+    assert not [r for r in caplog.records if r.exc_info]
 
 
 def test_mux_outage_preserves_ongoing_source_incident_identity() -> None:
