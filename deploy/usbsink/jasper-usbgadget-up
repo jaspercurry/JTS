@@ -238,7 +238,7 @@ if [[ "${WANT_AUDIO}" == "1" ]]; then
     # WHAT: min=-12800 (-50 dB = -50*256), max=0 (0 dB), res=256 (1 dB step).
     # Bind-time validity requires (max-min) % res == 0: 12800 % 256 == 0 (50
     # steps). These are the codification of the range contract; the SINGLE
-    # source of truth is jasper/usbsink/volume_bridge.py's
+    # source of truth is jasper/volume/volume_bridge.py's
     # USBSINK_VOLUME_DB_{MIN,MAX}/STEP_DB constants, and a contract test in
     # tests/test_usbsink_volume_bridge.py pins these literals to round(const*256)
     # so bash and Python can't drift. The read side (_raw_to_pct) normalizes

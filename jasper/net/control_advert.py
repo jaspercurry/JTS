@@ -2,51 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Render and install the Avahi service file for `_jasper-control._tcp`.
+"""Render and install the always-on Avahi advert for `_jasper-control._tcp`.
 
-Avahi (the system mDNS-SD daemon installed on Pi OS by default) is the
-only mDNS responder on the host. This module renders the always-on
-`_jasper-control._tcp` advert from a template, substituting the
-speaker's user-facing display name (jasper/identity/speaker_name.py) into a
-`name=` TXT record so the /sound/pair/ directory shows the same friendly
-name peers see on Spotify / AirPlay / Bluetooth / USB.
-
-The render+guard+atomic-write body is the shared implementation in
-jasper/net/avahi_service.py (`render_service`); this module owns only the
-control-advert specifics layered on top, which mirror
-jasper/peering/avahi.py's shape with three deliberate differences:
-
-  1. The advert is ALWAYS on. `_jasper-control._tcp` is the discovery
-     surface used by room management and LAN automation. There is no
-     `uninstall()` — the rendered file must
-     always exist.
-
-  2. The substituted value is a FREE-FORM user name, so it is
-     XML-escaped before substitution. Avahi parses each *.service file
-     as a single <service-group>; one malformed character (`&`, `<`,
-     `>`) would make Avahi reject the whole group, taking
-     `_jasper-control._tcp` offline and breaking discovery. The escaping
-     is done by ``render_service(..., escape=True)``. peering/avahi.py's
-     values are constrained (UUID / controlled room/primary), so the
-     escape is byte-identical there; the name is not.
-
-  3. The change to the service file vs. the historical static one is
-     purely additive — same <service>/<type>/<port>, plus the one
-     `name=` TXT record — existing type-and-address consumers are
-     unaffected.
-
-The template at `/etc/jasper/avahi-templates/jasper-control.service` is
-installed by `deploy/install.sh`. It lives OUTSIDE /etc/avahi/services
-so Avahi doesn't try to parse its `__SPEAKER_NAME__` placeholder as XML.
-At runtime, this module substitutes the escaped name and atomic-writes
-the rendered file to `/etc/avahi/services/jasper-control.service`. Avahi
-picks up the change on its own via inotify.
-
-Every failure is fail-soft. A missing/unreadable template, stray placeholder,
-or write failure logs and returns ``False``. ``render_control_advert`` NEVER
-raises into the caller — /speaker save and deploy/install.sh must not break
-because mDNS could not be re-rendered. A later /speaker apply or
-deploy/install render is the retry path.
+The advert has no uninstall: room management and LAN automation discover the
+speaker through it, so the file must always exist. Its ``name=`` TXT record is
+the user's free-form speaker name, which ``render_service`` XML-escapes.
+Rendering never raises; a later /speaker apply or install render is the retry.
 """
 
 from __future__ import annotations

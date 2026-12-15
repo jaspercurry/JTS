@@ -15,7 +15,7 @@ from typing import get_args, get_origin, get_type_hints, is_typeddict
 import pytest
 
 from jasper import mux as mux_module
-from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+from jasper.volume.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
 from jasper.platform.status_socket import FaninStatus, OutputdStatus
 from jasper.aec.chip_init import RECENT_WRITES_KEY, _reference_writes

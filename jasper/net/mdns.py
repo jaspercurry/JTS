@@ -2,40 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One-shot mDNS-SD browse primitive — the single place JTS resolves a
-service type into the live set of instances on the LAN.
+"""One-shot mDNS-SD browse primitive: one service type to its live LAN instances.
 
-It owns the `AsyncZeroconf` browse + resolve + TXT/address parse mechanics
-(IPv4-only zeroconf, the Added/Updated name collection, the
-`AsyncServiceInfo.async_request` with a 3 s timeout, the
-`parsed_scoped_addresses()`/`parsed_addresses()` fallback, the
-UTF-8-with-replacement TXT decode). The caller-specific bits stay with the
-caller:
-
-  - Display-label derivation (TXT `name=` vs SRV host vs stripped instance
-    name) is rooms-display policy — it stays in `rooms_peers`.
-  - Self-filtering, port defaulting, and the TTL cache are likewise the
-    caller's concern.
-
-So this module returns the *raw, parsed* mDNS facts — full instance name,
-SRV target host, every resolved address, the port from the SRV record, and
-the decoded TXT dict — and lets each consumer apply its own policy.
-
-Fail-soft by construction: `browse_once` never raises. Any failure (no
-zeroconf installed, a multicast error, a single instance failing to
-resolve) degrades to dropping that entry, and a total failure degrades to
-`[]`. The `zeroconf` import is lazy so importing this module stays cheap
-when no browse is performed.
-
-`browse_once` is deliberately NOT used by every mDNS consumer (so the
-boundary's scope is explicit):
-
-  - `jasper/identity/speaker_name_discovery.py` — needs NAMES-ONLY across MULTIPLE
-    service types and must INCLUDE instances that don't resolve to an
-    address (a name conflict is real even with no A record). `browse_once`
-    is single-type and drops address-less instances, the opposite of what a
-    name-collision check needs. It does reuse this module's `instance_label`
-    for the shared name-decode step.
+Returns raw parsed facts; display labels, self-filtering and caching are the
+caller's policy. ``browse_once`` never raises and drops instances that do not
+resolve to an address, so the speaker-name collision check browses on its own
+(a name conflict is real without an A record). ``zeroconf`` is imported lazily.
 """
 from __future__ import annotations
 

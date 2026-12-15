@@ -2,54 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-control's copy of the open measurement window — the third lease.
+"""jasper-control's process-scoped copy of the open measurement window (the third lease).
 
-``jasper.runtime.measurement_window.measurement_window()`` is the one writer of
-"a measurement is live". It already holds two self-expiring copies of that
-fact — jasper-voice's ``_measurement_active`` and jasper-mux's diagnostic-gate
-lease — and this module is the third: the copy jasper-control needs so it can stop
-any volume change against the fader a measurement is holding — a host moving
-its USB slider, the landing page, a HID knob. The measurement OWNS that fader
-while the hold is live (it drives camilla's main_volume directly and never
-writes the persistence file, so no persisted level says where the fader
-sits). Mute stays open as the emergency door; any other level write,
-including unmute, is refused while the hold is live.
-
-Why the fact has to live HERE and not in the volume coordinator:
-``jasper.control.volume_ops.with_coordinator`` builds a **fresh**
-``VolumeCoordinator`` per HTTP request and disposes it in ``finally``, so no
-in-memory measurement state can survive between two requests there. This
-module is process-scoped instead — the same lifetime as jasper-control
-itself, and the same shape as
-``handlers.grouping._grouping_reconciler_kick_coalescer``.
-The volume coordinator only reads the hold, through
-:func:`read_measurement_hold`, before a reconcile write that would raise the
-fader (ADR-0368).
-
-Contract:
-
-* One hold at a time, **owner-scoped**. A second owner's acquire is refused
-  (the route turns that into a 409 naming the incumbent), which is what makes
-  this the cross-process mutex ``measurement_window``'s in-process
-  ``_window_active`` flag cannot be.
-* Acquire is **idempotent for the incumbent** and doubles as renew — the same
-  shape as jasper-mux's ``TEST_SELECT``, so the window's refresh loop simply
-  re-issues it. The registrar still distinguishes the two in its logs
-  (``hold_acquired`` vs ``hold_renewed``).
-* The hold **self-expires** after :data:`MEASUREMENT_HOLD_TTL_SEC`. There is no
-  reaper: expiry is evaluated lazily on every read, so a holder that is
-  ``kill -9``'d frees the speaker with no process surviving to clean up. The
-  window renews every ``measurement_window.MEASUREMENT_LEASE_REFRESH_SEC``
-  (60 s), which leaves room for one failed renewal plus a retry inside the
-  120 s TTL;
-  ``tests/test_measurement_hold.py`` pins that arithmetic.
-* Nothing is persisted. A reboot mid-measurement drops every copy, which is
-  the intended crash-safety property — see the design brief's §4. Closing the
-  ``<= 60 s`` restart hole (a jasper-control restart drops its copy until the
-  next renewal) needs a ``/run`` deadline file and is deliberately deferred.
-
-Modes: only the modes whose behaviour is implemented are accepted. Today that
-is ``gate`` alone — voice keeps running and drops mic frames in-process.
+While a hold is live, every volume level write is refused; mute stays open as
+the emergency door. It lives here, not in the volume coordinator, because a
+coordinator lives for one HTTP request. One owner at a time; acquire renews.
+The hold expires lazily after the TTL, so a killed holder frees the speaker.
+Nothing persists: a reboot drops the hold. See ADR-0305 and ADR-0368.
 """
 from __future__ import annotations
 
@@ -325,7 +284,7 @@ class MeasurementHold:
         repetition is not. The declined caller is the USB volume bridge, which
         re-presents the host's slider on a backoff schedule for as long as the
         decline lasts — up to ~720 posts/hour against the bridge's 5 s ceiling
-        (``usbsink.volume_bridge.POST_RETRY_CEILING_SEC``), i.e. ~360 lines in
+        (``volume.volume_bridge.POST_RETRY_CEILING_SEC``), i.e. ~360 lines in
         one 30-minute measurement, which is this feature's ORDINARY case rather
         than an edge one. Logging every one at INFO would re-create the journal
         spam #2791 removed one commit earlier. The count is not lost: the

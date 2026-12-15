@@ -2,42 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Voice input (microphone) presence marker — shared reader.
+"""Voice input (microphone) presence marker: the shared reader.
 
-`jasper-aec-reconcile` is the single *writer* of a persistent negative
-marker meaning "no usable voice input; jasper-voice is intentionally
-parked." Usable voice input is an OR of two independently-owned facts,
-and the marker is the AND of their absences:
-
-- a **local** microphone, resolved by `jasper-aec-reconcile` itself;
-- an **accessory** microphone, published as `JASPER_MANUAL_MIC_SOURCES`
-  (`jasper.accessories.mic_env`).
-
-The reconciler reads the accessory owner's *published file*, never BlueZ
-(issue #2205). `ConditionPathExists` cannot express an AND, which is why
-this is one marker computed before a single write, not two.
-
-**This is a start gate, not a runtime guarantee, and it cannot say WHICH
-half answered.** Its absence does not distinguish "local mic present" from
-"no local mic, but a remote is paired" — for that, the reconciler publishes
-``JASPER_LOCAL_MIC_PRESENT`` (``1`` / ``0`` / ``unknown``) separately, read
-by ``Config.local_mic_present``. Do not recover that fact from this
-marker, and nothing derived from it may claim voice *is running* on the
-accessory — this file only knows about starting.
-
-Consumed read-only by `jasper-voice.service` (``ConditionPathExists=!
-<marker>``), `jasper-doctor` (reports the parked state as expected idle),
-and `/state` (``voice.parked_no_mic``).
-
-Negative polarity fails **open**: voice runs unless the reconciler
-positively said otherwise. It lives in ``/var/lib/jasper`` (persistent,
-not ``/run``) so a no-input box is gated from boot's first instant.
-
-The accessory OR preserves the cold-boot property: a box with no input at all
-still carries the marker from its last reconcile and is gated at instant
-zero, while a box whose accessory satisfies the gate boots with it open. A
-pairing change made while the box was off converges on the first accessory
-reconcile of the next boot, without a reboot.
+The reconciler writes one negative marker (no local AND no accessory mic),
+because ``ConditionPathExists`` cannot express an AND. It is a start gate only:
+it cannot say which half answered (read ``JASPER_LOCAL_MIC_PRESENT`` for that)
+or that voice runs. It fails open, and lives in ``/var/lib/jasper``, not
+``/run``, so a no-input box is gated from the first instant of boot. See ADR-0139.
 """
 from __future__ import annotations
 

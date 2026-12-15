@@ -97,7 +97,7 @@ def wizard_harness_fixture(monkeypatch):
     monkeypatch.setattr(
         correction_setup, "_recover_crossover_state", lambda: None
     )
-    from jasper.audio_control import volume_process
+    from jasper.volume import volume_process
 
     monkeypatch.setattr(
         volume_process,

@@ -26,7 +26,7 @@ from jasper.runtime_config.assistant_loudness import (
     active_voice_identity,
     tts_envelope_lufs_for_level,
 )
-from jasper.audio_control.assistant_volume import resolved_route_consumes_volume_context
+from jasper.volume.assistant_volume import resolved_route_consumes_volume_context
 from jasper.runtime.tts_playout import TtsPlayout
 from .config import Config
 from ..cues import AudioCueManager, registry
@@ -37,7 +37,7 @@ from ..cues.manager import (
     wait_tts_drained_owned,
 )
 from jasper.service_state.tts_routing import resolve_tts_routing_snapshot
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_coordinator import VolumeCoordinator
 from ._tasks import await_cleanup_owned, capture_cleanup_error, run_cleanup_phases
 from .earcons import (
     generate_listening_chirp,

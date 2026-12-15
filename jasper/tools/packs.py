@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from jasper.audio_control.renderer import RendererClient
     from jasper.service_state.spotify_router import Router
     from jasper.service_state.timers import TimerScheduler
-    from jasper.audio_control.volume_coordinator import VolumeCoordinator
+    from jasper.volume.volume_coordinator import VolumeCoordinator
     from jasper.service_state.wake_events import WakeEventStore
     from jasper.service_state.weather import WeatherClient
     from . import Tool, ToolRegistry, UntrustedContentMonitor

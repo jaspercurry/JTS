@@ -4,48 +4,11 @@
 
 """Runtime liveness supervisor for a bonded multiroom member.
 
-The grouping reconciler converges a bond at RECONCILE TIME (boot,
-wizard save, deploy). This supervisor closes the runtime gap between
-reconciles: both silence classes below can leave every systemd unit green:
-
-  1. **Round-trip starvation.** The member's snapclient stops feeding
-     the dac-content return ring (process gone, wedged, or the
-     dac_content lane never armed because a reconcile failed).
-     outputd's per-period fallback keeps the DAC fed with silence —
-     correct for a transient, but a SUSTAINED fallback means the
-     speaker plays no music indefinitely (inv-B). Detection: outputd's
-     STATUS `dac_content.serving_fifo`. Repair: kick the reconciler —
-     the designed convergence engine (units, env, camilla config,
-     stream binding) — rate-limited so a non-converging failure makes
-     bounded noise instead of a restart storm.
-
-  2. **Binding drift** (leader only). Snapcast PERSISTS group→stream
-     bindings in server.json, and any snapcast app on the LAN can
-     rebind a group at runtime; a group bound elsewhere receives no
-     chunks while snapclient faithfully plays the silence. The
-     reconciler pins bindings at reconcile time;
-     `ensure_groups_on_stream` re-run on every poll makes that pin
-     continuous. The pin IS the repair — no kick needed, and a healthy
-     poll costs one loopback RPC (~1 ms).
-
-Starvation watch applies when the saved topology permits the dac-content
-round-trip. Binding repair runs on every leader. See #4860.
-
-No active-session gate, deliberately: a starved lane means no music is
-reaching the DAC, so there is nothing to disrupt, and the kick is a
-near-no-op on a converged system (compare-before-write env, idempotent
-unit plan, idempotent pin). A follower whose leader is powered off
-will kick once per rate-limit window indefinitely — harmless, and the
-bond IS degraded; /rooms and the doctor carry the user-facing story.
-
-Out of scope (deferred until a real non-converging shape is observed):
-auto-unwind to solo. Tearing down a bond the user explicitly created
-is a judgment call we don't make from a 30 s poll; disband stays one
-tap away on /rooms.
-
-The supervisor runs only while this speaker is an active bond member:
-a solo speaker schedules nothing. jasper-control is the only writer of
-grouping.env, so it re-syncs the supervisor at start and after each write.
+It catches two silences that leave every unit green: a sustained outputd
+silence fallback on the dac-content ring (repair: a rate-limited reconciler
+kick) and, on a leader, a snapcast group rebound to another stream (repair:
+re-pin on every poll). No session gate: a starved lane plays no music. It
+never unwinds a bond to solo. See issue #4860.
 """
 from __future__ import annotations
 
