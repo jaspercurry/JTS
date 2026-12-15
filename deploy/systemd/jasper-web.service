@@ -133,7 +133,7 @@ SystemCallFilter=@system-service
 # lands group-writable (0660), not 0644. Mirrors jasper-voice/-mux/-control.
 UMask=0007
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon
 OOMScoreAdjust=200
 
 # Hardening — this process needs to read /etc/jasper/jasper.env,

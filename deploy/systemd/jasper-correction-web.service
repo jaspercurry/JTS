@@ -39,7 +39,7 @@ User=jasper-web
 Group=jasper
 SupplementaryGroups=audio jts-ring
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py. The correction-lane aplay children
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon. The correction-lane aplay children
 # inherit this +200, and that is the intended victim ordering: a measurement
 # pass dies before the daemons that keep music playing.
 OOMScoreAdjust=200
