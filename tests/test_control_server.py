@@ -543,7 +543,7 @@ def _peering_env(monkeypatch):
     """Stub peering config, reset `_peering_task` around the test, and hand
     back the modules so the test can install its own FakePeeringDaemon on
     `peering_daemon_mod.PeeringDaemon`."""
-    import jasper.control.handlers.peering as srv_mod
+    import jasper.control.peering_supervisor as srv_mod
     import jasper.peering as peering_pkg
     import jasper.peering.daemon as peering_daemon_mod
 
