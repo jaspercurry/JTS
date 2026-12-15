@@ -117,12 +117,5 @@ class _CitiBike:
         ) is True
         return citibike.CitiBikeClient(saved_stations=stations, ebike_only=ebike_only)
 
-    def make_tools(self, client: object):
-        from ...tools.citibike import make_citibike_tools  # lazy: import cost
-
-        if not isinstance(client, citibike.CitiBikeClient):
-            raise TypeError(f"not a CitiBikeClient: {type(client).__name__}")
-        return make_citibike_tools(client)
-
 
 PROVIDER = _CitiBike()

@@ -109,10 +109,5 @@ class _NycSubway:
             station_id, env.get("JASPER_SUBWAY_DEFAULT_DIRECTION", ""),
         )
 
-    def make_tools(self, client: object):
-        from ...tools.subway import make_subway_tools  # lazy
-
-        return make_subway_tools(client)
-
 
 PROVIDER = _NycSubway()
