@@ -36,6 +36,7 @@ from ...aec.bridge_config import (
 )
 from ...aec.bridge_telemetry import (
     BRIDGE_STATS_SCHEMA_VERSION,
+    BRIDGE_STATS_STALE_SEC,
     RMS_LOG_INTERVAL_SEC,
     RMS_WINDOW_HISTORY,
     bridge_stats_freshness,
@@ -684,7 +685,7 @@ def _assess_aec_reference_input_from_stats(
     if freshness.state == "stale":
         return fail_contract(
             f"stats writer has not advanced for {snapshot_age_sec:.2f}s "
-            f"(limit {freshness.stale_sec:g}s)",
+            f"(limit {BRIDGE_STATS_STALE_SEC:g}s)",
             REASON_REF_STATS_WRITER_STALE,
         )
 

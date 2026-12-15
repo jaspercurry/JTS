@@ -79,7 +79,6 @@ class BridgeStatsFreshness:
 
     state: Literal["fresh", "stale", "absent", "unreadable"]
     age_sec: float | None
-    stale_sec: float = BRIDGE_STATS_STALE_SEC
 
 
 def bridge_stats_freshness(

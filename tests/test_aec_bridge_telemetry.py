@@ -326,4 +326,3 @@ def test_bridge_stats_freshness_judges_the_monotonic_stamp(stats, state, age_sec
     freshness = bridge_stats_freshness(stats, now_monotonic_sec=100.0)
 
     assert (freshness.state, freshness.age_sec) == (state, age_sec)
-    assert freshness.stale_sec == BRIDGE_STATS_STALE_SEC

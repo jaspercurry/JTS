@@ -262,6 +262,8 @@ def _bridge_stats_check(
         stats, time.monotonic() - (time.time() - now.timestamp()),
     )
     age_sec = freshness.age_sec
+    if age_sec is not None and age_sec < 0:  # sampled after `now` was taken
+        age_sec = 0.0
     queue_drops = counters.get("queue_drops")
     udp_drops = counters.get("udp_send_drops_by_leg")
     ref_starved = int(counters.get("ref_starved_frames", 0) or 0)
