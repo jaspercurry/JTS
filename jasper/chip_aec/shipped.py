@@ -4,7 +4,7 @@
 
 """Shipped chip-AEC alignment proofs, keyed by hardware class.
 
-Static data, IO-free like ``jasper.audio_hardware.dac``: each row banks the
+Static data, IO-free like ``jasper.output.dac``: each row banks the
 ``K`` and ``SYS_DELAY`` one commissioned box measured for a hardware class, so
 a fresh install on recognized hardware starts from that proof and discloses
 instead of parking on an absent artifact (ADR-0101, #2984).

@@ -29,7 +29,7 @@ import numpy as np
 from jasper.active_speaker.driver_protection import AUDIBLE_RAMP_STEP_DB
 from jasper.camilla.volume_latch import fader_matches
 from jasper.platform.atomic_io import atomic_write_json
-from jasper.audio_hardware import dac as dac_registry
+from jasper.output import dac as dac_registry
 from jasper.audio_measurement.correction_lane import run_correction_play
 from jasper.camilla.client import (
     MAIN_VOLUME_RAMP_SETTLE_S,
@@ -668,7 +668,7 @@ class SystemIO:
         if dac_registry.by_id(output_id) is None:
             raise CommissioningError(
                 f"output DAC {output_id or '<unset>'} is not in the DacProfile "
-                "registry; codify its profile (jasper/audio_hardware/dac.py, "
+                "registry; codify its profile (jasper/output/dac.py, "
                 "docs/audio-paths.md) before commissioning"
             )
         return Hardware(profile.variant_id, profile.alsa_card_name, profile.chip_beam_plan)

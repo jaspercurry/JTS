@@ -21,7 +21,7 @@ from jasper.cli.doctor import (
 )
 from jasper.cli.doctor._evidence import evidence
 from jasper.platform.doctor_contract import summarize
-from jasper.audio_hardware.dac import APPLE_USB_C_DONGLE_ID
+from jasper.output.dac import APPLE_USB_C_DONGLE_ID
 
 from ._doctor_audio_runtime_fixtures import (
     _patch_status_reader,

@@ -421,7 +421,6 @@ def test_no_unit_joins_a_compartment_group_without_membership():
 
 def test_secret_files_live_under_their_compartment_dir(monkeypatch):
     for var in (
-        "SPOTIFY_CACHE_PATH",
         "JASPER_SPOTIFY_ACCOUNTS_PATH",
         "JASPER_GOOGLE_ACCOUNTS_PATH",
     ):
@@ -440,11 +439,8 @@ def test_secret_files_live_under_their_compartment_dir(monkeypatch):
     [
         pytest.param(
             "jasper-intsecrets",
-            {
-                "SPOTIFY_CACHE_PATH": "cache[1].json",
-                "JASPER_SPOTIFY_ACCOUNTS_PATH": "spotify-accounts.json",
-            },
-            (accounts.LEGACY_CACHE_PATH, accounts.DEFAULT_REGISTRY_PATH),
+            {"JASPER_SPOTIFY_ACCOUNTS_PATH": "spotify-accounts[1].json"},
+            (accounts.DEFAULT_REGISTRY_PATH,),
             [f"{accounts.DEFAULT_CACHE_DIR}/*.json"],
             id="spotify",
         ),

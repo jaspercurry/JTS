@@ -27,7 +27,7 @@ from jasper.chip_aec import health as chip_aec_health
 from jasper.chip_aec import shipped as shipped_alignment
 from jasper.audio_routes import output_hardware
 from jasper.platform.atomic_io import atomic_write_text
-from jasper.audio_hardware import dac as dac_registry
+from jasper.output import dac as dac_registry
 
 # The declaration outputd loads through `EnvironmentFile=` (its runtime output
 # contract: sink, backend, active width, final-edge format). Imported, never
