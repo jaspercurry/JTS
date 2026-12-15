@@ -28,7 +28,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import ThreadingHTTPServer
-from jasper.playback_state.install_profile import (
+from jasper.identity.install_profile import (
     VALID_INSTALL_PROFILES,
     Capability,
     install_profile_has_capability,

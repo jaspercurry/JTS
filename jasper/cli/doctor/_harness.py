@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from ...voice.config import Config
 from jasper.platform.doctor_contract import REASON_BLOCKED
-from jasper.playback_state.install_profile import (
+from jasper.identity.install_profile import (
     is_streambox_install_profile,
     read_install_profile,
 )

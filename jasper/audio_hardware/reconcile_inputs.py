@@ -13,7 +13,7 @@ from jasper.platform import env_load
 from jasper.output import classify as output_hardware
 from jasper.output import usbgadget
 from jasper.platform.atomic_io import atomic_write_text
-from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 
 from jasper.output import config_txt, usb_port_role
 

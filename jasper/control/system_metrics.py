@@ -20,7 +20,7 @@ from array import array
 from pathlib import Path
 from typing import Any
 
-from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from jasper.platform.memory_policy import (
     disk_level,
     disk_usage,
