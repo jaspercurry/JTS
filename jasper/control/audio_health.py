@@ -38,6 +38,7 @@ from .audio_incident_view import (
     present_incident,
 )
 from .audio_signal_path import (
+    SIGNAL_PATH_CODES,
     activity_truth_unknown,
     activity_unavailable_signal,
     classify_signal_path,
@@ -377,7 +378,10 @@ def compose_audio_health(
         "schema_version": SCHEMA_VERSION,
         "sampled_at": sampled_at,
         "overall": overall,
-        "signal_path": signal_path,
+        "signal_path": {
+            **signal_path,
+            "silent": SIGNAL_PATH_CODES.get(str(signal_path.get("code"))),
+        },
         "latency": latency,
         "sources": source_cards,
         "issues": copy.deepcopy(issues),

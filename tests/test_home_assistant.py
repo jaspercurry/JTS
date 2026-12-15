@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.home_assistant.HAClient — mock HTTP, no network."""
 from __future__ import annotations
 
 import asyncio
@@ -98,8 +97,6 @@ def test_system_prompt_transit_nudge_uses_configured_hostname():
 # ---- Test scaffolding -------------------------------------------------------
 
 class _FakeClock:
-    """Monotonic-clock substitute. Advance with `.tick(seconds)`."""
-
     def __init__(self, t0: float = 1000.0) -> None:
         self.t = t0
 
@@ -145,14 +142,12 @@ def _conversation_response(
 
 
 def _raise(exc):
-    """Build a MockTransport responder that raises `exc` on every call."""
     def responder(request):
         raise exc
     return responder
 
 
 def _client_with(handler, *, clock: _FakeClock | None = None, **kwargs) -> HAClient:
-    """Wire an HAClient to a mocked httpx transport."""
     transport = httpx.MockTransport(handler)
     http = httpx.AsyncClient(transport=transport, headers={"Authorization": "Bearer test"})
     defaults = dict(

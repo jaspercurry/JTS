@@ -1488,7 +1488,7 @@ class Mux:
             command = raw.decode("utf-8", "replace").strip()
             verb = _CONTROL_VERBS.get(command.split(None, 1)[0] if command.strip() else "")
             args = None if verb is None else _control_args(command, verb.arity)
-            if args is not None:
+            if verb is not None and args is not None:
                 payload = await getattr(self, verb.method)(*args)
             elif verb is not None and verb.bad_arity is not None:
                 payload = {"error": verb.bad_arity}

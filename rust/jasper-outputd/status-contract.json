@@ -1,0 +1,194 @@
+{
+  "backend": "string",
+  "content": {
+    "buffer_frames": "number",
+    "consecutive_empty_periods": "number",
+    "deaf": "bool",
+    "eagain_count": "number",
+    "empty_periods": "number",
+    "format": "string",
+    "frames_read": "number",
+    "partial_periods": "number",
+    "period_frames": "number",
+    "ring": {
+      "capacity_frames": "number",
+      "slot_frames": "number",
+      "slots": "number"
+    },
+    "source": "string"
+  },
+  "content_bridge": {
+    "mode": "string"
+  },
+  "dac": {
+    "buffer_frames": "number",
+    "channels": "number",
+    "format": "string",
+    "frames_written": "number",
+    "last_xrun_age_ms": "null|number",
+    "pcm": "string",
+    "period_frames": "number",
+    "sample_rate": "number",
+    "snd_pcm_delay_frames": "null|number",
+    "snd_pcm_delay_ms": "null|number",
+    "snd_pcm_delay_sample_age_ms": "null|number",
+    "xrun_count": "number",
+    "xrun_rate_per_hour": "number"
+  },
+  "dac_content": {
+    "channel": "string",
+    "enabled": "bool",
+    "fifo_periods": "number",
+    "ring": "string",
+    "serving_fifo": "bool",
+    "transport": "string",
+    "trim_db": "number"
+  },
+  "dual_apple": {
+    "dac_a_pcm": "string",
+    "dac_a_xruns": "number",
+    "dac_b_pcm": "string",
+    "dac_b_xruns": "number",
+    "delay_baseline_relatches": "number",
+    "delay_delta_baseline_frames": "null|number",
+    "delay_delta_error_frames": "null|number",
+    "delay_delta_frames": "null|number",
+    "group_recoveries": "number",
+    "linked": "bool",
+    "max_delay_delta_frames": "number",
+    "reprime_alignment_failures": "number"
+  },
+  "mix": {
+    "clipped_samples": "number",
+    "last_period_clipped_samples": "number",
+    "reference_sequence": "number"
+  },
+  "reference_outputs": {
+    "aec_clock": {
+      "chip_ref_sro_ppm": "null|number",
+      "latency": {
+        "chip_ref_queue_ms": "number",
+        "dac_presentation_ms": "null|number",
+        "playback_queue_ms": "number"
+      },
+      "sro_estimator_status": "string",
+      "verdict": "string",
+      "verdict_reason": "string"
+    },
+    "chip_ref_buffer_frames": "number",
+    "chip_ref_pcm": "null|string",
+    "chip_ref_period_frames": "number",
+    "chip_ref_sample_rate": "number",
+    "chip_ref_transform": "string",
+    "chip_ref_writer": {
+      "active": "bool",
+      "desired": "bool",
+      "dropped_periods_due_to_disconnected_writer": "number",
+      "dropped_periods_due_to_full_queue": "number",
+      "dropped_periods_while_unavailable": "number",
+      "enabled": "bool",
+      "frames_written": "number",
+      "last_enqueued_reference_sequence": "null|number",
+      "last_write_age_ms": "null|number",
+      "last_written_reference_sequence": "null|number",
+      "open_error_count": "number",
+      "queue_depth_periods": "number",
+      "queued_frames": "number",
+      "recent_writes": [
+        {
+          "age_ms": "number",
+          "frames_written": "number",
+          "reference_sequence": "number",
+          "snd_pcm_delay_frames": "number"
+        }
+      ],
+      "recent_writes_capacity": "number",
+      "reference_sequence_lag": "null|number",
+      "retry_count": "number",
+      "snd_pcm_delay_frames": "null|number",
+      "snd_pcm_delay_ms": "null|number",
+      "snd_pcm_delay_sample_age_ms": "null|number",
+      "status": "string",
+      "write_error_count": "number",
+      "write_recovery_count": "number",
+      "write_underrun_count": "number",
+      "write_xrun_count": "number"
+    },
+    "speaker_reference_active": "bool",
+    "speaker_reference_channels": "number",
+    "speaker_reference_is_fallback": "bool",
+    "speaker_reference_sample_rate": "number",
+    "speaker_reference_source": "string",
+    "udp_active": "bool",
+    "udp_dropped_count": "number",
+    "udp_error_count": "number",
+    "udp_target": "null|string"
+  },
+  "rt_lock_skips": {
+    "chip_ref_writes": "number",
+    "sro_estimator": "number",
+    "tts_loudness": "number"
+  },
+  "sched_policy": "string",
+  "shm_ring": {
+    "attached": "bool",
+    "channels": "number",
+    "empty_reads": "number",
+    "enabled": "bool",
+    "epoch_resets": "number",
+    "format": "string",
+    "frames_read": "number",
+    "occupancy": "number",
+    "path": "string",
+    "reader_resyncs": "number",
+    "slot_frames": "number",
+    "slots": "number",
+    "startup_empty_reads": "number",
+    "writer_alive": "bool",
+    "writer_heartbeat_age_ms": "null|number",
+    "writer_pid": "number"
+  },
+  "sink_mode": "string",
+  "tts": {
+    "assistant_loudness": {
+      "baseline_lufs": "null",
+      "calibrated": "bool",
+      "content_anchor_lufs": "null",
+      "content_short_lufs": "null",
+      "decision_seen": "bool",
+      "envelope_offset_lu": "null",
+      "final_gain_db": "null",
+      "held_assistant": "null",
+      "held_content": "null",
+      "peak_cap_gain_db": "null",
+      "profile_confidence": "number",
+      "reference_kind": "null",
+      "requested_gain_db": "null",
+      "source_lufs": "null",
+      "source_peak_dbfs": "null",
+      "target_lufs": "null",
+      "target_speaker_lufs": "null",
+      "volume_context": "null",
+      "volume_context_rejected": "number"
+    },
+    "budget_frames": "number",
+    "connections_rejected": "number",
+    "dropped_audio_frames": "number",
+    "dropped_commands": "number",
+    "enabled": "bool",
+    "flush_requests": "number",
+    "flushed_frames": "number",
+    "frame_timeouts": "number",
+    "pending_frames": "number",
+    "protocol_errors": "number",
+    "requests": "number",
+    "socket": "string",
+    "tts_clients": "number"
+  },
+  "uptime_seconds": "number",
+  "watchdog": {
+    "last_progress_age_ms": "number",
+    "pings_sent": "number",
+    "pings_skipped": "number"
+  }
+}

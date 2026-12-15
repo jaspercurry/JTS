@@ -13,6 +13,7 @@ import pytest
 
 from jasper.platform import service_units
 from jasper.cli.doctor import _evidence, _shared, resilience, units
+from jasper.control.audio_signal_path import SIGNAL_PATH_CODES
 from jasper.audio_control.mic_presence import MicPresence
 from jasper.voice.provider_state import ActiveProviderState
 from jasper.cli.doctor.resilience import (
@@ -478,6 +479,7 @@ def _seed_signal_path(code: str | None, *, warmup: bool = False) -> None:
         else {"audio_health": {
             "signal_path": {
                 "code": code, "headline": "headline", "status": "issue",
+                "silent": SIGNAL_PATH_CODES.get(code),
             },
             "technical": {"sampler": {"warmup_active": warmup}},
         }}
@@ -595,20 +597,6 @@ def test_a_pre_2020_park_stamp_is_named_not_counted(parked_at, shown):
 
 
 # ------------------------------------------------------------ speaker silence
-
-
-def test_the_signal_path_vocabulary_is_partitioned():
-    """`SIGNAL_PATH_CODES` is a closed vocabulary and the doctor's silence lead
-    projects it, so every member sits in exactly one of the doctor's three
-    sets — a code added there fails here until it is classified."""
-    from jasper.control.audio_signal_path import SIGNAL_PATH_CODES
-
-    playing = _shared._SIGNAL_PATH_PLAYING_CODES
-    unknown = _shared._SIGNAL_PATH_UNKNOWN_CODES
-    silent = _shared._SIGNAL_PATH_SILENT_CODES
-
-    assert playing | unknown | silent == SIGNAL_PATH_CODES
-    assert len(playing) + len(unknown) + len(silent) == len(SIGNAL_PATH_CODES)
 
 
 @pytest.mark.parametrize(

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Dependency-free reconnect backoff schedule."""
 from __future__ import annotations
 
 def _import_func():

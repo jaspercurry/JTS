@@ -15,7 +15,7 @@
 // the broker itself is unreachable) AND directly from its other supervisors
 // (grouping/aec reconciler kicks). Without this rule the implicit default for all of these
 // is auth_admin / auth_admin_keep, which DENIES a headless daemon (no agent
-// to authenticate), silently breaking the Tier-3/Tier-5 recovery paths.
+// to authenticate), silently breaking the recovery paths.
 // Verified on hardware
 // (Pi 5, polkit 126, Trixie).
 //
@@ -106,7 +106,7 @@ polkit.addRule(function(action, subject) {
     // (NULL details) and `systemctl restart` consults it, so granting it would
     // re-open restart-of-any-unit and defeat the manage-units allowlist above.)
 
-    // `systemctl reboot` / `poweroff` (the /system buttons + the T5.2
+    // `systemctl reboot` / `poweroff` (the /system buttons + the
     // system_supervisor clean recovery reboot) go through logind. logind picks
     // the base action when idle, the -multiple-sessions variant when another
     // session exists (an SSH login counts), and the -ignore-inhibit variant

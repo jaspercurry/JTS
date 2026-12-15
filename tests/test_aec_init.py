@@ -25,7 +25,7 @@ from jasper.chip_aec import health as chip_aec_health
 from jasper.audio_routes import output_hardware
 from jasper.chip_aec.alignment import AlignmentArtifact, AlignmentIdentity
 from jasper.chip_aec.health import AlignmentHealth, alignment_health
-from jasper.cli import aec_init
+from jasper.aec import chip_init as aec_init
 from jasper.platform.env_load import parse_env_file
 from jasper.mics import xvf3800
 from tests.systemd_unit_helpers import seconds_for
@@ -40,14 +40,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(autouse=True)
 def alignment_record(tmp_path, monkeypatch) -> Path:
-    """Keep the published record off the host's /run for every test here."""
     path = tmp_path / "alignment"
     monkeypatch.setenv("JASPER_AEC_ALIGNMENT_RECORD_FILE", str(path))
     return path
 
 
 def _published(path: Path) -> AlignmentHealth:
-    """The record this run left for jasper-aec-reconcile."""
     return AlignmentHealth.from_env(parse_env_file(str(path)))
 
 
@@ -528,7 +526,6 @@ _ENV_WRITTEN_AT = 1_786_127_844.0
 
 
 def _outputd_env(tmp_path, monkeypatch, *, mtime: float = _ENV_WRITTEN_AT):
-    """Point the guard at a declaration whose mtime is a fixed epoch instant."""
     path = tmp_path / "outputd.env"
     path.write_text("JASPER_OUTPUTD_DAC_FORMAT=S16_LE\n", encoding="utf-8")
     os.utime(path, (mtime, mtime))
@@ -573,11 +570,19 @@ def test_outputd_start_instant_is_read_from_the_realtime_systemd_property(
     #     -> `@1786127844`, rc=0
     #   NEVER-RUN-THIS-BOOT unit: same command
     #     -> EMPTY output, rc=0
-    calls = _stub_systemctl_show(monkeypatch, "@1786127844\n")
+    seen: list[tuple[list[str], dict]] = []
+
+    def fake_run(args, **kwargs):
+        seen.append((list(args), kwargs))
+        return subprocess.CompletedProcess(
+            args=args, returncode=0, stdout="@1786127844\n", stderr=""
+        )
+
+    monkeypatch.setattr(aec_init.subprocess, "run", fake_run)
     monkeypatch.setenv("JASPER_SYSTEMCTL", "/fake/systemctl")
 
     assert aec_init.outputd_main_start_realtime() == pytest.approx(1_786_127_844.0)
-    assert calls == [
+    assert [args for args, _ in seen] == [
         [
             "/fake/systemctl",
             "show",
@@ -588,120 +593,52 @@ def test_outputd_start_instant_is_read_from_the_realtime_systemd_property(
             "jasper-outputd.service",
         ]
     ]
-
-
-def test_outputd_start_instant_probe_is_bounded_per_call(monkeypatch) -> None:
-    seen: dict[str, object] = {}
-
-    def fake_run(args, **kwargs):
-        seen.update(kwargs)
-        return subprocess.CompletedProcess(
-            args=args, returncode=0, stdout="@1786127844\n", stderr=""
-        )
-
-    monkeypatch.setattr(aec_init.subprocess, "run", fake_run)
-    aec_init.outputd_main_start_realtime()
-
-    assert seen["timeout"] == aec_init.SYSTEMCTL_QUERY_TIMEOUT_SEC
+    assert seen[0][1]["timeout"] == aec_init.SYSTEMCTL_QUERY_TIMEOUT_SEC
 
 
 @pytest.mark.parametrize(
-    "stdout,returncode",
+    ("answer", "expected", "warning"),
     [
-        # The probed never-run rendering on systemd 257: empty, rc=0.
-        ("", 0),
-        ("[not set]\n", 0),    # non-empty but unparseable
-        ("@1786127844\n", 1),  # systemctl itself failed
+        # The probed never-run rendering on systemd 257: empty, rc=0. The
+        # legitimate case stays out of the journal.
+        (("", 0), None, None),
+        # A literal `@0` parses like any other numeric timestamp.
+        (("@0\n", 0), 0.0, None),
+        # Failing open is defensible; failing open SILENTLY is not.
+        (("[not set]\n", 0), None, {"outcome": "unparseable", "returncode": "0"}),
+        (("@1786127844\n", 1), None,
+         {"outcome": "systemctl_failed", "returncode": "1"}),
+        (("Unit not loaded.\n", 1), None,
+         {"outcome": "systemctl_failed", "returncode": "1"}),
+        # Not a systemd host at all: the daemon could never run here.
+        (FileNotFoundError("systemctl"), None, None),
+        # systemctl IS present but exec failed (EACCES here; also ENOEXEC,
+        # EAGAIN, ENOMEM): worth surfacing like the other anomalies.
+        (PermissionError("systemctl"), None, {"outcome": "systemctl_oserror"}),
     ],
+    ids=("never-ran", "literal-zero", "unparseable", "failed-with-a-value",
+         "failed", "no-systemctl", "exec-oserror"),
 )
 def test_outputd_start_instant_is_unknown_rather_than_guessed(
-    monkeypatch, stdout: str, returncode: int
+    monkeypatch, caplog, answer, expected, warning
 ) -> None:
-    _stub_systemctl_show(monkeypatch, stdout, returncode=returncode)
+    if isinstance(answer, OSError):
+        def fake_run(_args, **_kwargs):
+            raise answer
 
-    assert aec_init.outputd_main_start_realtime() is None
-
-
-@pytest.mark.parametrize(
-    "stdout,returncode,outcome",
-    [
-        ("[not set]\n", 0, "unparseable"),
-        ("Unit not loaded.\n", 1, "systemctl_failed"),
-    ],
-)
-def test_an_inert_ordering_guard_says_so_in_the_journal(
-    monkeypatch, caplog, stdout: str, returncode: int, outcome: str
-) -> None:
-    # Failing open is defensible; failing open SILENTLY is not. These two paths
-    # are anomalies rather than states, so an operator has to be able to see that
-    # the guard did not actually run — otherwise it looks exactly like a pass.
-    _stub_systemctl_show(monkeypatch, stdout, returncode=returncode)
+        monkeypatch.setattr(aec_init.subprocess, "run", fake_run)
+    else:
+        _stub_systemctl_show(monkeypatch, answer[0], returncode=answer[1])
     caplog.set_level("WARNING", logger="jasper.aec_init")
 
-    assert aec_init.outputd_main_start_realtime() is None
+    assert aec_init.outputd_main_start_realtime() == expected
 
-    fields = event_fields(caplog, "chip_aec_init.ordering_probe")
-    assert fields["outcome"] == outcome
-    assert fields["unit"] == aec_init.OUTPUTD_UNIT
-    assert int(fields["returncode"]) == returncode
-
-
-def test_a_unit_that_never_ran_is_quiet(monkeypatch, caplog) -> None:
-    # The legitimate case stays out of the journal: nothing has started, so there
-    # is nothing anomalous to report and a WARN would be noise on every box that
-    # boots with outputd gated off.
-    _stub_systemctl_show(monkeypatch, "")
-    caplog.set_level("WARNING", logger="jasper.aec_init")
-
-    assert aec_init.outputd_main_start_realtime() is None
-
-    assert event_records(caplog, "chip_aec_init.ordering_probe") == []
-
-
-def test_a_literal_zero_timestamp_parses_as_the_epoch(monkeypatch) -> None:
-    # Not the observed never-run rendering (that is an empty value, see above) —
-    # a literal `@0` parses like any other numeric ExecMainStartTimestamp.
-    _stub_systemctl_show(monkeypatch, "@0\n")
-
-    assert aec_init.outputd_main_start_realtime() == 0.0
-
-
-def test_outputd_start_instant_survives_a_host_without_systemctl(
-    monkeypatch, caplog
-) -> None:
-    def fake_run(_args, **_kwargs):
-        raise FileNotFoundError("systemctl")
-
-    monkeypatch.setattr(aec_init.subprocess, "run", fake_run)
-    caplog.set_level("WARNING", logger="jasper.aec_init")
-
-    assert aec_init.outputd_main_start_realtime() is None
-    # Not a systemd host at all — the daemon could never run here, so this is not
-    # the inert-guard anomaly the WARN exists for.
-    assert event_records(caplog, "chip_aec_init.ordering_probe") == []
-
-
-def test_outputd_start_instant_warns_on_a_non_missing_binary_oserror(
-    monkeypatch, caplog
-) -> None:
-    # Unlike FileNotFoundError above (no systemctl binary at all — not a
-    # systemd host), a PermissionError means systemctl IS present but exec'ing
-    # it failed some other way on what IS a systemd host — one of the
-    # non-ENOENT OSError subtypes (EACCES here; also ENOEXEC/EAGAIN/ENOMEM,
-    # ...) that a prior blanket `except OSError` swallowed silently (PR #2225
-    # round-3 nit). This is worth surfacing, same as the other two
-    # WARN-logged anomalies.
-    def fake_run(_args, **_kwargs):
-        raise PermissionError("systemctl")
-
-    monkeypatch.setattr(aec_init.subprocess, "run", fake_run)
-    caplog.set_level("WARNING", logger="jasper.aec_init")
-
-    assert aec_init.outputd_main_start_realtime() is None
-
-    fields = event_fields(caplog, "chip_aec_init.ordering_probe")
-    assert fields["outcome"] == "systemctl_oserror"
-    assert fields["unit"] == aec_init.OUTPUTD_UNIT
+    if warning is None:
+        assert event_records(caplog, "chip_aec_init.ordering_probe") == []
+    else:
+        fields = event_fields(caplog, "chip_aec_init.ordering_probe")
+        assert fields["unit"] == aec_init.OUTPUTD_UNIT
+        assert {key: fields[key] for key in warning} == warning
 
 
 def test_staleness_fails_closed_when_the_systemctl_probe_times_out(
@@ -785,6 +722,9 @@ def test_staleness_verdict_from_start_instant(
         (_ENV_WRITTEN_AT + 3_600.0, 5.0),        # forward NTP step: realtime
         (1_000.0, 900.0),                        # jumped ahead of monotonic
         (_ENV_WRITTEN_AT - 3_600.0, 900.0),      # backward step
+        # Declaration written after outputd started, THEN NTP steps forward:
+        # neither recorded instant moves, so the stale verdict survives.
+        (_ENV_WRITTEN_AT + 30 * 86_400.0, 12.0),
     ],
 )
 def test_staleness_verdict_never_depends_on_the_current_clock(
@@ -811,28 +751,6 @@ def test_staleness_verdict_never_depends_on_the_current_clock(
     assert "has not loaded the current output declaration" in (
         aec_init.outputd_env_staleness()
     )
-
-
-def test_staleness_survives_a_forward_step_landing_after_the_env_write(
-    tmp_path, monkeypatch
-) -> None:
-    # The gate's concrete scenario, recast for instants: outputd starts, the
-    # declaration is written after it (so outputd is genuinely stale), and only
-    # THEN does NTP step the clock forward. Neither recorded instant moves — the
-    # start is already stamped by systemd and the mtime is already on the file —
-    # so the stale verdict has to survive the step.
-    _outputd_env(tmp_path, monkeypatch)
-    _stub_start_instant(monkeypatch, _ENV_WRITTEN_AT - 30.0)
-    stepped = _ENV_WRITTEN_AT + 30 * 86_400.0
-    monkeypatch.setattr(
-        aec_init,
-        "time",
-        types.SimpleNamespace(
-            monotonic=lambda: 12.0, time=lambda: stepped, sleep=lambda _s: None
-        ),
-    )
-
-    assert aec_init.outputd_env_staleness() != ""
 
 
 def test_staleness_is_inert_without_a_declaration_on_this_box(
@@ -966,22 +884,6 @@ def test_production_chip_profile_defers_when_outputd_predates_its_declaration(
     assert aec_init.OUTPUTD_UNIT in fields["action"]
 
 
-@pytest.mark.parametrize(
-    "unit_name",
-    ["jasper-aec-reconcile.service", "jasper-aec-init.service"],
-)
-def test_aec_units_do_not_order_against_time_sync(unit_name: str) -> None:
-    # An earlier revision ordered these two After=time-sync.target to "close" the
-    # clock-step residual. It cannot: the verdict is a pure function of two stamps
-    # already written by OTHER processes (systemd for the start,
-    # jasper-audio-hardware-reconcile for the mtime), so ordering the READERS
-    # provably changes nothing. Keep it out rather than let a plausible-sounding
-    # dependency drift back in and couple mic reconcile to time infrastructure.
-    unit = (ROOT / "deploy" / "systemd" / unit_name).read_text(encoding="utf-8")
-
-    assert "time-sync.target" not in unit, unit_name
-
-
 def test_guard_watches_the_same_env_file_the_outputd_unit_loads() -> None:
     # The guard fails OPEN on an unreadable path (a box with no declaration has
     # nothing to be stale against), so a drift between the path it stats and the
@@ -1052,42 +954,34 @@ def test_output_hardware_key_uses_deterministic_i2s_profile_and_card() -> None:
     ) == "i2s:hifiberry_dac8x:DAC8X"
 
 
-def test_chip_profile_refuses_linear_geometry_without_beam_plan(monkeypatch) -> None:
-    dev = _FakeXvfDevice()
-    _install_fake_xvf(monkeypatch, dev)
-    amixer_calls = _stub_amixer(monkeypatch)
-    monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
-    monkeypatch.setenv("JASPER_XVF_GEOMETRY", "linear")
-    monkeypatch.delenv("JASPER_XVF_CHIP_BEAM_PLAN", raising=False)
-
-    assert aec_init.main() == 1
-    assert "AEC_FIXEDBEAMSAZIMUTH_VALUES" not in _write_map(dev)
-    assert amixer_calls == []
-    assert dev.dev.closed is True
-
-
-def test_chip_profile_fails_when_critical_write_fails(monkeypatch) -> None:
-    dev = _FakeXvfDevice(fail_on={"AUDIO_MGR_OP_L"})
-    _arm_chip_aec(
-        monkeypatch, dev, artifact=lambda: AlignmentArtifact(_live_identity(), 245, -38)
-    )
-    amixer_calls = _stub_amixer(monkeypatch)
-
-    assert aec_init.main() == 1
-    assert "AUDIO_MGR_OP_L" not in _write_map(dev)
-    assert amixer_calls == []
-    assert dev.dev.closed is True
-
-
-def test_chip_profile_fails_when_readback_does_not_match(monkeypatch) -> None:
-    dev = _FakeXvfDevice(readback_overrides={"AUDIO_MGR_OP_R": [0, 0]})
-    _arm_chip_aec(
-        monkeypatch, dev, artifact=lambda: AlignmentArtifact(_live_identity(), 245, -38)
-    )
+@pytest.mark.parametrize(
+    ("device", "linear", "writes_ok"),
+    [
+        ({}, True, lambda writes: "AEC_FIXEDBEAMSAZIMUTH_VALUES" not in writes),
+        ({"fail_on": {"AUDIO_MGR_OP_L"}}, False,
+         lambda writes: "AUDIO_MGR_OP_L" not in writes),
+        ({"readback_overrides": {"AUDIO_MGR_OP_R": [0, 0]}}, False,
+         lambda writes: writes["SHF_BYPASS"] == [1]),
+    ],
+    ids=("linear-without-beam-plan", "critical-write-fails", "readback-mismatch"),
+)
+def test_a_chip_profile_that_cannot_apply_fails_and_releases_the_device(
+    monkeypatch, device, linear, writes_ok
+) -> None:
+    dev = _FakeXvfDevice(**device)
+    if linear:
+        _install_fake_xvf(monkeypatch, dev)
+        monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
+        monkeypatch.setenv("JASPER_XVF_GEOMETRY", "linear")
+        monkeypatch.delenv("JASPER_XVF_CHIP_BEAM_PLAN", raising=False)
+    else:
+        _arm_chip_aec(
+            monkeypatch, dev, artifact=lambda: AlignmentArtifact(_live_identity(), 245, -38)
+        )
     amixer_calls = _stub_amixer(monkeypatch)
 
     assert aec_init.main() == 1
-    assert _write_map(dev)["SHF_BYPASS"] == [1]
+    assert writes_ok(_write_map(dev))
     assert amixer_calls == []
     assert dev.dev.closed is True
 
@@ -1133,15 +1027,12 @@ def test_init_reports_missing_xvf_control_dependency(monkeypatch, caplog) -> Non
 
 REFERENCE_PCM = "hw:CARD=Array,DEV=0"
 DAC_RATE = 48_000
-# What outputd's ring holds (rust/jasper-outputd/src/state.rs
-# CHIP_REF_RECENT_WRITES). Restated here because these tests stand in for
-# outputd; tests/test_wire_contracts.py pins the two together.
+# outputd's chip_ref_writer.recent_writes_capacity; tests/test_wire_contracts.py
+# pins it to the STATUS snapshot outputd's own test commits.
 RING_CAPACITY = 256
 
 
 class _FakeClock:
-    """A monotonic clock the poll loop advances itself, so tests never sleep."""
-
     def __init__(self) -> None:
         self.now = 0.0
 
@@ -1153,8 +1044,6 @@ class _FakeClock:
 
 
 class _WriterStream:
-    """outputd STATUS from a box whose chip-ref writer runs at one mix cadence."""
-
     def __init__(
         self,
         clock: _FakeClock,

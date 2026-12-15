@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#[path = "usb_connection.rs"]
+pub mod servo;
 mod usb_connection;
 use usb_connection::UsbConnection;
 
@@ -10,13 +10,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jasper_host_clock::{
-    ctl_card_from_capture, ppm_to_ctl_value, Action, AlsaPitchCtl, ControlStatus, HostClock,
-    HostClockConfig, Ladder, Obs, PitchCtl, TICK_INTERVAL_MS,
+use servo::{
+    ppm_to_ctl_value, Action, AlsaPitchCtl, ControlStatus, HostClock, HostClockConfig, Ladder, Obs,
+    PitchCtl, TICK_INTERVAL_MS,
 };
-
-/// The `event=` log-line namespace prefix for the fan-in ladder.
-pub const LOG_PREFIX: &str = "fanin";
 
 /// The cross-thread signals the `fanin-host-clock` thread reads to build its
 /// [`Obs`]. Every field is an `Arc` clone of an atomic the mixer already owns
@@ -63,20 +60,25 @@ pub struct HostClockSignals {
     pub timing_failed: Arc<AtomicBool>,
 }
 
-/// Build the validated shared [`HostClockConfig`] for the fan-in ladder from the
-/// parsed config knobs. `enabled` here is the ALREADY-RESOLVED effective flag
+/// The per-session compliance probe's commanded pitch step (ppm). It clears the
+/// ~163 ppm Windows usbaudio2.sys reaction deadband (a probe at or below it
+/// would falsely fail every session) and stays inside the ±1000 ppm validity
+/// window.
+pub const PROBE_PPM: u32 = 300;
+
+/// Build the validated shared [`HostClockConfig`] for the fan-in ladder.
+/// `enabled` here is the ALREADY-RESOLVED effective flag
 /// (the direct-off gate is applied by the caller in `main`, so an `enabled` +
 /// direct-off box passes `false` here and the ladder is inert).
-pub fn build_config(enabled: bool, probe_ppm: u32) -> HostClockConfig {
+pub fn build_config(enabled: bool) -> HostClockConfig {
     HostClockConfig {
         enabled,
-        probe_ppm: probe_ppm as f64,
+        probe_ppm: PROBE_PPM as f64,
         // Combo mode runs the CORRECTION-ppm observable: a lane resampler sits
         // between the gadget ring and the mix and absorbs the host clock, so the
         // fill slope is structurally dead (the resampler flattens it). The probe
         // reads the resampler's own correction ppm, and the L0 servo drives it
-        // to 0. Correction is the crate's sole mode.
-        log_prefix: LOG_PREFIX,
+        // to 0. Correction is the servo's sole mode.
     }
 }
 
@@ -479,13 +481,6 @@ pub fn run_host_clock_thread(
     signals.connection_epoch.store(0, Ordering::Relaxed);
 }
 
-/// Derive the ctl card spec (e.g. `hw:UAC2Gadget`) from the direct-capture
-/// device, for `main` to move into the servo thread (which opens the actuator).
-/// Thin re-export of the shared crate's parser so `main` needs only this module.
-pub fn ctl_card_for_device(usb_direct_device: &str) -> String {
-    ctl_card_from_capture(usb_direct_device)
-}
-
 /// Render the disabled-config fragment for the initial STATUS (before the thread
 /// first ticks), so `/state` carries a definite `host_clock` block from boot.
 pub fn initial_fragment(config: HostClockConfig) -> String {
@@ -524,10 +519,9 @@ mod tests {
     // ---- build_config ------------------------------------------------------
 
     #[test]
-    fn build_config_threads_the_probe_ppm_and_log_prefix() {
-        let cfg = build_config(true, 300);
+    fn build_config_threads_the_probe_ppm() {
+        let cfg = build_config(true);
         assert_eq!(cfg.probe_ppm, 300.0);
-        assert_eq!(cfg.log_prefix, "fanin");
         assert!(cfg.enabled);
     }
 
@@ -535,7 +529,7 @@ mod tests {
     fn build_config_threads_the_resolved_enabled_flag() {
         // The direct-off gate is resolved by the caller; a false here yields an
         // inert config.
-        let cfg = build_config(false, 300);
+        let cfg = build_config(false);
         assert!(!cfg.enabled);
     }
 
@@ -637,15 +631,6 @@ mod tests {
             -250.0,
             "a negative correction must decode with the right sign"
         );
-    }
-
-    // ---- ctl card derivation ----------------------------------------------
-
-    #[test]
-    fn ctl_card_for_device_strips_to_card_prefix() {
-        assert_eq!(ctl_card_for_device("hw:UAC2Gadget"), "hw:UAC2Gadget");
-        assert_eq!(ctl_card_for_device("hw:UAC2Gadget,0,0"), "hw:UAC2Gadget");
-        assert_eq!(ctl_card_for_device("plughw:UAC2Gadget"), "hw:UAC2Gadget");
     }
 
     // ---- ctl-error log rate limit (pure) ----------------------------------

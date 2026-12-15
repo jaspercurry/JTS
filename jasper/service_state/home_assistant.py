@@ -67,7 +67,7 @@ logger = logging.getLogger("jasper.home_assistant")
 
 
 # Env var names — single source of truth for the JASPER_HA_* keys.
-# Imported by jasper.config, jasper.web.home_assistant_setup, and
+# Imported by jasper.voice.config, jasper.web.home_assistant_setup, and
 # jasper.control.server. Anywhere else hardcoding these strings is a
 # refactoring footgun.
 ENV_URL = "JASPER_HA_URL"
@@ -88,7 +88,7 @@ STATES_PATH = "/api/states"
 
 # httpx is imported lazily (inside the timeout helpers below and the
 # methods that actually perform I/O), never at module level: this module
-# is on `jasper.config`'s import chain for the JASPER_HA_* env-var names
+# is on `jasper.voice.config`'s import chain for the JASPER_HA_* env-var names
 # alone, so a top-level `import httpx` made every process that loads
 # config — socket-activated wizards, jasper-doctor, tests in minimal
 # envs — pay httpx's import cost (and hard-require it) without ever
@@ -434,7 +434,7 @@ class HAClient:
         log_event(
             logger,
             "ha.call",
-            **{
+            fields={
                 "outcome": outcome,
                 "response_type": rtype or "-",
                 "error_code": error_code or "-",

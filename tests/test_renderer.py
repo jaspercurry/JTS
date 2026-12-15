@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.audio_control.renderer.RendererClient."""
 from __future__ import annotations
 
 import asyncio
@@ -13,9 +12,12 @@ import pytest
 from jasper.audio_control.renderer import (
     RendererClient,
     _parse_mpris_metadata,
+    audible_source,
 )
+from jasper.playback_state.music_sources import Source
 
 from tests._librespot_state import write_librespot_state
+from tests._spotify_tool_fakes import FakeRenderer
 
 
 # ----------------------------------------------------------------------
@@ -185,7 +187,6 @@ _AIRPLAY_TAGS = {
 
 
 async def _shairport_playing(*args, **kwargs):
-    """busctl against shairport-sync: Playing, with the tags above."""
     if "PlaybackStatus" in args:
         out = b'v s "Playing"\n'
     elif "Metadata" in args:
@@ -235,6 +236,62 @@ async def test_currentsong_follows_the_audible_source(
         patch("asyncio.create_subprocess_exec", side_effect=_shairport_playing),
     ):
         assert await renderer.get_currentsong() == expected
+
+
+@pytest.mark.parametrize(
+    ("renderer_kwargs", "expected"),
+    [
+        pytest.param({"renderers": {"aplactive": True}}, Source.AIRPLAY, id="airplay"),
+        pytest.param({"renderers": {"spotactive": True}}, Source.SPOTIFY, id="spotify"),
+        pytest.param({"renderers": {"btactive": True}}, Source.BLUETOOTH, id="bluetooth"),
+        pytest.param(
+            {"renderers": {}}, Source.IDLE, id="idle_when_no_renderer_active",
+        ),
+        pytest.param(
+            {
+                "renderers": {"aplactive": True, "spotactive": True},
+                "selected_source": None,
+            },
+            Source.AIRPLAY,
+            id="airplay_wins_over_others",
+        ),
+        pytest.param(
+            {
+                "renderers": {"aplactive": True, "spotactive": True},
+                "selected_source": "spotify",
+            },
+            Source.SPOTIFY,
+            id="prefers_mux_selected_source",
+        ),
+        pytest.param(
+            {"renderers": {"usbsinkactive": True}}, Source.USBSINK, id="supports_usbsink",
+        ),
+        pytest.param(
+            {"renderers": {}, "selected_source": "usbsink"}, Source.USBSINK,
+            id="prefers_mux_usbsink_winner",
+        ),
+        pytest.param(
+            {
+                "renderers": {"btactive": True},
+                "selected_source_error": OSError("mux socket unavailable"),
+            },
+            Source.BLUETOOTH,
+            id="falls_back_when_mux_unavailable",
+        ),
+        pytest.param(
+            {"renderers": {"btactive": True}, "selected_source": "idle"},
+            Source.IDLE,
+            id="mux_idle_outranks_probes",
+        ),
+        pytest.param(
+            {"renderers": {"btactive": True}, "selected_source": "tts"},
+            Source.BLUETOOTH,
+            id="mux_lane_label_falls_back_to_probes",
+        ),
+    ],
+)
+async def test_audible_source(renderer_kwargs, expected):
+    assert await audible_source(FakeRenderer(**renderer_kwargs)) is expected
 
 
 # ----------------------------------------------------------------------

@@ -2,5 +2,5 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The AEC-bridge library. `jasper.cli.aec_bridge` is its only entry point
-and imports it, never the reverse."""
+"""The AEC-bridge library and the chip-AEC init oneshot (`chip_init`).
+`jasper.cli.aec_bridge` imports the bridge library, never the reverse."""

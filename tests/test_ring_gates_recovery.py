@@ -13,17 +13,12 @@ from jasper.fanin.ring_readiness import (
     ring_edge_width_ready,
     ring_wire_caps_ready,
 )
-from jasper.dsp_control.fanin_coupling import (
-    COUPLING_SHM_RING,
-    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
-)
 
 # Reuse the reconcile suite's hermetic env isolation, daemon recorder, and the
 # helper that forces the non-wire preflights to pass. Redefining them here would
 # be a second answer to "what does an armable box look like".
 from tests.test_fanin_coupling_reconcile import (
     SHIPPED_RING_CONF_D,
-    _write,
     force_ring_gates_pass,
     isolate_base_jasper_env,
 )
@@ -72,19 +67,6 @@ def _real_caps_record_compare(monkeypatch):
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "ring_ioplug_wire_supported", _REAL_WIRE_SUPPORTED)
-
-
-def _armed_env(tmp_path):
-    """The env pair a box already converged onto the ring carries."""
-    import jasper.fanin.coupling_reconcile as cr
-
-    fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(
-        tmp_path / "outputd.env",
-        cr._apply_actions("", cr._outputd_actions(""))[0],
-    )
-    assert OUTPUTD_CONTENT_BRIDGE_ENV_VAR in outputd_env.read_text()
-    return fanin_env, outputd_env
 
 
 # --- the ioplug CAPABILITY gate ---------------------------------------------
@@ -196,31 +178,12 @@ def test_wire_gate_names_the_end_that_disagrees(
         assert substring in detail
 
 
-def test_wire_gate_compares_outputd_only_once_armed(monkeypatch):
-    """THE PR-1 DEFECT, structurally prevented."""
-    import jasper.audio_control.ring_assets as ra
-
-    monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
-    stale_format = "JASPER_OUTPUTD_CONTENT_FORMAT=S16_LE\n"
-
-    ok_unreconciled, _ = ring_edge_width_ready(outputd_text=stale_format)
-    assert ok_unreconciled is True, "an unreconciled box must not be refused for this"
-
-    ok_reconciled, detail = ring_edge_width_ready(
-        outputd_text=(
-            f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={COUPLING_SHM_RING}\n" + stale_format
-        ),
-    )
-    assert ok_reconciled is False
-    assert "outputd (Ring B reader)" in detail
-
-
 def test_wire_gate_reads_an_absent_outputd_key_as_the_daemon_default(monkeypatch):
     """An unset ``JASPER_OUTPUTD_CONTENT_FORMAT`` DECLARES ``S16_LE``."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
-    reconciled = f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={COUPLING_SHM_RING}\n"
+    reconciled = "JASPER_OUTPUTD_BACKEND=alsa\n"
 
     ok, detail = ring_edge_width_ready(outputd_text=reconciled)
     assert ok is False

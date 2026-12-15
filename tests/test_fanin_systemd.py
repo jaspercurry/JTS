@@ -36,14 +36,9 @@ def test_unit_file_exists():
     ("key", "expected"),
     [
         # With Type=simple systemd ignores READY=1/WATCHDOG=1 — silently
-        # disabling Tier 2.
+        # disabling the watchdog.
         pytest.param("Type", "notify", id="type_notify_for_sd_notify_contract"),
-        # Matches the project-wide Tier 2 cadence (camilla, aec-bridge, voice,
-        # control all use this value).
         pytest.param("WatchdogSec", "30s", id="watchdog_sec_set"),
-        # TimeoutStopSec=5s, Restart=on-failure and StartLimitAction=reboot are
-        # pinned, with the rest of the restart ladder, by
-        # tests/test_systemd_hardening.py's RESTART_POLICY table (R22, #4416).
         # -800 sits between Camilla (-900, silence-critical) and the AEC
         # bridge (-700, capture-critical) on the OOM kill ladder.
         pytest.param(

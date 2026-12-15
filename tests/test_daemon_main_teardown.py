@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""`jasper.voice.daemon_main.run()` tears every resource down in reverse."""
 from __future__ import annotations
 
 import asyncio
@@ -24,8 +23,6 @@ TEST_TIMEOUT_SEC = 20.0
 
 
 class _Trace(list):
-    """Ordered ``(name, event)`` log shared by every fake resource."""
-
     def entered(self) -> list[str]:
         return [n for n, ev in self if ev == "enter"]
 
@@ -45,7 +42,6 @@ def _resource(
     enter: bool = True,
     **attrs,
 ) -> SimpleNamespace:
-    """A stand-in resource that logs its entry now and its teardown later."""
     if enter:
         trace.append((name, "enter"))
     obj = SimpleNamespace(**attrs)
@@ -113,8 +109,6 @@ class _FakeWakeLoop:
 
 
 class _FakeRegistry:
-    """Records the dispatch-observer wiring as an enter/exit pair."""
-
     def __init__(self, trace: _Trace) -> None:
         self._trace = trace
         self.pack_outcomes = ()
@@ -133,7 +127,6 @@ class _FakeRegistry:
 
 @pytest.fixture
 def teardown_trace(monkeypatch, tmp_path) -> _Trace:
-    """Replace every resource `run()` builds with a tracing stand-in."""
     trace = _Trace()
 
     for key in list(os.environ):
@@ -385,7 +378,7 @@ async def test_a_raising_release_does_not_replace_the_park_exception(
 
     monkeypatch.setattr(daemon_main, "WeatherClient", _weather)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         with pytest.raises(InputDeviceUnavailable):
             await _run_daemon_once(teardown_trace)
 

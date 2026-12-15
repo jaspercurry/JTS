@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Protocol-level liveness supervisor for shairport-sync — Tier 3
-of the JTS resilience ladder.
+"""Protocol-level liveness supervisor for shairport-sync (the
+protocol-liveness rung of ADR-0487).
 
 shairport-sync's AP2 control plane occasionally wedges: the process
 stays alive, mDNS still advertises, MPRIS still answers, but new
@@ -18,12 +18,7 @@ units the manual fix already touches.
 A deliberately disabled unit is not a wedge: when the household turns
 AirPlay off at /sources/ (`systemctl is-enabled` reports disabled or
 masked), failing probes idle the supervisor instead of counting toward
-a restart — mirroring jasper-camilla-recover's `start-skipped
-reason=disabled_or_absent` idiom. Re-enabling resumes supervision on
-the next tick.
-
-Disable knob: set `JASPER_SHAIRPORT_SUPERVISOR=disabled` in
-`/etc/jasper/jasper.env` and restart `jasper-control`.
+a restart. Re-enabling resumes supervision on the next tick.
 """
 from __future__ import annotations
 
@@ -41,7 +36,6 @@ from jasper.platform.systemd_probe import async_unit_probe
 
 from . import restart_broker
 from .supervisor_runtime import (
-    resolve_env_mode,
     run_supervisor_loop,
     snapshot_or_disabled,
     spawn_on_control_loop,
@@ -362,12 +356,12 @@ class ShairportSupervisor:
         is-enabled` reports disabled or masked, the state the
         /sources/ wizard's AirPlay-off toggle writes.
 
-        Deliberate-off is matched on explicit state strings, not the
-        camilla-recover rc!=0 shortcut: the anticipated error paths
+        Deliberate-off is matched on explicit state strings, not on a
+        non-zero exit: the anticipated error paths
         (systemctl missing, timeout, not-found, unparseable state)
         resolve False so a broken enablement read degrades to today's
         behavior — keep supervising — rather than silently turning
-        Tier 3 off. An unexpected exception escapes to `run()`'s
+        this supervisor off. An unexpected exception escapes to `run()`'s
         tick_crash handler: loud, and the aborted tick restarts
         nothing.
         """
@@ -385,9 +379,10 @@ class ShairportSupervisor:
 
         Returns False, never raises, on a broker refusal or nonzero
         systemctl result — the caller must not count that as a restart.
+        A wedge restart does not reset the failed state (ADR-0487 decision 1).
         """
         result = await asyncio.to_thread(
-            restart_broker.reset_then_manage,
+            restart_broker.manage_units,
             SHAIRPORT_SYNC_SERVICE, "nqptp.service",
             verb="restart",
             reason="shairport_supervisor",
@@ -428,16 +423,16 @@ class ShairportSupervisor:
         }
 
 
-# Module-level supervisor instance, set by start_supervisor() when
-# enabled. snapshot() reads it; the HTTP handler thread is read-only
-# wrt the instance and Python attribute reads are atomic at the
-# snapshot dict's resolution.
+# Module-level supervisor instance, set by start_supervisor().
+# snapshot() reads it; the HTTP handler thread is read-only wrt the
+# instance and Python attribute reads are atomic at the snapshot dict's
+# resolution.
 _supervisor: ShairportSupervisor | None = None
 
 
 def snapshot() -> dict[str, Any]:
-    """Read-only state for /state. Returns `{"enabled": False}` when
-    the supervisor is disabled or not yet running."""
+    """Read-only state for /state. Returns `{"enabled": False}` until
+    the supervisor is running."""
     return snapshot_or_disabled(
         None if _supervisor is None else _supervisor.snapshot,
     )
@@ -445,22 +440,11 @@ def snapshot() -> dict[str, Any]:
 
 def start_supervisor() -> None:
     """Start the supervisor on jasper-control's shared background loop.
-    No-op when `JASPER_SHAIRPORT_SUPERVISOR=disabled` (exact match, case-
-    insensitive). Idempotent under sequential calls — the sole
-    caller is `jasper-control`'s single-threaded `main()`."""
+    Idempotent under sequential calls — the sole caller is
+    `jasper-control`'s single-threaded `main()`."""
     global _supervisor
     if _supervisor is not None:
         return
-    mode = resolve_env_mode("JASPER_SHAIRPORT_SUPERVISOR")
-    if mode == "disabled":
-        log_event(logger, "shairport.disabled")
-        return
-    if mode != "auto":
-        logger.warning(
-            "JASPER_SHAIRPORT_SUPERVISOR=%r unrecognized; "
-            "treating as 'auto'. Use 'disabled' to turn the supervisor off.",
-            mode,
-        )
     _supervisor = ShairportSupervisor()
     spawn_on_control_loop(
         target=_supervisor.run,

@@ -8,7 +8,7 @@ import os
 import math
 from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
-from typing import Any
+from typing import Any, Literal
 
 from jasper.service_state import home_assistant as _ha_env
 from jasper.service_state import volume_persistence as _volume_persistence
@@ -23,16 +23,16 @@ from jasper.service_state.location_state import (
     WEATHER_LON_ENV,
     WEATHER_UNITS_ENV,
 )
-from .mics.xvf3800 import CHIP_AEC_ENABLED_ENV
-from .chip_aec.health import AlignmentHealth
-from .platform.status_socket import VOICE_CONTROL_SOCKET_PATH
+from ..mics.xvf3800 import CHIP_AEC_ENABLED_ENV
+from ..chip_aec.health import AlignmentHealth
+from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from jasper.runtime_config.assistant_loudness import (
     DEFAULT_PROFILE_PATH as DEFAULT_ASSISTANT_LOUDNESS_PROFILE_PATH,
 )
-from .identity.speaker_name import runtime_name as _speaker_runtime_name
+from ..identity.speaker_name import runtime_name as _speaker_runtime_name
 from jasper.service_state.google_creds import registry_path as google_registry_path
 from jasper.service_state.google_oauth import resolved_google_redirect_uri
-from .identity.reader import resolve_hostname
+from ..identity.reader import resolve_hostname
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.service_state.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from jasper.service_state.usage import (
@@ -40,13 +40,14 @@ from jasper.service_state.usage import (
     DEFAULT_DAILY_SPEND_CAP_USD,
     DEFAULT_USAGE_DB,
 )
-from .voice.catalog import (
+from .catalog import (
     VALID_PROVIDER_IDS,
     default_extra_value,
     default_model_id,
     default_voice_id,
+    provider_by_id,
 )
-from .voice.input_policy import (
+from .input_policy import (
     normalize_openai_noise_reduction,
     validate_openai_noise_reduction,
 )
@@ -63,8 +64,7 @@ class VoiceConfigError(RuntimeError):
     The type is the routing: `daemon_main.main()` catches this, speaks the
     park cue and exits 78, which jasper-voice.service holds the unit down on.
     A bare RuntimeError tracebacks to exit 1 instead and climbs
-    Restart=on-failure into StartLimitAction=reboot with nothing spoken
-    (AGENTS.md non-negotiable 6). The restart remedy lives as a structured
+    Restart=on-failure until the burst is spent (AGENTS.md non-negotiable 6). The restart remedy lives as a structured
     field at the park site (daemon_main.py), not here: str(exc) stays the
     bare message so the accessory-mic parser can mirror it verbatim.
     """
@@ -663,7 +663,7 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         from jasper.service_state import mic_mute_persistence, timers  # lazy: keep config imports light
-        from .peering import config as peering_config  # lazy: keep config imports light
+        from ..peering import config as peering_config  # lazy: keep config imports light
 
         # No default — the user MUST pick a provider via the wizard at
         # http://${JASPER_HOSTNAME}/assistant/voice/. Empty value here is a clear
@@ -680,17 +680,18 @@ class Config:
                 "hostname) and pick a provider. The wizard writes "
                 f"{VOICE_PROVIDER_ENV_PATH} for you.",
             )
-        if provider not in VALID_PROVIDER_IDS:
+        entry = provider_by_id(provider)
+        if entry is None:
             raise VoiceProviderNotConfigured(
                 f"unsupported JASPER_VOICE_PROVIDER={provider!r}; expected "
                 f"one of: {', '.join(sorted(VALID_PROVIDER_IDS))}"
             )
-        # Only the active provider's API key is required. Each provider
-        # block's other env vars have sensible defaults, so the user
-        # only needs to set the key + provider to switch backends.
-        gemini_key = _env("GEMINI_API_KEY", required=(provider == "gemini"))
-        openai_key = _env("OPENAI_API_KEY", required=(provider in {"openai", "openai_live"}))
-        grok_key = _env("XAI_API_KEY", required=(provider == "grok"))
+        # Only the active provider's API key is required; every other
+        # provider setting has a default.
+        _env(entry.key_env, required=True)
+        gemini_key = _env("GEMINI_API_KEY")
+        openai_key = _env("OPENAI_API_KEY")
+        grok_key = _env("XAI_API_KEY")
         # Speaker hostname is the single source of truth for "where do
         # other devices reach this speaker?" — read first so URL
         # defaults below can derive from it.
@@ -728,10 +729,12 @@ class Config:
     def openai_live_api_key(self) -> str:
         return self.openai_api_key
 
-    def voice_model_for(self, provider: str) -> str:
-        """Model name this config resolves for ``provider``, or "" for an
-        unknown provider id. The one provider→model mapping: a new
-        provider's model resolution lives here and nowhere else.
+    def provider_setting(
+        self, provider: str, field: Literal["api_key", "model", "voice"],
+    ) -> str:
+        """``field`` ("api_key", "model" or "voice") for a catalog provider
+        id, or "" for an unknown id. Each provider's fields here are named
+        ``<provider id>_<field>``.
 
         Reads THIS process's own environment, where a calling-shell
         export of e.g. ``JASPER_GEMINI_MODEL`` outranks both
@@ -743,19 +746,16 @@ class Config:
         ``jasper.voice.provider_state.read_active_model_from_env_files``
         instead, which merges the same files without touching
         ``os.environ`` (issue #3133)."""
-        return {
-            "gemini": self.gemini_model,
-            "openai": self.openai_model,
-            "openai_live": self.openai_live_model,
-            "grok": self.grok_model,
-        }.get(provider, "")
+        if provider not in VALID_PROVIDER_IDS:
+            return ""
+        return str(getattr(self, f"{provider}_{field}"))
 
     @property
     def active_voice_model(self) -> str:
         """Model name configured for the active provider, or "" for an
         unset/unknown provider. Used by the daemon whose environment
         defines "active" — jasper-voice, restarted on every switch."""
-        return self.voice_model_for(self.voice_provider)
+        return self.provider_setting(self.voice_provider, "model")
 
     @property
     def weather_prompt_location(self) -> str:

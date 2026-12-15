@@ -24,16 +24,14 @@ from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.fanin.coupling_reconcile import (
     CAMILLA_PARKED_DETAIL,
     SPEAKER_PARKED_REFUSAL,
-    _write_env_actions,
     reconcile_coupling,
 )
+from jasper.fanin.env_actions import _write_env_actions
 from jasper.platform.env_load import FANIN_ENV_PATH, OUTPUTD_ENV_PATH
 from jasper.fanin.ring_readiness import ring_edge_width_ready
 from jasper.dsp_control.fanin_coupling import (
     COUPLING_SHM_RING,
     DEFAULT_FANIN_RING_SLOTS,
-    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
-    OUTPUTD_RING_PATH_ENV_VAR,
 )
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import event_fields, event_records
@@ -146,19 +144,14 @@ def _write(path: Path, text: str) -> Path:
 def _reconcile(
     *,
     fanin_env: Path,
-    outputd_env: Path,
     restart_outputd,
     restart_fanin,
     reconcile_camilla,
     **kwargs,
 ):
-    # Keep tests hermetic: never let the default hardware-reconcile kick reach
-    # the real restart broker. Kick-behaviour tests inject their own.
-    kwargs.setdefault("kick_hardware_reconcile", lambda: (True, ""))
     return reconcile_coupling(
         reason="t",
         env_path=fanin_env,
-        outputd_env_path=outputd_env,
         restart_outputd=restart_outputd,
         restart_fanin=restart_fanin,
         reconcile_camilla=reconcile_camilla,
@@ -166,83 +159,33 @@ def _reconcile(
     )
 
 
-def test_convergence_preserves_coexisting_keys(
-    tmp_path, _ring_assets_present
-):
-    fanin_env = _write(
-        tmp_path / "fanin.env",
-        "JASPER_FANIN_INPUT_BUFFER_FRAMES=4096\n# operator note\n",
-    )
-    outputd_env = _write(
-        tmp_path / "outputd.env",
-        "JASPER_CAMILLA_CHUNKSIZE=256\n",
-    )
-    _, ro, rf, rc = _recorder()
-
-    _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-    )
-
-    fanin_body = fanin_env.read_text(encoding="utf-8")
-    outputd_body = outputd_env.read_text(encoding="utf-8")
-    assert "JASPER_FANIN_INPUT_BUFFER_FRAMES=4096" in fanin_body
-    assert "# operator note" in fanin_body
-    assert "JASPER_CAMILLA_CHUNKSIZE=256" in outputd_body
-
-
-def test_env_write_failure_aborts_before_daemon_ops(tmp_path, monkeypatch):
-    fanin_env = tmp_path / "fanin.env"
-    outputd_env = tmp_path / "outputd.env"
-    calls, ro, rf, rc = _recorder()
-
-    def boom(*a, **k):
-        raise OSError("disk full")
-
-    # The publish moved into the shared locked writer; patch it where it lives.
-    monkeypatch.setattr("jasper.platform.atomic_io.atomic_write_text", boom)
-    res = _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-    )
-
-    assert res.ok is False and res.changed is False and calls == []
-
-
-def test_outputd_env_write_waits_out_a_concurrent_bash_holder(tmp_path):
+def test_env_write_waits_out_a_concurrent_bash_holder(tmp_path):
     """ADR-0235 G8: the per-file lock closes the cross-language race."""
-    outputd_env = _write(tmp_path / "outputd.env", "SEED=1\n")
+    env_file = _write(tmp_path / "fanin.env", "SEED=1\n")
 
-    with spawn_lock_holder(outputd_env, hold_seconds=0.5, write_back="HOLDER=1\n"):
+    with spawn_lock_holder(env_file, hold_seconds=0.5, write_back="HOLDER=1\n"):
         new_text, changed = _write_env_actions(
-            outputd_env,
+            env_file,
             lambda _text: (RuntimeEnvAction("set", "WRITER", "2"),),
         )
 
     expected = "SEED=1\nHOLDER=1\nWRITER=2\n"
     assert changed is True
     assert new_text == expected
-    assert outputd_env.read_text(encoding="utf-8") == expected
+    assert env_file.read_text(encoding="utf-8") == expected
 
 
-def test_outputd_env_write_gives_up_after_the_bound_wait(tmp_path, monkeypatch):
+def test_env_write_gives_up_after_the_bound_wait(tmp_path, monkeypatch):
     """A lock held past the bound raises rather than blocking forever."""
     from jasper.platform import atomic_io
-    from jasper.fanin import coupling_reconcile as cr
 
     monkeypatch.setattr(atomic_io, "ENV_FILE_LOCK_TIMEOUT_SECONDS", 0.2)
-    outputd_env = _write(tmp_path / "outputd.env", "SEED=1\n")
+    env_file = _write(tmp_path / "fanin.env", "SEED=1\n")
 
-    with spawn_lock_holder(outputd_env, hold_seconds=2.0):
+    with spawn_lock_holder(env_file, hold_seconds=2.0):
         with pytest.raises(TimeoutError):
-            cr._write_env_actions(
-                outputd_env,
+            _write_env_actions(
+                env_file,
                 lambda _text: (RuntimeEnvAction("set", "WRITER", "2"),),
             )
 
@@ -766,24 +709,6 @@ def _stub_ring_ioplug_wire_supported(monkeypatch) -> None:
     )
 
 
-def test_convergence_writes_the_coherent_pair_in_order(tmp_path, _ring_assets_present):
-    fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(tmp_path / "outputd.env", "")
-    calls, ro, rf, rc = _recorder()
-    result = _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-    )
-    assert result.ok
-    # Ordered spine: outputd (Ring B reader) -> fanin (Ring A writer) -> camilla.
-    assert calls == ["outputd", "fanin", "camilla:shm_ring"]
-    outputd_text = outputd_env.read_text()
-    assert read_value(outputd_text, OUTPUTD_CONTENT_BRIDGE_ENV_VAR) == "shm_ring"
-
-
 # --- D5 (wide-output-path program): ring wire-width preflight ----------------
 
 
@@ -852,60 +777,6 @@ def _ring_conf(
     return conf
 
 
-def test_arm_converges_the_content_format_before_any_restart(
-    tmp_path, _ring_assets_present
-):
-    """jts4's first-arm reboot, pinned as an ORDER."""
-    fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(tmp_path / "outputd.env", "")
-    calls, ro, rf, rc = _recorder()
-
-    def kick():
-        calls.append("converge-content-format")
-        return (True, "")
-
-    result = _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-        kick_hardware_reconcile=kick,
-    )
-
-    assert result.ok is True, result.detail
-    assert calls == [
-        "converge-content-format",
-        "outputd",
-        "fanin",
-        "camilla:shm_ring",
-    ]
-
-
-def test_converge_refuses_the_spine_when_the_content_format_converge_fails(
-    tmp_path, _ring_assets_present
-):
-    """Fail-CLOSED: no converge, no spine — and specifically, no outputd restart."""
-    fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(tmp_path / "outputd.env", "")
-    calls, ro, rf, rc = _recorder()
-
-    result = _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-        kick_hardware_reconcile=lambda: (False, "unit failed"),
-    )
-
-    assert result.ok is False
-    assert "JASPER_OUTPUTD_CONTENT_FORMAT" in result.detail
-    assert "jasper-audio-hardware-reconcile" in result.detail
-    # No daemon is bounced at all: the refusal lands ahead of the spine.
-    assert calls == []
-
-
 @pytest.mark.parametrize("slot_source", ["base", "fanin"])
 def test_convergence_preserves_slot_settings(tmp_path, monkeypatch, _ring_assets_present, slot_source):
     import os
@@ -915,13 +786,11 @@ def test_convergence_preserves_slot_settings(tmp_path, monkeypatch, _ring_assets
     fanin_text = "# fan-in config\n" + (f"{key}=8\n" if slot_source == "fanin" else "")
     base_env = _write(tmp_path / "jasper.env", base_text)
     fanin_env = _write(tmp_path / "fanin.env", fanin_text)
-    outputd_env = _write(tmp_path / "outputd.env", _coherent_shm_ring_outputd_text())
     monkeypatch.setenv(key, "8")
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
         fanin_env=fanin_env,
-        outputd_env=outputd_env,
         restart_outputd=ro,
         restart_fanin=rf,
         reconcile_camilla=rc,
@@ -947,19 +816,17 @@ def test_convergence_keeps_matching_operator_ring_slots(tmp_path, monkeypatch):
     _stub_ring_ioplug_wire_supported(monkeypatch)
 
     fanin_env = _write(tmp_path / "fanin.env", "JASPER_FANIN_RING_SLOTS=4\n")
-    outputd_env = _write(tmp_path / "outputd.env", "JASPER_OUTPUTD_PERIOD_FRAMES=128\n")
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
         fanin_env=fanin_env,
-        outputd_env=outputd_env,
         restart_outputd=ro,
         restart_fanin=rf,
         reconcile_camilla=rc,
     )
 
     assert result.ok is True, result.detail
-    assert calls == ["outputd", "fanin", "camilla:shm_ring"]
+    assert calls == ["camilla:shm_ring"]
     # The matching operator override is preserved.
     assert read_value(fanin_env.read_text(), "JASPER_FANIN_RING_SLOTS") == "4"
 
@@ -1006,43 +873,27 @@ def test_convergence_deletes_a_stale_on_disk_ring_before_the_spine(tmp_path, mon
     _write_ring(content, 2)
 
     fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(tmp_path / "outputd.env", "JASPER_OUTPUTD_PERIOD_FRAMES=128\n")
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
         fanin_env=fanin_env,
-        outputd_env=outputd_env,
         restart_outputd=ro,
         restart_fanin=rf,
         reconcile_camilla=rc,
     )
 
     assert result.ok is True, result.detail
+    # Ordered spine: outputd (Ring B reader) -> fanin (Ring A writer) -> camilla.
+    assert calls == ["outputd", "fanin", "camilla:shm_ring"]
     assert not program.exists(), "stale mismatched Ring A must be deleted before arm"
     assert content.exists(), "coherent Ring B must be left untouched"
-
-
-def _coherent_shm_ring_outputd_text(*, period_frames: int = 128) -> str:
-    """outputd.env text already at the coherent shm_ring set (Ring B bridge)."""
-    from jasper.dsp_control.fanin_coupling import (
-        DEFAULT_OUTPUTD_RING_PATH,
-        OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
-        OUTPUTD_CONTENT_BRIDGE_SHM_RING,
-    )
-
-    return (
-        f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={OUTPUTD_CONTENT_BRIDGE_SHM_RING}\n"
-        f"{OUTPUTD_RING_PATH_ENV_VAR}={DEFAULT_OUTPUTD_RING_PATH}\n"
-        f"JASPER_OUTPUTD_PERIOD_FRAMES={period_frames}\n"
-        "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n"
-    )
 
 
 def test_confirm_shm_ring_coherent_stays_lightweight(tmp_path, monkeypatch):
     # The other side of the CONFIRM-path fix: a COHERENT already-armed shm_ring box
     # must NOT bounce fan-in/outputd on every reconcile tick — only re-load camilla.
     # This pins that the escalation is gated on POSITIVE incoherence evidence, so a
-    # healthy box keeps the cheap confirm rather than always running _converge_ring.
+    # healthy box keeps the cheap confirm rather than always running the spine.
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(
@@ -1081,12 +932,10 @@ def test_confirm_shm_ring_coherent_stays_lightweight(tmp_path, monkeypatch):
     fanin_env = _write(
         tmp_path / "fanin.env", "JASPER_FANIN_RING_SLOTS=4\n"
     )
-    outputd_env = _write(tmp_path / "outputd.env", _coherent_shm_ring_outputd_text())
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
         fanin_env=fanin_env,
-        outputd_env=outputd_env,
         restart_outputd=ro,
         restart_fanin=rf,
         reconcile_camilla=rc,
@@ -1421,9 +1270,8 @@ def test_shm_ring_is_the_only_coupling_the_cli_accepts(
 # While a fan-in-written ring/pipe coupling is live, a bare fan-in *process*
 # restart detaches the ring writer; camilladsp's ioplug capture reader busy-spins
 # and the SCHED_FIFO+LimitRTTIME unit is hard SIGKILLed ~213 ms later, cascading
-# into OnFailure=jasper-camilla-recover. _restart_fanin_coordinated pauses camilla
-# (clean SIGTERM) first and resumes it after fan-in is back — mirroring the
-# fan-in -> camilla order jasper-camilla-recover proves works.
+# into a failed camilla. _restart_fanin_coordinated pauses camilla (clean
+# SIGTERM) first and resumes it after fan-in is back.
 # ---------------------------------------------------------------------------
 
 
@@ -1505,7 +1353,7 @@ def test_coordinated_fanin_failure_still_resumes_camilla():
 
 def test_coordinated_resume_failure_is_surfaced():
     """A failed camilla RESUME is surfaced (ok=False, detail) so the operator/doctor
-    sees the DSP is down; OnFailure=jasper-camilla-recover remains the backstop."""
+    sees the DSP is down; jasper-recover remains the backstop."""
     ops = _coord_ops(start_ok=False)
     r = _coordinated(ops)
     assert r.ok is False

@@ -35,7 +35,7 @@ Readers must not re-derive it from D-Bus.
 **Strictness is deliberate and fail-closed.** ``Config.from_env`` *raises* on a
 malformed ``JASPER_MANUAL_MIC_SOURCES`` entry, and that exception is not one of
 the clean-park exits — a hand-corrupted file would crash-loop ``jasper-voice``
-into ``StartLimitAction=reboot``. So a file this reader cannot parse *exactly*
+into a ``failed`` park. So a file this reader cannot parse *exactly*
 never opens the gate: the marker gets written and PID 1 skips the start cleanly
 instead. Partial acceptance would be the dangerous answer.
 
@@ -68,7 +68,7 @@ ADAPTER_PLAN_HEADER = (
     "Read by jasper-input.\n"
 )
 
-# Must match the key jasper/config.py parses into Config.manual_mic_sources.
+# Must match the key jasper/voice/config.py parses into Config.manual_mic_sources.
 MANUAL_MIC_SOURCES_KEY = "JASPER_MANUAL_MIC_SOURCES"
 
 
@@ -114,7 +114,7 @@ def parse_manual_mic_sources(body: str) -> tuple[str, ...]:
     does not parse exactly. That is a different fact from "publishes none", and
     the caller that writes the gate marker says which one it saw out loud.
 
-    Mirrors ``jasper.config._env_mapping``'s validation — same three
+    Mirrors ``jasper.voice.config._env_mapping``'s validation — same three
     conditions, same three messages — so this reader and the daemon's own
     parser can never disagree about whether a file is usable *or about why*.
     An absent key, an empty value, and a value of only separators all publish

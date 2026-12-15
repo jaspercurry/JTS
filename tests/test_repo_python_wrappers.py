@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for repository-bound wake-tool Python wrappers."""
 from __future__ import annotations
 
 import os

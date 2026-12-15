@@ -28,7 +28,6 @@ def _banked(key: str) -> dict[str, object]:
 
 
 def _derived_payload() -> dict[str, dict[str, object]]:
-    """What ``derive`` returns: no hand-banked key anywhere in it."""
     return {
         "expected_outcome.json": {
             "_provenance": {"bundle_dir_name": "bundle", "note": "synthetic"},
@@ -39,7 +38,6 @@ def _derived_payload() -> dict[str, dict[str, object]]:
 
 
 def _commit(out: Path, payload: dict[str, object]) -> None:
-    """Write ``payload`` as the committed expected_outcome.json."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "expected_outcome.json").write_text(
         derive_fixture._render(payload), encoding="utf-8"
@@ -109,7 +107,6 @@ def test_returns_none_when_the_derived_payload_has_no_entry_to_splice_into(tmp_p
 
 @pytest.fixture
 def stubbed_bundle(tmp_path, monkeypatch):
-    """A bundle directory ``main`` accepts, with ``derive`` stubbed."""
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     monkeypatch.setattr(derive_fixture, "derive", lambda _bundle: _derived_payload())

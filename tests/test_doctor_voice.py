@@ -17,7 +17,7 @@ from jasper.cli import doctor
 from jasper.cli.doctor import renderers
 from jasper.cli.doctor import voice as doctor_voice
 from jasper.cli.doctor._evidence import evidence
-from jasper.config import Config
+from jasper.voice.config import Config
 from jasper.audio_control.mic_presence import MicPresence
 from jasper.service_state.spotify_router import ACCOUNT_OK, AccountStatus, BuildResult
 from jasper.tools.packs import TOOL_PACKS
@@ -616,6 +616,21 @@ def test_doctor_reports_actual_wake_storage_pressure(monkeypatch, changes, statu
     monkeypatch.setattr(doctor_voice, "_voice_runtime", lambda: {"wake_event_store": store | changes})
     result = doctor_voice.check_wake_event_storage()
     assert (result.status, result.reason) == (status, reason)
+
+
+@pytest.mark.parametrize("size, status", [(1000, "unavailable"), (1300, "over_cap")])
+def test_doctor_warns_when_wake_storage_on_disk_outgrows_its_cap(
+    monkeypatch, tmp_path, size, status,
+):
+    """A stuck reaper shows as files past the audio cap plus the DB allowance."""
+    (tmp_path / "a.wav").write_bytes(b"\0" * size)
+    monkeypatch.setenv("JASPER_WAKE_EVENTS_DIR", str(tmp_path))
+    monkeypatch.setenv("JASPER_WAKE_EVENTS_MAX_AUDIO_BYTES", "1000")
+    monkeypatch.setattr(doctor_voice, "_WAKE_EVENTS_DB_ALLOWANCE_BYTES", 200)
+    monkeypatch.setattr(doctor_voice, "_voice_runtime", lambda: None)
+    result = doctor_voice.check_wake_event_storage()
+    assert result.reason == f"wake_event_storage_{status}"
+    assert result.evidence["on_disk_bytes"] == size
 
 
 @pytest.mark.parametrize("voice, status, reason", [

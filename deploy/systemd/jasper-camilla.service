@@ -12,13 +12,11 @@ Wants=sound.target jasper-outputd.service jasper-fanin.service jasper-audio-hard
 # genuinely broken config loop forever.
 StartLimitIntervalSec=60
 StartLimitBurst=5
-# The audio units escalate an exhausted burst to reboot only where a reboot
-# can clear the failure class AND an EX_CONFIG exit fences the config class
-# out of the burst (see jasper-outputd.service). CamillaDSP is neither: since
-# ADR-0100 it opens no device, and 4.1.3 exits CLEAN on a rejected config, so
-# the recovery handler's park is its fence (ADR-0175).
+# No reboot: since ADR-0100 CamillaDSP opens no device, so a reboot clears
+# nothing a later start cannot. A spent burst is recorded with its ALSA
+# evidence and started again by jasper-recover (ADR-0487).
 StartLimitAction=none
-OnFailure=jasper-camilla-recover.service
+OnFailure=jasper-recover@%n.service
 
 [Service]
 # MemorySwapMax=0 via the slice: zstd decompression jitter on swapped audio
@@ -54,15 +52,10 @@ ExecStartPre=-/usr/local/sbin/jasper-camilla-pipe-guard
 ExecStart=/opt/camilladsp/camilladsp \
     -p 1234 -a 127.0.0.1 \
     --statefile /var/lib/camilladsp/outputd-statefile.yml
-# Retire jasper-camilla-recover's park: this unit starting again IS what ends
-# it (ADR-0175). jasper-unpark copies the record's fields plus unparked_at to a
-# .last sibling before removing it, so a graph that parked and came back this
-# boot still says so (R15, #4416). Path duplicated from
-# jasper/control/camilla_recover_state.py.
-ExecStartPost=-/usr/local/sbin/jasper-unpark /run/jasper-camilla-recover.state camilla.recover.unparked
 # Restart=always, not on-failure: CamillaDSP has exited status=0 and left the
 # speaker silently dead overnight.
 Restart=always
+# 2 s, not the class 5 s: each second of a restart is silence. See ADR-0492.
 RestartSec=2
 Nice=-10
 IOSchedulingClass=realtime

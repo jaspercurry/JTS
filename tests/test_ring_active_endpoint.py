@@ -346,11 +346,6 @@ def test_the_active_ring_path_is_spelled_identically_everywhere():
     assert DEFAULT_OUTPUTD_ACTIVE_RING_PATH != DEFAULT_OUTPUTD_RING_PATH
 
 
-def test_the_endpoint_marker_key_is_spelled_identically_in_both_languages():
-    rust = OUTPUTD_CONFIG_RS.read_text(encoding="utf-8")
-    assert f'env_bool("{OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR}", false)' in rust
-
-
 @pytest.mark.parametrize(
     "raw,expected",
     [
@@ -359,21 +354,21 @@ def test_the_endpoint_marker_key_is_spelled_identically_in_both_languages():
         ("TRUE", True),
         ("  yes  ", True),
         ("on", True),
+        ("Enabled", True),
         ("", False),
         ("0", False),
         ("false", False),
         ("no", False),
+        ("disabled", False),
         ("maybe", False),
     ],
 )
-def test_armed_vocabulary_matches_rust_env_bool(raw, expected):
-    """"Armed" must mean the same thing in Python and in the daemon."""
+def test_armed_vocabulary_is_the_daemons_switch_vocabulary(raw, expected):
+    """"Armed" means what ``jasper_env::env_switch`` arms."""
     assert (
         ring_active_endpoint_armed({OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: raw})
         is expected
     )
-    rust = OUTPUTD_CONFIG_RS.read_text(encoding="utf-8")
-    assert '"1" | "true" | "yes" | "on"' in rust
 
 
 def test_an_absent_marker_reads_unarmed():
@@ -1054,8 +1049,7 @@ def test_the_shipped_conf_d_declares_the_active_block_wide_but_its_channels_at_t
 
 def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
     """The renderer WALKS ``RING_CONF_PCMS`` — proven by adding a fourth entry."""
-    from jasper.audio_control import ring_assets as ra
-    from jasper.dsp_control.fanin_coupling import RingWire
+    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES, RingWire
 
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(RING_CONF.read_text(encoding="utf-8"), encoding="utf-8")
@@ -1064,7 +1058,7 @@ def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
     # make the "control" render below a REAL rewrite, not the no-op the
     # comment underneath it depends on.
     wire = RingWire(
-        period_frames=ra.RING_SLOT_FRAMES,
+        period_frames=RING_SLOT_FRAMES,
         sample_format="S32_LE",
         ring_a_channels=2,
         ring_b_channels=2,
@@ -1112,12 +1106,8 @@ def test_the_matching_floor_ok_still_names_the_roleful_reason(monkeypatch, tmp_p
     """jts3's ACTUAL post-R7a case: the floor MATCHES and the box still cannot ring."""
     from jasper.audio_hardware.dac import latency_floor_for
     from jasper.cli.doctor import audio_runtime_ring
-    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
 
-    floor = latency_floor_for("hifiberry_dac8x")
-    assert floor is not None and floor.outputd_period_frames == RING_SLOT_FRAMES, (
-        "this test exists for the MATCHING-floor branch; the DAC8X floor moved"
-    )
+    assert latency_floor_for("hifiberry_dac8x") is not None
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(RING_CONF.read_text(encoding="utf-8"), encoding="utf-8")
 

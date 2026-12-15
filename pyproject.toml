@@ -136,14 +136,14 @@ openwakeword-onnx = [
 ]
 
 [project.scripts]
-jasper-voice = "jasper.voice_daemon:main"
+jasper-voice = "jasper.voice.daemon_main:main"
 jasper-doctor = "jasper.cli.doctor:main"
 jasper-control = "jasper.control.server:main"
 jasper-mux = "jasper.mux:main"
-jasper-aec-init = "jasper.cli.aec_init:main"
+jasper-aec-init = "jasper.aec.chip_init:main"
 jasper-aec-commission = "jasper.cli.aec_commission:main"
 jasper-aec-bridge = "jasper.cli.aec_bridge:main"
-jasper-usbmic = "jasper.cli.usb_mic:main"
+jasper-usbmic = "jasper.usbsink.mic_relay:main"
 jasper-xvf-firmware-update = "jasper.cli.xvf_firmware_update:main"
 jasper-audio-validate = "jasper.cli.audio_validate:main"
 jasper-audio-hw-validate = "jasper.cli.audio_hw_validate:hardware_main"
@@ -156,7 +156,7 @@ jasper-output-topology-reset = "jasper.cli.output_topology_reset:main"
 jasper-cues = "jasper.cues.cli:main"
 jasper-input = "jasper.accessories.bridge:main"
 jasper-accessory-reconcile = "jasper.accessories.reconcile:main"
-jasper-wiim-remote-ce = "jasper.cli.wiim_remote_ce:main"
+jasper-wiim-remote-ce = "jasper.accessories.wiim_remote_ce:main"
 jasper-bluetooth-agent = "jasper.bluetooth.no_code_agent:main"
 jasper-bluetooth-web = "jasper.web.bluetooth_setup:main"
 jasper-source-intent-reconcile = "jasper.local_sources.reconcile:main"
@@ -279,58 +279,32 @@ module = [
     "jasper.active_speaker.runtime_contract",
     "jasper.active_speaker.staging",
     "jasper.active_speaker.startup_load",
-    "jasper.runtime_config.assistant_loudness",
     # peq: latent type debt kept on the baseline, not fixed inside a relocation.
     "jasper.audio_measurement.peq",
-    "jasper.runtime.audio_validation",
     "jasper.audio_control.audio_validation_readiness",
     "jasper.audio_control.audio_validation_hardware_checks",
     "jasper.bluetooth.scan",
-    "jasper.audio_control.camilla",
-    "jasper.transit.citibike",
-    "jasper.cli.aec_bridge",
-    "jasper.cli.aec_init",
+    "jasper.aec.chip_init",
     "jasper.cli.doctor.aec",
-    "jasper.cli.doctor.audio",
-    "jasper.cli.doctor.correction",
     "jasper.cli.doctor.grouping",
-    "jasper.control.aec_endpoints",
     "jasper.control.airplay_health",
     "jasper.control.server",
     "jasper.control.state_aggregate",
     "jasper.control.system_metrics",
     "jasper.control.system_supervisor",
-    "jasper.service_state.home_assistant",
-    "jasper.runtime.mic_capture",
     "jasper.multiroom.leader_config",
     "jasper.mux",
     "jasper.net.wifi_scan_repair",
     "jasper.dsp_control.outputd_active_lane",
-    "jasper.peering.daemon",
-    "jasper.sound.flat_verifier",
-    "jasper.service_state.spotify_router",
     "jasper.service_state.spotify_routing",
-    "jasper.transit.subway",
     "jasper.tools.catalog",
-    "jasper.tools.packs",
     "jasper.tools.spotify",
-    "jasper.transit",
-    "jasper.transit.providers.citibike",
-    "jasper.transit.providers.nyc_subway",
     "jasper.runtime.tts_playout",
-    "jasper.service_state.usage",
-    "jasper.usbsink.volume_bridge",
     "jasper.voice.daemon_main",
-    "jasper.voice_daemon",
-    "jasper.audio_routes.volume_diagnostics",
-    "jasper.service_state.weather",
-    "jasper.web._common",
+    "jasper.voice.wake_loop",
     "jasper.web.rooms_setup",
     "jasper.web.sound_active_speaker",
     "jasper.web.sound_profile_apply",
-    "jasper.web.spotify_setup",
-    "jasper.web.voice_setup",
-    "jasper.web.wake_setup",
     "jasper.xvf.xvf_host",
 ]
 ignore_errors = true
@@ -364,10 +338,10 @@ type = "layers"
 containers = ["jasper"]
 broken_contract_guidance = "A lower layer must not import a higher one, directly or through any chain. grimp counts function-local imports, so deferring the import does not fix it: move the fact into the module that owns it."
 layers = [
-  "mux : voice_daemon : cli : turntable : web",
+  "mux : cli : turntable : web",
   "runtime",
   "audio_control",
-  "aec : runtime_config : config",
+  "aec : runtime_config",
   "service_state",
   "dsp_control",
   "audio_routes : route_latency",
@@ -468,6 +442,6 @@ type = "layers"
 containers = ["jasper.platform"]
 exhaustive = true
 layers = [
-  "logging_setup",
-  "_oom_adj : atomic_io : backoff : biquad : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : volume_latch : watchdog",
+  "logging_setup : boot_id",
+  "atomic_io : backoff : biquad : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : volume_latch : watchdog",
 ]

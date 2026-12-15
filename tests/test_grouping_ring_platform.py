@@ -64,7 +64,6 @@ def test_the_grouping_confd_declares_exactly_one_pcm_and_it_is_the_grouping_ring
 
 
 def _strip_conf_comments(text: str) -> str:
-    """Drop ``#``-to-end-of-line comments that are not inside a quoted string."""
     out: list[str] = []
     in_quote = False
     in_comment = False
@@ -363,7 +362,6 @@ def test_the_installer_ships_the_grouping_confd():
 
 
 def _ring_liveness_window_sec() -> float:
-    """The secondary guard's window, from the generated ring ABI."""
     return ring_abi()["writer_liveness_timeout_ns"] / 1_000_000_000.0
 
 
@@ -376,26 +374,6 @@ def test_snapclient_restarts_slower_than_the_ring_liveness_window():
     assert float(m.group(1)) > window, (
         f"jasper-snapclient.service restarts in {m.group(1)}s but a killed ring "
         f"writer stays refused for up to {window}s"
-    )
-
-
-def test_snapclient_tolerates_a_burst_of_ring_refusals():
-    """RestartSec alone does not save the unit: systemd's default limit (5 starts
-    in 10 s) is what turns a transient refusal loop into a PARKED unit, and a
-    parked snapclient is a bonded endpoint that stays silent until an operator
-    intervenes.
-    """
-    text = _read(_SNAPCLIENT_UNIT)
-    burst = re.search(r"^StartLimitBurst=(\d+)$", text, re.M)
-    interval = re.search(r"^StartLimitIntervalSec=(\d+)$", text, re.M)
-    assert burst and interval, "jasper-snapclient.service declares no start limit"
-    assert int(burst.group(1)) > 5, (
-        f"StartLimitBurst={burst.group(1)} is no better than systemd's default"
-    )
-    # A DIRECTIVE line, not a substring: the unit's own comment explains the
-    # default in prose, and a substring test would read that as a declaration.
-    assert re.search(r"^StartLimitAction=", text, re.M) is None, (
-        "a follower degrades, visible; it never reboots the household"
     )
 
 

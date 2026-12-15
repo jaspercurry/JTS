@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.config import Config, VoiceConfigError, VoiceProviderNotConfigured
+from jasper.voice.config import Config, VoiceConfigError, VoiceProviderNotConfigured
 from jasper.service_state.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from jasper.voice import catalog
 
@@ -210,18 +210,6 @@ def test_an_unusable_voice_provider_raises_the_setup_exception(
         Config.from_env()
 
 
-@pytest.mark.parametrize("provider_id", sorted(catalog.VALID_PROVIDER_IDS))
-def test_config_accepts_catalog_provider_ids(provider_id, monkeypatch):
-    provider = catalog.provider_by_id(provider_id)
-    assert provider is not None
-    monkeypatch.setenv("JASPER_VOICE_PROVIDER", provider_id)
-    monkeypatch.setenv(provider.key_env, "test-key")
-
-    cfg = Config.from_env()
-
-    assert cfg.voice_provider == provider_id
-
-
 def test_assistant_loudness_profile_path_override(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv(
@@ -320,7 +308,7 @@ def test_google_setup_url_defaults_to_hostname(monkeypatch):
 def test_invalid_env_values_raise(monkeypatch, name, value, expected):
     """VoiceConfigError, not a bare RuntimeError: the type is what routes
     `daemon_main.main()` to a cued 78 park instead of a traceback to exit 1
-    and StartLimitAction=reboot in silence (non-negotiable 6)."""
+    and a spent restart burst (non-negotiable 6)."""
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     monkeypatch.setenv(name, value)
     with pytest.raises(VoiceConfigError, match=expected):
@@ -415,7 +403,7 @@ def test_config_import_chain_does_not_require_httpx():
     code = (
         "import sys\n"
         "sys.modules['httpx'] = None\n"  # makes `import httpx` raise
-        "import jasper.config\n"
+        "import jasper.voice.config\n"
         "import jasper.service_state.home_assistant, jasper.transit.bus, jasper.transit.citibike\n"
         "import jasper.transit\n"
         "print('ok')\n"

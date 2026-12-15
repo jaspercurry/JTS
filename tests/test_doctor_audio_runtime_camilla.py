@@ -419,19 +419,9 @@ def test_check_camilla_ring_chunk_not_applicable_off_the_ring(monkeypatch, tmp_p
             audio_runtime_fanin.REASON_FANIN_STATUS_MALFORMED,
         ),
         (
-            audio_runtime_fanin.check_fanin_tts_drops,
-            "skipped",
-            audio_runtime_fanin.REASON_FANIN_TTS_STATUS_NOT_PROBED,
-        ),
-        (
             audio_runtime_outputd.check_outputd_service,
             "fail",
             audio_runtime_outputd.REASON_OUTPUTD_STATUS_MALFORMED,
-        ),
-        (
-            audio_runtime_outputd.check_aec_clock_drift,
-            "skipped",
-            audio_runtime_outputd.REASON_AEC_CLOCK_STATUS_UNAVAILABLE,
         ),
     ],
 )
@@ -904,20 +894,16 @@ def test_no_doctor_remedy_names_a_coupling_the_cli_rejects():
 def _camilla_recover_park_check(monkeypatch, tmp_path, *, record: str | None, active: str):
     """Drive the real reader + the real unit-active cross-check: a record
     file on disk (or none) plus jasper-camilla's seeded ActiveState."""
-    target = tmp_path / "camilla-recover.state"
     if record is not None:
-        target.write_text(record)
-    monkeypatch.setenv("JASPER_CAMILLA_RECOVER_PARK_STATE", str(target))
+        (tmp_path / "jasper-camilla.service.json").write_text(record)
+    monkeypatch.setenv("JASPER_PARK_DIR", str(tmp_path))
     _seed_units(active=active)
     return audio_runtime_camilla.check_camilla_recover_park()
 
 
 _CAMILLA_PARK_RECORD = (
-    "parked_utc=2026-01-15T12:00:00Z\n"
-    "reason=camilla_start_failed\n"
-    "detail=would not start\n"
-    "action=fix it\n"
-    "re_arm=restart it\n"
+    '{"unit":"jasper-camilla.service","parked_utc":"2026-01-15T12:00:00Z",'
+    '"result":"exit-code","exit_status":1,"kind":"crash","retries":2}\n'
 )
 
 
@@ -927,18 +913,16 @@ _CAMILLA_PARK_RECORD = (
         (None, "inactive", "ok", ""),
         (_CAMILLA_PARK_RECORD, "inactive",
          "fail", audio_runtime_camilla.REASON_CAMILLA_GRAPH_PARKED),
-        (_CAMILLA_PARK_RECORD, "active",
-         "warn", audio_runtime_camilla.REASON_CAMILLA_PARK_RECORD_STALE),
+        (_CAMILLA_PARK_RECORD, "active", "ok", ""),
     ],
-    ids=["no-record", "parked-unit-inactive", "stale-unit-active"],
+    ids=["no-record", "parked-unit-inactive", "recovering-unit-active"],
 )
 def test_camilla_recover_park_verdicts(
     tmp_path, monkeypatch, record, active, status, reason,
 ):
-    """The three cells record-present crossed with unit-active: no record is
-    healthy; a record while camilla is NOT active is a real park (fail); a
-    record that survives while camilla IS active is stale (warn), mirroring
-    outputd's ``check_outputd_failure_reconcile_park`` (#4930)."""
+    """No record is healthy; a record while camilla is NOT active is a park
+    (fail); a record while camilla IS active is a recovery the next sweep
+    clears (ok)."""
     result = _camilla_recover_park_check(
         monkeypatch, tmp_path, record=record, active=active,
     )

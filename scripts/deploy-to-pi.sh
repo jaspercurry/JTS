@@ -583,7 +583,7 @@ verify_manifest_advanced() {
  means the install did not run to completion (a half-updated box).
  The Pi still advertises its prior good build to the next deploy.
  Diagnose on the Pi:
-   sudo /opt/jasper/.venv/bin/jasper-doctor
+   sudo /opt/jasper/.venv/bin/jasper-doctor --probe
    journalctl -u jasper-control -n 120 --no-pager
 ─────────────────────────────────────────────────────────────
 EOF
@@ -955,7 +955,7 @@ if [[ "$install_rc" -ne 0 ]]; then
         echo " exit status — a reboot? Transcript: ~${PI_USER}/.jts-install.log" >&2
     fi
     echo " Diagnose on the Pi:"                                            >&2
-    echo "   sudo /opt/jasper/.venv/bin/jasper-doctor"                     >&2
+    echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe"             >&2
     echo "   journalctl -u jasper-control -n 120 --no-pager"               >&2
     echo "─────────────────────────────────────────────────────────────" >&2
     exit "$install_rc"
@@ -1091,7 +1091,7 @@ echo \"streambox probes failed: control=\$control root=\$root system=\$system so
         echo " DEPLOY VERIFICATION FAILED: streambox management is not"   >&2
         echo " answering at http://${HOSTNAME_FOR_INSTALL}/."             >&2
         echo " Diagnose on the Pi:"                                       >&2
-        echo "   sudo /opt/jasper/.venv/bin/jasper-doctor"                >&2
+        echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe"        >&2
         echo "   systemctl status nginx jasper-control jasper-web.socket jasper-system-web.socket" >&2
         echo "   journalctl -u jasper-control -n 120 --no-pager"          >&2
         echo "─────────────────────────────────────────────────────────────" >&2
@@ -1114,7 +1114,7 @@ echo \"management-surface probe failed: last HTTP status \$code\" >&2; exit 1"
         echo " DEPLOY VERIFICATION FAILED: the management surface is not"   >&2
         echo " answering at http://${HOSTNAME_FOR_INSTALL}/system/."        >&2
         echo " Diagnose on the Pi:"                                          >&2
-        echo "   sudo /opt/jasper/.venv/bin/jasper-doctor"                   >&2
+        echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe"           >&2
         echo "   journalctl -u jasper-control | grep event=http.reject"      >&2
         echo "─────────────────────────────────────────────────────────────" >&2
         exit 1
@@ -1155,7 +1155,7 @@ if [[ "$OOM_PRODUCTION_HIT" == "1" ]]; then
     echo " OOM-killed during this deploy. The Pi may have recovered," >&2
     echo " but this is not clean enough to merge." >&2
     echo " Diagnose on the Pi:" >&2
-    echo "   sudo /opt/jasper/.venv/bin/jasper-doctor" >&2
+    echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe" >&2
     echo "   journalctl -k --since @${DEPLOY_START_EPOCH} --no-pager | grep -Ei 'oom|killed process'" >&2
     echo "─────────────────────────────────────────────────────────────" >&2
     exit 1

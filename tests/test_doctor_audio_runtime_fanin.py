@@ -177,28 +177,6 @@ def test_host_clock_doctor_fails_on_unavailable_or_generation_mismatch(status_kw
     assert result.reason == audio_runtime_fanin.REASON_HOST_CLOCK_ACTUATOR_UNAVAILABLE
 
 
-@pytest.mark.parametrize(
-    "payload, reason",
-    [
-        ({}, audio_runtime_fanin.REASON_HOST_CLOCK_TELEMETRY_MISSING),
-        (
-            {"host_clock": {"enabled": True, "probe": {}}},
-            audio_runtime_fanin.REASON_HOST_CLOCK_ACTUATOR_TELEMETRY_MISSING,
-        ),
-        (
-            {"host_clock": {"enabled": True, "actuator": {}}},
-            audio_runtime_fanin.REASON_HOST_CLOCK_PROBE_TELEMETRY_MISSING,
-        ),
-    ],
-    ids=["no-host-clock", "no-actuator", "no-probe"],
-)
-def test_host_clock_telemetry_a_build_does_not_publish_is_skipped(payload, reason):
-    """Nothing observed is `skipped`, never `warn` (ADR-0233 rule 3)."""
-    result = audio_runtime_fanin._host_clock_health_from_status(payload)
-    assert result.status == "skipped"
-    assert result.reason == reason
-
-
 def _patch_unreachable_status(monkeypatch):
     """A daemon whose STATUS socket cannot be reached at all — the OSError the
     evidence cache classifies as ``StatusRead.unreachable``."""
@@ -275,20 +253,7 @@ def test_assistant_gain_fault_pins_the_shared_loudness_contract(loudness, faulty
     assert (fault is not None) is faulty, fault
 
 
-def _reorder_inputs(payload: dict) -> None:
-    payload["inputs"].reverse()
-
-
-def _drift_one_input(payload: dict) -> None:
-    payload["inputs"][0]["pcm"] = "hw:Loopback,1,7"
-
-
-def _duplicate_one_input(payload: dict) -> None:
-    payload["inputs"].append(dict(payload["inputs"][0]))
-
-
-def _drift_the_roster_and_wedge_the_work_loop(payload: dict) -> None:
-    payload["inputs"][0]["pcm"] = "hw:Loopback,1,7"
+def _shrink_the_buffer_and_wedge_the_work_loop(payload: dict) -> None:
     payload["input_buffer_frames"] = 2048
     payload["watchdog"]["last_progress_age_ms"] = 60_000
 
@@ -404,7 +369,6 @@ def _fanin_payload_with_tts(tts: dict) -> bytes:
             },
             audio_runtime_fanin.REASON_FANIN_TTS_FRAME_TIMEOUTS,
         ),
-        ({"enabled": False}, audio_runtime_fanin.REASON_FANIN_TTS_LANE_DISABLED),
     ],
     ids=[
         "quiet",
@@ -412,7 +376,6 @@ def _fanin_payload_with_tts(tts: dict) -> bytes:
         "dropped-audio-long-ago",
         "connections-rejected",
         "frame-timeouts",
-        "lane-disabled",
     ],
 )
 def test_check_fanin_tts_counters_never_latch(monkeypatch, tts, reason):
@@ -489,15 +452,6 @@ def test_check_fanin_sched_policy(monkeypatch, policy, status, reason):
     assert (r.status, r.reason) == (status, reason)
 
 
-def test_check_fanin_tts_drops_skips_when_status_unreachable(monkeypatch):
-    # Reachability is the 'jasper-fanin service' check's job; this check
-    # must not double-report a down daemon.
-    _patch_unreachable_status(monkeypatch)
-    r = audio_runtime_fanin.check_fanin_tts_drops()
-    assert r.status == "skipped"
-    assert r.reason == audio_runtime_fanin.REASON_FANIN_TTS_STATUS_NOT_PROBED
-
-
 # ===========================================================================
 # check_aloop_registered_substreams — the snd-aloop remnant guard
 #
@@ -548,7 +502,7 @@ def proc_root(monkeypatch, tmp_path):
 #: The pairs that must be registered at this head, written as a LITERAL on
 #: purpose. Deriving this expectation from the same constant the production
 #: code derives from would make it move in lockstep with a regression — drop
-#: pair 0 from `_FANIN_EXPECTED_ALOOP_INPUTS` and a derived expectation drops
+#: pair 0 from `_ALOOP_LANES` and a derived expectation drops
 #: it too, so nothing fails. A literal is what makes a source-constant
 #: deletion detectable.
 _EXPECTED_REGISTERED_PAIRS = (0, 1, 2, 4)
@@ -1014,19 +968,7 @@ def _fanin_case_ok_expected(monkeypatch, tmp_path):
     return audio_runtime_fanin.check_fanin_service()
 
 
-def _fanin_case_fails_non_ring_transport(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(monkeypatch, _fanin_status_payload(transport="loopback"))
-    return audio_runtime_fanin.check_fanin_service()
-
-
-def _fanin_case_fails_no_ring_block(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(monkeypatch, _fanin_status_payload(ring=None))
-    return audio_runtime_fanin.check_fanin_service()
-
-
-def _fanin_case_fails_no_output_block(monkeypatch, tmp_path):
+def _fanin_case_no_output_block(monkeypatch, tmp_path):
     payload = json.loads(_fanin_status_payload().decode())
     payload["output"] = []
     _seed_units()
@@ -1043,14 +985,6 @@ def _fanin_case_with_tts_loudness(loudness):
         return audio_runtime_fanin.check_fanin_service()
 
     return _case
-
-
-def _fanin_case_loudness_telemetry_absent(monkeypatch, tmp_path):
-    _seed_units()
-    payload = json.loads(_fanin_status_payload().decode())
-    del payload["tts"]["assistant_loudness"]
-    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-    return audio_runtime_fanin.check_fanin_service()
 
 
 def _fanin_case_invalid_status_json(monkeypatch, tmp_path):
@@ -1077,7 +1011,7 @@ def _fanin_case_small_runtime_input_buffer(monkeypatch, tmp_path):
     return audio_runtime_fanin.check_fanin_service()
 
 
-def _fanin_case_roster_compare(mutator):
+def _fanin_case_mutated(mutator):
     def _case(monkeypatch, tmp_path):
         _seed_units()
         payload = json.loads(_fanin_status_payload().decode())
@@ -1119,21 +1053,15 @@ _MALFORMED_LOUDNESS = {"decision_seen": True, "calibrated": False, "final_gain_d
     "setup, expected_status, expected_reason, extra",
     [
         pytest.param(_fanin_case_ok_expected, "ok", "", None, id="test_check_fanin_service_ok_with_expected_status"),
-        pytest.param(_fanin_case_fails_non_ring_transport, "fail", _F.REASON_FANIN_TRANSPORT_NOT_RING, _SILENT, id="test_check_fanin_service_fails_on_a_non_ring_live_transport"),
-        pytest.param(_fanin_case_fails_no_ring_block, "fail", _F.REASON_FANIN_STATUS_MISSING_RING, None, id="test_check_fanin_service_fails_when_status_carries_no_ring_block"),
-        pytest.param(_fanin_case_fails_no_output_block, "fail", _F.REASON_FANIN_STATUS_MISSING_OUTPUT, None, id="test_check_fanin_service_fails_when_status_carries_no_output_block"),
+        pytest.param(_fanin_case_no_output_block, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_when_status_carries_no_output_block"),
         pytest.param(_fanin_case_with_tts_loudness(_PRE_DSP_LOUDNESS), "ok", "", None, id="test_check_fanin_service_reports_pre_dsp_tts_loudness"),
         pytest.param(_fanin_case_with_tts_loudness(_PEAK_CAPPED_POSITIVE_LOUDNESS), "ok", "", None, id="test_check_fanin_service_ok_with_peak_capped_positive_gain"),
         pytest.param(_fanin_case_with_tts_loudness(_GAIN_OFF_CONTRACT_LOUDNESS), "warn", _F.REASON_FANIN_ASSISTANT_GAIN_OFF_CONTRACT, None, id="test_check_fanin_service_warns_when_gain_exceeds_the_peak_cap"),
         pytest.param(_fanin_case_with_tts_loudness(_MALFORMED_LOUDNESS), "warn", _F.REASON_FANIN_ASSISTANT_GAIN_NOT_NUMERIC, None, id="test_check_fanin_service_warns_on_malformed_pre_dsp_tts_loudness"),
-        pytest.param(_fanin_case_loudness_telemetry_absent, "ok", _F.REASON_FANIN_LOUDNESS_TELEMETRY_MISSING, None, id="test_check_fanin_service_is_ok_when_loudness_telemetry_is_absent"),
         pytest.param(_fanin_case_invalid_status_json, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_on_invalid_status_json"),
         pytest.param(_fanin_case_status_socket_unreachable, "fail", _F.REASON_FANIN_STATUS_UNREACHABLE, _SILENT, id="test_check_fanin_service_fails_when_status_socket_unreachable"),
         pytest.param(_fanin_case_small_runtime_input_buffer, "warn", _F.REASON_FANIN_INPUT_BUFFER_UNDERSIZED, None, id="test_check_fanin_service_warns_on_small_runtime_input_buffer"),
-        pytest.param(_fanin_case_roster_compare(_reorder_inputs), "ok", "", None, id="test_check_fanin_service_input_roster_compare[reordered-roster-is-not-drift]"),
-        pytest.param(_fanin_case_roster_compare(_drift_one_input), "warn", _F.REASON_FANIN_INPUTS_DRIFTED, None, id="test_check_fanin_service_input_roster_compare[drifted-lane-warns]"),
-        pytest.param(_fanin_case_roster_compare(_duplicate_one_input), "warn", _F.REASON_FANIN_INPUTS_DRIFTED, None, id="test_check_fanin_service_input_roster_compare[duplicated-lane-warns]"),
-        pytest.param(_fanin_case_roster_compare(_drift_the_roster_and_wedge_the_work_loop), "warn", _F.REASON_FANIN_PROGRESS_STALE, None, id="test_check_fanin_service_input_roster_compare[wedged-work-loop-is-not-masked-by-roster-or-buffer-faults]"),
+        pytest.param(_fanin_case_mutated(_shrink_the_buffer_and_wedge_the_work_loop), "warn", _F.REASON_FANIN_PROGRESS_STALE, None, id="test_check_fanin_service_wedged_work_loop_is_not_masked_by_a_buffer_fault"),
     ],
 )
 def test_check_fanin_service_status(monkeypatch, tmp_path, setup, expected_status, expected_reason, extra):
@@ -1145,3 +1073,39 @@ def test_check_fanin_service_status(monkeypatch, tmp_path, setup, expected_statu
     extra = extra or {}
     if "speaker_silent" in extra:
         assert r.speaker_silent is extra["speaker_silent"]
+
+
+@pytest.mark.parametrize(
+    "payload, check, expected",
+    [
+        ({}, "check_fanin_service", ("fail", _F.REASON_FANIN_STATUS_MALFORMED)),
+        ({"output": {}}, "check_fanin_service", ("ok", "")),
+        ({}, "check_fanin_host_clock", ("ok", _F.REASON_HOST_CLOCK_DISABLED)),
+        ({}, "check_fanin_tts_drops", ("ok", "")),
+        ({}, "check_fanin_sched_policy", ("skipped", _F.REASON_FANIN_SCHED_POLICY_UNREPORTED)),
+        # A reply that is not an object is no payload at all: a dependent row
+        # skips even when the service row did not fail (systemctl skipped it).
+        ([], "check_fanin_host_clock", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
+        ([], "check_fanin_tts_drops", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
+        ([], "check_fanin_sched_policy", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
+    ],
+    ids=[
+        "service-empty", "service-sparse", "host-clock-empty", "tts-empty",
+        "sched-empty", "host-clock-unread", "tts-unread", "sched-unread",
+    ],
+)
+def test_an_absent_status_block_is_a_named_result(monkeypatch, payload, check, expected):
+    _seed_units()
+    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
+
+    r = getattr(audio_runtime_fanin, check)()
+
+    assert (r.status, r.reason) == expected
+
+
+def test_a_dependent_row_skips_when_status_is_unreachable(monkeypatch):
+    _patch_unreachable_status(monkeypatch)
+
+    r = audio_runtime_fanin.check_fanin_tts_drops()
+
+    assert (r.status, r.reason) == ("skipped", _F.REASON_FANIN_STATUS_UNREACHABLE)

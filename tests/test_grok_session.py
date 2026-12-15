@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""xAI endpoint, wire format and time-billed pricing for the Grok adapter."""
 from __future__ import annotations
 
 import logging

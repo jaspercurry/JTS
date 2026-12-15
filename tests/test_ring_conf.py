@@ -45,7 +45,6 @@ pcm.jts_ring_playback {
 
 
 def _shipped_wire(**overrides) -> RingWire:
-    """The resolved ring wire, with named fields overridable for a negative test."""
     base = resolve_ring_wire()
     return RingWire(
         sample_format=overrides.get("sample_format", base.sample_format),
@@ -130,7 +129,6 @@ def _shipped_conf_copy(tmp_path):
 
 
 def _drifted_conf_copy(tmp_path, period_frames=1024):
-    """The shipped conf.d with its period drifted off the transport slot."""
     conf = _shipped_conf_copy(tmp_path)
     conf.write_text(
         conf.read_text(encoding="utf-8").replace(

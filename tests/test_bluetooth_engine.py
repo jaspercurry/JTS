@@ -16,7 +16,6 @@ from jasper.bluetooth import engine as engine_module
 from jasper.bluetooth.engine import (
     BluetoothEngine,
     _classify_dbus_error,
-    _device_action_error,
 )
 from jasper.bluetooth.models import (
     ADAPTER_NOT_READY_CODE,
@@ -25,21 +24,9 @@ from jasper.bluetooth.models import (
     UUID_HOGP,
 )
 from tests._log_events import event_fields, event_records
+from tests._bluez_fakes import HangingBus
 
 from ._async_wait import wait_signalled
-
-
-class _HangingBus:
-    """A bus whose connect never answers, journalling its own teardown."""
-
-    def __init__(self) -> None:
-        self.journal: list[str] = []
-
-    async def connect(self):
-        await asyncio.Event().wait()
-
-    def disconnect(self) -> None:
-        self.journal.append("bus_disconnect")
 
 
 def _wiim_device() -> BluetoothDevice:
@@ -267,7 +254,6 @@ def _engine(reasons: list[str]) -> BluetoothEngine:
 
 
 def _default_reconcile_engine() -> BluetoothEngine:
-    """Deliberately constructed with NO ``accessory_reconcile=``."""
     return _wire_fakes(BluetoothEngine())
 
 
@@ -302,19 +288,24 @@ def _shared_bus_engine(
 
 
 async def test_pair_refreshes_accessory_profiles_before_ready_event():
-    reasons: list[str] = []
-    engine = _engine(reasons)
+    events: list[dict] = []
+    stages_at_refresh: list[list[str]] = []
 
-    events = [event async for event in engine.pair("CA:AC:04:04:09:D7", timeout_s=1.0)]
+    reasons: list[str] = []
+
+    async def reconcile(reason: str) -> object:
+        reasons.append(reason)
+        stages_at_refresh.append([event["stage"] for event in events])
+        return object()
+
+    engine = _wire_fakes(BluetoothEngine(accessory_reconcile=reconcile))
+    async for event in engine.pair("CA:AC:04:04:09:D7", timeout_s=1.0):
+        events.append(event)
 
     assert reasons == ["bluetooth-pair"]
-    ready_index = next(i for i, event in enumerate(events) if event["stage"] == "ready")
-    refresh_index = next(
-        i
-        for i, event in enumerate(events)
-        if event.get("detail") == "Requested an accessory profile refresh."
-    )
-    assert refresh_index < ready_index
+    assert len(stages_at_refresh) == 1
+    assert "ready" not in stages_at_refresh[0]
+    assert events[-1]["stage"] == "ready"
 
 
 @pytest.mark.parametrize(
@@ -328,6 +319,7 @@ async def test_pair_refreshes_accessory_profiles_before_ready_event():
 async def test_accessory_refresh_publishes_a_request_for_the_root_owner(
     monkeypatch,
     tmp_path,
+    caplog,
     action: str,
     reason: str,
 ):
@@ -339,10 +331,20 @@ async def test_accessory_refresh_publishes_a_request_for_the_root_owner(
         accessory_reconcile, "DEFAULT_RECONCILE_REQUEST_FILE", str(request),
     )
     monkeypatch.setattr("jasper.bluetooth.adapter.remove_device", _device_removed)
+    caplog.set_level(logging.INFO, logger="jasper.bluetooth.engine")
 
-    await _run_device_action(_default_reconcile_engine(), action)
+    result = await _run_device_action(_default_reconcile_engine(), action)
 
     assert request.read_text(encoding="utf-8") == reason
+    if action == "pair":
+        assert result[-1]["stage"] == "ready"
+    elif action == "connect":
+        assert result == BluetoothActionResult(True, "connected")
+    else:
+        assert result == BluetoothActionResult(True, "removed")
+        fields = event_fields(caplog, "bluetooth.device_forget")
+        assert fields["address"] == "CA:AC:04:04:09:D7"
+        assert fields["ok"] == "true"
 
 
 @pytest.mark.parametrize("action", ("pair", "connect", "forget"))
@@ -494,27 +496,25 @@ async def test_pair_leaves_an_open_pairing_window_alone_when_it_cannot_read_it(
     assert calls == [], "must not write Pairable it could not read"
 
 
-async def test_connect_refreshes_accessory_profiles_after_bluez_connect():
-    reasons: list[str] = []
-    engine = _engine(reasons)
-
-    result = await engine.connect("CA:AC:04:04:09:D7")
-
-    assert result == BluetoothActionResult(True, "connected")
-    assert reasons == ["bluetooth-connect"]
-
-
 @pytest.mark.parametrize("action", ("connect", "disconnect", "forget"))
-@pytest.mark.parametrize("detail", ("Resource Not Ready", "controller asleep"))
-async def test_device_action_preserves_bluez_not_ready_type(
+@pytest.mark.parametrize(
+    ("error_type", "detail"),
+    (
+        ("org.bluez.Error.NotReady", "Resource Not Ready"),
+        ("org.bluez.Error.NotReady", "controller asleep"),
+        ("org.bluez.Error.Failed", "br-connection-adapter-not-powered"),
+    ),
+)
+async def test_device_action_reports_adapter_not_ready(
     monkeypatch,
     action: str,
+    error_type: str,
     detail: str,
 ):
     engine = _engine([])
 
     async def reject(*_args) -> None:
-        raise DBusError("org.bluez.Error.NotReady", detail)
+        raise DBusError(error_type, detail)
 
     if action in {"connect", "disconnect"}:
         bus = engine._bus
@@ -525,34 +525,8 @@ async def test_device_action_preserves_bluez_not_ready_type(
 
     result = await getattr(engine, action)("CA:AC:04:04:09:D7")
 
-    assert result == BluetoothActionResult(
-        False,
-        "Turn Bluetooth on to manage devices.",
-        "adapter_not_ready",
-    )
+    assert (result.ok, result.code) == (False, ADAPTER_NOT_READY_CODE)
     assert detail not in result.message
-
-
-async def test_forget_refreshes_accessory_profiles_after_pair_record_removed(
-    monkeypatch,
-    caplog,
-):
-    reasons: list[str] = []
-    engine = _engine(reasons)
-
-    async def remove_device(_mac: str, _adapter: str):
-        return None
-
-    monkeypatch.setattr("jasper.bluetooth.adapter.remove_device", remove_device)
-
-    caplog.set_level(logging.INFO, logger="jasper.bluetooth.engine")
-    result = await engine.forget("CA:AC:04:04:09:D7")
-
-    assert result == BluetoothActionResult(True, "removed")
-    assert reasons == ["bluetooth-forget"]
-    fields = event_fields(caplog, "bluetooth.device_forget")
-    assert fields["address"] == "CA:AC:04:04:09:D7"
-    assert fields["ok"] == "true"
 
 
 async def test_scan_natural_expiry_stops_bluez_and_clears_task_identity():
@@ -571,7 +545,7 @@ async def test_scan_natural_expiry_stops_bluez_and_clears_task_identity():
 
 
 async def test_engine_start_bounds_a_hung_connect_and_arms_recovery(monkeypatch):
-    bus = _HangingBus()
+    bus = HangingBus()
     monkeypatch.setattr(engine_module, "MessageBus", lambda *, bus_type: bus)
     monkeypatch.setattr(engine_module, "BUS_CONNECT_TIMEOUT_SEC", 0.01)
 
@@ -826,73 +800,6 @@ async def test_scan_start_timeout_releases_bus_when_cleanup_times_out(
     assert fields["error"] == "BlueZ StopDiscovery timed out after 0.01s"
 
 
-async def test_pair_recovers_shared_bus_after_auto_stop_failure(monkeypatch):
-    first_adapter = _FakeAdapter(block_stop=True)
-    engine, first_bus, reasons = _shared_bus_engine(first_adapter)
-    replacement_bus = _FakeScanBus(_FakeAdapter(), device=_wiim_device())
-    monkeypatch.setattr(engine_module, "SCAN_DBUS_TIMEOUT_SEC", 0.01)
-    monkeypatch.setattr(
-        engine_module,
-        "MessageBus",
-        lambda *, bus_type: replacement_bus,
-    )
-
-    await engine.start_discovery(duration_s=0)
-    expiry = engine._scan_task
-    assert expiry is not None
-    await expiry
-    assert first_bus.disconnected is True
-    assert engine._bus is None
-
-    events = [
-        event
-        async for event in engine.pair(
-            "CA:AC:04:04:09:D7",
-            timeout_s=1.0,
-        )
-    ]
-
-    assert engine._bus is replacement_bus
-    assert engine._bus_recovery_required is False
-    assert any(event["stage"] == "ready" for event in events)
-    assert replacement_bus.device_proxy is not None
-    assert replacement_bus.device_proxy.device.paired is True
-    assert reasons == ["bluetooth-pair"]
-
-
-async def test_connect_recovers_shared_bus_after_scan_start_cleanup_failure(
-    monkeypatch,
-):
-    first_adapter = _FakeAdapter(
-        block_start=True,
-        accept_start_before_reply=True,
-        block_stop=True,
-    )
-    engine, first_bus, reasons = _shared_bus_engine(first_adapter)
-    replacement_bus = _FakeScanBus(_FakeAdapter(), device=_wiim_device())
-    monkeypatch.setattr(engine_module, "SCAN_DBUS_TIMEOUT_SEC", 0.01)
-    monkeypatch.setattr(
-        engine_module,
-        "MessageBus",
-        lambda *, bus_type: replacement_bus,
-    )
-
-    with pytest.raises(asyncio.TimeoutError):
-        await engine.start_discovery(duration_s=60)
-
-    assert first_bus.disconnected is True
-    assert engine._bus is None
-    assert await engine.connect("CA:AC:04:04:09:D7") == BluetoothActionResult(
-        True,
-        "connected",
-    )
-    assert engine._bus is replacement_bus
-    assert engine._bus_recovery_required is False
-    assert replacement_bus.device_proxy is not None
-    assert replacement_bus.device_proxy.device.connected is True
-    assert reasons == ["bluetooth-connect"]
-
-
 async def test_concurrent_device_operations_share_one_recovered_bus(monkeypatch):
     replacement_bus = _FakeScanBus(_FakeAdapter(), device=_wiim_device())
 
@@ -987,8 +894,22 @@ async def test_scan_request_recovers_bus_after_fail_closed_release(monkeypatch):
     assert replacement_adapter.discovering is False
 
 
-async def test_scan_auto_stop_timeout_logs_and_clears_timer(monkeypatch, caplog):
-    adapter = _FakeAdapter(block_stop=True)
+@pytest.mark.parametrize(
+    ("adapter_kwargs", "error_type", "error"),
+    [
+        ({"block_stop": True}, "TimeoutError", "BlueZ StopDiscovery timed out after 0.01s"),
+        (
+            {"stop_error": DBusError("org.bluez.Error.Failed", "controller I/O failure")},
+            "DBusError",
+            "controller I/O failure",
+        ),
+    ],
+    ids=["timeout", "unexpected_bluez_failure"],
+)
+async def test_scan_auto_stop_failure_logs_and_releases_the_bus(
+    monkeypatch, caplog, adapter_kwargs, error_type, error,
+):
+    adapter = _FakeAdapter(**adapter_kwargs)
     engine = _scan_engine(adapter)
     bus = engine._bus
     monkeypatch.setattr(engine_module, "SCAN_DBUS_TIMEOUT_SEC", 0.01)
@@ -1005,8 +926,8 @@ async def test_scan_auto_stop_timeout_logs_and_clears_timer(monkeypatch, caplog)
     assert engine._bus is None
     assert bus.disconnected is True
     fields = event_fields(caplog, "bluetooth.scan_auto_stop_failed")
-    assert fields["error_type"] == "TimeoutError"
-    assert fields["error"] == "BlueZ StopDiscovery timed out after 0.01s"
+    assert fields["error_type"] == error_type
+    assert fields["error"] == error
 
 
 async def test_scan_manual_stop_timeout_preserves_deadline_and_propagates(
@@ -1099,29 +1020,20 @@ async def test_device_operations_surface_shared_bus_recovery_failure(
     connect_result = await engine.connect("CA:AC:04:04:09:D7")
     disconnect_result = await engine.disconnect("CA:AC:04:04:09:D7")
 
-    assert pair_events == [
-        {
-            "stage": "error",
-            "message": (
-                "Bluetooth controller recovery failed: "
-                "BlueZ bus recovery failed: system bus unavailable"
-            ),
-        }
-    ]
-    expected = BluetoothActionResult(
-        False,
+    message = (
         "Bluetooth controller recovery failed: "
-        "BlueZ bus recovery failed: system bus unavailable",
+        "BlueZ bus recovery failed: system bus unavailable"
     )
-    assert connect_result == expected
-    assert disconnect_result == expected
+    assert pair_events == [{"stage": "error", "message": message}]
+    assert connect_result == BluetoothActionResult(False, message)
+    assert disconnect_result == BluetoothActionResult(False, message)
     assert engine._bus is None
     assert engine._bus_recovery_required is True
     assert len(event_records(caplog, "bluetooth.bus_recovery_failed")) == 3
 
 
 async def test_scan_bus_recovery_has_a_fixed_timeout(monkeypatch):
-    bus = _HangingBus()
+    bus = HangingBus()
     adapter = _FakeAdapter()
     engine = _scan_engine(adapter)
     engine._release_scan_owner_bus(engine._bus, reason="test")
@@ -1187,95 +1099,58 @@ async def test_engine_stop_during_start_does_not_resurrect_scan_or_timer():
     assert observer.stopped is True
 
 
-async def test_scan_auto_stop_logs_unexpected_bluez_failure(caplog):
-    adapter = _FakeAdapter(
-        stop_error=DBusError("org.bluez.Error.Failed", "controller I/O failure")
-    )
-    engine = _scan_engine(adapter)
-    caplog.set_level(logging.WARNING, logger="jasper.bluetooth.engine")
-
-    await engine.start_discovery(duration_s=0)
-    expiry = engine._scan_task
-    assert expiry is not None
-    await expiry
-
-    assert adapter.discovering is False
-    assert engine._scan_task is None
-    assert engine._bus is None
-    fields = event_fields(caplog, "bluetooth.scan_auto_stop_failed")
-    assert fields["error_type"] == "DBusError"
-    assert fields["error"] == "controller I/O failure"
-
-
-async def test_scan_start_accepts_only_exact_in_progress_error():
-    adapter = _FakeAdapter(
-        start_error=DBusError("org.bluez.Error.InProgress", "busy"),
-    )
-    engine = _scan_engine(adapter)
-
-    await engine.start_discovery(duration_s=0)
-    expiry = engine._scan_task
-    assert expiry is not None
-    await expiry
-
-
 @pytest.mark.parametrize(
-    ("error_type", "detail"),
+    ("error_type", "detail", "accepted"),
     [
-        ("org.bluez.Error.Failed", "operation in progress"),
-        ("org.bluez.Error.NotReady", "In Progress"),
+        ("org.bluez.Error.InProgress", "busy", True),
+        ("org.bluez.Error.Failed", "operation in progress", False),
+        ("org.bluez.Error.NotReady", "In Progress", False),
     ],
 )
-async def test_scan_start_rejects_in_progress_message_on_other_error_type(
+async def test_scan_start_accepts_only_the_exact_in_progress_type(
     error_type: str,
     detail: str,
+    accepted: bool,
 ):
     adapter = _FakeAdapter(start_error=DBusError(error_type, detail))
     engine = _scan_engine(adapter)
 
-    with pytest.raises(DBusError):
-        await engine.start_discovery(duration_s=60)
-
-    assert engine._scan_task is None
+    if accepted:
+        await engine.start_discovery(duration_s=0)
+        expiry = engine._scan_task
+        assert expiry is not None
+        await expiry
+    else:
+        with pytest.raises(DBusError):
+            await engine.start_discovery(duration_s=60)
+        assert engine._scan_task is None
 
 
 @pytest.mark.parametrize(
-    ("error_type", "detail"),
+    ("error_type", "detail", "accepted"),
     [
-        ("org.bluez.Error.NotReady", "Resource Not Ready"),
-        ("org.bluez.Error.Failed", "No discovery started"),
-        ("org.bluez.Error.Failed", "Adapter is not discovering"),
+        ("org.bluez.Error.NotReady", "Resource Not Ready", True),
+        ("org.bluez.Error.Failed", "No discovery started", True),
+        ("org.bluez.Error.Failed", "Adapter is not discovering", True),
+        ("org.bluez.Error.NotAuthorized", "Operation not permitted", False),
+        ("org.bluez.Error.NotAuthorized", "Adapter is not discovering", False),
+        ("org.bluez.Error.Failed", "controller I/O failure", False),
     ],
 )
 async def test_scan_stop_accepts_only_proven_already_idle_errors(
     error_type: str,
     detail: str,
+    accepted: bool,
 ):
     adapter = _FakeAdapter(stop_error=DBusError(error_type, detail))
     engine = _scan_engine(adapter)
 
-    await engine.stop_discovery()
-
-    assert adapter.stop_calls == 1
-
-
-@pytest.mark.parametrize(
-    ("error_type", "detail"),
-    [
-        ("org.bluez.Error.NotAuthorized", "Operation not permitted"),
-        ("org.bluez.Error.NotAuthorized", "Adapter is not discovering"),
-        ("org.bluez.Error.Failed", "controller I/O failure"),
-    ],
-)
-async def test_scan_manual_stop_propagates_permission_and_unexpected_failures(
-    error_type: str,
-    detail: str,
-):
-    adapter = _FakeAdapter(stop_error=DBusError(error_type, detail))
-    engine = _scan_engine(adapter)
-
-    with pytest.raises(DBusError):
+    if accepted:
         await engine.stop_discovery()
+    else:
+        with pytest.raises(DBusError):
+            await engine.stop_discovery()
+    assert adapter.stop_calls == 1
 
 
 @pytest.mark.parametrize(
@@ -1318,18 +1193,6 @@ async def test_scan_manual_stop_propagates_permission_and_unexpected_failures(
 )
 def test_classify_dbus_error_codes(err: BaseException, code: str | None):
     assert _classify_dbus_error(err)[1] == code
-
-
-@pytest.mark.parametrize(
-    ("error_type", "detail"),
-    [
-        ("org.bluez.Error.NotReady", "Resource Not Ready"),
-        ("org.bluez.Error.Failed", "br-connection-adapter-not-powered"),
-    ],
-)
-def test_device_action_error_codes(error_type: str, detail: str):
-    result = _device_action_error(DBusError(error_type, detail))
-    assert (result.ok, result.code) == (False, ADAPTER_NOT_READY_CODE)
 
 
 async def test_connect_returns_connect_timeout_code_on_bluez_hang(monkeypatch):

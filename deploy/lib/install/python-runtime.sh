@@ -244,7 +244,7 @@ install_jasper() {
         # firmware enumerates as "L16K6Ch"; both are substrings of the
         # PortAudio device names sounddevice opens.
         # JASPER_MIC_DEVICE format is a PortAudio device name/substring,
-        # NOT an ALSA pcm string — see jasper/config.py for the rationale.
+        # NOT an ALSA pcm string — see jasper/voice/config.py for the rationale.
         local mic_card
         mic_card=$(detect_card arecord 'xvf3800|respeaker.*(array|flex)|L16K6Ch' 'Array')
         echo "  ReSpeaker mic: ${mic_card}"

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Config-shape tests for the fan-in audio topology."""
 from __future__ import annotations
 
 import re
@@ -22,7 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 # The airplay aloop lane's geometry at 48 kHz: fan-in reads one period at a
 # time, so a period is the delay grain, and snd-aloop locks the writer's
 # buffer to the capture side fan-in opens, so that buffer is the depth.
-# 256 is jasper-fanin's own JASPER_FANIN_PERIOD_FRAMES default
+# 256 is jasper-fanin's compiled PERIOD_FRAMES
 # (rust/jasper-fanin/src/config.rs); no Python surface owns it.
 _LANE_GRAIN_SEC = 256 / 48_000
 _LANE_DEPTH_SEC = DEFAULT_FANIN_INPUT_BUFFER_FRAMES / 48_000

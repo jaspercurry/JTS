@@ -39,7 +39,6 @@ def test_studio_dac8x_overlay_is_recognized_as_a_registered_i2s_hat() -> None:
 
 
 def _has_adjacent_empty_all_sections(text: str) -> bool:
-    """True if two ``[all]`` headers appear with only blank lines between."""
     lines = text.splitlines()
     for index, line in enumerate(lines):
         if line.strip().lower() != "[all]":

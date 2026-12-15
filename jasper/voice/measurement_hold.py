@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from .assistant_output import AssistantOutput
     from .content_activity import ContentActivityTracker
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 # Bounded wait for assistant audio that was ALREADY in playout when a
 # MEASURE_PAUSE landed (issue #1898). #1786 stops new cues, timers, and

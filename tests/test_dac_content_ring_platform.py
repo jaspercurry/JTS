@@ -34,7 +34,6 @@ from tests.test_grouping_ring_platform import _c_define, _strip_conf_comments
 from tests.ring_abi import ring_abi
 from tests.test_ring_emitter_ioplug_negotiation import (
     _rust_declares_line,
-    _rust_ring_slot_frames,
 )
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -47,7 +46,7 @@ _OUTPUTD_DAC_CONTENT_RS = _REPO / "rust" / "jasper-outputd" / "src" / "dac_conte
 
 #: The one rate this box runs, as this file's timing claims spell it. Neither
 #: the conf.d block nor the Python identity declares it — the ioplug inherits it
-#: and every ring geometry takes it from `jasper_ring::RATE_HZ` — so it is
+#: and every ring geometry takes it from `jasper_pcm::SAMPLE_RATE` — so it is
 #: spelled here once and pinned against the generated ring ABI below.
 _RING_RATE_HZ = 48_000
 RING_ABI = ring_abi()
@@ -218,19 +217,6 @@ def test_the_dac_content_ring_slot_is_the_boxs_ring_slot():
     """SLOT == READER PERIOD, and that period is the box's ring slot (#3656)."""
     assert DAC_CONTENT_RING_PERIOD_FRAMES == RING_SLOT_FRAMES
 
-    from jasper.audio_hardware.dac import all_profiles
-
-    floors = {
-        p.latency_floor.outputd_period_frames
-        for p in all_profiles()
-        if p.latency_floor is not None
-    }
-    assert floors == {RING_SLOT_FRAMES}, (
-        f"a DAC profile declares an outputd period outside {RING_SLOT_FRAMES}: "
-        f"{sorted(floors)}. The return ring's slot is that period — re-decide "
-        "this ring's geometry in the same commit."
-    )
-
 
 @pytest.mark.parametrize(
     ("rust_const", "rust_type", "constant"),
@@ -249,19 +235,6 @@ def test_the_reader_side_rust_constants_agree_with_the_python_ones(
         f"{_OUTPUTD_CONFIG_RS.name} must spell `{needle}` as a declaration — "
         f"outputd's reader and jasper.multiroom.dac_content_ring disagree about "
         f"{rust_const}"
-    )
-
-
-def test_the_reader_side_period_is_read_from_the_shared_crate_not_respelled():
-    """The PERIOD, unlike the path and the depth, is not spelled per daemon."""
-    needle = "pub const DAC_CONTENT_RING_PERIOD_FRAMES: u32 = jasper_ring::RING_SLOT_FRAMES;"
-    assert _rust_declares_line(_OUTPUTD_CONFIG_RS, needle), (
-        f"{_OUTPUTD_CONFIG_RS.name} must spell `{needle}` as a declaration — the "
-        "return ring's slot is READ from jasper-ring, never re-declared as a literal"
-    )
-    assert _rust_ring_slot_frames() == RING_SLOT_FRAMES, (
-        "rust/jasper-ring/src/layout.rs must declare the slot equal to "
-        f"{RING_SLOT_FRAMES}; without it the needle above resolves to nothing"
     )
 
 

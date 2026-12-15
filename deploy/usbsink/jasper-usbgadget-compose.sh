@@ -220,9 +220,8 @@ jasper_usbgadget_desired() {
     fi
 
     # Network is on unless the kill switch is the exact literal `disabled`
-    # (case-insensitive; any other value stays enabled — mirrors
-    # JASPER_SHAIRPORT_SUPERVISOR). Lowercase via tr: ${var,,} is bash 4+ only
-    # and the test harness runs on macOS bash 3.2.
+    # (case-insensitive; any other value stays enabled). Lowercase via tr:
+    # ${var,,} is bash 4+ only and the test harness runs on macOS bash 3.2.
     #
     # An assignment already in the environment wins over the file, exactly as
     # it does for the gadget unit (systemd's EnvironmentFile= never overrides an

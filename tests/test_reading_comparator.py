@@ -20,8 +20,6 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def _load_comparator():
-    """``scripts/compare-readings.py`` as a module."""
-
     name = "_compare_readings"
     if name in sys.modules:
         return sys.modules[name]

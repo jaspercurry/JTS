@@ -45,7 +45,7 @@ Only the `usbsink` lane takes the second, and only where it is armed.
 **The USB leg specifically.** `usbsink` is the one lane with no aloop
 substream: its `INPUT_LANES` pair has an empty PCM. Pair 3 stays unused, and
 `JASPER_FANIN_USB_DIRECT` decides whether the lane has a transport at all.
-Armed (the literal `enabled`), fan-in opens `hw:UAC2Gadget` as an S32_LE
+Armed (any on word; the reconciler writes `enabled`), fan-in opens `hw:UAC2Gadget` as an S32_LE
 capture and feeds the lane resampler, which is the whole USB data plane
 (ADR-0107). Unarmed, the lane is `LaneSource::Disabled`: it opens nothing and
 renders silence, keeps its roster label so mux can still address it, and
@@ -110,7 +110,7 @@ separate and survive: hearing safety, not transport arbitration.
 | outputd | main | playout loop to the DAC | FIFO 35 |
 | outputd | `outputd-chip-ref` | writes the chip AEC reference PCM | FIFO 35 |
 | fan-in | `fanin-state-server`, `-heartbeat`, `-ring-log`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, logs, PCM open, mux hints, USB clock servo, pacing poll | OTHER |
-| outputd | `outputd-state` | STATUS | OTHER |
+| outputd | `outputd-state`, `-heartbeat` | STATUS, watchdog | OTHER |
 | both | `<daemon>-tts-ipc`, `-tts-client`, `-assistant-reference-writer` | TTS socket, reference file | OTHER |
 
 The units give the whole process FIFO. Audio threads keep it; every other
@@ -288,9 +288,9 @@ introduces no second mixer, second output device or new volume model.
     enabled/disabled, `/state` if it has useful live state, `jasper-doctor` for
     topology drift and runtime health, and `jts-audio.slice` / no-swap checks
     for any resident audio-path daemon.
-12. **Protect measurements and tests.** Add the source to the correction
-    `measurement_window()` pause list if it can emit during a sweep, and add
-    tests for asound wiring, fan-in config, source-state fail-soft behavior,
+12. **Protect measurements and tests.** Give the source a fan-in lane, so
+    `measurement_window()` isolating the correction lane silences it during a
+    sweep, and add tests for asound wiring, fan-in config, source-state fail-soft behavior,
     mux preemption, source-handoff safety, volume dispatch and wizard toggles.
 13. **Update docs in one place, then link.** This section is the cross-cutting
     checklist; the [documentation index](README.md) links current operational
@@ -321,7 +321,7 @@ Notes:
   prefix, because the voice loop is what ducked); fan-in owns where the
   attenuation happens, logs its own
   transitions as `event=fanin.program_duck`, and takes the depth from
-  `JASPER_FANIN_TTS_PROGRAM_DUCK_DB` (cues: `JASPER_FANIN_TTS_CUE_DUCK_DB`).
+  `JASPER_DUCK_DB` (cues: a fixed -6 dB).
 - `listening_level` is the canonical user-facing volume in the
   VolumeCoordinator. It maps to `main_volume` for IDLE, AirPlay, and
   USB; for Spotify and BT, `main_volume` stays pinned at 0 dB and
@@ -391,23 +391,13 @@ release (Gemini) still trains. Cue PCM sends a one-shot `source_profile` with
 advisory: missing or malformed, fan-in falls back to conservative built-in
 source loudness/peak values and still applies the peak cap and gain floor.
 
-Fan-in reads these retunes from `/var/lib/jasper/fanin.env`. Outputd reads the
-same keys from its own env files, not from this one:
-
-```
-JASPER_FANIN_ASSISTANT_OFFSET_LU=1.5
-JASPER_FANIN_ASSISTANT_MAX_PEAK_DBFS=-3.0
-JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_LUFS=-24.0
-JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS=-6.0
-JASPER_FANIN_ASSISTANT_DEFAULT_TTS_ENVELOPE_LUFS=-41.0
-JASPER_FANIN_ASSISTANT_ENVELOPE_OFFSET_LIMIT_LU=8
-JASPER_FANIN_ASSISTANT_REFERENCE_PATH=/var/lib/jasper/assistant_volume_reference.json
-JASPER_FANIN_CONTENT_SILENCE_LUFS=-60.0
-JASPER_FANIN_HELD_CONTENT_TTL_SEC=600
-```
+The loudness policy values (offset, -3 dBFS peak ceiling, fallback source
+loudness, held-content TTL) are compiled defaults of
+`AssistantLoudnessConfig` in `jasper-tts-protocol`, shared by both daemons; no
+env key retunes them.
 
 A cue, chirp or assistant segment arriving with no prepared wake-turn context
-and no measurable content uses `JASPER_FANIN_ASSISTANT_DEFAULT_TTS_ENVELOPE_LUFS`
+and no measurable content uses the default TTS envelope (-41 LUFS)
 as its final quiet-room speaker target, keeping no-context feedback sounds on
 the same profile and peak-cap path as live speech.
 

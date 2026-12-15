@@ -38,7 +38,14 @@ from pathlib import Path
 from typing import Any
 
 from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
-from jasper.platform.memory_policy import disk_usage, memory_pressure, meminfo_fields
+from jasper.platform.memory_policy import (
+    disk_level,
+    disk_usage,
+    memory_headroom_level,
+    memory_pressure,
+    memory_pressure_level,
+    meminfo_fields,
+)
 from jasper.platform.service_units import (
     EXTRA_SERVICE_GROUPS,
     JASPER_SERVICE_GROUPS,
@@ -80,6 +87,9 @@ PWMFAN_HWMON_NAME = "pwmfan"
 # The pwm-fan driver expresses duty as 0-255. There is no `pwm1_max`
 # attribute to read, so hardcode the well-known max.
 PWMFAN_DUTY_MAX = 255
+
+# memory_policy level -> the dashboard's --status-* tone.
+_TONE = {"ok": "ok", "warn": "warn", "fail": "danger"}
 
 # cgroup-v2 unified hierarchy. systemd places .service cgroups under
 # /sys/fs/cgroup, including nested slices such as jts.slice/jts-audio.slice.
@@ -232,6 +242,8 @@ class SystemSampler:
         """Return current values + ring-buffer history. Copies arrays
         inside the lock so the caller can release before serializing."""
         with self._lock:
+            mem_available = self._mem_available_mb[-1] if self._mem_available_mb else 0.0
+            disk_used_pct = round(self._disk_used_pct, 1)
             snap = {
                 "sample_interval_sec": self._sample_interval,
                 "history_points": self._history_points,
@@ -248,8 +260,17 @@ class SystemSampler:
                 },
                 "current": {
                     "mem_total_mb": self._mem_total_mb,
-                    "disk_used_pct": round(self._disk_used_pct, 1),
+                    "disk_used_pct": disk_used_pct,
                     "disk_total_gb": round(self._disk_total_gb, 1),
+                    # The /system tile tones, judged by memory_policy, the
+                    # same owner the doctor's rows read.
+                    "mem_tone": _TONE[memory_headroom_level(mem_available, self._mem_total_mb)],
+                    # An OOM kill this boot outranks any stall reading.
+                    "mem_psi_tone": (
+                        "danger" if (self._oom_kill or 0) > 0
+                        else _TONE[memory_pressure_level(self._mem_psi_some_avg60)]
+                    ),
+                    "disk_tone": _TONE[disk_level(disk_used_pct)],
                     "temp_c": (
                         round(self._temp_c, 1)
                         if self._temp_c is not None

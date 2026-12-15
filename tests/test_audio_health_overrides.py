@@ -15,6 +15,7 @@ from jasper.control import audio_signal_path
 from jasper.control.audio_health import compose_audio_health
 from jasper.control.audio_health_sampler import AudioHealthSampler
 from jasper.audio_routes.output_hardware import OutputHardwareState
+from jasper.platform.status_socket import OUTPUTD_STALE_MS
 from jasper.audio_routes.output_hardware import write_state as write_output_hardware_state
 
 from .audio_health_fixtures import (
@@ -473,7 +474,7 @@ def test_a_live_path_failure_still_outranks_a_stopped_camilla() -> None:
     """Deference, not precedence: the override only claims a clean path."""
     health = _compose_camilla(
         _CAMILLA_CLEAN_STOP,
-        outputd=_outputd(progress_age_ms=audio_signal_path.OUTPUTD_STALE_MS + 1),
+        outputd=_outputd(progress_age_ms=OUTPUTD_STALE_MS + 1),
     )
 
     assert health["signal_path"]["status"] == "issue"

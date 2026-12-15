@@ -551,11 +551,11 @@ echo "==> validate with jasper-doctor"
 # Soft-fail: a warn from doctor (e.g. 2-ch firmware, no API key
 # configured yet) shouldn't fail onboarding. The user sees the output
 # and can decide what to address next.
-DOCTOR_CMD="sudo -n /opt/jasper/.venv/bin/jasper-doctor"
+DOCTOR_CMD="sudo -n /opt/jasper/.venv/bin/jasper-doctor --probe"
 if pi_has_passwordless_sudo "$HOST" "$PI_USER"; then
     DOCTOR_SSH=(ssh "${PI_USER}@${HOST}")
 elif [[ -t 0 ]]; then
-    DOCTOR_CMD="sudo /opt/jasper/.venv/bin/jasper-doctor"
+    DOCTOR_CMD="sudo /opt/jasper/.venv/bin/jasper-doctor --probe"
     DOCTOR_SSH=(ssh -tt "${PI_USER}@${HOST}")
 else
     DOCTOR_SSH=()

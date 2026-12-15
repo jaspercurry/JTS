@@ -14,7 +14,7 @@ Adding a new cue:
   2. Run `jasper-cues regenerate` (or just restart jasper-voice — its
      startup task will detect the missing file and bake it).
   3. Wire `manager.play("<slug>")` into the failure path that should
-     trigger it (see jasper/voice_daemon.py for examples).
+     trigger it (see jasper/voice/wake_loop.py for examples).
 
 Cues must be PROVIDER-AGNOSTIC. Don't say "Google" or "Gemini" — the
 project may switch voice backends and audio files baked with
@@ -177,7 +177,9 @@ CUES: tuple[CueDef, ...] = (
             "jasper/voice/daemon_main.py:main() on SpeechVADSetupError (a "
             "speech-VAD asset that will not load) and on VoiceConfigError (a "
             "config value the daemon cannot start on), and by "
-            "jasper-aec-bridge on every EX_CONFIG fault. Separate from "
+            "jasper-aec-bridge on every EX_CONFIG fault. Also played once "
+            "per park by deploy/bin/jasper-recover when jasper-voice's "
+            "restart burst is spent (ADR-0487). Separate from "
             "voice_not_set_up because the remedy differs: picking a voice "
             "service cannot restore a missing silero_vad.onnx or fix a "
             "malformed env value, so sending the household to that wizard "

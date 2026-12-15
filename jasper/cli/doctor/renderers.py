@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 from jasper.playback_state.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
 from ...bluetooth.rfkill import read_bluetooth_rfkill_state
-from ...config import Config
+from ...voice.config import Config
 from jasper.playback_state.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
 from jasper.playback_state.music_sources import MUSIC_SOURCES, Source
 from jasper.audio_routes.source_intent import source_intent_enabled
@@ -276,7 +276,7 @@ def check_librespot_binary() -> CheckResult:
         )
     return CheckResult(label, "ok", f"{bin_path} present")
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_shairport_sync_ap2() -> CheckResult:
     """Verify shairport-sync is installed with AirPlay 2 support. The Debian
     Trixie apt package is AP1-only; the installer's source build emits a
@@ -320,7 +320,7 @@ def _airplay_advert_resolved(avahi_browse_stdout: str, own_host: str) -> bool:
             return True
     return False
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_airplay_advert_resolves() -> CheckResult:
     """Verify avahi actually resolves this speaker's own `_airplay._tcp`
     advert, not just its PTR record.
@@ -375,7 +375,7 @@ def check_airplay_advert_resolves() -> CheckResult:
         reason=REASON_AIRPLAY_ADVERT_NOT_RESOLVED,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_bluetooth_radio() -> CheckResult:
     """With Bluetooth on, the radio is unblocked and BlueZ is powered; with it
     off, the radio and the Bluetooth units are off too. The bluealsa units'
@@ -397,7 +397,7 @@ def check_bluetooth_radio() -> CheckResult:
         return radio_failure
     return CheckResult(label, "ok", "unblocked and powered")
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_bluetooth_pairing_policy() -> CheckResult:
     """Verify the JTS no-code pairing agent is installed and idle-closed."""
     parked = parked_follower_result("Bluetooth pairing policy")
@@ -541,7 +541,7 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
         )
     return CheckResult("Spotify auth", "ok", f"legacy cache at {p}")
 
-@doctor_check(label="Spotify Connect device", needs_cfg=True)
+@doctor_check(label="Spotify Connect device", needs_cfg=True, probe=True)
 def check_spotify_connect_device(cfg: Config) -> CheckResult:
     """Verify the on-Pi librespot endpoint is visible to at least one
     configured Spotify account, with a broadcast name matching the
@@ -1103,7 +1103,7 @@ def _probe_line(probe: RendererProbe) -> str:
     return f"{line}{sep}{probe.detail}"
 
 
-@doctor_check(exclusive_group="audio-probe", core=True)
+@doctor_check(exclusive_group="audio-probe", core=True, probe=True)
 def check_renderer_device_resolvable() -> CheckResult:
     """Verify each music renderer can actually open the ALSA device it is
     configured to write to, AS its runtime systemd User=.

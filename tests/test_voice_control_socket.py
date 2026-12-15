@@ -16,7 +16,7 @@ import tempfile
 
 from jasper.platform.uds import voice_socket_command
 from jasper.voice.control_socket import serve
-from jasper.voice_daemon import WakeLoop
+from jasper.voice.wake_loop import WakeLoop
 from tests._wake_loop import wake_loop_for_tests
 
 from .test_voice_daemon_manual_start_guard import _SpyCues

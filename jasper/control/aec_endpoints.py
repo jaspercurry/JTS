@@ -6,15 +6,13 @@
 from __future__ import annotations
 
 import contextlib
-import math
 import os
 import threading
-import time
 from typing import Any, Iterator
 
 
 from ..chip_aec import record as commission_record
-from ..aec.bridge_telemetry import read_bridge_stats
+from ..aec.bridge_telemetry import bridge_stats_freshness, read_bridge_stats
 from jasper.runtime_config.audio_profile_state import (
     audio_profile_status,
     probe_xvf_mic,
@@ -43,7 +41,6 @@ AEC_COMMISSION_SERVICE = "jasper-aec-commission.service"
 AEC_BRIDGE_SERVICE = "jasper-aec-bridge.service"
 # /aec is polled every 3 s; a wedged manager must not hold a worker.
 _PROBE_TIMEOUT_SEC = 2.0
-_AEC_BRIDGE_STATS_FRESH_SECONDS = 3.0
 
 
 _probe_memo = threading.local()
@@ -218,7 +215,7 @@ def _build_aec_full_status() -> dict:
 def _fresh_bridge_usb_mic_source(
     *,
     bridge_active: bool,
-    now: float | None = None,
+    now_monotonic_sec: float | None = None,
 ) -> dict[str, Any] | None:
     """Return only an authoritative, fresh bridge-applied source.
 
@@ -231,14 +228,7 @@ def _fresh_bridge_usb_mic_source(
     if not bridge_active:
         return None
     payload = read_bridge_stats()
-    if payload is None:
-        return None
-    try:
-        updated = float(payload.get("updated_epoch_sec"))
-    except (TypeError, ValueError):
-        return None
-    age = (time.time() if now is None else now) - updated
-    if not math.isfinite(updated) or age < 0 or age > _AEC_BRIDGE_STATS_FRESH_SECONDS:
+    if payload is None or bridge_stats_freshness(payload, now_monotonic_sec).state != "fresh":
         return None
     active_plan = payload.get("active_capture_plan")
     if not isinstance(active_plan, dict):
@@ -288,7 +278,7 @@ def _usb_mic_source_selection(
     env: dict[str, str],
     *,
     bridge_active: bool,
-    now: float | None = None,
+    now_monotonic_sec: float | None = None,
 ) -> dict[str, Any]:
     """Build requested/available/applied computer-mic source status."""
 
@@ -296,7 +286,7 @@ def _usb_mic_source_selection(
     choices = usb_mic_leg_choices(env)
     applied_source = _fresh_bridge_usb_mic_source(
         bridge_active=bridge_active,
-        now=now,
+        now_monotonic_sec=now_monotonic_sec,
     )
     applied: dict[str, Any] | None = None
     if applied_source is not None:

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the mic-presence single-source-of-truth reader."""
 from __future__ import annotations
 
 import json
@@ -287,7 +286,7 @@ def test_accessory_sources_survive_a_parked_verdict(
     assert mp.accessory_sources == ("wiim_remote_2",)
 
 
-# --- writer<->reader schema contract (Tier-3 guard) --------------------------
+# --- writer<->reader schema contract (schema guard) --------------------------
 
 def test_contract_reader_keys_match_as_dict_schema() -> None:
     """Every field ``read_mic_presence`` pulls from the enrichment JSON exists

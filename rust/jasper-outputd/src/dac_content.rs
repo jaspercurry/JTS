@@ -22,7 +22,8 @@ use std::io;
 use anyhow::Result;
 
 use crate::shm_ring_source::ShmRingSource;
-use crate::types::{ProgramSample, SampleFormat};
+use crate::types::SampleFormat;
+use jasper_pcm::ProgramSample;
 
 /// Which channel of the shared stereo program this speaker plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,7 +189,7 @@ impl DacContentSource {
         } else if !self.logged_first_starvation {
             // Once per process, so a chronically dry producer cannot spam
             // the journal.
-            eprintln!(
+            log::warn!(
                 "event=outputd.dac_content.starved transport=ring action=emit_silence \
                  detail=D4: the return lane has no fallback source"
             );
@@ -214,7 +215,7 @@ mod tests {
     /// One S16 wire sample at the program spine's scale — the ring's S16 wire
     /// is an ingress into the spine.
     fn w(sample: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(sample)
+        jasper_pcm::widen_i16_to_i32(sample)
     }
 
     /// A whole period of wire samples at the spine's scale.
@@ -327,7 +328,7 @@ mod tests {
     /// The lane's wire at test scale: S16LE stereo, `TEST_PERIOD_FRAMES` slots.
     fn ring_geometry(period_frames: u32, n_slots: u32) -> Geometry {
         Geometry {
-            rate: jasper_ring::RATE_HZ,
+            rate: jasper_pcm::SAMPLE_RATE,
             channels: 2,
             sample_format: SAMPLE_FORMAT_S16LE,
             period_frames,

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contracts for the shared wake-analysis RMS metric and staged consumer."""
 from __future__ import annotations
 
 import importlib.util

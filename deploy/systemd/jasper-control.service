@@ -8,25 +8,18 @@ After=jasper-camilla.service network-online.target
 # write lands. After= still orders us behind camilla on cold boot.
 Wants=network-online.target jasper-camilla.service jasper-identity-reconcile.service
 
-# Tier 4.5 — escalate to system reboot if the per-service restart
-# spiral exceeds 4 restarts in 5 minutes. jasper-control is the
-# recovery surface (HTTP API for the remote, /system/ dashboard);
-# if it's stuck in a restart loop while the rest of the system
-# looks OK, the operator can't reach the dashboard to diagnose
-# — exactly the case where clean system reboot beats waiting.
-# `reboot` (not `reboot-force`): clean shutdown needed for zram.
-StartLimitIntervalSec=300
-StartLimitBurst=4
-StartLimitAction=reboot
+# A spent burst ends in `failed`; the box does not reboot. jasper-recover's
+# timer starts the unit again every 3 minutes. See ADR-0487.
+StartLimitIntervalSec=600
+StartLimitBurst=20
+StartLimitAction=none
 
 [Service]
-# Tier 1 — `Type=notify` + `WatchdogSec` mirror jasper-voice: the daemon
-# sends READY=1 at startup and `WATCHDOG=1` only while the HTTP accept
-# loop is actually spinning (ControlHTTPServer.service_actions bumps the
-# progress sentinel in jasper/platform/watchdog.py from inside serve_forever's
-# poll loop). Before this a wedged loop was invisible to systemd — the
-# process looked alive while the remote / dashboard / /state surface was
-# dead. Restart=on-failure below also covers watchdog expiry.
+# `Type=notify` + `WatchdogSec` mirror jasper-voice: the daemon sends
+# READY=1 at startup and `WATCHDOG=1` only while the HTTP accept loop is
+# actually spinning (ControlHTTPServer.service_actions bumps the progress
+# sentinel in jasper/platform/watchdog.py from inside serve_forever's poll
+# loop). Restart=on-failure below also covers watchdog expiry.
 Type=notify
 WatchdogSec=30s
 # Stop grace period: teardown is bounded (peering join up to 5 s, plus
@@ -60,16 +53,6 @@ EnvironmentFile=-/var/lib/jasper/voice_provider.env
 EnvironmentFile=-/var/lib/jasper/peering.env
 ExecStart=/opt/jasper/.venv/bin/jasper-control
 Restart=on-failure
-# Park, don't reboot, on a permanent startup fault. See ADR-0251.
-#   78 (EX_CONFIG) — the HTTP listen socket was refused (address in use,
-#                    unreachable bind host, privileged port). Nothing about
-#                    a restart frees it, so climbing StartLimitBurst into
-#                    StartLimitAction=reboot above just reboots the box on a
-#                    config error. jasper.control.server.CONTROL_BIND_FAILED_EXIT.
-SuccessExitStatus=78
-RestartPreventExitStatus=78
-# Matches jasper-voice. With StartLimitBurst=4, a transient fault gives
-# ~20 s before StartLimitAction=reboot. See ADR-0251, ADR-0267.
 RestartSec=5
 
 # jasper-control runs as a dedicated non-root
@@ -161,7 +144,7 @@ PrivateTmp=true
 NoNewPrivileges=true
 # jasper-control writes:
 #   - /var/lib/jasper state: wizard env files it owns (wake_model.env,
-#     debug.env), speaker_volume.json, and the T5.2
+#     debug.env), speaker_volume.json, and the system
 #     supervisor's reboot rate-limit at
 #     /var/lib/jasper/system_supervisor_reboot.json.
 #   - /var/lib/jasper-asound/asound.conf, rendered by jasper-render-asound-conf.

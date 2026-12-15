@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.chip_aec.health import ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth
-from jasper.config import Config
+from jasper.voice.config import Config
 from jasper.voice.input_policy import (
     build_effective_speech_input_policy,
     contract_from_config,

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper-aec-bridge stall-recovery."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -86,7 +85,6 @@ class _ScriptedMicQ:
 
 @pytest.fixture(autouse=True)
 def _reset_shutdown_and_stub_sd(monkeypatch):
-    """Each test gets a clean `_shutdown` and stubbed PortAudio bindings."""
     aec_bridge._shutdown.clear()
     _shutdown.clear()
     stub_sounddevice(monkeypatch)
@@ -160,8 +158,6 @@ def _run_loop(mic_script, *, chip150=None, chip210=None, raw0_q=None,
 
 
 class _Sockets:
-    """`socket.socket` substitute; finds each leg's socket by destination."""
-
     def __init__(self, monkeypatch):
         import socket as real_socket
 
@@ -394,9 +390,9 @@ def test_usb_host_mic_missing_selected_beam_falls_back_to_primary(
 # ---------------------------------------------------------------------------
 # main()'s exit contract: a permanent fault parks, a transient restarts.
 #
-# jasper-aec-bridge.service carries RestartSec=5 / StartLimitBurst=4 /
-# StartLimitAction=reboot, so a fault systemd counts as a failure reboots the
-# box in ~20 s and comes back to the same fault. The permanent faults exit
+# jasper-aec-bridge.service carries RestartSec=5 / StartLimitBurst=4, so a
+# fault systemd counts as a failure spends the burst in ~20 s and comes back
+# to the same fault. The permanent faults exit
 # on codes the unit lists in SuccessExitStatus + RestartPreventExitStatus
 # (66 78) so the unit parks instead; BridgeStalled is transient and keeps 1.
 # ---------------------------------------------------------------------------
@@ -405,7 +401,6 @@ _MIC_DEVICE = "test-array"
 
 
 def _arm_main(monkeypatch, tmp_path, *, mic_ok=True):
-    """Env + PortAudio stub that carry `main()` to the guard under test."""
     monkeypatch.setenv(
         "JASPER_AEC_BRIDGE_STATS_PATH", str(tmp_path / "aec_bridge_stats.json")
     )

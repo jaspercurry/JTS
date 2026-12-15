@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Route tests for ``jasper.control.handlers.aec``."""
-
 from __future__ import annotations
 
 import pytest
@@ -377,7 +375,7 @@ def test_usb_mic_leg_coalesces_pending_apply_then_retries_after_timeout(
         },
     }
     monkeypatch.setattr(aec_routes, "_usb_mic_leg_apply_pending", None)
-    monkeypatch.setattr(aec_endpoints.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(aec_routes.time, "monotonic", lambda: clock["now"])
     monkeypatch.setattr(aec_endpoints, "fresh_jasper_env", lambda: {})
     monkeypatch.setattr(aec_mod, "usb_mic_leg_choices", lambda _env: choices)
     monkeypatch.setattr(aec_mod, "read_usb_mic_leg", lambda: state["leg"])

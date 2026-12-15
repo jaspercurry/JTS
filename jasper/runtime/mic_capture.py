@@ -39,7 +39,7 @@ class InputDeviceUnavailable(RuntimeError):
     device matching ...", busy capture, or a malformed/unbindable UDP
     transport). The daemon's ``main()`` catches it and exits
     ``VOICE_MIC_UNAVAILABLE_EXIT`` so systemd parks the unit cleanly
-    instead of crash-looping toward ``StartLimitAction=reboot``."""
+    instead of crash-looping into a ``failed`` park."""
 
     def __init__(self, device: str, cause: BaseException | None = None) -> None:
         self.device = device
@@ -49,7 +49,7 @@ class InputDeviceUnavailable(RuntimeError):
         )
 
 
-def _log_audio_open_failure(role: str, device: str, exc: BaseException) -> None:
+def _log_audio_open_failure(role: str, device: str | int, exc: BaseException) -> None:
     """Dump environmental state when a sounddevice stream open fails.
 
     Best-effort: a logging helper must NEVER mask the underlying audio
@@ -294,10 +294,10 @@ class UdpMicCapture:
 
     async def __aenter__(self) -> "UdpMicCapture":
         loop = asyncio.get_running_loop()
-        self._queue = _CaptureQueue()
+        queue = self._queue = _CaptureQueue()
         try:
             self._transport, _ = await loop.create_datagram_endpoint(
-                lambda: _UdpMicProtocol(self._queue),
+                lambda: _UdpMicProtocol(queue),
                 local_addr=(self._host, self._port),
             )
         except Exception as e:  # noqa: BLE001

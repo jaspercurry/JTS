@@ -13,6 +13,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Mapping
+from dataclasses import asdict
 from typing import Any, Callable, Sequence, TypeVar
 
 from jasper.playback_state import librespot_state
@@ -27,7 +28,7 @@ from ..fanin.status import (
 )
 from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
 from jasper.audio_control.renderer import PROBE_ORDER
-from jasper.playback_state.source_state import usbsink_direct_audible
+from jasper.playback_state.source_state import spotify_playing, usbsink_direct_audible
 from ..active_speaker.setup_status import read_active_speaker_setup_status
 from jasper.platform.log_event import log_event
 from ..sound.camilla_yaml import BASE_CONFIG_PATH
@@ -47,6 +48,8 @@ from . import (
     grouping_supervisor,
     ha_status_cache,
     measurement_hold,
+    park_record,
+    reboot_record,
     shairport_supervisor,
     system_supervisor,
 )
@@ -64,7 +67,7 @@ _CAMILLA_PROBE_TIMEOUT_SEC = 2.0
 
 # Bump when the key sets pinned in tests/test_wire_contracts.py change shape,
 # so a consumer can branch on the number instead of probing for keys.
-STATE_SCHEMA_VERSION = 6
+STATE_SCHEMA_VERSION = 7
 
 # One deadline for the whole payload: the daemon fan-out and every section
 # read spend from it. NOT a latency control — the normal path finishes well
@@ -334,11 +337,6 @@ def _read_sound_profile() -> dict[str, Any]:
     }
 
 
-def _spotify_playing() -> bool:
-    blob = librespot_state.read(librespot_state.configured_path())
-    return bool(blob.get("playing", False))
-
-
 def _mux_bluetooth_playing(mux_status: dict | None) -> bool:
     """Mux's held BlueZ observation, from the STATUS already in hand, so no
     BlueZ probe runs per request (see ADR-0233 rule 2)."""
@@ -545,8 +543,7 @@ async def get_state(
         )
     except asyncio.TimeoutError:
         # A probe blew past its own ceiling. Fail loud (the handler turns this
-        # into a 502) rather than hang a bounded worker forever; the cheap
-        # /healthz probe stays answerable so this can't manufacture a reboot.
+        # into a 502) rather than hang a bounded worker forever.
         log_event(
             logger,
             "state.aggregate_timeout",
@@ -597,7 +594,7 @@ async def get_state(
         mux_status=mux,
         playing={
             Source.AIRPLAY: airplay_playing,
-            Source.SPOTIFY: _spotify_playing(),
+            Source.SPOTIFY: await spotify_playing(librespot_state.configured_path()),
             Source.BLUETOOTH: _mux_bluetooth_playing(mux),
             Source.USBSINK: _usbsink_renderer_playing(fanin),
         },
@@ -614,6 +611,7 @@ async def get_state(
     from jasper.audio_control.mic_presence import read_mic_presence  # lazy: import cost, jasper.voice.* stays off control startup
 
     mic_presence = read_mic_presence()
+    counts = park_record.recovery_counts()
     return {
         "schema_version": STATE_SCHEMA_VERSION,
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
@@ -666,19 +664,19 @@ async def get_state(
         # Final-output owner; jasper-doctor owns the actionable failure.
         "outputd": outputd,
         "source_selection": mux,
-        # The three supervisors this process runs, and nothing else: every
-        # other resilience fact has a module of its own that jasper-doctor
-        # reads directly (ADR-0270).
+        # The three supervisors this process runs, plus the open parks, the
+        # recovery counts and the cause of the last boot (ADR-0487 decision 9).
         "resilience": {
+            "open_parks": [asdict(park) for park in park_record.open_parks()],
+            "counts": None if counts is None else asdict(counts),
+            "last_boot": asdict(reboot_record.read_last_boot()),
             "shairport": shairport_supervisor.snapshot(),
             # Bonded-member runtime liveness: dac_content starvation watch
-            # + snapcast binding read-repair. Off via
-            # JASPER_GROUPING_SUPERVISOR=disabled.
+            # + snapcast binding read-repair. Not running when solo.
             "grouping_supervisor": grouping_supervisor.snapshot(),
-            # Userspace-liveness supervisor: probes sshd / our own HTTP /
-            # /proc/loadavg every 30 s and clean-reboots after 3 consecutive
-            # failures (rate-limited 1/24h). Off via
-            # JASPER_SYSTEM_SUPERVISOR=disabled.
+            # Userspace-liveness supervisor: probes sshd and /proc/loadavg
+            # every 30 s and clean-reboots after 3 consecutive failures
+            # (rate-limited 1/24h).
             "system_supervisor": system_supervisor.snapshot(),
         },
         # Which subsystems are at DEBUG + the shared auto-expiry countdown.

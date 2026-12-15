@@ -21,41 +21,10 @@ from jasper.voice.catalog import PROVIDERS, ProviderCatalogEntry
 from jasper.voice.provider_state import ActiveProviderState
 
 ROOT = Path(__file__).resolve().parents[1]
-DAEMON_MAIN = ROOT / "jasper" / "voice" / "daemon_main.py"
-
-
-def _function_def(path: Path, name: str) -> ast.FunctionDef:
-    tree = ast.parse(path.read_text())
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == name:
-            return node
-    raise AssertionError(f"{path.name} no longer defines {name}()")
 
 
 # ---------------------------------------------------------------------------
-# Half 1 — the declared adapter module is the one the daemon imports.
-# ---------------------------------------------------------------------------
-
-
-def test_declared_adapter_modules_match_daemon_dispatch():
-    """``runtime_imports[0]`` is the module ``_make_connection`` imports."""
-    node = _function_def(DAEMON_MAIN, "_make_connection")
-    imported = {
-        f"jasper.voice.{child.module}"
-        for child in ast.walk(node)
-        if isinstance(child, ast.ImportFrom) and child.level == 1 and child.module
-    }
-    declared = {entry.runtime_imports[0] for entry in PROVIDERS}
-    assert imported == declared, (
-        "jasper/voice/daemon_main.py::_make_connection imports "
-        f"{sorted(imported)} but the catalog declares {sorted(declared)}. "
-        "Update ProviderCatalogEntry.runtime_imports[0] to match — "
-        "jasper-doctor's check_provider_importable reads it."
-    )
-
-
-# ---------------------------------------------------------------------------
-# Half 2 — every lazily-imported third-party module is declared.
+# Every lazily-imported third-party module is declared.
 # ---------------------------------------------------------------------------
 
 
@@ -100,7 +69,7 @@ def test_lazy_sdk_imports_are_declared(entry: ProviderCatalogEntry):
     assert lazy <= declared, (
         f"{adapter} lazily imports {sorted(lazy - declared)} but provider "
         f"{entry.id!r} declares {sorted(declared)}. Add the missing module(s) "
-        "to runtime_imports so check_provider_importable verifies them."
+        "to lazy_sdk_imports so check_provider_importable verifies them."
     )
 
 
@@ -111,20 +80,6 @@ def test_grok_inherits_the_openai_adapters_lazy_sdk():
     grok = next(e for e in PROVIDERS if e.id == "grok")
     openai = next(e for e in PROVIDERS if e.id == "openai")
     assert set(openai.runtime_imports[1:]) <= set(grok.runtime_imports[1:])
-
-
-# ---------------------------------------------------------------------------
-# The declaration itself
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("entry", PROVIDERS, ids=lambda e: e.id)
-def test_every_provider_declares_at_least_its_adapter(entry: ProviderCatalogEntry):
-    assert entry.runtime_imports, f"{entry.id} declares no runtime_imports"
-    assert entry.runtime_imports[0].startswith("jasper.voice."), (
-        f"{entry.id}: runtime_imports[0] must be the adapter module, got "
-        f"{entry.runtime_imports[0]!r}"
-    )
 
 
 # ---------------------------------------------------------------------------

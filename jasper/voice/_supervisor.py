@@ -12,7 +12,7 @@ so non-voice subsystems do not depend on this private module.
 
 Providers differ only in what a failed attempt costs them in session
 state, and that difference goes through
-`SupervisedConnection._on_reconnect_attempt_failed`.
+`BaseLiveConnection._on_reconnect_attempt_failed`.
 """
 from __future__ import annotations
 
@@ -22,13 +22,16 @@ import logging
 import re
 import socket
 import time
-from typing import Any, Awaitable, Callable, Protocol
+from typing import TYPE_CHECKING, Callable
 
 from jasper.platform.backoff import RECONNECT_INITIAL_BACKOFF_SEC, reconnect_delay, sleep_or_nudge
 from jasper.platform.log_event import log_event
 from jasper.platform.os_fault import exception_chain, root_os_error
 from jasper.platform.secret_redaction import redact_secrets
 from .session import ConnectionState, CuePlayer
+
+if TYPE_CHECKING:
+    from ._base import BaseLiveConnection
 
 logger = logging.getLogger(__name__)
 
@@ -412,51 +415,10 @@ class Deferred:
         return True
 
 
-class SupervisedConnection(Protocol):
-    """What the shared reconnect supervisor reads from a connection.
-
-    Every member already exists on each provider connection; naming
-    them here is what lets the loop below be type-checked."""
-
-    PROVIDER_NAME: str
-    @property
-    def _log_tag(self) -> str: ...
-
-    _state: ConnectionState
-    _state_lock: asyncio.Lock
-    _turn_lock: asyncio.Lock
-    _active_turn: Any
-    _stopping: asyncio.Event
-    _reconnect_event: asyncio.Event
-    # Set on every successful open, cleared while a reopen is in flight.
-    _connected_event: asyncio.Event
-    _nudge_event: asyncio.Event
-    _deferred_reconnect: Deferred
-    # Raised by a provider that schedules its own session rotation: the
-    # reconnect it asks for is not a failure. `run_reconnect_with_backoff`
-    # spends the flag.
-    _planned_rotate: bool
-    _sleep: Callable[[float], Awaitable[None]]
-
-    def _set_state(self, new_state: ConnectionState) -> None: ...
-
-    async def _teardown_session(self) -> None: ...
-
-    async def _open_session(self) -> None: ...
-
-    def _on_reconnect_attempt_failed(
-        self, exc: Exception, attempt: int, transient: bool,
-    ) -> None:
-        """One failed reopen: log the provider's own diagnosis, and drop
-        whatever session state the failure may have invalidated so the
-        next attempt starts from something the provider will accept."""
-        ...
-
-
 AWAIT_CONNECTED_TIMEOUT_SEC = RECONNECT_INITIAL_BACKOFF_SEC * (1 + 2 + 4 + 8)
 
 
-async def await_connected(conn: SupervisedConnection) -> None:
+async def await_connected(conn: BaseLiveConnection) -> None:
     """Wait for an open session so a turn never opens against a
     half-open WS.
 
@@ -475,7 +437,7 @@ async def await_connected(conn: SupervisedConnection) -> None:
         raise RuntimeError(f"{conn._log_tag} not connected after backoff window")
 
 
-def request_planned_reopen(conn: SupervisedConnection) -> None:
+def request_planned_reopen(conn: BaseLiveConnection) -> None:
     """Ask the supervisor for a fresh session on a healthy connection.
 
     One reopener per connection slot: the caller closes the connected
@@ -488,7 +450,7 @@ def request_planned_reopen(conn: SupervisedConnection) -> None:
     conn._reconnect_event.set()
 
 
-def request_unplanned_reopen(conn: SupervisedConnection) -> None:
+def request_unplanned_reopen(conn: BaseLiveConnection) -> None:
     """Ask the supervisor to reopen after a failure.
 
     Spends any queued planned-rotation flag, so a genuine failure never
@@ -498,7 +460,7 @@ def request_unplanned_reopen(conn: SupervisedConnection) -> None:
 
 
 def hand_off_first_connect(
-    conn: SupervisedConnection, exc: Exception, *, literals: tuple[str, ...] = (),
+    conn: BaseLiveConnection, exc: Exception, *, literals: tuple[str, ...] = (),
 ) -> None:
     """Give up a failed first connect to the reconnect supervisor.
 
@@ -507,9 +469,7 @@ def hand_off_first_connect(
     daemon stays up — wake word, cues and local tools alive, ``/state``
     reporting the outage — until the provider answers. See ADR-0238.
 
-    ``literals`` isn't on the ``SupervisedConnection`` Protocol — the
-    caller passes its own ``_secret_literals()`` rather than this
-    function reaching for it, so the Protocol stays narrow."""
+    The caller passes its own ``_secret_literals()`` as ``literals``."""
     log_event(
         logger,
         "voice.initial_connect.failed",
@@ -521,7 +481,7 @@ def hand_off_first_connect(
     request_unplanned_reopen(conn)
 
 
-async def run_connection_supervisor(conn: SupervisedConnection) -> None:
+async def run_connection_supervisor(conn: BaseLiveConnection) -> None:
     """Reconnect for the connection's lifetime.
 
     Wakes on `_reconnect_event`, which the receive loop sets when it
@@ -552,7 +512,7 @@ async def run_connection_supervisor(conn: SupervisedConnection) -> None:
         )
 
 
-async def run_reconnect_with_backoff(conn: SupervisedConnection) -> None:
+async def run_reconnect_with_backoff(conn: BaseLiveConnection) -> None:
     """Tear the session down, then reopen until it takes.
 
     A raised `_planned_rotate` is spent here: that reconnect is the

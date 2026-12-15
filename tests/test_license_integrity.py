@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guard the packaged Apache terms against substantive text drift."""
-
 from pathlib import Path
 
 

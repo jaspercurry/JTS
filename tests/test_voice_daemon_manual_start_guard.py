@@ -17,7 +17,7 @@ import pytest
 
 from jasper.accessories import status as accessory_status
 from jasper.voice._supervisor import CANT_CONNECT_CUE_SLUG
-from jasper.voice_daemon import INTERNAL_ERROR_CUE_SLUG
+from jasper.voice.wake_loop import INTERNAL_ERROR_CUE_SLUG
 
 from ._async_wait import wait_signalled
 from ._manual_mics import publish_remote_ready
@@ -27,8 +27,6 @@ from ._wake_loop import wake_loop_for_tests
 
 
 class _SpyCalls:
-    """Records that a side-effecting coroutine was awaited."""
-
     def __init__(self) -> None:
         self.called = False
         self.args = ()
@@ -84,7 +82,7 @@ async def test_manual_start_refused_when_mic_muted(caplog):
     wl = _make_wake_loop()
     wl._mic_muted = True
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start()
 
     assert result == "MUTED"
@@ -96,7 +94,7 @@ async def test_manual_start_refused_when_measurement_active(caplog):
     wl = _make_wake_loop()
     wl._measurement_active.set()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start()
 
     assert result == "MEASURING"
@@ -113,7 +111,7 @@ async def test_manual_start_at_the_spend_cap_cues_and_refuses(caplog):
     wl = _make_wake_loop(cues=_SpyCues())
     wl._spend_cap = types.SimpleNamespace(allowed=lambda: False)
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start()
 
     assert result == "CAP"
@@ -152,14 +150,14 @@ async def test_manual_start_refused_when_paused_asks_for_an_early_retry(
     """A press during a real outage still refuses — with a cue, because a
     press that produces nothing is unexplainable — and shortens the
     supervisor's wait (issue #3855)."""
-    from jasper import voice_daemon
+    from jasper.voice import wake_loop as voice_daemon
 
     monkeypatch.setattr(voice_daemon, "PAUSED_CONNECTION_WAIT_SEC", 0.2)
     conn = _paused_connection(paused_for_sec=99.0)
     wl = _make_wake_loop(connection=conn)
     wl._play_cue = _SpyCalls()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await wl.manual_session_start() == "PAUSED"
 
     _assert_no_turn_no_duck(wl)
@@ -217,7 +215,7 @@ async def test_manual_start_cleanup_failure_still_cues_the_refusal(caplog):
     wl._begin_turn = _begin_turn_that_fails
     wl._turns.cleanup_after_failed_begin = AsyncMock(side_effect=RuntimeError("boom"))
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await wl.manual_session_start() == "ERROR"
     await _drain_refusal_cue(wl)
 
@@ -248,7 +246,7 @@ async def test_manual_refusal_cue_does_not_hold_up_the_reply():
 async def test_manual_start_waits_out_a_planned_rotation(monkeypatch):
     """A press landing inside a planned session rotation gets its turn
     once the fresh session is up, instead of a dead PAUSED."""
-    from jasper import voice_daemon
+    from jasper.voice import wake_loop as voice_daemon
 
     monkeypatch.setattr(voice_daemon, "PAUSED_CONNECTION_WAIT_SEC", 1.2)
     wl = _make_wake_loop(connection=_paused_connection(paused_for_sec=0.3))
@@ -371,7 +369,7 @@ async def test_manual_start_begins_turn_when_unguarded():
 async def test_manual_start_unknown_source_refused_before_side_effects(caplog):
     wl = _make_wake_loop()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start("missing_remote")
 
     assert result == "UNKNOWN_SOURCE"
@@ -428,7 +426,6 @@ async def test_manual_mic_loop_forwards_only_active_source():
 
 
 def _ptt_only_wake_loop():
-    """A speaker with NO microphone of its own and one push-to-talk source."""
     from jasper.voice.turn_lifecycle import State
     from tests._manual_mics import remote_mic
 
@@ -451,7 +448,7 @@ def _ptt_only_wake_loop():
 
 async def test_source_less_start_without_a_room_mic_silently_refuses(caplog):
     wl = _ptt_only_wake_loop()
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start()
     assert result == "NO_ROOM_MIC"
     _assert_no_turn_no_duck(wl)
@@ -485,7 +482,7 @@ async def test_a_named_hold_opens_a_turn_only_while_its_remote_is_ready(
     )
     wl = _ptt_only_wake_loop()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.manual_session_start("wiim_remote_2")
     await _drain_refusal_cue(wl)
 
@@ -542,7 +539,7 @@ async def test_a_press_from_an_unarmed_remote_is_cued_only_if_registered(
     )
     wl = _make_wake_loop(cues=_SpyCues())
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await wl.manual_session_start("wiim_remote_2") == result
     await _drain_refusal_cue(wl)
 

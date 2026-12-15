@@ -13,11 +13,7 @@ from typing import TYPE_CHECKING
 from jasper.dsp_control import ring_conf
 from jasper.platform import ring_header
 from jasper.audio_hardware.dac import latency_floor_for
-from jasper.dsp_control.fanin_coupling import (
-    RING_SLOT_FRAMES,
-    RingWire,
-    resolve_ring_wire,
-)
+from jasper.dsp_control.fanin_coupling import RingWire, resolve_ring_wire
 from jasper.platform.json_fields import sha256_file
 
 # lazy: import cost — keep ring asset readers import-cheap.
@@ -383,20 +379,13 @@ def ring_conf_wire_report(
     output_topology: str | None = None,
     topology: OutputTopology | None = None,
 ) -> dict[str, str]:
-    """Render only declared floors matching Ring A's fixed slot (issue #2147)."""
+    """Render the ring conf.d wire, only on a box with a declared DAC floor."""
     resolved_conf_d = conf_d or RING_CONF_D
     floor = latency_floor_for(profile_id) if profile_id else None
     if floor is None:
         return {
             "result": "skipped",
             "reason": "no_declared_floor",
-            "conf": str(resolved_conf_d),
-        }
-    if floor.outputd_period_frames != RING_SLOT_FRAMES:
-        return {
-            "result": "skipped",
-            "reason": f"ring_slot_fixed_{RING_SLOT_FRAMES}",
-            "period_frames": str(floor.outputd_period_frames),
             "conf": str(resolved_conf_d),
         }
     topology_reason = "loaded"

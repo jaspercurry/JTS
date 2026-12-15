@@ -11,17 +11,15 @@ StartLimitIntervalSec=600
 StartLimitBurst=20
 
 [Service]
-# Type=notify — daemon sends READY=1 after fd adoption. WATCHDOG=1
-# keeps systemd from killing us; hang gets re-spawned by next request.
+# Type=notify — daemon sends READY=1 after fd adoption.
 Type=notify
-WatchdogSec=30s
 EnvironmentFile=-/etc/jasper/jasper.env
 # Args ignored when socket-activated (daemon adopts inherited fd)
 # but kept for direct CLI invocation in dev.
 ExecStart=/opt/jasper/.venv/bin/jasper-bluetooth-web --host 127.0.0.1 --port 8769
 # Restart=on-failure (NOT always) so clean idle-exit stays exited.
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # Runs as the shared wizard identity, like jasper-chat-web. Each privileged
 # surface this panel drives has a non-root mechanism:
@@ -62,7 +60,7 @@ ReadWritePaths=/var/lib/jasper
 MemoryHigh=100M
 MemoryMax=160M
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon
 OOMScoreAdjust=200
 
 [Install]

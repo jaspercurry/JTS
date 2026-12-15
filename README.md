@@ -110,12 +110,11 @@ Read further:
 
 ```
 jasper/            Product Python: daemons, wizards, CLIs, tool packs
-  voice_daemon.py    Main loop: wake → real-time LLM → tools → TTS
   mux.py             Renderer arbitration (latest-source-wins)
   audio_control/     DSP, volume and renderer control
   audio_routes/      Output topology, DAC selection and route state
   runtime/           Audio validation, capture, TTS and flight recorder
-  voice/             Provider-agnostic LiveConnection + per-provider adapters
+  voice/             Wake loop (wake → LLM → tools → TTS), its Config, provider adapters
   tools/             LLM tool packs and the tool registry
   web/               Setup wizards (primitives in web/_common.py, shell in web/chrome.py)
   control/           jasper-control: /state, management + automation HTTP API
@@ -128,7 +127,7 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
                      The speaker tuning + measurement program
   mics/ xvf/ audio_hardware/  Mic families, XVF3800 control, DAC registry
 rust/              jasper-fanin (mixer), jasper-outputd (final output owner),
-                     jasper-ring, jasper-resampler, jasper-clock and crates
+                     jasper-ring, jasper-pcm (format), jasper-resampler and crates
 c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
                      ALSA/CamillaDSP templates, web assets (app.css)
@@ -156,7 +155,7 @@ bash scripts/tail-pi-logs.sh                      # live tail all units
 On the speaker:
 
 ```sh
-sudo /opt/jasper/.venv/bin/jasper-doctor          # codified smoke tests
+sudo /opt/jasper/.venv/bin/jasper-doctor --probe  # codified smoke tests
 curl -s http://<hostname>.local:8780/state        # jasper-control's own posture
 ```
 

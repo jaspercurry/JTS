@@ -49,8 +49,10 @@ tree's only ``systemctl``. Direct calls elsewhere are the design, not drift:
   :func:`manage_units` / :func:`reset_then_manage` anyway —
   ``jasper.control.aec_endpoints``'s USB-mic/AEC-commission kicks,
   ``jasper.control.handlers.aec``'s AEC-bridge restart,
-  ``jasper.control.shairport_supervisor`` — to share the crash-budget reset
-  and the allowlist/audit trail rather than reimplement them.
+  ``jasper.control.shairport_supervisor`` — to share the allowlist/audit trail
+  rather than reimplement them. A direct call that changes a unit for a
+  changed config or hardware goes through ``jasper.platform.service_units``'
+  ``*_for_change`` door.
 - **Root oneshots and CLIs** (``deploy/bin/*``, the ``jasper-*-reconcile``
   units, ``jasper.cli.*`` under sudo): they hold the privilege themselves and
   are outside the client set. This is also where the un-brokerable verbs live —
@@ -142,7 +144,7 @@ MANAGED_UNITS = frozenset({
     # jasper.fanin.coupling_reconcile restarts fan-in to apply a coupling or
     # USB-combo flip; keep this allowlist in step with the polkit grant.
     FANIN_SERVICE,
-    # Root oneshot that captures `jasper-doctor --json` at full fidelity for the
+    # Root oneshot that captures `jasper-doctor --probe --json` at full fidelity for the
     # /system/diagnostics card — the non-root jasper-control `systemctl start`s
     # it via its polkit manage-units grant.
     "jasper-doctor-json.service",
@@ -200,7 +202,7 @@ START_ONLY_UNITS = frozenset({
     SOURCE_INTENT_RECONCILE_UNIT,
     "jasper-wifi-scan-repair.service",
     # Root oneshot that reserves BLE connection-event length on the live WiiM
-    # Remote 2 link (jasper.cli.wiim_remote_ce). BlueZ hardcodes CE length to
+    # Remote 2 link (jasper.accessories.wiim_remote_ce). BlueZ hardcodes CE length to
     # 0, which starves the remote's mic to ~24 % of realtime on a Pi Zero 2 W.
     # The reservation lives on the connection, so the non-root adapter task
     # (inside jasper-input) must re-request it on every reconnect. Start-only:
@@ -736,7 +738,7 @@ def request_restart(
             # return at once, whereas a send that TIMED OUT would buy a
             # second full socket deadline on top of the first — settimeout is
             # per-operation — and the source-intent budget has no room for
-            # it: 2737 s + a 5 s margin, doubled, is 5484 s against nginx's
+            # it: 2567 s + a 5 s margin, doubled, is 5144 s against nginx's
             # derived proxy_read_timeout of 5700s.
             #
             # The honest cost of narrowing: a send failing ENOBUFS under
@@ -890,10 +892,9 @@ def reset_then_manage(
     timeout: float = 5.0,
     reset_timeout: float = source_intent_units._RESET_TIMEOUT_SEC,
 ) -> dict[str, Any]:
-    """Clear the units' systemd failure/start-rate state, then run ``verb``.
-
-    Reset-failed runs first so a burst of deliberate actions cannot walk the
-    unit into its ``StartLimitAction`` (#2175).
+    """The broker spelling of ``service_units.restart_for_change``: clear the
+    units' failed state, then run ``verb``. Only for a changed config or
+    hardware; a failure path calls :func:`manage_units` (ADR-0487 decision 6).
     Only the ACTION's result is returned — a failed reset (including a denied
     or already-GC'd reset, #3237) is logged and discarded, never reported as a
     failed action.

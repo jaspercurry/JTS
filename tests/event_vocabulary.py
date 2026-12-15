@@ -31,7 +31,6 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "airplay": ("playback_state",),
     "assistant_loudness": ("runtime_config", "voice"),
     "audio_validation": ("audio_control", "cli"),
-    "barge": ("jasper", "voice"),
     "bluetooth": ("bluetooth", "jasper", "web"),
     "correction": ("active_speaker", "audio_measurement", "runtime", "web"),
     "cue": ("cues", "voice"),
@@ -40,13 +39,11 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "household_credential": ("control", "web"),
     "http": ("control", "web"),
     "local_sources": ("local_sources",),
-    "manual_mic": ("jasper", "voice"),
     "measurement": ("control", "voice"),
-    "mic": ("control", "jasper"),
+    "mic": ("control", "voice"),
     "output_topology": ("audio_routes", "runtime"),
-    "peering": ("control", "jasper", "peering"),
+    "peering": ("control", "peering", "voice"),
     "pricing": ("voice", "web"),
-    "session": ("jasper", "voice"),
     "sound": ("cli", "sound", "web"),
     # Source events span the unprivileged client and root reconciler boundary.
     "source": ("audio_routes", "control", "jasper", "local_sources"),
@@ -56,23 +53,20 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "tts_fanin": ("fanin", "runtime"),
     "tts_flush": ("runtime", "voice"),
     "tts_write": ("runtime",),
-    "turn": ("jasper", "voice"),
     "usage": ("runtime_config", "service_state"),
-    "usb_mic": ("aec", "cli", "control"),
+    "usb_mic": ("aec", "cli", "control", "usbsink"),
     "usbsink": ("jasper", "usbsink"),
-    "voice": ("jasper", "runtime", "voice", "web"),
+    "voice": ("runtime", "voice", "web"),
     "volume": ("audio_control", "audio_resources", "control", "tools"),
-    "wake": ("jasper", "service_state", "voice", "web"),
+    "wake": ("service_state", "voice", "web"),
     "weather": ("service_state", "web"),
     "wifi": ("net", "web"),
 }
 
 # Event names a jasper/ reader names but no jasper/ site emits: `usbsink_name.*`
-# comes from deploy/usbsink/jasper-usbsink-name-patch and `fanin.ring.opened`
-# from rust/jasper-fanin, both invisible to a Python AST collector.
-# Removal condition: drop an entry when its emitter moves into jasper/, or when
-# the collector learns to read rust/ and deploy/ too.
+# comes from deploy/usbsink/jasper-usbsink-name-patch, invisible to a Python AST
+# collector. Removal condition: drop an entry when its emitter moves into
+# jasper/, or when the collector learns to read deploy/ too.
 CONSUMED_ELSEWHERE: tuple[str, ...] = (
-    "fanin.ring.opened",
     "usbsink_name",
 )

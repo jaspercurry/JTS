@@ -30,10 +30,11 @@ choose the bass target before you accept a room fit.
 - Every fit in a bass round is made on an in-room take: the room and the box
   together, and a room mode can show as a high Q. Seat fits have scattered
   widely between runs at one spot (corner 96 to 102 Hz, Q 1.03 to 1.88) where
-  the near-field fit read 84 to 86 Hz at Q about 1.0. Prefer the box alone:
-  a near-field take of a reference round (`nearfield/each`), fitted by
+  the near-field fit read 84 to 86 Hz at Q about 1.0. On an active speaker,
+  prefer the box alone: a near-field take of a reference round (`nearfield/each`), fitted by
   `jts-tune view bass-alignment --round <round-id>`, given to `fit bass` as
-  `"source": {"hz": ..., "q": ...}`.
+  `"source": {"hz": ..., "q": ...}`. A normal speaker has no near-field take:
+  fit on the seat takes.
 - After a new cabinet, fit the new box: new near-field takes, or the new seat
   base. An old near-field round never goes stale by itself, so it still looks
   current.

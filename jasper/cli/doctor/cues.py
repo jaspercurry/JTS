@@ -13,7 +13,7 @@ from __future__ import annotations
 import urllib.parse
 from collections import defaultdict
 
-from ...config import Config
+from ...voice.config import Config
 from ...cues.factory import build_cue_tts_backend
 from ...cues.manager import AudioCueManager, OUTCOME_FAILED
 from ...cues.registry import CUES, CueDef
@@ -59,7 +59,7 @@ def _cue_state(
         memo[cue.slug] = "fallback_only"
     return memo[cue.slug]
 
-@doctor_check(label="cue cache", needs_cfg=True)
+@doctor_check(label="cue cache", needs_cfg=True, probe=True)
 def check_cue_cache(cfg: Config) -> CheckResult:
     backend, voice = build_cue_tts_backend(cfg)
     hostname = urllib.parse.urlparse(cfg.management_url).hostname or "this speaker"

@@ -290,7 +290,7 @@ def _live(args: argparse.Namespace, result: Mapping[str, Any]) -> int:
                               **({"fault": result["code"]} if result.get("code") else {})}
     if pending:
         fields |= {"state": "needs_person", "prompt": _prompt(pending.get("prompt")),
-                   "next": _person_next(pending.get("mover"), spot)}
+                   "link": speaker_url(CROSSOVER_PAGE_PATH), "next": _person_next(pending.get("mover"), spot)}
     else:
         fields |= {"state": "running", "progress": status_lines(result),
                    "next": [_call("wait", why="waits for the run or the person")]}

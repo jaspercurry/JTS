@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The S16 earcon bake stays stable; the S32 bake preserves sub-S16 detail."""
-
 from __future__ import annotations
 
 import hashlib

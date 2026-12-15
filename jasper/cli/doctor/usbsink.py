@@ -333,7 +333,7 @@ def check_usb_data_role() -> CheckResult:
         reason=REASON_DATA_ROLE_GADGET_UNAVAILABLE,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_usbsink_state() -> CheckResult:
     """Check the USB readiness marker against observed gadget state.
 
@@ -476,7 +476,7 @@ def _usbsink_host_stream_finding() -> tuple[str, str]:
     )
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_usbsink_card() -> CheckResult:
     """When jasper-usbsink is enabled, the UAC2Gadget ALSA card MUST
     be present — otherwise jasper-usbgadget.service either didn't run
@@ -995,7 +995,7 @@ def check_usbsink_name(modules_root: str = "/lib/modules") -> CheckResult:
         reason=REASON_NAME_STALE,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_usbsink_active_libcomposite() -> CheckResult:
     """The mirror of check_usbsink_state's RAM-drift check: when the
     readiness marker IS active but libcomposite is NOT loaded, the marker will

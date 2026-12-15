@@ -32,7 +32,7 @@ from jasper.audio_control.camilla import (
     CamillaController,
     set_canonical_target_db_provider,
 )
-from ..config import Config, VoiceConfigError, VoiceProviderNotConfigured
+from .config import Config, VoiceConfigError, VoiceProviderNotConfigured
 from jasper.runtime.conversation_history import (
     ConversationStore,
     read_settings as read_conversation_settings,
@@ -61,6 +61,7 @@ from ..tools.packs import ToolDeps, outcomes_to_state, register_packs
 from ..tools.tool_prompt_overrides import read_prompt_overrides
 from ..tools.tool_state import read_tool_state
 from ..tools.catalog import DEFAULT_CATALOG_PATH, write_catalog
+from .catalog import provider_by_id, resolve
 from jasper.service_state.usage import (
     BillableActivityMeter,
     Pricing,
@@ -85,7 +86,7 @@ from jasper.service_state.wake import WakeWordDetector
 from jasper.service_state.wake_events import WakeEventStore
 from jasper.platform.watchdog import Heartbeat
 from jasper.service_state.weather import WeatherClient
-from ..voice_daemon import (
+from .wake_loop import (
     VOICE_MIC_UNAVAILABLE_EXIT,
     VOICE_PROVIDER_NOT_CONFIGURED_EXIT,
     VOICE_STARTUP_CONFIG_ERROR_EXIT,
@@ -97,7 +98,7 @@ from .push_to_talk import ManualMicRuntime
 from .wake_detect import CAPTURE_RING_FRAMES, LegRuntime, configured_wake_legs
 from jasper.platform.logging_setup import configure_logging
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 HEARTBEAT_STALE_THRESHOLD_SEC = 5.0
 
@@ -153,7 +154,7 @@ def _require_usable_input(
 
     Fails the same fatal-but-CLEAN way a primary mic-open failure does:
     `InputDeviceUnavailable` → `main()` exits VOICE_MIC_UNAVAILABLE_EXIT →
-    systemd parks the unit instead of crash-looping toward a reboot.
+    systemd parks the unit instead of crash-looping into `failed`.
     """
     if legs or manual_mics:
         return
@@ -181,10 +182,10 @@ def _wake_detection_supported() -> bool:
 
     ``read_install_profile()`` raises ``ValueError`` on an unparseable
     marker token; letting that propagate would climb
-    ``Restart=on-failure`` to ``StartLimitAction=reboot`` (`main()` only
+    ``Restart=on-failure`` into a ``failed`` park (`main()` only
     parks on the exceptions in ``_BOOT_PARK_ARMS``). Fail OPEN instead
     (pre-ADR-0217 behaviour: wake detection supported, legs planned as
-    always) rather than reboot a speaker over a corrupt marker file.
+    always) rather than park a speaker over a corrupt marker file.
     Mirrors ``jasper.control.server._control_install_profile``, which
     fails the opposite way because its stakes are a route allowlist,
     not a daemon crash.
@@ -229,52 +230,17 @@ def _make_connection(
 ) -> LiveConnection:
     """Construct the long-lived voice connection for the active provider.
 
-    Single switch point — `JASPER_VOICE_PROVIDER` selects which adapter
-    runs. Daemon code above this function is provider-agnostic; daemon
-    code below it talks only to the `LiveConnection` / `LiveTurn`
-    Protocols and works equally for any provider that implements them.
-
-    Load only the selected provider SDK to bound the daemon's memory use —
-    google.genai alone costs ~49 MB resident."""
+    Code above this call is provider-agnostic; code below it talks only to
+    the `LiveConnection` / `LiveTurn` Protocols. The catalog entry names the
+    adapter, imported here so the daemon loads only the selected provider's
+    SDK (ADR-0226)."""
     if speech_policy is None:
         speech_policy = build_effective_speech_input_policy(cfg)
-    if cfg.voice_provider == "gemini":
-        from .gemini_session import GeminiLiveConnection  # lazy: optional provider SDK and import cost
-        return GeminiLiveConnection(
-            api_key=cfg.gemini_api_key,
-            model=cfg.gemini_model,
-            voice=cfg.gemini_voice,
-            context_reset_sec=float(cfg.gemini_context_reset_sec),
-        )
-    if cfg.voice_provider == "openai_live":
-        from .openai_live_session import OpenAILiveConnection  # lazy — optional provider SDK
-        return OpenAILiveConnection(
-            api_key=cfg.openai_api_key, model=cfg.openai_live_model,
-            voice=cfg.openai_live_voice, backend_model=cfg.openai_live_backend_model,
-        )
-    if cfg.voice_provider == "openai":
-        from .openai_session import OpenAIRealtimeConnection  # lazy: optional provider SDK and import cost
-        return OpenAIRealtimeConnection(
-            api_key=cfg.openai_api_key,
-            model=cfg.openai_model,
-            voice=cfg.openai_voice,
-            reasoning_effort=cfg.openai_reasoning_effort,
-            noise_reduction=speech_policy.noise_reduction,
-            context_reset_sec=float(cfg.openai_context_reset_sec),
-            session_max_sec=float(cfg.openai_session_max_sec),
-            proactive_buffer_sec=float(cfg.openai_proactive_buffer_sec),
-        )
-    if cfg.voice_provider == "grok":
-        from .grok_session import GrokRealtimeConnection  # lazy: optional provider SDK and import cost
-        return GrokRealtimeConnection(
-            api_key=cfg.grok_api_key,
-            model=cfg.grok_model,
-            voice=cfg.grok_voice,
-            context_reset_sec=float(cfg.grok_context_reset_sec),
-            session_max_sec=float(cfg.grok_session_max_sec),
-            proactive_buffer_sec=float(cfg.grok_proactive_buffer_sec),
-        )
-    raise RuntimeError(f"unsupported voice provider: {cfg.voice_provider}")
+    entry = provider_by_id(cfg.voice_provider)
+    if entry is None:
+        raise RuntimeError(f"unsupported voice provider: {cfg.voice_provider}")
+    connection: LiveConnection = resolve(entry.connection).from_config(cfg, speech_policy)
+    return connection
 
 
 def _build_cues_manager(
@@ -830,10 +796,10 @@ async def _open_wake_legs(
     transport) to UdpMicCapture and anything else (`Array` chip-direct, a
     `hw:` USB mic) to the PortAudio MicCapture.
 
-    The one leg ("on") carries session audio plus the Tier-1 heartbeat, so a
+    The one leg ("on") carries session audio plus the watchdog heartbeat, so a
     mic-open failure is fatal-but-CLEAN — re-raised as
     `InputDeviceUnavailable` so `main()` parks the unit rather than
-    crash-loop toward StartLimitAction=reboot. It is the backstop for what
+    crash-loop into `failed`. It is the backstop for what
     the AEC reconciler's marker gate cannot pre-empt (custom mic,
     present-but-unopenable, first boot); recovery is udev →
     jasper-aec-reconcile → restart_voice.
@@ -1102,7 +1068,7 @@ async def run() -> None:
             startup_tasks=startup_fire_and_forget,
         )
 
-        # Tier 1 of the resilience ladder: bumped on every mic frame inside
+        # Watchdog heartbeat (ADR-0487): bumped on every mic frame inside
         # WakeLoop.run, paired with `Type=notify` + `WatchdogSec=30s` in
         # jasper-voice.service. See jasper/platform/watchdog.py.
         heartbeat = Heartbeat(stale_threshold_sec=HEARTBEAT_STALE_THRESHOLD_SEC, interval_sec=10.0)

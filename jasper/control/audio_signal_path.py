@@ -31,7 +31,7 @@ from jasper.audio_routes.output_hardware import detected_hardware_adoption_preco
 from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch
 from ..fanin.status import DIRECT_HEALTH_BROKEN
 from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
-from ..platform.status_socket import FANIN_STALE_MS, OUTPUTD_STALE_MS
+from ..platform.status_socket import outputd_backend, work_loop_progress
 from jasper.platform.service_units import CAMILLA_SERVICE, unit_not_running
 from ._health_fields import (
     DIAGNOSTICS_REMEDY,
@@ -66,31 +66,33 @@ PATH_UNREPORTED_DETAIL = (
 
 # The closed vocabulary of signal-path shape codes — every `code` any
 # signal-path producer emits (`classify_signal_path` and the overrides
-# `compose_audio_health` layers on it). A new shape registers itself HERE, which
+# `compose_audio_health` layers on it) — each mapped to its published `silent`
+# verdict: True = the speaker emits nothing, False = sound is playing, None =
+# not judged (ADR-0270 rule 3). A new shape registers itself HERE, which
 # is what makes `test_the_household_shapes_cover_every_signal_path_code` fail
 # until it is added to the household-register sweep as well.
-SIGNAL_PATH_CODES = frozenset({
-    "activity_unknown",
-    "camilla_not_installed",
-    "camilla_stopped",
-    "clean",
-    "input_absent",
-    "input_broken",
-    "input_stalled",
-    "output_absent",
-    "output_backend_inactive",
-    "output_deaf",
-    "output_ring_stalled",
-    "output_stalled",
-    "path_pressured",
-    "path_stalled",
-    "path_unreported",
-    "starting",
-    "transport_parked",
-    "transport_unservable",
-    "tts_queue_full",
-    "undeclared_hardware",
-})
+SIGNAL_PATH_CODES: dict[str, bool | None] = {
+    "activity_unknown": None,
+    "camilla_not_installed": True,
+    "camilla_stopped": True,
+    "clean": False,
+    "input_absent": True,
+    "input_broken": True,
+    "input_stalled": True,
+    "output_absent": True,
+    "output_backend_inactive": True,
+    "output_deaf": True,
+    "output_ring_stalled": True,
+    "output_stalled": True,
+    "path_pressured": False,
+    "path_stalled": True,
+    "path_unreported": None,
+    "starting": None,
+    "transport_parked": True,
+    "transport_unservable": True,
+    "tts_queue_full": False,
+    "undeclared_hardware": True,
+}
 
 # The one household-facing sentence for a box whose post-DSP transport is
 # broken: CamillaDSP and outputd are on different loopback lanes, so nothing
@@ -271,8 +273,7 @@ def classify_signal_path(
         }
 
     outputd_map = mapping(outputd)
-    backend = outputd_map.get("backend")
-    if backend is not None and backend != "alsa":
+    if outputd_backend(outputd_map).state == "other":
         return {
             "code": "output_backend_inactive",
             "status": "issue",
@@ -282,11 +283,7 @@ def classify_signal_path(
                 f"will play. {RESTART_REMEDY} {DIAGNOSTICS_REMEDY}"
             ),
         }
-    outputd_watchdog = mapping(outputd_map.get("watchdog"))
-    outputd_progress_age = as_int(
-        outputd_watchdog.get("last_progress_age_ms"),
-    )
-    if outputd_watchdog and outputd_progress_age > OUTPUTD_STALE_MS:
+    if work_loop_progress(outputd_map, "outputd").state == "stale":
         return {
             "code": "output_stalled",
             "status": "issue",
@@ -298,8 +295,7 @@ def classify_signal_path(
         }
 
     fanin = mapping(fanin_raw)
-    watchdog = mapping(fanin.get("watchdog"))
-    if as_int(watchdog.get("last_progress_age_ms")) > FANIN_STALE_MS:
+    if work_loop_progress(fanin, "fanin").state == "stale":
         return {
             "code": "path_stalled",
             "status": "issue",
@@ -454,8 +450,8 @@ def parked_signal(route: Mapping[str, Any]) -> dict[str, Any] | None:
     if label.strip():
         detail = (
             f"{label.strip()} cannot drive an active speaker layout, so nothing "
-            "can play. Choose a passive speaker layout at /sound/speaker/ (passive "
-            "sends full-range to every output; requires a built-in passive "
+            "can play. Choose \"Normal speaker\" at /sound/speaker/ (a normal "
+            "speaker gets full-range on every output; it needs its own "
             "crossover) or attach an active-capable DAC."
         )
     else:
@@ -620,8 +616,8 @@ def camilla_stopped_verdict(raw_state: Any) -> tuple[str, str] | None:
     `check_camilla_service`, which fails on the same fact.
 
     Reads :func:`jasper.platform.service_units.unit_not_running`, wider than a bare
-    `failed` check on purpose: a clean stop and a jasper-camilla-recover park
-    (#2163, ADR-0175) both count, because CamillaDSP — unlike jasper-outputd's
+    `failed` check on purpose: a clean stop and a park (#2163, ADR-0487)
+    both count, because CamillaDSP — unlike jasper-outputd's
     missing-DAC `ExecCondition` or jasper-voice's `voice-input-absent` marker —
     has no `Condition*`/`ExecCondition` of its own and runs `Restart=always`.
 

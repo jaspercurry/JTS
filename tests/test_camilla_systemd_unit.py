@@ -10,7 +10,6 @@ from pathlib import Path
 from tests.reconcile_fixtures import fake_systemctl
 from tests.test_audio_hardware_reconcile import APPLE_LISTING, _run_reconcile
 from tests.systemd_unit_helpers import (
-    assignments_for as _assignments_for,
     value_for as _value_for,
     values_for as _values_for,
 )
@@ -18,10 +17,6 @@ from tests.systemd_unit_helpers import (
 UNIT_PATH = (
     Path(__file__).resolve().parent.parent
     / "deploy" / "systemd" / "jasper-camilla.service"
-)
-RECOVER_UNIT_PATH = (
-    Path(__file__).resolve().parent.parent
-    / "deploy" / "systemd" / "jasper-camilla-recover.service"
 )
 
 
@@ -107,32 +102,10 @@ def test_unit_has_no_positional_configfile():
     assert "--statefile" in last_line
 
 
-# Restart=always (Restart=on-failure ignores clean exits — a real
-# 2026-05-07 incident left the speaker silently dead overnight because
-# Camilla exited cleanly) is pinned, with the rest of camilla's restart
-# policy, by tests/test_systemd_hardening.py's RESTART_POLICY table (R22,
-# #4416).
-
-
-def test_unit_uses_recovery_handler_instead_of_raw_reboot():
-    """JTS5's ALSA-busy failure class needs holder forensics and a bounded
-    graph restart, not an immediate blind reboot."""
-    body = UNIT_PATH.read_text()
-    # StartLimitAction=none, StartLimitIntervalSec=60 and StartLimitBurst=5
-    # are pinned by RESTART_POLICY (R22, #4416).
-    assert _values_for(body, "OnFailure") == ("jasper-camilla-recover.service",)
-
-
-def test_recovery_unit_points_at_installed_helper():
-    body = RECOVER_UNIT_PATH.read_text()
-    assert _value_for(body, "Type") == "oneshot"
-    assert _assignments_for(body, "ExecStart") == (
-        "/usr/local/sbin/jasper-camilla-recover --reason start-limit",
-    )
-    # The deadline must cover the handler's own pass: bounded captures, one
-    # blocking camilla start behind every unit it pulls in, the liveness wait.
-    assert _value_for(body, "TimeoutStartSec") == "180"
-    assert _value_for(body, "TimeoutStopSec") == "5"
+def test_unit_restarts_after_a_clean_exit():
+    """CamillaDSP has exited 0 and left the speaker silent overnight;
+    Restart=on-failure would not bring it back."""
+    assert _value_for(UNIT_PATH.read_text(), "Restart") == "always"
 
 
 def test_flat_cutover_is_published_before_the_audio_restart(tmp_path):

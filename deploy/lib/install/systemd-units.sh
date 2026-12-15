@@ -80,20 +80,22 @@ install_jasper_support_files() {
 
 # Core copies attempt every row before reporting failure; daemon-reload still runs.
 JASPER_CORE_AUDIO_GRAPH_INSTALL_ROWS=(
-    # jasper-unpark lands before BOTH units whose ExecStartPost= names it,
-    # jasper-camilla.service and jasper-outputd.service below: `-` makes a
-    # missing script a silent no-op, not a start failure, so a deploy
-    # interrupted between this row and either unit's leaves that park record
-    # un-retired — and jasper-camilla-recover checks the record before every
-    # OnFailure= pass, suppressing recovery while a stale one stands.
+    # jasper-unpark lands before jasper-outputd.service, whose ExecStartPost=
+    # names it: `-` makes a missing script a silent no-op, so an interrupted
+    # deploy would leave that park record un-retired.
     "0755 deploy/bin/jasper-unpark /usr/local/sbin/jasper-unpark"
+    # The recover hook lands before jasper-camilla.service, whose OnFailure=
+    # names it.
+    "0755 deploy/bin/jasper-recover /usr/local/sbin/jasper-recover"
+    "0644 deploy/systemd/jasper-recover@.service ${SYSTEMD_DIR}/jasper-recover@.service"
+    "0644 deploy/systemd/jasper-recover.service ${SYSTEMD_DIR}/jasper-recover.service"
+    "0644 deploy/systemd/jasper-recover.timer ${SYSTEMD_DIR}/jasper-recover.timer"
     # The gate lands before the unit that names it, for the same reason the
     # hardware reconciler's script does: a systemd exec failure (203) is in the
     # ExecCondition SKIP band, so a deploy interrupted between these two rows
     # would silently stop starting CamillaDSP.
     "0755 deploy/bin/jasper-camilla-topology-gate /usr/local/sbin/jasper-camilla-topology-gate"
     "0644 deploy/systemd/jasper-camilla.service ${SYSTEMD_DIR}/jasper-camilla.service"
-    "0644 deploy/systemd/jasper-camilla-recover.service ${SYSTEMD_DIR}/jasper-camilla-recover.service"
     "0644 deploy/systemd/jasper-camilla-crossover.service ${SYSTEMD_DIR}/jasper-camilla-crossover.service"
     "0644 deploy/systemd/jasper-fanin.service ${SYSTEMD_DIR}/jasper-fanin.service"
     "0644 deploy/systemd/jasper-fanin-coupling-auto.service ${SYSTEMD_DIR}/jasper-fanin-coupling-auto.service"
@@ -111,7 +113,6 @@ JASPER_CORE_AUDIO_GRAPH_INSTALL_ROWS=(
     "0755 deploy/bin/jasper-output-hardware-hotplug /usr/local/sbin/jasper-output-hardware-hotplug"
     "0755 deploy/bin/jasper-outputd-failure-reconcile /usr/local/sbin/jasper-outputd-failure-reconcile"
     "0755 deploy/bin/jasper-camilla-pipe-guard /usr/local/sbin/jasper-camilla-pipe-guard"
-    "0755 deploy/bin/jasper-camilla-recover /usr/local/sbin/jasper-camilla-recover"
     "0755 deploy/bin/jasper-camilla-crossover-guard /usr/local/sbin/jasper-camilla-crossover-guard"
     "0755 deploy/bin/jasper-fanin-pitch-neutralize /usr/local/sbin/jasper-fanin-pitch-neutralize"
 )
@@ -668,9 +669,7 @@ install_nginx_recovery_dropin() {
     # nginx is the package-owned management front door. This drop-in gives it
     # Restart=always + OOMScoreAdjust=-450 so a transient OOM cannot leave
     # http://<speaker>.local dark until someone SSHes in. Both install profiles
-    # must call this: the doctor's installed-settings drift check expects -450 on nginx
-    # regardless of profile, and without Restart=always an OOM-killed nginx
-    # stays down.
+    # must call this: without Restart=always an OOM-killed nginx stays down.
     install -d -m 0755 "${SYSTEMD_DIR}/nginx.service.d"
     install -m 0644 \
         "${REPO_DIR}/deploy/systemd/nginx.service.d/jts-recovery.conf" \
@@ -1207,7 +1206,7 @@ PY
 }
 
 restart_jasper_control_and_input() {
-    # StartLimitAction=reboot: a spent burst would reboot the Pi mid-install.
+    # A spent burst would refuse this restart mid-install.
     systemctl reset-failed jasper-control.service 2>/dev/null || true
     systemctl restart jasper-control.service || \
         echo "  WARN: jasper-control restart failed; /system/ will 502. Check logs with: journalctl -u jasper-control -e"
@@ -1350,6 +1349,7 @@ _converge_runtime_units() {
     # seeds after this function returns.
     systemctl enable jasper-wifi-guardian.service
     systemctl enable --now jasper-wifi-recover.timer
+    systemctl enable --now jasper-recover.timer
     # Disarms StartLimitAction=reboot through runtime drop-ins only while boots loop.
     systemctl enable jasper-bootloop-guard.service
     enable_usb_hcd_recover

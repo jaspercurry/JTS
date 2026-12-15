@@ -29,8 +29,6 @@ DEFAULT_INTENTS = {
 
 @pytest.fixture
 def stub_backends(monkeypatch):
-    """Stub every probe ``status.py`` owns so state reads are deterministic."""
-
     def _stub(
         *,
         active=(),

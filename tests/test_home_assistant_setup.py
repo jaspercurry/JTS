@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /assistant/ha/ wizard."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -122,7 +121,6 @@ def test_profile_link_empty_for_empty_url():
 # that mapping through the shared jasper.net.mdns.browse_once boundary.
 
 def _ds(**kw):
-    """Build a jasper.net.mdns.DiscoveredService with sensible defaults."""
     from jasper.net.mdns import DiscoveredService
     base = dict(
         name="Home._home-assistant._tcp.local.",
@@ -278,7 +276,6 @@ def _get(url: str) -> tuple[int, str]:
 
 
 def _post(url: str, form: dict) -> tuple[int, str, str | None]:
-    """Returns (status, body, location_header)."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 

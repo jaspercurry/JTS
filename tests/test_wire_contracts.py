@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-language / cross-process wire-contract guards."""
 from __future__ import annotations
 
 import ast
@@ -10,7 +9,6 @@ import asyncio
 import json
 import re
 import subprocess
-from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -18,151 +16,27 @@ import pytest
 from jasper import mux as mux_module
 from jasper.audio_control.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
-from jasper.cli.aec_init import RECENT_WRITES_KEY, _reference_writes
+from jasper.aec.chip_init import RECENT_WRITES_KEY, _reference_writes
+from jasper.mics import xvf3800
 from jasper.mux import _CONTROL_VERBS
+
+from ._status_contract import contract_at, contract_key_names
+from .test_aec_init import RING_CAPACITY
 
 REPO = Path(__file__).resolve().parents[1]
 FANIN_STATE_RS = REPO / "rust" / "jasper-fanin" / "src" / "state.rs"
 FANIN_CONFIG_RS = REPO / "rust" / "jasper-fanin" / "src" / "config.rs"
 FANIN_MAIN_RS = REPO / "rust" / "jasper-fanin" / "src" / "main.rs"
-OUTPUTD_STATE_RS = REPO / "rust" / "jasper-outputd" / "src" / "state.rs"
-
-
-def _strip_comment_lines(text: str, *, markers: tuple[str, ...]) -> str:
-    return "\n".join(
-        line for line in text.splitlines()
-        if not line.lstrip().startswith(markers)
-    )
-
-
-# Source-derived fan-in subtrees may be opaque; outputd uses Rust-verified JSON.
-OPAQUE = "*"
-
-_RUST_FN_RE = re.compile(r"^(?P<indent> *)(?:pub )?fn (?P<name>\w+)[(<]", re.MULTILINE)
-
-#: One emitting step of a `String`-building writer, in source order.
-_RUST_EMIT_RE = re.compile(
-    r"""
-      \w+\.push_str\(r\#""(?P<obj>\w+)":\{"\#\)      # opens "key":{
-    | \w+\.push_str\(r\#""(?P<arr>\w+)":\["\#\)      # opens "key":[
-    | \w+\.push_str\(r\#""(?P<frag>\w+)":"\#\)       # "key": <opaque fragment>
-    | (?:push_str|format!)\(&?"\\"(?P<esc>\w+)\\":   # "key": built with format!
-    | \w+\.push\('(?P<open>\{)'\)
-    | \w+\.push\('(?P<close>[\}\]])'\)
-    | (?:self\.)?(?P<helper>push_\w+)\(\s*(?:&mut\s+)?\w+,\s*"(?P<key>\w+)"
-    | (?:self\.)?push_kv_\w+\(\s*(?:&mut\s+)?\w+,\s*(?P<dynamic>[a-z_][\w.]*)\s*,
-    | (?:self\.)?(?P<inline>push_\w+_json)\(\s*(?:&mut\s+)?\w+\s*\)
-    """,
-    re.VERBOSE,
-)
-
-
-def _rust_fn_bodies(src: str) -> dict[str, str]:
-    """Every `fn` body in rustfmt'd source, keyed by name."""
-    bodies: dict[str, str] = {}
-    lines = src.splitlines()
-    for match in _RUST_FN_RE.finditer(src):
-        start = src[: match.start()].count("\n")
-        close = f"{' ' * len(match.group('indent'))}}}"
-        for end in range(start + 1, len(lines)):
-            if lines[end] == close:
-                bodies[match.group("name")] = "\n".join(lines[start + 1 : end])
-                break
-    return bodies
-
-
-def _parse_rust_emitter(
-    body: str, node: dict, bodies: dict[str, str], seen: frozenset[str],
-) -> None:
-    stack = [node]
-    for match in _RUST_EMIT_RE.finditer(body):
-        top = stack[-1]
-        opened = match.group("obj") or match.group("arr")
-        if opened:
-            stack.append(top.setdefault(opened, {}))
-        elif match.group("frag"):
-            top.setdefault(match.group("frag"), {})[OPAQUE] = {}
-        elif match.group("esc"):
-            top.setdefault(match.group("esc"), {})
-        elif match.group("open"):
-            # An anonymous object: the payload's own opening brace, or one
-            # array element. Its keys belong to the node already on top.
-            stack.append(top)
-        elif match.group("close"):
-            if len(stack) > 1:
-                stack.pop()
-        elif match.group("helper"):
-            top.setdefault(match.group("key"), {})
-        elif match.group("dynamic"):
-            top[OPAQUE] = {}
-        elif match.group("inline"):
-            helper = bodies.get(match.group("inline"))
-            if helper and match.group("inline") not in seen:
-                _parse_rust_emitter(
-                    helper, top, bodies, seen | {match.group("inline")},
-                )
-
-
-def _merge_json_keys(value: object, tree: dict) -> None:
-    for node in value if isinstance(value, list) else [value]:
-        if isinstance(node, dict):
-            for key, child in node.items():
-                _merge_json_keys(child, tree.setdefault(key, {}))
-
-
-@lru_cache(maxsize=None)
-def _status_key_tree(path: Path) -> dict:
-    if path == OUTPUTD_STATE_RS:
-        tree: dict = {}
-        for line in (REPO / "tests/fixtures/outputd-snapshots.jsonl").read_text().splitlines():
-            _merge_json_keys(json.loads(line), tree)
-        return tree
-    src = path.read_text().split("#[cfg(test)]", 1)[0]
-    src = _strip_comment_lines(src, markers=("//",))
-    bodies = _rust_fn_bodies(src)
-    tree: dict = {}
-    _parse_rust_emitter(bodies["snapshot_json"], tree, bodies, frozenset())
-    return tree
-
-
-def _rust_emitted_json_keys(path: Path) -> set[str]:
-    """Every key name the emitter produces, at any depth — nesting flattened
-    away, which is all a consumer read through an already-pinned parent needs.
-    """
-    def flatten(node: dict) -> set[str]:
-        names: set[str] = set()
-        for name, child in node.items():
-            if name == OPAQUE:
-                continue
-            names.add(name)
-            names |= flatten(child)
-        return names
-
-    return flatten(_status_key_tree(path))
-
-
-def _emits_path(tree: dict, path: tuple[str, ...]) -> bool:
-    node = tree
-    for name in path:
-        if OPAQUE in node:
-            return True
-        if name not in node:
-            return False
-        node = node[name]
-    return True
+OUTPUTD_CONFIG_RS = REPO / "rust" / "jasper-outputd" / "src" / "config.rs"
 
 
 # ---------------------------------------------------------------------------
 # 1. fan-in STATUS JSON — Rust emitter vs Python consumers
 #
-# jasper-fanin answers `STATUS\n` on its control UDS with hand-rolled JSON.
-# Python consumers read it with fail-soft .get() chains, so a renamed Rust key
-# silently turns into None on /state, in the doctor, and in correction
-# integrity snapshots. outputd's half of this contract executes in its own
-# crate (`snapshot_json_emits_every_key_the_python_status_consumers_read` in
-# rust/jasper-outputd/src/state.rs); fan-in's own `#[test]`s pin its emitted
-# shape but never look at the Python call sites, so fan-in's emitter is
-# scanned HERE instead.
+# Each daemon's STATUS reply is read with fail-soft .get() chains, so a renamed
+# Rust key silently turns into None on /state and in the doctor. The daemons'
+# own tests commit the contract (`tests/_status_contract.py`); these check the
+# Python reads against it.
 #
 # Names only. These are the reads section 1b's AST walk cannot resolve —
 # per-input blocks keyed by a runtime label, payloads passed to another
@@ -177,18 +51,26 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
         "input_buffer_frames", "selected_input",
         "watchdog", "last_progress_age_ms", "pings_skipped",
     },
+    # Per-lane reads through `fanin_usbsink_input` / the validation route's
+    # lane lookup.
+    "jasper/mux.py": {"muted"},
+    "jasper/playback_state/source_state.py": {"source", "direct", "streaming", "rms_dbfs"},
+    "jasper/audio_routes/audio_validation_route.py": {
+        "inputs", "source", "resampler", "locked", "target_fill_frames",
+        "direct", "health", "device", "period_frames", "buffer_frames",
+    },
     # check_fanin_service
     "jasper/cli/doctor/audio_runtime_fanin.py": {
-        "output", "pcm", "frames_written", "xrun_count",
+        "output", "frames_written", "xrun_count",
         "inputs", "label", "input_buffer_frames",
-        "watchdog", "last_progress_age_ms",
     },
+    # work_loop_progress, shared by every fan-in reader
+    "jasper/platform/status_socket.py": {"watchdog", "last_progress_age_ms"},
 }
 
 
 def test_fanin_status_keys_match_python_consumers():
-    emitted = _rust_emitted_json_keys(FANIN_STATE_RS)
-    assert emitted, f"no JSON keys extracted from {FANIN_STATE_RS} — extractor broke?"
+    emitted = contract_key_names("fanin")
     problems: list[str] = []
     for consumer_rel, keys in FANIN_STATUS_CONSUMERS.items():
         src = (REPO / consumer_rel).read_text()
@@ -196,7 +78,7 @@ def test_fanin_status_keys_match_python_consumers():
             if key not in emitted:
                 problems.append(
                     f"{consumer_rel} reads STATUS key {key!r} that "
-                    "rust/jasper-fanin/src/state.rs no longer emits"
+                    "fan-in's STATUS contract does not list"
                 )
             if f'"{key}"' not in src and f"'{key}'" not in src:
                 problems.append(
@@ -213,8 +95,8 @@ def test_fanin_status_keys_match_python_consumers():
 # outputd's `aec_clock` at the top level while outputd nests it under
 # `reference_outputs`, and shipped null fields for months with the flat guard
 # green. This half walks each Python consumer's AST for the dotted paths it
-# reads out of a STATUS payload and asserts the emitter builds each one at
-# that depth. The flat check stays for what the walk cannot resolve — a
+# reads out of a STATUS payload and asserts the daemon's contract lists each
+# one at that depth. The flat check stays for what the walk cannot resolve — a
 # per-input read keyed by a runtime label, a payload handed to another
 # module's helper.
 # ---------------------------------------------------------------------------
@@ -235,7 +117,6 @@ def _dotted_name(node: ast.AST) -> str | None:
 
 
 def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, ...] | None:
-    """The `(root, key, key, ...)` an expression reads, or None."""
     if isinstance(node, ast.Name):
         return env.get(node.id, (node.id,))
     if isinstance(node, ast.Attribute):
@@ -256,9 +137,18 @@ def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, 
         name = _dotted_name(node.func)
         if name in _TRANSPARENT_CALLS and node.args:
             return _resolve_read(node.args[0], env)
+        # fanin_view's `_block(parent, "key")` is `parent["key"]`.
+        if (
+            name == "_block"
+            and len(node.args) == 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+        ):
+            base = _resolve_read(node.args[0], env)
+            return base + (node.args[1].value,) if base else None
         if (
             isinstance(node.func, ast.Attribute)
-            and node.func.attr == "get"
+            and node.func.attr in {"get", "pop"}
             and node.args
             and isinstance(node.args[0], ast.Constant)
             and isinstance(node.args[0].value, str)
@@ -279,7 +169,6 @@ def _record_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
 
 
 def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
-    """Collect every resolvable read, tracking `name = <read>` aliases."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         inner = dict(env)
         args = node.args
@@ -308,21 +197,31 @@ def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
         _walk_reads(child, env, out)
 
 
-def _python_status_paths(path: Path, roots: dict[str, str]) -> dict[str, set[tuple[str, ...]]]:
-    """Dotted paths a consumer reads, grouped by the daemon that emitted them."""
+def _python_status_paths(consumer: str, roots: dict[str, str]) -> dict[str, set[tuple[str, ...]]]:
+    """Dotted paths a consumer (``file`` or ``file::function``) reads, grouped
+    by the daemon that emitted them."""
+    rel, _, function = consumer.partition("::")
+    tree: ast.AST = ast.parse((REPO / rel).read_text())
+    if function:
+        tree = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function
+        )
     reads: set[tuple[str, ...]] = set()
-    _walk_reads(ast.parse(path.read_text()), {}, reads)
+    _walk_reads(tree, {}, reads)
     found: dict[str, set[tuple[str, ...]]] = {}
     for read in reads:
-        daemon = roots.get(read[0])
-        if daemon and len(read) > 1:
-            found.setdefault(daemon, set()).add(read[1:])
+        target = roots.get(read[0])
+        if target and len(read) > 1:
+            daemon, *prefix = target.split(".")
+            found.setdefault(daemon, set()).add((*prefix, *read[1:]))
     return found
 
 
-#: consumer file -> where a STATUS payload ENTERS it -> the daemon that sent
-#: it. A root is a parameter/local name, or a zero-argument producer call
-#: (`evidence.outputd_status()`), whose value is the whole payload.
+#: consumer file (or ``file::function`` where the root name is reused) -> where
+#: a STATUS payload ENTERS it -> the daemon that sent it. A root is a parameter/local name, or a zero-argument producer call
+#: (`evidence.outputd_status()`), whose value is the whole payload. A target
+#: ``daemon.path`` marks a root that is one element at that path.
 STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # `outputd` here is the raw payload of `_read_local_status(OUTPUTD_SOCKET)`.
     # Its fan-in half is NOT a root: `current["fanin"]` is the AirPlay
@@ -350,12 +249,17 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # `fanin.status`'s projections, which is where the `inputs` nesting is
     # spelled and pinned.
     "jasper/fanin/status.py": {"fanin_status": "fanin"},
+    "jasper/control/fanin_view.py": {"status": "fanin"},
+    "jasper/control/fanin_view.py::_input_observation": {"entry": "fanin.inputs"},
     # doctor/grouping.py only FORWARDS `evidence.outputd_status().payload`;
     # the keys are read here, under the parameter it forwards into.
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
+    "jasper/control/grouping_supervisor.py": {"status": "outputd"},
+    "jasper/aec/chip_init.py": {"status": "outputd"},
+    "jasper/platform/status_socket.py::work_loop_progress": {"status": "fanin"},
+    "jasper/platform/status_socket.py::outputd_backend": {"status": "outputd"},
+    "jasper/control/state_aggregate.py::outputd_section": {"status": "outputd"},
 }
-
-STATUS_RS = {"outputd": OUTPUTD_STATE_RS, "fanin": FANIN_STATE_RS}
 
 #: (consumer, dotted path) -> why a read of a path no daemon emits stands.
 #: Each entry fails once it stops being read, or once the daemon starts
@@ -371,34 +275,30 @@ STATUS_PATH_EXCEPTIONS: dict[tuple[str, str], str] = {
 def test_python_status_reads_match_the_rust_emitters_nesting():
     problems: list[str] = []
     for consumer_rel, roots in STATUS_PATH_CONSUMERS.items():
-        src = (REPO / consumer_rel).read_text()
+        src = (REPO / consumer_rel.partition("::")[0]).read_text()
         for root in roots:
             if root not in src:
                 problems.append(
                     f"contract pin stale: {consumer_rel} no longer names the "
                     f"STATUS payload {root!r} — update this test's roots"
                 )
-        found = _python_status_paths(REPO / consumer_rel, roots)
+        found = _python_status_paths(consumer_rel, roots)
         if not found:
             problems.append(
                 f"contract pin stale: no STATUS path resolves in "
                 f"{consumer_rel} — its reads moved, or the roots did"
             )
         for daemon, paths in sorted(found.items()):
-            tree = _status_key_tree(STATUS_RS[daemon])
-            # The one way this guard passes vacuously: an OPAQUE at the root
-            # accepts every path under it.
-            assert OPAQUE not in tree, f"{daemon} emitter tree — extractor broke?"
             for path in sorted(paths):
                 dotted = ".".join(path)
-                if _emits_path(tree, path):
+                if contract_at(daemon, path) is not None:
                     continue
                 if (consumer_rel, dotted) in STATUS_PATH_EXCEPTIONS:
                     continue
                 problems.append(
                     f"{consumer_rel} reads STATUS path {dotted!r} that "
-                    f"{STATUS_RS[daemon].relative_to(REPO)} does not emit at "
-                    f"that depth — a silently null field"
+                    f"{daemon}'s STATUS contract does not list at that depth "
+                    f"— a silently null field"
                 )
     assert not problems, "\n".join(problems)
 
@@ -406,7 +306,7 @@ def test_python_status_reads_match_the_rust_emitters_nesting():
 def test_status_path_exceptions_stay_accurate():
     for (consumer_rel, dotted), reason in STATUS_PATH_EXCEPTIONS.items():
         roots = STATUS_PATH_CONSUMERS[consumer_rel]
-        found = _python_status_paths(REPO / consumer_rel, roots)
+        found = _python_status_paths(consumer_rel, roots)
         path = tuple(dotted.split("."))
         daemons = [d for d, paths in found.items() if path in paths]
         assert daemons, (
@@ -414,7 +314,7 @@ def test_status_path_exceptions_stay_accurate():
             f"read — dead entry; remove it."
         )
         for daemon in daemons:
-            assert not _emits_path(_status_key_tree(STATUS_RS[daemon]), path), (
+            assert contract_at(daemon, path) is None, (
                 f"exception ({consumer_rel}, {dotted}) ({reason}) IS emitted "
                 f"now — the contract is live; remove the exception."
             )
@@ -439,17 +339,23 @@ def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
     assert [write.sequence for write in writes] == [None, 1]
     assert [write.age_ms for write in writes] == [12, 4]
 
-    capacity = re.search(
-        r"pub const CHIP_REF_RECENT_WRITES: usize = (\d+);",
-        OUTPUTD_STATE_RS.read_text(),
+    snapshot = json.loads((REPO / "tests/fixtures/outputd-snapshots.jsonl").read_text().splitlines()[0])
+    capacity = snapshot["reference_outputs"]["chip_ref_writer"]["recent_writes_capacity"]
+    assert capacity == RING_CAPACITY
+
+
+@pytest.mark.parametrize("rust_name, python_value", [
+    ("CHIP_REF_SAMPLE_RATE", xvf3800.CHIP_AEC_REFERENCE_SAMPLE_RATE_HZ),
+    ("CHIP_REF_PERIOD_FRAMES", xvf3800.CHIP_AEC_REFERENCE_PERIOD_FRAMES),
+    ("CHIP_REF_BUFFER_FRAMES", xvf3800.CHIP_AEC_REFERENCE_BUFFER_FRAMES),
+])
+def test_outputd_chip_ref_geometry_matches_the_xvf_profile(rust_name, python_value):
+    """outputd opens the chip reference at the geometry aec-init expects."""
+    match = re.search(
+        rf"pub const {rust_name}: u32 = ([0-9_]+);", OUTPUTD_CONFIG_RS.read_text(),
     )
-    fixture = re.search(
-        r"^RING_CAPACITY = (\d+)$",
-        (REPO / "tests" / "test_aec_init.py").read_text(),
-        re.MULTILINE,
-    )
-    assert capacity and fixture
-    assert capacity.group(1) == fixture.group(1)
+    assert match is not None, rust_name
+    assert int(match.group(1).replace("_", "")) == python_value
 
 
 
@@ -469,7 +375,6 @@ _FANIN_VERB_RE = re.compile(
 
 
 def _fanin_dispatch_verbs() -> set[str]:
-    """The verb vocabulary fan-in's control dispatch actually handles."""
     source = FANIN_STATE_RS.read_text()
     assert _FANIN_DISPATCH_ANCHOR in source, (
         f"could not locate the control dispatch match in {FANIN_STATE_RS} — if it "
@@ -647,9 +552,14 @@ _STATE_KEY_SETS: dict[tuple[str, ...], set[str]] = {
     },
     ("fanin",): set(_FAKE_FANIN_STATUS),
     ("outputd",): set(_FAKE_OUTPUTD_STATUS),
-    # The three supervisors that live only in this process's memory. Every
-    # other resilience fact is read from its own module (ADR-0270).
-    ("resilience",): {"shairport", "grouping_supervisor", "system_supervisor"},
+    ("resilience",): {
+        "shairport", "grouping_supervisor", "system_supervisor",
+        "open_parks", "counts", "last_boot",
+    },
+    ("resilience", "counts"): {"parked", "retried", "recovered"},
+    ("resilience", "last_boot"): {
+        "cause", "detail", "at", "boot_id", "firmware_reset_status",
+    },
 }
 
 
@@ -692,7 +602,7 @@ async def test_state_payload_key_set_is_pinned(path, monkeypatch, tmp_path):
 
 async def test_state_carries_its_schema_version(monkeypatch, tmp_path):
     payload = await _state_payload(monkeypatch, tmp_path)
-    assert payload["schema_version"] == 6
+    assert payload["schema_version"] == 7
 
 
 async def test_state_opens_no_secret_compartment(monkeypatch, tmp_path):
@@ -747,7 +657,6 @@ def _system_status_js_text() -> str:
 
 
 def _payload_key_names(payload: object) -> set[str]:
-    """Every key name a JSON-shaped payload carries, at any nesting depth."""
     names: set[str] = set()
     if isinstance(payload, dict):
         for name, child in payload.items():
@@ -802,6 +711,7 @@ DASHBOARD_METRICS_CURRENT_KEYS = {
     "mem_total_mb", "temp_c", "throttled_now", "throttled_history",
     "fan_present", "fan_rpm", "fan_pwm", "disk_used_pct", "disk_total_gb",
     "uptime_sec", "net_rx_bytes", "net_tx_bytes", "per_core_cpu_pct",
+    "mem_tone", "mem_psi_tone", "disk_tone",
 }
 
 

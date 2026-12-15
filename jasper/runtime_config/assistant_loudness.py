@@ -26,6 +26,7 @@ from typing import Any
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 from jasper.platform.json_fields import utc_now_iso
 from jasper.platform.log_event import log_event
+from jasper.voice.catalog import provider_by_id
 
 logger = logging.getLogger("jasper.assistant_loudness")
 
@@ -90,15 +91,13 @@ class AssistantLoudnessProfile:
 def active_voice_identity(cfg: Any) -> tuple[str, str, str]:
     """Return the active provider/model/voice tuple from Config-like cfg."""
     provider = getattr(cfg, "voice_provider", "")
-    if provider == "openai_live":
-        return provider, getattr(cfg, "openai_live_model", ""), getattr(cfg, "openai_live_voice", "")
-    if provider == "openai":
-        return provider, getattr(cfg, "openai_model", ""), getattr(cfg, "openai_voice", "")
-    if provider == "gemini":
-        return provider, getattr(cfg, "gemini_model", ""), getattr(cfg, "gemini_voice", "")
-    if provider == "grok":
-        return provider, getattr(cfg, "grok_model", ""), getattr(cfg, "grok_voice", "")
-    return provider, "", ""
+    if provider_by_id(provider) is None:
+        return provider, "", ""
+    return (
+        provider,
+        cfg.provider_setting(provider, "model"),
+        cfg.provider_setting(provider, "voice"),
+    )
 
 
 def tts_envelope_lufs_for_level(level: int | float | None) -> float:
@@ -109,7 +108,7 @@ def tts_envelope_lufs_for_level(level: int | float | None) -> float:
     measured program loudness plus the ordinary assistant offset.
     """
     try:
-        pct = float(level)
+        pct = 50.0 if level is None else float(level)
     except (TypeError, ValueError):
         pct = 50.0
     pct = max(0.0, min(100.0, pct))

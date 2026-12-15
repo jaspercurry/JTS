@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the shared STATUS-socket reader."""
 from __future__ import annotations
 
 import json
@@ -25,8 +24,6 @@ _IMPORTED_FIXTURES = (_short_sock_path_fixture,)
 
 
 def _serve_once(sock_path: str, reply: bytes, *, expect_request: bytes = b"STATUS\n") -> threading.Thread:
-    """Accept one connection on `sock_path`, read the request, send `reply`."""
-
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(sock_path)
     server.listen(1)
@@ -217,7 +214,6 @@ def _call_audio_validation(sock_path: Path) -> dict | None:
 
 
 def _run_on_daemon_thread(call, sock_path: Path, *, join_timeout: float):
-    """Run `call(sock_path)` on a daemon thread; return (finished, result)."""
     box: list[object] = []
     thread = threading.Thread(target=lambda: box.append(call(sock_path)), daemon=True)
     thread.start()
@@ -283,3 +279,37 @@ def test_status_consumers_keep_default_caps(monkeypatch, consumer, cap, extra_by
     else:
         assert consumer("/run/test.sock") == (None if extra_bytes else {})
     assert fake.closed is True
+
+
+@pytest.mark.parametrize(
+    "status,daemon,state,age_ms",
+    [
+        ({"watchdog": {"last_progress_age_ms": 5000}}, "fanin", "fresh", 5000),
+        ({"watchdog": {"last_progress_age_ms": 5001}}, "fanin", "stale", 5001),
+        ({"watchdog": {"last_progress_age_ms": 3000}}, "outputd", "fresh", 3000),
+        ({"watchdog": {"last_progress_age_ms": 3001}}, "outputd", "stale", 3001),
+        ({"watchdog": {"last_progress_age_ms": -1}}, "outputd", "unreported", None),
+        ({"watchdog": {"last_progress_age_ms": True}}, "fanin", "unreported", None),
+        ({"watchdog": {}}, "fanin", "unreported", None),
+        ({"watchdog": "x"}, "outputd", "unreported", None),
+        ({}, "outputd", "unreported", None),
+    ],
+)
+def test_work_loop_progress_judges_age_against_the_daemon_ceiling(
+    status, daemon, state, age_ms,
+) -> None:
+    progress = status_socket.work_loop_progress(status, daemon)
+    assert (progress.state, progress.age_ms) == (state, age_ms)
+
+
+@pytest.mark.parametrize(
+    "status,state",
+    [
+        ({"backend": "alsa"}, "alsa"),
+        ({"backend": "fake"}, "other"),
+        ({"backend": ""}, "other"),
+        ({}, "unreported"),
+    ],
+)
+def test_outputd_backend_only_alsa_reaches_a_dac(status, state) -> None:
+    assert status_socket.outputd_backend(status).state == state
