@@ -68,10 +68,6 @@ REASON_RING_TARGET_LEVEL_ABOVE_CAPACITY = "ring_target_level_above_capacity"
 REASON_RING_TARGET_LEVEL_ABOVE_CEILING = "ring_target_level_above_ceiling"
 REASON_RING_CHUNK_ABOVE_CAPACITY = "ring_chunk_above_capacity"
 
-REASON_CAMILLA_PARK_RECORD_UNREADABLE = "camilla_park_record_unreadable"
-REASON_CAMILLA_PARK_RECORD_UNINTELLIGIBLE = "camilla_park_record_unintelligible"
-REASON_CAMILLA_GRAPH_PARKED = "camilla_graph_parked"
-
 REASON_CAMILLA_STATEFILE_TOPOLOGY_MISMATCH = "camilla_statefile_topology_mismatch"
 REASON_CAMILLA_TOPOLOGY_GATE_UNREADABLE = "camilla_topology_gate_unreadable"
 REASON_CAMILLA_TOPOLOGY_GATE_UNINTELLIGIBLE = "camilla_topology_gate_unintelligible"
@@ -558,66 +554,6 @@ def check_audio_runtime_plan() -> CheckResult:
             reason=REASON_AUDIO_PLAN_WARNINGS,
         )
     return CheckResult("audio runtime plan", "ok", summary)
-
-
-@doctor_check(core=True)
-def check_camilla_recover_park() -> CheckResult:
-    """The core DSP graph is not parked by ``jasper-recover`` (ADR-0487).
-
-    A record while jasper-camilla is not active is a park: ``fail``, because
-    the speaker emits nothing. ``jasper-recover`` starts a crash park again
-    every 3 minutes and leaves a deliberate park (exit 78 or 66) alone. A
-    record while the unit is active again is ``ok``: the next sweep clears
-    it once the unit has stayed up 60 s.
-    """
-    label = "camilla recovery park"
-
-    from ...control import camilla_recover_state
-
-    state = camilla_recover_state.snapshot()
-    status = state.get("status")
-    journal = "Check journalctl -u jasper-recover@jasper-camilla.service.service."
-
-    if status == "absent":
-        return CheckResult(label, "ok", "no core-graph park this boot")
-
-    if status == "unreadable":
-        return CheckResult(
-            label,
-            "warn",
-            f"park record at {state.get('path')} exists but could not be read "
-            f"({state.get('error')}) — a park cannot be ruled out. {journal}",
-            reason=REASON_CAMILLA_PARK_RECORD_UNREADABLE,
-        )
-
-    if status == "unintelligible":
-        return CheckResult(
-            label,
-            "warn",
-            f"park record at {state.get('path')} cannot be parsed — a park "
-            f"cannot be ruled out. {journal}",
-            reason=REASON_CAMILLA_PARK_RECORD_UNINTELLIGIBLE,
-        )
-
-    if evidence.unit_active(CAMILLA_SERVICE):
-        return CheckResult(
-            label,
-            "ok",
-            f"running again after a {state.get('reason')} park ({state.get('detail')})",
-        )
-
-    parts = [
-        f"PARKED ({state.get('reason')}) since {state.get('parked_utc')}",
-        str(state.get("detail")),
-        f"ACTION: {state.get('action')}",
-        f"RE-ARM: {state.get('re_arm')}",
-    ]
-    return CheckResult(
-        label,
-        "fail",
-        ". ".join(parts),
-        reason=REASON_CAMILLA_GRAPH_PARKED,
-    )
 
 
 @doctor_check(core=True)
