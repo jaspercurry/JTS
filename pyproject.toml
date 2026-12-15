@@ -329,6 +329,7 @@ layers = [
   "mux : cli : turntable : web",
   "runtime",
   "volume",
+  "route",
   "audio_control",
   "aec : runtime_config",
   "service_state",
@@ -393,10 +394,20 @@ type = "layers"
 containers = ["jasper.audio_control"]
 exhaustive = true
 layers = [
-  "audio_runtime_plan : audio_validation_hardware_checks",
+  "audio_validation_hardware_checks",
   "audio_validation_readiness : transport_coherence",
   "audio_validation_probes : ring_assets",
   "renderer",
+]
+
+[[tool.importlinter.contracts]]
+name = "Route layers"
+type = "layers"
+containers = ["jasper.route"]
+exhaustive = true
+layers = [
+  "plan : observe",
+  "correction_latency",
 ]
 
 [[tool.importlinter.contracts]]

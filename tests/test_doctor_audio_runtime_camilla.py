@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.service_state import audio_runtime_settings as audio_settings
-from jasper.audio_control import audio_runtime_plan
+from jasper.route import plan as route_plan
 from jasper.camilla.client import CamillaUnavailable
 from jasper.cli.doctor import (
     _shared,
@@ -493,14 +493,14 @@ def test_a_broken_output_chain_makes_the_whole_report_read_silent():
 
 
 def test_audio_runtime_plan_doctor_warns_on_shadowed_knob(monkeypatch):
-    plan = audio_runtime_plan.build_audio_runtime_plan(
+    plan = route_plan.build_audio_runtime_plan(
         base_env={"JASPER_CAMILLA_CHUNKSIZE": "512"},
         outputd_env={"JASPER_CAMILLA_CHUNKSIZE": "256"},
         profile_id=APPLE_USB_C_DONGLE_ID,
         route_mode="solo",
     )
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         lambda: plan,
     )
@@ -522,7 +522,7 @@ def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
         "  chunksize: 256\n"
         "  target_level: 1536\n"
     )
-    plan = audio_runtime_plan.build_audio_runtime_plan(
+    plan = route_plan.build_audio_runtime_plan(
         outputd_env={
             "JASPER_CAMILLA_CHUNKSIZE": "1024",
             "JASPER_CAMILLA_TARGET_LEVEL": "2048",
@@ -531,7 +531,7 @@ def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
         correction_config_path=str(config),
     )
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         lambda: plan,
     )
@@ -545,12 +545,12 @@ def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
 
 def test_audio_runtime_plan_doctor_passes_a_ring_armed_bonded_box(monkeypatch):
     """A bonded box on the one transport is not an unsupported route."""
-    plan = audio_runtime_plan.build_audio_runtime_plan(
+    plan = route_plan.build_audio_runtime_plan(
         outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring"},
         route_mode="active_leader",
     )
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         lambda: plan,
     )
@@ -567,7 +567,7 @@ def test_audio_runtime_plan_doctor_fails_usb_route_with_legacy_lab_transport(
     # policy compares the raw value, so certification stays red. (transport_pipe was
     # removed 2026-07-11); a non-direct bridge without a matching shm_ring pair is
     # not the one transport, so the USB low-latency route refuses it.
-    plan = audio_runtime_plan.build_audio_runtime_plan(
+    plan = route_plan.build_audio_runtime_plan(
         base_env={
             audio_settings.AUDIO_ROUTE_PROFILE_KEY: (
                 audio_settings.ROUTE_USB_LOW_LATENCY_48K
@@ -577,7 +577,7 @@ def test_audio_runtime_plan_doctor_fails_usb_route_with_legacy_lab_transport(
         route_mode="solo",
     )
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         lambda: plan,
     )

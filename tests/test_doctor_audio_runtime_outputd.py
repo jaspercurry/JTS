@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_control import audio_runtime_plan
+from jasper.route import observe as route_observe
 from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.cli.doctor import audio_runtime_outputd
 
@@ -73,9 +73,9 @@ def _patch_ring_coupled_box(
     if active_endpoint:
         # ...and the third: CamillaDSP plays the ACTIVE ring, not Ring B.
         monkeypatch.setattr(
-            audio_runtime_plan,
+            route_observe,
             "output_endpoint_evidence_from_statefiles",
-            lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+            lambda *paths: route_observe.OutputEndpointEvidence(
                 devices={
                     "playback_device": RING_ACTIVE_PLAYBACK_DEVICE,
                     "capture_device": RING_CAPTURE_DEVICE,
@@ -151,8 +151,8 @@ def _patch_disconnected_post_dsp_route(monkeypatch, tmp_path) -> None:
         _outputd_status_payload(content_source="alsa", content_buffer_frames=4096),
     )
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices={
                 "playback_device": "outputd_active_content_playback",
                 "capture_device": "plug:jasper_capture",
@@ -726,8 +726,8 @@ def _case_transport_evidence_unavailable(monkeypatch, tmp_path):
     _seed_units()
     _patch_status_reader(monkeypatch, _outputd_status_payload())
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices=None,
             errors=("statefile unavailable",),
         ),
@@ -738,8 +738,8 @@ def _case_transport_evidence_parked(monkeypatch, tmp_path):
     _seed_units()
     _patch_status_reader(monkeypatch, _outputd_status_payload())
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices=None, endpoint_recognized=False, parked=True
         ),
     )
@@ -808,9 +808,9 @@ def _case_marker_armed_member_ok(monkeypatch, tmp_path):
     from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
 
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_observe,
         "output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices={
                 "playback_device": RING_PLAYBACK_DEVICE,
                 "capture_device": RING_CAPTURE_DEVICE,

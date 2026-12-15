@@ -355,7 +355,7 @@ def _outputd_transport_health(
     :func:`check_content_transport_coherence`'s.
     """
     from jasper.dsp_control.fanin_coupling import OUTPUTD_CONTENT_BRIDGE_ENV_VAR
-    from jasper.audio_control.audio_runtime_plan import output_endpoint_evidence_from_statefiles
+    from jasper.route.observe import output_endpoint_evidence_from_statefiles
     from jasper.platform.paths import crossover_statefile
 
     from .audio_runtime_camilla import evidence_statefile

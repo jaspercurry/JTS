@@ -68,7 +68,7 @@ def _armed_active_camilla_devices() -> dict[str, str]:
 
 def _armed_active_transport_read(monkeypatch, tmp_path, capture_device=None, **env_overrides):
     """Run ``_read_transport_state`` against the armed-ACTIVE-ring premise."""
-    from jasper.audio_control import audio_runtime_plan
+    from jasper.route import observe as route_observe
 
     outputd_env = _armed_active_outputd_env(**env_overrides)
     devices = _armed_active_camilla_devices()
@@ -83,8 +83,8 @@ def _armed_active_transport_read(monkeypatch, tmp_path, capture_device=None, **e
     # `grouping-outputd.env`); the grouping layer is absent on this box.
     monkeypatch.setattr("jasper.platform.env_load.OUTPUTD_ENV_PATH", str(env_file))
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices=devices
         ),
     )
@@ -176,7 +176,7 @@ def test_parked_graph_keeps_the_speaker_reported_as_parked(
     tmp_path,
 ) -> None:
     """#2135's parked graph must not read as ready through #2130's surface."""
-    from jasper.audio_control import audio_runtime_plan
+    from jasper.route import observe as route_observe
     from jasper.active_speaker.graph_selector import build_parked_muted_graph
 
     register_passive_only_dac(monkeypatch)
@@ -194,7 +194,7 @@ def test_parked_graph_keeps_the_speaker_reported_as_parked(
     # that is the shape this branch must handle.
     monkeypatch.setattr("jasper.platform.paths.DEFAULT_CAMILLA_STATEFILE", statefile)
     monkeypatch.setattr("jasper.platform.paths.DEFAULT_CAMILLA2_STATEFILE", statefile)
-    evidence = audio_runtime_plan.output_endpoint_evidence_from_statefiles(
+    evidence = route_observe.output_endpoint_evidence_from_statefiles(
         statefile, statefile
     )
     assert evidence.parked is True
@@ -288,11 +288,11 @@ def test_corrupt_layout_is_not_relabelled_as_unconfigured_silence(
 
 def test_a_degraded_transport_read_cannot_poison_later_reads(monkeypatch) -> None:
     """The no-contradictions transport state must be fresh per read."""
-    from jasper.audio_control import audio_runtime_plan
+    from jasper.route import observe as route_observe
 
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(devices=None),
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(devices=None),
     )
     plan = _plan_for()
 

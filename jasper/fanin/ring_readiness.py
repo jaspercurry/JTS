@@ -19,7 +19,7 @@ gate's own docstring owns why.
 A ``# lazy: import cost`` below defers :mod:`jasper.active_speaker` or
 :mod:`jasper.audio_routes.output_topology` unless its own note names another tree.
 ``tests/test_audio_runtime_plan.py`` pins those two out of
-:mod:`jasper.audio_control.audio_runtime_plan`'s import closure, which reaches this module
+:mod:`jasper.route.plan`'s import closure, which reaches this module
 at module scope (ADR-0226).
 """
 

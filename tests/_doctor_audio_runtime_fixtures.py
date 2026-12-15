@@ -6,7 +6,7 @@
 
 import json
 
-from jasper.audio_control import audio_runtime_plan
+from jasper.route import observe as route_observe
 from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_outputd
 from jasper.cli.doctor._evidence import evidence
 
@@ -260,9 +260,9 @@ def _patch_status_reader(monkeypatch, payload: bytes):
         playback_device = "outputd_content_playback"
         capture_device = "plug:jasper_capture"
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_observe,
         "output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices={
                 "playback_device": playback_device,
                 "capture_device": capture_device,

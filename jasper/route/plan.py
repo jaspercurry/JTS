@@ -2,22 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Audio runtime plan assembly, route policy, observations, and writer actions."""
+"""Audio runtime plan assembly, route policy and writer actions."""
 
 from __future__ import annotations
 
-import json
 import os
-import re
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Mapping, cast
+from typing import Any, Callable, Mapping, cast
 
 from jasper.audio_hardware.dac import by_id as dac_profile_by_id
-from jasper.audio_hardware.dac import (
-    active_outputd_lane_channels_for,
-    latency_floor_for,
-)
+from jasper.audio_hardware.dac import latency_floor_for
 from jasper.audio_routes.audio_runtime_overrides import (
     DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
     load_runtime_overrides,
@@ -27,7 +21,6 @@ from jasper.service_state.audio_runtime_settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     BASE_ENV_PROCESS_FALLBACK_KEYS,
     EmitSoundConfigKwargs,
-    MAX_LOW_LATENCY_CORRECTION_GROUP_DELAY_FRAMES,
     ROUTE_CONFIG_HASH_SCHEMA_VERSION,
     ROUTE_CORRECTED_48K,
     ROUTE_USB_LOW_LATENCY_48K,
@@ -63,12 +56,9 @@ from jasper.service_state.audio_runtime_settings import (
     raw,
     resolve_fanin_int,
     resolve_profile_floor_int,
-    outputd_env_buffer_pair_error,
 )
 from jasper.dsp_control.camilla_config_contract import (
-    ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
     DEFAULT_CHUNKSIZE,
-    DEFAULT_PLAYBACK_DEVICE,
     DEFAULT_SAMPLE_RATE,
     DEFAULT_TARGET_LEVEL,
     read_camilla_devices_config,
@@ -86,8 +76,6 @@ from jasper.fanin.ring_readiness import saved_topology_reader
 from jasper.dsp_control.fanin_coupling import (
     OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     OUTPUTD_CONTENT_BRIDGE_SHM_RING,
-    RING_ACTIVE_PLAYBACK_DEVICE,
-    RING_PLAYBACK_DEVICE,
     TransportTopology,
     capture_half,
     dac_content_lane_marker_armed,
@@ -100,28 +88,11 @@ from jasper.audio_control.transport_coherence import (
     transport_coherence_report,
     transport_topology_for_coupling,
 )
-
-# lazy: import cost — callers can supply a parsed topology (ADR-0226).
-if TYPE_CHECKING:
-    from jasper.audio_routes.output_topology import OutputTopology
-
-# Both transports use the same active-lane hardware/topology proof.
-_ACTIVE_ENDPOINT_DEVICES = frozenset(
-    (ACTIVE_OUTPUTD_PLAYBACK_DEVICE, RING_ACTIVE_PLAYBACK_DEVICE)
+from jasper.route.correction_latency import (
+    CorrectionLatencyEligibility,
+    correction_latency_eligibility,
+    correction_latency_eligibility_for_config,
 )
-
-
-@dataclass(frozen=True)
-class OutputEndpointEvidence:
-    """Loaded CamillaDSP endpoint evidence plus any unreadable inputs.
-
-    ``parked``: the primary statefile names the all-muted parked graph, which
-    feeds no post-DSP endpoint, so ``devices`` is ``None``."""
-
-    devices: Mapping[str, Any] | None
-    errors: tuple[str, ...] = ()
-    endpoint_recognized: bool = True
-    parked: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,30 +123,6 @@ class AudioRouteProfile:
             out["blocking_reason"] = self.blocking_reason
         if self.warnings:
             out["warnings"] = list(self.warnings)
-        return out
-
-
-@dataclass(frozen=True)
-class CorrectionLatencyEligibility:
-    """Whether the loaded/generated correction shape may claim low latency."""
-
-    eligible: bool
-    minimum_phase_or_iir: bool
-    measured_group_delay_frames: int | None = 0
-    blocking_reason: str = ""
-    mode: str = "peq_iir"
-    max_group_delay_frames: int = MAX_LOW_LATENCY_CORRECTION_GROUP_DELAY_FRAMES
-
-    def to_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {
-            "eligible": self.eligible,
-            "minimum_phase_or_iir": self.minimum_phase_or_iir,
-            "measured_group_delay_frames": self.measured_group_delay_frames,
-            "mode": self.mode,
-            "max_group_delay_frames": self.max_group_delay_frames,
-        }
-        if self.blocking_reason:
-            out["blocking_reason"] = self.blocking_reason
         return out
 
 
@@ -329,80 +276,6 @@ class AudioRuntimePlan:
             camilla_config_hash=self.camilla_config_hash,
             dac_profile_id=None if self.profile_id == "unknown" else self.profile_id,
         )
-
-
-def validate_outputd_env(
-    *,
-    base_env: str,
-    outputd_env: str,
-    camilla_statefile: str,
-    camilla2_statefile: str,
-    output_topology: str | None = None,
-    topology: OutputTopology | None = None,
-    outputd_label: str = "",
-    overrides: str | None = None,
-) -> tuple[bool, tuple[str, ...]]:
-    """Judge a candidate outputd.env: ``(ok, report lines)``.
-
-    The lines are what the CLI prints and what the audio-hardware reconciler
-    logs; an accepted candidate may still report ``ok note=...`` for a
-    coherent-but-transient state. A supplied topology avoids a second read.
-    """
-    base = read_env_file_state(base_env)
-    outputd = read_env_file_state(outputd_env)
-    overrides_path = runtime_overrides_path() if overrides is None else overrides
-    store = load_runtime_overrides(
-        overrides_path,
-        allowed_keys=AUDIO_RUNTIME_OVERRIDE_KEYS,
-    )
-    lines = list(store.warnings)
-    detail = outputd_env_buffer_pair_error(
-        base_env=base.values,
-        outputd_env=outputd.values,
-        base_label=base.path,
-        outputd_label=outputd_label or outputd.path,
-        override_entries={entry.key: entry for entry in store.entries},
-        override_label=overrides_path,
-    )
-    if detail is not None:
-        return False, (*lines, detail)
-    devices = output_endpoint_devices_from_statefiles(
-        camilla_statefile,
-        camilla2_statefile,
-    )
-    # Invalid active graphs are demoted to the passive route by reconciliation.
-    if devices and devices.get("playback_device") in _ACTIVE_ENDPOINT_DEVICES:
-        active_cap = active_outputd_lane_channels_for(
-            str(base.values.get("JASPER_AUDIO_DAC_ID") or "")
-        )
-        from jasper.dsp_control.outputd_active_lane import (  # lazy: active-endpoint import cost (ADR-0226)
-            outputd_active_lane_decision,
-        )
-
-        decision = (
-            outputd_active_lane_decision(
-                active_cap,
-                statefile_path=camilla_statefile,
-                crossover_statefile_path=camilla2_statefile,
-                topology=topology,
-                topology_path=output_topology,
-            )
-            if active_cap is not None
-            else None
-        )
-        if decision is None or not decision.ok:
-            devices = None
-    merged_outputd = {**base.values, **outputd.values}
-    report = transport_coherence_report(
-        outputd_env=merged_outputd,
-        camilla_devices=devices,
-        allow_grouping_capture=True,
-    )
-    if report.errors:
-        return False, (*lines, "; ".join(report.errors))
-    if report.notes:
-        return True, (*lines, "ok note=" + "; ".join(report.notes))
-    return True, (*lines, "ok")
 
 
 def route_mode_from_grouping_config(cfg: Any) -> RouteMode:
@@ -966,225 +839,6 @@ def build_audio_runtime_plan(
             correction_config_path, camilla_devices
         ),
     )
-
-
-def output_endpoint_devices_from_statefiles(
-    *paths: str | Path,
-) -> dict[str, Any] | None:
-    """Compatibility wrapper returning only loaded endpoint devices."""
-
-    evidence = output_endpoint_evidence_from_statefiles(*paths)
-    return dict(evidence.devices) if evidence.devices is not None else None
-
-
-def output_endpoint_evidence_from_statefiles(
-    *paths: str | Path,
-) -> OutputEndpointEvidence:
-    """Return the loaded Camilla graph that actually feeds outputd.
-
-    Active leaders keep a program-bake graph in the primary statefile and the
-    driver/outputd endpoint in the crossover statefile. Inspect both in order
-    and select the first recognized output endpoint, using the same vocabulary
-    as :class:`TransportTopology`.
-    """
-
-    from jasper.active_speaker.environment import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
-        active_graph_is_parked,
-        parse_camilla_statefile_config_path,
-    )
-
-    fallback: dict[str, Any] | None = None
-    errors: list[str] = []
-    # EVERY device that can be a post-DSP output endpoint. An endpoint absent
-    # from this set is not merely unrecognized: the evidence degrades to
-    # ``endpoint_recognized=False`` and every consumer downgrades to "coherence
-    # unknown", so a healthy box on a new endpoint would look unverifiable
-    # forever rather than fail loudly once.
-    output_endpoints = {
-        DEFAULT_PLAYBACK_DEVICE,
-        ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
-        RING_PLAYBACK_DEVICE,
-        RING_ACTIVE_PLAYBACK_DEVICE,
-    }
-    for index, statefile_path in enumerate(paths):
-        try:
-            statefile_text = Path(statefile_path).read_text(encoding="utf-8")
-        except OSError as e:
-            errors.append(
-                f"statefile {statefile_path}: {e.strerror or type(e).__name__}"
-            )
-            continue
-        config_path = parse_camilla_statefile_config_path(statefile_text)
-        if not config_path:
-            errors.append(f"statefile {statefile_path}: config_path missing")
-            continue
-        devices = read_camilla_devices_config(config_path)
-        if devices is None:
-            errors.append(f"CamillaDSP config {config_path}: devices unavailable")
-            continue
-        if fallback is None:
-            fallback = devices
-        if devices.get("playback_device") in output_endpoints:
-            return OutputEndpointEvidence(
-                devices=devices,
-                errors=tuple(errors),
-                endpoint_recognized=True,
-            )
-        if index == 0 and active_graph_is_parked(config_path):
-            # A parked primary is the box's own decision, so no later statefile
-            # names its endpoint. Only the primary counts: install seeds
-            # camilla#2's statefile (parked on a roleful box) and it stays inert
-            # until a bond arms it.
-            return OutputEndpointEvidence(
-                devices=None,
-                errors=tuple(errors),
-                endpoint_recognized=False,
-                parked=True,
-            )
-    return OutputEndpointEvidence(
-        devices=fallback,
-        errors=tuple(errors),
-        endpoint_recognized=False,
-    )
-
-
-def correction_latency_eligibility(
-    *,
-    fir_mode: str | None = None,
-    measured_group_delay_ms: float | None = None,
-    sample_rate: int = DEFAULT_SAMPLE_RATE,
-    max_group_delay_frames: int = MAX_LOW_LATENCY_CORRECTION_GROUP_DELAY_FRAMES,
-) -> CorrectionLatencyEligibility:
-    """Return the hard gate for claiming low-latency room correction.
-
-    PEQ/IIR or minimum-phase correction is eligible. Linear, mixed, or unknown
-    FIR is eligible only when measured group delay is present and inside the
-    budget; otherwise the system may still play, but it must not claim the
-    low-latency target.
-    """
-
-    mode = (fir_mode or "peq_iir").strip().lower()
-    if mode in {"", "peq", "iir", "peq_iir", "minimum_phase"}:
-        return CorrectionLatencyEligibility(
-            eligible=True,
-            minimum_phase_or_iir=True,
-            measured_group_delay_frames=0,
-            mode="minimum_phase" if mode == "minimum_phase" else "peq_iir",
-            max_group_delay_frames=max_group_delay_frames,
-        )
-    delay_frames: int | None = None
-    if measured_group_delay_ms is not None:
-        delay_frames = round(float(measured_group_delay_ms) * sample_rate / 1000.0)
-    if delay_frames is None:
-        return CorrectionLatencyEligibility(
-            eligible=False,
-            minimum_phase_or_iir=False,
-            measured_group_delay_frames=None,
-            blocking_reason="fir_group_delay_unmeasured",
-            mode=mode,
-            max_group_delay_frames=max_group_delay_frames,
-        )
-    if delay_frames > max_group_delay_frames:
-        return CorrectionLatencyEligibility(
-            eligible=False,
-            minimum_phase_or_iir=False,
-            measured_group_delay_frames=delay_frames,
-            blocking_reason="fir_group_delay_exceeds_low_latency_budget",
-            mode=mode,
-            max_group_delay_frames=max_group_delay_frames,
-        )
-    return CorrectionLatencyEligibility(
-        eligible=True,
-        minimum_phase_or_iir=False,
-        measured_group_delay_frames=delay_frames,
-        mode=mode,
-        max_group_delay_frames=max_group_delay_frames,
-    )
-
-
-_CONV_FILTER_RE = re.compile(
-    r"^\s*type:\s*(?:Conv|Convolution)\s*$",
-    flags=re.IGNORECASE | re.MULTILINE,
-)
-_WAV_FILENAME_RE = re.compile(
-    r"^\s*filename:\s*[\"']?([^\"'\n#]+?\.wav)[\"']?\s*$",
-    flags=re.IGNORECASE | re.MULTILINE,
-)
-
-
-def correction_latency_eligibility_for_config(
-    config_path: str | None,
-) -> CorrectionLatencyEligibility:
-    """Read the active Camilla config for FIR latency evidence.
-
-    PEQ/IIR configs have no convolution filter and remain eligible. A config
-    with convolution filters must carry bundle-local FIR metadata beside each
-    referenced coefficient WAV; missing/unknown metadata blocks the
-    low-latency claim instead of silently assuming minimum phase.
-    """
-
-    if not config_path:
-        return correction_latency_eligibility()
-    path = Path(config_path)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return correction_latency_eligibility(fir_mode="unknown")
-    if not _CONV_FILTER_RE.search(text):
-        return correction_latency_eligibility()
-
-    metadata_paths = _fir_metadata_paths_for_config(text, config_path=path)
-    if not metadata_paths:
-        return correction_latency_eligibility(fir_mode="unknown")
-
-    verdicts: list[CorrectionLatencyEligibility] = []
-    for metadata_path in metadata_paths:
-        try:
-            payload = json.loads(metadata_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return correction_latency_eligibility(fir_mode="unknown")
-        if not isinstance(payload, dict):
-            return correction_latency_eligibility(fir_mode="unknown")
-        mode = str(payload.get("mode") or "unknown")
-        delay_raw = payload.get("filter_group_delay_ms")
-        delay_ms: float | None
-        try:
-            delay_ms = float(delay_raw) if delay_raw is not None else None
-        except (TypeError, ValueError):
-            delay_ms = None
-        verdict = correction_latency_eligibility(
-            fir_mode=mode,
-            measured_group_delay_ms=delay_ms,
-        )
-        if not verdict.eligible:
-            return verdict
-        verdicts.append(verdict)
-
-    non_min_phase = [v for v in verdicts if not v.minimum_phase_or_iir]
-    if not non_min_phase:
-        return correction_latency_eligibility(fir_mode="minimum_phase")
-    worst = max(
-        non_min_phase,
-        key=lambda v: v.measured_group_delay_frames or 0,
-    )
-    return CorrectionLatencyEligibility(
-        eligible=True,
-        minimum_phase_or_iir=False,
-        measured_group_delay_frames=worst.measured_group_delay_frames,
-        blocking_reason="",
-        mode="fir_measured",
-        max_group_delay_frames=worst.max_group_delay_frames,
-    )
-
-
-def _fir_metadata_paths_for_config(text: str, *, config_path: Path) -> tuple[Path, ...]:
-    out: list[Path] = []
-    for filename in _WAV_FILENAME_RE.findall(text):
-        wav_path = Path(filename.strip())
-        if not wav_path.is_absolute():
-            wav_path = config_path.parent / wav_path
-        out.append(wav_path.with_suffix(".json"))
-    return tuple(out)
 
 
 def outputd_floor_plan(
