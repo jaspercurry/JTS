@@ -4,55 +4,26 @@
 
 """systemd socket-activation + idle-shutdown for setup wizards.
 
-Each wizard runs as its own systemd service paired with a .socket unit.
-systemd binds the listening port(s) and hands the file descriptor(s) to
-us via the LISTEN_FDS / LISTEN_PID environment variables; we adopt the
-listening fd without re-binding. After IDLE_SHUTDOWN_SEC of no incoming
-requests across all our adopted sockets — with no request in flight and
-no background-work hold outstanding — the process exits cleanly.
-systemd's socket stays in LISTEN state throughout, so the next request
-re-activates the service without losing any connections.
+systemd binds the port(s) and hands the fds over via LISTEN_FDS / LISTEN_PID;
+we adopt them without re-binding. After IDLE_SHUTDOWN_SEC (default 600 s) with
+no request in flight and no background-work hold outstanding, the process
+exits and the next request re-activates it (~300-800 ms cold start; saves
+~60-90 MB Pss across the wizard processes).
 
-Background work must hold the tracker:
-  Inbound requests are the only activity this module can observe on its
-  own. Work a request STARTS but does not await — the correction wizard's
-  browser capture measurement session, whose mid-session traffic is all
-  OUTBOUND to the capture — therefore looks exactly like an abandoned tab,
-  and the process exits out from under it (2026-07-29 JTS3 incident,
-  issue #1854: a verify capture died 5 s after arriving). Whoever owns
-  that work's lifetime wraps it in `IdleShutdownTracker.hold()`, which
-  takes the same busy counter an in-flight request takes.
+Background work must hold the tracker. Inbound requests are the only activity
+this module observes, so work a request STARTS but does not await (the
+correction wizard's browser capture session, whose mid-session traffic is all
+OUTBOUND) looks like an abandoned tab and the process exits under it (issue
+#1854). Whoever owns that work's lifetime wraps it in
+`IdleShutdownTracker.hold()`.
 
-Why bother:
-  Setup wizards (Spotify OAuth, voice provider, room correction,
-  Bluetooth pair) are touched maybe once a month, but each was
-  costing ~10-30 MB Pss resident
-  24/7. With socket activation, the daemon exits after 10 min idle
-  and only re-spawns when a tab actually opens the page — saving
-  ~60-90 MB Pss combined across the wizard processes.
-
-Trade-off:
-  ~300-800 ms cold-start latency on the first request after idle
-  (Python interpreter + the wizard's imports + handler construction).
-  For OAuth/pairing flows the user is already context-switching to
-  their phone; this is invisible. Subsequent requests in the same
-  session are instant.
-
-Implementation notes:
-  - Accept=no in the .socket unit (single daemon per .socket, not one
-    Python interpreter per connection — startup cost forbids that).
-  - Type=notify in the .service unit; this module's notify_ready()
-    must be called after the listener is up so systemd marks the
-    service READY and nginx's proxy queues unblock.
-  - The .service should NOT have Restart=always (that would defeat
-    idle-exit by respawning immediately). Restart=on-failure keeps
-    the failure path covered without fighting the lifecycle.
+Unit requirements:
+  - Accept=no in the .socket unit (one daemon per .socket).
+  - Type=notify in the .service unit; ``notify_ready()`` must be called after
+    the listener is up so nginx's proxy queues unblock.
+  - No Restart=always (it would defeat idle-exit); Restart=on-failure.
   - No WatchdogSec=: no heartbeat here proves the serve loops progress
     (ADR-0487 decision 5).
-
-Reference: gfxmonk.net/2012/05/15/systemd-socket-activation-in-python.html
-plus the Trixie systemd.socket(5) manpage. See PR comments for the
-full prior-art survey (Cockpit, FPM, systemd-socket-proxyd).
 """
 from __future__ import annotations
 

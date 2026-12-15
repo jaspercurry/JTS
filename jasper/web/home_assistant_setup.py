@@ -4,53 +4,25 @@
 
 """Home Assistant connection wizard at /assistant/ha/.
 
-Walks the household through three states:
+Three states: no URL configured (mDNS browse of `_home-assistant._tcp.local.`
+next to a manual URL field; cross-subnet networks return zero mDNS hits, so the
+manual path is first-class), URL set but no/invalid token (paste a Long-Lived
+Access Token), and connected.
 
-  1. No URL configured. Surfaces a "Find Home Assistant on this network"
-     button (mDNS browse of `_home-assistant._tcp.local.`) AND a manual
-     URL field side-by-side. Cross-subnet networks return zero mDNS
-     hits — manual fallback is a first-class path, not polish.
-
-  2. URL set, no/invalid token. Token-paste textarea with a deep link
-     to HA's Profile → Security tab (`<HA URL>/profile/security`)
-     where the user creates a Long-Lived Access Token. Validation
-     hits `GET /api/` (cheap) — NOT `/api/conversation/process` (which
-     could cost real money on LLM-backed HA agents).
-
-  3. Connected. Status card with instance name + version, current
-     conversation agent (optional override), "Test connection"
-     affordance, and a "Disconnect" danger button.
+Token validation hits `GET /api/` (cheap), NOT `/api/conversation/process`,
+which could cost real money on LLM-backed HA agents. `POST /ready` is one HA
+call, used by the connected-state JS while polling after a save-restart so HA
+is not hit 3 times a second for 15 s; `POST /verify` is the full 3-call
+validation (`/api/`, `/api/config`, `/api/states`).
 
 Persistence: /var/lib/jasper-intsecrets/home_assistant.env (mode 0640 group
 jasper-intsecrets), sourced into jasper-voice via the EnvironmentFile= chain
-in deploy/systemd/jasper-voice.service. Keys:
+in deploy/systemd/jasper-voice.service. Keys: `JASPER_HA_URL`,
+`JASPER_HA_TOKEN`, `JASPER_HA_AGENT_ID` (optional conversation.* entity),
+`JASPER_HA_RECENT_URLS` (JSON list of the last 3 used URLs).
 
-  JASPER_HA_URL          base URL, e.g. http://homeassistant.local:8123
-  JASPER_HA_TOKEN        Long-Lived Access Token (JWT, ~180-220 chars)
-  JASPER_HA_AGENT_ID     optional conversation.* entity to route through
-  JASPER_HA_RECENT_URLS  JSON-encoded list of last 3 successfully-used
-                         URLs; surfaces as a quick-pick in state 1 for
-                         households who move between networks
-
-Why no OAuth: HA's IndieAuth requires the client_id to be a publicly-
-reachable URL with a `<link rel="redirect_uri">` tag. RFC 8628 device
-flow was accepted (architecture #1299, Jan 2026) but the prerequisite
-PR core#161715 was still open as of May 2026. LLAT paste is the
-documented industry-standard path for headless HA integrations until
-device-flow ships.
-
-URL surface (after nginx strips /assistant/ha/):
-  GET  /              page render (one of three states)
-  POST /discover      mDNS browse, JSON list of found instances
-  POST /ready         lightweight readiness probe (1 HA call) — used
-                       by the connected-state JS during the post-save
-                       restart-poll window so we don't hammer HA with
-                       3 calls per second for 15 seconds
-  POST /verify        full validation (3 HA calls: /api/, /api/config,
-                       /api/states) — used by Test Connection + the
-                       agent-picker populate-on-load
-  POST /save          write env file, restart jasper-voice
-  POST /disconnect    delete env file, restart jasper-voice
+No OAuth: HA's IndieAuth requires the client_id to be a publicly reachable URL
+with a `<link rel="redirect_uri">` tag, so the wizard uses a pasted token.
 """
 from __future__ import annotations
 

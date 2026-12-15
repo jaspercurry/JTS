@@ -5,28 +5,18 @@
 """Measurement daemon behind the /sound/ measurement pages.
 
 It serves the active-crossover commissioning walk and the read-only
-measurements browser.
+measurements browser. A background asyncio loop in a daemon thread bridges the
+sync stdlib HTTP handlers to the async measurement methods; browsers poll the
+status/envelope routes rather than holding a stream.
 
-Architecture:
-  - stdlib `ThreadingHTTPServer` — same pattern as voice_setup,
-    spotify_setup, bluetooth_setup. No FastAPI / ASGI dependency.
-  - Background asyncio loop in a daemon thread bridges the sync HTTP
-    handlers to the async measurement methods.
-  - Browsers poll the status/envelope routes rather than holding a
-    stream — simpler than SSE in stdlib and bounded for state
-    transitions that take seconds.
+This file owns the route tables and the request handler. Route bodies live in
+`correction_handlers`, the capture / microphone state in `correction_capture`,
+and the loop bridge, CamillaController factory, body readers and request
+exceptions in `correction_runtime`.
 
-Module layout: this file owns the `_GET_ROUTES` / `_POST_ROUTES` tables
-and the request handler that dispatches them. The route bodies live in
-`correction_handlers`, the capture / microphone state both of them act
-on lives in `correction_capture`, and the loop bridge, CamillaController
-factory, body readers and request exceptions all three use live in
-`correction_runtime`.
-
-Why a separate service from jasper-web (Spotify + voice settings): the
-measurement routes eventually import numpy/scipy while handling
-captures. Keeping this socket-activated service separate from
-lightweight setup pages keeps the idle management UI cheap on a 1 GB Pi.
+A separate service from jasper-web because the measurement routes import
+numpy/scipy while handling captures; keeping it apart keeps the idle
+management UI cheap on a 1 GB Pi.
 """
 from __future__ import annotations
 

@@ -4,24 +4,17 @@
 
 """Install-time render of the static landing page and the area hubs.
 
-The landing page is deploy/index.html with its placeholders substituted;
-the `/sound/` and `/assistant/` hubs are rendered whole from the same
-manifest and capability map (`nav.render_hub`).
+The landing page is deploy/index.html with its placeholders substituted; the
+`/sound/` and `/assistant/` hubs are rendered whole from the same manifest and
+capability map (`nav.render_hub`). nginx serves both from disk, so install.sh
+substitutes once: the app.css cache-bust token (the recorded build SHA), the
+install profile's capability map as the JSON data island the landing module
+gates on, the shared icon sprite (``chrome.CANONICAL_ICON_SPRITE``) and the
+settings groups (``nav.NAV``).
 
-nginx serves both straight from disk, so everything a daemon would compute
-per request is substituted once, here, by install.sh:
-
-  * the app.css cache-bust token, keyed on the build SHA the install records;
-  * the install profile's capability map, as the JSON data island the
-    landing module gates on (every gated section ships ``hidden``, so gating
-    only ever reveals — the page is right with every backend daemon down);
-  * the shared icon sprite, so the landing and the Python-rendered pages draw
-    from one set (``chrome.CANONICAL_ICON_SPRITE``);
-  * the settings groups, rendered from the site-map manifest (``nav.NAV``)
-    so the landing page and the pages it links share one row table.
-
-An unsubstituted placeholder fails the install rather than shipping a page
-with a literal ``__JTS_…__`` in it.
+Every gated section ships ``hidden``, so gating only ever reveals and the page
+is right with every backend daemon down. An unsubstituted placeholder fails
+the install rather than shipping a literal ``__JTS_…__``.
 """
 from __future__ import annotations
 

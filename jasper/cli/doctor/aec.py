@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import NamedTuple, TypeGuard
+from typing import TYPE_CHECKING, NamedTuple, TypeGuard
 from jasper.service_state.aec_ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
 from jasper.runtime_config.audio_profile_state import (
     MicProbe,
@@ -49,6 +49,9 @@ from ._shared import (
     parked_follower_result,
     run,
 )
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 REASON_AUDIO_PROFILE_OK = "audio_profile_ok"
 REASON_AUDIO_PROFILE_NEEDS_ATTENTION = "audio_profile_needs_attention"
@@ -335,7 +338,11 @@ def check_audio_validation_readiness() -> CheckResult:
         system_env=_doctor_env_file(),
     )
     return _assess_audio_validation_summary(
-        _audio_validation_summary(**validation_filters),
+        _audio_validation_summary(
+            requested_profile=validation_filters["requested_profile"],
+            mic_id=validation_filters["mic_id"],
+            dac_id=validation_filters["dac_id"],
+        ),
         requested_profile=requested_profile,
     )
 
@@ -539,7 +546,7 @@ _AEC_REFERENCE_INPUT_STALE_SEC = 5.0
 
 
 def _outputd_reference_localization(
-    status: dict[str, object] | None,
+    status: OutputdStatus | None,
     *,
     expected_endpoint: str,
     error: str | None = None,
@@ -582,7 +589,7 @@ def _assess_aec_reference_input_from_stats(
     now_monotonic: float,
     *,
     expected_endpoint: str,
-    outputd_status: dict[str, object] | None = None,
+    outputd_status: OutputdStatus | None = None,
     outputd_status_error: str | None = None,
 ) -> tuple[CheckResult, bool]:
     """Assess current bridge-side reference receiver progress.
@@ -781,7 +788,7 @@ def _assess_aec_bridge_output(
     music_chain_active: bool | None = None,
     *,
     trusted_reference_identity: tuple[str, str | None],
-    outputd_status: dict | None = None,
+    outputd_status: OutputdStatus | None = None,
 ) -> CheckResult:
     """Pure-function assessment of the RMS windows the bridge published.
     Split out from `check_aec_bridge_output_health` so every verdict is
@@ -1028,14 +1035,14 @@ def _valid_udp_endpoint(value: object) -> bool:
     return bool(separator and host and 0 < port <= 65535)
 
 
-def _read_outputd_status_for_aec_reference() -> dict | None:
+def _read_outputd_status_for_aec_reference() -> OutputdStatus | None:
     """The per-run cached outputd STATUS read (ADR-0233 rule 4) — fail-soft."""
     return evidence.outputd_status().payload
 
 
 def _aec_reference_failure_remediation(
     *,
-    outputd_status: dict | None,
+    outputd_status: OutputdStatus | None,
     trusted_reference_identity: tuple[str, str | None],
 ) -> tuple[str, str]:
     """Return (advice text, reason) for the silent-reference FAIL row.

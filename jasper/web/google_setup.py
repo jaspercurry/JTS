@@ -4,37 +4,14 @@
 
 """Google OAuth setup wizard at /assistant/google/.
 
-Multi-account, household-aware — mirrors `jasper.web.spotify_setup` but
-simpler (no playlist management, no transport-routing logic; just paste
-CLIENT_ID/SECRET, OAuth each member, manage defaults).
+Multi-account, household-aware; mirrors `jasper.web.spotify_setup` without
+playlists or transport routing. One index page renders one of three states: no
+CLIENT_ID/SECRET (guided setup), creds but no accounts (redirect-URI
+instructions + add-account form), or the management UI.
 
-Three states, single index page renders the appropriate one:
-  1. No CLIENT_ID/SECRET → guided setup wizard (paste creds, link to
-     Google Cloud Console).
-  2. Creds set, no accounts → redirect-URI instructions + add-account
-     form.
-  3. Creds set, accounts exist → management UI (list, default, remove,
-     add more).
-
-Routes (paths the app sees AFTER nginx strips the /assistant/google/ prefix):
-  GET  /                    state-aware setup/management UI
-  POST /setup-credentials   save CLIENT_ID/SECRET, restart jasper-voice
-  POST /reset-credentials   clear creds (back to state 1)
-  POST /start               begin OAuth for `name` (303 redirect to
-                            Google's authorize endpoint)
-  GET  /callback            OAuth callback — exchange code, write
-                            token JSON, hit OIDC userinfo for email +
-                            display name, redirect back to /
-  POST /remove              remove an account by name
-  POST /default             change the default account
-
-Presentation: this page renders through the canonical design system
-(`canonical_page` + `canonical_header` + `canonical_banner`,
-`/assets/app.css`, page CSS at `/assets/google/google.css`). All page
-behaviour — the setup-wizard progress tracker, the copy-to-clipboard
-buttons, the Client-ID reveal, and the destructive-action confirms —
-lives in the ES module `/assets/google/js/main.js`; there is no inline
-`<script>` here. The forms are server-rendered request/response.
+Routes are the paths the app sees AFTER nginx strips the /assistant/google/
+prefix. All page behaviour lives in the ES module
+`/assets/google/js/main.js`; there is no inline `<script>`.
 """
 from __future__ import annotations
 

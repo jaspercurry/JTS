@@ -5,43 +5,27 @@
 """Tool catalog wizard at /assistant/tools/.
 
 Browse + search the first-party voice tool packs and turn packs/tools on/off.
-"Add" = enable, "remove" = disable. No install-from-store (that is the
-later marketplace). A pack whose backend is not configured starts off; when
-the user turns it on, the detail page surfaces the setup wizard.
+A pack whose backend is not configured starts off; when the user turns it on,
+the detail page surfaces the setup wizard.
 
-This page READS the catalog jasper-voice wrote at /run/jasper/tools.json
-and writes tool UI state to /var/lib/jasper/tool_state.env plus prompt
-overrides to /var/lib/jasper/tool_prompt_overrides.json. The light
+This page READS the catalog jasper-voice wrote at /run/jasper/tools.json and
+writes tool UI state to /var/lib/jasper/tool_state.env plus prompt overrides to
+/var/lib/jasper/tool_prompt_overrides.json. The light
 jasper.tools.tool_catalog_view reader keeps the tool factories out of this
 socket-activated wizard.
 
-Toggle stages, Apply commits — two-step on purpose:
-  * POST /toggle just writes staged tool UI state. It does NOT restart voice:
-    restarting the assistant drops any in-progress conversation and makes
-    the speaker briefly deaf, so doing it per-toggle (silently, N times as
-    you tick boxes) is user-hostile — and an unthrottled per-toggle restart
-    can spend jasper-voice's restart burst. The page reads
-    each tool's on/off back through the overlay (catalog_view) so the UI
-    converges instantly without waiting on — or being raced by — a restart.
-  * POST /apply restarts jasper-voice ONCE so the staged changes go live. It
-    is rate-limited (and reports honestly when a restart won't happen — no
-    provider / bonded follower) so a burst of Apply calls can't park voice.
+Toggle stages, Apply commits, two-step on purpose:
+  * POST /toggle only writes staged tool UI state and does NOT restart voice:
+    a restart drops any in-progress conversation and makes the speaker briefly
+    deaf, and an unthrottled per-toggle restart can spend jasper-voice's
+    restart burst. The page reads each tool's on/off back through the overlay
+    (catalog_view) so the UI converges without waiting on a restart.
+  * POST /apply restarts jasper-voice ONCE. It is rate-limited (and reports
+    honestly when a restart will not happen: no provider, bonded follower) so
+    a burst of Apply calls cannot park voice.
 
-Persistence: tool_state.env at mode 0644 (a list of names, not a secret).
-Fail-safe: a missing/malformed file = nothing disabled (every tool ON).
-
-URL surface (after nginx strips /assistant/tools/):
-  GET  /             page render
-  GET  /catalog.json catalog metadata + the fresh disabled-set overlaid
-                     ({..., tools:[...], pending: bool})
-  GET  /guide        static contributor/developer authoring guide
-  GET  /pack/<id>    pack detail page render
-  POST /toggle-pack  body {id: str, enabled: bool} — write pack state
-  POST /toggle       body {name: str, enabled: bool} — write tool_state.env
-                     (stage only, no restart)
-  POST /prompt       body {name: str, prompt: str} — write prompt override
-  POST /prompt-reset body {name: str} — delete prompt override
-  POST /apply        restart jasper-voice once to apply staged changes
+tool_state.env is mode 0644 (a list of names, not a secret). Fail-safe: a
+missing/malformed file means nothing is disabled (every tool ON).
 """
 from __future__ import annotations
 from jasper.control.service_restart import restart_voice_daemon, voice_restart_skip_reason
