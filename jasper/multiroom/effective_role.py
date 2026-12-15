@@ -24,11 +24,11 @@ import hashlib
 import json
 import os
 import stat
-import uuid
 from collections.abc import Callable
 from typing import Any, Mapping
 
 from jasper.platform.atomic_io import read_regular_bytes_nofollow
+from jasper.platform.boot_id import normalise_boot_id, read_current_boot_id
 
 from .config import (
     GroupingConfig,
@@ -39,41 +39,6 @@ from .config import (
 
 FOLLOWER_STATUS_FILE = "/var/lib/jasper-grouping/effective-role.json"
 MAX_EFFECTIVE_ROLE_STATUS_BYTES = 4096
-BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"
-MAX_BOOT_ID_BYTES = 128
-
-
-def normalise_boot_id(value: object) -> str:
-    """Return one canonical UUID boot id, or ``""`` for untrusted input."""
-
-    if not isinstance(value, str):
-        return ""
-    try:
-        parsed = uuid.UUID(value.strip())
-    except (AttributeError, ValueError):
-        return ""
-    # The all-zero UUID is not a real Linux boot identity. Rejecting it keeps a
-    # fabricated placeholder from turning a persistent grant into a fresh one.
-    return "" if parsed.int == 0 else str(parsed)
-
-
-def read_current_boot_id(path: str = BOOT_ID_FILE) -> str:
-    """Read Linux's current boot identity through the bounded safe reader.
-
-    The helper is total: unavailable, oversized, non-UTF-8, or malformed input
-    returns ``""``. Callers treat that as "freshness unproven" and therefore
-    never use a stale status file to grant a requested follower sources.
-    ``path`` is injectable for hardware-free tests.
-    """
-
-    try:
-        data = read_regular_bytes_nofollow(path, max_bytes=MAX_BOOT_ID_BYTES)
-        raw = data.decode("ascii")
-    except (OSError, UnicodeError):
-        return ""
-    return normalise_boot_id(raw)
-
-
 def grouping_request_fingerprint(cfg: GroupingConfig) -> str:
     """Stable identity for one fully parsed grouping request.
 
@@ -218,11 +183,8 @@ def effective_follower_leader_addr(
 __all__ = [
     "FOLLOWER_STATUS_FILE",
     "MAX_EFFECTIVE_ROLE_STATUS_BYTES",
-    "MAX_BOOT_ID_BYTES",
     "effective_follower_leader_addr",
     "effective_local_sources_park_reason",
     "grouping_request_fingerprint",
-    "normalise_boot_id",
-    "read_current_boot_id",
     "read_effective_role_status",
 ]
