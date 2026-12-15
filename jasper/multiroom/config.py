@@ -184,8 +184,7 @@ class GroupingConfig:
     # field existed (resolvers fall back to bond-id inference). Why a
     # roster: inferring membership from "who on the LAN claims my
     # bond_id" is ambiguous whenever a third device transiently claims
-    # the bond (observed live 2026-06-12 — an endpoint-tier test Pi
-    # made every pair operation fail with "found 2").
+    # the bond (every pair operation then fails with "found 2").
     peer_addr: str = ""
     peer_name: str = ""
     # LEADER-only: every follower (addr/name/channel) recorded at bond

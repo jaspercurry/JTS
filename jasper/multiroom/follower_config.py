@@ -143,8 +143,8 @@ async def precheck_active_follower(
     # topology explicitly to classify_camilla_graph, so a fail-SOFT loader
     # would hand it an empty draft (requires_roleful_graph=False) on a corrupt
     # topology.json — and a flat full-range graph then RE-PROVES as allowed
-    # (the tweeter guard is keyed on a roleful topology). The 2026-05-23
-    # filesystem-loss class corrupts topology.json too, so the soft loader goes
+    # (the tweeter guard is keyed on a roleful topology). Filesystem loss
+    # corrupts topology.json too, so the soft loader goes
     # blind exactly when it matters. Refuse to bond on an unreadable topology.
     try:
         topology = load_output_topology_strict()
