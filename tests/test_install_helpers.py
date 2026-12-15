@@ -22,7 +22,6 @@ import shutil
 import stat
 import subprocess
 import sys
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -635,7 +634,6 @@ def _run_install_streambox_jasper(
     pip_rc: int = 0,
     failed_staged_entries: tuple[str, ...] = (),
     orphaned_done_tree: bool = False,
-    prepare: Callable[[dict[str, Path]], None] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
     """Run install_streambox_jasper against a scratch root.
 
@@ -651,7 +649,6 @@ def _run_install_streambox_jasper(
     `orphaned_done_tree` plants the wreckage a publish whose delete was cut off
     partway would leave. `failed_staged_entries` names entries whose publish
     or `.prev` restore fails, independent of earlier move calls.
-    `prepare` gets `paths` to add to the checkout and live tree before the run.
 
     The profile function runs as its own statement, so install.sh's errexit
     stays armed inside it even when an `epilogue` follows, and the EXIT trap is
@@ -707,8 +704,6 @@ def _run_install_streambox_jasper(
             live = paths["install"] / name
             live.parent.mkdir(parents=True, exist_ok=True)
             live.write_text("old\n", encoding="utf-8")
-    if prepare is not None:
-        prepare(paths)
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -916,35 +911,51 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
 
 
 @pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
-def test_a_deleted_package_leaves_no_directory_in_the_installed_tree(
-    tmp_path: Path,
+@pytest.mark.parametrize("function", ["install_jasper", "install_streambox_jasper"])
+def test_a_deleted_package_leaves_no_directory_in_the_staged_tree(
+    tmp_path: Path, function: str
 ):
     """The checkout on the speaker keeps a deleted package's directory while it
-    still holds excluded `__pycache__`; that directory must not reach the
-    installed tree, where an empty one imports as a namespace package. That
-    holds at any depth, also for a sub-directory of a live package."""
-    def prepare(paths: dict[str, Path]) -> None:
-        for root in (paths["repo"], paths["install"]):
-            root.joinpath("jasper/gone_empty").mkdir()
-            for stale in ("jasper/gone_cached", "jasper/live/gone_sub"):
-                cached = root / stale / "__pycache__"
-                cached.mkdir(parents=True)
-                cached.joinpath("mod.cpython-313.pyc").write_bytes(b"pyc")
-        live = paths["repo"] / "jasper/live/__init__.py"
-        live.write_text("live\n", encoding="utf-8")
-        skill = paths["repo"] / "jasper/skills/tool/manifest.json"
-        skill.parent.mkdir(parents=True)
-        skill.write_text("{}\n", encoding="utf-8")
+    still holds excluded `__pycache__`; that directory must not reach the tree
+    that is published whole as the installed one, where an empty directory
+    imports as a namespace package. That holds at any depth, also for a
+    sub-directory of a live package."""
+    repo, install_dir = tmp_path / "repo", tmp_path / "opt/jasper"
+    (repo / "jasper/gone_empty").mkdir(parents=True)
+    for stale in ("jasper/gone_cached", "jasper/live/gone_sub"):
+        cached = repo / stale / "__pycache__"
+        cached.mkdir(parents=True)
+        cached.joinpath("mod.cpython-313.pyc").write_bytes(b"pyc")
+    (repo / "jasper/live/__init__.py").write_text("live\n", encoding="utf-8")
+    skill = repo / "jasper/skills/tool/manifest.json"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("{}\n", encoding="utf-8")
+    pip = install_dir / ".venv/bin/pip"
+    pip.parent.mkdir(parents=True)
+    pip.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    pip.chmod(0o755)
+    # Stops the run right after the copy, before anything is published.
+    script = f"""
+source {shlex.quote(str(_INSTALL_LIB_DIR / 'python-runtime.sh'))}
+REPO_DIR={shlex.quote(str(repo))}
+INSTALL_DIR={shlex.quote(str(install_dir))}
+ENV_DIR={shlex.quote(str(tmp_path / 'etc'))}
+STATE_DIR={shlex.quote(str(tmp_path / 'state'))}
+ensure_state_dir() {{ :; }}; ensure_secrets_dir() {{ :; }}
+ensure_intsecrets_dir() {{ :; }}; remove_staged_install_tree() {{ :; }}
+install() {{ command install -d "${{@: -1}}"; }}
+install_staged_dependencies() {{ exit 23; }}
+{function}
+"""
+    result = run_bash(["-c", script], timeout=30)
 
-    result, paths = _run_install_streambox_jasper(tmp_path, prepare=prepare)
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    installed = {
-        str(d.relative_to(paths["install"]))
-        for d in paths["install"].joinpath("jasper").rglob("*")
+    assert result.returncode == 23, result.stdout + result.stderr
+    staged = install_dir / ".staging"
+    dirs = {
+        str(d.relative_to(staged)) for d in staged.joinpath("jasper").rglob("*")
         if d.is_dir()
     }
-    assert installed == {"jasper/live", "jasper/skills", "jasper/skills/tool"}
+    assert dirs == {"jasper/live", "jasper/skills", "jasper/skills/tool"}
 
 
 def test_a_failed_publish_rename_never_deletes_the_staging_tree(tmp_path: Path):

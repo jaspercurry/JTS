@@ -102,6 +102,21 @@ stage_install_tree() {
     install -d -m 0755 "${INSTALL_DIR}/.staging"
 }
 
+# Copies the checkout's runtime sources, plus any paths given, into the staging
+# tree. --prune-empty-dirs: a package the checkout deleted can leave a
+# directory there that holds only excluded __pycache__; it must not ship as an
+# empty (namespace-importable) package.
+copy_install_sources() {
+    rsync -a --prune-empty-dirs --link-dest="${INSTALL_DIR}" \
+        --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
+        --exclude='tests' --exclude='deploy' \
+        --exclude='build' --exclude='*.egg-info' \
+        "${REPO_DIR}/jasper" \
+        "${REPO_DIR}/pyproject.toml" \
+        "$@" \
+        "${INSTALL_DIR}/.staging/"
+}
+
 # The EXIT trap calls this through _call_if_defined, which disarms errexit: the
 # explicit return is what stops a failed restore from reaching the rm below and
 # deleting a live entry's only copy.
@@ -178,18 +193,9 @@ install_jasper() {
     # reassert_intsecrets_compartment_perms, re-narrows its ownership/modes.
     ensure_intsecrets_dir
 
-    local staging="${INSTALL_DIR}/.staging" extra=full
+    local extra=full
     stage_install_tree
-    # --prune-empty-dirs: a package the checkout deleted can leave a directory
-    # there that holds only excluded __pycache__; it must not ship as an empty
-    # (namespace-importable) package.
-    rsync -a --prune-empty-dirs --link-dest="${INSTALL_DIR}" \
-        --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
-        --exclude='tests' --exclude='deploy' \
-        --exclude='build' --exclude='*.egg-info' \
-        "${REPO_DIR}/jasper" \
-        "${REPO_DIR}/pyproject.toml" \
-        "${staging}/"
+    copy_install_sources
 
     if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
         python3 -m venv "${INSTALL_DIR}/.venv"
@@ -268,17 +274,9 @@ install_streambox_jasper() {
     # Build manifest is written as the FINAL mutation in main(), not here —
     # see install_jasper's note and write_build_manifest for why (ADR-0172).
 
-    local staging="${INSTALL_DIR}/.staging" extra=streambox
+    local extra=streambox
     stage_install_tree
-    rsync -a --prune-empty-dirs --link-dest="${INSTALL_DIR}" \
-        --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
-        --exclude='tests' --exclude='deploy' \
-        --exclude='build' --exclude='*.egg-info' \
-        "${REPO_DIR}/jasper" \
-        "${REPO_DIR}/pyproject.toml" \
-        "${REPO_DIR}/README.md" \
-        "${REPO_DIR}/docs" \
-        "${staging}/"
+    copy_install_sources "${REPO_DIR}/README.md" "${REPO_DIR}/docs"
 
     if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
         python3 -m venv "${INSTALL_DIR}/.venv"
