@@ -15,7 +15,6 @@ jasper-tts-protocol = { path = "../jasper-tts-protocol" }
 jasper-env = { path = "../jasper-env" }
 jasper-resampler = { path = "../jasper-resampler" }
 jasper-ring = { path = "../jasper-ring" }
-jasper-host-clock = { path = "../jasper-host-clock", features = ["alsa"] }
 alsa.workspace = true
 
 log = "0.4"

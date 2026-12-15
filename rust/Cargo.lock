@@ -100,7 +100,6 @@ dependencies = [
  "anyhow",
  "jasper-daemon",
  "jasper-env",
- "jasper-host-clock",
  "jasper-pcm",
  "jasper-resampler",
  "jasper-ring",
@@ -109,17 +108,6 @@ dependencies = [
  "log",
  "serde_json",
  "signal-hook",
-]
-
-[[package]]
-name = "jasper-host-clock"
-version = "0.1.0"
-dependencies = [
- "alsa",
- "jasper-pcm",
- "jasper-resampler",
- "log",
- "serde_json",
 ]
 
 [[package]]

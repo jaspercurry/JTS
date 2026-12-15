@@ -823,7 +823,7 @@ mod decay;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jasper_host_clock::{Action, HostClock, HostClockConfig, Ladder, Obs, ProbeResult};
+    use crate::usb_clock::servo::{Action, HostClock, HostClockConfig, Ladder, Obs, ProbeResult};
     use jasper_resampler::clamp_i16;
 
     const RATE: u32 = 48_000;
@@ -1538,7 +1538,7 @@ mod tests {
         // the fill's own motion to genuinely stop (#4659's `fill_ready`, not
         // the old lock-only gate), so a short_periods>0 row's lock — and so
         // `first_low` — moves with the deficit's real payoff time instead of
-        // a fixed ~2 s. Derived from `jasper-host-clock`'s own `RealLane`
+        // a fixed ~2 s. Derived from `usb_clock::servo`'s own `RealLane`
         // harness at this file's exact PERIOD/RATE/MAX_PPM geometry (same
         // deficit = 128×short_periods frames, same crystal offset), plus
         // this suite's existing ~13 s lock→first_low decay cushion (35 − 22,
@@ -1626,7 +1626,6 @@ mod tests {
             let mut clock = HostClock::new(HostClockConfig {
                 enabled: true,
                 probe_ppm: 300.0,
-                log_prefix: "fanin",
             });
             clock.startup_neutralize();
             let mut pitch = 0.0;
@@ -1641,8 +1640,8 @@ mod tests {
             // startup_prefill_frames() again). A full two-attempt probe cycle
             // (AwaitLock settle + 4 s baseline + 15 s step, twice, plus the 10 s
             // retry dwell) then takes ~54 s to a terminal Fail — measured via
-            // jasper-host-clock's own `RealLane` harness (deficit=0, matching a
-            // fresh relock) with `cargo test -p jasper-host-clock
+            // `usb_clock::servo`'s own `RealLane` harness (deficit=0, matching a
+            // fresh relock) with `cargo test -p jasper-fanin
             // correction_mode_noncompliant...` -style instrumentation, giving a
             // verdict at ~181+54=235 s. 220 s (the prior fix) landed short of
             // that by ~15 s, leaving `probe_result()` at `None`; 280 s clears it

@@ -1109,10 +1109,10 @@ mod tests {
             input_buffer_frames: 4096,
             tts_metrics: Some(TtsMetrics::new(96_000)),
             // The disabled host-clock fragment — the common (feature-off) shape
-            // STATUS always carries. `crate::host_clock::initial_fragment` on a
+            // STATUS always carries. `crate::usb_clock::initial_fragment` on a
             // disabled config renders exactly this.
-            host_clock_fragment: Arc::new(Mutex::new(crate::host_clock::initial_fragment(
-                crate::host_clock::build_config(false),
+            host_clock_fragment: Arc::new(Mutex::new(crate::usb_clock::initial_fragment(
+                crate::usb_clock::build_config(false),
             ))),
         }
     }
@@ -1154,8 +1154,8 @@ mod tests {
         // it verbatim (the state-server only READS the shared string). Simulate
         // by swapping the fragment for an armed-config render.
         let mut server = make_test_server();
-        server.host_clock_fragment = Arc::new(Mutex::new(crate::host_clock::initial_fragment(
-            crate::host_clock::build_config(true),
+        server.host_clock_fragment = Arc::new(Mutex::new(crate::usb_clock::initial_fragment(
+            crate::usb_clock::build_config(true),
         )));
         let j = server.snapshot_json();
         let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
