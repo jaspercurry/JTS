@@ -11,7 +11,8 @@ import re
 import time
 from pathlib import Path
 
-from jasper.control import park_record, reboot_record
+from jasper.control import reboot_record
+from jasper.platform import park_record
 from jasper.control.bootloop_guard_state import snapshot as _bootloop_guard_snapshot
 from jasper.control.system_supervisor import DEFAULT_REBOOT_STATE_PATH
 from jasper.platform.service_units import (

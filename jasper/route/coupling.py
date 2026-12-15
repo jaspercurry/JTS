@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-from jasper.control import camilla_topology_gate_state
+from jasper.camilla import topology_gate_state as camilla_topology_gate_state
 from jasper.platform import restart_broker
 from jasper.platform.atomic_io import flock_held
 from jasper.platform.env_file import read_value
