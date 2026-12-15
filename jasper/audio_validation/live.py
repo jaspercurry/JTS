@@ -26,11 +26,11 @@ from jasper.platform.service_units import (
     OUTPUTD_SERVICE,
     JASPER_VOICE_SERVICE,
 )
+from jasper.platform.status_socket import read_outputd_status
 from jasper.audio_validation.probes import (
     read_system_env,
     _mic_details,
     outputd_socket_path,
-    query_outputd_status,
     service_state,
     read_voice_wake_legs,
     _dac_details,
@@ -102,7 +102,7 @@ def build_chip_aec_readiness_artifact(
         }
     )
     if outputd_status is None:
-        outputd_status = query_outputd_status(outputd_socket_path(system_env))
+        outputd_status = read_outputd_status(outputd_socket_path(system_env))
     if bridge_stats is None:
         bridge_stats = read_bridge_stats()
     if voice_wake_legs is None:
@@ -199,7 +199,7 @@ def build_outputd_stability_hardware_validation_artifact(
     if outputd_status is None and outputd_status_samples:
         outputd_status = outputd_status_samples[0]
     if outputd_status is None:
-        outputd_status = query_outputd_status(outputd_socket_path(system_env))
+        outputd_status = read_outputd_status(outputd_socket_path(system_env))
 
     dac = _dac_details(system_env, outputd_status)
     checks: dict[str, dict[str, Any]] = {

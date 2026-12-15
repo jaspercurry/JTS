@@ -12,14 +12,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Mapping
 
+from jasper.audio_validation.artifacts import JsonValue
 from jasper.fanin.status import DIRECT_HEALTH_CAPTURING, DIRECT_HEALTH_IDLE, fanin_inputs_by_label
 from jasper.platform.json_fields import as_mapping
 
 if TYPE_CHECKING:
     from jasper.platform.status_types import FaninStatus
-
-
-JsonValue = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
 
 
 def _int_or_none(value: Any) -> int | None:
