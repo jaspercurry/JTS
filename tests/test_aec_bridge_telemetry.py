@@ -18,10 +18,12 @@ import pytest
 
 from jasper.aec import bridge_telemetry
 from jasper.aec.bridge_telemetry import (
+    BRIDGE_STATS_STALE_SEC,
     DropLogDebouncer,
     LegEmitter,
     TimestampedLegEmitter,
     BridgeStats,
+    bridge_stats_freshness,
 )
 from jasper.cli.doctor import aec as doctor_aec
 from jasper.audio_routes.usb_mic import (
@@ -294,3 +296,33 @@ def test_read_bridge_stats_takes_the_arg_then_the_env_then_the_default(
 
     path = paths["arg"] if pass_path else None
     assert bridge_telemetry.read_bridge_stats(path=path) == expected
+
+
+def _stamped(stamp_ms: object) -> dict:
+    return {"reference_input": {"snapshot_monotonic_ms": stamp_ms}}
+
+
+@pytest.mark.parametrize(
+    ("stats", "state", "age_sec"),
+    [
+        (_stamped(100_000), "fresh", 0.0),
+        (_stamped(100_000 - BRIDGE_STATS_STALE_SEC * 1000), "fresh", BRIDGE_STATS_STALE_SEC),
+        (_stamped(99_000 - BRIDGE_STATS_STALE_SEC * 1000), "stale", BRIDGE_STATS_STALE_SEC + 1),
+        (None, "absent", None),
+        ({"updated_epoch_sec": 100.0}, "unreadable", None),
+        (_stamped(None), "unreadable", None),
+        (_stamped(True), "unreadable", None),
+        (_stamped(-1), "unreadable", None),
+        (_stamped(float("nan")), "unreadable", None),
+        (_stamped(10**1000), "unreadable", None),
+        (_stamped(101_000), "unreadable", -1.0),
+    ],
+    ids=[
+        "now", "at-limit", "past-limit", "no-snapshot", "no-monotonic-stamp",
+        "null", "bool", "negative", "nan", "overflow", "future",
+    ],
+)
+def test_bridge_stats_freshness_judges_the_monotonic_stamp(stats, state, age_sec) -> None:
+    freshness = bridge_stats_freshness(stats, now_monotonic_sec=100.0)
+
+    assert (freshness.state, freshness.age_sec) == (state, age_sec)
