@@ -445,7 +445,7 @@ def _runtime_identity_candidates(raw: Any) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _read_topology_hardware(
+def read_topology_hardware(
     path: str | Path | None = None,
 ) -> tuple[bool, Mapping[str, Any] | None]:
     """Read saved hardware, distinguishing absent intent from corrupt intent.
@@ -473,7 +473,7 @@ def _read_topology_hardware(
 def _load_dual_apple_topology_children(
     path: str | Path | None = None,
 ) -> tuple[Mapping[str, Any], ...] | None:
-    exists, hardware = _read_topology_hardware(path)
+    exists, hardware = read_topology_hardware(path)
     if not exists:
         return None
     if hardware is None:
@@ -500,7 +500,7 @@ def _child_topology_order(child: Mapping[str, Any]) -> int:
     return min(values) if values else 999
 
 
-def _declared_child_devices(
+def declared_child_devices(
     hardware: Mapping[str, Any],
 ) -> tuple[Mapping[str, Any], ...]:
     """The child devices the saved topology declares, if it declares any."""
@@ -511,7 +511,7 @@ def _declared_child_devices(
     return tuple(item for item in children if isinstance(item, Mapping))
 
 
-def _missing_topology_child_labels(
+def missing_topology_child_labels(
     hardware: Mapping[str, Any],
     observed: Iterable[OutputCardFact],
 ) -> tuple[str, ...]:
@@ -521,7 +521,7 @@ def _missing_topology_child_labels(
     for card in observed:
         observed_tokens.update(_identity_tokens(card))
     missing: list[str] = []
-    for child in _declared_child_devices(hardware):
+    for child in declared_child_devices(hardware):
         tokens = _identity_tokens(child)
         if tokens and observed_tokens.intersection(tokens):
             continue

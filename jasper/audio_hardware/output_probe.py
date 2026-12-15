@@ -25,9 +25,9 @@ from jasper.output.classify import (
     write_state,
 )
 from jasper.output.topology_observation import (
-    _declared_child_devices,
-    _missing_topology_child_labels,
-    _read_topology_hardware,
+    declared_child_devices,
+    missing_topology_child_labels,
+    read_topology_hardware,
 )
 from jasper.output.topology_store import load_output_topology
 from jasper.output.dac import APPLE_USB_C_DONGLE, APPLE_USB_C_DONGLE_ID, by_id as _dac_profile_by_id, profile_for_card_label as _dac_profile_for_card_label
@@ -283,7 +283,7 @@ def apply_saved_topology_policy(
     refuses dual runtime mapping.
     """
 
-    exists, hardware = _read_topology_hardware(topology_path)
+    exists, hardware = read_topology_hardware(topology_path)
     if not exists or hardware is None:
         return state
     declared_id = normalize_output_device_id(text(hardware.get("device_id")))
@@ -299,10 +299,10 @@ def apply_saved_topology_policy(
     # children: a record can carry children that are not the Apple pair at all
     # (attach a registered single DAC beside both dongles and the record's
     # children are that DAC), which would report a plugged-in child missing.
-    missing = _missing_topology_child_labels(hardware, observed_cards)
+    missing = missing_topology_child_labels(hardware, observed_cards)
     if missing:
         detail = f"missing child devices: {', '.join(missing)}"
-    elif not _declared_child_devices(hardware):
+    elif not declared_child_devices(hardware):
         detail = "the saved topology declares no child devices to look for"
     else:
         detail = (

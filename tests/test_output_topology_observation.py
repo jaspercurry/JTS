@@ -589,7 +589,7 @@ def test_raw_hardware_and_saved_topology_read_the_same_selected_file(
         monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(override_path))
     expected = override if use_env else default
 
-    assert output_topology_observation._read_topology_hardware() == (
+    assert output_topology_observation.read_topology_hardware() == (
         True, expected.hardware.to_dict(),
     )
     assert load_output_topology().to_dict() == expected.to_dict()
