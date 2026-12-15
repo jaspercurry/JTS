@@ -173,6 +173,18 @@ def test_a_session_that_ended_complete_with_an_unfinished_round_is_served_failed
 
 
 @pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("fault", [REASON_LOCATE_FAILED, REASON_COMPLETE_REQUESTED])
+def test_an_unfinished_rounds_stored_fault_keeps_its_end_page_once_the_slot_empties(active, fault):
+    """A normal speaker's late line drops only the words that the round did not complete."""
+    capture = {"status": "complete", "kind": "crossover_v2:session", "run": {"status": "partial", "fault": fault}}
+    end, late = (build_crossover_envelope_v2({**_status(slot, failure={"code": fault}), "active": active})
+                 for slot in (capture, None))
+    keys = ("screen", "next_action", *(("verdict_text", "nudges", "steps", "terminal_status") if active else ()))
+    assert {key: late[key] for key in keys} == {key: end[key] for key in keys}
+    assert late["verdict_text"] == (end["verdict_text"] if active else REASON_REGISTRY[fault].message)
+
+
+@pytest.mark.parametrize("active", [False, True])
 @pytest.mark.parametrize("capture", [
     None, {"status": "complete", "run": {"status": "complete"}},
     {"status": "failed", "code": REASON_LOCATE_FAILED, "run": {"fault": REASON_LOCATE_FAILED}}])
@@ -195,13 +207,15 @@ def test_a_normal_speaker_serves_no_capture_beside_a_failure(capture, failure):
 
 
 @pytest.mark.parametrize("active", [False, True])
-def test_a_stored_failures_recorded_detail_reaches_the_verdict_without_its_type(active):
+def test_a_stored_level_stop_keeps_its_numbers_and_a_normal_speaker_can_start_over(active):
+    """An active speaker's way out is its driver limits; a normal speaker has none to change."""
     stop = WiredSplCeilingExceeded(87.1, 85.0)
     failure = {"code": stop.code, "detail": exception_detail(StimulusCaptureStopped(stop.code, str(stop), None))}
     env = build_crossover_envelope_v2({**_status(failure=failure), "active": active})
     assert f"{stop.observed_db_spl:.1f}" in env["verdict_text"]
     assert f"{stop.ceiling_db_spl:.1f}" in env["verdict_text"]
     assert StimulusCaptureStopped.__name__ not in env["verdict_text"]
+    assert env["next_action"]["id"] == ("speaker_setup" if active else "reset")
 
 
 @pytest.mark.parametrize("capture, action_id", [(None, "reset"), ({"status": "complete"}, None), (LIVE, None)])

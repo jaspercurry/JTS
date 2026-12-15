@@ -22,7 +22,7 @@ globalThis.clearTimeout = (id) => {
 let served = {};
 let fetches = 0;
 let failing = false;
-const { schedulePoll, render, refresh, elements } = await crossoverMainModule({
+const { schedulePoll, render, refresh, setStatus, elements } = await crossoverMainModule({
   documentOptions: {
     addEventListener(name, fn) {
       if (name === "visibilitychange") visibilityListeners.push(fn);
@@ -36,7 +36,7 @@ const { schedulePoll, render, refresh, elements } = await crossoverMainModule({
     },
     postJSON: async () => ({}),
   },
-  exportNames: ["schedulePoll", "render", "refresh"],
+  exportNames: ["schedulePoll", "render", "refresh", "setStatus"],
 });
 
 schedulePoll(1500);
@@ -148,6 +148,25 @@ for (let i = 0; i < 2; i += 1) {
 }
 failing = false;
 await fire();
+// A good fetch of the same envelope puts back the line the failed fetches covered.
+const statusLine = elements.get("capture-status");
+setStatus("held", "ok");
+failing = true;
+await fire();
+await fire();
+failing = false;
+await fire();
+assert.deepEqual([statusLine.textContent, tone()], ["held", "ok"]);
+// A changed envelope after a failed fetch sets its own line; the covered one does not come back.
+setStatus("held", "ok");
+failing = true;
+await fire();
+failing = false;
+served = {screen: "finished", capture: {status: "stopped", error: "ended"}, steps: [], nudges: []};
+await fire();
+assert.deepEqual([statusLine.textContent, tone()], ["ended", "ok"]);
+served = LIVE;
+await refresh();
 // 3. An idle screen: a failed fetch, then a hide: no timer; shown again: one fetch at once.
 served = {screen: "not_applicable", steps: [], nudges: []};
 await refresh();
@@ -161,4 +180,4 @@ hide("visible");
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(fetches - before, 1);
 
-console.log(JSON.stringify({ ok: true, passed: 33 }));
+console.log(JSON.stringify({ ok: true, passed: 35 }));

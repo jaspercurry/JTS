@@ -34,6 +34,7 @@ from jasper.active_speaker.crossover_v2.wired_stimulus import (
 )
 from jasper.platform.log_event import log_event
 from jasper.active_speaker import plan_run
+from jasper.active_speaker.crossover_envelope_v2 import unfinished_fault
 from jasper.active_speaker.crossover_v2.refusal_copy import (
     CrossoverV2Refused, REASON_COMPLETE_REQUESTED, REASON_REGISTRY, exception_detail, failure_message,
 )
@@ -184,7 +185,11 @@ def build_v2_wired_run_and_consume(
             raise
         else:
             try:
-                v2state.persist_conductor_state(conductor, failure_code=None, evidence=evidence_refs)
+                run_ended = position_gate.published().get("run") if position_gate is not None else None
+                fault = unfinished_fault(run_ended or {})
+                v2state.persist_conductor_state(
+                    conductor, failure_code=fault or None, evidence=evidence_refs,
+                    failure_detail=result.detail if fault else "", failure_roles=result.failed_roles if fault else ())
             except BaseException as exc:  # noqa: BLE001 - publish persistence faults
                 publish_failure(exc)
                 raise

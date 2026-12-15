@@ -27,7 +27,7 @@ from .crossover_v2.refusal_copy import (
     REASON_INTERNAL_ERROR,
     failure_message,
 )
-from .crossover_v2.refusal_copy import REASON_VOLUME_UNRESOLVED
+from .crossover_v2.refusal_copy import REASON_SPL_CEILING_EXCEEDED, REASON_VOLUME_UNRESOLVED
 
 CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION = 20
 
@@ -205,12 +205,16 @@ def _failure_envelope(code: str, status: Mapping[str, Any], *, of_round: bool = 
     )
 
 
-def _unfinished_fault(capture: Mapping[str, Any]) -> str:
-    """The fault of a session that ended complete with a round that did not; ``jts-tune wait`` answers failed."""
-    run = as_mapping(capture.get("run"))
+def unfinished_fault(run: Mapping[str, Any]) -> str:
+    """The fault of a round that ended unfinished (partial, or Done pressed early); ``jts-tune wait`` answers failed.
+    The run's end handler stores it, so the page says the same once the capture slot empties."""
     fault = str(run.get("fault") or "")
-    unfinished = capture.get("status") == CAPTURE_COMPLETE and run.get("status") not in (None, CAPTURE_COMPLETE)
-    return fault if unfinished and fault in REASON_REGISTRY else ""
+    return fault if run.get("status") not in (None, CAPTURE_COMPLETE) and fault in REASON_REGISTRY else ""
+
+
+def _unfinished_fault(capture: Mapping[str, Any]) -> str:
+    """The fault of a session that ended complete with a round that did not."""
+    return unfinished_fault(as_mapping(capture.get("run"))) if capture.get("status") == CAPTURE_COMPLETE else ""
 
 
 def _daemon_failure(status: Mapping[str, Any]) -> str:
@@ -243,7 +247,9 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
         "verdict_text": verdict,
         "nudges": [],
         "capture": dict(shown) if shown else None,
-        "next_action": _failure_action(code, False) if code else None,
+        # A normal speaker has no driver limit to change in speaker setup: its level stop clears here.
+        "next_action": None if not code else _reset_action() if code == REASON_SPL_CEILING_EXCEEDED
+        else _failure_action(code, False),
         "alternate_actions": [],
         "action_note": None,
         "timing": dict(as_mapping(status.get("timing"))),
