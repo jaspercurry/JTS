@@ -216,6 +216,7 @@ class AudioHealthSampler:
                 "status": "unknown",
                 "headline": "Audio health unavailable",
                 "detail": "The monitor has not completed a fresh sample.",
+                "silent": None,
             }
             stale_issue = {
                 "key": "monitor.sample_stale",

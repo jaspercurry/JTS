@@ -14,7 +14,7 @@ import pytest
 
 from jasper.audio_control.audio_buffer import AudioBuffer
 from jasper.voice.turn_lifecycle import State
-from jasper.voice_daemon import PRE_ROLL_FRAMES
+from jasper.voice.wake_loop import PRE_ROLL_FRAMES
 from tests._manual_mics import publish_remote_ready
 from tests._wake_loop import wake_loop_for_tests
 

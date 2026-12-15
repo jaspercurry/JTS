@@ -111,7 +111,7 @@ async def test_zero_leg_run_ticks_the_heartbeat_without_a_primary_mic(
     # appended here and the assertion below would see it.
     wl._pre_roll = []
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         task = asyncio.create_task(wl.run())
         await asyncio.wait_for(ticked.wait(), timeout=2.0)
         wl._stop_event.set()

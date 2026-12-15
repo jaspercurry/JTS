@@ -22,7 +22,7 @@ from jasper.platform.json_fields import finite_float
 from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
 from jasper.playback_state.music_sources import SOURCE_SPECS, Source
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
-from ...platform.status_socket import FANIN_STALE_MS, FANIN_STATUS_SOCKET
+from ...platform.status_socket import FANIN_STATUS_SOCKET, work_loop_progress
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
@@ -429,10 +429,8 @@ def check_fanin_service() -> CheckResult:
         and str(inp.get("pcm") or "").startswith(aloop_prefix)
     ]
 
-    progress_age = data.get("watchdog", {}).get(
-        "last_progress_age_ms", -1
-    )
-    if not isinstance(progress_age, (int, float)) or progress_age < 0:
+    progress = work_loop_progress(data, "fanin")
+    if progress.state == "unreported":
         return CheckResult(
             "jasper-fanin service",
             "fail",
@@ -471,7 +469,7 @@ def check_fanin_service() -> CheckResult:
     # early: a lane-map reordering or an undersized buffer must not mask a
     # wedged work loop. One row, the first fault's reason.
     faults: list[tuple[str, str]] = []
-    if progress_age > FANIN_STALE_MS:
+    if progress.state == "stale":
         faults.append((REASON_FANIN_PROGRESS_STALE, "the work loop may be wedged"))
     expected_inputs = list(_FANIN_EXPECTED_ALOOP_INPUTS)
     # Order-insensitive but multiplicity-preserving: a lane-map reordering is
@@ -536,7 +534,7 @@ def check_fanin_service() -> CheckResult:
         f"transport={actual_transport}, "
         f"input_buffer_frames={input_buffer_frames}, "
         f"input xruns={','.join(input_xruns) or '0'}, "
-        f"progress_age_ms={progress_age}, "
+        f"progress_age_ms={progress.age_ms}, "
         f"{tts_detail}"
     )
     if faults:

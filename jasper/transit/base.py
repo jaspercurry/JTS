@@ -185,7 +185,7 @@ class TransitProvider(Protocol):
         its OWN keys — the same keys it declares in `env_keys` — rather than
         reading a typed field off the central `Config`. That's the boundary
         that makes a provider truly self-contained: adding a new provider (or
-        city) needs no edit to `jasper/config.py`, only this module. Parse with
+        city) needs no edit to `jasper/voice/config.py`, only this module. Parse with
         the same canonical helpers `Config` uses (`jasper.transit.bus.parse_bus_stops`,
         `jasper.transit.citibike.parse_saved_stations`) so behaviour is identical.
 

@@ -23,16 +23,16 @@ from jasper.service_state.location_state import (
     WEATHER_LON_ENV,
     WEATHER_UNITS_ENV,
 )
-from .mics.xvf3800 import CHIP_AEC_ENABLED_ENV
-from .chip_aec.health import AlignmentHealth
-from .platform.status_socket import VOICE_CONTROL_SOCKET_PATH
+from ..mics.xvf3800 import CHIP_AEC_ENABLED_ENV
+from ..chip_aec.health import AlignmentHealth
+from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from jasper.runtime_config.assistant_loudness import (
     DEFAULT_PROFILE_PATH as DEFAULT_ASSISTANT_LOUDNESS_PROFILE_PATH,
 )
-from .identity.speaker_name import runtime_name as _speaker_runtime_name
+from ..identity.speaker_name import runtime_name as _speaker_runtime_name
 from jasper.service_state.google_creds import registry_path as google_registry_path
 from jasper.service_state.google_oauth import resolved_google_redirect_uri
-from .identity.reader import resolve_hostname
+from ..identity.reader import resolve_hostname
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.service_state.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from jasper.service_state.usage import (
@@ -40,14 +40,14 @@ from jasper.service_state.usage import (
     DEFAULT_DAILY_SPEND_CAP_USD,
     DEFAULT_USAGE_DB,
 )
-from .voice.catalog import (
+from .catalog import (
     VALID_PROVIDER_IDS,
     default_extra_value,
     default_model_id,
     default_voice_id,
     provider_by_id,
 )
-from .voice.input_policy import (
+from .input_policy import (
     normalize_openai_noise_reduction,
     validate_openai_noise_reduction,
 )
@@ -663,7 +663,7 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         from jasper.service_state import mic_mute_persistence, timers  # lazy: keep config imports light
-        from .peering import config as peering_config  # lazy: keep config imports light
+        from ..peering import config as peering_config  # lazy: keep config imports light
 
         # No default — the user MUST pick a provider via the wizard at
         # http://${JASPER_HOSTNAME}/assistant/voice/. Empty value here is a clear

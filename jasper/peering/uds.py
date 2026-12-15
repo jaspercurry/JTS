@@ -4,7 +4,7 @@
 
 """Unix-domain socket server: voice ↔ peering RPC.
 
-Mirrors the existing voice_daemon.py UDS pattern (newline-delimited
+Mirrors the existing voice/wake_loop.py UDS pattern (newline-delimited
 ASCII commands, single JSON response per command). Owned by
 jasper-control; jasper-voice connects as a client on every wake event
 and on session lifecycle transitions.
@@ -62,7 +62,7 @@ async def serve(
     server.close() / server.wait_closed() at shutdown.
     """
     # Remove stale socket file from a previous run (matches the pattern
-    # used by jasper-voice's UDS at voice_daemon.py:2012).
+    # used by jasper-voice's UDS).
     try:
         os.unlink(path)
     except FileNotFoundError:

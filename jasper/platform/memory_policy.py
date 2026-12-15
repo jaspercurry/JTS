@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 
 # Percent-used bands for the root filesystem. The FAIL line is where writes
@@ -29,10 +29,11 @@ PROC_MEMINFO = "/proc/meminfo"
 ZRAM_DISKSIZE_PATH = "/sys/block/zram0/disksize"
 
 # PSI "some avg60" percent at which memory stalls stop being noise on a 1 GB
-# board. Mirrors the /system dashboard's warn band —
-# `toneForPercent(psi, 10, 20)` in deploy/assets/system-status/js/format.js —
-# which tests/test_system_status_thresholds.py pins to this owner.
+# board, and past which the box waits more than it works.
 MEM_PSI_WARN_AVG60 = 10.0
+MEM_PSI_FAIL_AVG60 = 20.0
+
+Level = Literal["ok", "warn", "fail"]
 
 # zram virtual capacity as a percent of RAM. deploy/rpi-swap/50-jts.conf sets
 # `RamMultiplier=0.5` and deploy/lib/install/memory-resilience.sh sizes to the
@@ -53,14 +54,32 @@ def memory_headroom_thresholds(total_mb: int) -> tuple[int, int]:
 
     Percentage-of-RAM thresholds with absolute floors keep the policy useful
     across Pi memory tiers: warn below ``max(100 MB, 10%)`` and fail below
-    ``max(30 MB, 3%)``. The system dashboard mirrors this calculation in
-    ``memoryHeadroomLimits``; ``tests/test_system_status_thresholds.py`` pins
-    that JavaScript consumer to this dependency-free owner.
+    ``max(30 MB, 3%)``.
     """
     return (
         max(100, total_mb * 10 // 100),
         max(30, total_mb * 3 // 100),
     )
+
+
+def memory_headroom_level(available_mb: float, total_mb: int) -> Level:
+    warn_mb, fail_mb = memory_headroom_thresholds(total_mb)
+    if available_mb < fail_mb:
+        return "fail"
+    return "warn" if available_mb < warn_mb else "ok"
+
+
+def memory_pressure_level(psi_some_avg60: float | None) -> Level:
+    """No PSI reading is ``ok``: absence is not pressure."""
+    if psi_some_avg60 is None or psi_some_avg60 < MEM_PSI_WARN_AVG60:
+        return "ok"
+    return "fail" if psi_some_avg60 >= MEM_PSI_FAIL_AVG60 else "warn"
+
+
+def disk_level(percent_used: float) -> Level:
+    if percent_used >= DISK_FAIL_PERCENT:
+        return "fail"
+    return "warn" if percent_used >= DISK_WARN_PERCENT else "ok"
 
 
 class DiskUsage(NamedTuple):

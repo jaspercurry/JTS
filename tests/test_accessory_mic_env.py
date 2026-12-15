@@ -66,7 +66,7 @@ def test_every_body_this_parser_rejects_is_one_config_also_rejects(
     body: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The contract in the module docstring, asserted rather than asserted-in-prose."""
-    from jasper.config import _env_mapping
+    from jasper.voice.config import _env_mapping
 
     raw = body.split("=", 1)[1].strip()
     monkeypatch.setenv(MANUAL_MIC_SOURCES_KEY, raw)
@@ -78,7 +78,7 @@ def test_every_body_this_parser_rejects_is_one_config_also_rejects(
 
 
 def test_accepted_bodies_load_into_config(monkeypatch: pytest.MonkeyPatch) -> None:
-    from jasper.config import _env_mapping
+    from jasper.voice.config import _env_mapping
 
     body = render_manual_mic_env({"wiim_remote_2": "udp:9892"})
     assert parse_manual_mic_sources(body) == ("wiim_remote_2",)

@@ -289,36 +289,6 @@ def nested_dict(payload: Any, *keys: str) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-# jasper-control's signal-path vocabulary (audio_signal_path.SIGNAL_PATH_CODES) split
-# three ways; the partition is pinned in tests/test_doctor_resilience.py.
-_SIGNAL_PATH_PLAYING_CODES = frozenset({
-    "clean",
-    "path_pressured",
-    "tts_queue_full",
-})
-_SIGNAL_PATH_UNKNOWN_CODES = frozenset({
-    "activity_unknown",
-    "path_unreported",
-    "starting",
-})
-_SIGNAL_PATH_SILENT_CODES = frozenset({
-    "camilla_not_installed",
-    "camilla_stopped",
-    "input_absent",
-    "input_broken",
-    "input_stalled",
-    "output_absent",
-    "output_backend_inactive",
-    "output_deaf",
-    "output_ring_stalled",
-    "output_stalled",
-    "path_stalled",
-    "transport_parked",
-    "transport_unservable",
-    "undeclared_hardware",
-})
-
-
 def _control_audio_health() -> dict[str, Any]:
     from ._evidence import evidence  # lazy: _evidence imports _shared
 
@@ -327,9 +297,11 @@ def _control_audio_health() -> dict[str, Any]:
     ) or {}
 
 
-def _signal_path_code(audio_health: dict[str, Any]) -> str:
-    code = (nested_dict(audio_health, "signal_path") or {}).get("code")
-    return code if isinstance(code, str) else ""
+def _signal_path_silent(audio_health: dict[str, Any]) -> bool | None:
+    """Control's published silence verdict (ADR-0270 rule 3); ``None`` when
+    it judged nothing or published no flag."""
+    silent = (nested_dict(audio_health, "signal_path") or {}).get("silent")
+    return silent if isinstance(silent, bool) else None
 
 
 def control_signal_path() -> dict[str, Any]:
@@ -345,11 +317,13 @@ def speaker_silence_code() -> str:
 
     The doctor's ONE answer to "is the speaker silent, and why" whenever
     jasper-control has one — the same verdict the /system dashboard headline
-    renders, so the two surfaces cannot disagree. A code outside the
-    vocabulary (version skew, a malformed payload) is no verdict at all.
+    renders, so the two surfaces cannot disagree.
     """
-    code = _signal_path_code(_control_audio_health())
-    return code if code in _SIGNAL_PATH_SILENT_CODES else ""
+    audio_health = _control_audio_health()
+    if _signal_path_silent(audio_health) is not True:
+        return ""
+    code = (nested_dict(audio_health, "signal_path") or {}).get("code")
+    return code if isinstance(code, str) else ""
 
 
 def silence_unobserved() -> bool:
@@ -365,7 +339,4 @@ def silence_unobserved() -> bool:
     sampler = nested_dict(audio_health, "technical", "sampler") or {}
     if sampler.get("warmup_active") is True:
         return True
-    code = _signal_path_code(audio_health)
-    return not (
-        code in _SIGNAL_PATH_SILENT_CODES or code in _SIGNAL_PATH_PLAYING_CODES
-    )
+    return _signal_path_silent(audio_health) is None

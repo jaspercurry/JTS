@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from jasper.fanin.tts_client import confirmed_tts_flush
-from jasper.config import Config
+from jasper.voice.config import Config
 from jasper.tools import ToolRegistry, dispatch_tool, tool
 from jasper.voice import trace
 from jasper.voice.session import AudioOutChunk, TurnCapture, TurnUsage

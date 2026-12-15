@@ -89,7 +89,7 @@ async def test_play_cue_warns_once_when_cues_unconfigured(caplog) -> None:
     wl = wake_loop_for_tests(cues=None)
     wl._assistant_output._warned_cues_unconfigured = False
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await wl._play_cue("cant_connect")
         await wl._play_cue("spend_cap_reached")
 
@@ -171,7 +171,7 @@ async def test_play_cue_prepares_loudness_context_before_duck_and_play() -> None
 
 async def test_dynamic_text_prepares_loudness_context_before_duck_and_speak() -> None:
     from jasper.runtime_config.assistant_loudness import tts_envelope_lufs_for_level
-    from jasper.voice_daemon import FanInDucker
+    from jasper.voice.wake_loop import FanInDucker
 
     events: list[str] = []
     tts = FakeTts(on_call=events.append)

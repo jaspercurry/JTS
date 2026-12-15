@@ -51,7 +51,11 @@ from jasper.chip_aec.alignment import (
 )
 from jasper.platform.log_event import log_event
 from jasper.mics import xvf3800
-from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, read_status_socket
+from jasper.platform.status_socket import (
+    OUTPUTD_STATUS_SOCKET,
+    outputd_backend,
+    read_status_socket,
+)
 from jasper.platform.logging_setup import configure_logging
 from jasper.platform.service_units import OUTPUTD_SERVICE
 
@@ -246,7 +250,7 @@ def _reference_writes(writer: Mapping[str, Any]) -> tuple[ReferenceWrite, ...]:
 def validate_reference_status(
     status: Mapping[str, Any], *, expected_pcm: str
 ) -> ReferenceSnapshot:
-    if status.get("backend") != "alsa":
+    if outputd_backend(status).state != "alsa":
         raise ChipInitError("outputd ALSA backend is not active")
     refs = _mapping(status.get("reference_outputs"), "reference_outputs")
     expected = {

@@ -15,7 +15,7 @@ requires:
     `validate_credentials(credentials)`
   - runtime (voice daemon): `build_client(env)` → a client or None when
     its config is unset (the provider parses its OWN env keys, so a new
-    provider needs no `jasper/config.py` edit), and `make_tools(client)` →
+    provider needs no `jasper/voice/config.py` edit), and `make_tools(client)` →
     the LLM tools
 
 Enablement has one owner (ADR-0459): a configured provider is enabled, and
@@ -63,7 +63,7 @@ logical edit point:
      `aclose()` — the daemon closes every built transit client on
      shutdown, duck-typed, so a pool is reclaimed with no daemon edit.
 Items 1+2 are the pure-data part the `REGISTRY` abstraction
-buys you (and items 1+2 are ALL the daemon needs — no `voice_daemon.py`
+buys you (and items 1+2 are ALL the daemon needs — no `voice/wake_loop.py`
 edit). Items 3-6 are bespoke (UI cards + the per-provider tool/client
 surface): there's no clean way to fold them into deeper abstractions
 without baking provider kind everywhere, so the explicit per-provider
@@ -136,7 +136,7 @@ def active_transit(env: Mapping[str, str]) -> ActiveTransit:
 
     Takes only the env MAPPING (the daemon passes `os.environ`): each provider
     parses its OWN keys in `build_client(env)`, so this never needs the typed
-    `Config` and adding a provider/city needs no `jasper/config.py` edit.
+    `Config` and adding a provider/city needs no `jasper/voice/config.py` edit.
 
     A provider produces a client (and tools) only when its own config is
     set (its `build_client` returns None otherwise). Returns an

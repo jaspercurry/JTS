@@ -28,7 +28,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...config import Config
+from ...voice.config import Config
 from ...control.bootloop_guard_state import snapshot as _bootloop_guard_snapshot
 from jasper.platform._oom_adj import EXPECTED as _EXPECTED_OOM_ADJ
 from jasper.platform.memory_policy import (

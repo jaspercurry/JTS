@@ -26,9 +26,9 @@ from jasper.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
     VOICE_NOT_SET_UP_CUE_SLUG,
 )
-from jasper.config import VoiceConfigError, VoiceProviderNotConfigured
+from jasper.voice.config import VoiceConfigError, VoiceProviderNotConfigured
 from jasper.service_state.vad import SpeechVADSetupError
-from jasper.voice_daemon import (
+from jasper.voice.wake_loop import (
     VOICE_MIC_UNAVAILABLE_EXIT,
     VOICE_PROVIDER_NOT_CONFIGURED_EXIT,
     VOICE_STARTUP_CONFIG_ERROR_EXIT,
@@ -127,7 +127,7 @@ LOCAL_MIC_PRESENT_KEY = "JASPER_LOCAL_MIC_PRESENT"
 
 
 def _config_with(monkeypatch, **env) -> object:
-    from jasper.config import Config
+    from jasper.voice.config import Config
 
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
@@ -277,7 +277,7 @@ def test_boot_parks_keep_their_exit_code_and_cue_policy(
 ) -> None:
     daemon_main, spy = _parking_daemon(exc, monkeypatch)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -310,7 +310,7 @@ def test_a_park_cue_that_cannot_play_still_parks_with_the_same_code(
         connect_error=connect_error,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -332,7 +332,7 @@ def test_a_park_cue_interrupted_still_parks_with_the_same_code(
         cue_result=KeyboardInterrupt(),
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -354,7 +354,7 @@ def test_a_park_cue_with_no_cached_asset_is_named_play_failed(
         cue_result=False,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 

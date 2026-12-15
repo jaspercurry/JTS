@@ -136,7 +136,7 @@ openwakeword-onnx = [
 ]
 
 [project.scripts]
-jasper-voice = "jasper.voice_daemon:main"
+jasper-voice = "jasper.voice.daemon_main:main"
 jasper-doctor = "jasper.cli.doctor:main"
 jasper-control = "jasper.control.server:main"
 jasper-mux = "jasper.mux:main"
@@ -311,7 +311,7 @@ module = [
     "jasper.transit.providers.nyc_subway",
     "jasper.runtime.tts_playout",
     "jasper.voice.daemon_main",
-    "jasper.voice_daemon",
+    "jasper.voice.wake_loop",
     "jasper.web._common",
     "jasper.web.rooms_setup",
     "jasper.web.sound_active_speaker",
@@ -349,10 +349,10 @@ type = "layers"
 containers = ["jasper"]
 broken_contract_guidance = "A lower layer must not import a higher one, directly or through any chain. grimp counts function-local imports, so deferring the import does not fix it: move the fact into the module that owns it."
 layers = [
-  "mux : voice_daemon : cli : turntable : web",
+  "mux : cli : turntable : web",
   "runtime",
   "audio_control",
-  "aec : runtime_config : config",
+  "aec : runtime_config",
   "service_state",
   "dsp_control",
   "audio_routes : route_latency",

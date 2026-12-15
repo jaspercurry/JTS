@@ -63,8 +63,9 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
     "jasper/cli/doctor/audio_runtime_fanin.py": {
         "output", "pcm", "frames_written", "xrun_count",
         "inputs", "label", "input_buffer_frames",
-        "watchdog", "last_progress_age_ms",
     },
+    # work_loop_progress, shared by every fan-in reader
+    "jasper/platform/status_socket.py": {"watchdog", "last_progress_age_ms"},
 }
 
 
@@ -255,6 +256,8 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
     "jasper/control/grouping_supervisor.py": {"status": "outputd"},
     "jasper/cli/aec_init.py": {"status": "outputd"},
+    "jasper/platform/status_socket.py::work_loop_progress": {"status": "fanin"},
+    "jasper/platform/status_socket.py::outputd_backend": {"status": "outputd"},
     "jasper/control/state_aggregate.py::outputd_section": {"status": "outputd"},
 }
 
@@ -708,6 +711,7 @@ DASHBOARD_METRICS_CURRENT_KEYS = {
     "mem_total_mb", "temp_c", "throttled_now", "throttled_history",
     "fan_present", "fan_rpm", "fan_pwm", "disk_used_pct", "disk_total_gb",
     "uptime_sec", "net_rx_bytes", "net_tx_bytes", "per_core_cpu_pct",
+    "mem_tone", "mem_psi_tone", "disk_tone",
 }
 
 
