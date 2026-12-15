@@ -2,46 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared CamillaDSP YAML *emission* primitives — the single home for
-the leaf helpers that turn a value into a line of CamillaDSP config.
+"""Shared CamillaDSP YAML *emission* primitives: the leaf helpers that spell a
+gain, biquad, crossover, mixer or ``devices:`` block as CamillaDSP YAML.
 
-Why this module exists
-----------------------
-Two subsystems generate CamillaDSP configs today — sound-preference EQ
-(`jasper.sound.camilla_yaml`, which also composes live room correction) and
-active-speaker crossovers (`jasper.active_speaker.camilla_yaml`). A third,
-multi-room channel-split (`jasper.multiroom.channel_split`), consumed this
-module the same way until it was removed as dead code (Wave 1 cleanup,
-2026-08-25). Before this module existed, each had its own
-copy of `_fmt` and its own hand-rolled `Gain` / `Biquad` / `Mixer`
-emitters, so the CamillaDSP *format* (decimal places, field order,
-inline-flow style, the `BiquadCombo` Linkwitz-Riley spelling) was
-duplicated 3-4 ways. A CamillaDSP-syntax change meant editing every
-copy, and a new DSP feature re-derived the same primitives (which is
-how the multi-room crossover was first written as two cascaded `Biquad`
-sections instead of the canonical native `BiquadCombo`).
-
-This module is the **format contract**, plus the one ``devices:`` block,
-whose ``volume_limit`` is fixed at :data:`DEFAULT_VOLUME_LIMIT_DB`. It owns *how* a
-gain/biquad/crossover/mixer is spelled in YAML. It does NOT own *what*
-config to build — the per-channel chains, gain-staging policy, PEQ
-design, crossover regions, and channel routing stay in each subsystem's
-emitter, where they belong. Keep that line crisp: leaf primitives here,
-config assembly there.
-
-Conventions preserved from the prior hand-rolled emitters (changing
-them would re-format every generated config, so they are load-bearing):
-
-  - 4-decimal floats via :func:`fmt` (``f"{v:.4f}"``).
-  - 2-space indent per level; filter/mixer bodies sit under a
-    ``filters:`` / ``mixers:`` map at column 0.
-  - `Gain`/source params on one inline-flow line; `Biquad` /
-    `BiquadCombo` params as a nested block.
-  - Filter emitters return ``list[str]`` (callers ``extend`` a line
-    buffer); :func:`emit_mixer` returns a joined ``str`` block.
-
-Import-cheap on purpose (stdlib only): socket-activated web surfaces
-build/inspect CamillaDSP YAML without dragging NumPy/SciPy in.
+Owns *how* a value is spelled (4-decimal floats, 2-space indent, inline-flow
+``Gain``, nested ``Biquad``/``BiquadCombo``); changing it re-formats every
+generated config. Config assembly stays in each subsystem's emitter.
+``devices.volume_limit`` is fixed at :data:`DEFAULT_VOLUME_LIMIT_DB`.
+Stdlib only, so socket-activated web surfaces stay import-cheap.
 """
 from __future__ import annotations
 

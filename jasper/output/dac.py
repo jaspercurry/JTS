@@ -427,7 +427,7 @@ HIFIBERRY_DAC8X = DacProfile(
     latency_floor=LatencyFloor(
         outputd_dac_buffer_frames=256,
     ),
-    # Hardware evidence: `aplay --dump-hw-params` on jts3 — Studio silicon
+    # Hardware evidence: `aplay --dump-hw-params` on a lab speaker — Studio silicon
     # under this base overlay/driver — reports FORMAT
     # S16_LE/S24_LE/S32_LE at rates up to 192 kHz, and a raw `hw:` S32_LE
     # 2ch open succeeded with a clean recovery. The DAC8x uses four
