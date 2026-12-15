@@ -721,7 +721,7 @@ def test_rust_low_memory_build_can_be_forced_for_recovery(tmp_path: Path):
 
 def test_follower_role_plan_hands_sources_to_canonical_owner():
     """Grouping owns Snapcast state and one blocking source handoff."""
-    from jasper.multiroom.config import (
+    from jasper.grouping.config import (
         DEFAULT_BUFFER_MS,
         DEFAULT_CODEC,
         GroupingConfig,

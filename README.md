@@ -133,6 +133,7 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
   output/             DAC registry, HAT EEPROM, output topology, speaker layout
   audio_hardware/     Output probe, topology runtime and audio-hardware reconcilers
   multiroom/          Speaker grouping (bonds): leader, followers, rings, snapcast config
+  grouping/           Grouping facts: config reader, snapcast FIFO path, member config, effective role
   transit/            Transit providers: registry, subway, bus, bike-share, geocoding
   cues/               Pre-rendered audio cues played when a wake would otherwise fail silently
   peering/            Multi-speaker wake arbitration: one speaker answers

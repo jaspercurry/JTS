@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.multiroom.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, load_config
+from jasper.grouping.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, load_config
 from jasper.multiroom.state import (
     GROUPING_READINESS_KEY,
     GROUPING_RESPONSE_KEY,
@@ -544,7 +544,7 @@ def test_leader_with_pipe_wired_config_is_ok(tmp_path, monkeypatch):
     """The Increment 5 happy path end-to-end through PRODUCTION wiring:
     statefile -> active config -> pipe scan -> ok. The active config is a
     REAL emit_sound_config artifact (emitter/scanner drift fails here)."""
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import SoundProfile
 

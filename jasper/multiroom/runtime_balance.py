@@ -24,8 +24,8 @@ from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET
 from jasper.platform.uds import daemon_command
 
 from jasper.platform.env_load import GROUPING_ENV_FILE
-from . import config
-from .config import (
+from jasper.grouping import config
+from jasper.grouping.config import (
     GroupingConfig,
     TRIM_DB_MAX,
     TRIM_DB_MIN,

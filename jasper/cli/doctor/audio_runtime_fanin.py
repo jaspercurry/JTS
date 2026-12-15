@@ -643,7 +643,7 @@ def check_fanin_coupling() -> CheckResult:
         RING_PLAYBACK_DEVICE,
         ring_active_endpoint_armed,
     )
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     label = "fan-in coupling"
     active_path = evidence.camilla_config_path()

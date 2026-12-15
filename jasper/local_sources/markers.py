@@ -16,8 +16,8 @@ from pathlib import Path
 
 from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import Source
-from ..multiroom.config import load_config
-from ..multiroom.effective_role import (
+from ..grouping.config import load_config
+from ..grouping.effective_role import (
     effective_local_sources_park_reason,
     read_effective_role_status,
 )

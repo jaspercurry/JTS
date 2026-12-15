@@ -13,10 +13,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .config import SNAP_STREAM_ID, GroupingConfig
+from jasper.grouping.config import SNAP_STREAM_ID, GroupingConfig
 from .dac_content_ring import DAC_CONTENT_RING_PCM
 from .grouping_ring import GROUPING_RING_PCM
-from .snapfifo import SNAPFIFO
+from jasper.grouping.snapfifo import SNAPFIFO
 
 # ---------- Unit names plan() decides ----------
 

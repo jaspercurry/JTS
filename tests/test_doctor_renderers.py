@@ -955,7 +955,7 @@ def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
     """The dumb-follower profile deliberately stops the renderer stack —
     every liveness check for a parked unit must read ok/'parked', never
     fail against intended state."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     monkeypatch.setattr(
         mr_config,
         "load_config",
@@ -981,7 +981,7 @@ def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
 def test_renderer_checks_probe_normally_when_solo(monkeypatch):
     """The parked skip must vanish on a solo speaker — a dead librespot
     is a real failure there. (Fail-open contract of the predicate.)"""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     monkeypatch.setattr(
         mr_config,
         "load_config",
@@ -1120,7 +1120,7 @@ def test_voice_aec_checks_read_parked_on_bonded_follower(monkeypatch):
     """PR-B: voice + the AEC stack park on a bonded follower — the
     bridge/mic liveness checks must read parked, never fail against
     intended state."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     from jasper.cli.doctor import aec as adoc
     from jasper.cli.doctor import audio as audoc
 

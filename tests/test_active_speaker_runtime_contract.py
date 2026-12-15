@@ -1688,7 +1688,7 @@ def test_stereo_flat_graph_verdict_is_untouched_by_the_fold_proof() -> None:
 
 def test_bonded_leader_pipe_config_on_a_mono_box_stays_exempt() -> None:
     """Bonding must not trip the fold demand."""
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
 
     text = emit_sound_config(

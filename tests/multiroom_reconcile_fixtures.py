@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from jasper.multiroom import reconcile as reconcile_mod
-from jasper.multiroom.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
+from jasper.grouping.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
 
 
 # ---------- config builders ----------
@@ -149,7 +149,7 @@ def _patch_main_io(monkeypatch, tmp_path, cfg):
         "_systemctl_unit_state",
         lambda _query, _unit: False,
     )
-    monkeypatch.setattr("jasper.multiroom.config.load_config", lambda *a, **k: cfg)
+    monkeypatch.setattr("jasper.grouping.config.load_config", lambda *a, **k: cfg)
     # Snapcast provisioning (main() calls it for any enabled bond): default to a
     # present no-op so these tests never shell out to apt. The provisioning tests
     # override it. main() from-imports it, so patch the provision module attr.

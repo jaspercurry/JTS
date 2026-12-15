@@ -81,7 +81,7 @@ from jasper.fanin.coupling import (
     dac_content_lane_marker_armed,
     outputd_content_is_central_ring,
 )
-from jasper.multiroom import config as grouping_config
+from jasper.grouping import config as grouping_config
 from jasper.output.classify import load_state as load_output_hardware_state
 from jasper.platform.json_fields import json_fingerprint, sha256_file
 from jasper.route.transport_coherence import (

@@ -28,7 +28,7 @@ from ._shared import (
 )
 
 if TYPE_CHECKING:
-    from ...multiroom.config import GroupingConfig
+    from ...grouping.config import GroupingConfig
 
 REASON_GROUPING_OFF = "grouping_off"
 REASON_GROUPING_STATE_UNREADABLE = "grouping_state_unreadable"
@@ -154,7 +154,7 @@ def _compute_grouping_runtime(cfg: GroupingConfig) -> dict:
     """The one runtime-health derivation both grouping checks need: the
     snap-unit batch, the leader's stream-client probe, and
     :func:`derive_grouping_runtime` itself, run once per doctor run."""
-    from ...multiroom.config import SNAP_STREAM_ID
+    from ...grouping.config import SNAP_STREAM_ID
     from ...multiroom.leader_config import active_leader_pipe_path
     from ...multiroom.reconcile_plan import plan
     from ...multiroom.snapcast_rpc import read_stream_clients
@@ -526,7 +526,7 @@ def check_grouping_rate_adjust() -> CheckResult:
     (stale → still rate_adjust on; the reconciler regenerates on bond
     form, so a warn here means that apply failed — check its journal)."""
     from jasper.platform.paths import camilla_statefile
-    from ...multiroom.config import is_active_member
+    from ...grouping.config import is_active_member
     from ...multiroom.grouping_env import is_active_speaker_box
     from .correction import (
         REASON_CAMILLA_CONFIG_MISSING,
@@ -653,9 +653,9 @@ def check_grouping_leader_pipe() -> CheckResult:
     that timing fact moot, so it only rides an ``ok`` verdict.
     """
     from jasper.platform.paths import camilla_statefile
-    from ...multiroom.config import is_active_leader
+    from ...grouping.config import is_active_leader
     from jasper.camilla.config_contract import playback_is_pipe
-    from ...multiroom.snapfifo import SNAPFIFO
+    from ...grouping.snapfifo import SNAPFIFO
     from .correction import (
         REASON_CAMILLA_CONFIG_MISSING,
         REASON_CAMILLA_CONFIG_UNREADABLE,
@@ -775,7 +775,7 @@ def check_grouping_channel_pick() -> CheckResult:
         OUTPUTD_GROUPING_ENV_FILE,
     )
     from jasper.fanin.coupling import dac_content_lane_marker_armed
-    from ...multiroom.config import is_active_member
+    from ...grouping.config import is_active_member
     from ...multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
     from ...multiroom.grouping_env import (
         LANE_REFUSED_ACTIVE_ENDPOINT,
@@ -884,7 +884,7 @@ def check_grouping_tts_lane() -> CheckResult:
     voice socket, voice park flag, and outputd TTS server state agree."""
     # lazy: tests patch env_load.OUTPUTD_GROUPING_ENV_FILE / VOICE_GROUPING_ENV_FILE at call time
     from jasper.platform.env_load import OUTPUTD_GROUPING_ENV_FILE, VOICE_GROUPING_ENV_FILE
-    from ...multiroom.config import is_active_member
+    from ...grouping.config import is_active_member
     from ...multiroom.grouping_env import output_topology_state
     from ...multiroom.tts_route import (
         VOICE_PARK_ENV,
@@ -1048,7 +1048,7 @@ def check_grouping_pair_channels() -> CheckResult:
     mDNS discovery) — one GET of the leader's /grouping, compared against
     our own channel. Remediation is one tap: /rooms Swap repairs a
     same-channel pair to left/right."""
-    from ...multiroom.config import is_active_member
+    from ...grouping.config import is_active_member
 
     label = "grouping: pair channels"
     cfg = evidence.grouping_config()
@@ -1115,7 +1115,7 @@ def check_grouping_household_credential() -> CheckResult:
     not-yet-paired), so it reads ``ok``. Strictly secret-free — it reports only
     whether the file is present, never reads or echoes the value."""
     from ...control import household_credential
-    from ...multiroom.config import is_active_member
+    from ...grouping.config import is_active_member
 
     label = "grouping: household credential"
     cfg = evidence.grouping_config()
@@ -1159,7 +1159,7 @@ def check_crossover_unit_installed() -> CheckResult:
 
     A missing or unparseable unit on an active leader is a real gap (the
     reconciler PR would have nothing to arm), so it warns."""
-    from ...multiroom.config import is_active_leader
+    from ...grouping.config import is_active_leader
     from jasper.output.topology import OutputTopologyError
 
     label = "grouping: crossover unit"

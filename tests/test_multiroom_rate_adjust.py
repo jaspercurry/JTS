@@ -19,7 +19,7 @@ from jasper.cli.doctor import grouping as doctor_grouping
 from jasper.cli.doctor._evidence import evidence
 
 from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
-from jasper.multiroom.config import (
+from jasper.grouping.config import (
     GroupingConfig,
     is_active_member,
 )
@@ -94,8 +94,8 @@ def test_member_camilla_kwargs_carries_only_the_leaders_pipe(cfg, expects_pipe):
     program to snapserver's pipe whatever channel it is assigned — the pipe
     carries BOTH channels and members pick theirs downstream in outputd's
     ChannelPick."""
-    from jasper.multiroom.member_config import member_camilla_kwargs
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.member_config import member_camilla_kwargs
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     kw = member_camilla_kwargs(cfg)
 
@@ -103,7 +103,7 @@ def test_member_camilla_kwargs_carries_only_the_leaders_pipe(cfg, expects_pipe):
 
 
 def test_member_camilla_kwargs_active_leader_preserves_channel_delays():
-    from jasper.multiroom.member_config import member_camilla_kwargs
+    from jasper.grouping.member_config import member_camilla_kwargs
 
     kw = member_camilla_kwargs(
         _cfg(
@@ -122,11 +122,11 @@ def test_member_camilla_kwargs_active_leader_preserves_channel_delays():
 
 def test_member_camilla_kwargs_resolves_config_at_call_time(monkeypatch):
     """Regression for #1270. member_config must resolve ``load_config`` /
-    ``is_active_leader`` through ``jasper.multiroom.config`` at CALL time, not
+    ``is_active_leader`` through ``jasper.grouping.config`` at CALL time, not
     capture them via ``from .config import ...`` at import time.
     """
-    import jasper.multiroom.config as cfgmod
-    from jasper.multiroom.member_config import member_camilla_kwargs
+    import jasper.grouping.config as cfgmod
+    from jasper.grouping.member_config import member_camilla_kwargs
 
     sentinel = object()
     seen = {}
@@ -189,7 +189,7 @@ def _stub_active_box(monkeypatch, active: bool):
 
 
 def test_doctor_check_skips_when_no_local_camilla_is_in_the_chain(monkeypatch):
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
 
     _stub_active_box(monkeypatch, False)
@@ -212,7 +212,7 @@ def test_doctor_check_skips_when_no_local_camilla_is_in_the_chain(monkeypatch):
 def test_doctor_check_covers_the_active_follower(monkeypatch, tmp_path):
     """The widening: inv-5 is not leader-only."""
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
 
     _stub_active_box(monkeypatch, True)
@@ -247,7 +247,7 @@ def test_doctor_check_does_not_warn_on_a_dumb_follower(monkeypatch, tmp_path):
     See ADR-0100.
     """
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
 
     dumb_follower = _cfg(enabled=True, role="follower", channel="right",
@@ -275,7 +275,7 @@ def test_doctor_check_will_not_claim_rate_adjust_off_it_cannot_read(
     with no key reported ok "rate_adjust off", a claim the file does not
     support."""
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
 
     monkeypatch.setattr(
@@ -321,7 +321,7 @@ def test_doctor_backstops_on_an_unreadable_active_config(
     reader (correction.active_camilla_config_path)."""
     import jasper.cli.doctor.correction as corrmod
     import jasper.cli.doctor.grouping as groupmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
 
     monkeypatch.setattr(
         cfgmod, "load_config",
@@ -349,7 +349,7 @@ def test_doctor_backstops_on_an_unreadable_active_config(
 
 def test_doctor_check_warns_active_leader_with_rate_adjust_on(monkeypatch, tmp_path):
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     monkeypatch.setattr(
         cfgmod, "load_config",
         lambda *a, **k: _cfg(enabled=True, role="leader", channel="left", bond_id="b"),
@@ -371,7 +371,7 @@ def test_doctor_check_warns_active_leader_with_rate_adjust_on(monkeypatch, tmp_p
 
 def test_doctor_check_ok_active_leader_rate_adjust_off(monkeypatch, tmp_path):
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     monkeypatch.setattr(
         cfgmod, "load_config",
         lambda *a, **k: _cfg(enabled=True, role="leader", channel="left", bond_id="b"),
@@ -402,9 +402,9 @@ def test_leader_pipe_check_warns_on_solo_config_and_passes_on_emitted_pipe(
     by emit_sound_config with the policy kwargs — if the emitter's playback
     shape ever drifts from the doctor's scanner, this fails."""
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_leader_pipe
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
@@ -437,7 +437,7 @@ def test_leader_pipe_check_warns_on_solo_config_and_passes_on_emitted_pipe(
 
 
 def test_leader_pipe_check_skips_non_leaders(monkeypatch):
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_leader_pipe
     monkeypatch.setattr(
         cfgmod, "load_config",
@@ -454,7 +454,7 @@ def _channel_pick_check(
     topology_state=None,
 ):
     import jasper.cli.doctor.grouping as groupmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     monkeypatch.setattr(cfgmod, "load_config", lambda *a, **k: cfg)
     if env_text is not None:
         env_path.write_text(env_text)
@@ -646,7 +646,7 @@ def _tts_lane_check(
     outputd_unreadable=False,
 ):
     import jasper.cli.doctor.grouping as groupmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     import jasper.multiroom.grouping_env as gemod
     monkeypatch.setattr(cfgmod, "load_config", lambda *a, **k: cfg)
     voice_path = "/nonexistent/grouping-voice.env"
@@ -954,7 +954,7 @@ def test_outputd_grouping_env_arms_tts_socket_with_the_lane():
 def _pair_channels_check(monkeypatch, *, cfg, leader_payload=None,
                          leader_error=None):
     import jasper.cli.doctor.grouping as groupmod  # noqa: F401 — import side
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_pair_channels
     from jasper.platform import control_client
 

@@ -35,7 +35,7 @@ import jasper.sound.profile as sound_profile_mod
 import jasper.sound.settings as sound_settings_mod
 from jasper.multiroom import active_leader_config as alc
 from jasper.multiroom import follower_config as fc
-from jasper.multiroom.config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from jasper.sound.profile import SoundProfile
 from tests.test_bass_extension_dynamic import _descriptor
 
@@ -150,7 +150,7 @@ def test_precheck_emits_reproves_both_configs(monkeypatch, tmp_path) -> None:
         GROUPING_RING_FORMAT,
         GROUPING_RING_PCM,
     )
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     topology = _dual_apple_topology()
     draft = _draft(topology)
@@ -205,7 +205,7 @@ def test_leader_bake_captures_ring_a_and_keeps_the_snapfifo_sink(
     is STILL the snapfifo `File`, never Ring B."""
     from jasper.fanin.coupling import RING_CAPTURE_DEVICE
     from jasper.route.ring_wire import resolve_ring_wire
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     topology = _dual_apple_topology()
     draft = _draft(topology)

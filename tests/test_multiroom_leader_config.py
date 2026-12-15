@@ -65,7 +65,7 @@ def test_is_pipe_config_distinguishes_pipe_from_solo(tmp_path):
     """The content check both stash guards share, against REAL emitted
     configs (emitter/scanner drift fails here)."""
     from jasper.multiroom.leader_config import _is_pipe_config
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
@@ -99,7 +99,7 @@ def test_is_pipe_config_distinguishes_pipe_from_solo(tmp_path):
     ('  playback:\n    type: Alsa\n    device: "jts_ring_playback"\n', False),
 ])
 def test_playback_is_pipe_keys_on_type_and_exact_filename(playback, expected):
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     text = "devices:\n" + (playback % {"fifo": SNAPFIFO})
     assert playback_is_pipe(text, SNAPFIFO) is expected
@@ -108,7 +108,7 @@ def test_playback_is_pipe_keys_on_type_and_exact_filename(playback, expected):
 def test_playback_is_pipe_fails_closed_on_a_duplicated_devices_key():
     """An ambiguous config yields no devices subset at all, so the pipe
     answer is False rather than a guess."""
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     one = f'devices:\n  playback:\n    type: File\n    filename: "{SNAPFIFO}"\n'
     assert playback_is_pipe(one, SNAPFIFO) is True
@@ -135,7 +135,7 @@ async def test_apply_bonded_leader_refuses_active_config(tmp_path, monkeypatch):
     — never silently rewrite it into the stereo pipe (which would drop the
     crossover/limiter/HP)."""
     from jasper.multiroom import leader_config
-    from jasper.multiroom.config import GroupingConfig
+    from jasper.grouping.config import GroupingConfig
     from jasper.sound.graph_carrier import CarrierCannotHostEq
     from tests.test_active_speaker_runtime_contract import _active_baseline_yaml
 

@@ -574,8 +574,8 @@ async def test_broker_refusal_does_not_count_as_restart(caplog, monkeypatch):
 
 
 def test_refused_follower_solo_fallback_keeps_airplay_supervision(monkeypatch):
-    from jasper.multiroom.config import GroupingConfig
-    from jasper.multiroom.effective_role import grouping_request_fingerprint
+    from jasper.grouping.config import GroupingConfig
+    from jasper.grouping.effective_role import grouping_request_fingerprint
 
     cfg = GroupingConfig(
         enabled=True,
@@ -587,14 +587,14 @@ def test_refused_follower_solo_fallback_keeps_airplay_supervision(monkeypatch):
         codec="flac",
         error=None,
     )
-    monkeypatch.setattr("jasper.multiroom.config.load_config", lambda: cfg)
+    monkeypatch.setattr("jasper.grouping.config.load_config", lambda: cfg)
     boot_id = "11111111-1111-4111-8111-111111111111"
     monkeypatch.setattr(
-        "jasper.multiroom.effective_role.read_current_boot_id",
+        "jasper.grouping.effective_role.read_current_boot_id",
         lambda: boot_id,
     )
     monkeypatch.setattr(
-        "jasper.multiroom.effective_role.read_effective_role_status",
+        "jasper.grouping.effective_role.read_effective_role_status",
         lambda: {
             "requested_fingerprint": grouping_request_fingerprint(cfg),
             "local_sources_allowed": True,

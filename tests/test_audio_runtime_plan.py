@@ -540,7 +540,7 @@ def test_capture_half_is_one_owner_shared_by_both_sink_owning_callers():
 
 
 def _grouping_cfg(**kw):
-    from jasper.multiroom.config import GroupingConfig
+    from jasper.grouping.config import GroupingConfig
 
     base = dict(
         enabled=False,
@@ -616,7 +616,7 @@ def _t5_decision(cfg, active_endpoint: bool, flat_output_allowed: bool):
 def test_t5_cells_are_reachable():
     """Guard the table itself: every row must be a state the system can be in."""
     from jasper.active_speaker import output_contract as oc
-    from jasper.multiroom.config import is_active_member
+    from jasper.grouping.config import is_active_member
 
     for label, cfg, endpoint, flat, _expected in _T5_CELLS:
         # (1) an active endpoint is an active MEMBER on an active box.

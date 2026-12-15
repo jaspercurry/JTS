@@ -18,7 +18,7 @@ from typing import Any, Mapping
 from jasper.platform.json_fields import as_mapping
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict
-from jasper.multiroom.config import is_active_member, load_config
+from jasper.grouping.config import is_active_member, load_config
 
 from .candidate_bank import load_applied_candidate
 from .crossover_contract import crossover_snapshot_state
