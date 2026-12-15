@@ -672,8 +672,8 @@ def _park(code: int, reason: str, detail: str) -> int:
 def main() -> int:
     configure_logging()
     # Log flight recorder + runtime debug toggle. See
-    # jasper/runtime/flight_recorder.py.
-    from jasper.runtime import flight_recorder
+    # jasper/platform/flight_recorder.py.
+    from jasper.platform import flight_recorder
     flight_recorder.install("aec")
     config = BridgeConfig.from_env()
     reference_endpoint = (

@@ -23,7 +23,7 @@ from jasper.platform.log_event import log_event
 if TYPE_CHECKING:
     from jasper.runtime.google_routes import GoogleRoutesClient
 
-from jasper.runtime import flight_recorder
+from jasper.platform import flight_recorder
 from .. import transit
 from jasper.runtime.mic_capture import InputDeviceUnavailable, make_mic_capture
 from jasper.runtime.tts_playout import TtsPlayout
@@ -964,7 +964,7 @@ async def run() -> None:
     cfg = Config.from_env()
     configure_logging()
     # DEBUG for the in-RAM ring, INFO for the journal, plus the /system
-    # Debug card toggle. See jasper/runtime/flight_recorder.py.
+    # Debug card toggle. See jasper/platform/flight_recorder.py.
     flight_recorder.install("voice")
     speech_policy = _log_speech_input_policy(cfg)
     pricing, pricing_overrides = _resolve_pricing(cfg)

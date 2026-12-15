@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from jasper.audio_control.audio_buffer import AudioBuffer, InputFrame
-from jasper.playback_state.dsp_numpy import resample_poly
+from jasper.platform.dsp_numpy import resample_poly
 from jasper.audio_control.mic_presence import read_mic_presence
 from jasper.service_state import wake_ports
 

@@ -403,7 +403,7 @@ type = "layers"
 containers = ["jasper.audio_control"]
 exhaustive = true
 layers = [
-  "audio_buffer : audio_runtime_plan : audio_validation_hardware_checks : debug_mode : mic_presence : volume_observers",
+  "audio_buffer : audio_runtime_plan : audio_validation_hardware_checks : mic_presence : volume_observers",
   "audio_validation_readiness : transport_coherence : volume_process",
   "audio_validation_probes : camilla : ring_assets : volume_coordinator",
   "assistant_volume : renderer : volume_echo : volume_handoff : volume_measurement_gate : volume_push_sources : volume_reconcile",
@@ -442,6 +442,6 @@ type = "layers"
 containers = ["jasper.platform"]
 exhaustive = true
 layers = [
-  "logging_setup : boot_id",
-  "atomic_io : backoff : biquad : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : volume_latch : watchdog",
+  "flight_recorder : logging_setup : boot_id",
+  "atomic_io : backoff : biquad : debug_mode : dsp_numpy : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : volume_latch : watchdog",
 ]
