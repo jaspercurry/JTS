@@ -28,8 +28,8 @@ async def serve(
     JSON object terminated by `\\n`.
 
     Commands:
-        START [source]      → manual_session_start  (long-press begin)
-        END                 → manual_session_end    (long-press release)
+        START [source]      → manual_sessions.start (long-press begin)
+        END                 → manual_sessions.end   (long-press release)
         STATUS              → session_status        (diagnostic snapshot)
         CUE_PLAY <slug>     → play a registered audio cue through the
                               daemon's fan-in-backed TtsPlayout. Routed
@@ -69,10 +69,10 @@ async def serve(
             result: dict[str, object]
             if cmd == "START":
                 result = {
-                    "result": await wake_loop.manual_session_start(arg or None),
+                    "result": await wake_loop.manual_sessions.start(arg or None),
                 }
             elif cmd == "END":
-                result = {"result": await wake_loop.manual_session_end()}
+                result = {"result": await wake_loop.manual_sessions.end()}
             elif cmd == "STATUS":
                 result = wake_loop.session_status()
             elif cmd == "CUE_PLAY":
@@ -82,9 +82,9 @@ async def serve(
             elif cmd == "MEASURE_RESUME":
                 result = {"result": await wake_loop.measurement_hold.resume()}
             elif cmd == "MUTE":
-                result = {"result": await wake_loop.mute_mic()}
+                result = {"result": await wake_loop.input_gate.mute()}
             elif cmd == "UNMUTE":
-                result = {"result": await wake_loop.unmute_mic()}
+                result = {"result": await wake_loop.input_gate.unmute()}
             else:
                 result = {"result": "UNKNOWN", "command": cmd}
             writer.write((json.dumps(result) + "\n").encode("utf-8"))
