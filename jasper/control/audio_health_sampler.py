@@ -15,13 +15,13 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.output.classify import load_state as load_output_hardware_state
 from ..platform import wire
 from ..platform.log_event import log_event
-from ..platform.status_socket import OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, read_status_socket_or_none
+from ..platform.status_socket import read_outputd_status
 from ..platform.uds import mux_socket_command
 from jasper.local_sources.source_intent import read_source_intents
 from jasper.local_sources.music_sources import Source
@@ -57,20 +57,6 @@ logger = logging.getLogger(__name__)
 
 ROUTE_INTERVAL_SEC = 60.0
 LOCAL_STATUS_TIMEOUT_SEC = 1.0
-
-
-def _read_local_status(
-    socket_path: str = OUTPUTD_STATUS_SOCKET,
-    timeout_sec: float = LOCAL_STATUS_TIMEOUT_SEC,
-    max_bytes: int = STATUS_MAX_BYTES,
-) -> OutputdStatus | None:
-    """Read outputd's STATUS response, byte/time bounded and fail-soft."""
-    return cast("OutputdStatus | None", read_status_socket_or_none(
-        socket_path,
-        timeout=timeout_sec,
-        max_bytes=max_bytes,
-        event="audio_health.local_status_unavailable",
-    ))
 
 
 def _read_mux_status() -> dict[str, Any]:
@@ -143,7 +129,7 @@ class AudioHealthSampler:
             camilla_port=camilla_port,
             time_fn=time_fn,
         )
-        self._outputd_probe = outputd_probe or _read_local_status
+        self._outputd_probe = outputd_probe or read_outputd_status
         self._mux_probe = mux_probe or _read_mux_status
         self._route_probe = route_probe or read_route_claim
         self._service_probe = service_probe

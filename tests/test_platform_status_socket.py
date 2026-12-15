@@ -13,8 +13,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from jasper.audio_validation import probes as audio_validation_probes
-from jasper.control import audio_health_sampler
 from jasper.fanin.status import read_fanin_status
 from jasper.platform import status_socket
 from tests._socket_paths import short_socket_path_fixture as _short_sock_path_fixture
@@ -83,14 +81,25 @@ def test_read_status_socket_or_none_returns_object(short_sock_path):
     assert result == payload
 
 
-def test_read_status_socket_or_none_fails_soft_when_absent(tmp_path, caplog):
-    with caplog.at_level("DEBUG"):
-        result = status_socket.read_status_socket_or_none(
-            str(tmp_path / "nope.sock"), timeout=1.0, event="test.socket_unavailable"
+@pytest.mark.parametrize("case", ["good", "missing", "timeout", "bad_json", "not_object"])
+def test_read_outputd_status_returns_the_reply_or_none(monkeypatch, tmp_path, caplog, case):
+    if case != "missing":
+        fake = FakeStatusSocket(
+            payload={"good": b'{"backend":"alsa"}', "bad_json": b"x", "not_object": b"[]"}.get(case, b""),
+            recv_error=TimeoutError() if case == "timeout" else None,
         )
+        monkeypatch.setattr(socket, "socket", lambda *a, **kw: fake)
 
-    assert result is None
-    assert any(rec.jasper_event == "test.socket_unavailable" for rec in caplog.records)
+    with caplog.at_level("DEBUG"):
+        result = status_socket.read_outputd_status(str(tmp_path / "nope.sock"))
+
+    events = [getattr(rec, "jasper_event", None) for rec in caplog.records]
+    if case == "good":
+        assert result == {"backend": "alsa"}
+        assert events == []
+    else:
+        assert result is None
+        assert events == ["status_socket.unavailable"]
 
 
 def test_canonical_socket_paths_match_daemon_conventions():
@@ -209,10 +218,6 @@ _DRIBBLE_TIMEOUT_SEC = 0.3
 _DRIBBLE_WALL_SLACK_SEC = 2.0
 
 
-def _call_audio_validation(sock_path: Path) -> dict | None:
-    return audio_validation_probes.query_outputd_status(sock_path, timeout=_DRIBBLE_TIMEOUT_SEC)
-
-
 def _run_on_daemon_thread(call, sock_path: Path, *, join_timeout: float):
     box: list[object] = []
     thread = threading.Thread(target=lambda: box.append(call(sock_path)), daemon=True)
@@ -226,11 +231,10 @@ def _run_on_daemon_thread(call, sock_path: Path, *, join_timeout: float):
 @pytest.mark.parametrize(
     "label, call",
     [
-        ("audio_validation_probes.query_outputd_status", _call_audio_validation),
-        ("fanin.read_fanin_status", lambda path: read_fanin_status(
-            str(path), timeout_sec=_DRIBBLE_TIMEOUT_SEC,
+        ("status_socket.read_outputd_status", lambda path: status_socket.read_outputd_status(
+            str(path), timeout=_DRIBBLE_TIMEOUT_SEC,
         )),
-        ("audio_health_sampler._read_local_status", lambda path: audio_health_sampler._read_local_status(
+        ("fanin.read_fanin_status", lambda path: read_fanin_status(
             str(path), timeout_sec=_DRIBBLE_TIMEOUT_SEC,
         )),
     ],
@@ -250,21 +254,18 @@ def test_converged_caller_bounds_a_dribbling_status_server(label, call):
     assert result is None, f"{label} should fall through to None, not a partial reply"
 
 
-@pytest.mark.parametrize("consumer", [
-    read_fanin_status, audio_health_sampler._read_local_status,
-])
 @pytest.mark.parametrize("body, expected", [(b"{}", {}), (b"{} ", None), (b"[]", None), (b"x", None)])
-def test_converged_consumers_keep_limits_and_failure_policy(monkeypatch, consumer, body, expected):
+def test_fanin_reader_keeps_limits_and_failure_policy(monkeypatch, body, expected):
     fake = FakeStatusSocket(chunks=[body[:1], body[1:], b""])
     monkeypatch.setattr(socket, "socket", lambda *a, **kw: fake)
 
-    assert consumer("/run/test.sock", max_bytes=2) == expected
+    assert read_fanin_status("/run/test.sock", max_bytes=2) == expected
     assert fake.closed is True
 
 
 @pytest.mark.parametrize("consumer, cap", [
     (read_fanin_status, 64 * 1024),
-    (audio_health_sampler._read_local_status, 1024 * 1024),
+    (status_socket.read_outputd_status, 1024 * 1024),
     (status_socket.read_status_socket, 1024 * 1024),
 ])
 @pytest.mark.parametrize("extra_bytes", [0, 1])
