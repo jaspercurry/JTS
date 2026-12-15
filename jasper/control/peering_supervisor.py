@@ -40,7 +40,7 @@ _PEERING_RETRY_JITTER_SEC = 3.0
 async def _run_peering(shutdown: asyncio.Event) -> None:
     """Own the peering daemon until `shutdown` is set by stop_peering_daemon."""
     global _peering_task
-    from ..peering import load_config  # lazy: import cost off the startup path; test patch boundary (tests/test_control_server.py)
+    from ..peering.config import load_config  # lazy: import cost off the startup path; test patch boundary (tests/test_control_server.py)
     from ..peering.daemon import PeeringDaemon  # lazy: import cost off the startup path; test patch boundary (tests/test_control_server.py)
 
     daemon = PeeringDaemon(load_config())

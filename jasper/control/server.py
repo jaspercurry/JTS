@@ -60,15 +60,13 @@ from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.watchdog import Heartbeat
 from .audio_incidents import IncidentStore
 from .ha_status_cache import HomeAssistantStatusCache
-from .handlers import (
-    AecRoutes,
-    GroupingRoutes,
-    MeasurementRoutes,
-    PeeringRoutes,
-    SystemRoutes,
-    VoiceRoutes,
-    VolumeRoutes,
-)
+from .handlers.aec import AecRoutes
+from .handlers.grouping import GroupingRoutes
+from .handlers.measurement import MeasurementRoutes
+from .handlers.peering import PeeringRoutes
+from .handlers.system import SystemRoutes
+from .handlers.voice import VoiceRoutes
+from .handlers.volume import VolumeRoutes
 from .peering_supervisor import start_peering_daemon_if_enabled, stop_peering_daemon
 from .single_flight import SingleFlightTTLCache
 from ..platform.uds import (
