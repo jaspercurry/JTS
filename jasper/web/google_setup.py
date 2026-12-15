@@ -29,7 +29,7 @@ from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
-from jasper.local_sources.spotify_accounts import ACCOUNT_NAME_PATTERN, valid_account_name
+from jasper.platform.account_registry import ACCOUNT_NAME_PATTERN, valid_account_name
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import GOOGLE_CREDENTIALS_ENV_PATH as CREDS_FILE

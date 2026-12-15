@@ -45,13 +45,12 @@ from typing import Any
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from jasper.platform.env_load import SPOTIFY_CREDENTIALS_ENV_PATH
+from jasper.platform.account_registry import ACCOUNT_NAME_PATTERN, valid_account_name
 from jasper.local_sources.spotify_accounts import (
-    ACCOUNT_NAME_PATTERN,
     Account,
     Registry,
     build_cache_handler,
     default_cache_path_for,
-    valid_account_name,
 )
 from jasper.local_sources.spotify_router import (
     ACCOUNT_NEEDS_OAUTH,
