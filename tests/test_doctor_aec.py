@@ -6,7 +6,6 @@
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -275,11 +274,6 @@ def test_check_aec_output_health_skips_when_bridge_not_running(monkeypatch):
 
     assert result.status == "skipped"
     assert result.reason == aec.REASON_BRIDGE_OUTPUT_BRIDGE_NOT_RUNNING
-
-
-def _fake_journalctl_failure() -> SimpleNamespace:
-    """A failed ``journalctl`` invocation: non-zero exit, no stdout."""
-    return SimpleNamespace(returncode=1, stdout="", stderr="journalctl: failed")
 
 
 def _no_subprocess(*_args, **_kwargs):
@@ -996,7 +990,7 @@ def test_aec_bridge_down_separates_a_withheld_verdict_from_a_dead_bridge(
     monkeypatch.setattr(
         xvf3800,
         "capture_channels",
-        lambda: xvf3800.RECOMMENDED_FIRMWARE.capture_channels,
+        lambda: xvf3800.VARIANT_6CH.capture_channels,
     )
 
     withheld = aec.check_aec_bridge_running()

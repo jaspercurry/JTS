@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import datetime
 from textwrap import dedent
 
-from . import PythonExecutor, Tool, ToolDefinition
+from .registry import PythonExecutor, Tool, ToolDefinition
 
 
 GET_CURRENT_TIME_DESCRIPTION = dedent(

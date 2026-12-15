@@ -19,7 +19,7 @@ from pathlib import Path
 
 from ...audio_measurement.correction_lane import CORRECTION_SUBSTREAM
 from jasper.camilla.config_contract import devices_playback_is_pipe
-from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
+from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
 from jasper.playback_state.music_sources import SOURCE_SPECS, Source
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
@@ -637,7 +637,7 @@ def check_fanin_coupling() -> CheckResult:
     Outputd consumption belongs to :func:`check_content_transport_coherence`.
     """
     from jasper.active_speaker.environment import camilla_config_is_parked
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_CAPTURE_DEVICE,
         RING_PLAYBACK_DEVICE,

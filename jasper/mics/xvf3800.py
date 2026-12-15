@@ -401,14 +401,6 @@ VARIANT_FLEX_CIRCULAR_6CH = FirmwareVariant(
     alsa_card_name=FLEX_CIRCULAR_ALSA_CARD_NAME,
 )
 
-# Required for reconciler-managed chip AEC: the bridge opens the 6-channel
-# capture shape (fixed beams on ch0/1, raw mics on ch2-5).
-RECOMMENDED_FIRMWARE = VARIANT_6CH
-SUPPORTED_6CH_FIRMWARE = (
-    VARIANT_6CH,
-    VARIANT_FLEX_LINEAR_6CH,
-    VARIANT_FLEX_CIRCULAR_6CH,
-)
 FIRMWARE_VARIANTS = (
     VARIANT_2CH,
     VARIANT_6CH,

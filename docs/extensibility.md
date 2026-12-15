@@ -98,7 +98,7 @@ logic and receives host dependencies. Its ordered build returns decorated
 callables or explicit `Tool` objects; gate/build/registration failures are
 isolated per pack. Extend the pack registry, not daemon/provider branches.
 
-[ToolDefinition and ToolExecutor](../jasper/tools/__init__.py) separate
+[ToolDefinition and ToolExecutor](../jasper/tools/registry.py) separate
 provider-neutral schema, prompt, visibility, timeout, labels, and risk metadata
 from execution. `@tool` builds that same pair with a `PythonExecutor`.
 `dispatch_tool` owns timeout, logging/redaction, result/error shaping, and

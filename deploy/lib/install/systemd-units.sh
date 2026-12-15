@@ -27,7 +27,7 @@ OUTPUTD_FAILURE_PARK_RECORD="/run/jasper-outputd-failure-reconcile.park"
 
 # The core-graph park owns its restart window against the fan-in coupling
 # reconciler (#5470). The pass holds this entry lock across the broker
-# restarts it is blocked on (jasper.fanin.coupling_reconcile.ENTRY_LOCK_PATH),
+# restarts it is blocked on (jasper.route.coupling.ENTRY_LOCK_PATH),
 # so taking it drains them. The drop-in refuses new manual starts of the
 # oneshot, whose Wants= start the graph daemons before its CLI reaches the
 # lock; a runtime mask cannot, because the unit's /etc fragment outranks /run.

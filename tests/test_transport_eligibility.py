@@ -26,7 +26,7 @@ from jasper.control.transport_eligibility import (
     PARK_PASSIVE_STEREO_COMPOSITE,
     PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
 )
-from jasper.dsp_control.fanin_coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
+from jasper.fanin.coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
 from jasper.output.topology import OutputTopology
 
 from tests.active_speaker_fixtures import _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
@@ -359,7 +359,7 @@ def test_an_unarmed_lane_does_not_park(env):
 
 def test_the_grouped_park_reads_the_key_the_ring_module_owns():
     """The classifier and the ring identity must name ONE key."""
-    from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
+    from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 
     assert DAC_CONTENT_LANE_ENV == _LANE_ENV
 
@@ -592,7 +592,7 @@ def _loaded_graph(monkeypatch, *, note="", converged=True, detail="elsewhere"):
 
 def test_an_armed_endpoint_whose_graph_never_moved_names_itself(monkeypatch):
     """The shape neither ADR-0178 nor ADR-0184 covers: ring-eligible, marker
-    ARMED, program never moved onto the endpoint. jasper/fanin/converge.py
+    ARMED, program never moved onto the endpoint. jasper/control/fanin_converge.py
     refuses such a box every pass and leaves it as found, logging and keeping
     nothing — so every surface read `parked: false` about a box going nowhere.
     """

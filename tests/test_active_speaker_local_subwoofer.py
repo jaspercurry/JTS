@@ -151,10 +151,6 @@ def _passive_1way_sub_topology_fc(fc: float | None) -> OutputTopology:
     return _stereo_topology(identity_verified=True, sub_crossover_fc_hz=fc)
 
 
-def _subless_passive_topology() -> OutputTopology:
-    return _stereo_topology(subwoofer=False)
-
-
 def _active_2way_sub_preset() -> ActiveSpeakerPreset:
     return ActiveSpeakerPreset.from_mapping({
         "artifact_schema_version": 1,

@@ -36,7 +36,7 @@ def _plan_for(outputd_env: dict[str, str] | None = None):
 
 def _armed_active_outputd_env(**overrides: str) -> dict[str, str]:
     """``outputd.env`` for a box armed on the ACTIVE ring — the jts3 shape."""
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
         OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
         OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR,
@@ -55,7 +55,7 @@ def _armed_active_outputd_env(**overrides: str) -> dict[str, str]:
 
 
 def _armed_active_camilla_devices() -> dict[str, str]:
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_CAPTURE_DEVICE,
     )
@@ -99,7 +99,7 @@ def test_armed_active_ring_reports_only_broken_capture_routes(
     monkeypatch, tmp_path, capture_device, parked,
 ) -> None:
     """#2376: an armed roleful box must not be reported as parked."""
-    from jasper.dsp_control.fanin_coupling import TRANSPORT_SHM_RING_ACTIVE
+    from jasper.fanin.coupling import TRANSPORT_SHM_RING_ACTIVE
 
     plan = _plan_for(_armed_active_outputd_env())
     assert plan.transport_topology.name == TRANSPORT_SHM_RING_ACTIVE
@@ -305,7 +305,7 @@ def test_a_degraded_transport_read_cannot_poison_later_reads(monkeypatch) -> Non
 
 def test_transport_state_is_clean_when_the_ring_pair_is_undeclared(monkeypatch) -> None:
     """The converged box declares NOTHING, and `/state` must call it clean."""
-    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
 
     register_passive_only_dac(monkeypatch)
     state = audio_route_claim._transport_state(

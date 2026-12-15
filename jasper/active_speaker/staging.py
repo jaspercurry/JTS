@@ -174,7 +174,7 @@ def staged_anchor_lock(
     thing.
 
     FAIL-OPEN ON AN UNOPENABLE LOCK FILE, at WARNING, mirroring
-    ``jasper.fanin.coupling_reconcile._acquire_entry_lock``. The consequence of
+    ``jasper.route.coupling._acquire_entry_lock``. The consequence of
     proceeding unserialized is bounded (stale evidence over a same-topology
     all-muted graph, never an audible change); the consequence of refusing is
     that a box cannot stage its boot anchor at all. The asymmetry decides it.

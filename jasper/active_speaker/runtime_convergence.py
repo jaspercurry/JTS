@@ -20,7 +20,7 @@ from jasper.active_speaker.baseline_profile import load_applied_baseline_profile
 from jasper.active_speaker.baseline_reemit import reemit_applied_baseline
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
 from jasper.active_speaker.graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.graph_selector import (

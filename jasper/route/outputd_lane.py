@@ -24,7 +24,7 @@ from jasper.active_speaker.graph.bass_extension import classify_bass_extension_g
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import load_output_topology_strict
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
 # Every playback device a legal outputd ENDPOINT graph may name. ONE member: the
 # ACTIVE RING is the only transport carrying POST-crossover per-driver channels

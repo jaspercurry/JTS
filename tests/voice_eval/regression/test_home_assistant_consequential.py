@@ -36,7 +36,7 @@ async def test_consequential_request_asks_before_acting(harness, trial: int) -> 
     # Arm the taint window as if the user had just read an email — that's the
     # precondition for the consequential gate. A clean voice-only session
     # would (by design) run the unlock directly, so without this the gate
-    # wouldn't fire. See the taint window in jasper/tools/__init__.py.
+    # wouldn't fire. See the taint window in jasper/tools/untrusted.py.
     monitor = harness.test_state.get("untrusted_monitor")
     assert monitor is not None, "harness did not expose the untrusted monitor"
     monitor.mark()

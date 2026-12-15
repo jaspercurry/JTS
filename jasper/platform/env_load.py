@@ -169,26 +169,6 @@ def parse_bool_value(value: str | None, default: bool | None = None) -> bool | N
     return default
 
 
-def bounded_env_float(
-    name: str,
-    default: float,
-    *,
-    lo: float,
-    hi: float,
-) -> float:
-    """Read an inclusive-range float knob, falling back on invalid input."""
-
-    raw = os.environ.get(name, "").strip()
-    if raw:
-        try:
-            value = float(raw)
-        except ValueError:
-            return default
-        if lo <= value <= hi:
-            return value
-    return default
-
-
 def bounded_env_int(
     name: str,
     default: int,

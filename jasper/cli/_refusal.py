@@ -156,17 +156,6 @@ def read_source_bytes(path: str) -> bytes:
     return sys.stdin.buffer.read() if path == "-" else Path(path).read_bytes()
 
 
-def read_json_source(path: str) -> Any:
-    """The same source parsed as JSON. Unreadable and unparsable arrive as one
-    ``ValueError`` naming the source, because they are the one outcome
-    :data:`EXIT_UNREADABLE` publishes."""
-
-    try:
-        return json.loads(read_source_bytes(path))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"{path}: {exc}") from exc
-
-
 def answered(document: Mapping[str, Any], line: str = "", *, sort_keys: bool = True) -> int:
     """A verb's answer on stdout and, when given, its one human line on
     stderr (ADR-0237). A success document never carries ``status``."""

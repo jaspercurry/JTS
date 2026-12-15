@@ -4,7 +4,7 @@
 
 """Unit tests for the cross-provider tool-dispatch contract.
 
-`jasper.tools.dispatch_tool` is the single home for what every
+`jasper.tools.registry.dispatch_tool` is the single home for what every
 voice-provider adapter (Gemini, OpenAI, and Grok via the OpenAI
 subclass) does when the model calls a tool: enforce the per-tool
 timeout, wrap scalar results, and shape failures into a speakable
@@ -22,7 +22,7 @@ import pytest
 
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_signalled, wait_until
 from tests._log_events import event_fields, leaked_lines
-from jasper.tools import (
+from jasper.tools.registry import (
     DEFAULT_TOOL_TIMEOUT_SEC,
     Tool,
     ToolDefinition,
@@ -165,7 +165,7 @@ async def test_dispatch_observer_failure_does_not_block_tool():
 
 
 async def test_dispatch_observer_timeout_does_not_block_tool(monkeypatch):
-    import jasper.tools as tools_module
+    import jasper.tools.registry as tools_module
 
     async def echo() -> dict:
         """return a normal payload."""

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from jasper.tools import Tool, ToolDefinition, ToolRegistry, dispatch_tool, tool
+from jasper.tools.registry import Tool, ToolDefinition, ToolRegistry, dispatch_tool, tool
 from jasper.voice import trace
 
 from tests.voice_eval.trace_registry import traced_registry

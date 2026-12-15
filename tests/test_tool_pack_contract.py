@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.tools import PythonExecutor, Tool, ToolDefinition, ToolRegistry
+from jasper.tools.registry import PythonExecutor, Tool, ToolDefinition, ToolRegistry
 from jasper.tools.catalog import build_catalog
 from jasper.tools.packs import TOOL_PACKS, CapabilityPack, register_packs
 from jasper.tools.weather import (

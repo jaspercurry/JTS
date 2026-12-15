@@ -15,7 +15,7 @@ from jasper.camilla.config_contract import (
     POST_DSP_PLAYBACK_DEVICES,
 )
 from jasper.route.ring_readiness import load_topology_for_wire
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
     OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     OUTPUTD_CONTENT_FORMAT_ENV_VAR,
@@ -55,7 +55,7 @@ def transport_topology_for_coupling(
     """Return the concrete transport topology this box's env implies.
 
     The four shapes and what each is: see
-    :data:`jasper.dsp_control.fanin_coupling.TRANSPORT_SHAPES`' constants.
+    :data:`jasper.fanin.coupling.TRANSPORT_SHAPES`' constants.
     They are told apart by the two markers in ``outputd_env`` — see those
     constants for why the observed playback device is not the discriminator.
 

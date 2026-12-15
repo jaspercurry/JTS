@@ -18,7 +18,7 @@ from tests._bonded_member import bonded_grouping_env
 from jasper.cli.doctor import grouping as doctor_grouping
 from jasper.cli.doctor._evidence import evidence
 
-from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
+from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 from jasper.multiroom.config import (
     GroupingConfig,
     is_active_member,
@@ -532,7 +532,7 @@ def test_channel_pick_check_names_an_unreadable_topology_as_such(
 
 
 def test_channel_pick_check_ok_when_wired(monkeypatch, tmp_path):
-    from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
+    from jasper.fanin.coupling import dac_content_lane_marker_armed
 
     cfg = _cfg(enabled=True, role="leader", channel="left", bond_id="b")
     # The reconciler's own pure derive writes the file → the check passes:

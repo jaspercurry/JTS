@@ -9,7 +9,7 @@ import logging
 
 import pytest
 
-from jasper.tools import ToolRegistry
+from jasper.tools.registry import ToolRegistry
 from jasper.voice import _base
 from jasper.voice.session import AudioOutChunk
 from tests._async_wait import wait_until

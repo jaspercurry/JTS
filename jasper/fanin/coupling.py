@@ -43,7 +43,7 @@ RING_SLOTS_ENV_VAR = "JASPER_FANIN_RING_SLOTS"
 # Ring A/B slot size in frames. Compile-time on the other three ends with no env
 # override, so this is the only slot size the transport carries: mirrors
 # rust/jasper-ring/src/layout.rs RING_SLOT_FRAMES and c/jts-ring-ioplug/
-# pcm_jts_ring.c JTS_RING_DEFAULT_PERIOD. jasper.dsp_control.ring_conf.render_ring_conf_wire
+# pcm_jts_ring.c JTS_RING_DEFAULT_PERIOD. jasper.fanin.ring_conf.render_ring_conf_wire
 # refuses any other period — the ioplug would attach against a geometry fan-in
 # never builds and crash at arm instead of refusing.
 RING_SLOT_FRAMES = 128
@@ -152,11 +152,11 @@ DEFAULT_OUTPUTD_RING_SLOTS = 2
 
 # The width outputd REQUESTS on its content upstream. Single writer:
 # ``jasper-audio-hardware-reconcile``, from
-# :func:`content_lane_format_for_coupling`.
+# :func:`jasper.route.ring_wire.content_lane_format_for_coupling`.
 OUTPUTD_CONTENT_FORMAT_ENV_VAR = "JASPER_OUTPUTD_CONTENT_FORMAT"
 # The width outputd assumes when that key is absent or empty: outputd's own
 # default (``rust/jasper-outputd/src/config.rs``), NOT whatever
-# :func:`resolve_ring_wire` would pick for this box. A reader that followed the
+# :func:`jasper.route.ring_wire.resolve_ring_wire` would pick for this box. A reader that followed the
 # resolver here would refuse an arm for a wire the daemon has in fact declared.
 OUTPUTD_DEFAULT_CONTENT_FORMAT = "S16_LE"
 
@@ -169,12 +169,12 @@ OUTPUTD_DEFAULT_CONTENT_FORMAT = "S16_LE"
 # Both other carriers of this width are derived rather than restated:
 # ``deploy/camilladsp/outputd-cutover.yml`` on both ring halves, and outputd's
 # ``JASPER_OUTPUTD_CONTENT_FORMAT`` through
-# :func:`content_lane_format_for_coupling`.
+# :func:`jasper.route.ring_wire.content_lane_format_for_coupling`.
 DEFAULT_PLAYBACK_FORMAT = "S32_LE"
 
 # Ring B playback device — the WRITE direction of the same ``jts_ring`` plugin
 # whose CAPTURE direction is ``jts_ring_capture``. Its wire is whatever
-# :func:`resolve_ring_wire` resolves for the box: the layout's accept-set
+# :func:`jasper.route.ring_wire.resolve_ring_wire` resolves for the box: the layout's accept-set
 # (``jasper_ring::Geometry::validate_self``) admits both S16LE and S32LE, so the
 # resolver, not the layout, holds the wire to one of them.
 RING_PLAYBACK_DEVICE = "jts_ring_playback"
@@ -352,12 +352,6 @@ RING_PCM_DEVICES = (
     RING_ACTIVE_PLAYBACK_DEVICE,
 )
 
-# The transport's observability token, reported by the driver-commission journal
-# lines and ``/state``'s commissioning block. Observability, not config: nothing
-# parses it back.
-TRANSPORT_RING = "ring"
-
-
 def resolve_ring_path(raw_path: str | None) -> str:
     """Resolve the Ring A SHM ring file path from a raw env value.
 
@@ -516,7 +510,7 @@ def outputd_ring_path_for(armed: bool) -> str:
     return DEFAULT_OUTPUTD_ACTIVE_RING_PATH if armed else DEFAULT_OUTPUTD_RING_PATH
 
 
-#: The CAPTURE half of :func:`capture_kwargs_for_coupling`'s result — see its
+#: The CAPTURE half of :func:`jasper.route.ring_wire.capture_kwargs_for_coupling`'s result — see its
 #: docstring for why only this half may cross into an emit that owns its sink.
 CAPTURE_HALF_KEYS = ("capture_device", "capture_format")
 
@@ -525,7 +519,7 @@ def capture_half(kwargs: Mapping[str, object]) -> dict[str, object]:
     """Keep only :data:`CAPTURE_HALF_KEYS` — ONE owner of which keys those are.
 
     For the three emits against a sink they already own (the leader's program bake
-    and both carrier paths); see :func:`capture_kwargs_for_coupling` for why only
+    and both carrier paths); see :func:`jasper.route.ring_wire.capture_kwargs_for_coupling` for why only
     this half may cross.
     """
     return {key: value for key, value in kwargs.items() if key in CAPTURE_HALF_KEYS}

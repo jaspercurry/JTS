@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import os
 import stat
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -25,13 +24,6 @@ from jasper.service_state.google_creds import (
 
 
 # --- helpers ------------------------------------------------------
-
-
-def _tmp_path(suffix: str = ".json") -> str:
-    fd, path = tempfile.mkstemp(suffix=suffix)
-    os.close(fd)
-    os.unlink(path)
-    return path
 
 
 # --- registry round-trip ------------------------------------------

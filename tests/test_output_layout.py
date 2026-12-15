@@ -12,7 +12,7 @@ from jasper.output.dac import (
     HIFIBERRY_DAC8X,
 )
 from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.active_speaker.playback_route import (
     OutputLayout,
     resolve_output_layout,

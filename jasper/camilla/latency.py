@@ -21,7 +21,7 @@ from jasper.camilla.config_contract import (
     DEFAULT_TARGET_LEVEL,
 )
 from jasper.platform.env_load import bounded_env_int
-from jasper.dsp_control.fanin_coupling import RING_CAMILLA_GEOMETRY, RING_PCM_DEVICES
+from jasper.fanin.coupling import RING_CAMILLA_GEOMETRY, RING_PCM_DEVICES
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger("jasper.camilla_latency")
@@ -53,7 +53,7 @@ def resolve_camilla_latency_for_devices(
     N, must be smaller than or equal to device buffer size of 256") and systemd
     restart-loops it, which is silent deafness (AGENTS.md #6) — and the other
     two fields are certified WITH the chunk, never mixed across owners. So a
-    ring end takes :data:`~jasper.dsp_control.fanin_coupling.RING_CAMILLA_GEOMETRY` whole,
+    ring end takes :data:`~jasper.fanin.coupling.RING_CAMILLA_GEOMETRY` whole,
     the same values the two end-to-end ring graphs pass explicitly. Everything
     else takes the operator env or the shipped defaults.
 
