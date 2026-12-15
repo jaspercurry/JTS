@@ -131,7 +131,7 @@ class _CitiBike:
         from ...tools.citibike import make_citibike_tools  # lazy: cycle via transit/__init__ imports this provider
 
         if not isinstance(client, citibike.CitiBikeClient):
-            return []
+            raise TypeError(f"not a CitiBikeClient: {type(client).__name__}")
         return make_citibike_tools(client)
 
 

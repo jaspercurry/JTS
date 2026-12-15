@@ -18,12 +18,9 @@ import os
 import socket
 import urllib.parse
 from collections.abc import Callable, Mapping, Set as AbstractSet
-from typing import TYPE_CHECKING
+from email.message import Message
 
-if TYPE_CHECKING:
-    from email.message import Message
-
-    HeadersLike = Mapping[str, str] | Message[str, str]
+HeadersLike = Mapping[str, str] | Message
 
 
 DEFAULT_MANAGEMENT_HOSTNAME = "jts.local"

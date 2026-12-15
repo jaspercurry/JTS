@@ -305,6 +305,7 @@ module = [
     "jasper.web.rooms_setup",
     "jasper.web.sound_active_speaker",
     "jasper.web.sound_profile_apply",
+    "jasper.xvf.xvf_host",
 ]
 ignore_errors = true
 
