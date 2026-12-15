@@ -5,7 +5,7 @@
 //! Configuration for the outputd daemon.
 
 use anyhow::{Context, Result};
-use jasper_env::{env_f32, env_str, env_u32_positive_or_bail};
+use jasper_env::{env_f32, env_str, env_switch, env_u32_positive_or_bail};
 
 use crate::dac_content::ChannelPick;
 use crate::types::{SampleFormat, SAMPLE_RATE};
@@ -364,7 +364,7 @@ fn parse_sink_mode() -> Result<SinkMode> {
 }
 
 fn parse_content_source() -> Result<(Option<String>, Option<String>, ContentBridgeMode)> {
-    let dac_content_ring = env_bool("JASPER_OUTPUTD_DAC_CONTENT_LANE", false)?
+    let dac_content_ring = env_switch("JASPER_OUTPUTD_DAC_CONTENT_LANE", false)?
         .then(|| DEFAULT_DAC_CONTENT_RING_PATH.to_string());
     let declared_content_bridge = env_optional("JASPER_OUTPUTD_CONTENT_BRIDGE");
     let raw_content_bridge = env_str("JASPER_OUTPUTD_CONTENT_BRIDGE", "shm_ring")
@@ -517,9 +517,9 @@ fn parse_dac_content(
 }
 
 fn parse_active_lane(sink_mode: SinkMode) -> Result<(bool, bool, bool)> {
-    let active_lane = env_bool("JASPER_OUTPUTD_ACTIVE_LANE", false)?;
+    let active_lane = env_switch("JASPER_OUTPUTD_ACTIVE_LANE", false)?;
 
-    let ring_active_endpoint = env_bool("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", false)?;
+    let ring_active_endpoint = env_switch("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", false)?;
     if ring_active_endpoint && !active_lane {
         anyhow::bail!(
             "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT is set without \
@@ -674,21 +674,6 @@ fn env_optional_u16(name: &str, lo: u16, hi: u16) -> Result<Option<u16>> {
             Ok(Some(parsed))
         }
         _ => Ok(None),
-    }
-}
-
-fn env_bool(name: &str, default: bool) -> Result<bool> {
-    match std::env::var(name) {
-        Ok(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" | "on" => Ok(true),
-            "0" | "false" | "no" | "off" | "" => Ok(false),
-            other => anyhow::bail!(
-                "{} must be one of 1, true, yes, on, 0, false, no, off (or empty); got {:?}",
-                name,
-                other
-            ),
-        },
-        Err(_) => Ok(default),
     }
 }
 
@@ -1195,34 +1180,15 @@ mod tests {
     }
 
     #[test]
-    fn boolean_markers_take_one_vocabulary_and_park_on_anything_else() {
-        // Each marker picks a lane, so an unknown value parks the unit instead
+    fn an_unknown_lane_marker_word_parks_the_unit() {
+        // Each marker picks a lane, so an unknown word parks the unit instead
         // of reading as "off" and silently running the other lane.
-        for (raw, want) in [
-            ("1", true),
-            (" TRUE ", true),
-            ("yes", true),
-            ("On", true),
-            ("0", false),
-            ("false", false),
-            ("no", false),
-            ("OFF", false),
-            ("", false),
-        ] {
-            with_env(&[("JASPER_OUTPUTD_TEST_MARKER", Some(raw))], || {
-                assert_eq!(
-                    env_bool("JASPER_OUTPUTD_TEST_MARKER", false).unwrap(),
-                    want,
-                    "{raw:?}"
-                );
-            });
-        }
         for key in [
             "JASPER_OUTPUTD_DAC_CONTENT_LANE",
             "JASPER_OUTPUTD_ACTIVE_LANE",
             "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT",
         ] {
-            for bad in ["enabled", "2"] {
+            for bad in ["maybe", "2"] {
                 with_env(&[(key, Some(bad))], || {
                     let err = Config::from_env().unwrap_err().to_string();
                     assert!(err.contains(key) && err.contains(bad), "{err}");

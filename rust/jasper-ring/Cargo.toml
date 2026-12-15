@@ -17,3 +17,4 @@ name = "jasper_ring"
 
 [dependencies]
 libc = "0.2"
+log = "0.4"

@@ -45,7 +45,7 @@ Only the `usbsink` lane takes the second, and only where it is armed.
 **The USB leg specifically.** `usbsink` is the one lane with no aloop
 substream: its `INPUT_LANES` pair has an empty PCM. Pair 3 stays unused, and
 `JASPER_FANIN_USB_DIRECT` decides whether the lane has a transport at all.
-Armed (the literal `enabled`), fan-in opens `hw:UAC2Gadget` as an S32_LE
+Armed (any on word; the reconciler writes `enabled`), fan-in opens `hw:UAC2Gadget` as an S32_LE
 capture and feeds the lane resampler, which is the whole USB data plane
 (ADR-0107). Unarmed, the lane is `LaneSource::Disabled`: it opens nothing and
 renders silence, keeps its roster label so mux can still address it, and
@@ -110,7 +110,7 @@ separate and survive: hearing safety, not transport arbitration.
 | outputd | main | playout loop to the DAC | FIFO 35 |
 | outputd | `outputd-chip-ref` | writes the chip AEC reference PCM | FIFO 35 |
 | fan-in | `fanin-state-server`, `-heartbeat`, `-ring-log`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, logs, PCM open, mux hints, USB clock servo, pacing poll | OTHER |
-| outputd | `outputd-state` | STATUS | OTHER |
+| outputd | `outputd-state`, `-heartbeat` | STATUS, watchdog | OTHER |
 | both | `<daemon>-tts-ipc`, `-tts-client`, `-assistant-reference-writer` | TTS socket, reference file | OTHER |
 
 The units give the whole process FIFO. Audio threads keep it; every other

@@ -483,7 +483,7 @@ impl AlsaBackend {
         // `format=` is the DAC edge, `content_format=` the ring's wire, so one
         // line names both hops. Operators and journal-grep recipes read these
         // keys; keep them stable.
-        eprintln!(
+        log::info!(
             "event=outputd.alsa.opened content_source=shm_ring content_format={} dac_pcm={} channels={} dac_channels={} sample_rate={} content_period_frames={} content_buffer_frames={} dac_period_frames={} dac_buffer_frames={} format={}",
             config.content_format.as_str(),
             config.dac_pcm,
@@ -737,10 +737,10 @@ impl PairedCompositeSink {
         match dac_a.link(&dac_b) {
             Ok(()) => {
                 linked = true;
-                eprintln!("event=outputd.dual_apple.link status=ok");
+                log::info!("event=outputd.dual_apple.link status=ok");
             }
             Err(err) => {
-                eprintln!("event=outputd.dual_apple.link status=failed detail={err}");
+                log::warn!("event=outputd.dual_apple.link status=failed detail={err}");
             }
         }
 
@@ -758,7 +758,7 @@ impl PairedCompositeSink {
         // Walking the restart ladder would only spend the box's start budget on
         // its way to `StartLimitAction=reboot`.
         if !linked {
-            eprintln!("event=outputd.dual_apple.unlinked_pair_refused reason=link_required");
+            log::warn!("event=outputd.dual_apple.unlinked_pair_refused reason=link_required");
             return final_sink_startup(Err(anyhow::anyhow!(
                 "outputd composite sink refuses to drive an unlinked child pair \
                  ({dac_a_pcm} + {dac_b_pcm}): snd_pcm_link is what makes the post-xrun group \
@@ -771,7 +771,7 @@ impl PairedCompositeSink {
         // the single sink's `event=outputd.alsa.opened` line spells them, so one
         // grep recipe reads both sinks. `format=` is the CHILDREN's edge — both
         // children, one declaration.
-        eprintln!(
+        log::info!(
             "event=outputd.dual_apple.opened content_source=shm_ring content_format={} dac_a_pcm={} dac_b_pcm={} sample_rate={} period_frames={} content_buffer_frames={} dac_buffer_frames={} linked={} max_delay_delta_frames={} format={}",
             config.content_format.as_str(),
             dac_a_pcm,
@@ -1080,7 +1080,7 @@ impl PairedCompositeSink {
         for _ in 0..depth {
             if self.write_children(recoveries)? == ChildWriteOutcome::GroupRecovered {
                 self.reprime_alignment_failures += 1;
-                eprintln!("event=outputd.dual_apple.reprime status=xrun_during_reprime");
+                log::warn!("event=outputd.dual_apple.reprime status=xrun_during_reprime");
                 anyhow::bail!(
                     "outputd dual Apple re-prime hit an xrun on a prepared child pair: \
                      refusing to layer a second recovery on a group state that has not \
@@ -1126,7 +1126,7 @@ impl PairedCompositeSink {
                 self.last_delay_delta = Some(delta);
                 self.last_delay_delta_error = Some(0);
                 self.delay_baseline_relatches += 1;
-                eprintln!(
+                log::info!(
                     "event=outputd.dual_apple.reprime status=ok baseline_delta_frames={} \
                      prior_baseline_frames={} relatches={} max_delay_delta_frames={}",
                     delta,
@@ -1139,7 +1139,7 @@ impl PairedCompositeSink {
             BaselineRelatch::Refuse => {
                 self.reprime_alignment_failures += 1;
                 let prior = pre_fault_baseline.unwrap_or(delta);
-                eprintln!(
+                log::warn!(
                     "event=outputd.dual_apple.reprime status=alignment_refused \
                      baseline_delta_frames={} prior_baseline_frames={} \
                      baseline_step_frames={} max_delay_delta_frames={}",
@@ -1196,7 +1196,7 @@ impl PairedCompositeSink {
         self.last_delay_delta = Some(delta);
         self.last_delay_delta_error = Some(error);
         if check.diverged {
-            eprintln!(
+            log::warn!(
                 "event=outputd.dual_apple.delay_diverged current_delta_frames={} baseline_frames={} error_frames={} max_error_frames={}",
                 delta,
                 baseline,
@@ -1700,9 +1700,11 @@ fn write_dac_frames<S: Copy>(
                 if is_xrun_errno(errno) {
                     *xrun_count += 1;
                     let pending = frames_total - frames_done;
-                    eprintln!(
+                    log::warn!(
                         "event=outputd.xrun source=dac pcm={} count={} frames_pending={}",
-                        pcm_name, *xrun_count, pending
+                        pcm_name,
+                        *xrun_count,
+                        pending
                     );
                     pcm.try_recover(e, true)
                         .context("recovering outputd DAC xrun")?;
@@ -1726,7 +1728,7 @@ fn write_dac_frames<S: Copy>(
 /// A DAC write that is not an xrun (ENODEV when the device vanishes) has no
 /// recovery; this is the one line the journal gets before the daemon exits.
 fn log_dac_write_failed(source: &str, pcm_name: &str, errno: i32, frames_pending: usize) {
-    eprintln!(
+    log::warn!(
         "event=outputd.dac.write_failed source={source} pcm={pcm_name} errno={errno} frames_pending={frames_pending}"
     );
 }
@@ -1836,7 +1838,7 @@ fn write_dac_fail_closed<S: Copy>(
                     // which one this is, so a journal recipe reads the recovered
                     // and the refused case with the same grep — and the two
                     // cannot drift into reporting different fields.
-                    eprintln!(
+                    log::warn!(
                         "event=outputd.xrun source={} pcm={} count={} frames_pending={} group_recoveries={} linked={}",
                         child.source,
                         child.pcm_name,
