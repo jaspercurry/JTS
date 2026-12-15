@@ -14,17 +14,11 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ...audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.platform.json_fields import finite_float
-from ...platform.status_socket import (
-    OUTPUTD_STATUS_SOCKET,
-    OutputdDac,
-    OutputdStatus,
-    outputd_backend,
-    work_loop_progress,
-)
+from ...platform.status_socket import OUTPUTD_STATUS_SOCKET, outputd_backend, work_loop_progress
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
@@ -34,6 +28,9 @@ from ._shared import (
 )
 from .audio_runtime_fanin import ASOUND_CONF_PATH, asound_pcm_block
 from jasper.platform.service_units import OUTPUTD_SERVICE
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdDac, OutputdStatus
 
 REASON_OUTPUTD_UNIT_MISSING = "outputd_unit_missing"
 REASON_OUTPUTD_UNIT_NOT_ENABLED = "outputd_unit_not_enabled"

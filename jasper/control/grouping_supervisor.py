@@ -18,11 +18,11 @@ import threading
 import time
 from collections.abc import Mapping
 from concurrent.futures import Future
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from jasper.identity import reader as identity
 from jasper.platform.log_event import log_event
-from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, OutputdStatus
+from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET
 
 from . import household_credential
 from ..platform.control_client import (
@@ -46,6 +46,9 @@ from ..multiroom.config import (
 from ..multiroom.grouping_env import output_topology_state
 from ..multiroom.state import parse_grouping_response
 from ..multiroom.snapcast_rpc import ensure_groups_on_stream
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 logger = logging.getLogger(__name__)
 
@@ -375,7 +378,7 @@ class GroupingSupervisor:
         return output_topology_state()
 
     async def outputd_status(self) -> OutputdStatus | None:
-        return cast(OutputdStatus | None, await local_status_json(
+        return cast("OutputdStatus | None", await local_status_json(
             OUTPUTD_CONTROL_SOCKET, timeout=self._probe_timeout,
         ))
 

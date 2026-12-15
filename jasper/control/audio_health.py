@@ -22,10 +22,9 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from jasper.playback_state.music_sources import Source
-from jasper.platform.status_socket import OutputdStatus
 from jasper.platform.service_units import (
     CAMILLA_SERVICE,
     FANIN_SERVICE,
@@ -56,6 +55,9 @@ from .audio_source_cards import (
     usb_timing,
 )
 from .audio_stream_card import build_current_stream
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 SCHEMA_VERSION = 1
 

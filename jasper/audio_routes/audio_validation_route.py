@@ -10,11 +10,13 @@ verdict — see ADR-0185.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
 from jasper.fanin.status import DIRECT_HEALTH_CAPTURING, DIRECT_HEALTH_IDLE, fanin_inputs_by_label
-from jasper.platform.status_socket import FaninStatus
 from jasper.platform.json_fields import as_mapping
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 
 JsonValue = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]

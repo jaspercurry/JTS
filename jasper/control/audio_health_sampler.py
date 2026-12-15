@@ -19,15 +19,13 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
 from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
 from ..platform import wire
 from ..platform.log_event import log_event
-from ..platform.status_socket import (
-    OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, OutputdStatus, read_status_socket_or_none,
-)
+from ..platform.status_socket import OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, read_status_socket_or_none
 from ..platform.uds import mux_socket_command
 from jasper.audio_routes.source_intent import read_source_intents
 from jasper.playback_state.music_sources import Source
@@ -56,6 +54,9 @@ from .audio_state_issues import state_issues
 from .audio_stream_card import fresh_dac_delay_ms
 from jasper.audio_routes.output_topology_store import load_output_topology_snapshot
 
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
+
 logger = logging.getLogger(__name__)
 
 ROUTE_INTERVAL_SEC = 60.0
@@ -68,7 +69,7 @@ def _read_local_status(
     max_bytes: int = STATUS_MAX_BYTES,
 ) -> OutputdStatus | None:
     """Read outputd's STATUS response, byte/time bounded and fail-soft."""
-    return cast(OutputdStatus | None, read_status_socket_or_none(
+    return cast("OutputdStatus | None", read_status_socket_or_none(
         socket_path,
         timeout=timeout_sec,
         max_bytes=max_bytes,

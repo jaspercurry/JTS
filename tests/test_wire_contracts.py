@@ -17,7 +17,7 @@ import pytest
 from jasper import mux as mux_module
 from jasper.volume.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
-from jasper.platform.status_socket import FaninStatus, OutputdStatus
+from jasper.platform.status_types import FaninStatus, OutputdStatus
 from jasper.aec.chip_init import RECENT_WRITES_KEY, _reference_writes
 from jasper.mics import xvf3800
 from jasper.mux import _CONTROL_VERBS
@@ -87,7 +87,7 @@ def test_status_types_carry_the_contract_keys(daemon, shape):
         contract = contract_at(daemon, path)
         while isinstance(contract, list):
             (contract,) = contract
-        assert set(get_type_hints(block)) == set(contract), path
+        assert block.__required_keys__ | block.__optional_keys__ == set(contract), path
 
 
 def test_fanin_status_keys_match_python_consumers():

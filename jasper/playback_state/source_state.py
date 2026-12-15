@@ -16,6 +16,8 @@ source-arbiter tick loop call into here.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import asyncio
 import logging
 import re
@@ -30,7 +32,9 @@ from jasper.fanin.status import (
     read_fanin_status,
 )
 from jasper.platform.json_fields import finite_float
-from jasper.platform.status_socket import FaninStatus
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 logger = logging.getLogger("jasper.source_state")
 

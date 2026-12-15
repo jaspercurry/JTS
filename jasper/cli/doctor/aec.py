@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import NamedTuple, TypeGuard
+from typing import TYPE_CHECKING, NamedTuple, TypeGuard
 from jasper.service_state.aec_ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
 from jasper.runtime_config.audio_profile_state import (
     MicProbe,
@@ -29,7 +29,6 @@ from jasper.platform.env_load import (
 )
 from jasper.platform.json_fields import finite_float
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE
-from jasper.platform.status_socket import OutputdStatus
 from ...aec.bridge_config import (
     OUTPUTD_REF_UDP_HOST_ENV,
     OUTPUTD_REF_UDP_PORT_ENV, OUTPUTD_REF_UDP_PORT,
@@ -50,6 +49,9 @@ from ._shared import (
     parked_follower_result,
     run,
 )
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 REASON_AUDIO_PROFILE_OK = "audio_profile_ok"
 REASON_AUDIO_PROFILE_NEEDS_ATTENTION = "audio_profile_needs_attention"
@@ -336,7 +338,11 @@ def check_audio_validation_readiness() -> CheckResult:
         system_env=_doctor_env_file(),
     )
     return _assess_audio_validation_summary(
-        _audio_validation_summary(**validation_filters),
+        _audio_validation_summary(
+            requested_profile=validation_filters["requested_profile"],
+            mic_id=validation_filters["mic_id"],
+            dac_id=validation_filters["dac_id"],
+        ),
         requested_profile=requested_profile,
     )
 

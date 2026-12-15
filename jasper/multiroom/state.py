@@ -11,16 +11,18 @@ never raises: a bad file reads as all-off, a failed probe as ``"unknown"``.
 """
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from jasper.platform.env_load import GROUPING_ENV_FILE
 from jasper.platform.ring_header import RingFlowState, ring_flow_state
-from jasper.platform.status_socket import OutputdStatus
 from jasper.platform.systemd_probe import unit_states
 from . import config
 from .config import SNAP_STREAM_ID, GroupingConfig
 from .effective_role import read_effective_role_status
 from .grouping_ring import GROUPING_RING_FILE, GROUPING_RING_PCM
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 # `.reconcile_plan` is imported inside the two bonded-only branches below,
 # never here: every box imports this module to build /state, but only a

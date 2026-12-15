@@ -11,6 +11,8 @@ skipped-vs-ok rule: ADR-0233 rule 3.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import os
 import re
 from pathlib import Path
@@ -21,7 +23,7 @@ from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
 from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
 from jasper.playback_state.music_sources import SOURCE_SPECS, Source
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
-from ...platform.status_socket import FANIN_STATUS_SOCKET, FaninStatus, work_loop_progress
+from ...platform.status_socket import FANIN_STATUS_SOCKET, work_loop_progress
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
@@ -31,6 +33,9 @@ from ._shared import (
 )
 from .audio_runtime_camilla import loaded_device_fields
 from jasper.platform.service_units import FANIN_SERVICE
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 
 REASON_FANIN_BINARY_MISSING = "fanin_binary_missing"

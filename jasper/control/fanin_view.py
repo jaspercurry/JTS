@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from jasper.control._health_fields import (
     as_int,
@@ -24,8 +24,10 @@ from jasper.control._health_fields import (
 )
 from jasper.fanin.status import fanin_inputs_by_label, read_fanin_status
 from jasper.platform.json_fields import as_float
-from jasper.platform.status_socket import FaninStatus
 from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS, MusicSourceSpec
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 # The fields of each STATUS block the view keeps.
 _DIRECT_KEYS = (

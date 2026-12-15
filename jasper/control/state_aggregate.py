@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import Any, Callable, Sequence, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Sequence, TypeVar
 
 from jasper.playback_state import librespot_state
 from ..accessories import status as accessory_status
@@ -36,11 +36,7 @@ from ..sound.profile import build_sound_filters, estimate_headroom_db, load_prof
 from ..sound.settings import load_sound_settings, output_trim_db
 from ..identity.speaker_name import read_state as _read_speaker_name_state
 from ..platform import wire
-from ..platform.status_socket import (
-    FANIN_STATUS_SOCKET,
-    OUTPUTD_STATUS_SOCKET,
-    FaninStatus,
-)
+from ..platform.status_socket import FANIN_STATUS_SOCKET, OUTPUTD_STATUS_SOCKET
 from jasper.volume.volume_diagnostics import build_volume_policy_snapshot
 from jasper.service_state.volume_persistence import VolumePersistence, configured_path as volume_state_path
 from jasper.volume.volume_state import VolumeState
@@ -55,6 +51,9 @@ from . import (
     system_supervisor,
 )
 from ..platform.uds import local_status_json, mux_socket_command, voice_socket_command
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")

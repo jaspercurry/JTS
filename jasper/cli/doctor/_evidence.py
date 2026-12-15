@@ -19,17 +19,11 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Callable, Generic, TypeVar, cast
 
 from ...control.system_metrics import VCGENCMD_INTERVAL_SEC
 from jasper.platform.env_load import parse_env_mapping
-from ...platform.status_socket import (
-    FANIN_STATUS_SOCKET,
-    OUTPUTD_STATUS_SOCKET,
-    FaninStatus,
-    OutputdStatus,
-    read_status_socket,
-)
+from ...platform.status_socket import FANIN_STATUS_SOCKET, OUTPUTD_STATUS_SOCKET, read_status_socket
 from jasper.platform.service_units import (
     DOCTOR_UNIT_ROSTER,
     read_unit_property,
@@ -37,6 +31,9 @@ from jasper.platform.service_units import (
 )
 from ._shared import nested_dict
 from ._shared import install_profile_is_streambox as _install_profile_is_streambox
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus, OutputdStatus
 
 T = TypeVar("T")
 P = TypeVar("P", default=dict[str, Any])
@@ -192,10 +189,10 @@ class Evidence:
         return self.get(f"status:{path}", lambda: _read_status(path, timeout))
 
     def fanin_status(self) -> StatusRead[FaninStatus]:
-        return cast(StatusRead[FaninStatus], self.daemon_status(FANIN_STATUS_SOCKET))
+        return cast("StatusRead[FaninStatus]", self.daemon_status(FANIN_STATUS_SOCKET))
 
     def outputd_status(self) -> StatusRead[OutputdStatus]:
-        return cast(StatusRead[OutputdStatus], self.daemon_status(OUTPUTD_STATUS_SOCKET))
+        return cast("StatusRead[OutputdStatus]", self.daemon_status(OUTPUTD_STATUS_SOCKET))
 
     # -- systemd -----------------------------------------------------------
 

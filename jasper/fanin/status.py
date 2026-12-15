@@ -17,14 +17,12 @@ socket-activated wizard process and CI without hardware.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from jasper.platform.status_socket import (
-    FANIN_STATUS_SOCKET,
-    FaninInput,
-    FaninStatus,
-    read_status_socket_or_none,
-)
+from jasper.platform.status_socket import FANIN_STATUS_SOCKET, read_status_socket_or_none
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninInput, FaninStatus
 
 
 # The STATUS input-lane ``source`` value on the USB DIRECT lane. The vocabulary
@@ -102,7 +100,7 @@ def read_fanin_status(
 ) -> FaninStatus | None:
     if timeout_sec <= 0 or max_bytes <= 0:
         return None
-    return cast(FaninStatus | None, read_status_socket_or_none(
+    return cast("FaninStatus | None", read_status_socket_or_none(
         socket_path,
         timeout=timeout_sec,
         max_bytes=max_bytes,

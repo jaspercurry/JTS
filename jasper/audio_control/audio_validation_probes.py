@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Any, Mapping, cast
+from typing import TYPE_CHECKING, Any, Mapping, cast
 
 from jasper.audio_resources import audio_validation_artifacts as artifacts
 from jasper.runtime_config.audio_profile_state import (
@@ -21,11 +21,10 @@ from jasper.platform.env_load import env_file_path, parse_env_file
 from jasper.platform.log_event import log_event
 from jasper.platform.systemd_probe import UNKNOWN as UNKNOWN_STATE, unit_states
 from jasper.audio_routes.output_hardware import published_dac_id
-from jasper.platform.status_socket import (
-    OUTPUTD_STATUS_SOCKET,
-    OutputdStatus,
-    read_status_socket_or_none,
-)
+from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, read_status_socket_or_none
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 
 logger = logging.getLogger("jasper.audio_validation")
@@ -67,7 +66,7 @@ def outputd_socket_path(system_env: Mapping[str, str]) -> Path:
 def query_outputd_status(
     socket_path: Path, timeout: float = 1.0
 ) -> OutputdStatus | None:
-    return cast(OutputdStatus | None, read_status_socket_or_none(
+    return cast("OutputdStatus | None", read_status_socket_or_none(
         str(socket_path),
         timeout=timeout,
         event="audio_validation.outputd_status_unavailable",
@@ -159,7 +158,7 @@ def current_artifact_filter_kwargs(
     requested_profile: str | None = None,
     system_env: Mapping[str, str] | None = None,
     mic_probe: MicProbe | None = None,
-) -> dict[str, Any]:
+) -> dict[str, str | None]:
     """Build hardware-bound filters for status-surface artifact reads.
 
     Always include mic/dac identity, even when detection is unavailable.
