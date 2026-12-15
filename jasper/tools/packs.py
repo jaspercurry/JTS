@@ -68,7 +68,7 @@ class ToolDeps:
     spotify_device_name: str
     spotify_setup_url: str
     google_setup_url: str
-    # Pre-built by jasper.transit.registry.active_transit in run() (it owns the aclose
+    # Pre-built by jasper.tools.transit_pack.active_transit in run() (it owns the aclose
     # lifecycle); here just the flat list of decorated tool callables.
     transit_tools: Iterable[Callable[..., Any]]
     google_routes: GoogleRoutesClient | None
@@ -249,7 +249,7 @@ TOOL_PACKS: tuple[CapabilityPack, ...] = (
         category="Utilities",
         catalog_pack=WEATHER_PACK,
     ),
-    # Transit is pre-built by jasper.transit.registry.active_transit in run() (it owns an
+    # Transit is pre-built by jasper.tools.transit_pack.active_transit in run() (it owns an
     # aclose lifecycle the daemon needs); here we only register the flat
     # list. Each provider already self-gated, so an empty list is correct.
     CapabilityPack(

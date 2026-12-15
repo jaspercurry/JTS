@@ -300,14 +300,12 @@ def test_post_rejects_oversized_body_before_dispatch(server_with_coordinator):
 
 def test_control_route_bodies_stay_partitioned_by_concern() -> None:
     """Keep dispatch/security central while route bodies stay modular."""
-    from jasper.control.handlers import (
-        AecRoutes,
-        GroupingRoutes,
-        MeasurementRoutes,
-        SystemRoutes,
-        VoiceRoutes,
-        VolumeRoutes,
-    )
+    from jasper.control.handlers.aec import AecRoutes
+    from jasper.control.handlers.grouping import GroupingRoutes
+    from jasper.control.handlers.measurement import MeasurementRoutes
+    from jasper.control.handlers.system import SystemRoutes
+    from jasper.control.handlers.voice import VoiceRoutes
+    from jasper.control.handlers.volume import VolumeRoutes
 
     handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock", ha_status_cache=object())
     central = [c for c in handler.__mro__ if c.__module__ == _make_handler.__module__]
@@ -544,7 +542,7 @@ def _peering_env(monkeypatch):
     back the modules so the test can install its own FakePeeringDaemon on
     `peering_daemon_mod.PeeringDaemon`."""
     import jasper.control.peering_supervisor as srv_mod
-    import jasper.peering as peering_pkg
+    import jasper.peering.config as peering_config
     import jasper.peering.daemon as peering_daemon_mod
 
     class _Mode:
@@ -554,7 +552,7 @@ def _peering_env(monkeypatch):
         enabled = True
         mode = _Mode()
 
-    monkeypatch.setattr(peering_pkg, "load_config", lambda: _Config())
+    monkeypatch.setattr(peering_config, "load_config", lambda: _Config())
     with srv_mod._peering_lock:
         srv_mod._peering_task = None
     try:
