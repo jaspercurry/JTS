@@ -16,10 +16,13 @@ import argparse
 import struct
 import sys
 import time
+from collections.abc import Buffer
 from dataclasses import dataclass
+from types import ModuleType
 from typing import Literal
 
 _USB_IMPORT_ERROR: ModuleNotFoundError | None = None
+libusb_package: ModuleType | None
 
 try:  # Optional at import time so ``--list`` works in dev envs.
     import libusb_package
@@ -182,10 +185,10 @@ def _command(name: str) -> Command:
         raise ValueError(f"unsupported XVF3800 command: {name}") from exc
 
 
-def _response_bytes(response: object) -> bytes:
+def _response_bytes(response: Buffer) -> bytes:
     if hasattr(response, "tobytes"):
         return response.tobytes()
-    return bytes(response)  # type: ignore[arg-type]
+    return bytes(response)
 
 
 def _pack_values(command: Command, values: list[int | float | str]) -> bytes:

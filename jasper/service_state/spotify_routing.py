@@ -99,6 +99,10 @@ async def resolve_target(
     async def _spotify_devices():
         return await asyncio.to_thread(sp.devices)
 
+    renderers: dict[str, bool] | BaseException
+    playback: dict | None | BaseException
+    devices: dict | BaseException
+    song: dict | BaseException
     renderers, playback, devices, song = await asyncio.gather(
         renderer.active_renderers(),
         _spotify_playback(),
@@ -108,23 +112,23 @@ async def resolve_target(
     )
     # Defensive: any of the four can fail; we treat exceptions as
     # "nothing known" rather than aborting the whole resolution.
-    if isinstance(renderers, Exception):
+    if isinstance(renderers, BaseException):
         logger.debug("active_renderers failed: %s", renderers)
         renderers = {}
-    if isinstance(playback, Exception):
+    if isinstance(playback, BaseException):
         logger.debug("current_playback failed: %s", playback)
         playback = None
-    if isinstance(devices, Exception):
+    if isinstance(devices, BaseException):
         logger.debug("devices failed: %s", devices)
         devices = {"devices": []}
-    if isinstance(song, Exception):
+    if isinstance(song, BaseException):
         logger.debug("get_currentsong failed: %s", song)
         song = {}
 
     librespot_id = _find_librespot_id(devices.get("devices", []), librespot_name_pattern)
 
     if renderers.get(SOURCE_TO_ACTIVE_KEY[Source.AIRPLAY]):
-        if _match_track(song, playback):
+        if playback and _match_track(song, playback):
             return Resolution(
                 device_id=playback["device"]["id"],
                 stop_renderers=[],

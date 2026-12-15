@@ -11,6 +11,7 @@ import logging
 import sys
 import time
 from collections import deque
+from functools import partial
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime, timezone
 
@@ -470,9 +471,7 @@ class WakeLoop:
                 self._manual_mic_loop(_source_id),
                 name=f"manual-mic-{_source_id}",
             )
-            _manual_task.add_done_callback(
-                lambda _t, _name=_source_id: self._on_leg_task_done(_name, _t)
-            )
+            _manual_task.add_done_callback(partial(self._on_leg_task_done, _source_id))
             self._manual_tasks.append(_manual_task)
         if self._manual_tasks:
             log_event(
@@ -925,6 +924,7 @@ class WakeLoop:
         # Same primary-leg Silero the in-session EOU detector scores; a
         # predict error propagates exactly as it does there (unguarded)
         # rather than being silently swallowed here.
+        assert self._vad is not None
         speech_prob = self._vad.predict(frame)
         now = time.monotonic() if captured_at is None else captured_at
         if not self._turns.input.playback_frame(speech_prob, self._cfg.vad_barge_in_threshold, now):
@@ -946,6 +946,7 @@ class WakeLoop:
         See ADR-0456.
         """
         turn = self._turns.turn
+        assert turn is not None
         if turn.continuous_input:
             turn.request_local_interrupt(
                 lambda **talkover: self._settle_live_talkover(silero, sustained, **talkover),
@@ -995,6 +996,7 @@ class WakeLoop:
         """
         self._turn_timeline.stamp("first_audio_to_provider")
         try:
+            assert self._turns.turn is not None
             await self._turns.turn.send_audio(frame.tobytes())
         except Exception as e:  # noqa: BLE001
             logger.warning("send_audio failed (will end turn): %s", e)
@@ -1010,6 +1012,7 @@ class WakeLoop:
         self._turns.input.close()
         self._turn_timeline.stamp("end_input")
         try:
+            assert self._turns.turn is not None
             await self._turns.turn.end_input()
         except Exception as e:  # noqa: BLE001
             logger.warning(
@@ -1050,6 +1053,7 @@ class WakeLoop:
             await self._handle_manual_session_frame(frame, captured_at=captured_at)
             return
 
+        assert self._vad is not None
         speech_prob = self._vad.predict(frame)
         now = time.monotonic() if captured_at is None else captured_at
         event = self._turns.input.endpointed_frame(
@@ -1071,6 +1075,7 @@ class WakeLoop:
 
     async def _handle_continuous_frame(self, frame, *, captured_at: float | None = None) -> None:
         now = time.monotonic() if captured_at is None else captured_at
+        assert self._turns.turn is not None
         speaking = (self._turns.turn.audio_chunks_pending() > 0
                     or self._tts.expected_drain_at() > now)
         if speaking and not self._barge_in_reference_available:
@@ -1078,6 +1083,7 @@ class WakeLoop:
             # VAD is the turn's only stop path and needs the real room.
             await self._send_session_audio(frame)
             return
+        assert self._vad is not None
         score = self._vad.predict(frame)
         threshold = self._cfg.vad_barge_in_threshold if speaking else END_OF_UTTERANCE_SPEECH_THRESHOLD
         event = self._turns.input.continuous_frame(score, threshold, now)

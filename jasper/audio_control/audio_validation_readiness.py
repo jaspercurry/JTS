@@ -10,7 +10,8 @@ import os
 import socket
 import time
 from datetime import datetime
-from typing import Any, Mapping
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 from jasper.aec.bridge_telemetry import bridge_stats_freshness
 from jasper.audio_resources import audio_validation_artifacts as artifacts
@@ -25,24 +26,29 @@ from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
 
 DEFAULT_CHIP_WAKE_LEGS = ("on",)
 
+# Read-only JSON: Sequence and Mapping are covariant, so a list[str] or a
+# dict[str, int] fits here where list/dict[str, JsonValue] are invariant.
+JsonInput = None | bool | int | float | str | Sequence["JsonInput"] | Mapping[str, "JsonInput"]
+
 
 def _check(
     status: str,
     *,
     summary: str,
     required: bool = True,
-    observed: artifacts.JsonValue = None,
-    expected: artifacts.JsonValue = None,
+    observed: JsonInput = None,
+    expected: JsonInput = None,
 ) -> dict[str, artifacts.JsonValue]:
     out: dict[str, artifacts.JsonValue] = {
         "status": status,
         "required": required,
         "summary": summary,
     }
+    # Callers pass only lists, dicts and scalars: a JsonValue at runtime.
     if observed is not None:
-        out["observed"] = observed
+        out["observed"] = cast("artifacts.JsonValue", observed)
     if expected is not None:
-        out["expected"] = expected
+        out["expected"] = cast("artifacts.JsonValue", expected)
     return out
 
 

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from jasper.platform.env_file import parse_env_mapping
 from jasper.platform.env_load import GROUPING_ENV_FILE, parse_bool_value, read_env_file_state
@@ -25,6 +26,9 @@ from ._shared import (
     parse_systemd_environment,
     run,
 )
+
+if TYPE_CHECKING:
+    from ...multiroom.config import GroupingConfig
 
 REASON_GROUPING_OFF = "grouping_off"
 REASON_GROUPING_STATE_UNREADABLE = "grouping_state_unreadable"
@@ -146,7 +150,7 @@ def _unit_active_word(unit: str) -> str:
     return state.get("active_state") or "unknown"
 
 
-def _compute_grouping_runtime(cfg: object) -> dict:
+def _compute_grouping_runtime(cfg: GroupingConfig) -> dict:
     """The one runtime-health derivation both grouping checks need: the
     snap-unit batch, the leader's stream-client probe, and
     :func:`derive_grouping_runtime` itself, run once per doctor run."""
@@ -164,7 +168,7 @@ def _compute_grouping_runtime(cfg: object) -> dict:
     # statefile names the config), never an env-intent mirror. Consulted only
     # for a valid leader; harmless to compute unconditionally since
     # `derive_grouping_runtime` ignores it otherwise.
-    stream_clients = None
+    stream_clients: list[dict[str, object]] | str | None = None
     if cfg.role == "leader":
         # The stream-client probe detects silent bonds
         # (stale group→stream binding / muted client / leader's own client
@@ -184,7 +188,7 @@ def _compute_grouping_runtime(cfg: object) -> dict:
     )
 
 
-def _grouping_runtime(cfg: object) -> dict:
+def _grouping_runtime(cfg: GroupingConfig) -> dict:
     """:func:`_compute_grouping_runtime`, read once per doctor run —
     check_grouping's one fact."""
     return evidence.get("grouping_runtime", lambda: _compute_grouping_runtime(cfg))
@@ -232,7 +236,7 @@ def check_grouping() -> CheckResult:
     if cfg.role == "follower":
         base += f" leader_addr={cfg.leader_addr}"
 
-    def _result(status: str, detail: str, reason: str | None = None) -> CheckResult:
+    def _result(status: str, detail: str, reason: str = "") -> CheckResult:
         return CheckResult(label, status, f"{base} — {detail}", reason=reason)
 
     if runtime["health"] == "degraded":
