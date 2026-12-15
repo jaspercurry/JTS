@@ -262,30 +262,25 @@ def derive(bundle: Path) -> dict[str, dict[str, Any]]:
         "source_preset": candidate["source_preset"],
     }
 
-    # ``anchor_replay`` IS NOT DERIVED HERE ANY MORE, and it cannot be.
+    # ``anchor_replay`` is not derived here, and it cannot be.
     #
-    # This script used to recompute it as ``trim_band_average_db +
-    # correction_giveback_db``, normalized. That formula stopped describing
-    # production on 2026-08-19: the anchor's give-back is now measured over
-    # ``branch_level_bands_hz`` by ``solve_branch_trims``, which needs the
-    # per-driver COMPLEX RESPONSES — and this bundle never retained them (see
-    # the replay test's own module docstring: they were dropped for size, not
-    # by accident). There is no arithmetic over the banked scalars that can
-    # reach the new number, so a derivation kept here would report drift on a
-    # correct fixture forever.
+    # The anchor's give-back is measured over ``branch_level_bands_hz`` by
+    # ``solve_branch_trims``, which needs the per-driver COMPLEX RESPONSES —
+    # and this bundle never retained them (see the replay test's own module
+    # docstring: they were dropped for size, not by accident). No arithmetic
+    # over the banked scalars can reach that number, so a derivation here
+    # would report drift on a correct fixture forever.
     #
     # A checker that is known to fail is worse than no checker: it trains a
-    # reader to ignore ``--check``. So the field is now HAND-BANKED in
+    # reader to ignore ``--check``. So the field is HAND-BANKED in
     # ``expected_outcome.json`` carrying its own provenance note, and this
     # script does not derive it or validate its VALUE — only its presence,
     # which ``--check`` requires and ``main`` preserves by carrying the
     # committed block through verbatim, so neither a re-run nor a check can
-    # quietly lose a value this script can no longer regenerate.
+    # quietly lose a value this script cannot regenerate.
     #
-    # What still guards the number: the replay test asserts production's own
-    # anchor equals the banked value, so a drift in ``anchor_trims`` fails
-    # there. What is lost is only this script's independent second opinion on
-    # it, and that opinion was arithmetic this bundle can no longer support.
+    # The replay test asserts production's own anchor equals the banked
+    # value, so a drift in ``anchor_trims`` fails there.
     committed = candidate["role_attenuations_db"]
     verify_claims = state["verify"]["claims"]
     flatness = state["cloud"]["cloud_verify"]["pipeline"]["flatness"]
@@ -355,8 +350,7 @@ def _without_bundle_name(text: str) -> Any:
     return payload
 
 
-#: The one key this script no longer owns. See the comment at its former
-#: derivation site in :func:`derive`.
+#: The one key this script does not own. See the comment in :func:`derive`.
 HAND_BANKED_KEYS = ("anchor_replay",)
 
 
