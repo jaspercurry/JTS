@@ -12,10 +12,13 @@ from jasper.platform.memory_policy import (
     DISK_FAIL_PERCENT,
     DISK_WARN_PERCENT,
     MEM_PSI_WARN_AVG60,
+    disk_level,
     disk_usage,
     meminfo_kb,
+    memory_headroom_level,
     memory_headroom_thresholds,
     memory_pressure,
+    memory_pressure_level,
 )
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -75,14 +78,15 @@ def check_memory_headroom() -> CheckResult:
     total_mb = total_kb // 1024
     pct = (avail_kb * 100) // total_kb
     warn_mb, fail_mb = memory_headroom_thresholds(total_mb)
-    if avail_mb < fail_mb:
+    level = memory_headroom_level(avail_mb, total_mb)
+    if level == "fail":
         return CheckResult(
             "memory headroom", "fail",
             f"only {avail_mb} MB available ({pct}%) — OOM imminent "
             f"(fail threshold {fail_mb} MB)",
             reason=REASON_MEMORY_HEADROOM_FAIL,
         )
-    if avail_mb < warn_mb:
+    if level == "warn":
         return CheckResult(
             "memory headroom", "warn",
             f"only {avail_mb} MB available ({pct}%) — tight "
@@ -120,7 +124,7 @@ def check_memory_pressure() -> CheckResult:
             f"CONFIG_PSI){since_boot}",
             reason=REASON_MEMORY_PRESSURE_NO_PSI,
         )
-    if psi >= MEM_PSI_WARN_AVG60:
+    if memory_pressure_level(psi) != "ok":
         return CheckResult(
             name, "warn",
             f"{psi:.1f}% of the last 60 s stalled on memory "
@@ -255,7 +259,8 @@ def check_disk_space() -> CheckResult:
     pct_used = int(usage.percent_used)
     warn_pct = DISK_WARN_PERCENT
     summary = f"{path}: {pct_used}% used, {usage.free_bytes / _GIB:.1f} GiB free"
-    if pct_used >= DISK_FAIL_PERCENT:
+    level = disk_level(pct_used)
+    if level == "fail":
         return CheckResult(
             "disk space", "fail",
             summary + f" — {DISK_FAIL_PERCENT}%+ full; writes will start "
@@ -264,7 +269,7 @@ def check_disk_space() -> CheckResult:
             "sessions, journal: `journalctl --vacuum-size=100M`).",
             reason=REASON_DISK_FULL,
         )
-    if pct_used >= warn_pct:
+    if level == "warn":
         return CheckResult(
             "disk space", "warn",
             summary + f" — over {warn_pct}% warn threshold. "

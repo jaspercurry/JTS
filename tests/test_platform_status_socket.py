@@ -279,3 +279,37 @@ def test_status_consumers_keep_default_caps(monkeypatch, consumer, cap, extra_by
     else:
         assert consumer("/run/test.sock") == (None if extra_bytes else {})
     assert fake.closed is True
+
+
+@pytest.mark.parametrize(
+    "status,daemon,state,age_ms",
+    [
+        ({"watchdog": {"last_progress_age_ms": 5000}}, "fanin", "fresh", 5000),
+        ({"watchdog": {"last_progress_age_ms": 5001}}, "fanin", "stale", 5001),
+        ({"watchdog": {"last_progress_age_ms": 3000}}, "outputd", "fresh", 3000),
+        ({"watchdog": {"last_progress_age_ms": 3001}}, "outputd", "stale", 3001),
+        ({"watchdog": {"last_progress_age_ms": -1}}, "outputd", "unreported", None),
+        ({"watchdog": {"last_progress_age_ms": True}}, "fanin", "unreported", None),
+        ({"watchdog": {}}, "fanin", "unreported", None),
+        ({"watchdog": "x"}, "outputd", "unreported", None),
+        ({}, "outputd", "unreported", None),
+    ],
+)
+def test_work_loop_progress_judges_age_against_the_daemon_ceiling(
+    status, daemon, state, age_ms,
+) -> None:
+    progress = status_socket.work_loop_progress(status, daemon)
+    assert (progress.state, progress.age_ms) == (state, age_ms)
+
+
+@pytest.mark.parametrize(
+    "status,state",
+    [
+        ({"backend": "alsa"}, "alsa"),
+        ({"backend": "fake"}, "other"),
+        ({"backend": ""}, "other"),
+        ({}, "unreported"),
+    ],
+)
+def test_outputd_backend_only_alsa_reaches_a_dac(status, state) -> None:
+    assert status_socket.outputd_backend(status).state == state

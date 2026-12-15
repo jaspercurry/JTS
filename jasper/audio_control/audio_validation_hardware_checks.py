@@ -13,6 +13,7 @@ from jasper.mics.xvf3800 import (
     SQUARE_FIXED_150_210_PLAN,
     chip_aec_fixed_profile_values,
 )
+from jasper.platform.status_socket import work_loop_progress
 from jasper.platform.service_units import (
     CAMILLA_SERVICE,
     FANIN_SERVICE,
@@ -201,7 +202,7 @@ def _outputd_reference_health_check(
     dac_frames_delta = _counter_delta(before, after, "dac", "frames_written")
     dac_xrun_delta = _counter_delta(before, after, "dac", "xrun_count")
     clipped_delta = _counter_delta(before, after, "mix", "clipped_samples")
-    progress_age_ms = _nested_int(after, "watchdog", "last_progress_age_ms")
+    progress = work_loop_progress(after, "outputd")
     observed = {
         "duration_seconds": round(duration_seconds, 3),
         "sample_count": len(samples),
@@ -211,7 +212,7 @@ def _outputd_reference_health_check(
         "dac_frames_written_delta": dac_frames_delta,
         "dac_xrun_delta": dac_xrun_delta,
         "clipped_samples_delta": clipped_delta,
-        "last_progress_age_ms": progress_age_ms,
+        "last_progress_age_ms": progress.age_ms,
     }
     if (dac_xrun_delta or 0) > 0:
         return _check(
@@ -234,12 +235,12 @@ def _outputd_reference_health_check(
             observed=observed,
             expected={"reference_sequence_delta": ">0"},
         )
-    if progress_age_ms is not None and progress_age_ms > 2500:
+    if progress.state == "stale":
         return _check(
             "warn",
             summary="outputd watchdog progress is stale at the end of the validation window.",
             observed=observed,
-            expected={"last_progress_age_ms": "<=2500"},
+            expected={"last_progress_age_ms": f"<={progress.stale_ms}"},
         )
     return _check(
         "pass",

@@ -16,7 +16,11 @@ import re
 
 from ...audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.platform.json_fields import finite_float
-from ...platform.status_socket import OUTPUTD_STALE_MS, OUTPUTD_STATUS_SOCKET
+from ...platform.status_socket import (
+    OUTPUTD_STATUS_SOCKET,
+    outputd_backend,
+    work_loop_progress,
+)
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
@@ -658,7 +662,7 @@ def check_outputd_service() -> CheckResult:
         return status_payload
     data = status_payload
 
-    if data.get("backend") != "alsa":
+    if outputd_backend(data).state != "alsa":
         return CheckResult(
             "jasper-outputd",
             "fail",
@@ -745,13 +749,8 @@ def check_outputd_service() -> CheckResult:
     if isinstance(buffer_health, CheckResult):
         return buffer_health
     ring_detail = buffer_health
-    watchdog = data.get("watchdog")
-    progress_age = (
-        watchdog.get("last_progress_age_ms", -1)
-        if isinstance(watchdog, dict)
-        else -1
-    )
-    if not isinstance(progress_age, (int, float)) or progress_age < 0:
+    progress = work_loop_progress(data, "outputd")
+    if progress.state == "unreported":
         return CheckResult(
             "jasper-outputd",
             "fail",
@@ -784,11 +783,11 @@ def check_outputd_service() -> CheckResult:
     if isinstance(loudness_health, CheckResult):
         return loudness_health
     loudness_detail = loudness_health
-    if progress_age > OUTPUTD_STALE_MS:
+    if progress.state == "stale":
         return CheckResult(
             "jasper-outputd",
             "warn",
-            f"active but last_progress_age_ms={progress_age} "
+            f"active but last_progress_age_ms={progress.age_ms} "
             "(work loop may be wedged; watchdog should fire soon)",
             reason=REASON_OUTPUTD_PROGRESS_STALE,
         )
@@ -854,7 +853,7 @@ def check_outputd_service() -> CheckResult:
         f"{bridge_detail}, "
         f"{reference_detail}, "
         f"{loudness_detail}, "
-        f"progress_age_ms={progress_age}"
+        f"progress_age_ms={progress.age_ms}"
         f"{active_detail}"
         f"{dual_detail}"
         f"{ring_detail}"

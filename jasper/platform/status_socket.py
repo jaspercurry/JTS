@@ -2,14 +2,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synchronous STATUS transport; callers own limits and failure policy."""
+"""Synchronous STATUS transport, plus the two verdicts every reader of the
+fan-in and outputd STATUS replies shares: work-loop progress and the outputd
+backend. Callers own their own transport limits and failure policy."""
 from __future__ import annotations
 
 import json
 import logging
 import socket
 import time
-from typing import Any
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from jasper.platform.log_event import log_event
 
@@ -42,6 +46,48 @@ VOICE_CONTROL_SOCKET_PATH = "/run/jasper/voice.sock"
 # report the symptom ahead of its own cause.
 FANIN_STALE_MS = 5000
 OUTPUTD_STALE_MS = 3000
+_STALE_MS = {"fanin": FANIN_STALE_MS, "outputd": OUTPUTD_STALE_MS}
+
+
+@dataclass(frozen=True)
+class WorkLoopProgress:
+    """A daemon's ``watchdog.last_progress_age_ms`` judged against its ceiling.
+
+    ``unreported``: the reply has no non-negative numeric age.
+    """
+
+    state: Literal["fresh", "stale", "unreported"]
+    age_ms: int | float | None
+    stale_ms: int
+
+
+def work_loop_progress(
+    status: Mapping[str, Any], daemon: Literal["fanin", "outputd"],
+) -> WorkLoopProgress:
+    """Judge an already-read STATUS reply's work-loop progress age."""
+    stale_ms = _STALE_MS[daemon]
+    watchdog = status.get("watchdog")
+    age = watchdog.get("last_progress_age_ms") if isinstance(watchdog, Mapping) else None
+    if isinstance(age, bool) or not isinstance(age, (int, float)) or age < 0:
+        return WorkLoopProgress("unreported", None, stale_ms)
+    return WorkLoopProgress("stale" if age > stale_ms else "fresh", age, stale_ms)
+
+
+@dataclass(frozen=True)
+class OutputdBackend:
+    """outputd's ``backend`` field: ``alsa`` is the only backend that reaches a
+    DAC; ``unreported`` means the reply carries no ``backend`` at all."""
+
+    state: Literal["alsa", "other", "unreported"]
+    backend: Any
+
+
+def outputd_backend(status: Mapping[str, Any]) -> OutputdBackend:
+    """Judge an already-read outputd STATUS reply's backend."""
+    backend = status.get("backend")
+    if backend is None:
+        return OutputdBackend("unreported", None)
+    return OutputdBackend("alsa" if backend == "alsa" else "other", backend)
 
 
 def read_status_socket(
@@ -128,11 +174,17 @@ def read_status_socket_or_none(
 
 __all__ = [
     "DEFAULT_STATUS_TIMEOUT_SECONDS",
+    "FANIN_STALE_MS",
     "FANIN_STATUS_SOCKET",
+    "OUTPUTD_STALE_MS",
+    "OutputdBackend",
+    "WorkLoopProgress",
     "STATUS_MAX_BYTES",
     "MUX_CONTROL_SOCKET_PATH",
     "OUTPUTD_STATUS_SOCKET",
     "VOICE_CONTROL_SOCKET_PATH",
+    "outputd_backend",
     "read_status_socket",
     "read_status_socket_or_none",
+    "work_loop_progress",
 ]
