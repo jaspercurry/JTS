@@ -2978,6 +2978,7 @@ mod tests {
             "hw:UAC2Gadget"
         );
         assert_eq!(ctl_card_from_capture("hw:UAC2Gadget,0"), "hw:UAC2Gadget");
+        assert_eq!(ctl_card_from_capture("hw:UAC2Gadget,0,0"), "hw:UAC2Gadget");
     }
 
     #[test]

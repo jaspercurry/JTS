@@ -711,6 +711,7 @@ mod tests {
         assert_eq!(clamp_i16(1.49), 1);
         assert_eq!(clamp_i16(1.5), 2);
         assert_eq!(clamp_i16(-1.5), -2);
+        assert_eq!(clamp_i16(-0.5), -1);
         assert_eq!(clamp_i16(i16::MAX as f64), i16::MAX);
         assert_eq!(clamp_i16(i16::MAX as f64 + 0.5), i16::MAX);
         assert_eq!(clamp_i16(1.0e12), i16::MAX);

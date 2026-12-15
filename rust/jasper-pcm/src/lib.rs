@@ -343,7 +343,6 @@ mod tests {
         // where the integer form diverges from the resampler's `clamp_i16`,
         // which rounds with f64::round.
         assert_eq!(narrow_i32_to_i16_round(-32_768), 0);
-        assert_eq!((-0.5_f64).round(), -1.0);
         assert_eq!(narrow_i32_to_i16_round(-32_769), -1);
     }
 

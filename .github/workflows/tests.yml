@@ -321,6 +321,12 @@ jobs:
         working-directory: rust
         run: cargo +"$RUST_TOOLCHAIN" test --workspace --release --locked
 
+      - name: ALSA-free crates with default features
+        if: needs.classify.outputs.rust == 'true'
+        # The workspace build unifies jasper-pcm's alsa feature on.
+        working-directory: rust
+        run: cargo +"$RUST_TOOLCHAIN" test -p jasper-pcm -p jasper-ring -p jasper-tts-protocol --release --locked
+
       - name: jts-ring-ioplug — C core host test + plugin compile check
         if: needs.classify.outputs.rust == 'true'
         # The C HALF of the golden-layout drift pin. `make test` compiles
