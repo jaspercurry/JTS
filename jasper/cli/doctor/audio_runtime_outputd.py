@@ -135,7 +135,8 @@ def _outputd_dual_apple_health(
     if sink_mode == "dual_apple":
         # outputd refuses a composite with a missing or repeated child PCM at
         # start and exits on delay divergence, so STATUS never shows either.
-        dual = data.get("dual_apple") or {}
+        dual_raw = data.get("dual_apple")
+        dual = dual_raw if isinstance(dual_raw, dict) else {}
         dual_a_pcm = dual.get("dac_a_pcm")
         dual_b_pcm = dual.get("dac_b_pcm")
         dual_linked = bool(dual.get("linked", False))
@@ -255,7 +256,8 @@ def _outputd_buffer_health(
 
     ring_detail = ""
     if content_hop in RING_TRANSPORT_SHAPES:
-        ring = content.get("ring") or {}
+        ring_raw = content.get("ring")
+        ring = ring_raw if isinstance(ring_raw, dict) else {}
         ring_slots = ring.get("slots")
         ring_slot_frames = ring.get("slot_frames")
         ring_capacity = ring.get("capacity_frames")
@@ -473,7 +475,8 @@ def _outputd_transport_health(
             f"for sink_mode={sink_mode!r}, active_channels={active_channels!r}",
             reason=REASON_OUTPUTD_DAC_PCM_MISMATCH,
         )
-    reference_outputs = data.get("reference_outputs") or {}
+    reference_outputs_raw = data.get("reference_outputs")
+    reference_outputs = reference_outputs_raw if isinstance(reference_outputs_raw, dict) else {}
     reference_detail = (
         "speaker_reference_source="
         f"{reference_outputs.get('speaker_reference_source')}, "
@@ -752,7 +755,8 @@ def check_aec_clock_drift() -> CheckResult:
         return systemctl_unavailable_result(label)
     # A unit or STATUS fault fails check_outputd_service, which this row needs.
     data = evidence.outputd_status().payload or {}
-    reference_outputs = data.get("reference_outputs") or {}
+    reference_outputs_raw = data.get("reference_outputs")
+    reference_outputs = reference_outputs_raw if isinstance(reference_outputs_raw, dict) else {}
     if reference_outputs.get("chip_ref_pcm") is None:
         return CheckResult(
             label,
