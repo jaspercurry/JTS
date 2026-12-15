@@ -30,15 +30,11 @@ use std::time::{Duration, Instant};
 
 use jasper_daemon::json::{event_age_ms, NEVER_MS};
 use jasper_daemon::spawn_helper;
+use jasper_pcm::CHANNELS;
 
 pub mod assistant_reference;
 pub mod flush;
 pub mod loudness;
-
-pub use loudness::SAMPLE_RATE;
-
-/// Wire frames are interleaved stereo.
-pub const CHANNELS: u16 = 2;
 
 /// Hard payload byte cap: ~5.5 s of stereo S32 at 48 kHz.
 /// A malformed length header cannot OOM the daemon.

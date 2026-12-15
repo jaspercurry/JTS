@@ -1,6 +1,6 @@
 [Unit]
 Description=Disarm StartLimitAction=reboot escalation when boots are looping
-# Cross-boot circuit breaker for T5.1: a PERMANENT daemon failure
+# Cross-boot circuit breaker for StartLimitAction=reboot: a PERMANENT daemon failure
 # (corrupt config, dead binary) would otherwise reboot the Pi every few
 # minutes forever via the per-unit StartLimitAction=reboot ladder. On
 # the Nth boot inside the window, this oneshot writes RUNTIME drop-ins

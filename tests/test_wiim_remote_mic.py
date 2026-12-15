@@ -594,7 +594,7 @@ def test_close_segment_is_idempotent_and_does_not_repeat_a_hold(caplog):
 
 
 # ---------------------------------------------------------------------------
-# BLE connection-event reservation request (see jasper/cli/wiim_remote_ce.py).
+# BLE connection-event reservation request (see jasper/accessories/wiim_remote_ce.py).
 #
 # The adapter asks a root helper to reserve connection-event length on the
 # live link every time notifications start. Without it BlueZ's hardcoded

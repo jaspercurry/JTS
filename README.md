@@ -127,7 +127,7 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
                      The speaker tuning + measurement program
   mics/ xvf/ audio_hardware/  Mic families, XVF3800 control, DAC registry
 rust/              jasper-fanin (mixer), jasper-outputd (final output owner),
-                     jasper-ring, jasper-resampler, jasper-clock and crates
+                     jasper-ring, jasper-pcm (format), jasper-resampler and crates
 c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
                      ALSA/CamillaDSP templates, web assets (app.css)

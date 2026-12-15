@@ -71,7 +71,7 @@ class Capability(str, Enum):
         ``detector.score_frame(frame)`` synchronously on the asyncio
         loop (jasper/voice/wake_detect.py — no ``to_thread``), once per
         frame per leg, forever. On a board where that inference eats
-        most of a core, the Tier-1 heartbeat starves and
+        most of a core, the watchdog heartbeat starves and
         ``WatchdogSec=30s`` in jasper-voice.service kills the daemon.
         The Zero 2 W measured over that line; the Pi 5 does not. It is
         a property of the BOARD, not of what is plugged into it.

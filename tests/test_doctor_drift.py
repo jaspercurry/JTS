@@ -5,7 +5,6 @@
 """Unit tests for the jasper-doctor install-settings-drift domain."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -17,229 +16,65 @@ from jasper.cli.doctor import drift as doctor_drift
 from jasper.platform import memory_policy
 
 from .doctor_test_support import (
-    _bootloop_marker,
     _make_unit_states_fake,
     _pretend_group_is_jasper,
 )
 
 
-_OOM_WANT = doctor_drift._UNIT_DIRECTIVES["OOMScoreAdjust"]
-_ACTION_WANT = doctor_drift._UNIT_DIRECTIVES["StartLimitAction"]
-_ON_FAILURE_WANT = doctor_drift._UNIT_DIRECTIVES["OnFailure"]
-
-# Every table unit running, one pid each, so the live half has something to
-# read. Unit i gets pid 1000+i.
-_PID_MAP = {unit: 1000 + i for i, unit in enumerate(sorted(_OOM_WANT))}
-_LIVE_OK = {str(pid): _OOM_WANT[unit] for unit, pid in _PID_MAP.items()}
-
-
-def _healthy_property_fake(**overrides):
-    """A ``read_unit_property`` double where every directive row
-    matches, then apply overrides.
-    """
-    property_maps = {
-        "OOMScoreAdjust": {**_OOM_WANT, **overrides.get("oom", {})},
-        "StartLimitAction": {**_ACTION_WANT, **overrides.get("actions", {})},
-        "OnFailure": {**_ON_FAILURE_WANT, **overrides.get("on_failure", {})},
-    }
-    defaults = {"OOMScoreAdjust": "0", "StartLimitAction": "none", "OnFailure": ""}
-
-    def fake(prop, units, *, timeout=None):
-        values_for_property = property_maps.get(prop, {})
-        default = defaults.get(prop, "")
-        return [values_for_property.get(unit, default) for unit in (name.removesuffix('.service') for name in units)]
-
-    return fake
-
-
-def _healthy_unit_states_fake(**overrides):
-    """A ``read_unit_states`` double covering every table unit: LoadState
-    ``loaded`` and one running MainPID each, then apply overrides.
-    """
-    pids = {**_PID_MAP, **overrides.get("pids", {})}
-    load_map = overrides.get("load_map") or {}
-    state_overrides = {
-        f"{unit}.service": {
-            "load_state": load_map.get(unit, "loaded"),
-            "main_pid": pids.get(unit, 0),
-        }
-        for unit in sorted(_OOM_WANT)
-    }
-    return _make_unit_states_fake(state_overrides)
-
-
-def _systemd_drift(live=None, **overrides):
-    """Run the systemd drift source against a doubled host."""
-    live = _LIVE_OK if live is None else {**_LIVE_OK, **live}
-
-    def fake_read(self):
-        return live.get(str(self).split("/")[2], "0") + "\n"
-
+def _oom_score_drift(monkeypatch, tmp_path, *, unit, pid, configured, live):
+    """The OOM source against one rostered ``unit`` (``main_pid`` ``pid``, its
+    ``OOMScoreAdjust`` ``configured``, its ``/proc`` score ``live``; ``None``
+    = no proc file) and every other roster unit stopped."""
+    proc = tmp_path / "proc"
+    if live is not None:
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "oom_score_adj").write_text(f"{live}\n")
+    monkeypatch.setattr(doctor_drift, "_PROC", proc)
     _evidence.evidence.reset()
     with patch.object(
-        _evidence, "read_unit_property",
-        side_effect=_healthy_property_fake(**overrides),
-    ), patch.object(
         _evidence, "read_unit_states",
-        side_effect=_healthy_unit_states_fake(**overrides),
-    ), patch("pathlib.Path.read_text", fake_read):
-        return doctor_drift._systemd_drift()
+        side_effect=_make_unit_states_fake({unit: {"main_pid": pid}}),
+    ), patch.object(
+        _evidence, "read_unit_property",
+        side_effect=lambda prop, units, *, timeout=None: [configured for _ in units],
+    ):
+        return doctor_drift._oom_score_drift()
 
 
-def test_systemd_settings_match_when_host_is_healthy():
-    items, checked, notes = _systemd_drift()
-    assert items == []
-    assert checked > len(_OOM_WANT)
-    assert notes == []
+_CAMILLA = "jasper-camilla.service"
 
 
 @pytest.mark.parametrize(
-    "overrides, item, got, want",
+    "unit, pid, configured, live, drifted, checked, noted",
     [
-        ({"oom": {"jasper-camilla": "0"}},
-         "jasper-camilla OOMScoreAdjust", "0", _OOM_WANT["jasper-camilla"]),
-        ({"actions": {"jasper-voice": "reboot"}},
-         "jasper-voice StartLimitAction", "reboot", "none"),
-        ({"actions": {"jasper-camilla": "reboot"}},
-         "jasper-camilla StartLimitAction", "reboot", "none"),
-        ({"on_failure": {"jasper-camilla": ""}},
-         "jasper-camilla OnFailure", "none",
-         _ON_FAILURE_WANT["jasper-camilla"]),
+        pytest.param(_CAMILLA, 42, "-900", "-900", [], 1, False, id="configured-equals-live"),
+        pytest.param(
+            _CAMILLA, 42, "-900", "0", [(f"{_CAMILLA} oom_score_adj (live)", "0", "-900")],
+            1, False, id="live-differs",
+        ),
+        pytest.param(_CAMILLA, 0, "-900", None, [], 0, False, id="unit-not-running"),
+        pytest.param(_CAMILLA, 42, "0", "-1000", [], 0, False, id="no-score-configured"),
+        pytest.param(_CAMILLA, 42, "-900", None, [], 0, True, id="live-unreadable"),
+        pytest.param("ssh.service", 42, "-250", "-1000", [], 0, False, id="sshd-self-adjusts"),
     ],
 )
-def test_each_drifted_unit_directive_is_named_individually(
-    overrides, item, got, want,
+def test_oom_row_compares_the_configured_score_with_the_live_one(
+    monkeypatch, tmp_path, unit, pid, configured, live, drifted, checked, noted,
 ):
-    items, _, _ = _systemd_drift(**overrides)
-    assert [(d.item, d.got, d.want) for d in items] == [(item, got, want)]
-
-
-def test_on_failure_matches_as_list_membership():
-    """systemd reports OnFailure as a space-separated unit list."""
-    handler = _ON_FAILURE_WANT["jasper-camilla"]
-    items, _, _ = _systemd_drift(
-        on_failure={"jasper-camilla": f"other.service {handler}"},
+    items, count, notes = _oom_score_drift(
+        monkeypatch, tmp_path, unit=unit, pid=pid, configured=configured, live=live,
     )
-    assert items == []
+    assert [(d.item, d.got, d.want) for d in items] == drifted
+    assert count == checked
+    assert bool(notes) == noted
 
 
-def test_units_this_profile_does_not_install_are_not_drift():
-    """A streambox omits the voice/AEC stack; absent units report systemd's
-    own defaults, which must not read as drift — while a present, drifted
-    unit still does."""
-    absent = ("jasper-voice", "jasper-aec-bridge")
-    items, _, _ = _systemd_drift(
-        oom={"jasper-mux": "0", **{u: "0" for u in absent}},
-        actions={u: "none" for u in absent},
-        load_map={u: "not-found" for u in absent},
-    )
-    assert [d.item for d in items] == ["jasper-mux OOMScoreAdjust"]
-
-
-def test_live_oom_drift_is_named_apart_from_unit_file_drift():
-    """A correct unit file with a stale running process is a different
-    finding with a different remedy, so both are named."""
-    unit_ok_live_drifted = _systemd_drift(
-        live={str(_PID_MAP["jasper-camilla"]): "0"},
-    )[0]
-    assert [(d.item, d.got) for d in unit_ok_live_drifted] == [
-        ("jasper-camilla oom_score_adj (live)", "0"),
-    ]
-
-    both = _systemd_drift(
-        oom={"jasper-camilla": "0"},
-        live={str(_PID_MAP["jasper-camilla"]): "0"},
-    )[0]
-    # The unit file is wrong, so its live value is not re-reported.
-    assert [d.item for d in both] == ["jasper-camilla OOMScoreAdjust"]
-    assert unit_ok_live_drifted[0].fix != both[0].fix
-
-
-def test_openssh_listener_self_protection_is_not_live_drift():
-    """OpenSSH keeps its privileged listener at -1000 whatever the unit
-    says; the unit-file value is authoritative for ssh."""
-    items, _, _ = _systemd_drift(live={str(_PID_MAP["ssh"]): "-1000"})
-    assert items == []
-
-
-def test_stopped_units_are_reported_as_skipped_not_drift():
-    healthy_checked = _systemd_drift()[1]
-    items, checked, notes = _systemd_drift(pids={"jasper-voice": 0})
-    assert items == []
-    assert checked == healthy_checked - 1
-    assert notes
-
-
-def test_systemd_drift_skips_when_systemctl_cannot_answer():
-    """Systemctl absent (dev host, no systemd) is unknown — not "every unit
-    is installed at its systemd default", which fabricates drift on all.
-    """
+def test_oom_row_skips_when_systemctl_cannot_answer():
     _evidence.evidence.reset()
-    with patch.object(
-        _evidence, "read_unit_states", lambda units, *, timeout: None,
-    ):
-        items, checked, notes = doctor_drift._systemd_drift()
+    with patch.object(_evidence, "read_unit_states", lambda units, *, timeout: None):
+        items, checked, notes = doctor_drift._oom_score_drift()
     assert (items, checked) == ([], 0)
     assert notes
-
-
-def test_unparseable_directive_value_is_disclosed_not_swallowed():
-    items, _, notes = _systemd_drift(oom={"jasper-camilla": "not-a-number"})
-    assert items == []
-    assert notes
-
-
-def test_degraded_directive_read_is_skipped_never_a_silent_pass():
-    """A malformed batch read (length mismatch → None) must not be read as
-    'no drift' on that directive."""
-    healthy_checked = _systemd_drift()[1]
-    healthy_property = _healthy_property_fake()
-
-    def fake_property(prop, units, *, timeout=None):
-        if prop == "StartLimitAction":
-            return None  # simulates a malformed / length-mismatched reply
-        return healthy_property(prop, units)
-
-    def fake_read(self):
-        return _LIVE_OK.get(str(self).split("/")[2], "0") + "\n"
-
-    _evidence.evidence.reset()
-    with patch.object(
-        _evidence, "read_unit_property", side_effect=fake_property,
-    ), patch.object(
-        _evidence, "read_unit_states", side_effect=_healthy_unit_states_fake(),
-    ), patch("pathlib.Path.read_text", fake_read):
-        items, checked, notes = doctor_drift._systemd_drift()
-    # The unreadable directive contributes neither drift nor a match, and the
-    # skip is disclosed rather than swallowed.
-    assert items == []
-    assert checked == healthy_checked - len(_ACTION_WANT)
-    assert notes
-
-
-def test_bootloop_guard_tripped_units_are_not_reported_as_drift(
-    monkeypatch, tmp_path,
-):
-    """check_bootloop_guard already reports a trip; this check must not
-    double-report the runtime drop-ins it wrote as StartLimitAction drift
-    for the units the guard disarmed."""
-    guarded = (
-        "jasper-outputd", "jasper-aec-bridge", "jasper-voice", "jasper-control",
-    )
-    healthy_checked = _systemd_drift()[1]
-    _bootloop_marker(monkeypatch, tmp_path, json.dumps({
-        "tripped": True,
-        "boots_in_window": 3,
-        "threshold": 3,
-        "window_sec": 3600,
-        "checked_at": 1000,
-        "units": [f"{u}.service" for u in guarded],
-    }))
-
-    items, checked, _ = _systemd_drift(actions={u: "none" for u in guarded})
-
-    assert [d.item for d in items] == []
-    assert checked == healthy_checked - len(guarded)
 
 
 _INSTALLED_SYSCTL_CONF = """\
@@ -384,7 +219,7 @@ def test_mglru_conf_unreadable_is_disclosed_not_reported_as_drift(
 
 
 _SOURCES = (
-    "_systemd_drift", "_unit_enablement_drift", "_sysctl_drift", "_mglru_drift",
+    "_oom_score_drift", "_unit_enablement_drift", "_sysctl_drift", "_mglru_drift",
     "_zram_drift", "_cgroup_drift", "_journald_drift",
 )
 

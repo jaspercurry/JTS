@@ -13,12 +13,12 @@ use std::time::{Duration, Instant};
 
 use alsa::pcm::PCM;
 use anyhow::{Context, Result};
-use jasper_alsa::is_xrun_errno;
+use jasper_pcm::hw::is_xrun_errno;
 
 use crate::alsa_backend::{open_playback_pcm, xrun_policy, XrunAction};
 use crate::config::Config;
 use crate::state::{ChipRefWrite, OutputdState};
-use crate::CHANNELS;
+use jasper_pcm::CHANNELS;
 
 const REF_OUTPUT_QUEUE_CAPACITY: usize = 32;
 const CHIP_REF_RETRY_INITIAL: Duration = Duration::from_secs(1);

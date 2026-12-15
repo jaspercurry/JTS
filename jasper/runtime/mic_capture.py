@@ -49,7 +49,7 @@ class InputDeviceUnavailable(RuntimeError):
         )
 
 
-def _log_audio_open_failure(role: str, device: str, exc: BaseException) -> None:
+def _log_audio_open_failure(role: str, device: str | int, exc: BaseException) -> None:
     """Dump environmental state when a sounddevice stream open fails.
 
     Best-effort: a logging helper must NEVER mask the underlying audio
@@ -294,10 +294,10 @@ class UdpMicCapture:
 
     async def __aenter__(self) -> "UdpMicCapture":
         loop = asyncio.get_running_loop()
-        self._queue = _CaptureQueue()
+        queue = self._queue = _CaptureQueue()
         try:
             self._transport, _ = await loop.create_datagram_endpoint(
-                lambda: _UdpMicProtocol(self._queue),
+                lambda: _UdpMicProtocol(queue),
                 local_addr=(self._host, self._port),
             )
         except Exception as e:  # noqa: BLE001

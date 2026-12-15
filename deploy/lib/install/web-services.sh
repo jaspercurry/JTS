@@ -161,7 +161,7 @@ install_jasper_control_polkit() {
     # Without it, every systemctl/reboot/poweroff jasper-control runs (the
     # in-process restart broker + the system/shairport/grouping supervisors +
     # the /system buttons) is DENIED with "Interactive authentication required"
-    # — silently breaking the Tier-3/Tier-5 recovery paths. polkitd monitors
+    # — silently breaking the recovery paths. polkitd monitors
     # /etc/polkit-1/rules.d and auto-reloads on change, so no reload/restart is
     # needed (a daemon-reload is for systemd units, not polkit). See
     # deploy/polkit/49-jasper-control.rules.

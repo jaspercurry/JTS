@@ -378,7 +378,7 @@ async def test_is_shairport_unit_disabled_fails_open_without_systemctl(
     monkeypatch,
 ):
     """A broken enablement read must degrade to 'keep supervising', not
-    silently park Tier 3 for an enabled unit."""
+    silently park the supervisor for an enabled unit."""
     async def boom(*args, **kwargs):
         raise FileNotFoundError("no such file: systemctl")
 

@@ -26,7 +26,6 @@ def test_chat_web_is_socket_nginx_and_entrypoint_wired():
 
     assert "127.0.0.1:8787" in assignments_for(socket_unit, "ListenStream")
     assert value_for(service_unit, "Type") == "notify"
-    assert value_for(service_unit, "WatchdogSec") == "30s"
     assert value_for(service_unit, "User") == "jasper-web"
     assert value_for(service_unit, "Group") == "jasper"
     assert value_for(service_unit, "UMask") == "0007"

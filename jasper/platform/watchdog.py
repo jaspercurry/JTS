@@ -4,7 +4,7 @@
 
 """systemd watchdog heartbeat with progress-sentinel guard.
 
-This is Tier 1 of the JTS resilience ladder. Pairs with
+The watchdog rung of the resilience ladder (ADR-0487). Pairs with
 `Type=notify` + `WatchdogSec=N` in the daemon's systemd unit:
 
   - The daemon's work loop calls `Heartbeat.bump()` every time it
@@ -24,7 +24,7 @@ contention to the work loop.
 A wedge inside a blocking C call can hold the GIL indefinitely, so
 Python's own signal handler never runs and SIGTERM does nothing --
 only the watchdog timer's own recovery path gets the daemon back; see
-the Tier 1+2 block in deploy/systemd/jasper-aec-bridge.service.
+the watchdog comment block in deploy/systemd/jasper-aec-bridge.service.
 """
 from __future__ import annotations
 

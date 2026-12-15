@@ -14,8 +14,8 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def test_the_reference_geometry_matches_outputd_the_producer():
-    """48 kHz stereo is jasper-outputd's fact, not the bridge's free parameter."""
-    types_rs = (REPO / "rust" / "jasper-outputd" / "src" / "types.rs").read_text()
+    """48 kHz stereo is the program format (jasper-pcm), not the bridge's free parameter."""
+    types_rs = (REPO / "rust" / "jasper-pcm" / "src" / "lib.rs").read_text()
 
     assert f"pub const SAMPLE_RATE: u32 = {REF_RATE:_};" in types_rs, (
         "REF_RATE must equal jasper-outputd's core sample rate; "

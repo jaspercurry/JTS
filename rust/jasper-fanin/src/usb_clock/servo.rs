@@ -10,11 +10,9 @@
 //! refuses to trust a host that ignores the feedback.
 //!
 //! **Invariant: the daemon that owns the gadget capture owns the pitch ctl.**
-//! This crate holds the pure, I/O-free ladder/servo ([`HostClock`]) plus the
-//! feature-gated ALSA actuator (`AlsaPitchCtl`, behind `feature = "alsa"`); the
-//! owning daemon parses its own `JASPER_*` keys into a [`HostClockConfig`] and
-//! drives the ladder from one thread. `jasper-fanin` (`JASPER_FANIN_HOST_CLOCK`)
-//! is the sole live consumer.
+//! This module holds the pure, I/O-free ladder/servo ([`HostClock`]) plus the
+//! ALSA actuator (`AlsaPitchCtl`); [`super`] builds the [`HostClockConfig`]
+//! from `JASPER_FANIN_HOST_CLOCK` and drives the ladder from one thread.
 //!
 //! The pitch ctl is the ONLY thing written, and ONLY from that owning thread —
 //! single writer by construction, since the ctl handle lives there and nowhere
@@ -24,7 +22,7 @@
 //! # Two controllers in cascade
 //!
 //! With the feature enabled, the fan-in `lane_resampler` (fast inner loop,
-//! `jasper_clock::DllConfig::for_rate(256, 48000)`, bandwidth clamped to
+//! `jasper_resampler::dll::DllConfig::for_rate(256, 48000)`, bandwidth clamped to
 //! `[0.016, 0.128] Hz`) absorbs residual + jitter, while this pitch servo
 //! (slow outer loop, [`CORRECTION_INTEGRAL_GAIN`] ticked once per
 //! [`TICK_INTERVAL_MS`]) removes the standing rate offset at the host.
@@ -163,10 +161,6 @@ pub const CORRECTION_PROBE_STEP_SECS: u64 = 15;
 /// while a non-compliant host's own drift then runs opposite the step.
 pub const CORRECTION_PROBE_FLIP_DEADBAND_PPM: f64 = 150.0;
 
-// The ladder's nominal frame rate, in Hz: it scales its per-tick frame count as
-// `rate × Δt`. 48 kHz is fan-in's fixed rate.
-const NOMINAL_RATE_HZ: f64 = 48000.0;
-
 /// Ladder state — the lock authority: THIS enum decides whether the speaker
 /// trusts the host to follow the feedback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +244,7 @@ impl ControlStatus {
 
     /// Always-ready fixture for the `tick` entry point used by the crate's pure
     /// servo tests. Production fan-in uses `tick_with_control`.
+    #[cfg(test)]
     fn assumed_ready() -> Self {
         Self {
             capture_generation: 1,
@@ -347,43 +342,15 @@ impl ProbeAttemptResult {
     }
 }
 
-/// Validated host-clock configuration. Each consuming daemon parses its OWN
-/// `JASPER_*` env keys and constructs this directly — fan-in's
-/// `JASPER_FANIN_HOST_CLOCK*` today. This crate carries no env parsing of its
-/// own, only the validated shape the ladder needs.
-///
-/// `log_prefix` is the ONE thing meant to differ between daemons: the `event=`
-/// namespace prefix. Every structured log line the ladder emits interpolates
-/// it, so each daemon's journal stays distinguishable while sharing
-/// byte-identical servo semantics.
+/// Validated host-clock configuration, built by [`super::build_config`] from
+/// `JASPER_FANIN_HOST_CLOCK`.
 #[derive(Debug, Clone, Copy)]
 pub struct HostClockConfig {
     /// Whether the feature is armed. When `false` the ladder is inert (only the
-    /// one-time startup neutralize runs) — every consuming daemon resolves this
-    /// from its own literal-`enabled` gate.
+    /// one-time startup neutralize runs).
     pub enabled: bool,
     /// Probe step magnitude in ppm. Default 300 (inside ±1000 with margin).
     pub probe_ppm: f64,
-    /// The `event=` namespace prefix for this daemon's ladder log lines.
-    /// `fanin` is the only value a live caller passes. Static because
-    /// it is a compile-time choice per daemon, not runtime config.
-    pub log_prefix: &'static str,
-}
-
-impl HostClockConfig {
-    /// A hard-disabled config with default tunables, for the given daemon
-    /// `log_prefix` — the crate's inert/neutralize-only shape for a mode where
-    /// the audio loop that feeds the servo never runs. The startup + exit pitch
-    /// neutralize still run against this config — both are unconditional and
-    /// never leave the host slaved — so a crashed predecessor is still healed.
-    /// Never fails.
-    pub fn disabled(log_prefix: &'static str) -> Self {
-        Self {
-            enabled: false,
-            probe_ppm: 300.0,
-            log_prefix,
-        }
-    }
 }
 
 /// The observation the ladder ticks on, sampled once per control tick from the
@@ -741,7 +708,7 @@ pub const PROBE_RETRY_SETTLE_SECS: u64 = 10;
 /// fail-biased, not pass-biased, so the timeout cannot reopen the #4659
 /// false pass. Removal condition: none while `ProbePhase::AwaitLock` keeps a
 /// bounded-wait shape; a change to that shape must re-derive this bound
-/// against the harness in `jasper-host-clock`'s own test suite. Fixed, not
+/// against the harness in this module's test suite. Fixed, not
 /// env-tunable.
 pub const PROBE_FILL_SETTLE_TIMEOUT_SECS: u64 = 120;
 
@@ -815,6 +782,7 @@ impl HostClock {
     pub fn ladder(&self) -> Ladder {
         self.ladder
     }
+    #[cfg(test)]
     pub fn commanded_ppm(&self) -> f64 {
         self.commanded_ppm
     }
@@ -822,15 +790,19 @@ impl HostClock {
     pub fn fill_variance(&self) -> f64 {
         self.slope.fill_variance()
     }
+    #[cfg(test)]
     pub fn probe_result(&self) -> ProbeResult {
         self.probe_result
     }
+    #[cfg(test)]
     pub fn fallback_reason(&self) -> FallbackReason {
         self.fallback_reason
     }
+    #[cfg(test)]
     pub fn probe_attempt(&self) -> u32 {
         self.probe_attempt
     }
+    #[cfg(test)]
     pub fn probe_retries(&self) -> u64 {
         self.probe_retries
     }
@@ -852,12 +824,15 @@ impl HostClock {
             && self.ladder == Ladder::Probing
             && self.probe_phase == ProbePhase::AwaitLock
     }
+    #[cfg(test)]
     pub fn response_ratio(&self) -> Option<f64> {
         self.response_ratio
     }
+    #[cfg(test)]
     pub fn demotions(&self) -> u64 {
         self.demotions
     }
+    #[cfg(test)]
     pub fn transitions(&self) -> u64 {
         self.transitions
     }
@@ -920,6 +895,7 @@ impl HostClock {
     /// pitch write per tick). `now_ms` is a monotonic millisecond clock (fake in
     /// tests). When the feature is disabled the ladder stays `Disabled` and this
     /// returns no actions after the startup neutralize — the loop is inert.
+    #[cfg(test)]
     pub fn tick(&mut self, obs: Obs, now_ms: u64) -> Vec<Action> {
         self.tick_with_control(obs, now_ms, ControlStatus::assumed_ready())
     }
@@ -942,7 +918,7 @@ impl HostClock {
             None => TICK_INTERVAL_MS,
         };
         self.last_tick_ms = Some(now_ms);
-        let frames_per_tick = NOMINAL_RATE_HZ * (dt_ms as f64) / 1000.0;
+        let frames_per_tick = f64::from(jasper_pcm::SAMPLE_RATE) * (dt_ms as f64) / 1000.0;
 
         if !self.cfg.enabled {
             // Inert. The startup neutralize already ran; nothing to command.
@@ -1019,8 +995,7 @@ impl HostClock {
             self.active_capture_generation = Some(control.capture_generation);
             self.reset_probe_budget();
             log::warn!(
-                "event={}.host_clock_generation_invalidated previous_capture_generation={} capture_generation={} control_generation={} ladder={}",
-                self.cfg.log_prefix,
+                "event=fanin.host_clock_generation_invalidated previous_capture_generation={} capture_generation={} control_generation={} ladder={}",
                 previous.map_or_else(|| "none".to_string(), |v| v.to_string()),
                 control.capture_generation,
                 control.control_generation.map_or_else(|| "none".to_string(), |v| v.to_string()),
@@ -1054,8 +1029,7 @@ impl HostClock {
             && self.fallback_reason == FallbackReason::ActuatorUnavailable
         {
             log::info!(
-                "event={}.host_clock_infrastructure_recovered capture_generation={} control_generation={} attempt={}",
-                self.cfg.log_prefix,
+                "event=fanin.host_clock_infrastructure_recovered capture_generation={} control_generation={} attempt={}",
                 control.capture_generation,
                 control.control_generation.unwrap_or(0),
                 self.probe_attempt,
@@ -1112,8 +1086,7 @@ impl HostClock {
         self.probe_started_ms = now_ms;
         self.reset_probe_measurement(actions);
         log::info!(
-            "event={}.host_clock_probe_wait reason=await_lock settle_s={} attempt={}",
-            self.cfg.log_prefix,
+            "event=fanin.host_clock_probe_wait reason=await_lock settle_s={} attempt={}",
             PROBE_SETTLE_SECS,
             self.probe_attempt,
         );
@@ -1138,8 +1111,7 @@ impl HostClock {
             self.last_attempt_result = ProbeAttemptResult::Aborted;
             self.last_attempt_ratio = None;
             log::warn!(
-                "event={}.host_clock_probe_aborted reason=actuator_unavailable attempt={} capture_generation={} control_generation={}",
-                self.cfg.log_prefix,
+                "event=fanin.host_clock_probe_aborted reason=actuator_unavailable attempt={} capture_generation={} control_generation={}",
                 self.probe_attempt,
                 self.control_status.capture_generation,
                 self.control_status.control_generation.map_or_else(|| "none".to_string(), |v| v.to_string()),
@@ -1156,8 +1128,7 @@ impl HostClock {
         self.transition_to(Ladder::L2Fallback, transition_reason);
         self.command(0.0, true, actions);
         log::warn!(
-            "event={}.host_clock_infrastructure_fallback reason=actuator_unavailable capture_generation={} control_generation={} attempt={}",
-            self.cfg.log_prefix,
+            "event=fanin.host_clock_infrastructure_fallback reason=actuator_unavailable capture_generation={} control_generation={} attempt={}",
             self.control_status.capture_generation,
             self.control_status.control_generation.map_or_else(|| "none".to_string(), |v| v.to_string()),
             self.probe_attempt,
@@ -1261,8 +1232,7 @@ impl HostClock {
                 if elapsed_ms >= PROBE_RETRY_SETTLE_SECS * 1000 {
                     self.restart_probe_wait("retry_recovery_complete", actions);
                     log::info!(
-                        "event={}.host_clock_probe_retry_start attempt={} max_attempts={} recovery_s={}",
-                        self.cfg.log_prefix,
+                        "event=fanin.host_clock_probe_retry_start attempt={} max_attempts={} recovery_s={}",
                         self.probe_attempt,
                         MAX_PROBE_ATTEMPTS,
                         PROBE_RETRY_SETTLE_SECS,
@@ -1306,8 +1276,7 @@ impl HostClock {
                         self.probe_started_ms = now_ms;
                         self.slope.rearm();
                         log::info!(
-                            "event={}.host_clock_probe_start ppm={:.0} baseline_s={} step_s={} attempt={}",
-                            self.cfg.log_prefix,
+                            "event=fanin.host_clock_probe_start ppm={:.0} baseline_s={} step_s={} attempt={}",
                             self.cfg.probe_ppm,
                             PROBE_BASELINE_SECS,
                             step_secs,
@@ -1371,8 +1340,7 @@ impl HostClock {
     fn restart_probe_wait(&mut self, wait_reason: &'static str, actions: &mut Vec<Action>) {
         self.reset_probe_measurement(actions);
         log::info!(
-            "event={}.host_clock_probe_wait reason={} settle_s={} attempt={}",
-            self.cfg.log_prefix,
+            "event=fanin.host_clock_probe_wait reason={} settle_s={} attempt={}",
             wait_reason,
             PROBE_SETTLE_SECS,
             self.probe_attempt,
@@ -1416,8 +1384,7 @@ impl HostClock {
             self.transition_to(Ladder::L0Locked, "probe_pass");
             self.command(self.feed_forward_ppm, true, actions);
             log::info!(
-                "event={}.host_clock_probe_result result=pass attempt={} response_ratio={:.3} baseline_obs_ppm={:.1} step_obs_ppm={:.1}",
-                self.cfg.log_prefix,
+                "event=fanin.host_clock_probe_result result=pass attempt={} response_ratio={:.3} baseline_obs_ppm={:.1} step_obs_ppm={:.1}",
                 self.probe_attempt,
                 ratio,
                 self.probe_baseline_obs_ppm,
@@ -1439,8 +1406,7 @@ impl HostClock {
             self.correction_trim_ppm = 0.0;
             self.command(0.0, true, actions);
             log::warn!(
-                "event={}.host_clock_probe_retryable_failure attempt={} next_attempt={} max_attempts={} recovery_s={} response_ratio={:.3} baseline_obs_ppm={:.1} step_obs_ppm={:.1}",
-                self.cfg.log_prefix,
+                "event=fanin.host_clock_probe_retryable_failure attempt={} next_attempt={} max_attempts={} recovery_s={} response_ratio={:.3} baseline_obs_ppm={:.1} step_obs_ppm={:.1}",
                 failed_attempt,
                 self.probe_attempt,
                 MAX_PROBE_ATTEMPTS,
@@ -1458,8 +1424,7 @@ impl HostClock {
             self.transition_to(Ladder::L2Fallback, "probe_fail");
             self.command(0.0, true, actions); // pitch → neutral
             log::warn!(
-                "event={}.host_clock_probe_terminal_failure reason=probe_noncompliant attempt={} max_attempts={} response_ratio={:.3} baseline_obs_ppm={:.1} step_obs_ppm={:.1}",
-                self.cfg.log_prefix,
+                "event=fanin.host_clock_probe_terminal_failure reason=probe_noncompliant attempt={} max_attempts={} response_ratio={:.3} baseline_obs_ppm={:.1} step_obs_ppm={:.1}",
                 self.probe_attempt,
                 MAX_PROBE_ATTEMPTS,
                 ratio,
@@ -1501,7 +1466,7 @@ impl HostClock {
 
         // ---- Outer trim (pure-integral control law) + anti-windup -----------
         // The ±MAX_BIAS_PPM clamp is a SAFETY bound on the ACTUATOR, not a bound
-        // on the loop's internal integrator — the jasper-clock docs call out the
+        // on the loop's internal integrator — the resampler's `dll` docs call out the
         // clamped-actuator windup regime. A long railed excursion can leave the
         // loop demanding correction in the WRONG direction after the error has
         // crossed back past zero, so the command stays railed the wrong way and
@@ -1593,8 +1558,7 @@ impl HostClock {
             self.correction_trim_ppm = 0.0;
             self.command(0.0, true, actions); // pitch → neutral (forced)
             log::warn!(
-                "event={}.host_clock_lost_authority reason=lost_authority capture_generation={} control_generation={} observable_ppm={:.1} saturated_by={}",
-                self.cfg.log_prefix,
+                "event=fanin.host_clock_lost_authority reason=lost_authority capture_generation={} control_generation={} observable_ppm={:.1} saturated_by={}",
                 self.control_status.capture_generation,
                 self.control_status.control_generation.unwrap_or(0),
                 observable,
@@ -1633,8 +1597,7 @@ impl HostClock {
             match self.probe_phase {
                 ProbePhase::AwaitLock => {
                     log::info!(
-                        "event={}.host_clock_probe_result result=await_lock_ended response_ratio=null baseline_slope_ppm=null step_slope_ppm=null",
-                        self.cfg.log_prefix
+                        "event=fanin.host_clock_probe_result result=await_lock_ended response_ratio=null baseline_slope_ppm=null step_slope_ppm=null",
                     );
                 }
                 ProbePhase::Baseline | ProbePhase::Step => {
@@ -1643,16 +1606,14 @@ impl HostClock {
                     self.last_attempt_result = ProbeAttemptResult::Aborted;
                     self.last_attempt_ratio = None;
                     log::info!(
-                        "event={}.host_clock_probe_result result=aborted response_ratio=null baseline_slope_ppm=null step_slope_ppm=null",
-                        self.cfg.log_prefix
+                        "event=fanin.host_clock_probe_result result=aborted response_ratio=null baseline_slope_ppm=null step_slope_ppm=null",
                     );
                 }
                 ProbePhase::RetryWait => {
                     self.probe_result = ProbeResult::Aborted;
                     self.response_ratio = None;
                     log::info!(
-                        "event={}.host_clock_probe_result result=retry_wait_ended response_ratio=null baseline_slope_ppm=null step_slope_ppm=null",
-                        self.cfg.log_prefix
+                        "event=fanin.host_clock_probe_result result=retry_wait_ended response_ratio=null baseline_slope_ppm=null step_slope_ppm=null",
                     );
                 }
             }
@@ -1678,10 +1639,7 @@ impl HostClock {
         // Until then we sit Probing/AwaitLock with neutral pitch; session_active
         // is false so tick() short-circuits to idle (and probe_waiting_for_lock()
         // reads false while idle — it is session_active-gated).
-        log::info!(
-            "event={}.host_clock_pitch_reset reason=idle",
-            self.cfg.log_prefix
-        );
+        log::info!("event=fanin.host_clock_pitch_reset reason=idle",);
     }
 
     // ---- Command + write-suppression ---------------------------------------
@@ -1695,11 +1653,7 @@ impl HostClock {
         self.saturated = clamped.abs() >= MAX_BIAS_PPM;
         // Edge-triggered saturation log (once per episode).
         if self.saturated && !was_saturated {
-            log::info!(
-                "event={}.host_clock_saturated ppm={:.0}",
-                self.cfg.log_prefix,
-                clamped
-            );
+            log::info!("event=fanin.host_clock_saturated ppm={:.0}", clamped);
         }
         self.commanded_ppm = clamped;
 
@@ -1732,8 +1686,7 @@ impl HostClock {
             return;
         }
         log::info!(
-            "event={}.host_clock_transition from={} to={} reason={}",
-            self.cfg.log_prefix,
+            "event=fanin.host_clock_transition from={} to={} reason={}",
             self.ladder.as_str(),
             to.as_str(),
             reason,
@@ -1930,7 +1883,6 @@ fn card_token(rest: &str) -> String {
     }
 }
 
-#[cfg(feature = "alsa")]
 mod alsa_ctl {
     use super::PitchCtl;
     use alsa::ctl::{Ctl, ElemId, ElemIface, ElemType, ElemValue};
@@ -1995,7 +1947,6 @@ mod alsa_ctl {
     }
 }
 
-#[cfg(feature = "alsa")]
 pub use alsa_ctl::AlsaPitchCtl;
 
 #[cfg(test)]
@@ -2020,7 +1971,6 @@ mod tests {
         HostClockConfig {
             enabled: true,
             probe_ppm: 300.0,
-            log_prefix: "fanin",
         }
     }
 
@@ -3028,6 +2978,7 @@ mod tests {
             "hw:UAC2Gadget"
         );
         assert_eq!(ctl_card_from_capture("hw:UAC2Gadget,0"), "hw:UAC2Gadget");
+        assert_eq!(ctl_card_from_capture("hw:UAC2Gadget,0,0"), "hw:UAC2Gadget");
     }
 
     #[test]
@@ -3707,29 +3658,6 @@ mod tests {
         assert_eq!(parsed["ladder"].as_str(), Some("disabled"));
         assert_eq!(parsed["correction_ppm"].as_f64(), Some(0.0));
         assert!(parsed["probe"]["final_response_ratio"].is_null());
-    }
-
-    /// The `log_prefix` parameterization: the status_fragment shape does NOT
-    /// depend on the prefix, so any two daemons emit byte-identical wire
-    /// telemetry; the prefix only namespaces each daemon's `event=` lines.
-    #[test]
-    fn log_prefix_does_not_alter_wire_fragment() {
-        let fragment_for = |prefix: &'static str| {
-            let mut cfg = enabled_cfg();
-            cfg.enabled = false;
-            cfg.log_prefix = prefix;
-            HostClock::new(cfg).status_fragment()
-        };
-        assert_eq!(
-            fragment_for("fanin"),
-            fragment_for("other_daemon"),
-            "the status_fragment wire shape must be identical across daemons; \
-             log_prefix only namespaces the event= log lines"
-        );
-        // And the disabled() ctor threads the prefix through unchanged.
-        let disabled_fanin = HostClockConfig::disabled("fanin");
-        assert_eq!(disabled_fanin.log_prefix, "fanin");
-        assert!(!disabled_fanin.enabled);
     }
 
     #[test]

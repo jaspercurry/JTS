@@ -46,7 +46,7 @@ _OUTPUTD_DAC_CONTENT_RS = _REPO / "rust" / "jasper-outputd" / "src" / "dac_conte
 
 #: The one rate this box runs, as this file's timing claims spell it. Neither
 #: the conf.d block nor the Python identity declares it — the ioplug inherits it
-#: and every ring geometry takes it from `jasper_ring::RATE_HZ` — so it is
+#: and every ring geometry takes it from `jasper_pcm::SAMPLE_RATE` — so it is
 #: spelled here once and pinned against the generated ring ABI below.
 _RING_RATE_HZ = 48_000
 RING_ABI = ring_abi()

@@ -81,7 +81,7 @@ from .handlers import (
     VoiceRoutes,
     VolumeRoutes,
 )
-from .handlers.peering import start_peering_daemon_if_enabled, stop_peering_daemon
+from .peering_supervisor import start_peering_daemon_if_enabled, stop_peering_daemon
 from .single_flight import SingleFlightTTLCache
 from ..platform.uds import (
     local_status_json as _local_status_json,

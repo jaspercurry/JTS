@@ -329,8 +329,9 @@ class CamillaController:
                 worker.cancel()
 
         try:
+            waiting: set[asyncio.Future[Any]] = {worker, budget}
             done, _pending = await asyncio.wait(
-                {worker, budget}, return_when=asyncio.FIRST_COMPLETED,
+                waiting, return_when=asyncio.FIRST_COMPLETED,
             )
             if worker in done:
                 return worker.result()

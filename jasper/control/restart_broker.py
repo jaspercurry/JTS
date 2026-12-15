@@ -202,7 +202,7 @@ START_ONLY_UNITS = frozenset({
     SOURCE_INTENT_RECONCILE_UNIT,
     "jasper-wifi-scan-repair.service",
     # Root oneshot that reserves BLE connection-event length on the live WiiM
-    # Remote 2 link (jasper.cli.wiim_remote_ce). BlueZ hardcodes CE length to
+    # Remote 2 link (jasper.accessories.wiim_remote_ce). BlueZ hardcodes CE length to
     # 0, which starves the remote's mic to ~24 % of realtime on a Pi Zero 2 W.
     # The reservation lives on the connection, so the non-root adapter task
     # (inside jasper-input) must re-request it on every reconnect. Start-only:

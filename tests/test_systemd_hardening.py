@@ -19,6 +19,7 @@ exceptions are explicit, not silent.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -27,8 +28,7 @@ from jasper.platform import source_intent_units as units
 from jasper.accessories import reconcile as accessory_reconcile
 from jasper.accessories import status as accessory_status
 from jasper.audio_hardware.dac import APPLE_DONGLE_USB_ID
-from jasper.cli import aec_init
-from jasper.cli.doctor import drift as doctor_drift
+from jasper.aec import chip_init as aec_init
 from jasper.multiroom import reconcile as multiroom_reconcile
 from tests.systemd_unit_helpers import (
     seconds_for,
@@ -1157,20 +1157,28 @@ def test_code_budgets_outlast_the_unit_stop_timeouts(budget, spent):
     assert budget() > spent()
 
 
-@pytest.mark.parametrize(
-    "unit_name", sorted(doctor_drift._UNIT_DIRECTIVES["StartLimitAction"])
-)
-def test_start_limit_action_drift_row_matches_the_shipped_unit_file(unit_name):
-    unit = (SYSTEMD_UNIT_DIR / f"{unit_name}.service").read_text(encoding="utf-8")
+def _shipped_oom_scores() -> dict[str, int]:
+    """Unit name -> OOMScoreAdjust, from every unit file and drop-in we ship."""
+    scores: dict[str, int] = {}
+    paths = [*SYSTEMD_UNIT_DIR.glob("*.service"), *SYSTEMD_UNIT_DIR.glob("*.service.d/*.conf")]
+    for path in paths:
+        raw = value_for(path.read_text(encoding="utf-8"), "OOMScoreAdjust")
+        if raw is None:
+            continue
+        name = path.parent.name.removesuffix(".service.d") if path.suffix == ".conf" else path.stem
+        assert re.fullmatch(r"-?\d+", raw) and -1000 <= int(raw) <= 1000, (name, raw)
+        scores[name] = int(raw)
+    return scores
 
-    assert (value_for(unit, "StartLimitAction") or "none") == (
-        doctor_drift._UNIT_DIRECTIVES["StartLimitAction"][unit_name]
-    )
 
-
-@pytest.mark.parametrize("unit_name", sorted(doctor_drift._UNIT_DIRECTIVES["OnFailure"]))
-def test_on_failure_drift_row_matches_the_shipped_unit_file(unit_name):
-    unit = (SYSTEMD_UNIT_DIR / f"{unit_name}.service").read_text(encoding="utf-8")
-    shipped = [v.replace("%n", f"{unit_name}.service") for v in values_for(unit, "OnFailure")]
-
-    assert shipped == [doctor_drift._UNIT_DIRECTIVES["OnFailure"][unit_name]]
+def test_oom_scores_keep_the_audio_path_last_to_die():
+    """The kernel kills the highest score first: the DAC owner last, then the
+    DSP, the mixer and the mic path; a wizard web page before any daemon.
+    The unit files own the numbers (ADR-0487); this pins only their order."""
+    scores = _shipped_oom_scores()
+    ladder = ["jasper-outputd", "jasper-camilla", "jasper-fanin", "jasper-aec-bridge"]
+    rest = [scores[u] for u in scores if u not in ladder]
+    assert [scores[u] for u in ladder] == sorted({scores[u] for u in ladder})
+    assert rest and scores["jasper-aec-bridge"] < min(rest)
+    web = [u for u in scores if re.fullmatch(r"jasper-(.+-)?web(-.+)?", u)]
+    assert web and all(scores[u] > 0 for u in web), {u: scores[u] for u in web}

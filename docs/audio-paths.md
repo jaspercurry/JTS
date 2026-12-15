@@ -288,9 +288,9 @@ introduces no second mixer, second output device or new volume model.
     enabled/disabled, `/state` if it has useful live state, `jasper-doctor` for
     topology drift and runtime health, and `jts-audio.slice` / no-swap checks
     for any resident audio-path daemon.
-12. **Protect measurements and tests.** Add the source to the correction
-    `measurement_window()` pause list if it can emit during a sweep, and add
-    tests for asound wiring, fan-in config, source-state fail-soft behavior,
+12. **Protect measurements and tests.** Give the source a fan-in lane, so
+    `measurement_window()` isolating the correction lane silences it during a
+    sweep, and add tests for asound wiring, fan-in config, source-state fail-soft behavior,
     mux preemption, source-handoff safety, volume dispatch and wizard toggles.
 13. **Update docs in one place, then link.** This section is the cross-cutting
     checklist; the [documentation index](README.md) links current operational

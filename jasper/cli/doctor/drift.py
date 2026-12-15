@@ -5,7 +5,7 @@
 """jasper-doctor check — installed-settings drift.
 
 One table-driven row for the facts ``install.sh`` puts in place and the
-kernel, systemd or the filesystem then reports back: unit directives and
+kernel, systemd or the filesystem then reports back: live OOM scores, unit
 enablement, vm sysctls, MGLRU, zram sizing, the memory cgroup boot argument,
 journald persistence, and the state dir's group-write modes. A source names
 every fact whose live value disagrees; the row is ``ok`` when none did, and
@@ -16,9 +16,8 @@ A fact that does not exist on this box is not drift and is not counted: a
 profile that never installs a unit (a streambox omits the voice/AEC stack),
 a kernel that does not expose a knob, and a host with no systemd all skip.
 
-Rationale for the values lives with their owners: ``jasper/platform/_oom_adj.py``
-(the OOM ladder, shared with install.sh) and ``jasper/platform/memory_policy.py``
-(the zram target).
+A unit's OOM score is owned by its unit file (ADR-0487); the zram target by
+``jasper/platform/memory_policy.py``.
 """
 from __future__ import annotations
 
@@ -29,8 +28,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...voice.config import Config
-from ...control.bootloop_guard_state import snapshot as _bootloop_guard_snapshot
-from jasper.platform._oom_adj import EXPECTED as _EXPECTED_OOM_ADJ
 from jasper.platform.memory_policy import (
     ZRAM_TARGET_PERCENT,
     ZRAM_WARN_PERCENT,
@@ -64,35 +61,10 @@ class DriftItem:
     status: str = "warn"
 
 
-# systemd directives install.sh writes into the unit files, keyed by the
-# property name `systemctl show` reports. Only fan-in and outputd reboot at a
-# spent burst; every other unit ends `failed` for jasper-recover. See ADR-0487.
-#
-# StartLimitAction/OnFailure expectations are the shipped unit-file values,
-# hand-copied; sourcing them from each unit's FragmentPath on the box is the
-# intended replacement.
-_UNIT_DIRECTIVES: dict[str, dict[str, str]] = {
-    "OOMScoreAdjust": {u: str(v) for u, v in _EXPECTED_OOM_ADJ.items()},
-    "StartLimitAction": {
-        "jasper-outputd": "reboot",
-        "jasper-camilla": "none",
-        "jasper-aec-bridge": "none",
-        "jasper-voice": "none",
-        "jasper-control": "none",
-        # R22 (#4416): the reboot-ladder unit test_bootloop_guard_script.py's
-        # own grep for the shipped units already covers; this table just
-        # hadn't caught up.
-        "jasper-fanin": "reboot",
-    },
-    "OnFailure": {
-        u: f"jasper-recover@{u}.service.service"
-        for u in ("jasper-camilla", "jasper-voice", "jasper-aec-bridge")
-    },
-}
-
-# systemd reports OnFailure as a space-separated unit LIST, so its row is
-# a membership test rather than equality.
-_LIST_VALUED_DIRECTIVES = frozenset({"OnFailure"})
+# OpenSSH's privileged listener sets itself to -1000 whatever its unit says;
+# accepted sessions get the unit's value. Its live score is not drift.
+_SELF_ADJUSTING_UNITS = frozenset({"ssh.service"})
+_PROC = Path("/proc")
 
 # Units install.sh enables, keyed to the UnitFileState it leaves them in.
 # The recover timer is the Wi-Fi scan-suppression repair: disabled, a wedge
@@ -136,146 +108,44 @@ def _mglru_installed_ms(text: str) -> str | None:
     return None
 
 
-def _directive_value(directive: str, raw: str) -> str | None:
-    """The live directive value in the table's shape, or None when systemd
-    reported something this row cannot compare (so it is not drift)."""
-    text = (raw or "").strip()
-    if directive == "OOMScoreAdjust":
-        # systemd reports 0 — its own default — when the directive is absent.
-        try:
-            return str(int(text or "0"))
-        except ValueError:
-            return None
-    if directive == "StartLimitAction":
-        return text.lower() or "none"
-    return text or "none"
+def _oom_score_drift() -> tuple[list[DriftItem], int, list[str]]:
+    """Each running rostered unit's live ``oom_score_adj`` against the
+    ``OOMScoreAdjust=`` its unit configures (ADR-0487 decision 3).
 
-
-def _drift_installed_units(units: list[str]) -> set[str] | None:
-    """Subset of ``units`` (bare drift-table names, no ``.service`` suffix)
-    whose unit file is actually installed.
-
-    "Installed" means ``LoadState`` is neither ``not-found`` (no unit
-    file) nor ``masked`` (symlinked to /dev/null) — i.e. an effective
-    unit file exists to carry a directive. A unit that exists but is
-    broken (``error`` / ``bad-setting``) is intentionally KEPT so its
-    drift still surfaces rather than being silently hidden.
-
-    Returns ``None`` when the per-run unit-state evidence is unavailable
-    (systemctl absent, or a dev host) — not "everything is installed":
-    treating that as installed would read every unit's directive as its
-    systemd default and fabricate drift on all of them. Callers fall
-    through to their existing "skipped" path.
-
-    Why: drift checks verify a PROPERTY of a unit. A unit a profile never
-    installs — e.g. the voice/AEC stack on a streambox — has no property
-    to drift, and ``systemctl show`` reports its directives as defaults,
-    which would read as false drift. Callers filter their expected set to
-    this set so the check stays correct on every install profile without
-    hard-coding which units each tier runs.
+    systemd applies the directive only at process start, and install writes it
+    into running processes, so a difference is a process neither reached. A
+    reported 0 is systemd's default for an unset directive: nothing to judge.
     """
-    installed: set[str] = set()
-    for u in units:
-        state = evidence.unit_state(f"{u}.service")
-        if state is None:
-            return None
-        if state.get("load_state") not in ("not-found", "masked"):
-            installed.add(u)
-    return installed
-
-
-def _bootloop_guarded_units() -> frozenset[str]:
-    """Bare unit names the boot-loop guard has disarmed
-    ``StartLimitAction=reboot`` for this boot, per its ``/run`` marker.
-
-    Empty when the guard has not tripped or its marker is unavailable —
-    ``StartLimitAction`` drift is then judged as usual. When tripped, the
-    guard's own doctor row (``recovery.check_bootloop_guard``) already
-    reports the condition, so this check must not double-report the
-    runtime drop-in it wrote as drift.
-    """
-    snap = _bootloop_guard_snapshot()
-    if not snap.get("tripped"):
-        return frozenset()
-    return frozenset(str(u).removesuffix(".service") for u in (snap.get("units") or []))
-
-
-def _systemd_drift() -> tuple[list[DriftItem], int, list[str]]:
-    """Unit-file directive drift, plus the OOM ladder as the kernel holds it.
-
-    Both shapes are named because they need different remedies: a unit-file
-    value that disagrees survives the next restart, while a live
-    ``/proc/<pid>/oom_score_adj`` that disagrees under a correct unit file is
-    a process started before that file landed.
-    """
-    table_units = sorted({u for row in _UNIT_DIRECTIVES.values() for u in row})
-    installed = _drift_installed_units(table_units)
-    if installed is None:
+    states = evidence.unit_states()
+    if states is None:
         return [], 0, ["systemctl unavailable"]
-    guarded = _bootloop_guarded_units()
-
+    pids = {
+        unit: state["main_pid"]
+        for unit, state in states.items()
+        if state.get("main_pid") and unit not in _SELF_ADJUSTING_UNITS
+    }
+    if not pids:
+        return [], 0, []
+    configured = evidence.unit_property("OOMScoreAdjust", tuple(pids))
+    if configured is None:
+        return [], 0, ["OOMScoreAdjust unreadable"]
     drift: list[DriftItem] = []
     notes: list[str] = []
     checked = 0
-    # Units whose OOMScoreAdjust unit-file value is right, so their live
-    # value is worth reading. ssh is exempt: OpenSSH's privileged listener
-    # keeps itself at -1000 whatever the unit says, while accepted sessions
-    # inherit the unit's moderate value.
-    live_want: dict[str, str] = {}
-    for directive, expected in _UNIT_DIRECTIVES.items():
-        units = [u for u in expected if u in installed]
-        if not units:
+    for (unit, pid), raw in zip(pids.items(), configured):
+        want = raw.strip()
+        if want in ("", "0"):
             continue
-        values = evidence.unit_property(
-            directive, tuple(f"{u}.service" for u in units),
-        )
-        if values is None:
-            notes.append(f"{directive} unreadable")
+        try:
+            got = (_PROC / str(pid) / "oom_score_adj").read_text().strip()
+        except OSError:
+            notes.append(f"{unit} oom_score_adj unreadable")
             continue
-        for unit, raw in zip(units, values):
-            if directive == "StartLimitAction" and unit in guarded:
-                continue
-            got = _directive_value(directive, raw)
-            if got is None:
-                notes.append(f"{unit} {directive} unparseable")
-                continue
-            want = expected[unit]
-            checked += 1
-            if directive in _LIST_VALUED_DIRECTIVES:
-                matched = want in got.split()
-            else:
-                matched = got == want
-            if not matched:
-                drift.append(
-                    DriftItem(f"{unit} {directive}", got, want, _INSTALL_FIX)
-                )
-            elif directive == "OOMScoreAdjust" and unit != "ssh":
-                live_want[unit] = want
-
-    if live_want:
-        stopped = 0
-        for unit in live_want:
-            state = evidence.unit_state(f"{unit}.service")
-            pid = state.get("main_pid", 0) if state else 0
-            if not pid:
-                stopped += 1
-                continue
-            try:
-                got = Path(f"/proc/{pid}/oom_score_adj").read_text().strip()
-            except OSError:
-                continue
-            checked += 1
-            if got != live_want[unit]:
-                drift.append(
-                    DriftItem(
-                        f"{unit} oom_score_adj (live)",
-                        got,
-                        live_want[unit],
-                        _RESTART_FIX,
-                    )
-                )
-        if stopped:
-            notes.append(f"{stopped} unit(s) not running")
+        checked += 1
+        if got != want:
+            drift.append(
+                DriftItem(f"{unit} oom_score_adj (live)", got, want, _RESTART_FIX)
+            )
     return drift, checked, notes
 
 
@@ -591,7 +461,7 @@ def check_installed_settings_drift(cfg: Config) -> CheckResult:
     notes: list[str] = []
     checked = 0
     for source in (
-        _systemd_drift,
+        _oom_score_drift,
         _unit_enablement_drift,
         _sysctl_drift,
         _mglru_drift,

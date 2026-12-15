@@ -110,7 +110,7 @@ def test_threshold_boot_in_window_trips_and_writes_dropins(tmp_path):
     h.add_unit("jasper-camilla.service", REBOOT_UNIT)
     h.add_unit("jasper-voice.service", REBOOT_UNIT)
     h.add_unit("jasper-snapserver.service", PLAIN_UNIT)  # no reboot action
-    # Boots at t=0 and t=300 (the T5.1 loop cadence), trip check at t=600.
+    # Boots at t=0 and t=300 (the reboot-loop cadence), trip check at t=600.
     h.run(now=0)
     h.run(now=300)
     r = h.run(now=600)

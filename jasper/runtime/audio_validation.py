@@ -202,7 +202,7 @@ def build_outputd_stability_hardware_validation_artifact(
         outputd_status = query_outputd_status(outputd_socket_path(system_env))
 
     dac = _dac_details(system_env, outputd_status)
-    checks: dict[str, Mapping[str, Any]] = {
+    checks: dict[str, dict[str, Any]] = {
         "runtime_identity": _runtime_identity_check(system_env),
         "service_state": _outputd_pipeline_service_state_check(service_states),
         "dac_output": _outputd_dac_status_check(outputd_status),
@@ -312,8 +312,8 @@ def build_chip_aec_hardware_validation_artifact(
         bridge_stats=bridge_stats,
         voice_wake_legs=voice_wake_legs,
     )
-    checks: dict[str, Mapping[str, Any]] = {
-        key: value
+    checks: dict[str, dict[str, Any]] = {
+        key: dict(value)
         for key, value in readiness.checks.items()
         if isinstance(value, Mapping)
     }

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jasper.platform._oom_adj import EXPECTED as _OOM_EXPECTED
 from tests.systemd_unit_helpers import (
     assignments_for as _assignments_for,
     value_for as _value_for,
@@ -40,4 +39,3 @@ def test_bt_agent_carries_the_memory_bounds_its_siblings_do() -> None:
     unit = UNIT_PATH.read_text()
     assert _value_for(unit, "MemoryHigh") == "60M"
     assert _value_for(unit, "MemoryMax") == "100M"
-    assert _value_for(unit, "OOMScoreAdjust") == str(_OOM_EXPECTED["bt-agent"])

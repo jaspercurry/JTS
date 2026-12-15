@@ -29,8 +29,9 @@ use std::sync::Arc;
 
 use alsa::pcm::{Frames, State, IO, PCM};
 use anyhow::{Context, Result};
-use jasper_alsa::is_xrun_errno;
 use jasper_daemon::Heartbeat;
+use jasper_pcm::hw::is_xrun_errno;
+use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 use log::{info, warn};
 
 use jasper_ring::{Geometry, RingWriter, SAMPLE_FORMAT_S32LE};
@@ -38,8 +39,8 @@ use jasper_ring::{Geometry, RingWriter, SAMPLE_FORMAT_S32LE};
 use jasper_resampler::RMS_DBFS_FLOOR;
 
 use crate::config::{
-    periods_for_ms, Config, DEFAULT_SAMPLE_RATE, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES,
-    RING_SLOT_FRAMES, TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
+    periods_for_ms, Config, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES, RING_SLOT_FRAMES,
+    TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
 };
 use crate::lane_resampler::{LaneResampler, LaneResamplerObservability};
 use crate::log_writer::{
@@ -63,10 +64,6 @@ use ring_output::{
     ring_open_error, write_ring_period, PeriodPacer, RingCounters, RingObservability, RingOutput,
     RingStallTracker,
 };
-
-/// Stereo, on both ends: the renderer ingress lanes carry 2 channels and so
-/// does the ring this daemon publishes to. Not configurable.
-pub const CHANNELS: u32 = 2;
 
 /// Per-input catch-up target, in WHOLE periods. The fill we want a lane's
 /// capture ring to sit at right before the per-period read. One period is
@@ -220,7 +217,7 @@ const DIRECT_LIVENESS_PROBE_MS: u64 = 1_000;
 /// Absent, the lane attempts a reopen at most once per this many periods it
 /// renders.
 const DIRECT_REOPEN_RETRY_PERIODS: u64 =
-    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, DEFAULT_SAMPLE_RATE);
+    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, SAMPLE_RATE);
 
 /// Consecutive zero-avail drains that mark a ZOMBIE capture handle. When the
 /// gadget function is REBUILT underneath fan-in (a UDC rebind / usbsink
@@ -236,7 +233,7 @@ const DIRECT_REOPEN_RETRY_PERIODS: u64 =
 /// a clean host-stream-stop (reopen re-establishes an identical handle, harmless
 /// since no audio was flowing).
 const DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS: u64 =
-    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, DEFAULT_SAMPLE_RATE);
+    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, SAMPLE_RATE);
 
 /// Pure zombie-handle predicate. Both conditions must hold: frames have
 /// actually flowed on this handle since the last open, AND the zero-avail run
@@ -314,7 +311,7 @@ pub(crate) fn direct_health_str_from_obs(d: &DirectObservability) -> &'static st
 /// syscall (unlike the mmap-served `avail_update`), so it rides the drain-stats
 /// housekeeping cadence rather than the per-period hot path.
 const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 =
-    periods_for_ms(DIRECT_LIVENESS_PROBE_MS, PERIOD_FRAMES, DEFAULT_SAMPLE_RATE);
+    periods_for_ms(DIRECT_LIVENESS_PROBE_MS, PERIOD_FRAMES, SAMPLE_RATE);
 
 /// Pure handle-liveness decision: map the result of one `snd_pcm_status` ioctl
 /// on the open capture handle to "is this handle dead (force a reopen) or live
@@ -601,7 +598,7 @@ impl Mixer {
         // `jasper_ring::ring_open_error_is_config_class`.
         let geometry = Geometry {
             rate: config.sample_rate,
-            channels: CHANNELS,
+            channels: u32::from(CHANNELS),
             sample_format: SAMPLE_FORMAT_S32LE,
             period_frames: RING_SLOT_FRAMES,
             n_slots: config.ring_slots,
@@ -703,11 +700,11 @@ impl Mixer {
     ///
     /// The signals ride atomics the mixer already publishes for STATUS, so this
     /// adds no hot-path work.
-    pub fn host_clock_signals(&self) -> Option<crate::host_clock::HostClockSignals> {
+    pub fn host_clock_signals(&self) -> Option<crate::usb_clock::HostClockSignals> {
         let direct = self.inputs.iter().find(|inp| inp.is_direct())?;
         let resampler = direct.resampler_observability()?;
         let direct_obs = direct.direct_observability()?;
-        Some(crate::host_clock::HostClockSignals {
+        Some(crate::usb_clock::HostClockSignals {
             fill_frames: Arc::clone(&resampler.fill_frames),
             input_frames: Arc::clone(&resampler.input_frames),
             output_frames: Arc::clone(&resampler.output_frames),
@@ -1205,11 +1202,6 @@ fn classify_pcm_errno(errno: i32) -> PcmIoFate {
         PcmIoFate::Fatal
     }
 }
-
-/// The nominal sample rate the direct lane opens at, named so the open envelope
-/// and the pure validator agree. Distinct from `config.sample_rate` on purpose:
-/// the gadget capture is a FIXED 48 kHz endpoint, not a configurable fan-in knob.
-const SAMPLE_RATE_HZ: u32 = 48_000;
 
 /// Read and throw away up to `periods` whole periods, returning the frames
 /// discarded. On non-blocking capture, `readi` returns `Err(EAGAIN)` the instant
@@ -1976,7 +1968,7 @@ mod tests {
     pub(super) fn ring_geometry(n_slots: u32) -> Geometry {
         Geometry {
             rate: 48_000,
-            channels: CHANNELS,
+            channels: u32::from(CHANNELS),
             sample_format: SAMPLE_FORMAT_S32LE,
             period_frames: RING_SLOT_FRAMES,
             n_slots,
@@ -2099,7 +2091,7 @@ mod tests {
             path: out_path.clone(),
             nominal_clock: Arc::clone(&counters.nominal_clock),
             slots: 8,
-            channels: CHANNELS,
+            channels: u32::from(CHANNELS),
             occupancy: Arc::clone(&counters.occupancy),
             published: Arc::clone(&counters.published),
             full_waits: Arc::clone(&counters.full_waits),
@@ -2146,8 +2138,7 @@ mod tests {
         assert!(
             tts_only
                 .iter()
-                .any(|&t| t
-                    > ((jasper_resampler::widen_i16_to_i32(i16::MAX) as f32) * duck_gain) as i64),
+                .any(|&t| t > ((jasper_pcm::widen_i16_to_i32(i16::MAX) as f32) * duck_gain) as i64),
             "fixture: the TTS period must ride above a ducked full-scale sample, or a \
              duck applied after the TTS mix would be indistinguishable from one applied \
              before it"

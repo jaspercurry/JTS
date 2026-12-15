@@ -17,6 +17,8 @@
 
 use std::io;
 
+use jasper_pcm::SAMPLE_RATE;
+
 /// `"JRIN"` little-endian. Written LAST during init (Release); the attach
 /// validity gate.
 pub const MAGIC: u32 = 0x4A52_494E;
@@ -53,11 +55,6 @@ pub const S16LE_BYTES_PER_SAMPLE: usize = 2;
 /// declaration `jasper.dsp_control.fanin_coupling.RING_SLOT_FRAMES` is what every remaining
 /// spelling is pinned against, by the Python contract tests.
 pub const RING_SLOT_FRAMES: u32 = 128;
-
-/// The one sample rate a JTS ring runs at, and the only place it is spelled for
-/// the ring: [`Geometry::validate_self`] accepts no other, the writer's
-/// full-ring tick paces from it, and outputd's `ShmRingSource` declares it.
-pub const RATE_HZ: u32 = 48_000;
 
 /// Depth of the CENTRAL content ring Ring B (CamillaDSP -> outputd), at the
 /// 2-slot ping-pong floor.
@@ -196,7 +193,7 @@ impl Geometry {
     /// Validate the geometry the caller wants BEFORE touching the filesystem.
     ///
     /// The accept-set is S16LE or S32LE, [`MIN_RING_CHANNELS`]..=[`MAX_RING_CHANNELS`] channels,
-    /// [`RATE_HZ`], a non-zero `period_frames`, an `n_slots` in
+    /// [`SAMPLE_RATE`], a non-zero `period_frames`, an `n_slots` in
     /// [`MIN_N_SLOTS`]..=[`MAX_N_SLOTS`], and a slot no larger than
     /// [`MAX_SLOT_BYTES`]. Anything outside it returns an
     /// [`io::ErrorKind::InvalidInput`] error — a config-class fault, distinct
@@ -217,9 +214,9 @@ impl Geometry {
                 self.channels
             )));
         }
-        if self.rate != RATE_HZ {
+        if self.rate != SAMPLE_RATE {
             return Err(cfg_err(format!(
-                "ring rate {} unsupported (only {RATE_HZ})",
+                "ring rate {} unsupported (only {SAMPLE_RATE})",
                 self.rate
             )));
         }
@@ -287,7 +284,7 @@ pub fn layout_json() -> String {
         ("min_ring_channels", MIN_RING_CHANNELS as u64),
         ("max_ring_channels", MAX_RING_CHANNELS as u64),
         ("max_slot_bytes", MAX_SLOT_BYTES as u64),
-        ("rate_hz", RATE_HZ as u64),
+        ("rate_hz", SAMPLE_RATE as u64),
         ("ring_slot_frames", RING_SLOT_FRAMES as u64),
         ("ring_slots", RING_SLOTS as u64),
         // The create/attach and liveness protocol both languages implement.
@@ -362,7 +359,7 @@ mod tests {
     #[test]
     fn geometry_sizes_the_prototype_instance() {
         let g = Geometry {
-            rate: RATE_HZ,
+            rate: SAMPLE_RATE,
             channels: 2,
             sample_format: SAMPLE_FORMAT_S16LE,
             period_frames: 128,
@@ -404,7 +401,7 @@ mod tests {
         for ((sample_format, channels, period_frames, n_slots), (bps, samples, slot, file)) in rows
         {
             let g = Geometry {
-                rate: RATE_HZ,
+                rate: SAMPLE_RATE,
                 channels,
                 sample_format,
                 period_frames,
@@ -464,7 +461,7 @@ mod tests {
             ),
         ] {
             let g = Geometry {
-                rate: RATE_HZ,
+                rate: SAMPLE_RATE,
                 channels,
                 sample_format,
                 period_frames,
@@ -488,7 +485,7 @@ mod tests {
     #[test]
     fn unknown_sample_format_is_a_controlled_error() {
         let g = Geometry {
-            rate: RATE_HZ,
+            rate: SAMPLE_RATE,
             channels: 2,
             sample_format: u32::MAX,
             period_frames: 128,
@@ -508,7 +505,7 @@ mod tests {
     #[test]
     fn geometry_accept_set_boundary() {
         let base = Geometry {
-            rate: RATE_HZ,
+            rate: SAMPLE_RATE,
             channels: 2,
             sample_format: SAMPLE_FORMAT_S16LE,
             period_frames: 128,

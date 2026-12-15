@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 from ...audio_measurement.correction_lane import CORRECTION_SUBSTREAM
 from jasper.dsp_control.camilla_config_contract import devices_playback_is_pipe
@@ -49,36 +50,20 @@ REASON_FANIN_UNIT_NOT_ENABLED = "fanin_unit_not_enabled"
 REASON_FANIN_INACTIVE = "fanin_inactive"
 REASON_FANIN_STATUS_UNREACHABLE = "fanin_status_unreachable"
 REASON_FANIN_STATUS_MALFORMED = "fanin_status_malformed"
-REASON_FANIN_STATUS_MISSING_OUTPUT = "fanin_status_missing_output"
-REASON_FANIN_STATUS_MISSING_RING = "fanin_status_missing_ring"
-REASON_FANIN_STATUS_MISSING_INPUTS = "fanin_status_missing_inputs"
-REASON_FANIN_STATUS_MISSING_WATCHDOG = "fanin_status_missing_watchdog"
-REASON_FANIN_STATUS_MISSING_INPUT_BUFFER = "fanin_status_missing_input_buffer"
-REASON_FANIN_TRANSPORT_NOT_RING = "fanin_transport_not_ring"
-REASON_FANIN_INPUTS_DRIFTED = "fanin_inputs_drifted"
 REASON_FANIN_PROGRESS_STALE = "fanin_progress_stale"
 REASON_FANIN_INPUT_BUFFER_UNDERSIZED = "fanin_input_buffer_undersized"
-REASON_FANIN_LOUDNESS_TELEMETRY_MISSING = "fanin_loudness_telemetry_missing"
 
 # One loudness contract, two publishers, one code each: the row's check name
 # and its reason must not need reading together to tell them apart.
 REASON_FANIN_ASSISTANT_GAIN_NOT_NUMERIC = "fanin_assistant_gain_not_numeric"
 REASON_FANIN_ASSISTANT_GAIN_OFF_CONTRACT = "fanin_assistant_gain_off_contract"
 
-REASON_FANIN_TTS_NOT_ENABLED = "fanin_tts_not_enabled"
-
-# The secondary fan-in checks stand down when the STATUS socket is unreadable;
-# the mandatory `jasper-fanin service` check owns that failure. One code per
-# check, so a consumer can tell which row stood down.
-REASON_FANIN_TTS_STATUS_NOT_PROBED = "fanin_tts_status_not_probed"
-REASON_FANIN_TTS_LANE_DISABLED = "fanin_tts_lane_disabled"
 REASON_FANIN_TTS_PROTOCOL_ERRORS = "fanin_tts_protocol_errors"
 REASON_FANIN_TTS_AUDIO_DROPPED = "fanin_tts_audio_dropped"
 REASON_FANIN_TTS_CONNECTIONS_REJECTED = "fanin_tts_connections_rejected"
 REASON_FANIN_TTS_FRAME_TIMEOUTS = "fanin_tts_frame_timeouts"
 REASON_FANIN_TTS_DROPPED_RECENTLY = "fanin_tts_dropped_recently"
 
-REASON_FANIN_SCHED_STATUS_NOT_PROBED = "fanin_sched_status_not_probed"
 REASON_FANIN_SCHED_POLICY_UNREPORTED = "fanin_sched_policy_unreported"
 REASON_FANIN_SCHED_POLICY_NOT_FIFO = "fanin_sched_policy_not_fifo"
 
@@ -87,11 +72,7 @@ REASON_FANIN_SCHED_POLICY_NOT_FIFO = "fanin_sched_policy_not_fifo"
 # does not latch the row warn until the next restart.
 FANIN_TTS_DROP_RECENT_MS = 900_000
 
-REASON_HOST_CLOCK_STATUS_NOT_PROBED = "host_clock_status_not_probed"
-REASON_HOST_CLOCK_TELEMETRY_MISSING = "host_clock_telemetry_missing"
 REASON_HOST_CLOCK_DISABLED = "host_clock_disabled"
-REASON_HOST_CLOCK_ACTUATOR_TELEMETRY_MISSING = "host_clock_actuator_telemetry_missing"
-REASON_HOST_CLOCK_PROBE_TELEMETRY_MISSING = "host_clock_probe_telemetry_missing"
 REASON_HOST_CLOCK_ACTUATOR_UNAVAILABLE = "host_clock_actuator_unavailable"
 REASON_HOST_CLOCK_L2_FALLBACK = "host_clock_l2_fallback"
 REASON_HOST_CLOCK_PROBING = "host_clock_probing"
@@ -168,11 +149,7 @@ _ALOOP_LANES: tuple[tuple[str, str, int], ...] = (
     (MEASUREMENT_FANIN_LABEL, CORRECTION_SUBSTREAM, 4),
 )
 
-# Device 1 is the capture half fan-in reads; device 0 is the playback half.
-_FANIN_EXPECTED_ALOOP_INPUTS = [
-    (label, f"hw:{_ALOOP_CARD_ID},1,{pair}")
-    for label, _alias, pair in _ALOOP_LANES
-]
+# Device 0 is the playback half renderers write; fan-in reads device 1.
 _ASOUND_EXPECTED_ALIASES = {
     alias: f"hw:{_ALOOP_CARD_ID},0,{pair}"
     for _label, alias, pair in _ALOOP_LANES
@@ -330,17 +307,14 @@ def check_fanin_service() -> CheckResult:
     Returns:
       - ok ("active, responding") when enabled and the UDS endpoint
         replies to STATUS with a fresh progress sentinel.
-      - fail when disabled/inactive, when STATUS cannot be read, or when the
-        STATUS SHAPE drifts (a missing block, a non-ring transport, no TTS).
+      - fail when disabled/inactive or when STATUS cannot be read.
       - warn, composed over every remaining branch so none masks another: a
-        stale work loop, an input roster off this box's lane map, an input
-        buffer under its validated size, an off-contract assistant gain.
+        stale work loop, an input buffer under its validated size, an
+        off-contract assistant gain.
         Every composed fault is a warn — there is no severity ranking among
         them — and the reported reason is the FIRST fault found, not the
         "worst" one.
     """
-    from jasper.platform.env_load import FANIN_ENV_PATH
-
     service_failure = service_state_failure(
         "jasper-fanin service",
         FANIN_SERVICE,
@@ -372,166 +346,67 @@ def check_fanin_service() -> CheckResult:
             reason=REASON_FANIN_STATUS_MALFORMED,
         )
 
-    output = data.get("output", {})
+    output = data.get("output")
     if not isinstance(output, dict):
+        # Not a finding: a fan-in built from this tree always publishes it.
         return CheckResult(
             "jasper-fanin service",
             "fail",
-            "active but STATUS response missing output{}",
-            reason=REASON_FANIN_STATUS_MISSING_OUTPUT,
+            "active but UDS STATUS is unusable: no output{} in the reply",
+            reason=REASON_FANIN_STATUS_MALFORMED,
         )
-    # The ring is the only transport a running fan-in can be on (ADR-0100), so
-    # the expectation is a constant, NOT a mapping from the persisted file:
-    # deriving it from /var/lib/jasper/fanin.env would FAIL a healthy box whose
-    # key has not been written yet (coupling-auto runs
-    # After=jasper-fanin.service).
-    actual_transport = output.get("transport")
-    if actual_transport != "shm_ring":
-        return CheckResult(
-            "jasper-fanin service",
-            "fail",
-            f"active but STATUS output.transport={actual_transport!r}; "
-            "expected 'shm_ring' — the SHM ring is fan-in's only transport "
-            "toward CamillaDSP. Check journalctl -u jasper-fanin for the "
-            "transport it actually opened.",
-            # Not gated on jasper-control: a fan-in on another transport
-            # still reports healthy to it, so no signal-path code names this.
-            reason=REASON_FANIN_TRANSPORT_NOT_RING, speaker_silent=True,
-        )
-    ring = output.get("ring")
-    if not isinstance(ring, dict):
-        return CheckResult(
-            "jasper-fanin service",
-            "fail",
-            "active but STATUS is missing output.ring metrics — "
-            "fan-in is not actually writing Ring A. Check "
-            "journalctl -u jasper-fanin for event=fanin.ring.opened.",
-            reason=REASON_FANIN_STATUS_MISSING_RING,
-        )
-
-    inputs = data.get("inputs")
-    if not isinstance(inputs, list):
-        return CheckResult(
-            "jasper-fanin service",
-            "fail",
-            "active but STATUS response missing inputs[]",
-            reason=REASON_FANIN_STATUS_MISSING_INPUTS,
-        )
-    # The ALOOP roster only. The USB lane reports the gadget capture it reads
-    # directly (or nothing, with direct off), so it takes no part in this
-    # compare — while an old daemon still reporting hw:Loopback,1,3 for it lands
-    # here as unexpected drift.
-    aloop_prefix = f"hw:{_ALOOP_CARD_ID},"
-    actual_inputs = [
-        (inp.get("label"), inp.get("pcm"))
-        for inp in inputs
-        if isinstance(inp, dict)
-        and str(inp.get("pcm") or "").startswith(aloop_prefix)
-    ]
-
     progress = work_loop_progress(data, "fanin")
-    if progress.state == "unreported":
-        return CheckResult(
-            "jasper-fanin service",
-            "fail",
-            "active but STATUS response missing watchdog state",
-            reason=REASON_FANIN_STATUS_MISSING_WATCHDOG,
-        )
     frames = output.get("frames_written", 0)
     input_buffer_frames = data.get("input_buffer_frames")
-    if not isinstance(input_buffer_frames, int):
-        return CheckResult(
-            "jasper-fanin service",
-            "fail",
-            "active but STATUS missing integer input_buffer_frames",
-            reason=REASON_FANIN_STATUS_MISSING_INPUT_BUFFER,
-        )
+    inputs = data.get("inputs")
     input_xruns = []
-    for inp in data.get("inputs", []):
+    for inp in inputs if isinstance(inputs, list) else []:
         try:
             count = int(inp.get("xrun_count", 0))
         except (TypeError, ValueError, AttributeError):
             continue
         if count:
             input_xruns.append(f"{inp.get('label', '?')}={count}")
-    tts = data.get("tts", {})
-    if not isinstance(tts, dict) or not bool(tts.get("enabled", False)):
-        return CheckResult(
-            "jasper-fanin service",
-            "fail",
-            "active but pre-DSP TTS socket is not enabled. Current "
-            "production topology requires TTS/cues to enter jasper-fanin "
-            "before CamillaDSP.",
-            reason=REASON_FANIN_TTS_NOT_ENABLED,
-        )
+    tts_raw = data.get("tts")
+    tts = tts_raw if isinstance(tts_raw, dict) else {}
 
     # Every branch below describes an ACTIVE, responding fan-in, so none returns
-    # early: a lane-map reordering or an undersized buffer must not mask a
-    # wedged work loop. One row, the first fault's reason.
+    # early: an undersized buffer must not mask a wedged work loop. One row, the
+    # first fault's reason.
     faults: list[tuple[str, str]] = []
     if progress.state == "stale":
         faults.append((REASON_FANIN_PROGRESS_STALE, "the work loop may be wedged"))
-    expected_inputs = list(_FANIN_EXPECTED_ALOOP_INPUTS)
-    # Order-insensitive but multiplicity-preserving: a lane-map reordering is
-    # not drift, but a duplicated lane must still be caught, which a `set`
-    # compare forgives by collapsing the duplicate. A payload with a
-    # non-string label/pcm makes `sorted` raise on the mixed types; that is
-    # itself a malformed roster, so it falls back to a plain compare and
-    # reports the raw lists rather than crashing the check.
-    try:
-        roster_drifted = sorted(actual_inputs) != sorted(expected_inputs)
-        roster_detail = (
-            f"missing {sorted(set(expected_inputs) - set(actual_inputs))!r}, "
-            f"unexpected {sorted(set(actual_inputs) - set(expected_inputs))!r}"
-        )
-    except TypeError:
-        roster_drifted = actual_inputs != expected_inputs
-        roster_detail = f"actual={actual_inputs!r}, expected={expected_inputs!r}"
-    if roster_drifted:
-        faults.append((
-            REASON_FANIN_INPUTS_DRIFTED,
-            f"input roster drifted: {roster_detail} — check "
-            f"{FANIN_ENV_PATH}",
-        ))
-    if input_buffer_frames < 4096:
+    if isinstance(input_buffer_frames, int) and input_buffer_frames < 4096:
         faults.append((
             REASON_FANIN_INPUT_BUFFER_UNDERSIZED,
             "input_buffer_frames is below the 4096 AirPlay WiFi burst "
             "absorption was validated at — check JASPER_FANIN_INPUT_BUFFER_FRAMES",
         ))
 
-    settled_reason = ""
-    loudness = tts.get("assistant_loudness")
-    if not isinstance(loudness, dict):
-        settled_reason = REASON_FANIN_LOUDNESS_TELEMETRY_MISSING
-        tts_detail = (
-            "tts_enabled=true, assistant_loudness telemetry absent "
-            "(deploy current jasper-fanin to evaluate TTS loudness)"
+    loudness_raw = tts.get("assistant_loudness")
+    loudness = loudness_raw if isinstance(loudness_raw, dict) else {}
+    decision_seen = bool(loudness.get("decision_seen", False))
+    calibrated = bool(loudness.get("calibrated", False))
+    final_gain = loudness.get("final_gain_db")
+    if decision_seen and not isinstance(final_gain, (int, float)):
+        faults.append((
+            REASON_FANIN_ASSISTANT_GAIN_NOT_NUMERIC,
+            "assistant_loudness.decision_seen=true without a numeric "
+            "final_gain_db",
+        ))
+    elif (gain_fault := assistant_gain_fault(loudness)) is not None:
+        faults.append(
+            (REASON_FANIN_ASSISTANT_GAIN_OFF_CONTRACT, f"assistant_loudness.{gain_fault}")
         )
-    else:
-        decision_seen = bool(loudness.get("decision_seen", False))
-        calibrated = bool(loudness.get("calibrated", False))
-        final_gain = loudness.get("final_gain_db")
-        if decision_seen and not isinstance(final_gain, (int, float)):
-            faults.append((
-                REASON_FANIN_ASSISTANT_GAIN_NOT_NUMERIC,
-                "assistant_loudness.decision_seen=true without a numeric "
-                "final_gain_db",
-            ))
-        elif (gain_fault := assistant_gain_fault(loudness)) is not None:
-            faults.append(
-                (REASON_FANIN_ASSISTANT_GAIN_OFF_CONTRACT, f"assistant_loudness.{gain_fault}")
-            )
-        tts_detail = (
-            f"tts_enabled=true, "
-            f"tts_pending_frames={tts.get('pending_frames', 0)}, "
-            f"assistant_loudness_decision={decision_seen}, "
-            f"assistant_loudness_calibrated={calibrated}, "
-            f"assistant_final_gain_db={final_gain}"
-        )
+    tts_detail = (
+        f"tts_pending_frames={tts.get('pending_frames', 0)}, "
+        f"assistant_loudness_decision={decision_seen}, "
+        f"assistant_loudness_calibrated={calibrated}, "
+        f"assistant_final_gain_db={final_gain}"
+    )
     detail = (
         f"active, frames_written={frames}, "
-        f"transport={actual_transport}, "
+        f"transport={output.get('transport')}, "
         f"input_buffer_frames={input_buffer_frames}, "
         f"input xruns={','.join(input_xruns) or '0'}, "
         f"progress_age_ms={progress.age_ms}, "
@@ -545,20 +420,14 @@ def check_fanin_service() -> CheckResult:
             f"{detail}; " + "; ".join(message for _, message in faults),
             reason=fault_reason,
         )
-    return CheckResult("jasper-fanin service", "ok", detail, reason=settled_reason)
+    return CheckResult("jasper-fanin service", "ok", detail)
 
 
 def _host_clock_health_from_status(data: dict[str, object]) -> CheckResult:
     """Classify fan-in's additive host-clock state without touching hardware."""
     label = "USB host clock"
-    host_clock = data.get("host_clock")
-    if not isinstance(host_clock, dict):
-        return CheckResult(
-            label,
-            "skipped",
-            "fan-in STATUS has no host_clock object; deploy current jasper-fanin",
-            reason=REASON_HOST_CLOCK_TELEMETRY_MISSING,
-        )
+    host_clock_raw = data.get("host_clock")
+    host_clock = host_clock_raw if isinstance(host_clock_raw, dict) else {}
     if host_clock.get("enabled") is not True:
         return CheckResult(
             label,
@@ -570,22 +439,10 @@ def _host_clock_health_from_status(data: dict[str, object]) -> CheckResult:
     ladder = str(host_clock.get("ladder") or "unknown")
     reason_value = host_clock.get("fallback_reason")
     reason = str(reason_value) if reason_value is not None else "none"
-    actuator = host_clock.get("actuator")
-    probe = host_clock.get("probe")
-    if not isinstance(actuator, dict):
-        return CheckResult(
-            label,
-            "skipped",
-            "enabled but actuator telemetry is missing",
-            reason=REASON_HOST_CLOCK_ACTUATOR_TELEMETRY_MISSING,
-        )
-    if not isinstance(probe, dict):
-        return CheckResult(
-            label,
-            "skipped",
-            "enabled but probe telemetry is missing",
-            reason=REASON_HOST_CLOCK_PROBE_TELEMETRY_MISSING,
-        )
+    actuator_raw = host_clock.get("actuator")
+    actuator = actuator_raw if isinstance(actuator_raw, dict) else {}
+    probe_raw = host_clock.get("probe")
+    probe = probe_raw if isinstance(probe_raw, dict) else {}
 
     ready = actuator.get("ready") is True
     capture_generation = actuator.get("capture_generation")
@@ -650,20 +507,33 @@ def _host_clock_health_from_status(data: dict[str, object]) -> CheckResult:
     )
 
 
+def _fanin_payload(label: str) -> dict[str, Any] | CheckResult:
+    """The fan-in STATUS reply, or a ``skipped`` row for a read that failed.
+
+    ``needs=`` blocks a row only when the service row FAILED; a service row
+    skipped for systemctl leaves the read unjudged, so it is named here.
+    """
+    status = evidence.fanin_status()
+    if status.payload is not None:
+        return status.payload
+    return CheckResult(
+        label,
+        "skipped",
+        f"STATUS not read: {status.error}",
+        reason=(
+            REASON_FANIN_STATUS_UNREACHABLE if status.unreachable
+            else REASON_FANIN_STATUS_MALFORMED
+        ),
+    )
+
+
 @doctor_check(needs=("check_fanin_service",))
 def check_fanin_host_clock() -> CheckResult:
     """Report persistent USB host-clock recovery/fallback with exact cause."""
-    status = evidence.fanin_status()
-    if status.payload is None:
-        # Reachability belongs to the preceding mandatory fan-in service check.
-        return CheckResult(
-            "USB host clock",
-            "skipped",
-            f"not probed ({type(status.error).__name__}); "
-            "see jasper-fanin service check",
-            reason=REASON_HOST_CLOCK_STATUS_NOT_PROBED,
-        )
-    return _host_clock_health_from_status(status.payload)
+    data = _fanin_payload("USB host clock")
+    if isinstance(data, CheckResult):
+        return data
+    return _host_clock_health_from_status(data)
 
 @doctor_check(needs=("check_fanin_service",))
 def check_fanin_tts_drops() -> CheckResult:
@@ -686,29 +556,13 @@ def check_fanin_tts_drops() -> CheckResult:
       - warn when a drop happened inside the recency window.
       - ok whenever STATUS is readable and nothing dropped recently, carrying
         the counter branch that fired as its reason.
-      - skipped when STATUS is unreachable (reachability is owned by
-        'jasper-fanin service').
     """
     name = "fan-in TTS delivery"
-    status = evidence.fanin_status()
-    data = status.payload
-    if data is None:
-        return CheckResult(
-            name,
-            "skipped",
-            f"not probed ({type(status.error).__name__}); fan-in reachability is "
-            "covered by the 'jasper-fanin service' check",
-            reason=REASON_FANIN_TTS_STATUS_NOT_PROBED,
-        )
-
-    tts = data.get("tts")
-    if not isinstance(tts, dict) or not tts.get("enabled"):
-        return CheckResult(
-            name,
-            "ok",
-            "TTS lane disabled in this topology",
-            reason=REASON_FANIN_TTS_LANE_DISABLED,
-        )
+    data = _fanin_payload(name)
+    if isinstance(data, CheckResult):
+        return data
+    tts_raw = data.get("tts")
+    tts = tts_raw if isinstance(tts_raw, dict) else {}
 
     drop_age_ms = tts.get("last_drop_age_ms")
     if (
@@ -748,7 +602,8 @@ def check_fanin_tts_drops() -> CheckResult:
             reason=REASON_FANIN_TTS_PROTOCOL_ERRORS,
         )
     if dropped_frames or dropped_commands:
-        sample_rate = int(data.get("output", {}).get("sample_rate") or 48_000)
+        output = data.get("output")
+        sample_rate = int((output if isinstance(output, dict) else {}).get("sample_rate") or 48_000)
         dropped_sec = dropped_frames / float(sample_rate)
         return CheckResult(
             name,
@@ -798,16 +653,9 @@ def check_fanin_sched_policy() -> CheckResult:
     ever publishes `sched_policy`: a permanently skipped row is noise.
     """
     name = "fan-in scheduling policy"
-    status = evidence.fanin_status()
-    data = status.payload
-    if data is None:
-        return CheckResult(
-            name,
-            "skipped",
-            f"not probed ({type(status.error).__name__}); fan-in reachability is "
-            "covered by the 'jasper-fanin service' check",
-            reason=REASON_FANIN_SCHED_STATUS_NOT_PROBED,
-        )
+    data = _fanin_payload(name)
+    if isinstance(data, CheckResult):
+        return data
     raw = data.get("sched_policy")
     policy = raw.strip() if isinstance(raw, str) else ""
     # "unknown" is the daemon's sched_getscheduler() error return: nothing was

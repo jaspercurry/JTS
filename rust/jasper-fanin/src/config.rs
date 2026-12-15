@@ -16,6 +16,7 @@
 use crate::lane_resampler::LatencyMode;
 use anyhow::Result;
 use jasper_env::{env_str, env_switch, env_u32};
+use jasper_pcm::SAMPLE_RATE;
 
 /// The SHM ring's pinned slot size in frames (Ring A), re-exported from the
 /// crate that owns the ring geometry so fan-in and outputd read one constant.
@@ -31,11 +32,10 @@ pub use jasper_ring::RING_SLOT_FRAMES;
 /// out-of-range => error on BOTH sides, never a silent clamp).
 pub use jasper_ring::{MAX_N_SLOTS as RING_SLOTS_MAX, MIN_N_SLOTS as RING_SLOTS_MIN};
 
-/// Compile-time render geometry: the fixed sample rate and the mixer period
-/// (256 frames = 5.3 ms at 48 kHz). The mixer's period-counted cadences
-/// convert their millisecond intent at this geometry ([`periods_for_ms`]).
+/// Compile-time render period (256 frames = 5.3 ms at 48 kHz). The mixer's
+/// period-counted cadences convert their millisecond intent at this period and
+/// [`SAMPLE_RATE`] ([`periods_for_ms`]).
 pub(crate) const PERIOD_FRAMES: u32 = 256;
-pub(crate) const DEFAULT_SAMPLE_RATE: u32 = 48_000;
 // PANIC-AUDITED: compile-time; a mixer step publishes whole ring slots.
 const _: () = assert!(PERIOD_FRAMES % RING_SLOT_FRAMES == 0);
 
@@ -218,7 +218,7 @@ pub struct Config {
     /// DEFAULT-OFF combo-mode host-slaved USB clock. When `true` AND
     /// `usb_direct_enabled`, a dedicated `fanin-host-clock` thread steers the
     /// gadget's `Capture Pitch 1000000` ctl so the host tracks the DAC clock
-    /// through the shared [`jasper_host_clock`] ladder. Meaningful ONLY with
+    /// through the shared [`crate::usb_clock`] ladder. Meaningful ONLY with
     /// `usb_direct_enabled`: fan-in must own the gadget capture to own the pitch
     /// ctl. `enabled` + direct-off resolves to a fully-inert warn (no ctl writes
     /// ever). Env: `JASPER_FANIN_HOST_CLOCK` (`enabled` to arm).
@@ -304,7 +304,7 @@ impl Config {
 }
 
 fn parse_capture_geometry() -> Result<(u32, u32, u32)> {
-    let sample_rate = DEFAULT_SAMPLE_RATE;
+    let sample_rate = SAMPLE_RATE;
     let period_frames = PERIOD_FRAMES;
     let input_buffer_frames = env_u32("JASPER_FANIN_INPUT_BUFFER_FRAMES", 4096)?;
 

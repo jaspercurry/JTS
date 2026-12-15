@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
-from ..base import CredentialSpec, Stop, TransitError, haversine_miles
+from ..base import CredentialSpec, ProviderKind, Stop, TransitError, haversine_miles
 from ._nyc import NYC_BBOX
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ CREDENTIAL = CredentialSpec(
 class _NycBus:
     id = "nyc_bus"
     label = "NYC Bus"
-    kind = "bus"
+    kind: ProviderKind = "bus"
     help_url = "https://bustime.mta.info/wiki/Developers/Index"
     bbox = NYC_BBOX
     env_keys = (

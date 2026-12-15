@@ -95,7 +95,7 @@ pub(super) fn ramp_program_duck(
 /// Pulled out for unit testability.
 ///
 /// The 16 extra bits are shed with the shared
-/// [`jasper_resampler::narrow_i32_to_i16_round`] — a round-to-nearest quantizer,
+/// [`jasper_pcm::narrow_i32_to_i16_round`] — a round-to-nearest quantizer,
 /// NOT a truncating shift. It inverts `widen_i16_to_i32` exactly, and a sum
 /// carrying real low bits rounds rather than stepping half an LSB toward −∞ on
 /// every sample.
@@ -103,7 +103,7 @@ pub(super) fn saturate_to_i16(sum: &[i64], out: &mut [i16]) {
     // PANIC-AUDITED: both buffers are the mixer's one fixed-size period allocation
     debug_assert_eq!(sum.len(), out.len());
     for (o, &s) in out.iter_mut().zip(sum) {
-        *o = jasper_resampler::narrow_i32_to_i16_round(clamp_sum_to_spine(s));
+        *o = jasper_pcm::narrow_i32_to_i16_round(clamp_sum_to_spine(s));
     }
 }
 
@@ -277,7 +277,7 @@ mod tests {
         let grid = [0i16, 1_000, -1_000, i16::MAX, i16::MIN];
         let sum: Vec<i64> = grid
             .iter()
-            .map(|&s| jasper_resampler::widen_i16_to_i32(s) as i64)
+            .map(|&s| jasper_pcm::widen_i16_to_i32(s) as i64)
             .collect();
         let mut out = vec![0i16; grid.len()];
         saturate_to_i16(&sum, &mut out);
@@ -355,13 +355,10 @@ mod tests {
         let s16 = 1_000i16;
         let mut sum = vec![0i64; 2];
         mix_into(&mut sum, &[hires; 2]);
-        mix_into(&mut sum, &[jasper_resampler::widen_i16_to_i32(s16); 2]);
-        let expected = (hires as i64) + (jasper_resampler::widen_i16_to_i32(s16) as i64);
+        mix_into(&mut sum, &[jasper_pcm::widen_i16_to_i32(s16); 2]);
+        let expected = (hires as i64) + (jasper_pcm::widen_i16_to_i32(s16) as i64);
         assert_eq!(sum, vec![expected; 2]);
-        assert_eq!(
-            jasper_resampler::widen_i16_to_i32(s16) as i64,
-            (s16 as i64) << 16
-        );
+        assert_eq!(jasper_pcm::widen_i16_to_i32(s16) as i64, (s16 as i64) << 16);
         // And the hi-res lane's low bits are still in the sum.
         assert_ne!(sum[0] & 0xffff, 0);
     }
@@ -386,7 +383,7 @@ mod tests {
         // legitimate mid-chain.
         let mut sum = vec![0i64; 1];
         for _ in 0..3 {
-            mix_into(&mut sum, &[jasper_resampler::widen_i16_to_i32(i16::MAX)]);
+            mix_into(&mut sum, &[jasper_pcm::widen_i16_to_i32(i16::MAX)]);
         }
         assert_eq!(sum[0], 3 * ((32_767i64) << 16));
         assert!(
