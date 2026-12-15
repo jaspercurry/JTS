@@ -21,6 +21,7 @@ from jasper.audio_measurement.timing_verification import timing_verification
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.active_speaker.crossover_v2.refusal_copy import (
     FAILURE_SCOPE_DAEMON,
+    REASON_APPLY_FAILED,
     REASON_COMPLETE_REQUESTED,
     REASON_GRAPH_RESTORE_FAILED,
     REASON_LOCATE_FAILED,
@@ -195,13 +196,15 @@ def test_a_normal_speaker_serves_no_capture_beside_a_failure(capture, failure):
 
 
 @pytest.mark.parametrize("active", [False, True])
-def test_a_stored_failures_recorded_detail_reaches_the_verdict_without_its_type(active):
+def test_a_stored_level_stop_keeps_its_numbers_and_a_normal_speaker_can_start_over(active):
+    """An active speaker's way out is its driver limits; a normal speaker has none to change."""
     stop = WiredSplCeilingExceeded(87.1, 85.0)
     failure = {"code": stop.code, "detail": exception_detail(StimulusCaptureStopped(stop.code, str(stop), None))}
     env = build_crossover_envelope_v2({**_status(failure=failure), "active": active})
     assert f"{stop.observed_db_spl:.1f}" in env["verdict_text"]
     assert f"{stop.ceiling_db_spl:.1f}" in env["verdict_text"]
     assert StimulusCaptureStopped.__name__ not in env["verdict_text"]
+    assert env["next_action"]["id"] == ("speaker_setup" if active else "reset")
 
 
 @pytest.mark.parametrize("capture, action_id", [(None, "reset"), ({"status": "complete"}, None), (LIVE, None)])
@@ -313,6 +316,14 @@ def test_retaking_a_failure_requires_a_live_run(capture_status, expected_action)
     assert env["terminal_status"] == (None if live else "failed")
     assert env["capture"] == (capture if live else None)
     assert [nudge["code"] for nudge in env["nudges"]] == ([] if live else ["run_failed"])
+
+
+@pytest.mark.parametrize("capture", [None, {"status": "failed"}])
+def test_a_failed_apply_is_not_a_failed_run(capture):
+    """Start over would delete the staged candidate the apply needs."""
+    env = build_crossover_envelope_v2({**_status(failure={"code": REASON_APPLY_FAILED}), "capture": capture})
+    assert (env["next_action"], [nudge["code"] for nudge in env["nudges"]], _step_statuses(env)["done"]) == (
+        None, ["run_ended"], "active")
 
 
 @pytest.mark.parametrize("terminal, fault", [

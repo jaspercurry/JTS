@@ -53,6 +53,8 @@ let lastPollDelayMs = null;
 let renderedKey = null;
 // The last envelope rendered waits at the idle cadence: no fetch while hidden, a failed fetch stays quiet.
 let renderedIdle = false;
+let statusShown = ['', '', null];
+let fetchErrorCovered = null;
 
 const POLL_MS = 1500;
 const RETRY_MS = 5000;
@@ -95,6 +97,8 @@ function el(tag, attrs = {}, children = []) {
 // the control survives the refresh that follows a failed action.
 function setStatus(message, tone = '', action = null) {
   takeAcknowledged = false;
+  fetchErrorCovered = null;
+  statusShown = [message, tone, action];
   els.status.dataset.tone = tone;
   const href = (action && action.href) || '';
   if (!href) {
@@ -109,6 +113,20 @@ function setStatus(message, tone = '', action = null) {
       text: action.label || 'Continue',
     }),
   );
+}
+
+// A failed envelope fetch's text holds only until the next good fetch puts back the line it covered.
+function showFetchError(error) {
+  const covered = fetchErrorCovered || {status: statusShown, acknowledged: takeAcknowledged};
+  setStatus(error.message, 'bad');
+  fetchErrorCovered = covered;
+}
+
+function clearFetchError() {
+  if (!fetchErrorCovered) return;
+  const {status, acknowledged} = fetchErrorCovered;
+  setStatus(...status);
+  takeAcknowledged = acknowledged;
 }
 
 function renderRoundChoice() {
@@ -599,7 +617,7 @@ function schedulePoll(delayMs) {
     refresh().catch((error) => {
       // Idle: keep the page as it is and try again at the next cadence.
       if (renderedIdle) return schedulePoll(IDLE_POLL_MS);
-      setStatus(error.message, 'bad');
+      showFetchError(error);
       schedulePoll(RETRY_MS);
     });
   }, effectiveDelay);
@@ -610,6 +628,7 @@ async function runRefreshQueue() {
     refreshQueued = false;
     const epoch = renderEpoch;
     const env = await getJSON('/sound/speaker/crossover/envelope?program=' + encodeURIComponent(els.roundSelect?.value || new URLSearchParams(window.location.search).get('program') || ''));
+    clearFetchError();
     const key = JSON.stringify(env);
     if (epoch !== renderEpoch) continue;
     if (key === renderedKey) schedulePoll(pollDelay(env));
@@ -634,7 +653,7 @@ if (typeof document !== 'undefined') {
     renderRoundChoice();
     renderEpoch += 1;
     renderedKey = null;
-    refresh().catch(error => setStatus(error.message, 'bad'));
+    refresh().catch(showFetchError);
   });
   // Page-local units preference (#3629, #1941 Q2): a static toggle, wired
   // once here like Stop above -- unlike the walk's own action
@@ -659,13 +678,13 @@ if (typeof document !== 'undefined') {
       return;
     }
     refresh().catch((error) => {
-      setStatus(error.message, 'bad');
+      showFetchError(error);
       schedulePoll(RETRY_MS);
     });
   });
 }
 
 refresh().catch((error) => {
-  setStatus(error.message, 'bad');
+  showFetchError(error);
   schedulePoll(RETRY_MS);
 });

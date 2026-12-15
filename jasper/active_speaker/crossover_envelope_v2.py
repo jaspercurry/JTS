@@ -27,7 +27,7 @@ from .crossover_v2.refusal_copy import (
     REASON_INTERNAL_ERROR,
     failure_message,
 )
-from .crossover_v2.refusal_copy import REASON_VOLUME_UNRESOLVED
+from .crossover_v2.refusal_copy import REASON_APPLY_FAILED, REASON_SPL_CEILING_EXCEEDED, REASON_VOLUME_UNRESOLVED
 
 CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION = 20
 
@@ -190,17 +190,21 @@ def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
             action = _retake_action() if live else None
     if live and action:
         action = {**action, "show_during_capture": True}
-    # An ended run's next step is a new round: Start over clears the failure.
-    return action if live or action else _reset_action()
+    # An ended run's next step is a new round: Start over clears the failure. A failed apply ended no run.
+    return action if live or action or code == REASON_APPLY_FAILED else _reset_action()
 
 
 def _failure_envelope(code: str, status: Mapping[str, Any], *, of_round: bool = True) -> dict[str, Any]:
     capture = as_mapping(status.get("capture"))
     live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
+    apply_failed = code == REASON_APPLY_FAILED and not live
+    nudge = ({"code": "run_ended", "severity": "info", "text": RUN_ENDED} if apply_failed
+             else {"code": "run_failed", "severity": "info", "text": ROUND_UNFINISHED})
     return _envelope(
-        screen="finished", active_step="measure", terminal_status=None if live else CAPTURE_FAILED,
+        screen="finished", active_step="done" if apply_failed else "measure",
+        terminal_status=None if live else CAPTURE_FAILED,
         verdict=_failure_verdict(code, status),
-        nudges=[] if live or not of_round else [{"code": "run_failed", "severity": "info", "text": ROUND_UNFINISHED}],
+        nudges=[] if live or not of_round else [nudge],
         next_action=_failure_action(code, live), status=status, advertise_capture=live,
     )
 
@@ -243,7 +247,9 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
         "verdict_text": verdict,
         "nudges": [],
         "capture": dict(shown) if shown else None,
-        "next_action": _failure_action(code, False) if code else None,
+        # A normal speaker has no driver limit to change in speaker setup: its level stop clears here.
+        "next_action": None if not code else _reset_action() if code == REASON_SPL_CEILING_EXCEEDED
+        else _failure_action(code, False),
         "alternate_actions": [],
         "action_note": None,
         "timing": dict(as_mapping(status.get("timing"))),
