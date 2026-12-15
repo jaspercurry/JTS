@@ -180,7 +180,10 @@ install_jasper() {
 
     local staging="${INSTALL_DIR}/.staging" extra=full
     stage_install_tree
-    rsync -a --link-dest="${INSTALL_DIR}" \
+    # --prune-empty-dirs: a package the checkout deleted can leave a directory
+    # there that holds only excluded __pycache__; it must not ship as an empty
+    # (namespace-importable) package.
+    rsync -a --prune-empty-dirs --link-dest="${INSTALL_DIR}" \
         --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
         --exclude='tests' --exclude='deploy' \
         --exclude='build' --exclude='*.egg-info' \
@@ -267,7 +270,7 @@ install_streambox_jasper() {
 
     local staging="${INSTALL_DIR}/.staging" extra=streambox
     stage_install_tree
-    rsync -a --link-dest="${INSTALL_DIR}" \
+    rsync -a --prune-empty-dirs --link-dest="${INSTALL_DIR}" \
         --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
         --exclude='tests' --exclude='deploy' \
         --exclude='build' --exclude='*.egg-info' \

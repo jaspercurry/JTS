@@ -22,6 +22,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -634,6 +635,7 @@ def _run_install_streambox_jasper(
     pip_rc: int = 0,
     failed_staged_entries: tuple[str, ...] = (),
     orphaned_done_tree: bool = False,
+    prepare: Callable[[dict[str, Path]], None] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
     """Run install_streambox_jasper against a scratch root.
 
@@ -649,6 +651,7 @@ def _run_install_streambox_jasper(
     `orphaned_done_tree` plants the wreckage a publish whose delete was cut off
     partway would leave. `failed_staged_entries` names entries whose publish
     or `.prev` restore fails, independent of earlier move calls.
+    `prepare` gets `paths` to add to the checkout and live tree before the run.
 
     The profile function runs as its own statement, so install.sh's errexit
     stays armed inside it even when an `epilogue` follows, and the EXIT trap is
@@ -704,6 +707,8 @@ def _run_install_streambox_jasper(
             live = paths["install"] / name
             live.parent.mkdir(parents=True, exist_ok=True)
             live.write_text("old\n", encoding="utf-8")
+    if prepare is not None:
+        prepare(paths)
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -908,6 +913,37 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
     assert not paths["staging"].exists()
     for name in (*_CHECKOUT_FILES, "pyproject.toml", "jasper/sentinel.py"):
         assert install_dir.joinpath(name).read_text(encoding="utf-8") == "old\n"
+
+
+@pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
+def test_a_deleted_package_leaves_no_directory_in_the_installed_tree(
+    tmp_path: Path,
+):
+    """The checkout on the speaker keeps a deleted package's directory while it
+    still holds excluded `__pycache__`; that directory must not reach the
+    installed tree, where an empty one imports as a namespace package."""
+    def prepare(paths: dict[str, Path]) -> None:
+        for root in (paths["repo"], paths["install"]):
+            root.joinpath("jasper/gone_empty").mkdir()
+            cached = root / "jasper/gone_cached/__pycache__"
+            cached.mkdir(parents=True)
+            cached.joinpath("mod.cpython-313.pyc").write_bytes(b"pyc")
+        live = paths["repo"] / "jasper/live/__init__.py"
+        live.parent.mkdir()
+        live.write_text("live\n", encoding="utf-8")
+        skill = paths["repo"] / "jasper/skills/tool/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("skill\n", encoding="utf-8")
+
+    result, paths = _run_install_streambox_jasper(tmp_path, prepare=prepare)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    installed = {
+        str(d.relative_to(paths["install"]))
+        for d in paths["install"].joinpath("jasper").rglob("*")
+        if d.is_dir()
+    }
+    assert installed == {"jasper/live", "jasper/skills", "jasper/skills/tool"}
 
 
 def test_a_failed_publish_rename_never_deletes_the_staging_tree(tmp_path: Path):
