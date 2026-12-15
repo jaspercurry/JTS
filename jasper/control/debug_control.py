@@ -5,7 +5,7 @@
 """Control-side write path for the runtime debug-logging toggle.
 
 ``jasper-control`` owns the *write* side of the debug toggle (the read
-+ pure helpers live in :mod:`jasper.audio_control.debug_mode`). It
++ pure helpers live in :mod:`jasper.platform.debug_mode`). It
 persists a toggle to ``/var/lib/jasper/debug.env`` and applies it:
 restart the target daemon so its ``apply_for`` runs again, or set the
 level **in process** for ``control`` itself (a self-restart would drop
@@ -21,9 +21,9 @@ from typing import Any
 
 from jasper.platform.log_event import log_event
 
-from jasper.audio_control import debug_mode
+from jasper.platform import debug_mode
 from jasper.platform.atomic_io import locked_update_env_file
-from jasper.audio_control.debug_mode import SUBSYSTEMS
+from jasper.platform.debug_mode import SUBSYSTEMS
 from jasper.platform.env_file import read_env_file
 from . import restart_broker
 

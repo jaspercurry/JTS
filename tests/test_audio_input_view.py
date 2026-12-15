@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from jasper.runtime.audio_input_view import build_microphone_settings_view
+from jasper.aec.audio_input_view import build_microphone_settings_view
 
 
 def _base_status() -> dict:

@@ -9,8 +9,8 @@ import sqlite3
 
 import pytest
 
-from jasper.runtime import conversation_history as history_module
-from jasper.runtime.conversation_history import (
+from jasper.voice import conversation_history as history_module
+from jasper.voice.conversation_history import (
     CAPTURE_ENABLED_ENV,
     DEFAULT_RETENTION_DAYS,
     DEFAULT_RETENTION_MAX_ROWS,

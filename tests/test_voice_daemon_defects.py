@@ -12,7 +12,7 @@ import weakref
 
 import pytest
 
-from jasper.runtime.mic_capture import InputDeviceUnavailable
+from jasper.voice.mic_capture import InputDeviceUnavailable
 from jasper.voice.turn_playback import PRE_RESPONSE_CAPPED_REASON, idle_watchdog
 from jasper.voice.turn_lifecycle import State
 
@@ -376,7 +376,7 @@ def test_session_status_reports_the_fanin_duck():
 def test_capture_gap_resets_wake_history_and_reports_input_age():
     from types import SimpleNamespace
     from unittest.mock import Mock
-    from jasper.audio_control.audio_buffer import InputFrame
+    from jasper.voice.audio_buffer import InputFrame
 
     wl = wake_loop_for_tests()
     rt = wl._wake_legs.on

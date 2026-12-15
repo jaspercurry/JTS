@@ -18,7 +18,7 @@ from openai.types.realtime import (
     ResponseDoneEvent,
 )
 
-from jasper.runtime.mic_capture import MicCapture
+from jasper.voice.mic_capture import MicCapture
 from jasper.fanin.tts_client import confirmed_tts_flush
 from jasper.service_state.openwakeword_guard import ensure_openwakeword_import_safe
 from jasper.tools import ToolRegistry

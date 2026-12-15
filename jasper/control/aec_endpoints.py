@@ -19,7 +19,7 @@ from jasper.runtime_config.audio_profile_state import (
     runtime_env_from_mapping,
 )
 from jasper.platform.atomic_io import read_json_mapping
-from jasper.runtime.audio_input_view import build_microphone_settings_view
+from jasper.aec.audio_input_view import build_microphone_settings_view
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import env_file_path
 from jasper.audio_routes.usb_mic import (
