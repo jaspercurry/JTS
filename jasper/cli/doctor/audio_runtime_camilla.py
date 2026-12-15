@@ -24,7 +24,7 @@ from jasper.dsp_control.camilla_config_contract import (
 from jasper.audio_routes.camilla_emit import DEFAULT_VOLUME_LIMIT_DB
 from ...voice.config import Config
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as CAMILLA_CONFIGS_DIR
-from jasper.dsp_control.fanin_coupling import RING_PCM_DEVICES
+from jasper.dsp_control.fanin_coupling import RING_PCM_DEVICES, ring_capacity_frames
 from jasper.platform.service_units import CAMILLA_SERVICE
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -64,7 +64,9 @@ REASON_LIVE_VOLUME_LIMIT_ABSENT = "live_volume_limit_absent"
 REASON_LIVE_VOLUME_LIMIT_ABOVE_CEILING = "live_volume_limit_above_ceiling"
 
 REASON_RING_CHUNK_NOT_APPLICABLE = "ring_chunk_not_applicable"
+REASON_RING_TARGET_LEVEL_ABOVE_CAPACITY = "ring_target_level_above_capacity"
 REASON_RING_TARGET_LEVEL_ABOVE_CEILING = "ring_target_level_above_ceiling"
+REASON_RING_CHUNK_ABOVE_CAPACITY = "ring_chunk_above_capacity"
 
 REASON_CAMILLA_STATEFILE_TOPOLOGY_MISMATCH = "camilla_statefile_topology_mismatch"
 REASON_CAMILLA_TOPOLOGY_GATE_UNREADABLE = "camilla_topology_gate_unreadable"
@@ -410,10 +412,18 @@ def check_camilla_volume_limit() -> CheckResult:
 
 @doctor_check()
 def check_camilla_ring_chunk_fits() -> CheckResult:
-    """Verify a ring-crossing Camilla config's target_level is one CamillaDSP accepts.
+    """Verify a ring-crossing Camilla config asks for a chunk the ring can hold.
 
-    CamillaDSP refuses a target_level above its ceiling at open, systemd
-    restart-loops it, and the speaker emits nothing.
+    CamillaDSP sets ``avail_min`` to its chunksize and ALSA refuses an
+    ``avail_min`` above the device's buffer, so a ring config with a chunk over
+    the ring's capacity does not degrade: CamillaDSP exits at open, systemd
+    restart-loops it, and the speaker emits nothing. A ring-ended graph takes
+    the whole certified ring geometry now
+    (``resolve_camilla_latency_for_devices``), so this covers the one case that
+    owner cannot reach — a config written by an OLDER build and still on disk.
+
+    Removal condition: delete this check once no supported upgrade path can
+    still carry a pre-ring-geometry config onto a box.
     """
     label = "camilla ring chunk"
     config_path = evidence.camilla_config_path()
@@ -450,7 +460,8 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
         )
     # CamillaDSP's own ceiling on the pair: target_level <= chunksize *
     # (queuelimit + 4), measured against CamillaDSP 4.1.3 and exact across
-    # chunk 128/256/512 and queuelimit 1/2/4.
+    # chunk 128/256/512 and queuelimit 1/2/4. Checked separately because a
+    # config can carry a chunk that fits the ring and STILL be refused here.
     queuelimit = devices.get("queuelimit")
     target_level = devices.get("target_level")
     if queuelimit is not None and target_level is not None:
@@ -464,9 +475,44 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
                 "Regenerate the config: `sudo jasper-sound reconcile-current-dsp`.",
                 reason=REASON_RING_TARGET_LEVEL_ABOVE_CEILING,
             )
+
+    # Ring A and Ring B/the active ring are sized independently (#4124 widened
+    # Ring A only), so a shared chunksize is judged against EACH named end's
+    # own capacity, not one number for the whole config.
+    capacities = {name: ring_capacity_frames(name) for name in ring_ends}
+    for name in ring_ends:
+        if int(chunksize) > capacities[name]:
+            return CheckResult(
+                label, "fail",
+                f"{config_path} sets devices.chunksize={chunksize} on {name}, "
+                f"above its {capacities[name]}-frame ring capacity. CamillaDSP "
+                "cannot open the ring with it and will restart-loop. "
+                "Regenerate the config: `sudo jasper-sound reconcile-current-dsp`.",
+                reason=REASON_RING_CHUNK_ABOVE_CAPACITY,
+            )
+    # target_level is the playback-buffer fill CamillaDSP steers towards, so
+    # it is judged against the ring only when the ring IS the playback end. A
+    # target the ring cannot hold is a graph emitted before the ring geometry
+    # owned it (a DAC floor's 1536 against a 256-frame ring): it plays, with
+    # rate_adjust off, but is stale — regenerate it.
+    playback_device = devices.get("playback_device")
+    if (
+        playback_device in RING_PCM_DEVICES
+        and target_level is not None
+        and int(target_level) > capacities[playback_device]
+    ):
+        return CheckResult(
+            label, "warn",
+            f"{config_path} sets devices.target_level={target_level} on "
+            f"{playback_device}, above its {capacities[playback_device]}-frame "
+            "ring capacity: a graph emitted before the ring owned its geometry. "
+            "Regenerate the config: `sudo jasper-sound reconcile-current-dsp`.",
+            reason=REASON_RING_TARGET_LEVEL_ABOVE_CAPACITY,
+        )
     return CheckResult(
         label, "ok",
-        f"chunksize={chunksize} target_level={target_level} within CamillaDSP's ceiling",
+        f"chunksize={chunksize} fits its ring capacity "
+        f"({', '.join(f'{name}={capacities[name]}' for name in ring_ends)})",
     )
 
 @doctor_check()

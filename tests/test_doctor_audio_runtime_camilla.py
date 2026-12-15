@@ -308,27 +308,95 @@ def _stage_ring_config(
     )
 
 
-@pytest.mark.parametrize(
-    "target_level, status, reason",
-    [
-        (2048, "ok", ""),
-        (4096, "fail", audio_runtime_camilla.REASON_RING_TARGET_LEVEL_ABOVE_CEILING),
-    ],
-    ids=["at-ceiling", "over-ceiling"],
-)
-def test_check_camilla_ring_chunk_judges_target_against_camillas_ceiling(
-    monkeypatch, tmp_path, target_level, status, reason
+def test_check_camilla_ring_chunk_fails_over_capacity(monkeypatch, tmp_path):
+    """jts4's shape: a chunk the ring cannot open, so the box is silent."""
+    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, ring_capacity_frames
+
+    _stage_ring_config(tmp_path, monkeypatch, ring_capacity_frames(RING_CAPTURE_DEVICE) * 4)
+
+    r = audio_runtime_camilla.check_camilla_ring_chunk_fits()
+
+    assert r.status == "fail"
+    assert r.reason == audio_runtime_camilla.REASON_RING_CHUNK_ABOVE_CAPACITY
+
+
+def test_check_camilla_ring_chunk_fails_when_it_fits_ring_a_but_not_ring_b(
+    monkeypatch, tmp_path
 ):
-    """chunksize 256 with queuelimit 4 puts CamillaDSP's ceiling at 2048."""
+    """The blocker case (#4124): Ring A widened past Ring B, so a chunk that
+    fits Ring A's own capacity can still be above Ring B's — CamillaDSP still
+    cannot open Ring B at that chunk and will restart-loop."""
+    from jasper.dsp_control.fanin_coupling import (
+        RING_CAPTURE_DEVICE,
+        RING_PLAYBACK_DEVICE,
+        ring_capacity_frames,
+    )
+
+    capture_capacity = ring_capacity_frames(RING_CAPTURE_DEVICE)
+    playback_capacity = ring_capacity_frames(RING_PLAYBACK_DEVICE)
+    assert capture_capacity > playback_capacity
+    _stage_ring_config(tmp_path, monkeypatch, capture_capacity)
+
+    r = audio_runtime_camilla.check_camilla_ring_chunk_fits()
+
+    assert r.status == "fail"
+    assert r.reason == audio_runtime_camilla.REASON_RING_CHUNK_ABOVE_CAPACITY
+
+
+@pytest.mark.parametrize(
+    "device_attr, other_role",
+    [("RING_CAPTURE_DEVICE", "playback_device"), ("RING_PLAYBACK_DEVICE", "capture_device")],
+    ids=["ring-a", "ring-b"],
+)
+def test_check_camilla_ring_chunk_ok_at_capacity(
+    monkeypatch, tmp_path, device_attr, other_role
+):
+    """Each named PCM is judged against ITS OWN capacity: a chunk that exactly
+    fills Ring A or Ring B (sized independently since #4124) is fine."""
+    from jasper.dsp_control import fanin_coupling
+    from jasper.dsp_control.fanin_coupling import ring_capacity_frames
+
+    device = getattr(fanin_coupling, device_attr)
+    capacity = ring_capacity_frames(device)
+    other_kwargs = {other_role: "not_a_ring_device"}
+    _stage_ring_config(tmp_path, monkeypatch, capacity, **other_kwargs)
+
+    r = audio_runtime_camilla.check_camilla_ring_chunk_fits()
+
+    assert r.status == "ok"
+
+
+def test_check_camilla_ring_chunk_fails_a_target_over_camillas_ceiling(
+    monkeypatch, tmp_path
+):
+    """The state jts4 actually landed in: chunk fits the ring, box still dead."""
     _stage_ring_config(
-        tmp_path, monkeypatch, 256,
-        extra=f"  queuelimit: 4\n  target_level: {target_level}\n",
+        tmp_path, monkeypatch, 256, extra="  queuelimit: 4\n  target_level: 4096\n",
     )
 
     r = audio_runtime_camilla.check_camilla_ring_chunk_fits()
 
-    assert r.status == status
-    assert r.reason == reason
+    assert r.status == "fail"
+    assert r.reason == audio_runtime_camilla.REASON_RING_TARGET_LEVEL_ABOVE_CEILING
+
+
+def test_check_camilla_ring_chunk_warns_on_a_target_over_the_ring_capacity(
+    monkeypatch, tmp_path
+):
+    """A target the whole ring cannot hold is a fill the graph never reaches."""
+    from jasper.dsp_control.fanin_coupling import RING_PLAYBACK_DEVICE, ring_capacity_frames
+
+    capacity = ring_capacity_frames(RING_PLAYBACK_DEVICE)
+    _stage_ring_config(
+        tmp_path, monkeypatch, capacity,
+        extra=f"  queuelimit: 4\n  target_level: {capacity * 2}\n",
+    )
+
+    r = audio_runtime_camilla.check_camilla_ring_chunk_fits()
+
+    assert r.status == "warn"
+    assert r.reason == audio_runtime_camilla.REASON_RING_TARGET_LEVEL_ABOVE_CAPACITY
+    assert r.speaker_silent is False
 
 
 def test_check_camilla_ring_chunk_not_applicable_off_the_ring(monkeypatch, tmp_path):
