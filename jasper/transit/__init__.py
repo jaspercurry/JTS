@@ -2,72 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Modular transit-provider registry.
+"""Transit-provider registry: each provider module owns its wizard and voice surfaces.
 
-A "transit provider" is one source of stop + arrival data — NYC Subway,
-NYC Bus, Citi Bike today; future Berlin BVG, London TfL, etc. Each
-provider lives in its own module under `jasper.transit.providers.` and is
-*self-contained*: it owns both its setup-wizard surface and its live voice
-runtime, declaring everything `jasper.transit.base.TransitProvider`
-requires:
-
-  - discovery (wizard): `bbox`, `find_stops_near(lat, lon)`,
-    `validate_credentials(credentials)`
-  - runtime (voice daemon): `build_client(env)` → a client or None when
-    its config is unset (the provider parses its OWN env keys, so a new
-    provider needs no `jasper/voice/config.py` edit), and `make_tools(client)` →
-    the LLM tools
-
-Enablement has one owner (ADR-0459): a configured provider is enabled, and
-the household turns transit off with its tool pack at `/tools/`
-(`jasper.tools.packs`). The voice daemon calls `active_transit(env)` once:
-it builds each configured provider's client and collects tools — the daemon
-has ZERO per-provider knowledge. The wizard at `/assistant/transit/`
-iterates `REGISTRY` to discover which providers cover a user's geocoded
-coords.
-
-**Adding transit — concretely.** A new mode or a new city is a provider
-module plus its `REGISTRY` entry; a new city also gets its own tool pack.
-The remaining edits are genuinely per-provider (bespoke UI + the live
-tool/client surface), not daemon plumbing. Each numbered item is one
-logical edit point:
-
-  1. Provider module: drop `jasper/transit/providers/<slug>.py`
-     exposing a `PROVIDER` instance that satisfies `TransitProvider` —
-     discovery surface (id, label, kind, help_url, bbox, env_keys,
-     credentials, `find_stops_near`, `validate_credentials`) AND runtime
-     surface (`build_client`, `make_tools`, both lazy-importing their
-     heavy deps so the socket-activated wizard process stays light).
-     Mirror `nyc_subway.py` (keyless) or `nyc_bus.py` (credentialed).
-  2. Registry: append the provider to `REGISTRY` below (provider ids
-     must be unique; they key `by_id` and the wizard card dispatch).
-  3. Wizard card dispatch: add an `elif p.id == "<slug>":` branch in
-     `jasper.web.transit_page.index_html` (next to the existing
-     `nyc_subway` / `nyc_bus` / `citibike` cases). The unknown-id
-     fallback there renders a "no UI yet" placeholder so the page
-     still works while a contributor wires the rest up.
-  4. Bespoke card renderer: write the `_<slug>_card_html(p, state, coords)`
-     function that item 3 dispatches to. There is no generic card —
-     each provider's is hand-written (`_subway_card_html` has a
-     direction radio, `_bus_card_html` has the locked-until-keyed
-     flow, `_citibike_card_html` has the live dock/bike snapshot).
-     This is the single biggest chunk of new code.
-  5. Voice tool factory: add a `make_<slug>_tools(client)` factory
-     under `jasper/tools/<slug>.py` (what `make_tools` lazy-imports).
-     The tool's docstring is what the LLM reads — match the
-     subway/bus docstring shape.
-  6. Runtime client class: the `<Slug>Client` that item 5 wraps and
-     `build_client` constructs (mirror `jasper/transit/subway.py`,
-     `jasper/transit/bus.py`, `jasper/transit/citibike.py`). Owns the live
-     arrival/status fetch. If it holds a connection pool, give it an
-     `aclose()` — the daemon closes every built transit client on
-     shutdown, duck-typed, so a pool is reclaimed with no daemon edit.
-Items 1+2 are the pure-data part the `REGISTRY` abstraction
-buys you (and items 1+2 are ALL the daemon needs — no `voice/wake_loop.py`
-edit). Items 3-6 are bespoke (UI cards + the per-provider tool/client
-surface): there's no clean way to fold them into deeper abstractions
-without baking provider kind everywhere, so the explicit per-provider
-cost beats the abstraction tax.
+A new provider is a `jasper.transit.providers.<slug>` module plus its
+`REGISTRY` entry, a card in `jasper.web.transit_page`, and a tool factory; a
+new city also gets its own tool pack. Providers lazy-import heavy deps so the
+socket-activated wizard stays light. See ADR-0167 and ADR-0459.
 """
 from __future__ import annotations
 

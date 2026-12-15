@@ -177,7 +177,7 @@ id = "python-runtime"
 kind = "pypi-resolution"
 consumer = "deploy/install.sh and pyproject.toml"
 status = "accepted-gap"
-notes = "Python runtime dependencies are resolved live during deploy; follow-up work should commit a lock or generated hash requirements and make deploy consume it. pycamilladsp is pinned by commit and sha256 in pyproject.toml but still uses pip's direct upstream GitHub commit archive because this install.sh mirror slice does not edit pyproject.toml."
+notes = "Python runtime dependencies install from hash-pinned requirements that scripts/deploy-to-pi.sh exports from uv.lock. pycamilladsp is pinned by commit and sha256 in pyproject.toml but still uses pip's direct upstream GitHub commit archive because this install.sh mirror slice does not edit pyproject.toml."
 
 [[surface]]
 id = "source-archive-mirroring"
