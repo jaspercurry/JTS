@@ -15,7 +15,7 @@ from typing import Any, cast
 from jasper.voice import wake_models
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
     write_usb_mic_enabled,

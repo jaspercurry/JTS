@@ -32,7 +32,7 @@ from jasper.camilla.config_contract import (
 )
 from jasper.platform.biquad import PeqFilter
 from jasper.camilla.latency import resolve_camilla_latency_for_devices
-from jasper.audio_routes.camilla_emit import (
+from jasper.camilla.emit import (
     FLAT_PROGRAM_WIDTH,
     MONO_SUM_GAIN_DB,
     emit_devices_block,
@@ -231,7 +231,7 @@ def _master_gain_mixer_yaml(
     channels onto that one output: a mono cabinet declares one full-range
     output on a 2-channel amp, so an identity mixer drops the program's other
     channel into an output it never declared. The feeds come from
-    :func:`~jasper.audio_routes.camilla_emit.mono_sum_sources`, which owns the clip-safe
+    :func:`~jasper.camilla.emit.mono_sum_sources`, which owns the clip-safe
     L+R recipe and the reason for its gain — and is PROGRAM-bounded, so a wider
     graph still sums exactly two. The complement dest keeps its identity route
     and its terminal hard mute, which :func:`_normalize_mono_fold_output`

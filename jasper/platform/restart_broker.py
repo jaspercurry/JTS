@@ -125,7 +125,7 @@ START_ONLY_UNITS = frozenset({
     # stop/restart the reconciler (mirrors jasper-wifi-scan-repair).
     USB_COUPLING_UNIT,
     # Root oneshot that persists /sources enable/disable intent
-    # (jasper.audio_routes.source_intent). enable/disable is manage-unit-files, which the
+    # (jasper.local_sources.source_intent). enable/disable is manage-unit-files, which the
     # non-root broker deliberately cannot run (can't be unit-scoped; systemctl
     # restart consults it → would re-open restart-of-any-unit). So the /sources/
     # wizard (jasper-web, non-root) records intent in source_intent.env and

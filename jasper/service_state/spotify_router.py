@@ -30,7 +30,7 @@ from jasper.service_state.accounts import (
 )
 from jasper.platform.busctl import run_busctl
 from jasper.platform.log_event import log_event
-from jasper.playback_state.source_state import GNOME_DEST, GNOME_PATH, GNOME_REMOTE_IFACE
+from jasper.local_sources.source_state import GNOME_DEST, GNOME_PATH, GNOME_REMOTE_IFACE
 from jasper.service_state.spotify_routing import normalise
 
 logger = logging.getLogger("jasper.spotify_router")

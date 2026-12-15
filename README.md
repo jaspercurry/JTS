@@ -111,7 +111,7 @@ Read further:
 ```
 jasper/            Product Python: daemons, wizards, CLIs, tool packs
   mux.py             Renderer arbitration (latest-source-wins)
-  audio_control/     DSP, volume and renderer control
+  local_sources/     Music sources: registry, renderer and session state
   audio_routes/      Output topology, DAC selection and route state
   runtime/           Audio validation, capture, TTS and flight recorder
   voice/             Wake loop (wake → LLM → tools → TTS), its Config, provider adapters

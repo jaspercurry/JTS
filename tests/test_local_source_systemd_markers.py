@@ -5,7 +5,7 @@
 from pathlib import Path
 
 from jasper.accessories.registry import KNOWN_PROFILES
-from jasper.local_sources import (
+from jasper.local_sources.registry import (
     local_source_lifecycles,
     local_source_park_units,
 )

@@ -19,11 +19,11 @@ from unittest.mock import ANY, DEFAULT, AsyncMock, MagicMock, call
 
 import pytest
 
-import jasper.playback_state.airplay_session as airplay_session
+import jasper.local_sources.airplay_session as airplay_session
 import jasper.mux as mux_module
 from jasper.service_state.accounts import Account
 from jasper.platform.busctl import BusctlResult
-from jasper.playback_state.music_sources import MUSIC_SOURCES, VolumeMode
+from jasper.local_sources.music_sources import MUSIC_SOURCES, VolumeMode
 from jasper.mux import Mux, Source
 from jasper.service_state.spotify_router import (
     ACCOUNT_OK,
@@ -32,7 +32,7 @@ from jasper.service_state.spotify_router import (
     BuildResult,
     Router,
 )
-from jasper.audio_control.renderer import audible_source
+from jasper.local_sources.renderer import audible_source
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.audio_routes.volume_curve import percent_to_db
 from jasper.volume.volume_handoff import SourceHandoff
@@ -773,7 +773,7 @@ async def test_the_volume_coordinator_reads_the_winner_in_process(
         lambda **kw: built.update(kw) or _FakeVolumeCoordinator(),
     )
     monkeypatch.setattr(
-        "jasper.audio_control.renderer.mux_socket_command",
+        "jasper.local_sources.renderer.mux_socket_command",
         AsyncMock(return_value={"active_source": "idle"}),
     )
     m = _new_mux(tmp_path)

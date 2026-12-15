@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.playback_state.source_state — the three async probes that report
+"""Tests for jasper.local_sources.source_state — the three async probes that report
 which renderer is currently producing audio.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from jasper.playback_state import source_state
+from jasper.local_sources import source_state
 
 from tests._librespot_state import write_librespot_state
 

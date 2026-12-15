@@ -30,7 +30,7 @@ from jasper.fanin.status import (
     extract_direct_sample,
     read_fanin_status,
 )
-from jasper.local_sources import local_source_lifecycle
+from jasper.local_sources.registry import local_source_lifecycle
 from jasper.local_sources.markers import (
     SHARED_LABEL,
     local_sources_allowed,
@@ -38,7 +38,7 @@ from jasper.local_sources.markers import (
 )
 from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.output.classify import current_usb_data_role
 from jasper.platform.service_units import (
     LIBRESPOT_SERVICE,
@@ -46,7 +46,7 @@ from jasper.platform.service_units import (
     USBGADGET_SERVICE,
     run_systemctl,
 )
-from jasper.audio_routes.source_intent import (
+from jasper.local_sources.source_intent import (
     SOURCE_STATUS_PATH,
     intent_fingerprint,
     parse_source_intents,
@@ -65,7 +65,7 @@ from jasper.platform.source_intent_units import (
     unit_action_timeout_sec,
 )
 from jasper.platform.systemd_probe import unit_query, unit_state
-from jasper.device_probe.usbgadget import uac2_card_present
+from jasper.output.usbgadget import uac2_card_present
 
 logger = logging.getLogger(__name__)
 

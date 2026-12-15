@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import bounded_env_int
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from ..platform.control_client import CONTROL_PORT
 from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from . import (

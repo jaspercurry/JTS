@@ -28,7 +28,7 @@ from tests.volume_coordinator_fixtures import (
     pushes as pushes,
 )
 
-from jasper.device_probe import bluealsa_probe
+from jasper.bluetooth import bluealsa_probe
 from jasper.camilla import client as camilla
 from jasper.volume import volume_process
 from jasper.service_state import spotify_router as spotify_router_mod
@@ -37,7 +37,7 @@ from jasper.service_state.accounts import Account
 from jasper.control.volume_ops import with_coordinator
 from jasper.platform.control_client import ControlError
 from jasper.service_state.spotify_router import AccountClient, Router
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.voice import measurement_hold as voice_measurement
 from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
 from jasper.volume.volume_coordinator import VolumeCoordinator
@@ -1273,7 +1273,7 @@ async def test_observe_usbsink_clamps_out_of_range(tmp_path):
 #
 # volume_push_sources._bluez_alsa_active_transport_path runs in
 # jasper-control on every BT volume set from the remote/web. It must reuse
-# jasper.device_probe.bluealsa_probe so a D-Bus permission denial backs off process-wide
+# jasper.bluetooth.bluealsa_probe so a D-Bus permission denial backs off process-wide
 # instead of hammering the system bus once per volume set. These tests fail
 # if the helper reverts to its own raw `bluealsa-cli list-pcms` subprocess.
 

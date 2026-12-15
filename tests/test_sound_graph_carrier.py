@@ -393,7 +393,7 @@ def test_stereo_host_reemit_folds_mono_program_onto_the_declared_output(
 ):
     """Saving preference EQ must not un-fold a mono box's graph."""
     from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
+    from jasper.camilla.emit import MONO_SUM_GAIN_DB
     from tests.test_active_speaker_runtime_contract import _full_range_mono_on
 
     _persist_topology(_full_range_mono_on(assigned), tmp_path, monkeypatch)

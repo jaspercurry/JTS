@@ -107,7 +107,7 @@ def gate_role_services(run: Pass) -> None:
     # --no-reload: this pass does not write the unit's file, so the
     # implicit reload `enable` would otherwise trigger buys nothing and
     # only costs time under memory pressure (#3639, the same fix
-    # jasper/audio_routes/source_intent.py's _UNIT_ENABLEMENT_VERBS already made).
+    # jasper/local_sources/source_intent.py's _UNIT_ENABLEMENT_VERBS already made).
     systemctl_required(run, "enable", "--no-reload", DAC_INIT_UNIT, timeout=None)
     if run.record_changed:
         restart_dac_init_for_record_change(run)

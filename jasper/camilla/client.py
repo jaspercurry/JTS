@@ -22,7 +22,7 @@ from jasper.camilla.config_contract import (
     check_volume_limit,
     check_volume_limit_file,
 )
-from jasper.audio_routes.camilla_emit import DEFAULT_VOLUME_LIMIT_DB
+from jasper.camilla.emit import DEFAULT_VOLUME_LIMIT_DB
 from jasper.platform.log_event import log_event
 from jasper.camilla.volume_latch import (
     READBACK_TOLERANCE_DB,

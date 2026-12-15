@@ -26,7 +26,7 @@ from jasper.aec.bridge_telemetry import (
     bridge_stats_freshness,
 )
 from jasper.cli.doctor import aec as doctor_aec
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     USB_MIC_HEADER_BYTES,
     USB_MIC_HEADER_STRUCT,
     USB_MIC_PACKET_MAGIC,

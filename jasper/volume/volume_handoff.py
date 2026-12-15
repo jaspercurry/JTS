@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Protocol
 
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source, VolumeMode, volume_mode
+from jasper.local_sources.music_sources import Source, VolumeMode, volume_mode
 from jasper.audio_routes.volume_curve import guard_in_effect, main_mute_for_level, percent_to_db
 from jasper.platform.volume_floor import RECONCILE_DRIFT_DB
 

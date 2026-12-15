@@ -20,7 +20,7 @@ import logging
 import threading
 from typing import TypeGuard
 
-from jasper.playback_state.music_sources import VolumeMode
+from jasper.local_sources.music_sources import VolumeMode
 from jasper.sound import settings as sound_settings
 from jasper.platform.volume_floor import (
     DEFAULT_VOLUME_FLOOR_DB,

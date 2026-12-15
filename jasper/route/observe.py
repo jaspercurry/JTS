@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping
 
 from jasper.output.dac import active_outputd_lane_channels_for
-from jasper.audio_routes.audio_runtime_overrides import (
+from jasper.route.runtime_overrides import (
     load_runtime_overrides,
     runtime_overrides_path,
 )

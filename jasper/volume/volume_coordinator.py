@@ -47,10 +47,10 @@ from jasper.volume.assistant_volume import (
 )
 from jasper.identity.speaker_name import runtime_name as speaker_runtime_name
 from jasper.platform.log_event import log_event
-from jasper.playback_state import librespot_state
-from jasper.playback_state.music_sources import Source, VolumeMode, volume_mode
+from jasper.local_sources import librespot_state
+from jasper.local_sources.music_sources import Source, VolumeMode, volume_mode
 from jasper.volume import volume_push_sources
-from jasper.audio_control.renderer import RendererClient, audible_source
+from jasper.local_sources.renderer import RendererClient, audible_source
 from jasper.volume.volume_echo import (
     is_own_echo,
     is_recent_cross_process_write,
