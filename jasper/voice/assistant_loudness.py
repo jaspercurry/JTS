@@ -100,21 +100,6 @@ def active_voice_identity(cfg: Any) -> tuple[str, str, str]:
     )
 
 
-def tts_envelope_lufs_for_level(level: int | float | None) -> float:
-    """Map user listening level to a conservative quiet-room target.
-
-    This is the final speaker-loudness target when fan-in has no current or
-    recently held music reference. With music, fan-in instead targets the
-    measured program loudness plus the ordinary assistant offset.
-    """
-    try:
-        pct = 50.0 if level is None else float(level)
-    except (TypeError, ValueError):
-        pct = 50.0
-    pct = max(0.0, min(100.0, pct))
-    return -54.0 + (26.0 * pct / 100.0)
-
-
 def load_profile(
     provider: str,
     model: str,
