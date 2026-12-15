@@ -140,10 +140,10 @@ jasper-voice = "jasper.voice.daemon_main:main"
 jasper-doctor = "jasper.cli.doctor:main"
 jasper-control = "jasper.control.server:main"
 jasper-mux = "jasper.mux:main"
-jasper-aec-init = "jasper.cli.aec_init:main"
+jasper-aec-init = "jasper.aec.chip_init:main"
 jasper-aec-commission = "jasper.cli.aec_commission:main"
 jasper-aec-bridge = "jasper.cli.aec_bridge:main"
-jasper-usbmic = "jasper.cli.usb_mic:main"
+jasper-usbmic = "jasper.usbsink.mic_relay:main"
 jasper-xvf-firmware-update = "jasper.cli.xvf_firmware_update:main"
 jasper-audio-validate = "jasper.cli.audio_validate:main"
 jasper-audio-hw-validate = "jasper.cli.audio_hw_validate:hardware_main"
@@ -156,7 +156,7 @@ jasper-output-topology-reset = "jasper.cli.output_topology_reset:main"
 jasper-cues = "jasper.cues.cli:main"
 jasper-input = "jasper.accessories.bridge:main"
 jasper-accessory-reconcile = "jasper.accessories.reconcile:main"
-jasper-wiim-remote-ce = "jasper.cli.wiim_remote_ce:main"
+jasper-wiim-remote-ce = "jasper.accessories.wiim_remote_ce:main"
 jasper-bluetooth-agent = "jasper.bluetooth.no_code_agent:main"
 jasper-bluetooth-web = "jasper.web.bluetooth_setup:main"
 jasper-source-intent-reconcile = "jasper.local_sources.reconcile:main"
@@ -284,7 +284,7 @@ module = [
     "jasper.audio_control.audio_validation_readiness",
     "jasper.audio_control.audio_validation_hardware_checks",
     "jasper.bluetooth.scan",
-    "jasper.cli.aec_init",
+    "jasper.aec.chip_init",
     "jasper.cli.doctor.aec",
     "jasper.cli.doctor.grouping",
     "jasper.control.airplay_health",
