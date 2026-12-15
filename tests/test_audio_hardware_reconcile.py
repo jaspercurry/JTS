@@ -2403,7 +2403,7 @@ def test_dual_apple_park_names_an_unavailable_active_graph_contract(tmp_path: Pa
             "JASPER_OUTPUT_TOPOLOGY_PATH": str(_dual_apple_topology(tmp_path)),
         },
         patches={
-            "jasper.dsp_control.outputd_active_lane.outputd_active_lane_decision": (
+            "jasper.route.outputd_lane.outputd_active_lane_decision": (
                 _raises(RuntimeError("contract module unusable"))
             )
         },
@@ -3603,7 +3603,7 @@ _PROBE_FAILURES = {
     "active_graph_decision": (
         {
             **_LANE_CAP_ANSWERS_FOUR,
-            "jasper.dsp_control.outputd_active_lane.outputd_active_lane_decision": (
+            "jasper.route.outputd_lane.outputd_active_lane_decision": (
                 _raises(RuntimeError("contract gone"))
             ),
         },

@@ -284,7 +284,7 @@ module = [
     "jasper.audio_control.audio_validation_hardware_checks",
     "jasper.aec.chip_init",
     "jasper.cli.doctor.grouping",
-    "jasper.dsp_control.outputd_active_lane",
+    "jasper.route.outputd_lane",
     "jasper.service_state.spotify_routing",
     "jasper.tools.catalog",
     "jasper.runtime.tts_playout",
@@ -371,7 +371,6 @@ exhaustive = true
 layers = [
     "ring_conf",
     "output_topology_observation",
-    "outputd_active_lane",
     "camilla_latency : dsp_apply",
     "camilla_config_contract",
     "fanin_coupling",
@@ -406,7 +405,7 @@ containers = ["jasper.route"]
 exhaustive = true
 layers = [
   "plan : observe",
-  "correction_latency",
+  "correction_latency : outputd_lane",
 ]
 
 [[tool.importlinter.contracts]]
