@@ -1018,12 +1018,12 @@ def test_every_published_record_is_the_one_chip_aec_health_writes(
 
 @pytest.mark.parametrize(
     ("detected_channels", "repairs"),
-    [(xvf3800.RECOMMENDED_FIRMWARE.capture_channels, True), (2, False)],
+    [(xvf3800.VARIANT_6CH.capture_channels, True), (2, False)],
 )
 def test_reconcile_repairs_capture_mixer_before_arming_six_channel_aec(
     tmp_path: Path, detected_channels: int, repairs: bool
 ) -> None:
-    channels = xvf3800.RECOMMENDED_FIRMWARE.capture_channels
+    channels = xvf3800.VARIANT_6CH.capture_channels
     expected = [
         f"amixer|-c|Array|cset|name={xvf3800.MIXER_CAPTURE_SWITCH}|"
         + ",".join(["on"] * channels),

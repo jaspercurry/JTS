@@ -2130,14 +2130,6 @@ def _lr4_branches(fc_hz=2000.0, n_bins=4097, f_max_hz=24_000.0):
     return freqs, W, T
 
 
-def _flat_branches(n_bins=4097, f_max_hz=24_000.0):
-    """Two flat, full-range, identical branches. Not a crossover — the
-    degenerate pair whose reverse-polarity sum is UNIFORM silence.
-    """
-    freqs = np.linspace(0.0, f_max_hz, n_bins)
-    return freqs, np.ones(n_bins, dtype=np.complex128), np.ones(n_bins, dtype=np.complex128)
-
-
 def test_the_timing_fit_bounds_its_grid_at_a_low_corner():
     high, step = alignment_delay_grid(2000.0, 0, 0, None)
     low, low_step = alignment_delay_grid(80.0, 0, 0, None)

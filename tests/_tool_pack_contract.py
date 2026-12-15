@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from jasper.tools import ToolRegistry, dispatch_tool
+from jasper.tools.registry import ToolRegistry, dispatch_tool
 from jasper.tools.catalog import (
     _CATALOG_HIDDEN,
     _sentinel_tool_deps,

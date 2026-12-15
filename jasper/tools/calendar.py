@@ -12,7 +12,8 @@ import asyncio
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
-from . import fence_untrusted, tool
+from .registry import tool
+from .untrusted import fence_untrusted
 from .google_errors import api_error, no_account_error, no_credentials_error
 
 if TYPE_CHECKING:

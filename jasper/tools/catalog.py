@@ -5,7 +5,7 @@
 """Builds ``/run/jasper/tools.json``, the catalog the ``/assistant/tools/`` wizard reads.
 
 jasper-voice owns the file; the wizard only reads it and never imports
-``jasper.tools``, which keeps it light. "Configured" means in the live registry
+``jasper.tools.registry``, which keeps it light. "Configured" means in the live registry
 or in the disabled set. Known edge: a tool that is disabled and then loses its
 backend config shows "off" until a re-enable and restart.
 """
@@ -24,7 +24,7 @@ from .tool_catalog_view import (
     DEFAULT_CATALOG_PATH,
     build_pack_payloads,
 )
-from . import ToolRegistry
+from .registry import ToolRegistry
 from .bus import make_bus_tools
 from .citibike import make_citibike_tools
 from .packs import TOOL_PACKS, CapabilityPack, CatalogPack, ToolDeps, register_packs

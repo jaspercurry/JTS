@@ -68,7 +68,7 @@ pub enum ContentBridgeMode {
 pub const DEFAULT_SHM_RING_PATH: &str = "/dev/shm/jts-ring/content.ring";
 /// The ACTIVE ring's file — a roleful (crossover) box's POST-crossover
 /// per-driver hop, distinct from `DEFAULT_SHM_RING_PATH`'s full-range stereo
-/// program. Mirrored by `jasper.dsp_control.fanin_coupling.DEFAULT_OUTPUTD_ACTIVE_RING_PATH`
+/// program. Mirrored by `jasper.fanin.coupling.DEFAULT_OUTPUTD_ACTIVE_RING_PATH`
 /// and by `pcm.jts_ring_active_playback`'s `path` in the ring conf.d; the three
 /// literals are pinned equal by `tests/test_ring_active_endpoint.py`.
 ///
@@ -1353,7 +1353,7 @@ mod tests {
         // enum does, not because a content hop can be read at that width.
         // Neither transport can — `alsa_backend`'s ingest refuses it
         // park-class, `shm_ring_source` refuses it at the same exit code — and
-        // no writer can emit it (`jasper.dsp_control.fanin_coupling` answers only S16_LE or
+        // no writer can emit it (`jasper.fanin.coupling` answers only S16_LE or
         // S32_LE). The parse and the refusals are separate layers on purpose.
         for (raw, want) in [
             ("S16_LE", SampleFormat::S16Le),

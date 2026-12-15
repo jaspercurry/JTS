@@ -17,7 +17,7 @@ import re
 import time
 from dataclasses import dataclass
 
-from . import tool
+from .registry import tool
 
 from jasper.service_state.home_assistant import DEFAULT_READ_TIMEOUT_SEC, HAClient
 from jasper.platform.log_event import log_event

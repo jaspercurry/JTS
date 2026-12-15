@@ -42,7 +42,7 @@ from jasper.audio_routes.camilla_emit import (
     mono_sum_sources,
 )
 from jasper.camilla.stereo_prefix import build_stereo_prefix
-from jasper.dsp_control.fanin_coupling import DEFAULT_PLAYBACK_FORMAT
+from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 from jasper.platform.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
 
 from .profile import (
@@ -794,7 +794,7 @@ def emit_flat_outputd_cutover_config(
     a wide graph from it rather than counting live channels it cannot place.
     """
 
-    from jasper.dsp_control.fanin_coupling import RING_CAMILLA_GEOMETRY
+    from jasper.fanin.coupling import RING_CAMILLA_GEOMETRY
     from jasper.route.ring_wire import resolve_ring_wire
 
     # BOTH HALVES ARE THE RING (ADR-0100) — capture is Ring A and playback is

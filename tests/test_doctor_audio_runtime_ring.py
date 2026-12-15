@@ -17,8 +17,8 @@ import pytest
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.cli.doctor import _evidence, audio_runtime_outputd, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence
-from jasper.fanin import coupling_reconcile
-from jasper.dsp_control.fanin_coupling import (
+from jasper.route import coupling as coupling_reconcile
+from jasper.fanin.coupling import (
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_PLAYBACK_DEVICE,
 )
@@ -46,7 +46,7 @@ def test_the_arm_waypoint_is_reported_once_by_the_check_that_owns_it(
 ):
     """ONE fact, ONE check. This pins the de-duplication, in both directions."""
     from jasper.route.observe import output_endpoint_evidence_from_statefiles as _real_endpoint_evidence
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
     # ONE on-disk statefile pair drives BOTH halves — no stubbed evidence
     # resolution. The first version of this guard canned

@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from . import tool
+from .registry import tool
 from jasper.service_state.timers import human_duration
 
 if TYPE_CHECKING:

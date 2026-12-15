@@ -24,10 +24,6 @@ def _path(tmp_path, name="speaker_volume.json"):
     return str(tmp_path / name)
 
 
-def _utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
-
-
 # ---------- mapping --------------------------------------------------------
 
 def test_percent_dbfs_round_trip():

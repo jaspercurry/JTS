@@ -99,12 +99,6 @@ _DISPOSITIONS = {
     DISCLOSED: (STATUS_DISCLOSED_STALE, None, None),
 }
 
-# The closed vocabulary `alignment_health` accepts, so a caller that takes a
-# disposition from an operator or a shell argument can reject a typo at its own
-# edge instead of raising here.
-DISPOSITIONS = tuple(sorted((*_DISPOSITIONS, APPLIED)))
-
-
 def render_shell_assignments(values: Mapping[str, str]) -> str:
     """One `KEY=quoted-value` line per pair; free text whitespace-collapsed
     onto one line here so no writer has to do it itself."""

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.route import ring_assets
-from jasper.dsp_control import ring_conf
+from jasper.fanin import ring_conf
 from jasper.platform import ring_header
 from jasper.platform.env_file import read_env_file
 
@@ -49,7 +49,7 @@ from jasper.route.outputd_lane import (
     OUTPUTD_LEGAL_ENDPOINT_DEVICES,
     _outputd_endpoint_width,
 )
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
     DEFAULT_OUTPUTD_RING_PATH,
     OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR,
@@ -554,7 +554,7 @@ def test_runtime_env_writes_both_lane_keys_from_the_accepted_endpoint(
 
 def test_the_active_shape_is_selected_by_the_marker_not_by_the_observed_device():
     """E4's discriminator, pinned where it would be tempting to use the device."""
-    from jasper.dsp_control.fanin_coupling import COUPLING_SHM_RING, TRANSPORT_SHM_RING_ACTIVE
+    from jasper.fanin.coupling import COUPLING_SHM_RING, TRANSPORT_SHM_RING_ACTIVE
     from jasper.route.transport_coherence import transport_topology_for_coupling
 
     stereo = transport_topology_for_coupling(outputd_env={})
@@ -575,10 +575,10 @@ def test_the_active_shape_is_selected_by_the_marker_not_by_the_observed_device()
 
 def test_every_declared_transport_shape_is_reachable_and_vice_versa():
     """Exhaustiveness, both directions — a shape nobody produces is a dead arm."""
-    from jasper.dsp_control.fanin_coupling import TRANSPORT_SHAPES
+    from jasper.fanin.coupling import TRANSPORT_SHAPES
     from jasper.route.transport_coherence import transport_topology_for_coupling
 
-    from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
+    from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 
     produced = {
         transport_topology_for_coupling(
@@ -682,7 +682,7 @@ def test_the_unattended_pass_has_its_own_roleful_gate():
     """Independent of every eligibility predicate, on purpose.
 
     """
-    from jasper.fanin.converge import _ring_gates
+    from jasper.control.fanin_converge import _ring_gates
 
     names = [name for name, _gate in _ring_gates()]
     assert names[0] == "ring_roleful_unattended", (
@@ -735,49 +735,6 @@ def test_the_roleful_gate_fails_closed_on_an_unreadable_topology(monkeypatch):
 
 
 # --- the steps-1-2 corollary: the auto pass now finishes step 3 --------------
-
-
-def _steps_one_and_two_box(monkeypatch, tmp_path):
-    """Stage a roleful box that has completed ladder steps 1 and 2, NOT step 3."""
-    import jasper.route.ring_assets as ra
-    from tests.test_composite_ring_arm_enabling import _composite_active_2way
-    from tests.test_fanin_coupling_reconcile import force_ring_gates_pass
-    from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
-
-    force_ring_gates_pass(monkeypatch)
-
-    _stage_box(
-        tmp_path,
-        monkeypatch,
-        graph_yaml=_graph_yaml(
-            capture_device=RING_CAPTURE_DEVICE,
-            playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-            fmt="S32_LE",
-        ),
-    )
-    monkeypatch.setattr(
-        "jasper.audio_routes.output_topology_store.load_output_topology_strict", _composite_active_2way
-    )
-    monkeypatch.setattr(
-        "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",
-        lambda *a, **k: None,
-    )
-
-    outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text(
-        f"{OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR}=1\n", encoding="utf-8"
-    )
-    monkeypatch.setattr("jasper.platform.env_load.OUTPUTD_ENV_PATH", str(outputd_env))
-
-    conf_d = tmp_path / "60-jts-ring.conf"
-    conf_d.write_text(
-        "pcm.jts_ring_capture {\n    format S32_LE\n}\n"
-        "pcm.jts_ring_playback {\n    format S32_LE\n}\n"
-        f"pcm.{ring_conf.RING_ACTIVE_CONF_PCM} {{\n"
-        "    format S32_LE\n    channels 4\n}\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(ra, "RING_CONF_D", str(conf_d))
 
 
 # --- the two proven arms (§4.7, owner ruling §12 decision 1) -----------------
@@ -994,8 +951,8 @@ def test_the_stale_active_ring_file_is_deleted_like_the_other_two(
     tmp_path, monkeypatch
 ):
     """BEHAVIOURAL, not a source scan — the active file must actually be cleared."""
-    import jasper.fanin.coupling_reconcile as cr
-    from jasper.dsp_control.fanin_coupling import DEFAULT_FANIN_RING_SLOTS
+    import jasper.route.coupling as cr
+    from jasper.fanin.coupling import DEFAULT_FANIN_RING_SLOTS
     paths = _point_all_ring_files_at(monkeypatch, tmp_path)
     # S32_LE — every block in the shipped conf.d now DECLARES `format S32_LE`
     # explicitly (the ring-wire default flip), so a "coherent" fixture file must
@@ -1049,7 +1006,7 @@ def test_the_shipped_conf_d_declares_the_active_block_wide_but_its_channels_at_t
 
 def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
     """The renderer WALKS ``RING_CONF_PCMS`` — proven by adding a fourth entry."""
-    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES, RingWire
+    from jasper.fanin.coupling import RING_SLOT_FRAMES, RingWire
 
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(RING_CONF.read_text(encoding="utf-8"), encoding="utf-8")
@@ -1137,7 +1094,7 @@ def test_the_coupling_warn_names_the_recovery_ladder_and_never_the_forbidden_rin
     """
     from jasper.cli.doctor import audio_runtime_fanin
     from jasper.cli.doctor._evidence import evidence
-    from jasper.dsp_control.fanin_coupling import OUTPUTD_CONTENT_BRIDGE_SHM_RING
+    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_SHM_RING
 
     monkeypatch.setattr(audio_runtime_fanin, "requires_roleful_graph", lambda: True)
     monkeypatch.setattr(
@@ -1145,7 +1102,7 @@ def test_the_coupling_warn_names_the_recovery_ladder_and_never_the_forbidden_rin
         lambda text, key: OUTPUTD_CONTENT_BRIDGE_SHM_RING,
     )
     monkeypatch.setattr(
-        "jasper.dsp_control.fanin_coupling.ring_active_endpoint_armed", lambda env=None: False
+        "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: False
     )
     evidence.seed("camilla_config", ("/tmp/statefile.yml", "/tmp/loaded.yml"))
     evidence.seed("camilla_devices:/tmp/loaded.yml", {
@@ -1176,7 +1133,7 @@ def test_the_coupling_warn_on_an_armed_box_names_the_forward_ladder_not_a_rollba
     """
     from jasper.cli.doctor import audio_runtime_fanin
     from jasper.cli.doctor._evidence import evidence
-    from jasper.dsp_control.fanin_coupling import OUTPUTD_CONTENT_BRIDGE_SHM_RING
+    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_SHM_RING
 
     monkeypatch.setattr(audio_runtime_fanin, "requires_roleful_graph", lambda: True)
     monkeypatch.setattr(
@@ -1184,7 +1141,7 @@ def test_the_coupling_warn_on_an_armed_box_names_the_forward_ladder_not_a_rollba
         lambda text, key: OUTPUTD_CONTENT_BRIDGE_SHM_RING,
     )
     monkeypatch.setattr(
-        "jasper.dsp_control.fanin_coupling.ring_active_endpoint_armed", lambda env=None: True
+        "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: True
     )
     evidence.seed("camilla_config", ("/tmp/statefile.yml", "/tmp/loaded.yml"))
     evidence.seed("camilla_devices:/tmp/loaded.yml", {
@@ -1204,7 +1161,7 @@ def test_the_coupling_warn_on_an_armed_box_names_the_forward_ladder_not_a_rollba
     # in its message, but the same reason — asserted here so both remain on
     # the forward ladder rather than collapsing into the plain graph-drift one.
     monkeypatch.setattr(
-        "jasper.dsp_control.fanin_coupling.ring_active_endpoint_armed", lambda env=None: False
+        "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: False
     )
     cleared = audio_runtime_fanin.check_fanin_coupling()
     assert cleared.status == "warn"
@@ -1399,7 +1356,7 @@ def test_resolve_output_layout_answers_the_ring_without_reading_the_marker(
     layouts = []
     for marker_armed in (False, True):
         monkeypatch.setattr(
-            "jasper.dsp_control.fanin_coupling.ring_active_endpoint_armed",
+            "jasper.fanin.coupling.ring_active_endpoint_armed",
             lambda env=None, armed=marker_armed: armed,
         )
         layout = resolve_output_layout(topo, env={})
@@ -1750,7 +1707,7 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(monkeypatch):
     # reaches the ring and still derives the marker SET, which is only true
     # because the chooser stopped reading it.
     monkeypatch.setattr(
-        "jasper.dsp_control.fanin_coupling.ring_active_endpoint_armed", lambda env=None: False
+        "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: False
     )
     device = resolve_output_layout(topology, env={}).playback_device
     for _ in range(3):

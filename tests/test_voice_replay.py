@@ -21,7 +21,7 @@ from openai.types.realtime import (
 from jasper.voice.mic_capture import MicCapture
 from jasper.fanin.tts_client import confirmed_tts_flush
 from jasper.service_state.openwakeword_guard import ensure_openwakeword_import_safe
-from jasper.tools import ToolRegistry
+from jasper.tools.registry import ToolRegistry
 from jasper.service_state.vad import SpeechVAD
 from jasper.voice.gemini_session import GeminiLiveConnection
 from jasper.voice.grok_session import GrokRealtimeConnection

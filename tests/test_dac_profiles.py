@@ -560,7 +560,7 @@ def test_latency_floor_rejects_a_nonpositive_dac_buffer() -> None:
     ids=lambda p: p.id,
 )
 def test_every_declared_floor_passes_outputd_buffer_rule(profile) -> None:
-    from jasper.service_state.audio_runtime_settings import (
+    from jasper.route.settings import (
         outputd_dac_buffer_pair_error,
     )
 

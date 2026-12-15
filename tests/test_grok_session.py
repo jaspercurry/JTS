@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 
-from jasper.tools import ToolRegistry
+from jasper.tools.registry import ToolRegistry
 from jasper.service_state.usage import (
     BillableActivityMeter,
     UsageStore,

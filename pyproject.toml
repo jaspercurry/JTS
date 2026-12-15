@@ -161,7 +161,7 @@ jasper-bluetooth-agent = "jasper.bluetooth.no_code_agent:main"
 jasper-bluetooth-web = "jasper.web.bluetooth_setup:main"
 jasper-source-intent-reconcile = "jasper.local_sources.reconcile:main"
 jasper-sound = "jasper.cli.sound:main"
-jasper-fanin-coupling-reconcile = "jasper.fanin.coupling_reconcile:main"
+jasper-fanin-coupling-reconcile = "jasper.cli.fanin_coupling_reconcile:main"
 jasper-system-web = "jasper.web.system_setup:main"
 jasper-chat-web = "jasper.web.chat_setup:main"
 jasper-settings = "jasper.cli.settings:main"
@@ -328,10 +328,10 @@ layers = [
   "mux : cli : turntable : web",
   "runtime",
   "volume",
-  "route",
   "audio_control",
   "aec : runtime_config",
   "service_state",
+  "route",
   "camilla",
   "dsp_control",
   "audio_routes : route_latency",
@@ -339,7 +339,7 @@ layers = [
   "device_probe : mics : xvf",
   "playback_state",
   "audio_measurement : audio_resources : bass_extension",
-  "identity : net",
+  "fanin : identity : net",
   "platform",
 ]
 exhaustive = true
@@ -353,7 +353,6 @@ exhaustive_ignores = [
   "control",
   "cues",
   "data",
-  "fanin",
   "local_sources",
   "multiroom",
   "peering",
@@ -370,9 +369,7 @@ type = "layers"
 containers = ["jasper.dsp_control"]
 exhaustive = true
 layers = [
-    "ring_conf",
     "output_topology_observation",
-    "fanin_coupling",
 ]
 
 [[tool.importlinter.contracts]]
@@ -382,7 +379,7 @@ containers = ["jasper.service_state"]
 exhaustive = true
 layers = [
   "google_oauth : home_assistant : spotify_oauth : tts_routing : volume_persistence : wake_ports : accounts : aec_ready : google_creds : location_state : mic_mute_persistence : openwakeword_guard : source_events : spotify_router : spotify_routing : timers : usage : vad : wake : wake_events : wake_models : weather",
-  "oauth_redirect : audio_runtime_settings",
+  "oauth_redirect",
 ]
 
 [[tool.importlinter.contracts]]
@@ -403,11 +400,12 @@ type = "layers"
 containers = ["jasper.route"]
 exhaustive = true
 layers = [
-  "plan : observe",
-  "transport_coherence",
+  "coupling",
+  "observe : plan",
+  "coupling_auto : transport_coherence",
   "ring_readiness",
-  "correction_latency : outputd_lane : ring_assets",
-  "ring_wire",
+  "correction_latency : fanin_env_actions : outputd_lane : ring_assets",
+  "latency_mode : ring_wire : settings",
 ]
 
 [[tool.importlinter.contracts]]

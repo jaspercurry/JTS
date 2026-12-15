@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state import audio_runtime_settings as audio_settings
+from jasper.route import settings as audio_settings
 from jasper.route import plan as audio_plan
 from jasper.route import transport_coherence
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     HIFIBERRY_DAC8X_ID,
 )
-from jasper.service_state.audio_runtime_settings import (
+from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     FANIN_USB_DIRECT_PERIOD_KEY,
     OUTPUTD_DAC_BUFFER_KEY,
@@ -43,7 +43,7 @@ from jasper.route.transport_coherence import (
 )
 from jasper.platform.env_load import EnvFileState
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
     OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     RING_ACTIVE_PLAYBACK_DEVICE,
@@ -519,7 +519,7 @@ def test_capture_precedence_grouped_sink_keeps_the_capture_half_only():
 
 def test_capture_half_is_one_owner_shared_by_both_sink_owning_callers():
     """`capture_half` is the single answer to "which keys are the capture half"."""
-    from jasper.dsp_control.fanin_coupling import CAPTURE_HALF_KEYS, capture_half
+    from jasper.fanin.coupling import CAPTURE_HALF_KEYS, capture_half
 
     full = capture_kwargs_for_coupling()
     assert set(CAPTURE_HALF_KEYS) == {"capture_device", "capture_format"}
@@ -654,7 +654,7 @@ def test_t5_cells_are_reachable():
 
 def test_the_lane_arms_on_exactly_the_dumb_member_cells():
     """Exactly the two DUMB-member rows arm; the other eight clear."""
-    from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
+    from jasper.fanin.coupling import dac_content_lane_marker_armed
     from jasper.multiroom.grouping_env import outputd_grouping_env
 
     for label, cfg, endpoint, flat, expected_armed in _T5_CELLS:
@@ -1008,7 +1008,7 @@ def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wir
     monkeypatch,
 ):
     """The axis can still fail (the doctor-can-fail / mutation rule)."""
-    import jasper.dsp_control.fanin_coupling as coupling
+    import jasper.fanin.coupling as coupling
     import jasper.route.transport_coherence as transport_coherence
 
     monkeypatch.setattr(
@@ -1074,7 +1074,7 @@ def test_removed_adaptive_buffer_keys_are_read_by_nothing():
 
 def test_shm_ring_transport_reports_the_resolved_wire_not_a_literal(monkeypatch):
     """/state names the geometry the ring is built to."""
-    import jasper.dsp_control.fanin_coupling as fc
+    import jasper.fanin.coupling as fc
 
     monkeypatch.setattr(
         "jasper.route.transport_coherence.resolve_ring_wire",
@@ -1209,7 +1209,7 @@ def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
 
 def test_a_bonded_member_keeps_ring_a_checked_and_claims_no_post_dsp_pair():
     """The coherence report's branch for the bonded shape."""
-    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE
+    from jasper.fanin.coupling import RING_CAPTURE_DEVICE
 
     healthy = transport_coherence.transport_coherence_report(
         outputd_env=_MARKER_ARMED_ENV,

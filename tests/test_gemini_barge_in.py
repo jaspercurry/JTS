@@ -13,7 +13,7 @@ try:
 except ImportError:
     pytest.skip("google-genai not installed in this environment", allow_module_level=True)
 
-from jasper.tools import ToolRegistry, tool
+from jasper.tools.registry import ToolRegistry, tool
 from jasper.voice.gemini_session import GeminiLiveConnection, GeminiLiveTurn
 from tests._gemini_fakes import Response as _Resp
 from tests._gemini_fakes import ServerContent as _SC

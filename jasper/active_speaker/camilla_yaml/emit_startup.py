@@ -13,7 +13,7 @@ from jasper.camilla.config_contract import (
     resolve_enable_rate_adjust,
 )
 from jasper.audio_routes.camilla_emit import emit_devices_block
-from jasper.dsp_control.fanin_coupling import DEFAULT_PLAYBACK_FORMAT
+from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from .decorate_rear import _mute_unfitted_rear_outputs

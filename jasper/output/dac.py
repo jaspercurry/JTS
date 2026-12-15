@@ -104,10 +104,10 @@ class LatencyFloor:
     The smallest jasper-outputd DAC buffer a board runs xrun-free, captured as
     DATA on the profile so a fresh box reproduces it with no per-user config.
     outputd's period is not here: it is the ring slot
-    (:data:`~jasper.dsp_control.fanin_coupling.RING_SLOT_FRAMES`) on every DAC.
+    (:data:`~jasper.fanin.coupling.RING_SLOT_FRAMES`) on every DAC.
     CamillaDSP's own buffering is not here either: it crosses the ring, whose
     geometry is a transport constant
-    (:data:`~jasper.dsp_control.fanin_coupling.RING_CAMILLA_GEOMETRY`).
+    (:data:`~jasper.fanin.coupling.RING_CAMILLA_GEOMETRY`).
     """
 
     outputd_dac_buffer_frames: int

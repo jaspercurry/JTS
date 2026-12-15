@@ -56,7 +56,8 @@ from jasper.playback_state.install_profile import (
 from jasper.audio_control.renderer import RendererClient
 from jasper.service_state.spotify_router import Router, build_router_or_none
 from jasper.service_state.timers import Timer, TimerScheduler, announcement_text
-from ..tools import ToolRegistry, UntrustedContentMonitor
+from ..tools.registry import ToolRegistry
+from ..tools.untrusted import UntrustedContentMonitor
 from ..tools.packs import ToolDeps, outcomes_to_state, register_packs
 from ..tools.tool_prompt_overrides import read_prompt_overrides
 from ..tools.tool_state import read_tool_state
@@ -379,7 +380,7 @@ def _build_registry(
     # home_assistant pack reads it so a clean voice session runs "unlock the
     # door" directly and only the post-email window asks to confirm. Threaded
     # to the relevant packs via ToolDeps below. See
-    # jasper/tools/__init__.py UntrustedContentMonitor.
+    # jasper/tools/untrusted.py UntrustedContentMonitor.
     untrusted_monitor = UntrustedContentMonitor()
     # Tool registration is data-driven: the ordered TOOL_PACKS registry
     # in jasper.tools.packs decides what's included. Per-tool gates

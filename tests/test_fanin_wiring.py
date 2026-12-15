@@ -7,8 +7,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from jasper.service_state.audio_runtime_settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
-from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
+from jasper.route.settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
+from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 from tests.install_surface import installer_text
 from tests.shairport_template_helpers import (
     SHAIRPORT_TEMPLATE,

@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from jasper.dsp_control import ring_conf
-from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
+from jasper.fanin import ring_conf
+from jasper.fanin.coupling import RING_SLOT_FRAMES
 from jasper.multiroom.dac_content_ring import (
     DAC_CONTENT_RING_CHANNELS,
     DAC_CONTENT_RING_CONF_D,

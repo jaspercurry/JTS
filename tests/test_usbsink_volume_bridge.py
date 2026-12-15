@@ -184,23 +184,6 @@ def _cget_volume(
     return out
 
 
-def _cget_volume_stereo(left: int, right: int) -> str:
-    return (
-        "numid=1,iface=MIXER,name='PCM Capture Volume'\n"
-        "  ; type=INTEGER,access=rw---R--,values=2,min=0,max=50,step=1\n"
-        f"  : values={left},{right}\n"
-        "  | dBminmax-min=-50.00dB,max=0.00dB\n"
-    )
-
-
-def _cget_switch(value: str = "on") -> str:
-    return (
-        "numid=2,iface=MIXER,name='PCM Capture Switch'\n"
-        "  ; type=BOOLEAN,access=rw------,values=1\n"
-        f"  : values={value}\n"
-    )
-
-
 def _make_completed_process(stdout: str, returncode: int = 0):
     """Build a CompletedProcess-shaped result for subprocess.run mock."""
     cp = MagicMock(spec=subprocess.CompletedProcess)

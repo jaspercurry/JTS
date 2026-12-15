@@ -15,7 +15,7 @@ from jasper.audio_routes.audio_runtime_overrides import (
     RuntimeOverrideEntry,
 )
 from jasper.device_probe.usbgadget import UAC2_CARD_NAME
-from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
+from jasper.fanin.coupling import RING_SLOT_FRAMES
 
 
 OUTPUTD_DAC_BUFFER_KEY = "JASPER_OUTPUTD_DAC_BUFFER_FRAMES"

@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from jasper import transit
-from jasper.tools import ToolRegistry
+from jasper.tools.registry import ToolRegistry
 from jasper.tools.packs import TOOL_PACKS, register_packs
 from jasper.transit import base
 from jasper.transit.providers import nyc_bus, nyc_subway
