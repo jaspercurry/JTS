@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from jasper.service_state import audio_runtime_settings as audio_settings
-from jasper.audio_control import audio_runtime_plan
+from jasper.route import plan as route_plan
 from jasper.audio_hardware.usb_port_role import UsbPortRoleState
 from jasper.cli.doctor import _evidence, _shared, usbsink
 from jasper.cli.doctor._evidence import evidence
@@ -398,7 +398,7 @@ def test_check_usbsink_active_libcomposite_verdicts(
 
 
 def _low_latency_plan():
-    return audio_runtime_plan.build_audio_runtime_plan(
+    return route_plan.build_audio_runtime_plan(
         base_env={
             audio_settings.AUDIO_ROUTE_PROFILE_KEY: (
                 audio_settings.ROUTE_USB_LOW_LATENCY_48K
@@ -436,9 +436,9 @@ def _fanin_direct_status(
 
 
 def test_low_latency_contract_skips_a_route_that_makes_no_claim(monkeypatch):
-    plan = audio_runtime_plan.build_audio_runtime_plan(route_mode="solo")
+    plan = route_plan.build_audio_runtime_plan(route_mode="solo")
     monkeypatch.setattr(
-        audio_runtime_plan, "build_audio_runtime_plan_from_system", lambda: plan
+        route_plan, "build_audio_runtime_plan_from_system", lambda: plan
     )
 
     r = usbsink.check_usbsink_low_latency_contract()
@@ -463,7 +463,7 @@ def test_low_latency_contract_reports_why_usb_audio_is_not_wanted(
     monkeypatch, audio_reason, status, reason
 ):
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         _low_latency_plan,
     )
@@ -493,7 +493,7 @@ def _claiming_route(monkeypatch, status_reader):
         lambda: usbsink._AudioIntent(True, "enabled"),
     )
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         _low_latency_plan,
     )

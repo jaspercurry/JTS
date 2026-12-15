@@ -519,7 +519,7 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
 def check_audio_runtime_plan() -> CheckResult:
     """Explainable SSOT check for audio latency/coupling knobs."""
 
-    from jasper.audio_control.audio_runtime_plan import build_audio_runtime_plan_from_system
+    from jasper.route.plan import build_audio_runtime_plan_from_system
 
     plan = build_audio_runtime_plan_from_system()
     # Policy vs observation: see AudioRuntimePlan.camilla_emitted. Reported, not

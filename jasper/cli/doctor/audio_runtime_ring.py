@@ -281,7 +281,7 @@ def check_content_transport_coherence() -> CheckResult:
     legitimately reads crossed; :func:`_crossed_transport_pair` tells that
     window from a wedge by the reconcile entry lock.
     """
-    from jasper.audio_control.audio_runtime_plan import output_endpoint_evidence_from_statefiles
+    from jasper.route.observe import output_endpoint_evidence_from_statefiles
     from jasper.platform.paths import crossover_statefile
     from jasper.dsp_control.fanin_coupling import (
         OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
