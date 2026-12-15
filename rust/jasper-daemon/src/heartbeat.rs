@@ -21,7 +21,9 @@ use std::time::{Duration, Instant};
 use crate::{notify, spawn_helper, watchdog_interval, NotifyState};
 
 /// Oldest progress that still earns a ping. With `WatchdogSec=30s` and a 10 s
-/// interval, a wedge is restarted 20 to 35 s after the loop's last period.
+/// interval, the last good ping falls within 5 s either side of the loop's
+/// last period, so a wedge is restarted 25 to 35 s after that period, and a
+/// stall that ends by itself is survived only up to about 15 to 25 s.
 const STALE_THRESHOLD: Duration = Duration::from_secs(5);
 
 pub struct Heartbeat {

@@ -196,7 +196,6 @@ pub struct Config {
     pub input_resampler_cushion_decay_floor_frames: u32,
 
     /// USB capture crosses the host/DAC clock boundary and needs a resampler.
-    /// Only the literal `enabled` arms `JASPER_FANIN_USB_DIRECT`.
     pub usb_direct_enabled: bool,
 
     /// The ALSA capture device the USB DIRECT lane opens when `usb_direct_enabled`.
