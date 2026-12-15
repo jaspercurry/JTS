@@ -32,7 +32,7 @@ from jasper.platform.doctor_contract import (
     check_row,
     summarize,
 )
-from ...fanin.latency_mode import (
+from ...route.latency_mode import (
     normalize_mode,
     options as _usb_latency_options,
     read_state as _read_usb_latency_state,

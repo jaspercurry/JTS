@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ..fanin.latency_mode import MODE_LABELS
+from ..route.latency_mode import MODE_LABELS
 from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
 from jasper.playback_state.music_sources import Source
 from ..platform.status_socket import OUTPUTD_STALE_MS, outputd_backend

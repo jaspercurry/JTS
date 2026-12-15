@@ -383,7 +383,7 @@ containers = ["jasper.service_state"]
 exhaustive = true
 layers = [
   "google_oauth : home_assistant : spotify_oauth : tts_routing : volume_persistence : wake_ports : accounts : aec_ready : google_creds : location_state : mic_mute_persistence : openwakeword_guard : source_events : spotify_router : spotify_routing : timers : usage : vad : wake : wake_events : wake_models : weather",
-  "oauth_redirect : audio_runtime_settings",
+  "oauth_redirect",
 ]
 
 [[tool.importlinter.contracts]]
@@ -405,11 +405,11 @@ containers = ["jasper.route"]
 exhaustive = true
 layers = [
   "coupling",
-  "plan : observe",
-  "transport_coherence",
+  "observe : plan",
+  "coupling_auto : transport_coherence",
   "ring_readiness",
-  "correction_latency : outputd_lane : ring_assets",
-  "ring_wire",
+  "correction_latency : fanin_env_actions : outputd_lane : ring_assets",
+  "latency_mode : ring_wire : settings",
 ]
 
 [[tool.importlinter.contracts]]

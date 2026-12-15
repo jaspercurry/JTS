@@ -58,7 +58,7 @@ that permits local sources, and the coordinator-derived
 `jasper-usbsink.service` enablement. Off such a box it writes the explicit
 `disabled` rather than unsetting, so a stale `enabled` in
 `/etc/jasper/jasper.env` cannot win. The decision lives in
-`jasper/fanin/coupling_auto.py`; the env I/O and daemon transitions in
+`jasper/route/coupling_auto.py`; the env I/O and daemon transitions in
 `jasper/route/coupling.py`. `jasper-usbsink.service` itself runs no
 process — it is the readiness marker the coordinator drives.
 

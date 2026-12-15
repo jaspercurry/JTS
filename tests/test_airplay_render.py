@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from jasper.dsp_control import ring_conf
-from jasper.service_state.audio_runtime_settings import DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES
+from jasper.route.settings import DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES
 from tests.status_socket_fixtures import JsonStatusSocket
 from tests.test_ring_conf import SHIPPED_RING_CONF
 

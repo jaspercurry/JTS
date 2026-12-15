@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state import audio_runtime_settings as audio_settings
+from jasper.route import settings as audio_settings
 from jasper.audio_hardware.dac import APPLE_USB_C_DONGLE_ID
 from jasper.audio_routes.audio_runtime_overrides import (
     DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
     RuntimeOverrideEntry,
 )
-from jasper.service_state.audio_runtime_settings import (
+from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES,
     FANIN_USB_DIRECT_PERIOD_KEY,
