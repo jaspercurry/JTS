@@ -269,12 +269,17 @@ _oom_score_adj_write() {  # $1=unit $2=MainPID $3=configured score
 }
 
 _apply_jts_oom_score_adj_live() {
-    local path name units=()
-    for path in "${REPO_DIR}"/deploy/systemd/*.service "${REPO_DIR}"/deploy/systemd/*.service.d; do
-        name="${path##*/}"
+    local path name last="" units=()
+    for path in "${REPO_DIR}"/deploy/systemd/*.service \
+            "${REPO_DIR}"/deploy/systemd/*.service.d/*.conf
+    do
+        name="${path%.conf}"
+        [[ "${name}" == "${path}" ]] || name="${path%/*}"
+        name="${name##*/}"
         name="${name%.d}"
-        if [[ -e "${path}" && "${name}" != *@* ]]; then
+        if [[ -e "${path}" && "${name}" != *@* && "${name}" != "${last}" ]]; then
             units+=("${name}")
+            last="${name}"
         fi
     done
     (( ${#units[@]} )) || return 0

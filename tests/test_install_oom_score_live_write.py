@@ -38,6 +38,8 @@ def _host(tmp_path: Path, *, show_rc: int = 0) -> tuple[dict[str, str], Path, Pa
     for unit, *_ in _CASES:
         if unit == "dropin.service":
             (units / f"{unit}.d").mkdir()
+            for conf in ("a.conf", "b.conf"):
+                (units / f"{unit}.d" / conf).write_text("[Service]\n")
         else:
             (units / unit).write_text("[Service]\n")
     (units / "templated@.service").write_text("[Service]\n")
@@ -90,7 +92,7 @@ def test_each_running_unit_gets_its_configured_score(tmp_path: Path) -> None:
         else:
             assert path.read_text() == after
     asked = args.read_text().split("\n")
-    assert sorted(u for u in asked if u.endswith(".service")) == sorted(
+    assert [u for u in asked if u.endswith(".service")] == sorted(
         unit for unit, *_ in _CASES
     )
 
