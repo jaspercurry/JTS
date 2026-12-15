@@ -58,7 +58,6 @@ import logging
 import os
 import re
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any, ClassVar, Generic, Protocol, Self, TypeVar
 
 from jasper.platform.atomic_io import atomic_write_text
@@ -68,19 +67,10 @@ logger = logging.getLogger("jasper.accounts")
 DEFAULT_REGISTRY_PATH = "/var/lib/jasper-intsecrets/spotify/accounts.json"
 DEFAULT_CACHE_DIR = "/var/lib/jasper-intsecrets/spotify/caches"
 
-# Legacy single-account cache from the pre-multi-user era. Migrated
-# into the registry as the default account on first startup if found.
-LEGACY_CACHE_PATH = "/var/lib/jasper-intsecrets/.spotify-cache"
-
 
 def registry_path() -> str:
     """JASPER_SPOTIFY_ACCOUNTS_PATH override, or DEFAULT_REGISTRY_PATH."""
     return os.environ.get("JASPER_SPOTIFY_ACCOUNTS_PATH", DEFAULT_REGISTRY_PATH)
-
-
-def legacy_cache_path() -> str:
-    """SPOTIFY_CACHE_PATH override, or LEGACY_CACHE_PATH."""
-    return os.environ.get("SPOTIFY_CACHE_PATH", LEGACY_CACHE_PATH)
 
 
 # The OAuth token cache jasper-voice persists must be READABLE by the non-root
@@ -291,35 +281,3 @@ class Registry(RecordRegistry[Account]):
 
 def default_cache_path_for(name: str) -> str:
     return os.path.join(DEFAULT_CACHE_DIR, f"{account_file_stem(name)}.json")
-
-
-def maybe_migrate_legacy(
-    registry: Registry,
-    legacy_cache: str = LEGACY_CACHE_PATH,
-    default_name: str = "default",
-) -> bool:
-    """If the legacy single-account OAuth cache exists and the registry
-    is empty, wrap that cache as the default account so existing
-    single-user installs don't have to re-authenticate. Returns True
-    if a migration was performed."""
-    if registry.accounts:
-        return False
-    if not os.path.isfile(legacy_cache):
-        return False
-    new_cache = default_cache_path_for(default_name)
-    os.makedirs(os.path.dirname(new_cache), exist_ok=True)
-    try:
-        Path(new_cache).write_bytes(Path(legacy_cache).read_bytes())
-    except OSError as e:
-        logger.warning("legacy cache migration failed: %s", e)
-        return False
-    registry.add_or_update(
-        Account(name=default_name, cache_path=new_cache),
-        make_default=True,
-    )
-    registry.save()
-    logger.info(
-        "migrated legacy spotify cache %s → account %s (%s)",
-        legacy_cache, default_name, new_cache,
-    )
-    return True

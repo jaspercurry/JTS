@@ -10,7 +10,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from jasper.audio_hardware import dac
+from jasper.output import dac
 from jasper.service_state.tts_routing import (
     FANIN_TTS_SOCKET,
     OUTPUTD_TTS_SOCKET,

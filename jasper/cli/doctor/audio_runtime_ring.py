@@ -20,7 +20,7 @@ from typing import Any
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
 from jasper.platform import ring_header
-from ...audio_hardware.dac import latency_floor_for
+from ...output.dac import latency_floor_for
 from jasper.fanin.coupling import RING_SLOT_FRAMES
 from jasper.audio_routes.output_hardware import active_dac_profile_id
 from ._evidence import evidence
@@ -980,7 +980,7 @@ def check_ring_conf_floor_render() -> CheckResult:
     """Verify a floor-rendered ring conf.d declares the ring slot as its period.
 
     ``jasper-audio-hardware-reconcile`` renders the conf.d wire only for a DAC
-    that declares a :class:`~jasper.audio_hardware.dac.LatencyFloor`; the period
+    that declares a :class:`~jasper.output.dac.LatencyFloor`; the period
     it converges to is ``RING_SLOT_FRAMES``, which is also outputd's period.
 
     Statuses:

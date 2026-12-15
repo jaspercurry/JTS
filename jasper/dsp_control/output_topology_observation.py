@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from jasper.audio_hardware.dac import (
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
     by_id as _dac_profile_by_id,

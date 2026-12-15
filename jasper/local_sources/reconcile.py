@@ -21,7 +21,7 @@ from typing import Any
 
 from jasper.accessories.reconcile import request_reconcile
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_text
-from jasper.audio_hardware.usb_port_role import UsbPortRoleState
+from jasper.output.usb_port_role import UsbPortRoleState
 from jasper.bluetooth.rfkill import BluetoothRfkillState, read_bluetooth_rfkill_state
 from jasper.platform.env_load import SOURCE_INTENT_ENV
 from jasper.fanin.status import (

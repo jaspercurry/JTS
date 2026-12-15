@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.audio_hardware.config_txt import MANAGED_BLOCK_BEGIN, render_boot_config
-from jasper.audio_hardware.i2s_hat import configured_i2s_overlays
+from jasper.output.config_txt import MANAGED_BLOCK_BEGIN, render_boot_config
+from jasper.output.i2s_hat import configured_i2s_overlays
 
 
 def test_i2s_overlay_parser_ignores_comments_and_non_applicable_sections() -> None:

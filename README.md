@@ -65,7 +65,7 @@ network. If you choose another hostname, use `<hostname>.local` instead.
 | Amplifier and speakers | Your choice. |
 
 The DAC registry is `REGISTRY` in
-[`jasper/audio_hardware/dac.py`](jasper/audio_hardware/dac.py); it owns the
+[`jasper/output/dac.py`](jasper/output/dac.py); it owns the
 list. To add a DAC, add one `DacProfile` row there.
 
 The microphone registry is [`jasper/mics/xvf3800.py`](jasper/mics/xvf3800.py);

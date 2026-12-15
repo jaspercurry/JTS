@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_hardware import dac
-from jasper.audio_hardware.hat_eeprom import HatEeprom, read_hat_eeprom
-from jasper.audio_hardware.dac import (
+from jasper.output import dac
+from jasper.output.hat_eeprom import HatEeprom, read_hat_eeprom
+from jasper.output.dac import (
     APPLE_DONGLE_USB_ID,
     APPLE_USB_C_DONGLE,
     APPLE_USB_C_DONGLE_ID,
@@ -671,14 +671,14 @@ def test_the_accepted_final_edge_format_set_is_exactly_what_outputd_parses() -> 
     # blocks rather than nothing.
     assert rust_arms == set(accepted), (
         "outputd's JASPER_OUTPUTD_DAC_FORMAT parse arms changed — update "
-        "DacProfile.__post_init__'s tuple in jasper/audio_hardware/dac.py AND "
+        "DacProfile.__post_init__'s tuple in jasper/output/dac.py AND "
         "this literal set. Both edit sites, every time: the registry emitting a "
         "value outputd rejects parks jasper-outputd at exit 78 and silences the "
         f"speaker. Parsed from config.rs: {sorted(rust_arms)}"
     )
     assert registry_values == rust_arms, (
         "the DAC edge-format vocabulary drifted between its two owners. "
-        f"jasper/audio_hardware/dac.py accepts {sorted(registry_values)}; "
+        f"jasper/output/dac.py accepts {sorted(registry_values)}; "
         f"rust/jasper-outputd/src/config.rs parses {sorted(rust_arms)}. "
         f"Registry-only (emitted but unparseable -> parked final-output owner at "
         f"exit 78): {sorted(registry_values - rust_arms)}. "
@@ -866,7 +866,7 @@ def test_every_registry_row_declares_a_sink_outputd_can_parse() -> None:
     emitted = {profile.outputd_sink for profile in dac.all_profiles()}
     assert emitted <= rust_arms, (
         "the outputd sink vocabulary drifted between its two owners. "
-        f"jasper/audio_hardware/dac.py emits {sorted(emitted)}; "
+        f"jasper/output/dac.py emits {sorted(emitted)}; "
         f"rust/jasper-outputd/src/config.rs parses {sorted(rust_arms)}. "
         "Registry-only (emitted but unparseable -> parked final-output owner "
         f"at exit 78): {sorted(emitted - rust_arms)}"

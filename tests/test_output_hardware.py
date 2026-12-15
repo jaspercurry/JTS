@@ -16,12 +16,12 @@ from jasper.audio_routes.output_hardware import (
     write_state,
 )
 
-from jasper.audio_hardware import dac
-from jasper.audio_hardware.dac import (
+from jasper.output import dac
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
 )
-from jasper.audio_hardware.usb_port_role import UsbPortRoleState
+from jasper.output.usb_port_role import UsbPortRoleState
 from jasper.audio_routes.output_hardware import (
     OutputCardFact,
     OutputHardwareState,

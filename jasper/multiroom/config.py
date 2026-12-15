@@ -158,8 +158,8 @@ class GroupingConfig:
     # IPv4 (the cross-speaker control calls are IP-only by SSRF
     # design); peer_name is its directory display name, kept so the
     # peer can be re-found through discovery when DHCP moves its IP.
-    # Empty on followers, solo speakers, and bonds formed before the
-    # field existed (resolvers fall back to bond-id inference). Why a
+    # Empty on followers and solo speakers (resolvers fall back to bond-id
+    # inference). Why a
     # roster: inferring membership from "who on the LAN claims my
     # bond_id" is ambiguous whenever a third device transiently claims
     # the bond (every pair operation then fails with "found 2").
@@ -167,8 +167,7 @@ class GroupingConfig:
     peer_name: str = ""
     # LEADER-only: every follower (addr/name/channel) recorded at bond
     # time, so _unbond disables ALL members (not just the L/R sibling).
-    # Empty on followers, solo, and legacy bonds (the discovery fallback
-    # covers those).
+    # Empty on followers and solo (the discovery fallback covers those).
     roster: tuple[BondMember, ...] = ()
 
 

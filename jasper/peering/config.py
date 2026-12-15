@@ -231,7 +231,7 @@ def load_config(
         src.update(overrides)
 
     mode = _parse_mode(src.get("JASPER_PEERING", "off"))
-    room = src.get("JASPER_PEER_ROOM", "").strip() or default_room()
+    room = default_room()
     primary = parse_bool_value(src.get("JASPER_PEER_PRIMARY")) is True
     arb_window_ms = _parse_int(
         src.get("JASPER_PEER_ARB_WINDOW_MS", ""),

@@ -14,7 +14,7 @@ import asyncio
 import logging
 from typing import Any, Mapping
 
-from ..audio_hardware.usb_port_role import gadget_unavailable_detail
+from ..output.usb_port_role import gadget_unavailable_detail
 from ..bluetooth.availability import (
     BLUETOOTH_CONTROL_PLANE_UNIT,
     BluetoothAvailability,

@@ -43,7 +43,7 @@ def active_lane_channels_for_dac(run: Pass, dac_id: str) -> tuple[int | None, bo
     try:
         # lazy: patch target — the tests replace it on the source
         # module, which only a per-call import sees.
-        from jasper.audio_hardware.dac import (
+        from jasper.output.dac import (
             active_outputd_lane_channels_for,
             is_known_profile_id,
         )
@@ -76,7 +76,7 @@ def final_edge_format_for_dac(run: Pass, dac_id: str) -> tuple[str, str]:
     try:
         # lazy: patch target — the tests replace it on the source
         # module, which only a per-call import sees.
-        from jasper.audio_hardware.dac import by_id, final_edge_format_for
+        from jasper.output.dac import by_id, final_edge_format_for
 
         fmt = final_edge_format_for(dac_id)
         profile = by_id(dac_id)

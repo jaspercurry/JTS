@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from jasper.route import observe as route_observe
-from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
+from jasper.output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.cli.doctor import audio_runtime_outputd
 
 from ._doctor_audio_runtime_fixtures import (

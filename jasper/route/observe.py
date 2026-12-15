@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping
 
-from jasper.audio_hardware.dac import active_outputd_lane_channels_for
+from jasper.output.dac import active_outputd_lane_channels_for
 from jasper.audio_routes.audio_runtime_overrides import (
     load_runtime_overrides,
     runtime_overrides_path,

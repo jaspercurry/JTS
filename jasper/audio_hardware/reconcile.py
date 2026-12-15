@@ -45,8 +45,8 @@ from jasper.audio_hardware import reconcile_hardware as hardware
 from jasper.audio_hardware import reconcile_outputd_lane as outputd_lane
 from jasper.audio_hardware import reconcile_render as render
 from jasper.audio_hardware import reconcile_units as units
-from jasper.audio_hardware.config_txt import boot_config_path
-from jasper.audio_hardware.i2s_hat import i2s_hat_intent_path
+from jasper.output.config_txt import boot_config_path
+from jasper.output.i2s_hat import i2s_hat_intent_path
 from jasper.audio_hardware.output_probe import DEFAULT_PROC_ASOUND_PATH
 from jasper.audio_hardware.reconcile_common import (
     ENV_DIR_MODE,
@@ -55,7 +55,7 @@ from jasper.audio_hardware.reconcile_common import (
     _log_token,
 )
 from jasper.audio_hardware.reconcile_inputs import publish_reconcile_inputs
-from jasper.audio_hardware.usb_port_role import DEFAULT_MODEL_PATH
+from jasper.output.usb_port_role import DEFAULT_MODEL_PATH
 from jasper.device_probe.usbgadget import DEFAULT_UDC_CLASS_DIR
 from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH, OUTPUTD_ENV_PATH
 from jasper.platform.log_event import log_event

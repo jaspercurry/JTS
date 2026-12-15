@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from jasper.fanin import ring_conf
 from jasper.platform import ring_header
-from jasper.audio_hardware.dac import latency_floor_for
+from jasper.output.dac import latency_floor_for
 from jasper.fanin.coupling import RingWire
 from jasper.route.ring_wire import resolve_ring_wire
 from jasper.platform.json_fields import sha256_file
