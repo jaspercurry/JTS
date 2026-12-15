@@ -53,12 +53,13 @@ import asyncio
 import logging
 import threading
 import time
+from collections.abc import Mapping
 from concurrent.futures import Future
-from typing import Any
+from typing import Any, cast
 
 from jasper.identity import reader as identity
 from jasper.platform.log_event import log_event
-from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET
+from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, OutputdStatus
 
 from . import household_credential
 from ..platform.control_client import (
@@ -326,7 +327,7 @@ class GroupingSupervisor:
                 level=logging.ERROR,
                 exc_info=True,
             )
-        dac = (status or {}).get("dac_content") or {}
+        dac: Mapping[str, Any] = (status.get("dac_content") if status else None) or {}
         # A bonded member is healthy only when the lane is armed AND
         # serving. "outputd unreachable" and "lane never armed" both
         # count as starved on purpose: each is a state the reconciler
@@ -410,10 +411,10 @@ class GroupingSupervisor:
     def output_topology_state(self) -> tuple[bool | None, bool]:
         return output_topology_state()
 
-    async def outputd_status(self) -> dict | None:
-        return await local_status_json(
+    async def outputd_status(self) -> OutputdStatus | None:
+        return cast(OutputdStatus | None, await local_status_json(
             OUTPUTD_CONTROL_SOCKET, timeout=self._probe_timeout,
-        )
+        ))
 
     async def repair_bindings(self) -> dict[str, Any]:
         """Run the binding pin once (no retries — we poll again in 30 s).

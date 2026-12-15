@@ -242,7 +242,7 @@ def _sound_runtime_status(
     return runtime
 
 
-def outputd_section(status: dict | None) -> dict | None:
+def outputd_section(status: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     """jasper-outputd's STATUS body as every operator surface publishes it.
 
     The chip-reference writer's per-write ring is dropped (~25 KB of every
@@ -260,7 +260,7 @@ def outputd_section(status: dict | None) -> dict | None:
 async def outputd_status(
     *,
     local_status_json: Callable[..., Any] = local_status_json,
-) -> dict | None:
+) -> Mapping[str, Any] | None:
     """Probe jasper-outputd's STATUS endpoint.
 
     Missing socket is fail-soft here so /state remains available while

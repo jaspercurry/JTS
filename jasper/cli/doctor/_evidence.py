@@ -27,6 +27,7 @@ from ...platform.status_socket import (
     FANIN_STATUS_SOCKET,
     OUTPUTD_STATUS_SOCKET,
     FaninStatus,
+    OutputdStatus,
     read_status_socket,
 )
 from jasper.platform.service_units import (
@@ -193,8 +194,8 @@ class Evidence:
     def fanin_status(self) -> StatusRead[FaninStatus]:
         return cast(StatusRead[FaninStatus], self.daemon_status(FANIN_STATUS_SOCKET))
 
-    def outputd_status(self) -> StatusRead:
-        return self.daemon_status(OUTPUTD_STATUS_SOCKET)
+    def outputd_status(self) -> StatusRead[OutputdStatus]:
+        return cast(StatusRead[OutputdStatus], self.daemon_status(OUTPUTD_STATUS_SOCKET))
 
     # -- systemd -----------------------------------------------------------
 

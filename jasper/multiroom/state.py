@@ -44,6 +44,7 @@ from typing import Any, Callable
 
 from jasper.platform.env_load import GROUPING_ENV_FILE
 from jasper.platform.ring_header import RingFlowState, ring_flow_state
+from jasper.platform.status_socket import OutputdStatus
 from jasper.platform.systemd_probe import unit_states
 from . import config
 from .config import SNAP_STREAM_ID, GroupingConfig
@@ -70,7 +71,7 @@ def read_unit_active_states(units: list[str]) -> dict[str, str]:
     return unit_states(units, timeout=_PROBE_TIMEOUT_SEC)
 
 
-def _dac_content_signal(local_outputd_status: Any) -> dict[str, Any]:
+def _dac_content_signal(local_outputd_status: OutputdStatus | None) -> dict[str, Any]:
     """Local outputd dac_content signal for the pair-lock verdict. PURE.
 
     ``serving_fifo=true`` is useful: it says snapclient is feeding bytes
@@ -223,7 +224,7 @@ def _derive_pair_lock(
     stream_clients: Any = None,
     self_name: str = "",
     want_stream: str = "",
-    local_outputd_status: Any = None,
+    local_outputd_status: OutputdStatus | None = None,
 ) -> dict[str, Any]:
     """Composite "pair locked + healthy" verdict. PURE and total."""
     if not cfg.enabled:
@@ -313,7 +314,7 @@ def derive_grouping_runtime(
     stream_clients: Any = None,
     self_name: str = "",
     want_stream: str = "",
-    local_outputd_status: Any = None,
+    local_outputd_status: OutputdStatus | None = None,
 ) -> dict[str, Any]:
     """Combine the declared config with actual unit states into a runtime
     health verdict. PURE and total — no I/O, no clock.

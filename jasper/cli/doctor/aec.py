@@ -29,6 +29,7 @@ from jasper.platform.env_load import (
 )
 from jasper.platform.json_fields import finite_float
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE
+from jasper.platform.status_socket import OutputdStatus
 from ...aec.bridge_config import (
     OUTPUTD_REF_UDP_HOST_ENV,
     OUTPUTD_REF_UDP_PORT_ENV, OUTPUTD_REF_UDP_PORT,
@@ -539,7 +540,7 @@ _AEC_REFERENCE_INPUT_STALE_SEC = 5.0
 
 
 def _outputd_reference_localization(
-    status: dict[str, object] | None,
+    status: OutputdStatus | None,
     *,
     expected_endpoint: str,
     error: str | None = None,
@@ -582,7 +583,7 @@ def _assess_aec_reference_input_from_stats(
     now_monotonic: float,
     *,
     expected_endpoint: str,
-    outputd_status: dict[str, object] | None = None,
+    outputd_status: OutputdStatus | None = None,
     outputd_status_error: str | None = None,
 ) -> tuple[CheckResult, bool]:
     """Assess current bridge-side reference receiver progress.
@@ -781,7 +782,7 @@ def _assess_aec_bridge_output(
     music_chain_active: bool | None = None,
     *,
     trusted_reference_identity: tuple[str, str | None],
-    outputd_status: dict | None = None,
+    outputd_status: OutputdStatus | None = None,
 ) -> CheckResult:
     """Pure-function assessment of the RMS windows the bridge published.
     Split out from `check_aec_bridge_output_health` so every verdict is
@@ -1028,14 +1029,14 @@ def _valid_udp_endpoint(value: object) -> bool:
     return bool(separator and host and 0 < port <= 65535)
 
 
-def _read_outputd_status_for_aec_reference() -> dict | None:
+def _read_outputd_status_for_aec_reference() -> OutputdStatus | None:
     """The per-run cached outputd STATUS read (ADR-0233 rule 4) — fail-soft."""
     return evidence.outputd_status().payload
 
 
 def _aec_reference_failure_remediation(
     *,
-    outputd_status: dict | None,
+    outputd_status: OutputdStatus | None,
     trusted_reference_identity: tuple[str, str | None],
 ) -> tuple[str, str]:
     """Return (advice text, reason) for the silent-reference FAIL row.

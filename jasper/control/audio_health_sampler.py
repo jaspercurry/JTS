@@ -19,14 +19,14 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, cast
 
 from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
 from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
 from ..platform import wire
 from ..platform.log_event import log_event
 from ..platform.status_socket import (
-    OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, read_status_socket_or_none,
+    OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, OutputdStatus, read_status_socket_or_none,
 )
 from ..platform.uds import mux_socket_command
 from jasper.audio_routes.source_intent import read_source_intents
@@ -66,14 +66,14 @@ def _read_local_status(
     socket_path: str = OUTPUTD_STATUS_SOCKET,
     timeout_sec: float = LOCAL_STATUS_TIMEOUT_SEC,
     max_bytes: int = STATUS_MAX_BYTES,
-) -> dict[str, Any] | None:
-    """Read one local daemon STATUS response, byte/time bounded and fail-soft."""
-    return read_status_socket_or_none(
+) -> OutputdStatus | None:
+    """Read outputd's STATUS response, byte/time bounded and fail-soft."""
+    return cast(OutputdStatus | None, read_status_socket_or_none(
         socket_path,
         timeout=timeout_sec,
         max_bytes=max_bytes,
         event="audio_health.local_status_unavailable",
-    )
+    ))
 
 
 def _read_mux_status() -> dict[str, Any]:
@@ -85,7 +85,7 @@ def _read_mux_status() -> dict[str, Any]:
 
 def _incident_context(
     airplay: Mapping[str, Any],
-    outputd: Mapping[str, Any] | None,
+    outputd: OutputdStatus | None,
     active_source: str | None,
     system: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -126,7 +126,7 @@ class AudioHealthSampler:
         sample_interval_sec: float = SAMPLE_INTERVAL_SEC,
         route_interval_sec: float = ROUTE_INTERVAL_SEC,
         airplay_sampler: AirPlayHealthSampler | Any | None = None,
-        outputd_probe: Callable[[], dict[str, Any] | None] | None = None,
+        outputd_probe: Callable[[], OutputdStatus | None] | None = None,
         mux_probe: Callable[[], dict[str, Any] | None] | None = None,
         route_probe: Callable[[], dict[str, Any]] | None = None,
         service_probe: Callable[[], dict[str, dict[str, Any]]] | None = None,
@@ -164,7 +164,7 @@ class AudioHealthSampler:
         self._session = SessionRollup(
             max_observation_gap_sec=observation_gap,
         )
-        self._outputd: dict[str, Any] | None = None
+        self._outputd: OutputdStatus | None = None
         self._route: dict[str, Any] | None = None
         # Refreshed on the slow `_route_interval` cadence, not every fast tick:
         # declared topology changes only when a household saves a new layout.
@@ -267,7 +267,7 @@ class AudioHealthSampler:
         object already holds. None when unknown or not yet sampled."""
         return self._airplay.airplay_streaming()
 
-    def outputd_snapshot(self) -> dict[str, Any] | None:
+    def outputd_snapshot(self) -> OutputdStatus | None:
         """Reuse the cached outputd observation in ``/system/snapshot``."""
         with self._lock:
             return copy.deepcopy(self._outputd)

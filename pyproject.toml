@@ -283,7 +283,6 @@ module = [
     "jasper.audio_control.audio_validation_readiness",
     "jasper.audio_control.audio_validation_hardware_checks",
     "jasper.aec.chip_init",
-    "jasper.cli.doctor.aec",
     "jasper.cli.doctor.grouping",
     "jasper.dsp_control.outputd_active_lane",
     "jasper.service_state.spotify_routing",

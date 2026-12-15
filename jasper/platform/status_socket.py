@@ -152,6 +152,120 @@ class FaninStatus(TypedDict):
     watchdog: Watchdog
 
 
+class OutputdAecLatency(TypedDict):
+    chip_ref_queue_ms: float
+    dac_presentation_ms: float | None
+    playback_queue_ms: float
+
+
+class OutputdAecClock(TypedDict):
+    chip_ref_sro_ppm: float | None
+    latency: OutputdAecLatency
+    sro_estimator_status: str
+    verdict: str
+    verdict_reason: str
+
+
+class OutputdChipRefWrite(TypedDict):
+    age_ms: float
+    frames_written: float
+    reference_sequence: float
+    snd_pcm_delay_frames: float
+
+
+class OutputdChipRefWriter(TypedDict):
+    active: bool
+    desired: bool
+    dropped_periods_due_to_disconnected_writer: float
+    dropped_periods_due_to_full_queue: float
+    dropped_periods_while_unavailable: float
+    enabled: bool
+    frames_written: float
+    last_enqueued_reference_sequence: float | None
+    last_write_age_ms: float | None
+    last_written_reference_sequence: float | None
+    open_error_count: float
+    queue_depth_periods: float
+    queued_frames: float
+    recent_writes: list[OutputdChipRefWrite]
+    recent_writes_capacity: float
+    reference_sequence_lag: float | None
+    retry_count: float
+    snd_pcm_delay_frames: float | None
+    snd_pcm_delay_ms: float | None
+    snd_pcm_delay_sample_age_ms: float | None
+    status: str
+    write_error_count: float
+    write_recovery_count: float
+    write_underrun_count: float
+    write_xrun_count: float
+
+
+class OutputdReferenceOutputs(TypedDict):
+    aec_clock: OutputdAecClock
+    chip_ref_buffer_frames: float
+    chip_ref_pcm: str | None
+    chip_ref_period_frames: float
+    chip_ref_sample_rate: float
+    chip_ref_transform: str
+    chip_ref_writer: OutputdChipRefWriter
+    speaker_reference_active: bool
+    speaker_reference_channels: float
+    speaker_reference_is_fallback: bool
+    speaker_reference_sample_rate: float
+    speaker_reference_source: str
+    udp_active: bool
+    udp_dropped_count: float
+    udp_error_count: float
+    udp_target: str | None
+
+
+class OutputdDac(TypedDict):
+    buffer_frames: float
+    channels: float
+    format: str
+    frames_written: float
+    last_xrun_age_ms: float | None
+    pcm: str
+    period_frames: float
+    sample_rate: float
+    snd_pcm_delay_frames: float | None
+    snd_pcm_delay_ms: float | None
+    snd_pcm_delay_sample_age_ms: float | None
+    xrun_count: float
+    xrun_rate_per_hour: float
+
+
+class OutputdDacContent(TypedDict):
+    # Only `enabled` when the lane is not configured (snapshot.rs `dac_content_json`).
+    channel: NotRequired[str]
+    enabled: bool
+    fifo_periods: NotRequired[float]
+    ring: NotRequired[str]
+    serving_fifo: NotRequired[bool]
+    transport: NotRequired[str]
+    trim_db: NotRequired[float]
+
+
+class OutputdStatus(TypedDict):
+    backend: str
+    content: dict[str, Any]
+    content_bridge: dict[str, Any]
+    dac: OutputdDac
+    dac_content: OutputdDacContent
+    # Only when `sink_mode` is `dual_apple` (snapshot.rs `dual_apple_json`).
+    dual_apple: NotRequired[dict[str, Any]]
+    mix: dict[str, Any]
+    reference_outputs: OutputdReferenceOutputs
+    rt_lock_skips: dict[str, Any]
+    sched_policy: str
+    shm_ring: dict[str, Any]
+    sink_mode: str
+    tts: dict[str, Any]
+    uptime_seconds: float
+    watchdog: Watchdog
+
+
 @dataclass(frozen=True)
 class WorkLoopProgress:
     """A daemon's ``watchdog.last_progress_age_ms`` judged against its ceiling.

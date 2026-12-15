@@ -17,7 +17,7 @@ import pytest
 from jasper import mux as mux_module
 from jasper.audio_control.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
-from jasper.platform.status_socket import FaninStatus
+from jasper.platform.status_socket import FaninStatus, OutputdStatus
 from jasper.aec.chip_init import RECENT_WRITES_KEY, _reference_writes
 from jasper.mics import xvf3800
 from jasper.mux import _CONTROL_VERBS
@@ -81,7 +81,7 @@ def _typed_blocks(shape: type, path: tuple[str, ...] = ()):
             yield from _typed_blocks(hint, (*path, key))
 
 
-@pytest.mark.parametrize("daemon, shape", [("fanin", FaninStatus)])
+@pytest.mark.parametrize("daemon, shape", [("fanin", FaninStatus), ("outputd", OutputdStatus)])
 def test_status_types_carry_the_contract_keys(daemon, shape):
     for path, block in _typed_blocks(shape):
         contract = contract_at(daemon, path)
