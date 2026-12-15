@@ -52,7 +52,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-OUTPUTD_CONTROL_SOCKET = OUTPUTD_STATUS_SOCKET
 RECONCILE_KICK_HELPER = "/usr/local/sbin/jasper-grouping-reconcile-kick"
 
 
@@ -379,7 +378,7 @@ class GroupingSupervisor:
 
     async def outputd_status(self) -> OutputdStatus | None:
         return cast("OutputdStatus | None", await local_status_json(
-            OUTPUTD_CONTROL_SOCKET, timeout=self._probe_timeout,
+            OUTPUTD_STATUS_SOCKET, timeout=self._probe_timeout,
         ))
 
     async def repair_bindings(self) -> dict[str, Any]:
