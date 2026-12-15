@@ -12,7 +12,7 @@ from typing import Any, Collection, Mapping
 import yaml
 
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER as _DRIVER_DOMAIN_PAIR_TRIM
-from jasper.audio_routes.camilla_emit import mono_sum_sources
+from jasper.camilla.emit import mono_sum_sources
 from jasper.platform.biquad import PEAK_EPS_DB
 from jasper.platform.json_fields import as_float, finite_float, issue as _issue
 from jasper.platform.log_event import log_event
@@ -25,7 +25,7 @@ from jasper.platform.speaker_layout import (
     WAY_COUNT_BY_MAIN_MODE,
     measurement_target_id,
 )
-from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER as _channel_select_mixer_name
+from jasper.camilla.emit import CHANNEL_SELECT_MIXER as _channel_select_mixer_name
 from ..camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB, STARTUP_LIMITER_CLIP_LIMIT_DB
 from ..camilla_names import (
     STARTUP_MUTE_GAIN_DB,

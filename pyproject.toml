@@ -383,6 +383,7 @@ layers = [
   "client",
   "apply : latency : volume_owner",
   "config_contract : stereo_prefix : volume_latch",
+  "emit",
 ]
 
 [[tool.importlinter.contracts]]
@@ -421,7 +422,6 @@ type = "layers"
 containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
-  "camilla_emit",
   "volume_curve",
 ]
 

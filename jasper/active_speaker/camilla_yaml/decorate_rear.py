@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any, Collection, Mapping
 
-from jasper.audio_routes.camilla_emit import emit_gain_filter
+from jasper.camilla.emit import emit_gain_filter
 from jasper.platform.speaker_layout import CardioidCabinet, cardioid_cabinets, measurement_target_id
 
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
