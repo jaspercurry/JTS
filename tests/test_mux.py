@@ -33,9 +33,9 @@ from jasper.service_state.spotify_router import (
     Router,
 )
 from jasper.audio_control.renderer import audible_source
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_control.volume_handoff import SourceHandoff
+from jasper.volume.volume_handoff import SourceHandoff
 from jasper.service_state.volume_persistence import VolumePersistence
 
 from ._async_wait import wait_signalled

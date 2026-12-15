@@ -20,8 +20,8 @@ Production audio data plane:
   jasper.device_probe.usbgadget  Import-light kernel UDC connection-state reader used by
                     management surfaces instead of a copied daemon state file.
 
-Package layout:
-  volume_bridge.py  Event-driven gadget-mixer observer → jasper-control.
+Elsewhere:
+  jasper.volume.volume_bridge  Event-driven gadget-mixer observer → jasper-control.
                     Runs in jasper-usbsink-volume while USB Audio Input
                     is enabled.
 """

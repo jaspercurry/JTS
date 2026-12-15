@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.usbsink.volume_bridge.VolumeBridge."""
+"""Tests for jasper.volume.volume_bridge.VolumeBridge."""
 from __future__ import annotations
 
 import asyncio
@@ -17,7 +17,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from jasper.active_speaker import session_volume_plan
-from jasper.usbsink.volume_bridge import (
+from jasper.volume.volume_bridge import (
     MIXER_ELEMENT_NAME,
     POST_RETRY_BACKOFF_FACTOR,
     POST_RETRY_CEILING_SEC,
@@ -326,7 +326,7 @@ def test_missing_alsa_binding_degrades_to_discovery_retry():
     discovery retry loop, not crash-loop the unit under Restart=on-failure."""
     bridge = VolumeBridge(card_name="UAC2Gadget")
     with patch(
-        "jasper.usbsink.volume_bridge._load_alsaaudio",
+        "jasper.volume.volume_bridge._load_alsaaudio",
         side_effect=ImportError("alsaaudio"),
     ):
         with pytest.raises(VolumeBridgeUnavailable):
@@ -757,9 +757,9 @@ async def test_declined_host_move_retry_abandons_after_the_cap(monkeypatch):
     """A move declined for the OTHER reason — volume_coordinator's
     inactive-source gate, which has no natural expiry — must not retry
     every POST_RETRY_CEILING_SEC for the life of the process."""
-    monkeypatch.setattr("jasper.usbsink.volume_bridge.POST_RETRY_INTERVAL_SEC", 0.001)
-    monkeypatch.setattr("jasper.usbsink.volume_bridge.POST_RETRY_CEILING_SEC", 0.001)
-    monkeypatch.setattr("jasper.usbsink.volume_bridge.POST_RETRY_MAX_SEC", 0.005)
+    monkeypatch.setattr("jasper.volume.volume_bridge.POST_RETRY_INTERVAL_SEC", 0.001)
+    monkeypatch.setattr("jasper.volume.volume_bridge.POST_RETRY_CEILING_SEC", 0.001)
+    monkeypatch.setattr("jasper.volume.volume_bridge.POST_RETRY_MAX_SEC", 0.005)
     clock = FakeClock()
     monkeypatch.setattr(time, "monotonic", clock.monotonic)
     monkeypatch.setattr(asyncio, "sleep", clock.sleep)
@@ -935,7 +935,7 @@ async def test_unanswered_startup_snapshot_is_retried(monkeypatch, accepted):
     clock = FakeClock()
     monkeypatch.setattr(time, "monotonic", clock.monotonic)
     monkeypatch.setattr(asyncio, "sleep", clock.sleep)
-    monkeypatch.setattr("jasper.usbsink.volume_bridge.POST_RETRY_MAX_SEC", 10)
+    monkeypatch.setattr("jasper.volume.volume_bridge.POST_RETRY_MAX_SEC", 10)
     mixer = _FakeMixer(raw=41)
     bridge = _ready_bridge(mixer)
     bridge._mixer = mixer

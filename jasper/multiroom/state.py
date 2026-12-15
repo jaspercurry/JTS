@@ -2,41 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Fresh-read state reader for multiroom grouping — the ONE place that
-resolves "what is the grouping config right now" for *display/aggregation*
-consumers, chiefly ``jasper-control``'s ``/state`` aggregator.
+"""Fresh-read grouping state reader for display consumers, chiefly ``/state``.
 
-Mirrors :mod:`jasper.voice.provider_state`: it deliberately re-reads the
-SSOT file (``/var/lib/jasper/grouping.env``) on **every call** so a wizard
-save is reflected immediately, **without restarting the long-lived
-jasper-control daemon**. It must therefore NEVER read ``os.environ`` —
-long-lived daemons load the env file once at process start, so
-``os.environ`` would be frozen at the value from boot. That is the
-stale-dashboard bug this fresh-read shape exists to prevent.
-
-Two layers:
-
-  - **Declared config** (``read_grouping_state``'s base keys) — what the
-    wizard wrote: enabled/role/channel/bond/error. Pure projection of
-    :func:`jasper.multiroom.config.load_config`.
-  - **Runtime health** (the ``runtime`` block, present only when grouping
-    is ENABLED) — whether the snapcast units the reconciler's plan says
-    should be running ACTUALLY are. This is the §7 "make it visible, not
-    invisible" surface: a bond that is configured-valid but whose
-    follower can't reach its leader (snapclient ``failed``) shows
-    ``health: degraded`` here, not a green-looking config with silent
-    breakage underneath. On a solo speaker (grouping off) there is no
-    ``runtime`` block and no ``systemctl`` probe — zero added cost.
-
-Pure/IO split mirrors the reconciler: :func:`derive_grouping_runtime` is
-a PURE, total function of (config, unit-states) and is unit-tested with
-synthetic inputs; :func:`read_unit_active_states` is the thin
-``systemctl`` edge (injectable, validated on hardware).
-
-Total + fail-soft throughout: a missing/unreadable/malformed file
-resolves to the all-off snapshot; a failed ``systemctl`` probe resolves
-every unit to ``"unknown"`` rather than raising. Nothing here can crash
-the ``/state`` aggregator.
+It re-reads ``grouping.env`` on every call and never reads ``os.environ``,
+which a long-lived daemon freezes at boot. The ``runtime`` block exists only
+when grouping is enabled, so a solo speaker pays no ``systemctl`` probe. It
+never raises: a bad file reads as all-off, a failed probe as ``"unknown"``.
 """
 from __future__ import annotations
 

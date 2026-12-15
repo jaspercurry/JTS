@@ -254,7 +254,7 @@ def test_volume_set_event_log_level_tracks_state_change(
     """event=volume.set stays INFO for anything that actually changes state
     (an authoritative set, or an applied observation) and drops to DEBUG for
     a declined observation — a no-op that the usbsink volume bridge can
-    retry for hours (jasper/usbsink/volume_bridge.py), which would otherwise
+    retry for hours (jasper/volume/volume_bridge.py), which would otherwise
     spam the journal at INFO for something that changed nothing."""
     import logging
 

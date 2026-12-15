@@ -75,7 +75,7 @@ from jasper.platform.env_load import merged_env_files
 from jasper.platform.log_event import log_event
 from jasper.mics import xvf3800
 from jasper.platform.logging_setup import configure_logging
-from jasper.audio_control.volume_process import install_env_canonical_target_provider
+from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.service_units import (
     AEC_BRIDGE_SERVICE,
     AEC_RECONCILE_SERVICE,

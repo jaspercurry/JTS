@@ -13,14 +13,14 @@ here.
 """
 from __future__ import annotations
 
-from jasper.audio_control.volume_carrier import CamillaCarrier
+from jasper.volume.volume_carrier import CamillaCarrier
 from jasper.audio_resources.volume_owner import install_volume_owner
 
 
 async def env_canonical_target_db() -> float:
     """Read current household intent through the active source coordinator."""
     from jasper.audio_control.camilla import primary_controller  # lazy: test patch boundary (tests/test_volume_coordinator.py)
-    from jasper.audio_control.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a swap releases its duck
+    from jasper.volume.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a swap releases its duck
 
     return await load_one_shot_coordinator(primary_controller()).get_camilla_target_db()
 

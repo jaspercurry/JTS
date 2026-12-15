@@ -2,77 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-mux — renderer source-arbiter.
+"""jasper-mux: the renderer source arbiter; the latest source to start wins.
 
-Native producer notifications wake one host-owned reconciler, which re-reads
-source state and applies one source-neutral latest-start-wins policy. A
-fixed 1 Hz patrol invokes that exact same reconciler as a lost-alert safety net.
-Alerts are therefore hints, never routing commands: stale and duplicate alerts
-are harmless, and the patrol cannot disagree with a separate alert policy
-because none exists. A patrol re-probes the two subprocess-backed sources only
-every EVENT_BACKED_PROBE_SEC (see that constant); an alert naming one of them
-still probes it on the spot.
-
-Renderer support:
-  Spotify (librespot):
-    detect: read /run/librespot/state.env (written by
-            --onevent hook on every player event)
-    pause:  Two-tier escalation. Tier 1 is Spotify Web API via
-            spotipy — librespot 0.8.0 has no local control HTTP.
-            We iterate household accounts and issue
-            PUT /me/player/pause to any account that has the configured
-            speaker device in its list. Tier 2 is
-            `systemctl try-restart librespot.service` if Tier 1 fails:
-            renderers each own a private fan-in lane, so an
-            un-pauseable librespot keeps streaming and is summed
-            alongside the new winner. try-restart releases that lane
-            only while the source is still active, so a concurrently
-            disabled or role-parked source is not resurrected.
-  AirPlay (shairport-sync):
-    detect: MPRIS PlaybackStatus == "Playing" AND non-empty MPRIS
-            Metadata xesam:title (source_state.airplay_playing) — the
-            metadata corroboration stops mux flapping on macOS's ~30 s
-            AirPlay keepalive cycles, which report Playing with no
-            audio actually reaching the speakers.
-    preempt: native DropSession method, falling back to MPRIS Stop on
-            older/unavailable native interfaces. DropSession tears down
-            the receiver-owned AirPlay session instead of relying on the
-            sender to honor a remote transport request, avoiding a hidden
-            AirPlay session while another renderer owns the fan-in gate.
-  Bluetooth (bluez-alsa):
-    detect: an A2DP-sink `org.bluez.MediaTransport1` on the system bus
-            (best-effort — a connected phone counts whether or not it
-            is streaming)
-    pause:  BlueZ AVRCP MediaPlayer1 Pause when the source phone/player
-            exposes a player object. If no AVRCP player exists, log and
-            degrade to phone-side pause.
-  USB sink (jasper-usbsink):
-    detect: fan-in DIRECT-captures the gadget, so USB liveness comes
-            from fan-in DIRECT-lane telemetry. See _usbsink_streaming.
-            Liveness is purely "is the host streaming frames to us" —
-            there is no audio-LEVEL gate. A faint sound is still a
-            sound; if USB is the only source, we play it.
-    pause:  MUTE the fan-in usbsink lane at its mix stage. When all
-            other sources go idle, we release the preempt (unmute) so
-            an already-streaming host can resume. A new USB start clears
-            the mute before USB takes the selected lane.
-
-Automatic source policy:
-  Every source is an equal candidate, including USB: a confirmed
-  inactive→active transition becomes the winner, so Auto has one explainable
-  rule — the latest source to start wins. Losing sources get their
-  source-specific preemption (AirPlay DropSession, Spotify/BT pause, USB lane
-  mute). Alert arrival order never chooses the winner; alerts only accelerate
-  the authoritative re-read.
-
-  A process-local activation sequence records every confirmed start, including
-  starts observed while a manual pin owns the gate, and chooses the most
-  recently started still-active source when the winner stops or the user
-  returns to Auto. Starts first seen in one snapshot tie-break on
-  MUSIC_SOURCES registry order because their real-world order is unknowable.
-  A persistent manual pin overrides Auto; /sources remains the lifecycle
-  surface for disabling a source entirely.
-
+Alerts are hints; one reconciler, also run by a 1 Hz patrol, decides. librespot
+0.8.0 has no local control API, so pause goes through the Spotify Web API, then
+try-restart: an un-paused lane is summed with the winner. AirPlay counts as
+playing only with an xesam:title, since macOS keepalives report Playing with no
+audio. USB has no audio-level gate. See ADR-0150 and ADR-0279.
 """
 from __future__ import annotations
 
@@ -121,8 +57,8 @@ from jasper.playback_state.source_state import (
 )
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.service_state.spotify_router import Router, build_router_or_none
-from jasper.audio_control.volume_coordinator import build_volume_coordinator
-from jasper.audio_control.volume_observers import VolumeObserver
+from jasper.volume.volume_coordinator import build_volume_coordinator
+from jasper.volume.volume_observers import VolumeObserver
 from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)

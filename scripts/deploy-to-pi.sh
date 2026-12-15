@@ -752,6 +752,20 @@ if ! git diff-index --quiet HEAD --; then
     DIRTY="-dirty"
 fi
 
+# install.sh installs Python dependencies only from these hash-pinned uv.lock
+# exports (one per install profile); the rsync below carries them.
+if ! command -v uv >/dev/null 2>&1; then
+    echo "deploy-to-pi: uv is required to export uv.lock; install it from https://docs.astral.sh/uv/" >&2
+    exit 1
+fi
+if ! uv export --quiet --locked --no-dev --no-emit-project --format requirements-txt \
+        --extra full --group openwakeword-onnx -o deploy/.requirements-full.txt \
+    || ! uv export --quiet --locked --no-dev --no-emit-project --format requirements-txt \
+        --extra streambox -o deploy/.requirements-streambox.txt; then
+    echo "deploy-to-pi: uv.lock export failed; if the lock is stale, run 'uv lock', commit, and deploy again" >&2
+    exit 1
+fi
+
 resolve_remote_repo_dir
 if [[ "${SKIP_INSTALL:-}" != "1" ]]; then
     resolve_speaker_hostname
