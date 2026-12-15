@@ -68,7 +68,7 @@ _GRAPH_SWAP_MODULES = {
     # requirement — one module swapped for another, not a new host.
     "jasper/active_speaker/crossover_v2/session_graph.py",
     "jasper/active_speaker/runtime_convergence.py",
-    "jasper/audio_control/camilla.py",
+    "jasper/camilla/client.py",
     "jasper/multiroom/active_leader_config.py",
     "jasper/multiroom/follower_config.py",
     "jasper/multiroom/leader_config.py",
@@ -141,8 +141,8 @@ def test_graph_swap_call_sites_stay_in_known_modules() -> None:
 
 def test_the_env_registration_installs_the_process_fader_owner() -> None:
     """One call registers BOTH, so the two cannot drift apart."""
-    from jasper.audio_control import camilla
-    from jasper.audio_resources import volume_owner
+    from jasper.camilla import client as camilla
+    from jasper.camilla import volume_owner
     from jasper.volume.volume_process import install_env_canonical_target_provider
 
     assert volume_owner.volume_owner() is None

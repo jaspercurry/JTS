@@ -19,7 +19,7 @@ FORBIDDEN = (
     "jasper.control",
     "jasper.voice.wake_loop",
     "jasper.mux",
-    "jasper.audio_control.camilla",
+    "jasper.camilla.client",
 )
 
 #: The active-speaker truth layer (ADR-0228 entries 1 and 8).

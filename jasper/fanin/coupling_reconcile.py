@@ -923,7 +923,7 @@ def reconcile_in_progress() -> bool | None:
     :func:`_acquire_entry_lock` holds this flock for the WHOLE pass, so a reader
     that cannot take it shared knows a pass is between rungs. Same read-only
     probe shape as
-    :meth:`jasper.audio_control.camilla.CamillaController.graph_mutation_in_progress`.
+    :meth:`jasper.camilla.client.CamillaController.graph_mutation_in_progress`.
 
     ``missing=None``, unlike the graph-mutation probe: this lock file is
     provisioned by the install, so its absence says the box is unprovisioned,

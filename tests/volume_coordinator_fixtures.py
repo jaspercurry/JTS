@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.volume import volume_push_sources as vps_mod
-from jasper.audio_control.camilla import CamillaController, CamillaUnavailable
+from jasper.camilla.client import CamillaController, CamillaUnavailable
 from jasper.control import measurement_hold
 from jasper.playback_state.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator

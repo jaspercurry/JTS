@@ -29,7 +29,7 @@ from tests.volume_coordinator_fixtures import (
 )
 
 from jasper.device_probe import bluealsa_probe
-from jasper.audio_control import camilla
+from jasper.camilla import client as camilla
 from jasper.volume import volume_process
 from jasper.service_state import spotify_router as spotify_router_mod
 from jasper.volume import volume_push_sources as vps_mod
@@ -49,7 +49,7 @@ from jasper.volume.volume_scales import (
     listening_level_to_spotify_percent,
     spotify_percent_to_listening_level,
 )
-from jasper.audio_resources.volume_owner import (
+from jasper.camilla.volume_owner import (
     ClaimKind,
     VolumeClaimRefused,
     VolumeOwner,

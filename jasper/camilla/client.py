@@ -24,12 +24,12 @@ from jasper.dsp_control.camilla_config_contract import (
 )
 from jasper.audio_routes.camilla_emit import DEFAULT_VOLUME_LIMIT_DB
 from jasper.platform.log_event import log_event
-from jasper.platform.volume_latch import (
+from jasper.camilla.volume_latch import (
     READBACK_TOLERANCE_DB,
     duck_release_target_db,
     fader_matches,
 )
-from jasper.audio_resources.volume_owner import volume_owner
+from jasper.camilla.volume_owner import volume_owner
 
 if TYPE_CHECKING:
     from camilladsp import CamillaClient

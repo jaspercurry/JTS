@@ -16,16 +16,16 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
-from jasper.audio_control.camilla import CamillaUnavailable
+from jasper.camilla.client import CamillaUnavailable
 from jasper.platform.log_event import log_event
-from jasper.audio_resources.volume_owner import (
+from jasper.camilla.volume_owner import (
     ClaimKind,
     VolumeClaimHandle,
     VolumeClaimRefused,
     VolumeOwner,
 )
 from ..session_volume_plan import RestoreOutcome
-from jasper.platform.volume_latch import GetMainVolumeDb, fader_matches, read_fader_db
+from jasper.camilla.volume_latch import GetMainVolumeDb, fader_matches, read_fader_db
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ class MeasurementVolumeClaim:
     """One session-measurement claim, taken and given back through the owner.
 
     Construct with the process's owner
-    (:func:`~jasper.audio_resources.volume_owner.volume_owner`), never a freshly minted one: a
+    (:func:`~jasper.camilla.volume_owner.volume_owner`), never a freshly minted one: a
     second owner over one fader defeats the arbitration.
     """
 
@@ -63,9 +63,9 @@ class MeasurementVolumeClaim:
 
         Idempotent for the same level (the plan's :class:`OwnerVolumeDoor` and
         :meth:`~.session.TuningSession.open` both ask); raises
-        :class:`~jasper.audio_resources.volume_owner.VolumeClaimRefused` on a
+        :class:`~jasper.camilla.volume_owner.VolumeClaimRefused` on a
         re-acquire at a different level (moving a held claim is
-        :meth:`~jasper.audio_resources.volume_owner.VolumeOwner.relevel`). The
+        :meth:`~jasper.camilla.volume_owner.VolumeOwner.relevel`). The
         handle is stored only once ``acquire_level`` returns one, so a raised
         acquire leaves nothing held.
         """
@@ -169,7 +169,7 @@ class OwnerVolumeDoor:
         ``declare_household_level_db`` answers ``True`` both for a written
         fader and for a level merely RECORDED behind a higher-ranked claim; the
         discriminator is
-        :meth:`~jasper.audio_resources.volume_owner.VolumeOwner.declared_level_db`.
+        :meth:`~jasper.camilla.volume_owner.VolumeOwner.declared_level_db`.
         The recorded case is ``DEFERRED``, not ``FAILED``, so the drain does not
         fall to its -60 dB emergency rung.
         """
