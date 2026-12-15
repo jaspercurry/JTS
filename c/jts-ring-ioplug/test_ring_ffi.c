@@ -31,7 +31,7 @@ static char g_dir[256];
     } while (0)
 
 static void tmp_path(char *buf, size_t n, const char *name) {
-    snprintf(buf, n, "%s/%s.ring", g_dir, name);
+    if (snprintf(buf, n, "%s/%s.ring", g_dir, name) >= (int)n) abort();
     unlink(buf);
 }
 
