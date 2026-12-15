@@ -4,26 +4,14 @@
 
 """One judge for whether this box's chip-AEC alignment is healthy.
 
-`jasper-aec-init` resolves the banked K against the live chip-reference queue;
-this leaf turns that resolution into the single household-facing verdict —
-status, reason, action — that the reconciler (`jasper.aec.reconcile.runtime`)
-publishes as the `JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record.
-`AlignmentHealth.echo_cancelling` is the one answer to "is the chip
-cancelling echo"; `/aec`, the wake page and jasper-voice read it.
+Turns `jasper-aec-init`'s resolution of the banked K into the single verdict
+(status, reason, action) that `jasper.aec.reconcile.runtime` publishes as the
+`JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record. `AlignmentHealth.echo_cancelling` is
+the one answer to "is the chip cancelling echo".
 
-`status` and `action` are matched on: the ladder branches on the status, and
-`action` is decoded against `ACTION_RECOMMISSION` so surfaces gate on a boolean
-instead of scanning prose.  `reason` is operator text — it is shown, never
-matched, so a consumer that switches on it is reading the wrong field.
-
-Pure: no device, filesystem, service or env access.
-
-`jasper-aec-init` publishes the record for the pass it ran; the reconciler
-asks this module by disposition token for the ones only it can see — the
-lifecycle around a pass (`checking`, the two `unavailable` shapes) and the
-faults on either side of it.  Dispositions whose reason is a capability detail
-the caller measured take it as `reason`/`action`; the status is always this
-module's.
+Match on `status` and `action` (decoded against `ACTION_RECOMMISSION`); never
+on `reason`, which is operator text. Pure: no device, filesystem, service or
+env access.
 """
 from __future__ import annotations
 

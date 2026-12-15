@@ -21,7 +21,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from jasper.chip_aec import health as chip_aec_health
 from jasper.chip_aec import shipped as shipped_alignment
@@ -51,13 +51,12 @@ from jasper.chip_aec.alignment import (
 )
 from jasper.platform.log_event import log_event
 from jasper.mics import xvf3800
-from jasper.platform.status_socket import (
-    OUTPUTD_STATUS_SOCKET,
-    outputd_backend,
-    read_status_socket,
-)
+from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, outputd_backend, read_status_socket
 from jasper.platform.logging_setup import configure_logging
 from jasper.platform.service_units import OUTPUTD_SERVICE
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 logger = logging.getLogger("jasper.aec_init")
 # Where this run publishes its `jasper.chip_aec.health` verdict, as the shell
@@ -248,7 +247,7 @@ def _reference_writes(writer: Mapping[str, Any]) -> tuple[ReferenceWrite, ...]:
 
 
 def validate_reference_status(
-    status: Mapping[str, Any], *, expected_pcm: str
+    status: OutputdStatus, *, expected_pcm: str
 ) -> ReferenceSnapshot:
     if outputd_backend(status).state != "alsa":
         raise ChipInitError("outputd ALSA backend is not active")
@@ -557,7 +556,7 @@ def collect_reference_queue(
     socket_path: str = OUTPUTD_STATUS_SOCKET,
     interval: float = QUEUE_POLL_INTERVAL_SEC,
     timeout: float = 30.0,
-) -> tuple[dict[str, Any], tuple[int, ...]]:
+) -> tuple[OutputdStatus, tuple[int, ...]]:
     """Collect a run of per-write queue readings precise enough to carry K.
 
     outputd records ``snd_pcm_delay`` once per completed chip-reference write
@@ -608,7 +607,7 @@ def collect_reference_queue(
     last_error_cls: type[ChipInitError] = ChipInitError
     while time.monotonic() < deadline:
         try:
-            status = read_status_socket(socket_path)
+            status = cast("OutputdStatus", read_status_socket(socket_path))
             # Sampled AFTER the read on purpose.  outputd's state server sleeps
             # up to its accept poll BEFORE it takes the snapshot, so that wait
             # precedes the observation rather than following it; what separates

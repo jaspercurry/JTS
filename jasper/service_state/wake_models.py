@@ -4,37 +4,22 @@
 
 """Curated catalogue of wake-word models the speaker can run.
 
-One source of truth, consumed by three callers:
-  - `install.sh` decides which openWakeWord package assets and
-    non-bundled `.onnx` files to fetch.
-  - The `/assistant/wake/` web wizard (`jasper/web/wake_setup.py`) renders one
-    row per entry, and it and `jasper-settings wake` switch models through
-    `select_wake_model`, the selection's one writer (ADR-0350).
-  - The voice daemon's `Config.wake_model` resolves the active
-    selection (a registry key OR a raw path/stock name the operator
-    set by hand) into something `WakeWordDetector` can load.
+One source of truth for three callers: `install.sh` (which openWakeWord assets
+and non-bundled `.onnx` files to fetch); the `/assistant/wake/` wizard
+(`jasper/web/wake_setup.py`) and `jasper-settings wake`, which switch models
+through `select_wake_model`, the selection's one writer (ADR-0350); and the
+voice daemon's `Config.wake_model`, which resolves the active selection (a
+registry key OR a raw path/stock name set by hand).
 
-Entries are deliberately a small curated list — not every wake-word
-file out there. The aim is "household member taps Settings, picks
-between four options that we trust." Hand-rolled custom models still
-work: set `JASPER_WAKE_MODEL=/abs/path/to/foo.onnx` directly in
-`/etc/jasper/jasper.env`, and the wake daemon will load it. The
-wizard surfaces such hand-rolled paths with a `Custom` row so the
-operator's choice isn't silently overwritten.
+A hand-set `JASPER_WAKE_MODEL=/abs/path/to/foo.onnx` in `/etc/jasper/jasper.env`
+still loads; the wizard shows it as a `Custom` row so it is never silently
+overwritten.
 
-Adding a model:
-  1. Drop a new `WakeModelEntry` below. For openWakeWord-stock names
-     like `alexa`, set `bundled=True` and leave `download_url` empty.
-     If the stock model is not already listed in
-     `OPENWAKEWORD_ASSETS`, add its ONNX asset there too.
-  2. For external `.onnx` files, set `download_url` to a raw URL +
-     `download_sha256` to the expected SHA-256, and `model` to the
-     absolute path under `/var/lib/jasper/wake/`. install.sh will
-     pull and verify it idempotently on the next deploy.
-  3. Re-run `bash scripts/deploy-to-pi.sh` to install the new model
-     on existing speakers. Existing households' active selections are
-     preserved (the wizard only writes `wake_model.env` when the user
-     picks something).
+Adding a model: add a `WakeModelEntry`. A stock name (`alexa`) sets
+`bundled=True` with no `download_url`, and needs its ONNX asset in
+`OPENWAKEWORD_ASSETS`. An external `.onnx` sets `download_url`,
+`download_sha256` and `model` to the absolute path under
+`/var/lib/jasper/wake/`; install.sh fetches and verifies it on the next deploy.
 """
 from __future__ import annotations
 

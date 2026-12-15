@@ -4,46 +4,25 @@
 
 """/sound/pair/ — the "Stereo pair" surface: directory + wake-response toggle.
 
-Discovery browses the ALWAYS-ON `_jasper-control._tcp` mDNS service
-(advertised unconditionally by deploy/avahi/jasper-control.service) — NOT
-the wake-peering-gated `_jasper-peer._udp`, which only exists when
-JASPER_PEERING=on. So the directory lists every speaker regardless of
-whether wake-peering is enabled. :mod:`jasper.web.rooms_peers` owns that
-browse and every cross-speaker control call this module fans out.
+Discovery browses the ALWAYS-ON `_jasper-control._tcp` mDNS service (advertised
+by deploy/avahi/jasper-control.service), NOT the wake-peering-gated
+`_jasper-peer._udp`, which only exists when JASPER_PEERING=on.
+:mod:`jasper.web.rooms_peers` owns that browse and every cross-speaker control
+call this module fans out.
 
-Room is NOT edited here: the speaker-identity home (/speaker/) owns name +
-room; this page only reads identity and links there.
+Room is NOT edited here: the speaker-identity home (/speaker/) owns name and
+room. POST /peering read-modify-writes /var/lib/jasper/peering.env, reusing
+jasper.peering.config's readers/constants so the env parse contract keeps one
+owner.
 
-POST /peering read-modify-writes /var/lib/jasper/peering.env, REUSING
-jasper.peering.config's readers/constants so the env parse contract keeps
-one owner.
+The page renders client-side (`/assets/rooms/js/main.js` fetches /rooms.json on
+load and every 7 s). Every peer field is mDNS-provided (untrusted), so this
+server interpolates none of the discovered data. Every POST is CSRF-verified.
 
-The page renders client-side: the body is a single `#app` mount point plus
-the ES module at /assets/rooms/js/main.js, which fetches /rooms.json on load
-and every 7 s. Every peer field is mDNS-provided (untrusted), so this server
-interpolates none of the discovered data.
-
-URL surface (after nginx strips the /sound/pair/ prefix); every POST is
-CSRF-verified:
-  GET  /            page render (mount point + ES module)
-  GET  /rooms.json  the directory + self status incl. the wake-response
-                    `peering` block
-  POST /peering     write the wake-response state into peering.env +
-                    restart voice/control
-  POST /bond        form a stereo pair from {peer_addr}; the server mints a
-                    bond id, builds the member plan, then fans the grouping
-                    config out SERVER-side to each member's jasper-control.
-                    Before any write, every enabled member must return
-                    readiness.allowed=true from lightweight GET /grouping;
-                    POST /grouping/set rechecks the same target-side guard.
-                    Advanced callers may still post a full {members:[...]}
-                    body for same-bond edits.
-  POST /unbond      dissolve this speaker's bond: disable self + every
-                    sibling sharing this bond_id
-  POST /swap        exchange a 2-speaker pair's left/right channels; roles
-                    and bond untouched
-  POST /trim        set the pair balance absolutely (target=pair,
-                    balance_db)
+POST /bond mints a bond id, builds the member plan, then fans the grouping
+config out SERVER-side to each member's jasper-control. Before any write, every
+enabled member must return readiness.allowed=true from lightweight
+GET /grouping; POST /grouping/set rechecks the same target-side guard.
 """
 from __future__ import annotations
 

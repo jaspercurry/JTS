@@ -4,43 +4,21 @@
 
 """Transit configuration wizard at /assistant/transit/.
 
-UX (single page):
+The home location is read from `weather.env`, which the weather wizard at
+/assistant/weather/ owns; this page shows it and links there. One card per
+provider whose bounding box covers it. The bus card stays locked until the user
+pastes a BusTime API key (the stops-lookup endpoint itself requires one).
 
-  1. Home location — read from `weather.env`, which the weather wizard
-     at /assistant/weather/ owns. This page shows it and links there to
-     change it.
+All transit env vars live in `/var/lib/jasper/transit.env` at mode 0640. The
+jasper-voice unit sources it AFTER `/etc/jasper/jasper.env`, so wizard-written
+values win (same pattern as `voice_provider.env` and `wake_model.env`).
 
-  2. One card per provider whose bounding box covers the home
-     location. The subway card is keyless and renders
-     nearest stops immediately. The bus card is locked until the user
-     pastes a BusTime API key — that's a hard prerequisite (the
-     stops-lookup endpoint itself requires a key), so the locked card
-     shows ONLY a register link + key input.
-
-  3. Advanced — collapsed `<details>` with raw stop-ID / line / route
-     inputs for power users and recovery from a misconfigured save.
-
-Persistence: all transit env vars live in `/var/lib/jasper/transit.env`
-at mode 0640. The systemd unit for jasper-voice sources this file
-AFTER `/etc/jasper/jasper.env`, so wizard-written values win — same
-pattern as `voice_provider.env` and `wake_model.env`.
-
-Modularity: `jasper.transit.REGISTRY` owns the provider registry and
-`jasper.transit.__init__` owns the provider contribution checklist. The
-on/off switch for transit is the tool pack at `/tools/` (ADR-0459).
-
-Restart: every successful save kicks `systemctl restart jasper-voice`
-(non-blocking, see `control.service_restart.restart_voice_daemon`). The transit tools
-re-register on the daemon's next boot based on the new env values.
-
-URL surface (after nginx strips /assistant/transit/):
-  GET  /             page render
-  POST /save        persist picks; restart voice; redirects back
-  POST /clear        wipe transit config; restart voice; redirects back
-
-Page rendering — the canonical page shell, address section, and
-provider cards — lives in jasper/web/transit_page.py; this module owns
-the handler, routes, and save logic.
+`jasper.transit.REGISTRY` owns the provider registry and
+`jasper.transit.__init__` the provider contribution checklist; the on/off
+switch for transit is the tool pack at `/tools/` (ADR-0459). Every successful
+save restarts jasper-voice (non-blocking, see
+`control.service_restart.restart_voice_daemon`); the transit tools re-register
+on its next boot. Page rendering lives in jasper/web/transit_page.py.
 """
 from __future__ import annotations
 

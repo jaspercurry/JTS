@@ -5,13 +5,6 @@
 """``jasper-doctor``'s operator surface: argument parsing, the cfg the checks
 run against, the ANSI report and the JSON report the /system dashboard reads.
 
-Usage:
-    sudo /opt/jasper/.venv/bin/jasper-doctor             # cheap: published state
-    sudo /opt/jasper/.venv/bin/jasper-doctor --probe     # + ALSA/journal/import probes
-    sudo /opt/jasper/.venv/bin/jasper-doctor --core      # post-deploy subset
-    sudo /opt/jasper/.venv/bin/jasper-doctor --only network  # one module
-    sudo /opt/jasper/.venv/bin/jasper-doctor --all       # ok/skipped rows too
-
 The doctor reads ``/etc/jasper/jasper.env`` and (if present)
 ``/var/lib/jasper/voice_provider.env`` itself. Exit 0 if all critical
 checks pass, 1 otherwise."""

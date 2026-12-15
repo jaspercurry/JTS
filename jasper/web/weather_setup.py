@@ -4,19 +4,14 @@
 
 """Home location and weather units wizard at /assistant/weather/.
 
-This page is the only writer of the speaker's home location
-(/var/lib/jasper/weather.env, read via ``location_state.parse_home_location``).
-Bare weather questions, the transit page's nearby stops, and the travel-time
-origin use it. Questions that name a city/place are resolved dynamically by
-jasper.service_state.weather through Open-Meteo geocoding.
+The only writer of the speaker's home location (/var/lib/jasper/weather.env,
+read via ``location_state.parse_home_location``). Bare weather questions, the
+transit page's nearby stops and the travel-time origin use it; questions that
+name a place are resolved by jasper.service_state.weather through Open-Meteo
+geocoding.
 
-It stores rounded coordinates plus a display label; the raw address typed
-into the form is never persisted.
-
-The page renders through ``canonical_page`` with page-specific CSS in
-``/assets/weather/weather.css``. It is a plain server-rendered
-request/response form; its only client behaviour is the shared
-data-confirm guard on the Clear form (assets/weather/js/main.js).
+It stores rounded coordinates plus a display label; the raw address typed into
+the form is never persisted.
 """
 from __future__ import annotations
 

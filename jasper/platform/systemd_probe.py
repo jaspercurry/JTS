@@ -4,17 +4,14 @@
 
 """Read-side ``systemctl`` probes: the one place that asks whether a unit runs.
 
-The WRITE side — verbs, the polkit roster, transition timeouts — belongs to
-:mod:`jasper.control.restart_broker`; ``systemctl show`` records and single
-properties (``LoadState``, ``ActiveState``, ``ExecStart``, ...) belong to
-:mod:`jasper.platform.service_units`. This module owns the ``is-active`` /
-``is-enabled`` / ``is-failed`` reads: :func:`unit_state` for one unit,
-:func:`unit_states` for a batch, and :func:`async_unit_probe` on an event loop.
-Classifiers interpret the word systemd printed.
+The WRITE side (verbs, polkit roster, transition timeouts) belongs to
+:mod:`jasper.control.restart_broker`; ``systemctl show`` records and
+properties belong to :mod:`jasper.platform.service_units`. This module owns the
+``is-active`` / ``is-enabled`` / ``is-failed`` reads.
 
-Callers keep their own semantics by parameter rather than by a private copy:
-``timeout`` is theirs, and ``activating_is_live`` picks the verdict a
-``Type=oneshot`` still running its foreground command gets.
+Callers keep their own semantics by parameter: ``timeout`` is theirs, and
+``activating_is_live`` picks the verdict a ``Type=oneshot`` still running its
+foreground command gets.
 """
 from __future__ import annotations
 

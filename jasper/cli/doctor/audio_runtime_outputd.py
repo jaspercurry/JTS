@@ -13,14 +13,12 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from ...audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.platform.json_fields import finite_float
-from ...platform.status_socket import (
-    OUTPUTD_STATUS_SOCKET,
-    outputd_backend,
-    work_loop_progress,
-)
+from ...platform.status_socket import OUTPUTD_STATUS_SOCKET, outputd_backend, work_loop_progress
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
@@ -30,6 +28,9 @@ from ._shared import (
 )
 from .audio_runtime_fanin import ASOUND_CONF_PATH, asound_pcm_block
 from jasper.platform.service_units import OUTPUTD_SERVICE
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdDac, OutputdStatus
 
 REASON_OUTPUTD_UNIT_MISSING = "outputd_unit_missing"
 REASON_OUTPUTD_UNIT_NOT_ENABLED = "outputd_unit_not_enabled"
@@ -100,7 +101,7 @@ _OUTPUTD_XRUN_RATE_WARN_PER_HOUR = 6.0
 _OUTPUTD_XRUN_RECENT_AGE_MS = 300_000  # 5 minutes
 
 
-def _outputd_xrun_rate_warning(dac: dict[str, object]) -> str | None:
+def _outputd_xrun_rate_warning(dac: OutputdDac) -> str | None:
     if not isinstance(dac, dict):
         return None
     rate = finite_float(dac.get("xrun_rate_per_hour"))
@@ -114,7 +115,7 @@ def _outputd_xrun_rate_warning(dac: dict[str, object]) -> str | None:
 
 
 def _outputd_dual_apple_health(
-    data: dict[str, object],
+    data: OutputdStatus,
     *,
     sink_mode: object,
     active_single_alsa: bool,
@@ -161,7 +162,7 @@ def _outputd_dual_apple_health(
     return active_detail, dual_detail, dual_warning
 
 
-def _outputd_status_payload() -> dict[str, object] | CheckResult:
+def _outputd_status_payload() -> OutputdStatus | CheckResult:
     """The STATUS reply, or the row for a daemon that was not observed."""
     status = evidence.outputd_status()
     if status.unreachable:
@@ -183,7 +184,7 @@ def _outputd_status_payload() -> dict[str, object] | CheckResult:
     return status.payload
 
 
-def _outputd_content_bridge_detail(data: dict[str, object]) -> str:
+def _outputd_content_bridge_detail(data: OutputdStatus) -> str:
     """Report outputd's resolved content source (``direct`` or ``shm_ring``)."""
     bridge = data.get("content_bridge")
     if not isinstance(bridge, dict):
@@ -195,7 +196,7 @@ def _outputd_content_bridge_detail(data: dict[str, object]) -> str:
 
 
 def _outputd_buffer_health(
-    data: dict[str, object],
+    data: OutputdStatus,
     content: dict[str, object],
     *,
     content_hop: str,
@@ -337,9 +338,9 @@ def _transport_route_remedy() -> str:
 
 
 def _outputd_transport_health(
-    data: dict[str, object],
+    data: OutputdStatus,
     content: dict[str, object],
-    dac: dict[str, object],
+    dac: OutputdDac,
     *,
     outputd_env: dict[str, str],
     sink_mode: object,
@@ -710,9 +711,11 @@ def check_aec_clock_drift() -> CheckResult:
     if evidence.unit_state(OUTPUTD_SERVICE) is None:
         return systemctl_unavailable_result(label)
     # A unit or STATUS fault fails check_outputd_service, which this row needs.
-    data = evidence.outputd_status().payload or {}
-    reference_outputs_raw = data.get("reference_outputs")
-    reference_outputs = reference_outputs_raw if isinstance(reference_outputs_raw, dict) else {}
+    data = evidence.outputd_status().payload
+    reference_outputs_raw = data.get("reference_outputs") if data else None
+    reference_outputs: Mapping[str, Any] = (
+        reference_outputs_raw if isinstance(reference_outputs_raw, dict) else {}
+    )
     if reference_outputs.get("chip_ref_pcm") is None:
         return CheckResult(
             label,

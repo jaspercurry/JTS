@@ -4,28 +4,20 @@
 
 """Entry point for the jasper-web systemd unit.
 
-Starts the setup wizards for this install profile in a single process —
-one ThreadingHTTPServer per nginx route. They share /var/lib/jasper as
-their persistence volume and route restarts through jasper-control's
-restart broker when something changes, so colocating them costs nothing
-extra and saves a separate systemd unit per wizard. Which wizards a tier
-hosts is derived from that tier's ``Capability`` grants, never from its
-name — see ``WizardSpec.requires``.
+Starts the setup wizards for this install profile in a single process, one
+ThreadingHTTPServer per nginx route, sharing /var/lib/jasper and routing
+restarts through jasper-control's restart broker. Which wizards a tier hosts is
+derived from that tier's ``Capability`` grants, never from its name (see
+``WizardSpec.requires``).
 
-Socket activation:
-  When started by `jasper-web.socket` (systemd), the listening sockets
-  for all ports are handed to us via LISTEN_FDS at process start.
-  We adopt them by matching `getsockname()` port → wizard. After 10 min
-  of no incoming requests on any wizard, the process exits cleanly and
-  systemd's .socket goes back to listening — saving ~60-90 MB Pss when
-  no one's using a setup page. Falls back to direct bind when launched
-  directly (e.g. for dev/testing).
+When started by `jasper-web.socket`, the listening sockets arrive via
+LISTEN_FDS and are matched to wizards by `getsockname()` port; after 10 min
+without a request on any wizard the process exits and the .socket resumes
+listening (~60-90 MB Pss saved). It binds directly when launched by hand.
 
-If any server fails to bind (port collision, permission), the process
-exits non-zero so systemd restarts the unit. We don't try to keep some
-servers alive while one is down — the user-visible symptom of a
-partial start would be a 502 on the broken page, which is more
-confusing than 'the whole settings host is restarting'.
+If any server fails to bind, the process exits non-zero so systemd restarts the
+unit. A partial start would show a 502 on the broken page, more confusing than
+the whole settings host restarting.
 """
 from __future__ import annotations
 

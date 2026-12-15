@@ -2,32 +2,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Routes Spotify commands to the right account.
+"""Routes Spotify commands to the right household account.
 
-Decides which household member's spotipy client should handle a given
-voice command. There are two distinct resolution paths because the
-signals available are different:
+- **Transport commands** (next/prev/pause/resume) use
+  `resolve_for_transport(client_name, mpris_title)`: each account's Spotify
+  `current_playback.item.name` is cross-referenced against shairport's MPRIS
+  `xesam:title`, and the command goes to whoever is playing the same song.
+- **Cold-start commands** (`spotify_play "X"`) use `active()`: no track is in
+  flight, so fall back to is_playing across configured accounts, then to the
+  default account.
 
-  - **Transport commands** (next/prev/pause/resume) — use
-    `resolve_for_transport(client_name, mpris_title)`. AirPlay is
-    pushing a track right now; we cross-reference each account's
-    Spotify `current_playback.item.name` against shairport's
-    MPRIS `xesam:title` and route to whoever's playing the same
-    song. This is robust to device renames, multi-device users,
-    and "the person playing isn't the speaker owner" — none of
-    which the old ClientName-pattern model handled well.
-
-  - **Cold-start commands** (`spotify_play "X"`) — use `active()`.
-    No track is in flight to cross-reference, so we fall back to
-    is_playing across configured accounts, then to the default
-    account. This is the "speaker owner says 'play Beyoncé' from
-    silence" case.
-
-The session cache on `resolve_for_transport` means repeated
-transport commands during the same AirPlay session and same track
-hit a dict lookup, not the Spotify Web API. Re-resolution is forced
-on track change (mpris_title differs), sender change (client_name
-differs), or 1h TTL.
+`resolve_for_transport` caches per AirPlay session and track; re-resolution is
+forced on track change (mpris_title), sender change (client_name) or 1h TTL.
 """
 from __future__ import annotations
 

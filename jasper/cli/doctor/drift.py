@@ -5,18 +5,13 @@
 """jasper-doctor check — installed-settings drift.
 
 One table-driven row for the facts ``install.sh`` puts in place and the
-kernel, systemd or the filesystem then reports back: live OOM scores, unit
-enablement, vm sysctls, MGLRU, zram sizing, the memory cgroup boot argument,
-journald persistence, and the state dir's group-write modes. A source names
-every fact whose live value disagrees; the row is ``ok`` when none did, and
-otherwise lists the drifted facts in ``evidence`` with a ``remedy``. Drift is
-``warn`` unless a fact marks itself ``fail`` (ADR-0488 decision 8).
+kernel, systemd or the filesystem then reports back. It is ``ok`` when no fact
+disagrees; drift is ``warn`` unless a fact marks itself ``fail`` (ADR-0488
+decision 8).
 
-A fact that does not exist on this box is not drift and is not counted: a
-profile that never installs a unit (a streambox omits the voice/AEC stack),
-a kernel that does not expose a knob, and a host with no systemd all skip.
-
-A unit's OOM score is owned by its unit file (ADR-0487); the zram target by
+A fact that does not exist on this box (a unit the profile never installs, a
+knob the kernel does not expose, no systemd) is skipped, not drift. A unit's
+OOM score is owned by its unit file (ADR-0487); the zram target by
 ``jasper/platform/memory_policy.py``.
 """
 from __future__ import annotations

@@ -5,29 +5,19 @@
 """Smart Spotify-target resolver: decides which device_id to send
 start_playback to, and what (if anything) needs to stop first.
 
-Three real-world cases:
+- Spotify is being AirPlayed from a phone to the Pi (renderer aplactive=1 and
+  the AirPlay and Spotify tracks match by title): target the active Spotify
+  device (the phone), so the song change rides the existing AirPlay stream and
+  the phone's hardware volume buttons keep working.
+- AirPlaying NON-Spotify, or Bluetooth A2DP active: stop that source first,
+  then start librespot on the Pi. A voice command is an exclusive override,
+  never two streams at once.
+- Nothing playing on the Pi: start librespot.
 
-1. User is currently AirPlaying Spotify from their phone to the Pi:
-   the renderer reports aplactive=1; currentsong has the AirPlay
-   metadata; Spotify Web API also reports something is_playing. If
-   the AirPlay track and the Spotify track match (by title),
-   the AirPlay session IS Spotify — target the active Spotify device
-   (the phone) so the song change rides the existing AirPlay stream.
-   The user's iPhone hardware volume buttons keep working.
-
-2. User is AirPlaying NON-Spotify (Apple Music, YouTube, podcast)
-   or has Bluetooth A2DP active: stop that source first, then start
-   librespot on the Pi. Voice command is an exclusive override —
-   never two streams at once.
-
-3. Nothing is playing on the Pi: start librespot. Plain case.
-
-The matcher in `_match_track` is conservative but title-only: Spotify
-and AirPlay often disagree on artist strings for collaborations,
-remasters, or "Various Artists" compilations. A Spotify session paused
-on the user's laptop (with the same song that's shown by AirPlay
-coincidentally) can't fool it as long as Spotify reports
-`is_playing=False` for that laptop session.
+`_match_track` is deliberately conservative and title-only: Spotify and AirPlay
+often disagree on artist strings (collaborations, remasters, "Various
+Artists"). A Spotify session paused on a laptop cannot fool it as long as
+Spotify reports `is_playing=False` for that session.
 """
 from __future__ import annotations
 
