@@ -21,7 +21,7 @@ from collections.abc import Callable
 from typing import Any
 
 from jasper.camilla.client import CamillaController
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CAMILLA_PORT,
     read_camilla_devices_config,
 )

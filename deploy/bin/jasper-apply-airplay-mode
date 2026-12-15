@@ -183,7 +183,7 @@ camilla_config_path() {
 # order, "|"-joined on one line; a key the block never sets prints as an
 # empty field.
 #
-# Deliberately NOT converged onto jasper.dsp_control.camilla_config_contract's
+# Deliberately NOT converged onto jasper.camilla.config_contract's
 # parse_camilla_devices_config (the repo's richer Camilla YAML reader).
 # Several helpers below are already python-free like this one, but this
 # is the one python-free reader on the HARD-REQUIRED path: missing

@@ -311,7 +311,7 @@ async def test_a_controller_without_the_raw_api_keeps_its_duck(tmp_path, monkeyp
 
 async def test_a_rollback_never_reuses_the_quiet_write(tmp_path, monkeypatch):
     """``apply_dsp_config`` reuses ``load_config`` to roll back; that loads a file."""
-    from jasper.dsp_control.dsp_apply import DspApplyError
+    from jasper.camilla.apply import DspApplyError
 
     current = _running_at(tmp_path)
     cam = _RecordingCamilla(

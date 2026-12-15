@@ -9,7 +9,7 @@ defaults to build and inspect CamillaDSP YAML without pulling NumPy/SciPy
 into the combined ``jasper-web`` process.
 
 Vocabulary only. Resolution that reads hardware, the environment or the lab
-override artifact lives above, in :mod:`jasper.dsp_control.camilla_latency`.
+override artifact lives above, in :mod:`jasper.camilla.latency`.
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ def resolve_enable_rate_adjust(playback_device: str | None) -> bool:
 
     A property of the SINK, never of the graph's role. False for ``None``, the
     clockless ``File`` sink
-    :func:`~jasper.dsp_control.camilla_latency.resolve_camilla_latency_for_devices` reads
+    :func:`~jasper.camilla.latency.resolve_camilla_latency_for_devices` reads
     the same way, because it has no output clock to follow. False for a ring
     PCM (:data:`~jasper.dsp_control.fanin_coupling.RING_PCM_DEVICES`) because it is an
     ioplug: alsa-lib reports card -1 for every ioplug, so CamillaDSP builds no

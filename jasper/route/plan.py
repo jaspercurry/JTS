@@ -57,7 +57,7 @@ from jasper.route.settings import (
     resolve_fanin_int,
     resolve_profile_floor_int,
 )
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CHUNKSIZE,
     DEFAULT_SAMPLE_RATE,
     DEFAULT_TARGET_LEVEL,

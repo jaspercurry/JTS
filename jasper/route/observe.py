@@ -19,7 +19,7 @@ from jasper.route.settings import (
     AUDIO_RUNTIME_OVERRIDE_KEYS,
     outputd_env_buffer_pair_error,
 )
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
     DEFAULT_PLAYBACK_DEVICE,
     read_camilla_devices_config,

@@ -25,8 +25,8 @@ from jasper.camilla.client import (
     crossover_controller,
     primary_controller,
 )
-from jasper.dsp_control.camilla_config_contract import VolumeLimitViolation
-from jasper.dsp_control.dsp_apply import (
+from jasper.camilla.config_contract import VolumeLimitViolation
+from jasper.camilla.apply import (
     CamillaConfigValidationResult,
     DspApplyError,
     ValidationStatus,
@@ -435,7 +435,7 @@ async def test_all_graph_mutations_enter_the_lowest_admission_context(
         sources.append(source)
         yield
 
-    monkeypatch.setattr("jasper.dsp_control.dsp_apply.camilla_graph_mutation", admit)
+    monkeypatch.setattr("jasper.camilla.apply.camilla_graph_mutation", admit)
     candidate = tmp_path / "candidate.yml"
     candidate.write_text(CEILING_GRAPH, encoding="utf-8")
 

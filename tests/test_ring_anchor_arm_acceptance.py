@@ -25,7 +25,7 @@ from jasper.dsp_control.fanin_coupling import (
 # The ALSA active lane a roleful box plays into BEFORE it is armed — the
 # "incoherent endpoint" fixture below. Resolved from the contract rather than
 # spelled, so a rename moves this test with it.
-from jasper.dsp_control.camilla_config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
+from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
 from tests._log_events import event_field_maps
 
 # The canonical saved dual-Apple composite: 4 outputs, left woofer/tweeter on
