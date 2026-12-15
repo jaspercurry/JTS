@@ -20,7 +20,7 @@ EnvironmentFile=/etc/jasper/jasper.env
 # entirely — they only load when someone opens a measurement page.
 ExecStart=/opt/jasper/.venv/bin/jasper-correction-web --host 127.0.0.1 --port 8770
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # Runs as the SHARED wizard identity rather than a dedicated user, because
 # two of its privileged surfaces are keyed on `jasper-web` specifically and

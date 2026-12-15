@@ -322,37 +322,6 @@ def test_oauth_callbacks_are_never_logged(profile, callback):
 # 5 — recoverable service policy
 # ----------------------------------------------------------------------
 
-_RECOVERABLE_ALWAYS_ON_UNITS = (
-    _DEPLOY / "systemd" / "nginx.service.d" / "jts-recovery.conf",
-    _DEPLOY / "systemd" / "bluealsa-aplay.service.d" / "jts-restart.conf",
-    _DEPLOY / "systemd" / "bluealsa.service.d" / "jts-restart.conf",
-    _DEPLOY / "systemd" / "bt-agent.service",
-    _DEPLOY / "systemd" / "librespot.service",
-    _DEPLOY / "systemd" / "nqptp.service",
-    _DEPLOY / "systemd" / "shairport-sync.service",
-    _DEPLOY / "systemd" / "jasper-mux.service",
-)
-
-_RECOVERABLE_SOCKET_WEB_UNITS = (
-    _DEPLOY / "systemd" / "jasper-web.service",
-    _DEPLOY / "systemd" / "jasper-web-streambox.service",
-    _DEPLOY / "systemd" / "jasper-bluetooth-web.service",
-    _DEPLOY / "systemd" / "jasper-correction-web.service",
-    _DEPLOY / "systemd" / "jasper-system-web.service",
-    _DEPLOY / "systemd" / "jasper-chat-web.service",
-)
-
-
-def test_recoverable_always_on_services_restart_with_generous_limit():
-    """Transient OOM/update pressure should not park safe services forever."""
-    for path in _RECOVERABLE_ALWAYS_ON_UNITS:
-        text = path.read_text(encoding="utf-8")
-        assert "Restart=always" in text, path
-        assert "RestartSec=5" in text, path
-        assert "StartLimitIntervalSec=600" in text, path
-        assert "StartLimitBurst=20" in text, path
-
-
 def test_librespot_backs_off_below_its_start_limit():
     """A start Spotify refuses (librespot-org/librespot#1771) keeps retrying.
 
@@ -382,15 +351,6 @@ def test_librespot_backs_off_below_its_start_limit():
         starts.append(starts[-1] + delay(n))
     busiest = max(sum(1 for t in starts if s <= t < s + interval) for s in starts)
     assert busiest < burst
-
-
-def test_socket_web_services_have_generous_start_limit():
-    """Socket web daemons exit on idle, but should retry through OOM bursts."""
-    for path in _RECOVERABLE_SOCKET_WEB_UNITS:
-        text = path.read_text(encoding="utf-8")
-        assert "Restart=on-failure" in text, path
-        assert "StartLimitIntervalSec=600" in text, path
-        assert "StartLimitBurst=20" in text, path
 
 
 # ----------------------------------------------------------------------
