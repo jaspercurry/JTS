@@ -19,7 +19,7 @@ from typing import Any
 
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
-from jasper.platform import ring_header
+from jasper.fanin import ring_header
 from ...output.dac import latency_floor_for
 from jasper.fanin.coupling import RING_SLOT_FRAMES
 from jasper.output.classify import active_dac_profile_id
@@ -767,7 +767,7 @@ def check_ring_reader_stall() -> CheckResult:
     is STALE. Not ``read_seq``-flat — the writer advances ``read_seq`` on the
     absent reader's behalf at demotion, so a ``read_seq`` clause goes false
     exactly when the drops begin. See
-    :class:`jasper.platform.ring_header.RingStallVerdict`.
+    :class:`jasper.fanin.ring_header.RingStallVerdict`.
 
     Judges every ring below and reports per-ring so an operator knows which
     daemon to look at. ``present=False`` keeps absent/idle rings silent, which

@@ -19,7 +19,7 @@ from jasper.fanin.coupling import (
 from jasper.route.ring_wire import resolve_ring_wire
 from jasper.platform.json_fields import JsonFields
 
-from jasper.platform.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
+from jasper.fanin.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
 
 from ..profile import ActiveSpeakerConfigError
 

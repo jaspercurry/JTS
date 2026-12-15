@@ -4,7 +4,7 @@
 
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
-from jasper.platform.ring_header import MAX_RING_CHANNELS
+from jasper.fanin.ring_header import MAX_RING_CHANNELS
 from jasper.fanin.coupling import RING_SLOT_FRAMES
 from tests.ring_abi import ring_abi
 

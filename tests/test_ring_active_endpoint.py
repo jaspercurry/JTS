@@ -16,7 +16,7 @@ import pytest
 
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
-from jasper.platform import ring_header
+from jasper.fanin import ring_header
 from jasper.platform.env_file import read_env_file
 
 from tests.active_speaker_fixtures import _active_group, _subwoofer_topology as subwoofer_topology

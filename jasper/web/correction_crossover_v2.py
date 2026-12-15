@@ -10,7 +10,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused, 
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
-from jasper.platform.route_health import snapshot_route_health
+from jasper.fanin.route_health import snapshot_route_health
 
 from jasper.active_speaker.crossover_v2.position_gate import PositionGate
 

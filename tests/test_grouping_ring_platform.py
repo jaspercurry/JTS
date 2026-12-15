@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from jasper.fanin import ring_conf
-from jasper.platform import ring_header
+from jasper.fanin import ring_header
 from jasper.cli.doctor import audio_runtime_ring
 from jasper.fanin.coupling import RING_SLOT_FRAMES
 from jasper.multiroom.config import GroupingConfig

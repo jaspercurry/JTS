@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from jasper.platform.route_health import (
+from jasper.fanin.route_health import (
     TAKE_FAULT_COUNTER_PATHS,
     TAKE_FAULT_COUNTER_SUFFIXES,
 )
