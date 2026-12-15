@@ -388,7 +388,7 @@ def test_capture_disable_stops_future_capture_without_clearing_rows(
             "future command",
             "future answer",
             session_id=wl._turns.session_id,
-            mic_muted=wl._mic_muted,
+            mic_muted=wl.input_gate.mic_muted,
         )
         assert len(store.recent(10)) == 2
     finally:

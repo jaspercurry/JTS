@@ -382,7 +382,7 @@ def test_capture_gap_resets_wake_history_and_reports_input_age():
     rt = wl._wake_legs.on
     rt.detector.reset = Mock()
     rt.capture_ring.append(b"old")
-    wl._pre_roll.append(b"old")
+    wl.input_gate.pre_roll.append(b"old")
     wl._turns.input.speech.run_started_at = time.monotonic()
     wl._turns.input.speech.signalled = True
     rt.mic = SimpleNamespace(
@@ -394,7 +394,7 @@ def test_capture_gap_resets_wake_history_and_reports_input_age():
 
     assert gap
     rt.detector.reset.assert_called_once()
-    assert not rt.capture_ring and not wl._pre_roll
+    assert not rt.capture_ring and not wl.input_gate.pre_roll
     assert wl._turns.input.speech.run_started_at == 0.0
     assert not wl._turns.input.speech.signalled
     status = wl.session_status()["input_audio"]
@@ -456,13 +456,13 @@ async def test_acquire_drain_failure_releases_started_resources(monkeypatch, pat
     wl._drain_acquire_audio = fail_drain
     turn.release = release
     if path == "wake":
-        wl._acquiring = True
+        wl.input_gate.acquiring = True
         starting = wl._arbitrate_acquire_drain(
             score=0.9, rms_dbfs=-30.0, spend_allowed=True,
             conn_paused=False, can_serve=True,
         )
     else:
-        starting = wl.manual_session_start()
+        starting = wl.manual_sessions.start()
     task = asyncio.create_task(starting)
     try:
         await wait_signalled(release_started, "failed startup provider release", producer=task)
@@ -489,7 +489,7 @@ async def test_acquire_drain_failure_releases_started_resources(monkeypatch, pat
         assert not wl._output_gate.is_active
         assert wl._turns.turn is None
         assert not wl._turns.bg_tasks
-        assert not wl._acquiring
+        assert not wl.input_gate.acquiring
         assert wl._push_to_talk.active_source is None
         assert wl._assistant_output.listening_chirp.await_count == 1
         if path == "wake":

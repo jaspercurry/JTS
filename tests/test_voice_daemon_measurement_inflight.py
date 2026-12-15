@@ -282,7 +282,7 @@ def _assert_turn_released(wl: WakeLoop, gate: _SpyGate) -> None:
     assert wl._turns.bg_tasks == set()
     assert wl._turns.state is State.WAKE
     assert wl._push_to_talk.active_source is None
-    assert wl._acquiring is False
+    assert wl.input_gate.acquiring is False
 
 
 async def _cancel_through_remote_duck(
@@ -1217,7 +1217,7 @@ async def test_cancelled_listening_feedback_prepare_owns_cleanup(
 
         wl._wake_late_cancelled = lambda *_args: False
         wl._peering.arbitrate = win_arbitration
-        wl._acquiring = True
+        wl.input_gate.acquiring = True
         beginning = asyncio.create_task(wl._arbitrate_acquire_drain(
             score=0.9,
             rms_dbfs=-30.0,
@@ -1226,7 +1226,7 @@ async def test_cancelled_listening_feedback_prepare_owns_cleanup(
             can_serve=True,
         ))
     else:
-        beginning = asyncio.create_task(wl.manual_session_start())
+        beginning = asyncio.create_task(wl.manual_sessions.start())
 
     await wait_signalled(prepare.started, f"{path} loudness preparation", producer=beginning)
     await wait_signalled(acquire_started, "parallel provider acquisition", producer=beginning)
@@ -1390,7 +1390,7 @@ async def test_failed_begin_cleanup_runs_every_phase_after_phase_failure(
     wl._turns.bg_tasks = {asyncio.create_task(asyncio.sleep(60))}
     wl._turns._bg_end_scheduled = True
     wl._push_to_talk.active_source = "test_remote"
-    wl._acquiring = True
+    wl.input_gate.acquiring = True
     wl._turns.state = State.SESSION
     wl._wake_legs.refractory_until = -1.0
     wl._turns.begin_inner = failed_inner

@@ -192,7 +192,7 @@ async def test_delayed_acquire_preserves_audio_captured_before_hold_cap():
     cap = wl._push_to_talk.input_cap_sec(wl._cfg.idle_timeout_sec)
     wl._turns.input.started_at = asyncio.get_running_loop().time() - (cap + 1.0)
     for elapsed in (0.08, 0.16, cap - 0.08):
-        wl._acquire_buffer.append(silent_frame(), wl._turns.input.started_at + elapsed)
+        wl.input_gate.acquire_buffer.append(silent_frame(), wl._turns.input.started_at + elapsed)
 
     await wl._drain_acquire_audio()
 
@@ -296,7 +296,7 @@ async def test_acquire_drain_skips_the_vad_pass_on_a_button_turn():
     wl._vad = _SilentVad(score=1.0)
     wl._turns.input.started_at = asyncio.get_running_loop().time() - 1.0
     for index in range(4):
-        wl._acquire_buffer.append(
+        wl.input_gate.acquire_buffer.append(
             silent_frame(), wl._turns.input.started_at + (index + 1) * 0.08,
         )
     wl._turns.input.manual = True
@@ -316,7 +316,7 @@ async def test_acquire_drain_still_scores_on_a_wake_turn():
     wl._vad = _SilentVad(score=1.0)
     wl._turns.input.started_at = asyncio.get_running_loop().time() - 1.0
     for index in range(4):
-        wl._acquire_buffer.append(
+        wl.input_gate.acquire_buffer.append(
             silent_frame(), wl._turns.input.started_at + (index + 1) * 0.08,
         )
     wl._turns.input.manual = False
@@ -643,7 +643,7 @@ async def test_a_release_that_carried_no_audio_fails_at_once_and_the_next_press_
     wl._push_to_talk.active_source = "wiim_remote_2"
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        assert await wl.manual_session_end() == "OK"
+        assert await wl.manual_sessions.end() == "OK"
         await wl._handle_session_frame(silent_frame())
         await asyncio.gather(*tuple(wl._fire_and_forget))
         await wl._turns.pending_release
@@ -658,7 +658,7 @@ async def test_a_release_that_carried_no_audio_fails_at_once_and_the_next_press_
         opened.append(kwargs)
 
     wl._begin_turn = begin_turn
-    assert await wl.manual_session_start("wiim_remote_2") == "OK"
+    assert await wl.manual_sessions.start("wiim_remote_2") == "OK"
     assert opened == [{"pre_roll": False, "listening_feedback": True}]
 
 
@@ -668,7 +668,7 @@ async def test_a_release_after_delivered_audio_asks_the_model():
     wl = _session_loop(manual=True)
 
     await wl._handle_session_frame(silent_frame())
-    assert await wl.manual_session_end() == "OK"
+    assert await wl.manual_sessions.end() == "OK"
 
     assert wl._turns.turn.send_audio_calls == 1
     assert wl._turns.turn.end_input_calls == 1

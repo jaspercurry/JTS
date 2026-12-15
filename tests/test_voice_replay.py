@@ -146,7 +146,7 @@ async def test_input_endpoint_adapter_and_output_replay(provider, scenario):
             wl._push_to_talk.active_source = "replay-button"
         prefix = [np.full(MicCapture.OUTPUT_FRAME_SAMPLES, tag, dtype=np.int16)
                   for tag in (101, 102)]
-        wl._pre_roll.extend(prefix)
+        wl.input_gate.pre_roll.extend(prefix)
         prior_wire = _wire(provider)
         before_audio, before_closes = _input_events(provider)
         entered, proceed = asyncio.Event(), asyncio.Event()
@@ -161,10 +161,10 @@ async def test_input_endpoint_adapter_and_output_replay(provider, scenario):
         begin = asyncio.create_task(wl._turns.begin_inner())
         await wait_signalled(entered, "replay phase")
         # Mutating the rolling buffer cannot change the prefix frozen before acquisition.
-        wl._pre_roll.clear()
+        wl.input_gate.pre_roll.clear()
         anchor = wl._turns.input.started_at
         for i in range(split):
-            wl._acquire_buffer.append(frames[i], anchor + (i + 1) * (frame_sec + 1e-6))
+            wl.input_gate.acquire_buffer.append(frames[i], anchor + (i + 1) * (frame_sec + 1e-6))
         proceed.set()
         await begin
         provider[1].acquire_turn = acquire
@@ -179,8 +179,8 @@ async def test_input_endpoint_adapter_and_output_replay(provider, scenario):
                     assert not wl._turns.input.ended
             if scenario == "manual":
                 assert not wl._turns.input.ended
-                assert await wl.manual_session_end() == "OK"
-                assert await wl.manual_session_end() == "OK"
+                assert await wl.manual_sessions.end() == "OK"
+                assert await wl.manual_sessions.end() == "OK"
             assert wl._turns.input.speech_seen is (scenario in {"quiet", "pause"})
             audio, closes = _input_events(provider)
             assert closes - before_closes == int(scenario != "no_speech")

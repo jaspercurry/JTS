@@ -149,10 +149,10 @@ async def _trigger_idle_init_connection(
 
 
 async def _trigger_manual_busy(_monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """(d) manual_session_start while a session is already open."""
+    """(d) ManualSessions.start while a session is already open."""
     wl = wake_loop_for_tests()
     wl._turns.state = State.SESSION
-    result = await wl.manual_session_start()
+    result = await wl.manual_sessions.start()
     assert result == "BUSY"
     return []
 

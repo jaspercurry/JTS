@@ -65,7 +65,7 @@ async def test_a_wake_on_the_one_leg_opens_a_turn_for_every_mic_kind(device):
     await wl._handle_wake_frame(_frame())
 
     wl._arbitrate_acquire_drain.assert_called_once()
-    assert wl._acquiring is True
+    assert wl.input_gate.acquiring is True
     assert wl._wake_legs.refractory_until > 0
     wl._wake_legs.on.detector.reset.assert_called_once()
     assert isinstance(wl.session_status()["last_wake_at"], float)

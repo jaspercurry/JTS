@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""manual_session_start must honor the user-deliberate stop-listening
+"""ManualSessions.start must honor the user-deliberate stop-listening
 gates the wake path enforces.
 """
 
@@ -39,7 +39,7 @@ class _SpyCalls:
 
 
 def _make_wake_loop(**collaborators):
-    """A WakeLoop with only the attributes manual_session_start reads
+    """A WakeLoop with only the attributes ManualSessions.start reads
     plus spies on the side effects we assert must NOT fire.
     """
     from jasper.voice.turn_lifecycle import State
@@ -52,10 +52,10 @@ def _make_wake_loop(**collaborators):
     )
     wl = wake_loop_for_tests(**collaborators)
     wl._turns.state = State.WAKE
-    wl._mic_muted = False
+    wl.input_gate.mic_muted = False
     wl._fire_and_forget = set()
     # If a guard is skipped, these would be reached — make them visible.
-    wl._spend_cap = types.SimpleNamespace(allowed=lambda: True)
+    wl.manual_sessions._spend_cap = types.SimpleNamespace(allowed=lambda: True)
     wl._begin_turn = _SpyCalls()
     wl._assistant_output.prepare_loudness = _SpyCalls()
     wl._play_listening_chirp = _SpyCalls()
@@ -80,10 +80,10 @@ async def _drain_refusal_cue(wl) -> None:
 
 async def test_manual_start_refused_when_mic_muted(caplog):
     wl = _make_wake_loop()
-    wl._mic_muted = True
+    wl.input_gate.mic_muted = True
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        result = await wl.manual_session_start()
+        result = await wl.manual_sessions.start()
 
     assert result == "MUTED"
     _assert_no_turn_no_duck(wl)
@@ -95,7 +95,7 @@ async def test_manual_start_refused_when_measurement_active(caplog):
     wl._measurement_active.set()
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        result = await wl.manual_session_start()
+        result = await wl.manual_sessions.start()
 
     assert result == "MEASURING"
     _assert_no_turn_no_duck(wl)
@@ -109,10 +109,10 @@ async def test_manual_start_refused_when_measurement_active(caplog):
 async def test_manual_start_at_the_spend_cap_cues_and_refuses(caplog):
     """A press at the daily cap answers audibly, like the wake path."""
     wl = _make_wake_loop(cues=_SpyCues())
-    wl._spend_cap = types.SimpleNamespace(allowed=lambda: False)
+    wl.manual_sessions._spend_cap = types.SimpleNamespace(allowed=lambda: False)
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        result = await wl.manual_session_start()
+        result = await wl.manual_sessions.start()
 
     assert result == "CAP"
     assert wl._begin_turn.called is False
@@ -150,15 +150,15 @@ async def test_manual_start_refused_when_paused_asks_for_an_early_retry(
     """A press during a real outage still refuses — with a cue, because a
     press that produces nothing is unexplainable — and shortens the
     supervisor's wait (issue #3855)."""
-    from jasper.voice import wake_loop as voice_daemon
+    from jasper.voice import manual_session
 
-    monkeypatch.setattr(voice_daemon, "PAUSED_CONNECTION_WAIT_SEC", 0.2)
+    monkeypatch.setattr(manual_session, "PAUSED_CONNECTION_WAIT_SEC", 0.2)
     conn = _paused_connection(paused_for_sec=99.0)
     wl = _make_wake_loop(connection=conn)
     wl._play_cue = _SpyCalls()
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        assert await wl.manual_session_start() == "PAUSED"
+        assert await wl.manual_sessions.start() == "PAUSED"
 
     _assert_no_turn_no_duck(wl)
     assert conn.nudges == 1
@@ -199,7 +199,7 @@ async def test_manual_start_failure_cues_the_cause(
     )
     wl._begin_turn = _begin_turn_that_fails
 
-    assert await wl.manual_session_start() == "ERROR"
+    assert await wl.manual_sessions.start() == "ERROR"
     await _drain_refusal_cue(wl)
     assert wl._cues.played == [expected_slug]
 
@@ -216,7 +216,7 @@ async def test_manual_start_cleanup_failure_still_cues_the_refusal(caplog):
     wl._turns.cleanup_after_failed_begin = AsyncMock(side_effect=RuntimeError("boom"))
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        assert await wl.manual_session_start() == "ERROR"
+        assert await wl.manual_sessions.start() == "ERROR"
     await _drain_refusal_cue(wl)
 
     assert wl._cues.played == [INTERNAL_ERROR_CUE_SLUG]
@@ -234,9 +234,9 @@ async def test_manual_refusal_cue_does_not_hold_up_the_reply():
             played.set()
             return True
     wl = _make_wake_loop(cues=_SlowCues())
-    wl._spend_cap = types.SimpleNamespace(allowed=lambda: False)
+    wl.manual_sessions._spend_cap = types.SimpleNamespace(allowed=lambda: False)
 
-    assert await wl.manual_session_start() == "CAP"
+    assert await wl.manual_sessions.start() == "CAP"
     assert not played.is_set()
 
     await _drain_refusal_cue(wl)
@@ -246,13 +246,13 @@ async def test_manual_refusal_cue_does_not_hold_up_the_reply():
 async def test_manual_start_waits_out_a_planned_rotation(monkeypatch):
     """A press landing inside a planned session rotation gets its turn
     once the fresh session is up, instead of a dead PAUSED."""
-    from jasper.voice import wake_loop as voice_daemon
+    from jasper.voice import manual_session
 
-    monkeypatch.setattr(voice_daemon, "PAUSED_CONNECTION_WAIT_SEC", 1.2)
+    monkeypatch.setattr(manual_session, "PAUSED_CONNECTION_WAIT_SEC", 1.2)
     wl = _make_wake_loop(connection=_paused_connection(paused_for_sec=0.3))
     wl._play_cue = _SpyCalls()
 
-    assert await wl.manual_session_start() == "OK"
+    assert await wl.manual_sessions.start() == "OK"
 
     assert wl._begin_turn.called is True
     assert wl._play_cue.called is False
@@ -285,7 +285,7 @@ async def test_manual_start_does_not_repeat_begin_owned_cleanup():
     wl._turns.begin_inner = failed_inner
     wl._create_fire_and_forget_task = discard_task
 
-    assert await wl.manual_session_start() == "ERROR"
+    assert await wl.manual_sessions.start() == "ERROR"
     assert cleanup_calls == 1
     assert wl._turns.output_episode is None
     assert not wl._output_gate.is_active
@@ -355,11 +355,11 @@ async def test_measurement_auto_clear_releases_reconcile_guard(monkeypatch):
 
 async def test_manual_start_begins_turn_when_unguarded():
     # Control: with both stop-listening gates clear (and spend/connection
-    # allowed), manual_session_start proceeds normally — proving the new
+    # allowed), ManualSessions.start proceeds normally — proving the new
     # guard is scoped to the muted/measuring conditions only.
     wl = _make_wake_loop()
 
-    result = await wl.manual_session_start()
+    result = await wl.manual_sessions.start()
 
     assert result == "OK"
     assert wl._begin_turn.called is True
@@ -370,7 +370,7 @@ async def test_manual_start_unknown_source_refused_before_side_effects(caplog):
     wl = _make_wake_loop()
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        result = await wl.manual_session_start("missing_remote")
+        result = await wl.manual_sessions.start("missing_remote")
 
     assert result == "UNKNOWN_SOURCE"
     _assert_no_turn_no_duck(wl)
@@ -387,7 +387,7 @@ async def test_manual_start_source_uses_source_audio_without_primary_preroll(
     wl = _make_wake_loop()
     wl._push_to_talk.sources = {"wiim_remote_2": object()}
 
-    result = await wl.manual_session_start("wiim_remote_2")
+    result = await wl.manual_sessions.start("wiim_remote_2")
 
     assert result == "OK"
     assert wl._begin_turn.called is True
@@ -396,7 +396,7 @@ async def test_manual_start_source_uses_source_audio_without_primary_preroll(
         "listening_feedback": True,
     }
     assert wl._push_to_talk.active_source == "wiim_remote_2"
-    assert wl._acquiring is False
+    assert wl.input_gate.acquiring is False
 
 
 async def test_manual_mic_loop_forwards_only_active_source():
@@ -436,9 +436,9 @@ def _ptt_only_wake_loop():
         ),
     )
     wl._turns.state = State.WAKE
-    wl._mic_muted = False
+    wl.input_gate.mic_muted = False
     wl._fire_and_forget = set()
-    wl._spend_cap = types.SimpleNamespace(allowed=lambda: True)
+    wl.manual_sessions._spend_cap = types.SimpleNamespace(allowed=lambda: True)
     wl._begin_turn = _SpyCalls()
     wl._assistant_output.prepare_loudness = _SpyCalls()
     wl._play_listening_chirp = _SpyCalls()
@@ -449,7 +449,7 @@ def _ptt_only_wake_loop():
 async def test_source_less_start_without_a_room_mic_silently_refuses(caplog):
     wl = _ptt_only_wake_loop()
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        result = await wl.manual_session_start()
+        result = await wl.manual_sessions.start()
     assert result == "NO_ROOM_MIC"
     _assert_no_turn_no_duck(wl)
     await _drain_refusal_cue(wl)
@@ -483,7 +483,7 @@ async def test_a_named_hold_opens_a_turn_only_while_its_remote_is_ready(
     wl = _ptt_only_wake_loop()
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        result = await wl.manual_session_start("wiim_remote_2")
+        result = await wl.manual_sessions.start("wiim_remote_2")
     await _drain_refusal_cue(wl)
 
     if not_ready is None:
@@ -540,7 +540,7 @@ async def test_a_press_from_an_unarmed_remote_is_cued_only_if_registered(
     wl = _make_wake_loop(cues=_SpyCues())
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        assert await wl.manual_session_start("wiim_remote_2") == result
+        assert await wl.manual_sessions.start("wiim_remote_2") == result
     await _drain_refusal_cue(wl)
 
     assert wl._begin_turn.called is False
@@ -561,14 +561,14 @@ async def test_source_less_refusal_reads_the_single_derivation():
 
     wl = _ptt_only_wake_loop()
     wl._turns.state = State.SESSION
-    assert await wl.manual_session_start() == "NO_ROOM_MIC"
+    assert await wl.manual_sessions.start() == "NO_ROOM_MIC"
     await _drain_refusal_cue(wl)
 
     wl2 = _ptt_only_wake_loop()
     wl2._turns.state = State.SESSION
     wl2._push_to_talk.only = False
     assert wl2._mic is None  # unchanged: only the derived fact moved
-    assert await wl2.manual_session_start() == "BUSY"
+    assert await wl2.manual_sessions.start() == "BUSY"
     assert wl2._cues.played == []
 
 
@@ -578,9 +578,9 @@ async def test_no_room_mic_outranks_the_transient_gates():
 
     wl = _ptt_only_wake_loop()
     wl._turns.state = State.SESSION
-    wl._mic_muted = True
+    wl.input_gate.mic_muted = True
 
-    assert await wl.manual_session_start() == "NO_ROOM_MIC"
+    assert await wl.manual_sessions.start() == "NO_ROOM_MIC"
     await _drain_refusal_cue(wl)
 
 
@@ -592,7 +592,7 @@ async def test_manual_end_is_idempotent_after_input_already_closed():
     wl._turns.turn = object()
     wl._turns.input.ended = True
 
-    result = await wl.manual_session_end()
+    result = await wl.manual_sessions.end()
 
     assert result == "OK"
 

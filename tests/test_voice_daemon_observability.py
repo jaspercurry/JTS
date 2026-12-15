@@ -227,7 +227,7 @@ async def test_push_to_talk_release_stamps_end_of_input(caplog):
     caplog.set_level(logging.INFO, logger="jasper.voice")
     wl = _timeline_loop(wake=False)
 
-    assert await wl.manual_session_end() == "OK"
+    assert await wl.manual_sessions.end() == "OK"
     await wl._turns.end("test")
 
     assert wl._turns.input.ended is True
@@ -268,7 +268,7 @@ async def test_acquire_drain_stamps_first_audio_before_it_sends():
         )
 
     wl._turns.turn.send_audio = _send_audio
-    wl._acquire_buffer.extend([silent_frame(), silent_frame()])
+    wl.input_gate.acquire_buffer.extend([silent_frame(), silent_frame()])
 
     drained, _ = await wl._drain_acquire_audio()
 

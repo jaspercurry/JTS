@@ -89,10 +89,10 @@ async def test_arbitrate_acquire_drain_aborts_when_mic_muted():
     user just deliberately stopped listening."""
     from jasper.voice.turn_lifecycle import State
     wl = _make_wake_loop(peering_enabled=False)
-    wl._mic_muted = True
+    wl.input_gate.mic_muted = True
     wl._measurement_active = asyncio.Event()
-    wl._acquiring = True  # set by caller (_handle_wake_frame)
-    wl._acquire_buffer = MagicMock()
+    wl.input_gate.acquiring = True  # set by caller (_handle_wake_frame)
+    wl.input_gate.acquire_buffer = MagicMock()
     wl._wake_legs.refractory_until = 0.0
     wl._turns.state = State.WAKE
 
@@ -106,7 +106,7 @@ async def test_arbitrate_acquire_drain_aborts_when_mic_muted():
     )
 
     # finally clause ran cleanly
-    assert wl._acquiring is False
+    assert wl.input_gate.acquiring is False
 
 
 async def test_arbitrate_acquire_drain_aborts_when_measurement_active():
@@ -114,11 +114,11 @@ async def test_arbitrate_acquire_drain_aborts_when_measurement_active():
     'stop listening' signal from an open measurement window."""
     from jasper.voice.turn_lifecycle import State
     wl = _make_wake_loop(peering_enabled=False)
-    wl._mic_muted = False
+    wl.input_gate.mic_muted = False
     wl._measurement_active = asyncio.Event()
     wl._measurement_active.set()
-    wl._acquiring = True
-    wl._acquire_buffer = MagicMock()
+    wl.input_gate.acquiring = True
+    wl.input_gate.acquire_buffer = MagicMock()
     wl._wake_legs.refractory_until = 0.0
     wl._turns.state = State.WAKE
 
@@ -129,4 +129,4 @@ async def test_arbitrate_acquire_drain_aborts_when_measurement_active():
         score=0.8, rms_dbfs=-20.0,
         spend_allowed=True, conn_paused=False, can_serve=True,
     )
-    assert wl._acquiring is False
+    assert wl.input_gate.acquiring is False
