@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.bluetooth.availability import (
+from jasper.local_sources.bluetooth_availability import (
     BLUETOOTH_CONTROL_PLANE_UNIT,
     probe_bluetooth_availability,
 )
