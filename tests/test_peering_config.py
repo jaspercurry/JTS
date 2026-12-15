@@ -90,7 +90,6 @@ def test_mode_parsing(value, expected_mode, tmp_path, monkeypatch):
         ("JASPER_PEERING", "on", "", "enabled", False),
         ("JASPER_PEER_PRIMARY", "1", "0", "primary", False),
         ("JASPER_PEER_PRIMARY", "1", "", "primary", False),
-        ("JASPER_PEER_ROOM", "old-room", "new-room", "room", "new-room"),
         ("JASPER_PEER_ARB_WINDOW_MS", "400", "200", "arb_window_ms", 200),
         ("JASPER_PEER_BREAK_THRESHOLD", "0.9", "0.8", "break_threshold", 0.8),
     ],
@@ -164,17 +163,6 @@ def test_room_default_fallback(tmp_path, monkeypatch):
     assert re.match(r"^[a-z0-9_-]+$", cfg.room), cfg.room
 
 
-def test_room_custom(tmp_path, monkeypatch):
-    _clear_peer_env(monkeypatch)
-    env_file = tmp_path / "peering.env"
-    env_file.write_text("JASPER_PEER_ROOM=living-room\n")
-    cfg = load_config(
-        env_file=str(env_file),
-        peer_id_file=str(tmp_path / "peer_id"),
-    )
-    assert cfg.room == "living-room"
-
-
 def test_primary_off_by_default(tmp_path, monkeypatch):
     _clear_peer_env(monkeypatch)
     cfg = load_config(
@@ -204,13 +192,13 @@ def test_read_state_returns_plain_env_mapping(tmp_path, monkeypatch):
         "JASPER_PEERING=on\n"
         "JASPER_PEER_PRIMARY=1\n"
         "MALFORMED\n"
-        "JASPER_PEER_ROOM=living-room\n",
+        "JASPER_PEER_ARB_WINDOW_MS=250\n",
     )
 
     assert read_state(str(env_file)) == {
         "JASPER_PEERING": "on",
         "JASPER_PEER_PRIMARY": "1",
-        "JASPER_PEER_ROOM": "living-room",
+        "JASPER_PEER_ARB_WINDOW_MS": "250",
     }
 
 
@@ -225,12 +213,12 @@ def test_read_state_uses_canonical_quoted_value_semantics(tmp_path, monkeypatch)
     env_file = tmp_path / "peering.env"
     env_file.write_text(
         'JASPER_PEERING="on"\n'
-        "JASPER_PEER_ROOM='living-room'\n",
+        "JASPER_PEER_ARB_WINDOW_MS='250'\n",
     )
 
     assert read_state(str(env_file)) == {
         "JASPER_PEERING": "on",
-        "JASPER_PEER_ROOM": "living-room",
+        "JASPER_PEER_ARB_WINDOW_MS": "250",
     }
 
 
@@ -241,7 +229,7 @@ def test_missing_keys_use_process_fallback(tmp_path, monkeypatch, file_exists):
     monkeypatch.setenv("JASPER_PEER_PRIMARY", "1")
     env_file = tmp_path / "peering.env"
     if file_exists:
-        env_file.write_text("JASPER_PEER_ROOM=living-room\n")
+        env_file.write_text("JASPER_PEER_ARB_WINDOW_MS=250\n")
     cfg = load_config(
         env_file=str(env_file), peer_id_file=str(tmp_path / "peer_id"),
     )

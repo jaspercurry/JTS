@@ -16,8 +16,8 @@ from jasper.active_speaker.playback_route import (
     active_playback_route_capability,
     resolve_active_playback_device,
 )
-from jasper.audio_hardware import dac
-from jasper.audio_hardware.dac import (
+from jasper.output import dac
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE,
     DUAL_APPLE_USB_C_DAC_4CH,
     HIFIBERRY_DAC8X,

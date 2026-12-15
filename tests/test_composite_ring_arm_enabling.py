@@ -259,7 +259,7 @@ def test_composite_floor_equals_its_children():
     """Both children ARE the Apple dongle, so the composite's floor is the
     measured Apple floor — the same silicon at the same rate, twice. A different
     number here would claim a timing property no dongle was measured at."""
-    from jasper.audio_hardware.dac import (
+    from jasper.output.dac import (
         DUAL_APPLE_USB_C_DAC_4CH,
         latency_floor_for,
     )

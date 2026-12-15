@@ -7,7 +7,7 @@ from __future__ import annotations
 import time
 from datetime import datetime, timezone
 
-from jasper.audio_hardware import dac
+from jasper.output import dac
 from jasper.runtime_config.audio_profile_state import MicProbe
 
 

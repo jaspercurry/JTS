@@ -273,15 +273,13 @@ def test_check_airplay_advert_resolves_verdicts(
 
 
 @pytest.mark.parametrize(
-    "seed_registry,cache_exists",
+    "seed_registry",
     [
-        pytest.param(True, False, id="registered_no_caches"),
-        pytest.param(False, False, id="no_registry_no_legacy_cache"),
+        pytest.param(True, id="registered_no_caches"),
+        pytest.param(False, id="no_registry"),
     ],
 )
-def test_spotify_cache_missing_is_ok(
-    monkeypatch, tmp_path, seed_registry, cache_exists,
-):
+def test_spotify_cache_missing_is_ok(monkeypatch, tmp_path, seed_registry):
     """A configured account with no linked token yet, or no account at
     all, is a setup step remaining — not a fault (ADR-0233)."""
     accounts_path = tmp_path / "accounts.json"
@@ -291,15 +289,11 @@ def test_spotify_cache_missing_is_ok(
                 {"name": "jasper", "cache_path": str(tmp_path / "missing.json")},
             ],
         }))
-    legacy_cache = tmp_path / "legacy-cache"
-    if cache_exists:
-        legacy_cache.write_text("{}")
     cfg = _fresh_cfg(
         monkeypatch,
         GEMINI_API_KEY="AIzaSyTest",
         SPOTIFY_CLIENT_ID="test-client-id",
         JASPER_SPOTIFY_ACCOUNTS_PATH=str(accounts_path),
-        SPOTIFY_CACHE_PATH=str(legacy_cache),
     )
 
     r = renderers.check_spotify_cache(cfg)

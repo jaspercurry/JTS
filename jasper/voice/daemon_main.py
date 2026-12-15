@@ -349,7 +349,6 @@ def _build_router(cfg: Config) -> Router | None:
         client_id=cfg.spotify_client_id,
         redirect_uri=cfg.spotify_redirect_uri,
         accounts_path=cfg.spotify_accounts_path,
-        cache_path=cfg.spotify_cache_path,
     )
     if router is not None and not router.clients:
         log_event(

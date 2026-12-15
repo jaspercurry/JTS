@@ -16,7 +16,7 @@ from jasper.active_speaker import commission_wiring
 from jasper.active_speaker import design_draft
 from jasper.active_speaker import excitation_safety_plan as excitation_safety_plan_mod
 from jasper.active_speaker.tone_plan import load_active_speaker_preset
-from jasper.audio_hardware.dac import HIFIBERRY_DAC8X
+from jasper.output.dac import HIFIBERRY_DAC8X
 from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.audio_routes.output_topology import (
     OUTPUT_TOPOLOGY_KIND,

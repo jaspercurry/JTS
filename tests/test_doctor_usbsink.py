@@ -16,7 +16,7 @@ import pytest
 
 from jasper.service_state import audio_runtime_settings as audio_settings
 from jasper.route import plan as route_plan
-from jasper.audio_hardware.usb_port_role import UsbPortRoleState
+from jasper.output.usb_port_role import UsbPortRoleState
 from jasper.cli.doctor import _evidence, _shared, usbsink
 from jasper.cli.doctor._evidence import evidence
 from jasper.fanin import coupling_auto as _ca

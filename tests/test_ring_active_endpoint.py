@@ -1061,7 +1061,7 @@ def test_the_ring_doctor_checks_are_still_registered():
 
 def test_the_matching_floor_ok_still_names_the_roleful_reason(monkeypatch, tmp_path):
     """jts3's ACTUAL post-R7a case: the floor MATCHES and the box still cannot ring."""
-    from jasper.audio_hardware.dac import latency_floor_for
+    from jasper.output.dac import latency_floor_for
     from jasper.cli.doctor import audio_runtime_ring
 
     assert latency_floor_for("hifiberry_dac8x") is not None
