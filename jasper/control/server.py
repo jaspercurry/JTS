@@ -44,7 +44,7 @@ from . import (
     system_supervisor,
 )
 from jasper.measurement_window import hold as measurement_hold
-from jasper.playback_state.install_profile import (
+from jasper.identity.install_profile import (
     STREAMBOX_INSTALL_PROFILE,
     Capability,
     install_profile_has_capability,

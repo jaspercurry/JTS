@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.playback_state.install_profile import system_capabilities_for_profile
+from jasper.identity.install_profile import system_capabilities_for_profile
 from jasper.net.wifi import CONNECT_NEW_TIMEOUT_CEILING
 from jasper.web.landing import render_landing
 from jasper.web.nav import hub_paths, render_hub

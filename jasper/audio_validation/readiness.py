@@ -21,7 +21,7 @@ from jasper.platform.service_units import (
     OUTPUTD_SERVICE,
     JASPER_VOICE_SERVICE,
 )
-from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 
 
 DEFAULT_CHIP_WAKE_LEGS = ("on",)

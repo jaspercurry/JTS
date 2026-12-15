@@ -42,7 +42,7 @@ from jasper.bluetooth.accessory_request import (
     claim_reconcile_request,
 )
 from jasper.platform.atomic_io import atomic_write_text
-from jasper.playback_state.install_profile import (
+from jasper.identity.install_profile import (
     install_profile_supports_wake_detection,
     read_install_profile,
 )

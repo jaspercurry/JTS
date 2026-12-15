@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 from jasper.platform.atomic_io import atomic_write_text
-from jasper.playback_state.install_profile import (
+from jasper.identity.install_profile import (
     read_install_profile,
     system_capabilities_for_profile,
 )

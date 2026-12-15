@@ -31,7 +31,7 @@ from jasper.platform.doctor_contract import (  # noqa: F401 — re-exported for 
     check_row,
     summarize,
 )
-from jasper.playback_state.install_profile import is_streambox_install_profile, read_install_profile
+from jasper.identity.install_profile import is_streambox_install_profile, read_install_profile
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.service_units import unit_not_running
 

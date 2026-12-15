@@ -28,7 +28,7 @@ from jasper.platform.env_load import (
     load_env_files as _load_env_files,
 )
 from ...identity.reader import resolve_hostname
-from jasper.playback_state.install_profile import (
+from jasper.identity.install_profile import (
     is_streambox_install_profile,
     read_install_profile,
 )

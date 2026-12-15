@@ -32,7 +32,7 @@ from jasper.platform.service_units import (
     SYSTEMCTL_TIMEOUT_SEC, restart_for_change, run_systemctl, stop_for_change,
 )
 from jasper.mics.input_presence import voice_input_absent_marker_path
-from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from jasper.platform.paths import VOICE_PROVIDER_IDS_FILE
 
 
