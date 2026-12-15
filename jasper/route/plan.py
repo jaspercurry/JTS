@@ -57,7 +57,7 @@ from jasper.service_state.audio_runtime_settings import (
     resolve_fanin_int,
     resolve_profile_floor_int,
 )
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CHUNKSIZE,
     DEFAULT_SAMPLE_RATE,
     DEFAULT_TARGET_LEVEL,
@@ -72,7 +72,7 @@ from jasper.platform.env_load import (
     env_file_path,
     read_env_file_state,
 )
-from jasper.fanin.ring_readiness import saved_topology_reader
+from jasper.route.ring_readiness import saved_topology_reader
 from jasper.dsp_control.fanin_coupling import (
     OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     OUTPUTD_CONTENT_BRIDGE_SHM_RING,

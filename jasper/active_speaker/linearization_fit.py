@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Mapping, NamedTuple, Sequence
 import numpy as np
 
 from jasper.audio_measurement.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq, predicted_response
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q
 
 from .branch_chain import branch_chain_peak_db, branch_headroom_db, chain_response

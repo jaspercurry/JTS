@@ -35,7 +35,7 @@ def _isolate_base_jasper_env(tmp_path, monkeypatch):
     jasper_env = tmp_path / "jasper.env"
     jasper_env.write_text("", encoding="utf-8")
     monkeypatch.setattr("jasper.platform.env_load.BASE_ENV_PATH", str(jasper_env))
-    monkeypatch.setattr("jasper.fanin.ring_readiness.BASE_ENV_PATH", str(jasper_env))
+    monkeypatch.setattr("jasper.route.ring_readiness.BASE_ENV_PATH", str(jasper_env))
 
 
 # --------------------------------------------------------------------------

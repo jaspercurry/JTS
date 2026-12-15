@@ -3942,8 +3942,8 @@ def test_parked_write_refuses_a_config_camilladsp_rejects(
     monkeypatch,
 ) -> None:
     """An unloadable parked graph degrades back to BLOCKED, never to a crash loop."""
-    from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
-    import jasper.dsp_control.dsp_apply as dsp_apply_mod
+    from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
+    import jasper.camilla.apply as dsp_apply_mod
 
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"
@@ -4222,7 +4222,7 @@ def test_parked_materialise_is_a_noop_when_the_bytes_already_match(
     monkeypatch,
 ) -> None:
     """n2: no new inode and no `camilladsp --check` subprocess in steady state."""
-    import jasper.dsp_control.dsp_apply as dsp_apply_mod
+    import jasper.camilla.apply as dsp_apply_mod
 
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"

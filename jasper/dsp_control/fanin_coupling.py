@@ -97,7 +97,7 @@ class RingCamillaGeometry(TypedDict):
 # The one geometry of every ring-ended graph: the ACTIVE ring's per-driver graph
 # (``active_emit_devices``) and the flat boot graph
 # (``emit_flat_outputd_cutover_config``) pass it explicitly, and
-# ``camilla_latency.resolve_camilla_latency_for_devices`` resolves it for every
+# ``camilla.latency.resolve_camilla_latency_for_devices`` resolves it for every
 # other graph. Certified together: chunk 128 is one ring slot, queuelimit 1 makes
 # the slot handshake blocking, and rate_adjust is off because that leaves the
 # rate controller nothing to steer.
