@@ -427,7 +427,7 @@ def test_assemble_args_client_names_one_ring_per_shape(
 def test_outputd_grouping_env_active_endpoint_clears_dac_content():
     """An ACTIVE follower disables outputd's dac_content ChannelPick — camilla
     owns the channel-pick + split, so outputd runs its normal active sink."""
-    from jasper.service_state.tts_routing import OUTPUTD_TTS_SOCKET_ENV
+    from jasper.fanin.tts_routing import OUTPUTD_TTS_SOCKET_ENV
 
     active = bonded_grouping_env(_follower(), active_endpoint=True)
     assert DAC_CONTENT_LANE_ENV not in active  # cleared (no dac_content)
@@ -534,7 +534,7 @@ def test_outputd_direct_dac_paths_follow_one_topology_predicate(
         outputd_grouping_env,
         voice_grouping_env,
     )
-    from jasper.service_state.tts_routing import OUTPUTD_TTS_SOCKET_ENV, VOICE_TTS_SOCKET_ENV
+    from jasper.fanin.tts_routing import OUTPUTD_TTS_SOCKET_ENV, VOICE_TTS_SOCKET_ENV
 
     topology_path = tmp_path / "output_topology.json"
     save_output_topology(build_topology(), path=topology_path)

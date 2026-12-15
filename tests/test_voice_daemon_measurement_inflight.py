@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 from jasper.fanin import tts_client as client_mod
-import jasper.runtime.tts_playout as tts_mod
+import jasper.voice.tts_playout as tts_mod
 import jasper.voice.measurement_hold as measurement_hold_mod
 from jasper.cues import AudioCueManager
 from jasper.cues.registry import find
@@ -27,7 +27,7 @@ from jasper.runtime.measurement_window import (
     VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
     _voice_uds_command,
 )
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.control_socket import serve
 from jasper.voice.measurement_hold import (
     MEASUREMENT_AUTOCLEAR_SEC,

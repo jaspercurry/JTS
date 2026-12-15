@@ -16,10 +16,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.runtime import tts_playout
-from jasper.runtime_config.assistant_loudness import UPSAMPLE_2X_CONTEXT, upsample_2x
+from jasper.voice import tts_playout
+from jasper.voice.assistant_loudness import UPSAMPLE_2X_CONTEXT, upsample_2x
 from jasper.fanin.tts_client import TtsStream
-from jasper.runtime.tts_playout import (
+from jasper.voice.tts_playout import (
     _OUTPUTD_AUDIO_FRAME_BYTES,
     _OUTPUTD_MAX_AUDIO_CHUNK_BYTES,
     _SPINE_SCALE,

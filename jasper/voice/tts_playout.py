@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from jasper.runtime_config.assistant_loudness import (
+from jasper.voice.assistant_loudness import (
     AssistantLoudnessProfile,
     AssistantSourceMeter,
     DEFAULT_PROFILE_PATH as ASSISTANT_LOUDNESS_PROFILE_PATH,
@@ -27,7 +27,7 @@ from jasper.runtime_config.assistant_loudness import (
 from jasper.volume.assistant_volume import EffectiveVolumeContext
 from jasper.platform.log_event import log_event
 from jasper.fanin import tts_client
-from jasper.service_state.tts_routing import FANIN_TTS_SOCKET
+from jasper.fanin.tts_routing import FANIN_TTS_SOCKET
 
 logger = logging.getLogger("jasper.tts_playout")
 

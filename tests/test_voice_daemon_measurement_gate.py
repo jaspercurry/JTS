@@ -18,7 +18,7 @@ import numpy as np
 
 import pytest
 
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.audio_buffer import InputFrame
 from jasper.cues.manager import AudioCueManager
 from jasper.service_state.mic_mute_persistence import read_mic_muted, write_mic_muted

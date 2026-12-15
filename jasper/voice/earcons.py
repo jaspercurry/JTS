@@ -16,7 +16,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 
-from jasper.runtime_config.assistant_loudness import (
+from jasper.voice.assistant_loudness import (
     AssistantLoudnessProfile,
     measure_pcm_24k_mono,
 )
