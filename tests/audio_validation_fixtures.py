@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 
 from jasper.audio_hardware import dac
@@ -65,6 +66,7 @@ def _active_chip_inputs() -> dict:
         "bridge_stats": {
             "schema_version": 1,
             "updated_epoch_sec": NOW.timestamp(),
+            "reference_input": {"snapshot_monotonic_ms": time.monotonic() * 1000},
             "counters": {
                 "frames_processed": 42,
                 "ref_starved_frames": 0,
@@ -114,6 +116,7 @@ def _bridge_sample(
     return {
         "schema_version": 1,
         "updated_epoch_sec": NOW.timestamp(),
+        "reference_input": {"snapshot_monotonic_ms": time.monotonic() * 1000},
         "counters": {
             "frames_processed": frames_processed,
             "ref_starved_frames": ref_starved_frames,
