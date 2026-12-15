@@ -176,7 +176,6 @@ def recovery_counts() -> RecoveryCounts | None:
     if not path.exists():
         return RecoveryCounts()
     raw = read_json_mapping(path)
-    values = {key: (raw or {}).get(key) for key in ("parked", "retried", "recovered")}
-    if not all(isinstance(v, int) for v in values.values()):
-        return None
-    return RecoveryCounts(**values)
+    values = [(raw or {}).get(key) for key in ("parked", "retried", "recovered")]
+    counts = [v for v in values if isinstance(v, int)]
+    return RecoveryCounts(*counts) if len(counts) == len(values) else None
