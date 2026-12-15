@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.audio_routes import output_topology_store as ot
+from jasper.output import topology_store as ot
 from types import SimpleNamespace
 
 import pytest
@@ -27,7 +27,7 @@ from jasper.control.transport_eligibility import (
     PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
 )
 from jasper.fanin.coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 
 from tests.active_speaker_fixtures import _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
 from tests.test_composite_ring_arm_enabling import (
@@ -854,7 +854,7 @@ def test_the_active_endpoint_remedy_names_the_overlay_check_only_for_an_unrecogn
 ):
     """#2575: the recorded remedy re-emits onto a ring endpoint and converges
     it — neither step has a DAC to drive while none is RECOGNIZED."""
-    from jasper.audio_routes.output_hardware import OutputHardwareState, write_state
+    from jasper.output.classify import OutputHardwareState, write_state
 
     monkeypatch.setenv(
         "JASPER_OUTPUT_HARDWARE_STATE_PATH", str(tmp_path / "output_hardware.json")

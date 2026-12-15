@@ -28,7 +28,7 @@ from ..fanin.status import (
     read_fanin_status,
 )
 from jasper.playback_state.music_sources import SOURCE_SPECS, Source
-from jasper.audio_routes.output_hardware import current_usb_data_role
+from jasper.output.classify import current_usb_data_role
 from jasper.platform.service_units import read_unit_states, unit_active, unit_activating, unit_loaded
 from jasper.audio_routes.source_intent import read_source_intents
 from jasper.device_probe.usbgadget import uac2_card_present

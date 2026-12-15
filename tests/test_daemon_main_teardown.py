@@ -181,7 +181,7 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
     patch("WeatherClient", lambda *a, **k: _resource(
         trace, "weather", "aclose", is_async=True,
     ))
-    monkeypatch.setattr(daemon_main.transit, "active_transit", lambda _e: _resource(
+    monkeypatch.setattr(daemon_main, "active_transit", lambda _e: _resource(
         trace, "transit", "aclose", is_async=True, tools=[], configured=False,
         provider_ids=(),
     ))

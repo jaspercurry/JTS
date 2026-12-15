@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from jasper.chip_aec import health as chip_aec_health
 from jasper.chip_aec import shipped as shipped_alignment
-from jasper.audio_routes import output_hardware
+from jasper.output import classify as output_hardware
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.output import dac as dac_registry
 

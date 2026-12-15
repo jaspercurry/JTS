@@ -12,14 +12,14 @@ from unittest.mock import patch
 
 import pytest
 
-from jasper.audio_routes import output_topology_store as output_topology_mod
-from jasper.audio_routes.output_topology import (
+from jasper.output import topology_store as output_topology_mod
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputHardware,
     OutputTopology,
     OutputTopologyError,
 )
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import (
     clear_topology_fingerprint_stamp,
     load_output_topology,
     load_output_topology_snapshot,

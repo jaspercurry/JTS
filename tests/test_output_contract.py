@@ -13,7 +13,7 @@ from jasper.active_speaker.output_contract import (
     ring_channels_for_topology,
     topology_allows_flat_dac_graph,
 )
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 
 from tests.active_speaker_fixtures import (
     _dual_apple_stereo, _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology,

@@ -58,7 +58,7 @@ from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import (
     REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable, evidence_code,
 )
-from jasper.audio_routes.output_topology_store import load_output_topology
+from jasper.output.topology_store import load_output_topology
 from jasper.platform.atomic_io import atomic_write_json
 
 from ._refusal import (

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from jasper.tools.google_routes import GoogleRoutesClient
 
 from jasper.platform import flight_recorder
-from .. import transit
+from ..transit.registry import active_transit
 from jasper.voice.mic_capture import InputDeviceUnavailable, make_mic_capture
 from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.assistant_loudness import active_voice_identity, ensure_seed_profile
@@ -594,7 +594,7 @@ async def _open_integrations(
         setup_url=f"{cfg.hostname}/assistant/weather/",
     )
     _arelease(stack, "weather", weather.aclose)
-    transit_active = transit.active_transit(os.environ)
+    transit_active = active_transit(os.environ)
     _arelease(stack, "transit", transit_active.aclose)
     logger.info(
         "transit: providers=%s tools=%d",

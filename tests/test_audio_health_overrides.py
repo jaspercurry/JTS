@@ -14,9 +14,9 @@ import pytest
 from jasper.control import audio_signal_path
 from jasper.control.audio_health import compose_audio_health
 from jasper.control.audio_health_sampler import AudioHealthSampler
-from jasper.audio_routes.output_hardware import OutputHardwareState
+from jasper.output.classify import OutputHardwareState
 from jasper.platform.status_socket import OUTPUTD_STALE_MS
-from jasper.audio_routes.output_hardware import write_state as write_output_hardware_state
+from jasper.output.classify import write_state as write_output_hardware_state
 
 from .audio_health_fixtures import (
     _CAMILLA_CLEAN_STOP,
