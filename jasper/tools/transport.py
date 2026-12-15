@@ -12,9 +12,9 @@ from jasper.playback_state.source_state import (
     GNOME_DEST, GNOME_PATH, GNOME_REMOTE_IFACE, MPRIS_DEST, MPRIS_PATH, MPRIS_PLAYER_IFACE,
 )
 from ..identity.reader import resolve_hostname
-from jasper.playback_state.music_sources import SOURCE_TO_ACTIVE_KEY, Source
+from jasper.playback_state.music_sources import Source
 from ..bluetooth.avrcp import bluetooth_avrcp_call as _bluetooth_call
-from jasper.audio_control.renderer import airplay_now_playing
+from jasper.audio_control.renderer import airplay_now_playing, audible_source
 from . import tool
 from .spotify import ensure_clients, no_account_msg
 from jasper.service_state.spotify_router import airplay_client_name
@@ -54,40 +54,9 @@ async def _mpris_call(method: str) -> None:
 
 
 async def _detect_source(renderer) -> str:
-    """Return the active playback source: 'airplay' / 'spotify' /
-    'bluetooth' / 'usbsink' / 'none'.
-
-    Prefer mux's effective audible source when available: manual source
-    selection and guarded handoff policy live there. Fall back to raw
-    renderer flags for older RendererClient fakes or when mux is
-    unavailable. Raw-probe priority matters when more than one renderer
-    is somehow active: airplay > spotify > bluetooth > usbsink.
-    'none' means no renderer is currently producing audio that transport
-    can target.
-    """
-    selected_source = getattr(renderer, "selected_source", None)
-    if selected_source is not None:
-        try:
-            selected = await selected_source()
-        except Exception as e:  # noqa: BLE001
-            logger.debug("selected_source failed; falling back to probes: %s", e)
-        else:
-            if selected in {"airplay", "spotify", "bluetooth", "usbsink"}:
-                return selected
-            if selected == "idle":
-                return "none"
-            if selected:
-                logger.debug("selected_source returned unknown source %r", selected)
-    renderers = await renderer.active_renderers()
-    for source in (
-        Source.AIRPLAY,
-        Source.SPOTIFY,
-        Source.BLUETOOTH,
-        Source.USBSINK,
-    ):
-        if renderers.get(SOURCE_TO_ACTIVE_KEY[source]):
-            return source.value
-    return "none"
+    """:func:`audible_source` in the tools' wire words: idle is "none"."""
+    source = await audible_source(renderer)
+    return "none" if source is Source.IDLE else source.value
 
 
 async def _spotify_active_device_id(sp) -> str | None:
