@@ -19,7 +19,6 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use jasper_daemon::DaemonHooks;
 use serde::{Deserialize, Serialize};
 
 use crate::loudness::{HeldLoudnessReference, MAX_SAFE_ASSISTANT_CALIBRATION_LU};
@@ -36,26 +35,25 @@ struct PersistedAssistantReference {
     updated_at_unix: u64,
 }
 
-pub fn load(path: &Path, hooks: DaemonHooks) -> Option<HeldLoudnessReference> {
-    let prefix = hooks.event_prefix;
+pub fn load(path: &Path, prefix: &str) -> Option<HeldLoudnessReference> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(error) => {
-            (hooks.warn)(&format!(
+            log::warn!(
                 "event={prefix}.assistant_reference.load_failed path={} detail={error}",
                 path.display(),
-            ));
+            );
             return None;
         }
     };
     let record: PersistedAssistantReference = match serde_json::from_slice(&bytes) {
         Ok(record) => record,
         Err(error) => {
-            (hooks.warn)(&format!(
+            log::warn!(
                 "event={prefix}.assistant_reference.load_failed path={} reason=invalid_json detail={error}",
                 path.display(),
-            ));
+            );
             return None;
         }
     };
@@ -64,19 +62,19 @@ pub fn load(path: &Path, hooks: DaemonHooks) -> Option<HeldLoudnessReference> {
         || !valid_db(record.canonical_db)
         || !valid_calibration_offset(record.calibration_offset_lu)
     {
-        (hooks.warn)(&format!(
+        log::warn!(
             "event={prefix}.assistant_reference.load_failed path={} reason=invalid_record version={}",
             path.display(),
             record.version,
-        ));
+        );
         return None;
     }
-    (hooks.info)(&format!(
+    log::info!(
         "event={prefix}.assistant_reference.loaded path={} speaker_lufs={:.1} canonical_db={:.1}",
         path.display(),
         record.achieved_speaker_lufs,
         record.canonical_db,
-    ));
+    );
     Some(HeldLoudnessReference {
         speaker_lufs: record.achieved_speaker_lufs,
         canonical_db: record.canonical_db,
@@ -87,9 +85,8 @@ pub fn load(path: &Path, hooks: DaemonHooks) -> Option<HeldLoudnessReference> {
 pub fn spawn_writer(
     path: PathBuf,
     initial: Option<HeldLoudnessReference>,
-    hooks: DaemonHooks,
+    prefix: &'static str,
 ) -> std::io::Result<(Sender<HeldLoudnessReference>, JoinHandle<()>)> {
-    let prefix = hooks.event_prefix;
     let (tx, rx) = mpsc::channel::<HeldLoudnessReference>();
     let handle = jasper_daemon::spawn_helper(
         format!("{prefix}-assistant-reference-writer"),
@@ -102,17 +99,17 @@ pub fn spawn_writer(
                 match write_atomic(&path, reference) {
                     Ok(()) => {
                         last_written = Some(reference);
-                        (hooks.info)(&format!(
+                        log::info!(
                             "event={prefix}.assistant_reference.persisted path={} speaker_lufs={:.1} canonical_db={:.1}",
                             path.display(),
                             reference.speaker_lufs,
                             reference.canonical_db,
-                        ));
+                        );
                     }
-                    Err(error) => (hooks.warn)(&format!(
+                    Err(error) => log::warn!(
                         "event={prefix}.assistant_reference.persist_failed path={} detail={error}",
                         path.display(),
-                    )),
+                    ),
                 }
             }
         },
@@ -158,13 +155,6 @@ fn write_atomic(path: &Path, reference: HeldLoudnessReference) -> std::io::Resul
 mod tests {
     use super::*;
 
-    const HOOKS: DaemonHooks = DaemonHooks {
-        event_prefix: "test",
-        info: |_| {},
-        warn: |_| {},
-        error: |_| {},
-    };
-
     #[test]
     fn record_round_trips_and_invalid_json_fails_soft() {
         let dir = std::env::temp_dir().join(format!(
@@ -182,9 +172,9 @@ mod tests {
             calibration_offset_lu: 0.5,
         };
         write_atomic(&path, reference).unwrap();
-        assert_eq!(load(&path, HOOKS), Some(reference));
+        assert_eq!(load(&path, "test"), Some(reference));
         fs::write(&path, b"not-json").unwrap();
-        assert_eq!(load(&path, HOOKS), None);
+        assert_eq!(load(&path, "test"), None);
 
         for invalid in [
             r#"{"version":1,"achieved_speaker_lufs":-39.5,"canonical_db":-30.0,"calibration_offset_lu":0.0,"updated_at_unix":1}"#,
@@ -194,7 +184,7 @@ mod tests {
         ] {
             fs::write(&path, invalid).unwrap();
             assert_eq!(
-                load(&path, HOOKS),
+                load(&path, "test"),
                 None,
                 "record should fail closed: {invalid}"
             );

@@ -150,14 +150,10 @@ pub fn spawn_tts_server(
         epoch,
         counters: metrics.counters.clone(),
     };
-    jasper_tts_protocol::serve(
-        "outputd",
-        &path,
-        slots,
-        |line| eprintln!("{line}"),
-        move |stream| handle_tts_client(stream, &sink, &flush_tx, &metrics, TTS_FRAME_DEADLINE),
-    )?;
-    eprintln!("event=outputd.tts_socket.listening path={}", path.display());
+    jasper_tts_protocol::serve("outputd", &path, slots, move |stream| {
+        handle_tts_client(stream, &sink, &flush_tx, &metrics, TTS_FRAME_DEADLINE)
+    })?;
+    log::info!("event=outputd.tts_socket.listening path={}", path.display());
     Ok(())
 }
 
@@ -172,7 +168,6 @@ fn handle_tts_client(
         sink,
         stream,
         frame_deadline,
-        |line| eprintln!("{line}"),
         || {
             metrics.requests.fetch_add(1, Ordering::Relaxed);
         },
@@ -287,7 +282,7 @@ impl TtsBridge {
             self.metrics
                 .flushed_frames
                 .fetch_add(flushed, Ordering::Relaxed);
-            eprintln!(
+            log::info!(
                 "event=outputd.tts_flush epoch={} pending_frames={} segments={} flushed_frames={}",
                 flush.epoch,
                 pending_before,
@@ -338,7 +333,7 @@ impl TtsBridge {
                 } => {
                     let context_ready = match volume_context {
                         Some(context) if core.update_volume_context(context) => {
-                            eprintln!(
+                            log::info!(
                                 "event=outputd.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={} source=prepare",
                                 context.canonical_db,
                                 context.downstream_db,
@@ -349,14 +344,14 @@ impl TtsBridge {
                             true
                         }
                         Some(context) => {
-                            eprintln!(
+                            log::warn!(
                                 "event=outputd.volume_context_rejected reason=stale_or_invalid incoming_stamp_boot_ns={} action=fail_closed",
                                 context.stamp_boot_ns,
                             );
                             false
                         }
                         None => {
-                            eprintln!(
+                            log::warn!(
                                 "event=outputd.volume_context_unavailable reason=prepare_without_context action=fail_closed"
                             );
                             false
@@ -377,7 +372,7 @@ impl TtsBridge {
                     // shared with fan-in; a rejected update is logged, not
                     // applied.
                     if core.update_volume_context(context) {
-                        eprintln!(
+                        log::info!(
                             "event=outputd.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={}",
                             context.canonical_db,
                             context.downstream_db,
@@ -386,7 +381,7 @@ impl TtsBridge {
                             context.stamp_boot_ns,
                         );
                     } else {
-                        eprintln!(
+                        log::warn!(
                             "event=outputd.volume_context_rejected reason=stale_or_invalid incoming_stamp_boot_ns={}",
                             context.stamp_boot_ns,
                         );
@@ -411,7 +406,7 @@ impl TtsBridge {
                         > self.metrics.max_pending_frames
                     {
                         self.metrics.counters.mark_dropped_audio(incoming);
-                        eprintln!(
+                        log::warn!(
                             "event=outputd.tts_command_dropped reason=pending_budget_exceeded command=audio epoch={} frames={} pending_frames={} budget_frames={}",
                             queued.epoch,
                             incoming,

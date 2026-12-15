@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from jasper.dsp_control.fanin_coupling import switch_is_on
 from jasper.service_state.audio_runtime_settings import RuntimeEnvAction
 from jasper.platform.env_file import env_value
 from jasper.platform.env_load import FANIN_ENV_PATH
@@ -67,7 +68,7 @@ def combo_armed_from_env(env: str | Mapping[str, str]) -> bool:
     reconciler's own output. Takes either raw env-file text or an
     already-parsed mapping (e.g. a caller's cached read of the file).
     """
-    return env_value(env, USB_DIRECT_ENV_VAR) == USB_COMBO_ENABLED_VALUE
+    return switch_is_on(env_value(env, USB_DIRECT_ENV_VAR))
 
 
 def usb_combo_actions(

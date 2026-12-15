@@ -524,7 +524,7 @@ impl OutputCore {
 }
 
 fn log_assistant_loudness_decision(kind: SegmentKind, decision: &AssistantGainDecision) {
-    eprintln!(
+    log::info!(
         "event=outputd.assistant_loudness kind={} provider={} model={} voice={} calibrated={} confidence={:.2} baseline_lufs={:.1} target_lufs={:.1} source_lufs={:.1} source_peak_dbfs={:.1} requested_gain_db={:.1} peak_cap_gain_db={:.1} final_gain_db={:.1} reason={}",
         kind.as_str(),
         decision.provider.as_deref().unwrap_or("-"),

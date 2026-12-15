@@ -161,7 +161,7 @@ impl ChipRefLink {
                 self.state.mark_chip_ref_dequeued(frames);
                 self.state.mark_chip_ref_dropped_disconnected();
                 self.state.mark_chip_ref_terminal_failure();
-                eprintln!("event=outputd.chip_ref.disconnected action=disable_reference_sink");
+                log::warn!("event=outputd.chip_ref.disconnected action=disable_reference_sink");
                 false
             }
         }
@@ -301,7 +301,7 @@ impl ChipRefDegradedLog {
 /// What the chip-ref writer should log for one write result. Pure so the full
 /// anti-spam policy — `recovery=1` once per real outage plus the rate-limited
 /// failure line — is unit-tested as a whole, not just the limiter primitive
-/// (#1245). The worker owns the `eprintln!`, the PCM teardown, and STATUS;
+/// (#1245). The worker owns the log line, the PCM teardown, and STATUS;
 /// this owns the degraded-state transition and the log decision.
 #[derive(Debug, PartialEq, Eq)]
 enum ChipRefWriteLog {
@@ -377,7 +377,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                         // `recovery=1` line is emitted on the first successful
                         // WRITE below, so a persistent flap cannot spam a false
                         // "recovered" once per cycle (#1245).
-                        eprintln!(
+                        log::info!(
                             "event=outputd.chip_ref.active pcm={} recovery=0",
                             config.pcm_name,
                         );
@@ -388,7 +388,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                 Err(e) => {
                     state.mark_chip_ref_open_error();
                     if !degraded_logged {
-                        eprintln!(
+                        log::warn!(
                             "event=outputd.chip_ref.unavailable action=retry_background pcm={} retry_ms={} detail={e:#}",
                             config.pcm_name,
                             retry_delay.as_millis(),
@@ -420,7 +420,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                     });
                     // Anti-spam decision + degraded-state transition live in one
                     // pure place (unit-tested); the worker owns only the PCM
-                    // teardown, STATUS, and the eprintln! IO.
+                    // teardown, STATUS, and the log IO.
                     let log_action = chip_ref_write_log(
                         failed,
                         &mut degraded_logged,
@@ -439,14 +439,14 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                             // A genuine recovery: the sink reopened AND a period
                             // actually landed — emitted once per real outage,
                             // never once per open-OK -> write-fail flap cycle.
-                            eprintln!(
+                            log::info!(
                                 "event=outputd.chip_ref.active pcm={} recovery=1",
                                 config.pcm_name,
                             );
                         }
                         ChipRefWriteLog::Failed { suppressed } => {
                             if let Err(e) = &result {
-                                eprintln!(
+                                log::warn!(
                                     "event=outputd.chip_ref.unavailable action=retry_background reason=write_failed pcm={} suppressed={suppressed} detail={e:#}",
                                     config.pcm_name,
                                 );
@@ -485,7 +485,7 @@ fn open_chip_ref_pcm(config: &ChipRefWriterConfig<'_>) -> Result<PCM> {
         config.period_frames,
         config.buffer_frames,
     )?;
-    eprintln!(
+    log::info!(
         "event=outputd.chip_ref.opened pcm={} access=RWInterleaved channels={} format=S16_LE sample_rate={} period_frames={} buffer_frames={}",
         config.pcm_name,
         CHANNELS,

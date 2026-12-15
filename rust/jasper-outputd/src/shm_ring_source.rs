@@ -217,7 +217,7 @@ impl ShmRingSource {
         match self.reader.owns_linked_path() {
             Ok(true) => {
                 if self.link_recovery_pending {
-                    eprintln!(
+                    log::info!(
                         "event=outputd.shm_ring.link_restored path={} action=keep_reader",
                         self.reader.path()
                     );
@@ -231,7 +231,7 @@ impl ShmRingSource {
                     Ok(reader) => {
                         self.reader = reader;
                         self.link_recovery_pending = false;
-                        eprintln!(
+                        log::info!(
                             "event=outputd.shm_ring.reattached path={} action=read_current_inode",
                             self.reader.path()
                         );
@@ -248,7 +248,7 @@ impl ShmRingSource {
             return;
         }
         self.link_recovery_pending = true;
-        eprintln!(
+        log::warn!(
             "event=outputd.shm_ring.reattach_pending path={} action=retry error={error}",
             self.reader.path()
         );
