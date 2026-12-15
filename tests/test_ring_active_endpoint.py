@@ -45,7 +45,7 @@ from jasper.active_speaker.graph_types import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GraphSafety,
 )
-from jasper.dsp_control.outputd_active_lane import (
+from jasper.route.outputd_lane import (
     OUTPUTD_LEGAL_ENDPOINT_DEVICES,
     _outputd_endpoint_width,
 )
@@ -490,7 +490,7 @@ def test_a_non_member_device_is_rejected_as_an_outputd_endpoint(device):
 
 def test_the_accepted_device_rides_the_decision_so_the_marker_derives_from_it():
     """One classification, two answers — never two classifications."""
-    from jasper.dsp_control.outputd_active_lane import OutputdActiveLaneDecision
+    from jasper.route.outputd_lane import OutputdActiveLaneDecision
 
     decision = OutputdActiveLaneDecision(
         ok=True, width=2, reason="x", endpoint_device=RING_ACTIVE_PLAYBACK_DEVICE

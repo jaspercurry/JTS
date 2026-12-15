@@ -290,7 +290,7 @@ class Pass:
         ``(False, reason)`` and every caller fails closed.
         """
         try:
-            from jasper.dsp_control.outputd_active_lane import (  # lazy: graph proof import cost on active-endpoint paths
+            from jasper.route.outputd_lane import (  # lazy: graph proof import cost on active-endpoint paths
                 outputd_active_lane_decision,
             )
 
