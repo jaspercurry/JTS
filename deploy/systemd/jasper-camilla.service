@@ -55,6 +55,7 @@ ExecStart=/opt/camilladsp/camilladsp \
 # Restart=always, not on-failure: CamillaDSP has exited status=0 and left the
 # speaker silently dead overnight.
 Restart=always
+# 2 s, not the class 5 s: each second of a restart is silence. See ADR-0492.
 RestartSec=2
 Nice=-10
 IOSchedulingClass=realtime

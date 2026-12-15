@@ -526,9 +526,12 @@ def read_unit_property(
     return values
 
 
-def read_manager_property(prop: str, *, timeout: float = 2.0) -> str | None:
-    """The systemd manager's own ``prop`` (``RuntimeWatchdogUSec``, ...);
-    None when systemctl is unavailable or the reply does not carry it."""
-    out = _show([f"--property={prop}"], timeout)
-    values = parse_property_blocks(out, prop) if out is not None else []
-    return values[0] if len(values) == 1 and values[0] else None
+def read_manager_properties(*props: str, timeout: float = 2.0) -> dict[str, str] | None:
+    """The systemd manager's own properties (``RuntimeWatchdogUSec``, ...) from
+    one ``systemctl show``; None when systemctl is unavailable or answered
+    nothing. An empty or absent property is left out."""
+    out = _show([f"--property={prop}" for prop in props], timeout)
+    blocks = show_blocks(out) if out is not None else []
+    if len(blocks) != 1:
+        return None
+    return {k: v for k, v in blocks[0].items() if k in props and v}

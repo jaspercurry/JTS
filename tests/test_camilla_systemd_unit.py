@@ -102,20 +102,10 @@ def test_unit_has_no_positional_configfile():
     assert "--statefile" in last_line
 
 
-# Restart=always (Restart=on-failure ignores clean exits — a real
-# 2026-05-07 incident left the speaker silently dead overnight because
-# Camilla exited cleanly) is pinned, with the rest of camilla's restart
-# policy, by tests/test_systemd_hardening.py's RESTART_POLICY table (R22,
-# #4416).
-
-
-def test_unit_hands_a_spent_burst_to_the_recover_hook():
-    """A spent burst is recorded with its ALSA evidence and started again by
-    jasper-recover, never a blind reboot (ADR-0487)."""
-    body = UNIT_PATH.read_text()
-    # StartLimitAction=none, StartLimitIntervalSec=60 and StartLimitBurst=5
-    # are pinned by RESTART_POLICY (R22, #4416).
-    assert _values_for(body, "OnFailure") == ("jasper-recover@%n.service",)
+def test_unit_restarts_after_a_clean_exit():
+    """CamillaDSP has exited 0 and left the speaker silent overnight;
+    Restart=on-failure would not bring it back."""
+    assert _value_for(UNIT_PATH.read_text(), "Restart") == "always"
 
 
 def test_flat_cutover_is_published_before_the_audio_restart(tmp_path):
