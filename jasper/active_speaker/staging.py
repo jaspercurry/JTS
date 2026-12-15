@@ -23,7 +23,7 @@ from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
 from jasper.camilla.apply import CamillaConfigValidationResult, validate_camilla_config
 from jasper.platform.json_fields import issue as _issue, utc_now_iso as _utc_now
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as DEFAULT_CAMILLA_CONFIG_DIR
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputTopology,
     SpeakerGroup,
     subwoofer_speaker_groups,

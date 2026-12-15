@@ -38,7 +38,7 @@ from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args, error_of, wait_for_round,
 )
-from jasper.audio_routes.output_topology_store import load_output_topology
+from jasper.output.topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url
 from jasper.platform.logging_setup import configure_logging
 

@@ -60,8 +60,8 @@ def test_persisted_candidate_source_is_owned_only_by_safe_graph_host() -> None:
     }
 
 
-from jasper.audio_routes.output_topology_store import save_output_topology
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import save_output_topology
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 
 
 def test_environment_probe_cli_json_reports_payload(monkeypatch, capsys):

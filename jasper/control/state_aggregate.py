@@ -26,7 +26,7 @@ from ..fanin.status import (
     FANIN_INPUT_SOURCE_DIRECT,
     fanin_usbsink_input,
 )
-from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
+from jasper.output.classify import load_state as load_output_hardware_state
 from jasper.audio_control.renderer import PROBE_ORDER
 from jasper.playback_state.source_state import spotify_playing, usbsink_direct_audible
 from ..active_speaker.setup_status import read_active_speaker_setup_status

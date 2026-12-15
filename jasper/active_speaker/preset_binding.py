@@ -11,7 +11,7 @@ from dataclasses import replace
 from typing import Any
 
 from jasper.platform.json_fields import issue as _issue
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputTopology,
     SpeakerChannel,
     SpeakerGroup,
