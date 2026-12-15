@@ -30,7 +30,7 @@ from .adapter import (
     BUS_CONNECT_TIMEOUT_SEC,
     connect_bounded,
 )
-from .handlers import pick
+from .handlers.registry import pick
 from .models import (
     BluetoothActionResult,
     BluetoothDevice,
