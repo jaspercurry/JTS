@@ -2,41 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""OpenAI Realtime API adapter for jasper-voice.
+"""OpenAI Realtime API adapter for jasper-voice: the wire half of ``LiveConnection``.
 
-The wire half of the ``LiveConnection`` / ``LiveTurn`` contract; the
-provider-independent half lives in ``_base.py``. Events are JSON-shaped
-dicts (or typed Pydantic in the SDK) with names like
-``input_audio_buffer.append`` and ``response.output_audio.delta``.
-
-Audio
-  Input: PCM16 mono, **24 kHz** (OpenAI Realtime's ``audio/pcm`` is
-    24 kHz-only — confirmed against the SDK's ``Literal[24000]`` rate
-    enum). We polyphase-upsample the XVF3800's native 16 kHz mic
-    capture to 24 kHz inside the turn's ``send_audio`` path so the
-    rest of the daemon stays 16 kHz everywhere.
-  Output: PCM16 mono, 24 kHz, which the existing ``TtsPlayout``
-    24→48 kHz upsampler handles unchanged.
-
-Manual VAD
-  ``session.update`` sets ``turn_detection: None`` (literally JSON
-  ``null``, Python ``None``). The server does not auto-create
-  responses; the client commits each turn explicitly. ``end_input()``
-  sends ``input_audio_buffer.commit()`` followed by
-  ``response.create()`` to flush audio and trigger inference.
-
-Tool calls
-  Completed responses carry function calls in response.output. Each
-  result is returned with conversation.item.create, followed by one
-  response.create for the round. All events and results retain their
-  turn owner until release.
-
-Session lifecycle
-  60-minute hard cap, no resumption mechanism. When the cap or any drop
-  is hit, the supervisor reconnects the same way as for any other drop.
-  Lost conversational context is acceptable — the daemon already biases
-  toward fresh sessions via the opt-in idle context-reset, which here is
-  just a reopen since there is no handle to drop.
+Realtime ``audio/pcm`` is 24 kHz only, so 16 kHz mic audio is upsampled in
+``send_audio``; the rest of the daemon stays 16 kHz. Manual VAD: the client
+commits each turn (``turn_detection`` is ``null``). Sessions have a 60-minute
+cap and no resumption; the supervisor reconnects as for any drop.
 """
 from __future__ import annotations
 

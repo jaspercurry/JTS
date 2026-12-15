@@ -2,46 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""NYC MTA bus real-time arrivals via the BusTime SIRI API.
+"""NYC MTA bus real-time arrivals via the BusTime SIRI API (no fallback source).
 
-One source of truth, no fallback (unlike subway, which has both
-Subway Now and the direct MTA GTFS-Realtime fallback). The MTA's
-BusTime is the canonical
-authority for bus ETAs — what their own bus-prediction signs use
-and what every NYC bus app pulls from.
-
-The client holds a list of configured
-stops (typically opposing-direction stops at the same intersection).
-Every `get_arrivals` call fans out to all stops in parallel and
-unions the results, sorted by ETA and capped at a limit. Each
-arrival carries its own `stop_id` + `stop_label` so the voice model
-can say which stop each bus is at:
-
-    "B35 westbound in 4 minutes at 7 Av/42 St, B70 eastbound in 7."
-
-API endpoint per stop:
-  https://bustime-classic.mta.info/api/siri/stop-monitoring.json
-    ?key=<MTA_BUSTIME_KEY>
-    &MonitoringRef=<numeric-stop-id, e.g. 100001>
-    &OperatorRef=MTA
-
-SIRI is single-`MonitoringRef` per call (no batch endpoint exists
-per MTA's BusTime wiki); fan-out is intrinsic when configuring
-multiple stops. Per-stop caches stay independent so a fast user
-re-query for a different stop doesn't bust the others.
-
-Response surface (the bits we use, paraphrased):
-
-  Siri.ServiceDelivery.StopMonitoringDelivery[0].MonitoredStopVisit[i]
-    .MonitoredVehicleJourney
-      .PublishedLineName        ("B35" / "B70" / etc.)
-      .DestinationName          ("BROWNSVILLE M GASTON via CHURCH")
-      .MonitoredCall
-        .ExpectedArrivalTime    ISO 8601 wall-clock
-        .Extensions.Distances
-          .PresentableDistance  ("approaching" / "1 stop away" / ...)
-          .StopsFromCall        numeric stops away
-          .DistanceFromCall     metres away
+SIRI stop-monitoring takes one ``MonitoringRef`` per call and has no batch
+endpoint, so each configured stop is fetched in parallel and cached on its
+own. ``ExpectedArrivalTime`` is ISO 8601 wall-clock time.
 """
 from __future__ import annotations
 
