@@ -12,13 +12,12 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.multiroom.config import GroupingConfig
+from jasper.platform.boot_id import MAX_BOOT_ID_BYTES, read_current_boot_id
 from jasper.multiroom.effective_role import (
-    MAX_BOOT_ID_BYTES,
     effective_follower_leader_addr,
     effective_local_sources_park_reason,
     grouping_request_fingerprint,
     MAX_EFFECTIVE_ROLE_STATUS_BYTES,
-    read_current_boot_id,
     read_effective_role_status,
     FOLLOWER_STATUS_FILE,
 )

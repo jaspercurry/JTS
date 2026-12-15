@@ -122,6 +122,19 @@ write_record() {
     fi
 }
 
+# Since-boot totals in PARK_DIR (tmpfs); a dotfile, so no *.json glob sees it.
+bump_count() {
+    local path="${PARK_DIR}/.counts" text="" key parked=0 retried=0 recovered=0
+    [[ -r "$path" ]] && text="$(<"$path")"
+    for key in parked retried recovered; do
+        [[ "$text" =~ \"${key}\":([0-9]+) ]] && printf -v "$key" '%d' "${BASH_REMATCH[1]}"
+    done
+    printf -v "$1" '%d' $(( ${!1} + 1 ))
+    printf '{"parked":%d,"retried":%d,"recovered":%d}\n' "$parked" "$retried" "$recovered" \
+        >"${path}.tmp.$$" 2>/dev/null && mv -f -- "${path}.tmp.$$" "$path" 2>/dev/null
+    rm -f -- "${path}.tmp.$$" 2>/dev/null
+}
+
 # Sets REC_<key> from a record this script wrote.
 read_record() {
     local text field
@@ -228,6 +241,7 @@ park() {
     owes_cue "$unit" && CUE=owed
     write_record "$unit" "$PARKED_UTC" "$PROP_Result" "${PROP_ExecMainStatus:-0}" "$KIND" 0 "$CUE"
     log "parked unit=${unit} result=${PROP_Result} exit=${PROP_ExecMainStatus} cue=${CUE}"
+    bump_count parked
     [[ "$unit" == jasper-camilla.service ]] && capture_alsa_evidence "$unit"
     [[ "$CUE" == owed ]] && play_owed_cue "$unit"
 }
@@ -243,6 +257,7 @@ retry() {
     RETRIES=$((RETRIES + 1))
     write_record "$unit" "$PARKED_UTC" "$PROP_Result" "${PROP_ExecMainStatus:-0}" crash "$RETRIES" "$CUE"
     log "retry unit=${unit} retries=${RETRIES}"
+    bump_count retried
 }
 
 retire_recovered() {
@@ -265,6 +280,7 @@ retire_recovered() {
         read_record "$path" || continue
         rm -f -- "$path"
         log "recovered unit=${unit} parked_s=$(( $(date -u +%s) - $(epoch_of_utc "$REC_parked_utc") )) retries=${REC_retries}"
+        bump_count recovered
     done
 }
 
