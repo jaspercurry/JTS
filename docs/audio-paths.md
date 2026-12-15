@@ -425,7 +425,7 @@ The clamp `final_gain_db = max(MIN_TTS_GAIN_DB, min(requested_gain_db,
 peak_cap_gain_db))` has one owner, `decide_gain` in
 `rust/jasper-tts-protocol/src/loudness.rs`, and its unit tests pin it; there
 is no fixed ceiling, because the ceiling is the per-decision peak cap.
-`jasper-doctor` shows the decision fields and does not judge them. Read that
+`jasper-doctor`'s fan-in row shows the decided gain and does not judge it. Read that
 STATUS block first when debugging a loudness report: it names
 whether a calibrated profile was used, which reference won (`live_content`,
 `held_content`, `held_assistant`, `first_use_fallback`) and which clamp path
