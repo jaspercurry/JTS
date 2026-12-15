@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
-    from jasper.runtime.google_routes import GoogleRoutesClient
+    from jasper.tools.google_routes import GoogleRoutesClient
 
 from jasper.platform import flight_recorder
 from .. import transit
@@ -47,7 +47,7 @@ from ..cues.registry import (
     VOICE_NOT_SET_UP_CUE_SLUG,
 )
 from jasper.service_state.google_creds import GoogleClients, build_google_clients
-from jasper.runtime.google_routes import build_google_routes_client
+from jasper.tools.google_routes import build_google_routes_client
 from jasper.service_state.home_assistant import HAClient, build_ha_client
 from jasper.playback_state.install_profile import (
     install_profile_supports_wake_detection,

@@ -100,7 +100,7 @@ from jasper.service_state.spotify_router import (
     build_clients,
 )
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
-from jasper.playback_state.spotify_uri import parse_playlist_uri, playlist_id_from_uri
+from jasper.tools.spotify_uri import parse_playlist_uri, playlist_id_from_uri
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.atomic_io import write_env_file
