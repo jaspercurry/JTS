@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "jasper-ring-ffi"
+version.workspace = true
+edition.workspace = true
+description = "SPIKE: the jasper-ring protocol behind a C ABI for the jts_ring ALSA ioplug."
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "jasper_ring_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+jasper-ring = { path = "../jasper-ring" }
+libc = "0.2"

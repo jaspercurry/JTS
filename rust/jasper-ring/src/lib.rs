@@ -292,11 +292,16 @@ impl OpenTransactionLock {
         Err(error)
     }
 
-    fn acquire_with_wait_hook<F>(path: &str, role: RingRole, mut on_wait: F) -> io::Result<Self>
+    fn acquire_with_wait_hook<F>(
+        path: &str,
+        suffix: &str,
+        role: RingRole,
+        mut on_wait: F,
+    ) -> io::Result<Self>
     where
         F: FnMut(),
     {
-        let lock_path = format!("{path}{OPEN_LOCK_SUFFIX}");
+        let lock_path = format!("{path}{suffix}");
         let c_lock_path = std::ffi::CString::new(lock_path).map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidInput, "ring lock path contains NUL")
         })?;
@@ -741,6 +746,38 @@ impl RingReader {
     /// ONLY on an S16LE geometry — on any other format an `i16` slice of
     /// `samples_per_slot` is the wrong size for a slot. Callers move to the byte
     /// path; this wrapper goes away with the last of them.
+    /// `write_seq - read_seq` against the live header, for an ALSA pointer
+    /// callback that runs between consumes.
+    pub fn occupancy_slots(&self) -> u64 {
+        self.map
+            .header_atomic(layout::OFF_WRITE_SEQ)
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.read_seq)
+    }
+
+    /// Jump to the writer's tip when it lapped this reader. True if it did.
+    pub fn resync_if_overrun(&mut self) -> bool {
+        let write_seq = self
+            .map
+            .header_atomic(layout::OFF_WRITE_SEQ)
+            .load(Ordering::Acquire);
+        if write_seq.wrapping_sub(self.read_seq) <= self.map.geometry.n_slots as u64 {
+            return false;
+        }
+        self.read_seq = write_seq;
+        self.map
+            .header_atomic(layout::OFF_READ_SEQ)
+            .store(write_seq, Ordering::Release);
+        self.metrics.reader_resyncs = self.metrics.reader_resyncs.saturating_add(1);
+        true
+    }
+
+    /// The writer's liveness against the live header, not the last consume.
+    pub fn writer_is_live(&mut self) -> bool {
+        self.refresh_writer_liveness(monotonic_ns());
+        self.metrics.writer_alive
+    }
+
     pub fn try_consume_slot(&mut self, out: &mut [i16]) -> SlotRead {
         self.map.debug_assert_s16_typed_view();
         // The byte path checks the length; on an S16LE ring
@@ -919,7 +956,8 @@ where
     ensure_parent_dir(path)?;
     let c_path = std::ffi::CString::new(path)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "ring path contains NUL"))?;
-    let _open_lock = OpenTransactionLock::acquire_with_wait_hook(path, role, on_lock_wait)?;
+    let _open_lock =
+        OpenTransactionLock::acquire_with_wait_hook(path, OPEN_LOCK_SUFFIX, role, on_lock_wait)?;
 
     for _attempt in 0..OPEN_MAX_ATTEMPTS {
         #[cfg(test)]
@@ -2149,8 +2187,13 @@ mod tests {
     fn lock_timeout_touches_no_ring_and_recovers_after_release() {
         let path = tmp_ring_path("lock-timeout");
         let g = proto_geometry();
-        let held =
-            OpenTransactionLock::acquire_with_wait_hook(&path, RingRole::Reader, || {}).unwrap();
+        let held = OpenTransactionLock::acquire_with_wait_hook(
+            &path,
+            OPEN_LOCK_SUFFIX,
+            RingRole::Reader,
+            || {},
+        )
+        .unwrap();
         let path_for_waiter = path.clone();
         let waiter =
             std::thread::spawn(move || attach_or_create(&path_for_waiter, g, RingRole::Reader));

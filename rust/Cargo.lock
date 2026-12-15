@@ -152,6 +152,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jasper-ring-ffi"
+version = "0.1.0"
+dependencies = [
+ "jasper-ring",
+ "libc",
+]
+
+[[package]]
 name = "jasper-tts-protocol"
 version = "0.1.0"
 dependencies = [

@@ -8,3 +8,5 @@
 test_ring_core
 *.so
 *.o
+test_ring_ffi
+ffi_probe.map

@@ -204,6 +204,8 @@ pub struct RingWriter {
     /// event.
     last_read_seq_advance_ns: u64,
     metrics: WriterMetrics,
+    // Declared after `map`: released only once the mapping is unmapped.
+    _writer_lock: Option<crate::OpenTransactionLock>,
 }
 
 // SAFETY: `RingWriter` owns its `RingMapping` (which is `Send`), and the SPSC
@@ -219,7 +221,60 @@ impl RingWriter {
     pub fn create_or_attach(path: &str, expected: Geometry) -> io::Result<Self> {
         expected.validate_self()?;
         let map = crate::attach_or_create(path, expected, RingRole::Writer)?;
+        Ok(Self::attach(map, expected, None))
+    }
 
+    /// The writer for a ring whose device a second process can open: holds an
+    /// exclusive flock on `<path>.writer.lock` for its life (EBUSY while a
+    /// live writer holds it; an unusable lock file proceeds without it), and
+    /// refuses a foreign writer whose heartbeat is live.
+    pub fn create_or_attach_exclusive(path: &str, expected: Geometry) -> io::Result<Self> {
+        expected.validate_self()?;
+        let map = crate::attach_or_create(path, expected, RingRole::Writer)?;
+        let lock = match crate::OpenTransactionLock::acquire_with_wait_hook(
+            path,
+            crate::WRITER_LOCK_SUFFIX,
+            RingRole::Writer,
+            || {},
+        ) {
+            Ok(lock) => Some(lock),
+            Err(e) if e.raw_os_error() == Some(libc::EAGAIN) => {
+                log::warn!("event=jts_ring.writer.busy path={path} reason=writer_lock_held");
+                return Err(io::Error::from_raw_os_error(libc::EBUSY));
+            }
+            Err(e) => {
+                log::warn!(
+                    "event=jts_ring.writer.lock_unavailable path={path} errno={}",
+                    e.raw_os_error().unwrap_or(0)
+                );
+                None
+            }
+        };
+        let now = monotonic_ns();
+        let pid = map
+            .header_atomic(layout::OFF_WRITER_PID)
+            .load(Ordering::Relaxed);
+        let hb = map
+            .header_atomic(layout::OFF_WRITER_HEARTBEAT_NS)
+            .load(Ordering::Relaxed);
+        if pid != 0
+            && pid != std::process::id() as u64
+            && hb != 0
+            && now.saturating_sub(hb) < WRITER_LIVENESS_TIMEOUT_NS
+        {
+            log::warn!(
+                "event=jts_ring.writer.busy path={path} existing_writer_pid={pid} reason=heartbeat_live"
+            );
+            return Err(io::Error::from_raw_os_error(libc::EBUSY));
+        }
+        Ok(Self::attach(map, expected, lock))
+    }
+
+    fn attach(
+        map: RingMapping,
+        expected: Geometry,
+        writer_lock: Option<crate::OpenTransactionLock>,
+    ) -> Self {
         let write_seq = map.attach_writer();
 
         // Seed the stall-tracking state: the read_seq we attach against, and a
@@ -234,13 +289,23 @@ impl RingWriter {
             slot_frames: expected.period_frames,
             ..WriterMetrics::default()
         };
-        Ok(Self {
+        Self {
             map,
             write_seq,
             last_read_seq: read_seq,
             last_read_seq_advance_ns: monotonic_ns(),
             metrics,
-        })
+            _writer_lock: writer_lock,
+        }
+    }
+
+    /// `write_seq - read_seq` against the live header.
+    pub fn occupancy_slots(&self) -> u64 {
+        self.write_seq.wrapping_sub(
+            self.map
+                .header_atomic(layout::OFF_READ_SEQ)
+                .load(Ordering::Acquire),
+        )
     }
 
     pub fn metrics(&self) -> WriterMetrics {

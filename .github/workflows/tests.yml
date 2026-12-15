@@ -342,6 +342,11 @@ jobs:
         working-directory: c/jts-ring-ioplug
         run: make test plugin
 
+      - name: SPIKE — Rust ring core behind a C ABI (cases, interop, .so size)
+        if: needs.classify.outputs.rust == 'true'
+        working-directory: c/jts-ring-ioplug
+        run: make test-ffi ffi-probe
+
   ci:
     # The only long-term branch-protection context. Keep this aggregate
     # independent of path names: the first-party classifier selects a lane,
