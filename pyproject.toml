@@ -322,7 +322,6 @@ layers = [
   "service_state",
   "route",
   "camilla",
-  "dsp_control",
   "audio_routes : route_latency",
   "output",
   "device_probe : mics : xvf",
@@ -350,15 +349,6 @@ exhaustive_ignores = [
   "transit",
   "usbsink",
   "voice",
-]
-
-[[tool.importlinter.contracts]]
-name = "DSP control layers"
-type = "layers"
-containers = ["jasper.dsp_control"]
-exhaustive = true
-layers = [
-    "output_topology_observation",
 ]
 
 [[tool.importlinter.contracts]]
@@ -463,6 +453,7 @@ type = "layers"
 containers = ["jasper.output"]
 exhaustive = true
 layers = [
+  "topology_observation",
   "topology_store",
   "topology",
   "classify",
