@@ -81,7 +81,7 @@ _jasper_usbgadget_env_value() {
     # direction. Never source/eval: this runs as root, and sourcing turns an
     # inert config value into a code path.
     #
-    # Mode 0 mirrors jasper.platform.env_load.parse_env_text; mode 1 adds
+    # Mode 0 mirrors jasper.platform.env_file.parse_env_mapping; mode 1 adds
     # jasper.identity.speaker_name's shlex rules on top — `KEY=` with no spacing, and an
     # unquoted value ends at the first whitespace or `#`.
     #
