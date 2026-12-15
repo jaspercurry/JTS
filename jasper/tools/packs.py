@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import PackOutcome, Tool, build_tool
+from .registry import PackOutcome, Tool, build_tool
 from jasper.platform.log_event import log_event
 from .tool_state import read_tool_state
 from .audio import make_audio_tools
@@ -41,7 +41,8 @@ if TYPE_CHECKING:
     from jasper.volume.volume_coordinator import VolumeCoordinator
     from jasper.service_state.wake_events import WakeEventStore
     from jasper.service_state.weather import WeatherClient
-    from . import Tool, ToolRegistry, UntrustedContentMonitor
+    from .registry import Tool, ToolRegistry
+    from .untrusted import UntrustedContentMonitor
 
 logger = logging.getLogger(__name__)
 

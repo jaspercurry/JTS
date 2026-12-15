@@ -23,8 +23,9 @@ import pytest
 
 from jasper.service_state import google_creds as gc
 from jasper.service_state.google_creds import GoogleClients, GoogleRegistry
-from jasper.tools import ToolRegistry, UntrustedContentMonitor, build_tool, dispatch_tool
-from jasper.tools import _FENCE_CLOSE, _FENCE_TAG  # fence markers for adversarial asserts
+from jasper.tools.registry import ToolRegistry, build_tool, dispatch_tool
+from jasper.tools.untrusted import UntrustedContentMonitor
+from jasper.tools.untrusted import _FENCE_CLOSE, _FENCE_TAG  # fence markers for adversarial asserts
 from jasper.tools import gmail as gmail_mod
 from jasper.tools.gmail import make_gmail_tools
 from tests._google_client_fakes import FakeExecutable as _FakeExecutable
@@ -317,7 +318,7 @@ async def test_unread_summary_returns_metadata(monkeypatch):
     assert out["count"] == 2
     msg_a = next(m for m in out["messages"] if m["id"] == "abc")
     # from / subject / snippet are attacker-controllable, so they arrive
-    # fenced (jasper.tools.fence_untrusted) — assert the content is present
+    # fenced (jasper.tools.untrusted.fence_untrusted) — assert the content is present
     # inside the envelope rather than equal to the raw value.
     assert "Brittany" in msg_a["from"]
     assert "Lunch?" in msg_a["subject"]

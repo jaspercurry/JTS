@@ -5,7 +5,7 @@
 """Shared turn lifecycle and billing across provider transports."""
 import asyncio
 
-from jasper.tools import ToolRegistry
+from jasper.tools.registry import ToolRegistry
 from jasper.voice.session import ConnectionState
 from tests._live_turn_fake import RecordingMeter, drain_audio_chunks
 from tests._provider_fakes import (

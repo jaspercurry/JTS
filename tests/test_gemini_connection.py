@@ -15,7 +15,7 @@ try:
 except ImportError:
     pytest.skip("google-genai not installed in this environment", allow_module_level=True)
 
-from jasper.tools import ToolRegistry, tool
+from jasper.tools.registry import ToolRegistry, tool
 from jasper.voice._base import ToolCall, close_code_and_reason
 from jasper.voice._supervisor import (
     request_planned_reopen,
@@ -651,7 +651,7 @@ async def test_tool_round_advances_idle_anchor_so_watchdog_does_not_fire():
     by running the round directly rather than feeding a ``tool_call``
     frame: the receive loop resets the anchor on any progress event, so
     going through the wire would move it whatever the round did."""
-    from jasper.tools import tool as tool_decorator
+    from jasper.tools.registry import tool as tool_decorator
     conn, factory = _make_conn()
     registry = ToolRegistry()
 
@@ -690,7 +690,7 @@ async def test_tool_round_advances_idle_anchor_so_watchdog_does_not_fire():
 
 
 async def test_tool_round_metadata_captures_tool_name_without_args_or_payload():
-    from jasper.tools import tool as tool_decorator
+    from jasper.tools.registry import tool as tool_decorator
     conn, factory = _make_conn()
     registry = ToolRegistry()
 
