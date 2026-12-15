@@ -522,10 +522,10 @@ class AirPlayHealthSampler:
 
         fanin = self._fanin.current or {}
         selected = fanin.get("selected_input")
-        inputs = fanin.get("inputs") if isinstance(fanin.get("inputs"), dict) else {}
-        airplay_input = (
-            inputs.get("airplay") if isinstance(inputs.get("airplay"), dict) else {}
-        )
+        inputs = fanin.get("inputs")
+        inputs = inputs if isinstance(inputs, dict) else {}
+        airplay_input = inputs.get("airplay")
+        airplay_input = airplay_input if isinstance(airplay_input, dict) else {}
         if selected != "airplay":
             self._link_baseline.clear()
 
@@ -754,7 +754,7 @@ class AirPlayHealthSampler:
         by_unit_id = {f"{unit}.service": unit for unit in units}
         entries: list[tuple[str, str]] = []
         for record in rows:
-            unit = by_unit_id.get(record.get("_SYSTEMD_UNIT"))
+            unit = by_unit_id.get(record.get("_SYSTEMD_UNIT", ""))
             message = record.get("MESSAGE")
             # journald renders a non-UTF-8 MESSAGE as a list of byte values;
             # no classifier pattern can match one.
