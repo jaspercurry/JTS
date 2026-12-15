@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.bluetooth.availability import BluetoothAvailability
+from jasper.local_sources.bluetooth_availability import BluetoothAvailability
 from jasper.local_sources import status
 from jasper.local_sources.registry import local_source_lifecycle
 from jasper.playback_state.music_sources import Source

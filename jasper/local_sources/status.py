@@ -15,7 +15,7 @@ import logging
 from typing import Any, Mapping
 
 from ..output.usb_port_role import gadget_unavailable_detail
-from ..bluetooth.availability import (
+from jasper.local_sources.bluetooth_availability import (
     BLUETOOTH_CONTROL_PLANE_UNIT,
     BluetoothAvailability,
     bluetooth_unavailable_reason,

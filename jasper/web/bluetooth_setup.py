@@ -32,7 +32,7 @@ from dbus_next.errors import (  # type: ignore
 
 from ..platform import systemd
 from . import _wizard_cli
-from ..bluetooth.availability import (
+from jasper.local_sources.bluetooth_availability import (
     BLUETOOTH_CONTROL_PLANE_UNIT,
     BluetoothAvailability,
     bluetooth_unavailable_reason,
