@@ -398,6 +398,19 @@ def test_check_grouping_invalid_config_warns(monkeypatch):
     assert r.reason == grouping.REASON_CONFIG_INVALID
 
 
+def test_check_grouping_healthy_row_reason_is_a_string(monkeypatch):
+    # The report schema types `reason` as a string on every row.
+    _patch_grouping(monkeypatch, _grouping_cfg(**_FOLLOWER))
+    monkeypatch.setattr(
+        grouping, "_grouping_runtime",
+        lambda _cfg: {"health": "ok", "detail": "up", "pair_lock": {"status": "off"}},
+    )
+
+    r = grouping.check_grouping()
+
+    assert (r.status, r.reason) == ("ok", "")
+
+
 def test_check_grouping_leader_reads_degraded_when_config_not_piped(
     monkeypatch, tmp_path
 ):

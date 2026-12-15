@@ -280,19 +280,8 @@ module = [
     "jasper.active_speaker.startup_load",
     # peq: latent type debt kept on the baseline, not fixed inside a relocation.
     "jasper.audio_measurement.peq",
-    "jasper.audio_control.audio_validation_readiness",
-    "jasper.audio_control.audio_validation_hardware_checks",
-    "jasper.aec.chip_init",
-    "jasper.cli.doctor.grouping",
-    "jasper.route.outputd_lane",
-    "jasper.service_state.spotify_routing",
-    "jasper.tools.catalog",
-    "jasper.runtime.tts_playout",
-    "jasper.voice.wake_loop",
-    "jasper.web.rooms_setup",
     "jasper.web.sound_active_speaker",
     "jasper.web.sound_profile_apply",
-    "jasper.xvf.xvf_host",
 ]
 ignore_errors = true
 

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from jasper.runtime_config.assistant_loudness import (
+    AssistantLoudnessProfile,
     AssistantSourceMeter,
     DEFAULT_PROFILE_PATH as ASSISTANT_LOUDNESS_PROFILE_PATH,
     INPUT_RATE as ASSISTANT_INPUT_RATE,
@@ -131,7 +132,7 @@ class TtsPlayout:
         self._ring_end_monotonic: float | None = None
         # Input samples carried between chunks of one segment — see
         # `_upsample_chunk`. None means "no segment in progress".
-        self._upsample_tail = None
+        self._upsample_tail: np.ndarray | None = None
         # Emission-time admission authority — see set_emission_admission.
         self._emission_admission: "Callable[[], str | None] | None" = None
         self._emission_refusal_logged = False
@@ -142,7 +143,7 @@ class TtsPlayout:
         self._profile_path = profile_path
         self._assistant_meter: AssistantSourceMeter | None = None
         self._profile_cache_key: tuple[str, str, str, str] | None = None
-        self._profile_cache = None
+        self._profile_cache: AssistantLoudnessProfile | None = None
         # Keeps references so scheduled profile-save tasks (see
         # _schedule_assistant_source_profile_save) aren't garbage-collected
         # mid-flight.
@@ -288,10 +289,8 @@ class TtsPlayout:
             log_event(
                 logger,
                 "voice.duck_failed",
-                on=str(bool(on)).lower(),
-                reason=reason,
                 level=logging.WARNING,
-                **fields,
+                fields={"on": str(bool(on)).lower(), "reason": reason, **fields},
             )
             return False
 
@@ -694,7 +693,7 @@ class TtsPlayout:
             ack = await tts_client.run_io(stream, "flush_sync")
         except Exception as e:  # noqa: BLE001
             logger.warning("fan-in TTS IPC flush failed: %s", e)
-        if tts_client.confirmed_tts_flush(ack):
+        if ack is not None and tts_client.confirmed_tts_flush(ack):
             self._ring_end_monotonic = None
             log_event(
                 logger,
