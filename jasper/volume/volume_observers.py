@@ -50,10 +50,10 @@ from functools import partial
 from typing import Optional
 
 from jasper.platform import busctl
-from jasper.playback_state import librespot_state
+from jasper.local_sources import librespot_state
 from jasper.device_probe.bluealsa_probe import active_transport_path
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_reconcile import read_fader_hold
 

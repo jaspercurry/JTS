@@ -32,7 +32,7 @@ from jasper.platform.env_load import SOURCE_INTENT_ENV
 from jasper.platform.json_fields import sha256_text
 from jasper.local_sources.registry import local_source_lifecycle, local_source_lifecycles
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.platform.source_intent_units import RECONCILE_BROKER_TIMEOUT_SECONDS, RECONCILE_UNIT
 
 logger = logging.getLogger("jasper.source_intent")

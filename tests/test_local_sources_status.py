@@ -13,7 +13,7 @@ import pytest
 from jasper.local_sources.bluetooth_availability import BluetoothAvailability
 from jasper.local_sources import status
 from jasper.local_sources.registry import local_source_lifecycle
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 
 AIRPLAY_UNIT = local_source_lifecycle(Source.AIRPLAY).intent_unit
 SPOTIFY_UNIT = local_source_lifecycle(Source.SPOTIFY).intent_unit

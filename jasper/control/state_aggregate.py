@@ -16,19 +16,19 @@ from collections.abc import Mapping
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Callable, Sequence, TypeVar
 
-from jasper.playback_state import librespot_state
+from jasper.local_sources import librespot_state
 from ..accessories import status as accessory_status
 from ..active_speaker.audition import audition_summary
 from jasper.camilla.apply import last_dsp_apply_state
 from jasper.platform.json_fields import as_mapping
-from jasper.playback_state.music_sources import MUSIC_SOURCE_VALUES, Source
+from jasper.local_sources.music_sources import MUSIC_SOURCE_VALUES, Source
 from ..fanin.status import (
     FANIN_INPUT_SOURCE_DIRECT,
     fanin_usbsink_input,
 )
 from jasper.output.classify import load_state as load_output_hardware_state
-from jasper.audio_control.renderer import PROBE_ORDER
-from jasper.playback_state.source_state import spotify_playing, usbsink_direct_audible
+from jasper.local_sources.renderer import PROBE_ORDER
+from jasper.local_sources.source_state import spotify_playing, usbsink_direct_audible
 from ..active_speaker.setup_status import read_active_speaker_setup_status
 from jasper.platform.log_event import log_event
 from ..sound.camilla_yaml import BASE_CONFIG_PATH
@@ -140,7 +140,7 @@ _VOICE_STATUS_WITHHELD_KEYS = frozenset({
 
 def _usbsink_renderer_playing(fanin_status: FaninStatus | None) -> bool:
     """Whether the USB-sink DIRECT lane is audible: the level predicate, not
-    mux's streaming edge (see :func:`jasper.playback_state.source_state.usbsink_streaming`).
+    mux's streaming edge (see :func:`jasper.local_sources.source_state.usbsink_streaming`).
     False when fan-in exposes no DIRECT lane.
     """
 
@@ -356,9 +356,9 @@ def _active_source(
     A voice session leads. Then the audio-health sampler's verdict, so it and
     ``audio_health.overall.active_source`` cannot name different sources in
     one response; it models music lanes only and answers None for "cannot
-    confirm". Then :func:`jasper.audio_control.renderer.audible_source`'s rule: mux's
+    confirm". Then :func:`jasper.local_sources.renderer.audible_source`'s rule: mux's
     answer when it names a source or idle, else the first source in
-    :data:`jasper.audio_control.renderer.PROBE_ORDER` that ``playing`` reports.
+    :data:`jasper.local_sources.renderer.PROBE_ORDER` that ``playing`` reports.
     """
     overall = as_mapping(as_mapping(audio_health).get("overall"))
     # The sampler keeps the last lane verbatim once its own sample goes stale

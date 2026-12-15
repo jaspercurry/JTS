@@ -10,9 +10,9 @@ import os
 import threading
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
-from jasper.playback_state import librespot_state
+from jasper.local_sources import librespot_state
 from jasper.camilla.client import CamillaController
-from jasper.audio_control.renderer import RendererClient
+from jasper.local_sources.renderer import RendererClient
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.camilla.volume_owner import volume_owner
 from jasper.service_state.volume_persistence import (
@@ -104,7 +104,7 @@ async def dispatch_transport(
 ) -> dict:
     """Dispatch one transport action against clients built in this loop.
     `action` is "toggle", "next" or "previous"."""
-    from jasper.audio_control.renderer import RendererClient  # lazy: test patch boundary (tests/test_control_server_volume.py)
+    from jasper.local_sources.renderer import RendererClient  # lazy: test patch boundary (tests/test_control_server_volume.py)
     from ..tools.transport import make_transport_dispatcher  # lazy: import cost (rapidfuzz), see module header; test patch boundary (tests/test_control_server_volume.py)
 
     renderer = RendererClient(

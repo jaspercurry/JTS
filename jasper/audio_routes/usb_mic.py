@@ -27,7 +27,7 @@ from jasper.platform.atomic_io import (
 from jasper.platform.json_fields import as_float, as_mapping as _mapping
 from jasper.platform.env_file import read_value
 from jasper.platform.env_load import SOURCE_INTENT_ENV, USB_MIC_ENV_FILE as INTENT_PATH
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.identity.speaker_name import DEFAULT_SPEAKER_NAME, runtime_name
 from jasper.audio_routes.source_intent import source_intent_enabled
 from jasper.platform.service_units import USBGADGET_SERVICE

@@ -30,7 +30,7 @@ from jasper.platform.service_units import (
     SHAIRPORT_SYNC_SERVICE,
     unit_unstable,
 )
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.voice.input_presence import voice_parked_no_mic
 from jasper.voice.provider_state import read_active_provider_state
 from ._evidence import evidence
