@@ -173,9 +173,9 @@ def test_voice_unit_routes_tts_to_fanin_pre_dsp_on_mainline():
 
 def test_every_config_fault_parks_on_the_code_the_unit_calls_clean():
     """The join this file owns."""
-    # lazy: import cost — jasper.voice_daemon pulls numpy/onnx, and every
+    # lazy: import cost — jasper.voice.wake_loop pulls numpy/onnx, and every
     # other test in this file reads unit files only.
-    from jasper.voice_daemon import (
+    from jasper.voice.wake_loop import (
         VOICE_PROVIDER_NOT_CONFIGURED_EXIT,
         VOICE_STARTUP_CONFIG_ERROR_EXIT,
     )

@@ -1054,7 +1054,7 @@ def primary_controller() -> CamillaController:
     """Return the always-on primary CamillaDSP controller (camilla#1).
 
     Read only the two controller-specific environment values rather than
-    constructing :class:`jasper.config.Config`, whose unrelated provider
+    constructing :class:`jasper.voice.config.Config`, whose unrelated provider
     validation must not block low-level DSP recovery and setup paths.
     """
     return CamillaController(*_primary_endpoint())

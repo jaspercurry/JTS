@@ -68,7 +68,7 @@ from .trace import emit as _trace_emit
 if TYPE_CHECKING:
     from openai import AsyncOpenAI
 
-    from jasper.config import Config
+    from jasper.voice.config import Config
     from .input_policy import EffectiveSpeechInputPolicy
 
 logger = logging.getLogger(__name__)

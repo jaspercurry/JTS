@@ -9,7 +9,7 @@ import os
 
 from jasper.cli import doctor
 from jasper.cli.doctor import _evidence
-from jasper.config import Config
+from jasper.voice.config import Config
 from jasper.audio_routes.output_hardware import OutputCardFact, OutputHardwareState, write_state
 
 

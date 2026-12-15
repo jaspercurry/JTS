@@ -178,7 +178,7 @@ def install_profile_supports_wake_detection(profile: str | None) -> bool:
     mic/AEC stack rides along, because always-on wake is its only
     always-on consumer.
 
-    Consumers: the voice daemon (``jasper.voice_daemon``) plans wake legs
+    Consumers: the voice daemon (``jasper.voice.wake_loop``) plans wake legs
     only where this is granted; the accessory reconciler
     (``jasper.accessories.reconcile``) owns jasper-voice's lifecycle where
     it is not.

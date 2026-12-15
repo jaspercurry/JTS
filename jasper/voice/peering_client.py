@@ -16,7 +16,7 @@ import logging
 
 from ..peering.config import ARBITRATE_RPC_TIMEOUT_SEC
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 # Past the daemon's fail-open timeout, its only remaining work is one
 # JSON write + drain(), no further await (uds.py:87-101, daemon.py:

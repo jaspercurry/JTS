@@ -204,7 +204,7 @@ async def test_shared_playback_result_wins_over_same_tick_watchdog(mode, end_pat
     watchdog = asyncio.create_task(asyncio.sleep(0))
     wl._turns.bg_tasks = {playback, watchdog}
     await asyncio.gather(playback, watchdog, return_exceptions=True)
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         try:
             if end_path == "callback":
                 wl._turns.arm_background_end()
@@ -261,7 +261,7 @@ async def test_teardown_joins_accepted_prefix_before_its_final_outcome(reason, w
     playback = _start_playback(wl)
     wl._turns.bg_tasks = {playback}
     await wait_signalled(writing, "pending output write", producer=playback)
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await wl._turns.end(reason)
     failed = write_fails and reason == "ended"
     wl._wake_telemetry.outcome.assert_awaited_once_with(

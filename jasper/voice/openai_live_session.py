@@ -27,7 +27,7 @@ from .openai_session import log_server_error
 from .session import AudioOutChunk, ConnectionState, TurnCapture, TurnUsage
 
 if TYPE_CHECKING:
-    from jasper.config import Config
+    from jasper.voice.config import Config
     from .input_policy import EffectiveSpeechInputPolicy
 
 logger = logging.getLogger(__name__)

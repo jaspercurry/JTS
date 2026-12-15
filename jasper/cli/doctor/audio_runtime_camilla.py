@@ -22,7 +22,7 @@ from jasper.dsp_control.camilla_config_contract import (
     read_camilla_devices_config,
 )
 from jasper.audio_routes.camilla_emit import DEFAULT_VOLUME_LIMIT_DB
-from ...config import Config
+from ...voice.config import Config
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as CAMILLA_CONFIGS_DIR
 from jasper.dsp_control.fanin_coupling import RING_PCM_DEVICES, ring_capacity_frames
 from jasper.platform.service_units import CAMILLA_SERVICE

@@ -10,7 +10,7 @@ import re
 import shutil
 import socket
 from ...audio_hardware.dac import APPLE_USB_C_DONGLE_ID, DUAL_APPLE_USB_C_DAC_4CH_ID, MixerControl, by_id as _dac_profile_for
-from ...config import Config
+from ...voice.config import Config
 from ...mics import xvf3800
 from jasper.audio_routes.output_hardware import (
     OutputHardwareState,

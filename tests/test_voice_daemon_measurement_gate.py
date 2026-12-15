@@ -46,7 +46,7 @@ async def test_play_cue_refuses_during_measurement(caplog) -> None:
     wl = wake_loop_for_tests(cues=_RefusingCues())
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.play_cue("cant_connect")
 
     assert result == "measurement_active"
@@ -82,7 +82,7 @@ async def test_play_supervisor_cue_refuses_during_measurement(
         assert await wl._output_gate.begin_if_idle("admin") is not None
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.play_supervisor_cue("cant_connect")
 
     assert result == "measurement_active"
@@ -160,7 +160,7 @@ async def test_announce_timer_suppressed_during_measurement(caplog) -> None:
     wl = wake_loop_for_tests(cues=_Cues())
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await wl.announce_timer(_timer())
 
     assert event_fields(caplog, "dynamic_text.skipped") == {
@@ -342,7 +342,7 @@ async def test_wake_mid_acquire_is_dropped_when_a_measurement_opens(caplog):
     await asyncio.sleep(0)
     assert not acquire.done()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert (await wl.measurement_hold.pause_response())["result"] == "ok"
         with pytest.raises(InputAdmissionClosed) as refused:
             await asyncio.wait_for(acquire, timeout=1.0)
@@ -408,7 +408,7 @@ async def test_a_daemon_with_no_usable_hold_starts_listening(
         "jasper.voice.measurement_hold.read_measurement_hold", lambda: hold,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await wl.measurement_hold.adopt_live_window() is False
 
     assert event_fields(caplog, "measurement.hold_adopt_skipped")["reason"] == reason
@@ -582,7 +582,7 @@ async def test_a_window_restores_the_mute_choice_the_user_holds_at_release(
         writes.append(muted)
         write_mic_muted(path, muted)
 
-    monkeypatch.setattr("jasper.voice_daemon.write_mic_muted", spy_write)
+    monkeypatch.setattr("jasper.voice.wake_loop.write_mic_muted", spy_write)
     wl = wake_loop_for_tests(cues=SpyCues())
     wl._cfg.mic_mute_state_path = str(tmp_path / "mute.env")
     if muted_before:

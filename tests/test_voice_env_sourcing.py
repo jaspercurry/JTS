@@ -13,7 +13,7 @@ VOICE_UNIT = UNIT_DIR / "jasper-voice.service"
 
 # Wizard env files jasper-voice deliberately does NOT source: its
 # ``Config.from_env()`` reads none of their keys (verified by grepping each
-# file's JASPER_* key prefixes against jasper/config.py — all 0 hits). Each is
+# file's JASPER_* key prefixes against jasper/voice/config.py — all 0 hits). Each is
 # consumed by another daemon, or resolved into /etc/jasper/jasper.env by a
 # reconciler (which voice DOES source). The value names who actually reads the
 # file — keep it accurate, and the staleness test below keeps you honest.

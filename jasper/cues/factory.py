@@ -6,7 +6,7 @@
 provider so cues sound in the same voice the assistant uses for
 live replies.
 
-Lives here (rather than in voice_daemon.py) so both the daemon and
+Lives here (rather than in voice/wake_loop.py) so both the daemon and
 the `jasper-cues` CLI dispatch identically — important because
 install.sh runs the CLI for regeneration, and a divergence between
 CLI and daemon would mean cached cues use one provider while
@@ -20,7 +20,7 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
-from ..config import Config, VoiceProviderNotConfigured
+from ..voice.config import Config, VoiceProviderNotConfigured
 from jasper.platform.env_load import load_env_files
 from jasper.platform.log_event import log_event
 from .generator import (
