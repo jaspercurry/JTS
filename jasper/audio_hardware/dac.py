@@ -358,7 +358,7 @@ APPLE_USB_C_DONGLE = DacProfile(
     # CHANNELS 2 / RATE 48000 — the device advertises exactly two widths and
     # S24_3LE is the wider — and a live `aplay -D hw:A -f S24_3LE -c 2 -r 48000`
     # open succeeded, with outputd stopped for the probe and recovering active
-    # afterwards at zero DAC xruns (banked 2026-08-08, wide-output-path PR-8 b3).
+    # afterwards at zero DAC xruns.
     # The dongle exposes no 32-bit width at all, so S24_3LE is the widest edge
     # this silicon has: declaring it moves outputd's i32 program spine to within
     # 8 bits of the wire instead of 16, quantizing once to 24 significant bits
@@ -409,9 +409,8 @@ HIFIBERRY_DAC8X = DacProfile(
     # (ADR-0448).
     #
     # Hardware evidence: the same four values the Apple dongle declares, here
-    # measured on I2S silicon rather than transferred. A three-window jts3 soak
-    # (2026-08-11; operator-local record `captures/r7-jts3-20260811T051852Z/`,
-    # untracked like every capture) ran 30 minutes at the shipped global
+    # measured on I2S silicon rather than transferred. A three-window soak
+    # ran 30 minutes at the shipped global
     # default (Camilla 1024/2048, outputd 1024/3072), 30 at Camilla 256/1536
     # alone, then 30 at the full floor, on the live active 2-way with real
     # program material. Every window: zero DAC xruns, zero CamillaDSP clipped
@@ -446,9 +445,8 @@ HIFIBERRY_DAC8X = DacProfile(
     # exit 78 instead of converting silently.
     #
     # Declaring S32_LE here lets outputd's i32 program spine reach the DAC
-    # edge with zero narrowing (wide-output-path PR-7) — the intended fix
-    # for the horn-lane undithered-16-bit-requantization crackle (acoustic
-    # verdict pending the conductor's post-merge listen).
+    # edge with zero narrowing — the intended fix for the horn-lane
+    # undithered-16-bit-requantization crackle.
     #
     # Consequence: `AlignmentIdentity.output_format` records this field for
     # forensics only — ADR-0190 excludes it from comparison, so it never
@@ -472,8 +470,7 @@ HIFIBERRY_DAC8X_STUDIO = replace(
     # driver emits "HiFiBerry Studio DAC8x" (studio first) while HiFiBerry's
     # own product naming is "DAC8x Studio". Deliberately NOT `\b`-bounded
     # around the tokens, so the run-together slug forms both match
-    # ("StudioDAC8x", "DAC8XStudio") — #2250's own scope bullet called out
-    # covering the "StudioDAC8x" slug form explicitly. (The ALSA card-id's
+    # ("StudioDAC8x", "DAC8XStudio"). (The ALSA card-id's
     # own alphanumeric-stripped, length-capped shorthand — "HiFiBerryStudio"
     # in this file's own test fixture — is a DIFFERENT, shorter string that
     # matches neither pattern; it needs no accommodation here because the
@@ -536,13 +533,13 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
     # driver-advertisement limit, not a documented silicon one (the driver's own
     # hw_params has an unadvertised S16 branch) — and JTS pins 48 kHz/2ch.
     #
-    # It now carries the active-output lane, on the same width-2 shape the
-    # single Apple USB-C dongle already runs (one coherent ALSA device, one
-    # mono active 2-way, identity channel map). What retired the blockers:
-    # outputd asks ALSA for the declared S32_LE itself (PR-3) and opens the card
-    # RAW — deploy/lib/jasper-asound-render.sh renders `outputd_dac` as a plain
-    # `type hw` alias like every other registered single DAC (PR-4,
-    # format-foundation) — so no conversion layer sits at the final edge and
+    # It carries the active-output lane, on the same width-2 shape the
+    # single Apple USB-C dongle runs (one coherent ALSA device, one
+    # mono active 2-way, identity channel map). outputd asks ALSA for the
+    # declared S32_LE itself and opens the card RAW —
+    # deploy/lib/jasper-asound-render.sh renders `outputd_dac` as a plain
+    # `type hw` alias like every other registered single DAC — so no
+    # conversion layer sits at the final edge and
     # outputd's own client-edge readback IS the hardware edge. That edge is
     # self-proving at runtime rather than assumed: outputd parks at exit 78 if
     # the device installs a format other than the one requested, so a box that
@@ -560,7 +557,7 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
     # Hardware evidence, and the two halves have DIFFERENT standing — read the
     # split before transferring any of it.
     #
-    # MEASURED (jts4, Pi Zero 2 W + InnoMaker HiFi AMP Pro, 2026-08-14): the
+    # MEASURED (Pi Zero 2 W + InnoMaker HiFi AMP Pro): the
     # outputd pair. A 440 Hz -20 dBFS tone through the correction lane at period
     # 128 / dac_buffer 256 — the pair BOTH other declaring profiles use — took 1
     # DAC xrun in 5 minutes on this board, so 256 is not the floor here. At period

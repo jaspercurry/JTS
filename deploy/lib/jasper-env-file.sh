@@ -19,8 +19,8 @@ _JASPER_ENV_FILE_LIB_LOADED=1
 #
 # Values are quoted, never `printf %q`: bash 5.2 escapes commas
 # (`hw:CARD=A\,DEV=0`), systemd's EnvironmentFile= parser keeps that backslash
-# literally, and the corrupted read-back turns idempotence into restart churn
-# (PR #534). Apostrophes require double quotes: EnvironmentFile= does not
+# literally, and the corrupted read-back turns idempotence into restart churn.
+# Apostrophes require double quotes: EnvironmentFile= does not
 # support shell quote-concatenation. See systemd.exec(5), EnvironmentFile=.
 
 # jasper_env_quote_value VALUE

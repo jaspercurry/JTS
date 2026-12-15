@@ -641,7 +641,7 @@ impl StateServer {
                 push_kv_u64(buf, "retries", d.retries.load(Ordering::Relaxed));
                 buf.push(',');
                 // reopen_pending = a device open is QUEUED on the
-                // `fanin-direct-opener` thread (#2533). The open no longer runs in
+                // `fanin-direct-opener` thread (#2533). The open does not run in
                 // the render loop, so this is how one in progress is visible;
                 // stuck-true alongside a climbing `retries` means the open itself
                 // is hanging (this lane goes silent, the speaker does not glitch).
@@ -659,7 +659,7 @@ impl StateServer {
                 // manual fan-in restart.
                 push_kv_u64(buf, "reopens", d.reopens.load(Ordering::Relaxed));
                 buf.push(',');
-                // Liveness-probe forced reopens (C, defect 2026-07-06): the twin
+                // Liveness-probe forced reopens: the twin
                 // counter for a rebuild caught by the ~1 s `snd_pcm_status` ioctl
                 // finding the open handle dead (ENODEV / Disconnected) while
                 // `avail_update`'s frozen mmap still returned Ok(0) — the signal that
@@ -1683,7 +1683,7 @@ mod tests {
         assert!(j.contains(r#""retries":0"#), "direct retries counter: {j}");
         // Zombie-handle forced-reopen counter (C) — additive to the direct block.
         assert!(j.contains(r#""reopens":0"#), "direct reopens counter: {j}");
-        // Card-generation forced-reopen counter (C, defect 2026-07-06) — the twin
+        // Card-generation forced-reopen counter — the twin
         // counter, additive alongside `reopens`.
         assert!(
             j.contains(r#""card_gen_reopens":0"#),
