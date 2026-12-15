@@ -33,6 +33,7 @@ pub mod dac_content;
 pub mod fake;
 pub mod ledger;
 pub mod mixer;
+pub mod reference;
 // Ring B: the SHM ping-pong ring content-source reader — the one central
 // transport from CamillaDSP to the DAC (ADR-0100).
 pub mod shm_ring_source;
