@@ -17,12 +17,23 @@ from tests.volume_coordinator_fixtures import (
 
 from jasper.volume.assistant_volume import (
     EffectiveVolumeContext,
+    tts_envelope_lufs_for_level,
     volume_context_publisher_for_runtime,
 )
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.audio_routes.volume_curve import percent_to_db
 from jasper.service_state.volume_persistence import VolumePersistence
+
+
+def test_tts_envelope_tracks_user_level():
+    assert tts_envelope_lufs_for_level(0) == -54.0
+    assert tts_envelope_lufs_for_level(50) == -41.0
+    assert tts_envelope_lufs_for_level(100) == -28.0
+    assert tts_envelope_lufs_for_level("bad") == -41.0
+    assert tts_envelope_lufs_for_level(250) == tts_envelope_lufs_for_level(100)
+    assert tts_envelope_lufs_for_level(-10) == tts_envelope_lufs_for_level(0)
+    assert tts_envelope_lufs_for_level(None) == tts_envelope_lufs_for_level(50)
 
 
 @pytest.mark.parametrize(

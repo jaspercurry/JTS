@@ -278,7 +278,7 @@ COUPLING_AUTO_TIMEOUT_START_SEC = (
 # Owner oneshots are different: a synchronous ``systemctl start`` may join and
 # wait for their full Type=oneshot activation. USB starts coupling once.
 # Bluetooth does not start the accessory owner at all — it publishes a
-# request file (jasper.accessories.reconcile.request_reconcile) — so that entry
+# request file (jasper.bluetooth.accessory_request.request_reconcile) — so that entry
 # and the two accessory barriers below are unspent headroom in the budget, not
 # a bound this coordinator can reach. Their 5-second margin includes
 # broker/client overhead.
@@ -342,7 +342,7 @@ _MAX_ENSURE_ACTIVE_TRANSITIONS = len(_WORST_CASE_ORDINARY_START_ACTIONS)
 # len(lifecycle.runtime_units) for lifecycle in local_source_lifecycles())
 # over the fixed 4-source registry (airplay 2, spotify 1, bluetooth 3, usbsink
 # 1) — frozen rather than computed so this leaf stays near-stdlib (no
-# jasper.local_sources/jasper.playback_state.music_sources import). A registry change that
+# jasper.local_sources import). A registry change that
 # moves this number is caught by
 # test_source_intent_systemd.py::test_max_failed_reset_transitions_matches_local_source_registry.
 _MAX_FAILED_RESET_TRANSITIONS = 7

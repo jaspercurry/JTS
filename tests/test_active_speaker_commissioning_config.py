@@ -17,7 +17,7 @@ from jasper.active_speaker.camilla_yaml.topology import audible_outputs_for_role
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from jasper.active_speaker.environment import classify_camilla_config_text
 from jasper.active_speaker.camilla_yaml import APPLIED_RESPONSE_FILTER_MODE
-from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
+from jasper.camilla.emit import MONO_SUM_GAIN_DB
 
 # Reuse the canonical preset fixtures.
 from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset

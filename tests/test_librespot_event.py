@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from jasper.playback_state import librespot_state, source_state
+from jasper.local_sources import librespot_state
+from jasper.local_sources import source_state
 
 SCRIPT = (
     Path(__file__).resolve().parent.parent

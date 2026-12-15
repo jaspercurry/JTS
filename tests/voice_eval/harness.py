@@ -20,14 +20,14 @@ from datetime import datetime, time as datetime_time
 from pathlib import Path
 from typing import Literal
 
-from jasper.transit.registry import active_transit
+from jasper.tools.transit_pack import active_transit
 from jasper.voice.mic_capture import MicCapture
 from jasper.camilla.client import CamillaController
 from jasper.voice.config import Config
 from jasper.service_state.google_creds import build_google_clients
 from jasper.tools.google_routes import build_google_routes_client
 from jasper.service_state.home_assistant import build_ha_client
-from jasper.audio_control.renderer import RendererClient
+from jasper.local_sources.renderer import RendererClient
 from jasper.service_state.timers import TimerScheduler, TimerStore
 from jasper.tools.registry import ToolRegistry
 from jasper.tools.untrusted import UntrustedContentMonitor

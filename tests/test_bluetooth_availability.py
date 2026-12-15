@@ -6,13 +6,13 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.bluetooth.availability import (
+from jasper.local_sources.bluetooth_availability import (
     BLUETOOTH_CONTROL_PLANE_UNIT,
     probe_bluetooth_availability,
 )
 from jasper.bluetooth.rfkill import BluetoothRfkillState
-from jasper.local_sources import local_source_lifecycle
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.registry import local_source_lifecycle
+from jasper.local_sources.music_sources import Source
 
 
 _REQUIRED_UNITS = (

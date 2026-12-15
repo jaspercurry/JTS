@@ -19,7 +19,7 @@ from jasper.fanin.coupling import (
     RING_SLOTS_MIN,
     resolve_ring_slots,
 )
-from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS, SOURCE_TO_FANIN_LABEL
+from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, SOURCE_TO_FANIN_LABEL
 from jasper.fanin.ring_conf import RING_CONF_DEFAULT_CHANNELS
 from tests.ring_abi import ring_abi
 

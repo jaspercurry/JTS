@@ -30,10 +30,9 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Awaitable, Callable, Mapping
 
-from jasper.voice.assistant_loudness import tts_envelope_lufs_for_level
 from jasper.platform.env_load import VOICE_GROUPING_ENV_FILE
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source, VolumeMode, volume_mode
+from jasper.local_sources.music_sources import Source, VolumeMode, volume_mode
 from jasper.platform import wire
 from jasper.fanin.tts_routing import (
     FANIN_TTS_SOCKET,
@@ -65,6 +64,21 @@ class EffectiveVolumeContext:
 # Returns whether the context reached a consumer: a route whose mix stage is
 # unknown is published to nothing, and the caller's telemetry must say so.
 VolumeContextPublisher = Callable[[EffectiveVolumeContext], Awaitable[bool]]
+
+
+def tts_envelope_lufs_for_level(level: int | float | None) -> float:
+    """Map user listening level to a conservative quiet-room target.
+
+    This is the final speaker-loudness target when fan-in has no current or
+    recently held music reference. With music, fan-in instead targets the
+    measured program loudness plus the ordinary assistant offset.
+    """
+    try:
+        pct = 50.0 if level is None else float(level)
+    except (TypeError, ValueError):
+        pct = 50.0
+    pct = max(0.0, min(100.0, pct))
+    return -54.0 + (26.0 * pct / 100.0)
 
 
 def volume_context_stamp_boot_ns() -> int:

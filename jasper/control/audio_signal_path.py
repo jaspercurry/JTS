@@ -16,7 +16,7 @@ from typing import Any
 from jasper.output.classify import detected_hardware_adoption_precondition
 from jasper.output.topology_observation import declared_hardware_mismatch
 from ..fanin.status import DIRECT_HEALTH_BROKEN
-from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
+from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
 from ..platform.status_socket import outputd_backend, work_loop_progress
 from jasper.platform.service_units import CAMILLA_SERVICE, unit_not_running
 from ._health_fields import (

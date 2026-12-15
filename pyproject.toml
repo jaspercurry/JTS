@@ -317,7 +317,6 @@ layers = [
   "mux : cli : turntable : web",
   "runtime",
   "volume",
-  "audio_control",
   "audio_validation",
   "aec",
   "service_state",
@@ -356,17 +355,8 @@ type = "layers"
 containers = ["jasper.service_state"]
 exhaustive = true
 layers = [
-  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : location_state : source_events : spotify_router : spotify_routing : timers : usage : weather",
+  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : location_state : spotify_router : spotify_routing : timers : usage : weather",
   "oauth_redirect",
-]
-
-[[tool.importlinter.contracts]]
-name = "Audio control layers"
-type = "layers"
-containers = ["jasper.audio_control"]
-exhaustive = true
-layers = [
-  "renderer",
 ]
 
 [[tool.importlinter.contracts]]
@@ -381,6 +371,7 @@ layers = [
   "ring_readiness",
   "correction_latency : fanin_env_actions : outputd_lane : ring_assets",
   "latency_mode : ring_wire : settings",
+  "audio_quality : runtime_overrides",
 ]
 
 [[tool.importlinter.contracts]]
@@ -392,6 +383,7 @@ layers = [
   "client",
   "apply : latency : volume_owner",
   "config_contract : stereo_prefix : volume_latch",
+  "emit",
 ]
 
 [[tool.importlinter.contracts]]
@@ -430,15 +422,13 @@ type = "layers"
 containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
-  "audio_quality : audio_runtime_overrides : camilla_emit : usb_mic",
-  "source_intent : volume_curve",
+  "volume_curve",
 ]
 
 [[tool.importlinter.contracts]]
 name = "Audio routes retain route latency rank"
 type = "forbidden"
 source_modules = [
-  "jasper.audio_routes.source_intent",
   "jasper.audio_routes.volume_curve",
 ]
 forbidden_modules = ["jasper.route_latency"]
@@ -457,7 +447,7 @@ layers = [
   "i2s_hat",
   "dac",
   "hat_eeprom",
-  "config_txt : text_property : topology_evaluation",
+  "config_txt : text_property : topology_evaluation : usbgadget",
 ]
 
 [[tool.importlinter.contracts]]

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from jasper import mux
-from jasper.playback_state import source_state
+from jasper.local_sources import source_state
 from jasper.control import state_aggregate
 
 

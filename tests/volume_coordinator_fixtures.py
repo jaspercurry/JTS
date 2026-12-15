@@ -13,7 +13,7 @@ import pytest
 from jasper.volume import volume_push_sources as vps_mod
 from jasper.camilla.client import CamillaController, CamillaUnavailable
 from jasper.control import measurement_hold
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.service_state.volume_persistence import VolumePersistence
 

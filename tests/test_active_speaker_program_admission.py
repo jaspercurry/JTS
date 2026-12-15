@@ -72,7 +72,7 @@ from jasper.active_speaker.graph.bass_extension import (
     classify_bass_extension_graph, desired_graph_approved, prove_desired_graph,
 )
 from jasper.bass_extension.dynamic import DynamicBassDescriptor, dynamic_bass_gain_reserve_db
-from jasper.audio_routes.camilla_emit import emit_gain_filter, emit_linkwitz_riley
+from jasper.camilla.emit import emit_gain_filter, emit_linkwitz_riley
 from jasper.audio_measurement.branch_program import build_branch_program
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import (

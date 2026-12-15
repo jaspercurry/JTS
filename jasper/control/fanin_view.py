@@ -21,7 +21,7 @@ from jasper.control._health_fields import (
 )
 from jasper.fanin.status import fanin_inputs_by_label, read_fanin_status
 from jasper.platform.json_fields import as_float
-from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS, MusicSourceSpec
+from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, MusicSourceSpec
 
 if TYPE_CHECKING:
     from jasper.platform.status_types import FaninStatus

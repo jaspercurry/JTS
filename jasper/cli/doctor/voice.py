@@ -12,11 +12,10 @@ from pathlib import Path
 from ...transit.bus import parse_bus_stops
 from ...voice.config import Config
 from jasper.platform.env_load import bounded_env_int, parse_bool_value
-from jasper.platform.paths import WAKE_EVENTS_DIR
+from jasper.platform.paths import VOICE_PROVIDER_IDS_FILE, WAKE_EVENTS_DIR
 from jasper.voice.wake_events import DEFAULT_MAX_AUDIO_BYTES
 from ...transit._mta_stations import stations_by_id
 from ...voice.catalog import (
-    PROVIDER_IDS_MANIFEST_FILE,
     provider_by_id,
     provider_ids_manifest_text,
 )
@@ -342,7 +341,7 @@ def _voice_provider_ids_manifest_path() -> Path:
     return Path(
         os.environ.get(
             "JASPER_VOICE_PROVIDER_IDS_FILE",
-            PROVIDER_IDS_MANIFEST_FILE,
+            VOICE_PROVIDER_IDS_FILE,
         ),
     )
 

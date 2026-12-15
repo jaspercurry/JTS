@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from jasper.tools.google_routes import GoogleRoutesClient
 
 from jasper.platform import flight_recorder
-from ..transit.registry import active_transit
+from ..tools.transit_pack import active_transit
 from jasper.voice.mic_capture import InputDeviceUnavailable, make_mic_capture
 from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.assistant_loudness import active_voice_identity, ensure_seed_profile
@@ -53,7 +53,7 @@ from jasper.playback_state.install_profile import (
     install_profile_supports_wake_detection,
     read_install_profile,
 )
-from jasper.audio_control.renderer import RendererClient
+from jasper.local_sources.renderer import RendererClient
 from jasper.service_state.spotify_router import Router, build_router_or_none
 from jasper.service_state.timers import Timer, TimerScheduler, announcement_text
 from ..tools.registry import ToolRegistry

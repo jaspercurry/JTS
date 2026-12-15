@@ -24,7 +24,7 @@ from jasper.cli.aec_bridge import (
 from jasper.aec.bridge_capture import FRAME_SAMPLES
 from jasper.aec.bridge_config import OUT_HOST
 from jasper.aec.bridge_telemetry import OUT_FRAME_BYTES, BridgeStats
-from jasper.audio_routes.usb_mic import USB_MIC_HEADER_BYTES, USB_MIC_HEADER_STRUCT
+from jasper.usbsink.usb_mic import USB_MIC_HEADER_BYTES, USB_MIC_HEADER_STRUCT
 from jasper.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
 )

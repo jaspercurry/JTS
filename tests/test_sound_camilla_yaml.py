@@ -779,7 +779,7 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
     import yaml as yaml_lib
 
     from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
+    from jasper.camilla.emit import MONO_SUM_GAIN_DB
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     doc = yaml_lib.safe_load(
@@ -995,7 +995,7 @@ def test_a_wide_graph_carries_the_program_and_mutes_every_other_output(
 
     from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
     from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
+    from jasper.camilla.emit import MONO_SUM_GAIN_DB
     from jasper.sound.camilla_yaml import FLAT_PROGRAM_WIDTH
 
     width = 4
