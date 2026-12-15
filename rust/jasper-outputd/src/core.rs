@@ -16,9 +16,8 @@ use crate::fake::FakeContentSource;
 use crate::ledger::{PlayoutEvent, PlayoutLedger, SegmentId, DEFAULT_TERMINAL_SEGMENT_RETENTION};
 use crate::mixer::{mix_saturating, sanitize_tts_gain_db};
 use crate::tts::LoudnessCell;
-use crate::types::{
-    narrow_period, AssistantProfile, AudioFormat, ProgramSample, SegmentKind, CHANNELS, SAMPLE_RATE,
-};
+use crate::types::{narrow_period, AssistantProfile, AudioFormat, SegmentKind};
+use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::loudness::{
     linear_to_db, AssistantGainDecision, AssistantLoudness, AssistantLoudnessConfig,
     HeldLoudnessReference, MixStage,
@@ -549,7 +548,7 @@ mod tests {
 
     /// One S16 sample at the program spine's scale.
     fn w(value: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(value)
+        jasper_pcm::widen_i16_to_i32(value)
     }
 
     fn stereo(value: i16, frames: usize) -> Vec<ProgramSample> {
@@ -663,7 +662,7 @@ mod tests {
     /// bytes, sample for sample, with no assistant audio.
     ///
     /// Together with
-    /// `jasper_resampler::s16_widened_then_narrowed_is_bit_identical` (the
+    /// `jasper_pcm::s16_widened_then_narrowed_is_bit_identical` (the
     /// primitive round trip) this is the whole argument that the i32 spine ships
     /// byte-identically on the S16-edge fleet: every stage between the two
     /// conversions is exercised here, and the conversions themselves are exact.

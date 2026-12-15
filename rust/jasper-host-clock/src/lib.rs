@@ -24,7 +24,7 @@
 //! # Two controllers in cascade
 //!
 //! With the feature enabled, the fan-in `lane_resampler` (fast inner loop,
-//! `jasper_clock::DllConfig::for_rate(256, 48000)`, bandwidth clamped to
+//! `jasper_resampler::dll::DllConfig::for_rate(256, 48000)`, bandwidth clamped to
 //! `[0.016, 0.128] Hz`) absorbs residual + jitter, while this pitch servo
 //! (slow outer loop, [`CORRECTION_INTEGRAL_GAIN`] ticked once per
 //! [`TICK_INTERVAL_MS`]) removes the standing rate offset at the host.
@@ -162,10 +162,6 @@ pub const CORRECTION_PROBE_STEP_SECS: u64 = 15;
 /// nearer rail instead keeps headroom for a compliant response to show,
 /// while a non-compliant host's own drift then runs opposite the step.
 pub const CORRECTION_PROBE_FLIP_DEADBAND_PPM: f64 = 150.0;
-
-// The ladder's nominal frame rate, in Hz: it scales its per-tick frame count as
-// `rate × Δt`. 48 kHz is fan-in's fixed rate.
-const NOMINAL_RATE_HZ: f64 = 48000.0;
 
 /// Ladder state — the lock authority: THIS enum decides whether the speaker
 /// trusts the host to follow the feedback.
@@ -942,7 +938,7 @@ impl HostClock {
             None => TICK_INTERVAL_MS,
         };
         self.last_tick_ms = Some(now_ms);
-        let frames_per_tick = NOMINAL_RATE_HZ * (dt_ms as f64) / 1000.0;
+        let frames_per_tick = f64::from(jasper_pcm::SAMPLE_RATE) * (dt_ms as f64) / 1000.0;
 
         if !self.cfg.enabled {
             // Inert. The startup neutralize already ran; nothing to command.
@@ -1501,7 +1497,7 @@ impl HostClock {
 
         // ---- Outer trim (pure-integral control law) + anti-windup -----------
         // The ±MAX_BIAS_PPM clamp is a SAFETY bound on the ACTUATOR, not a bound
-        // on the loop's internal integrator — the jasper-clock docs call out the
+        // on the loop's internal integrator — the resampler's `dll` docs call out the
         // clamped-actuator windup regime. A long railed excursion can leave the
         // loop demanding correction in the WRONG direction after the error has
         // crossed back past zero, so the command stays railed the wrong way and

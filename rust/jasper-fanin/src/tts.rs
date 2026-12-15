@@ -23,8 +23,8 @@ use anyhow::Result;
 use log::{info, warn};
 
 use crate::log_writer::{send_drop_counted, FaninLogEvent};
-use crate::mixer::CHANNELS;
 use crate::playout::{frames_to_ms, PlayoutEvent, PlayoutLedger};
+use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
 use jasper_tts_protocol::loudness::{
     apply_gain, gain_db_to_linear, linear_to_db, sanitize_tts_gain_db, AssistantGainDecision,
@@ -33,7 +33,7 @@ use jasper_tts_protocol::loudness::{
 };
 use jasper_tts_protocol::{
     command_name, serve_client, QueuedTtsCommand, TtsCommand, TtsCommandSink, TtsServerCounters,
-    VolumeContext, SAMPLE_RATE, TTS_FRAME_DEADLINE,
+    VolumeContext, TTS_FRAME_DEADLINE,
 };
 
 // Keep this above voice's `JASPER_IDLE_TIMEOUT_SEC` default (20 s):
@@ -1444,7 +1444,7 @@ mod tests {
     use jasper_tts_protocol::read_command;
 
     /// One i16 LSB at spine scale, for tolerances stated in i16 steps.
-    const I16_STEP: i64 = jasper_resampler::SPINE_SCALE_F64 as i64;
+    const I16_STEP: i64 = jasper_pcm::SPINE_SCALE_F64 as i64;
 
     static TEST_LOGGER: TestLogger = TestLogger;
     static LOG_INIT: Once = Once::new();
@@ -1610,7 +1610,7 @@ mod tests {
         // First-use quiet-room speech lands exactly on the envelope. The
         // ordinary music-relative assistant offset does not apply here.
         let expected = apply_gain(
-            jasper_resampler::widen_i16_to_i32(10_000),
+            jasper_pcm::widen_i16_to_i32(10_000),
             gain_db_to_linear(-17.0),
         ) as i64;
         assert_eq!(sum, vec![expected, -expected, expected, -expected]);
@@ -1754,7 +1754,7 @@ mod tests {
         mixer.mix_period(&mut sum);
 
         let expected = apply_gain(
-            jasper_resampler::widen_i16_to_i32(10_000),
+            jasper_pcm::widen_i16_to_i32(10_000),
             gain_db_to_linear(-13.0),
         ) as i64;
         assert_eq!(sum, vec![expected, -expected]);
@@ -1809,10 +1809,7 @@ mod tests {
         let mut prior = [0i64; 2];
         assert!(mixer.prepare_period());
         mixer.mix_period(&mut prior);
-        assert_eq!(
-            prior,
-            [jasper_resampler::widen_i16_to_i32(30_000) as i64; 2]
-        );
+        assert_eq!(prior, [jasper_pcm::widen_i16_to_i32(30_000) as i64; 2]);
 
         for command in [
             TtsCommand::PrepareAssistant {
@@ -1837,7 +1834,7 @@ mod tests {
         mixer.mix_period(&mut capped);
 
         let cap = apply_gain(
-            jasper_resampler::widen_i16_to_i32(30_000),
+            jasper_pcm::widen_i16_to_i32(30_000),
             gain_db_to_linear(-3.0),
         )
         .abs() as i64;
@@ -1916,7 +1913,7 @@ mod tests {
         mixer.mix_period(&mut first);
         assert!(first
             .iter()
-            .all(|sample| *sample == jasper_resampler::widen_i16_to_i32(10_000) as i64));
+            .all(|sample| *sample == jasper_pcm::widen_i16_to_i32(10_000) as i64));
 
         tx.send(QueuedTtsCommand {
             epoch: 0,
@@ -1934,15 +1931,15 @@ mod tests {
         mixer.mix_period(&mut second);
 
         assert!(
-            (second[0] - jasper_resampler::widen_i16_to_i32(10_000) as i64).abs() <= I16_STEP,
+            (second[0] - jasper_pcm::widen_i16_to_i32(10_000) as i64).abs() <= I16_STEP,
             "ramp starts without a step discontinuity"
         );
         assert!(
-            second[200] > jasper_resampler::widen_i16_to_i32(10_000) as i64,
+            second[200] > jasper_pcm::widen_i16_to_i32(10_000) as i64,
             "ramp makes audible progress"
         );
         let expected_last = apply_gain(
-            jasper_resampler::widen_i16_to_i32(10_000),
+            jasper_pcm::widen_i16_to_i32(10_000),
             gain_db_to_linear(1.56),
         ) as i64;
         assert!((second[second.len() - 1] - expected_last).abs() <= 2 * I16_STEP);
@@ -2855,7 +2852,7 @@ mod tests {
         assert_eq!(
             sum[0],
             apply_gain(
-                jasper_resampler::widen_i16_to_i32(10_000),
+                jasper_pcm::widen_i16_to_i32(10_000),
                 gain_db_to_linear(-17.0),
             ) as i64,
         );
@@ -2875,8 +2872,8 @@ mod tests {
         mixer.mix_period(&mut sum);
 
         let gain = gain_db_to_linear(-17.0);
-        let widen_then_gain = apply_gain(jasper_resampler::widen_i16_to_i32(10_000), gain) as i64;
-        let gain_then_widen = jasper_resampler::widen_i16_to_i32(
+        let widen_then_gain = apply_gain(jasper_pcm::widen_i16_to_i32(10_000), gain) as i64;
+        let gain_then_widen = jasper_pcm::widen_i16_to_i32(
             jasper_tts_protocol::loudness::apply_gain_i16(10_000, gain),
         ) as i64;
         assert_eq!(sum[0], widen_then_gain, "the sum must gain at spine width");
@@ -2893,7 +2890,7 @@ mod tests {
         );
         // Absolute anchor: the ungained wire sample's own promotion, so an
         // equality between two mutated expressions cannot go vacuous.
-        assert_eq!(jasper_resampler::widen_i16_to_i32(10_000), 655_360_000);
+        assert_eq!(jasper_pcm::widen_i16_to_i32(10_000), 655_360_000);
         drop(flush_tx);
     }
 
@@ -2919,7 +2916,7 @@ mod tests {
         );
         assert_eq!(sum[1], -sum[0]);
         assert_eq!(
-            jasper_resampler::narrow_i32_to_i16_round(QUARTER_LSB),
+            jasper_pcm::narrow_i32_to_i16_round(QUARTER_LSB),
             0,
             "a quarter step is not on the S16 grid",
         );

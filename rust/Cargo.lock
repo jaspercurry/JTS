@@ -76,18 +76,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
-name = "jasper-alsa"
-version = "0.1.0"
-dependencies = [
- "alsa",
- "libc",
-]
-
-[[package]]
-name = "jasper-clock"
-version = "0.1.0"
-
-[[package]]
 name = "jasper-daemon"
 version = "0.1.0"
 dependencies = [
@@ -110,10 +98,10 @@ version = "0.1.0"
 dependencies = [
  "alsa",
  "anyhow",
- "jasper-alsa",
  "jasper-daemon",
  "jasper-env",
  "jasper-host-clock",
+ "jasper-pcm",
  "jasper-resampler",
  "jasper-ring",
  "jasper-tts-protocol",
@@ -128,6 +116,7 @@ name = "jasper-host-clock"
 version = "0.1.0"
 dependencies = [
  "alsa",
+ "jasper-pcm",
  "jasper-resampler",
  "log",
  "serde_json",
@@ -139,10 +128,9 @@ version = "0.1.0"
 dependencies = [
  "alsa",
  "anyhow",
- "jasper-alsa",
  "jasper-daemon",
  "jasper-env",
- "jasper-resampler",
+ "jasper-pcm",
  "jasper-ring",
  "jasper-tts-protocol",
  "libc",
@@ -152,16 +140,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "jasper-pcm"
+version = "0.1.0"
+dependencies = [
+ "alsa",
+ "libc",
+]
+
+[[package]]
 name = "jasper-resampler"
 version = "0.1.0"
 dependencies = [
- "jasper-clock",
+ "jasper-pcm",
 ]
 
 [[package]]
 name = "jasper-ring"
 version = "0.1.0"
 dependencies = [
+ "jasper-pcm",
  "libc",
  "log",
 ]
@@ -173,6 +170,7 @@ dependencies = [
  "anyhow",
  "jasper-daemon",
  "jasper-env",
+ "jasper-pcm",
  "log",
  "serde",
  "serde_json",

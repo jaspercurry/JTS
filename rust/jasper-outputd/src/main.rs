@@ -34,8 +34,8 @@ use jasper_outputd::dac_content::DacContentSource;
 use jasper_outputd::shm_ring_source::ShmRingSource;
 use jasper_outputd::state::{OutputdState, StateServer};
 use jasper_outputd::tts::{spawn_tts_server, tts_channels, TtsBridge};
-use jasper_outputd::types::{i16_bytes, narrow_period, ProgramSample, SampleFormat};
-use jasper_outputd::{CHANNELS, SAMPLE_RATE};
+use jasper_outputd::types::{i16_bytes, narrow_period, SampleFormat};
+use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::assistant_reference;
 use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
 use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
@@ -1093,7 +1093,7 @@ mod tests {
         let _writer = TestRingWriter::create_or_attach(
             &path,
             Geometry {
-                rate: jasper_ring::RATE_HZ,
+                rate: jasper_pcm::SAMPLE_RATE,
                 channels: 2,
                 sample_format: SAMPLE_FORMAT_S16LE,
                 period_frames: 128,
@@ -1324,7 +1324,7 @@ mod tests {
 
     /// One S16 sample at the program spine's scale.
     fn w(sample: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(sample)
+        jasper_pcm::widen_i16_to_i32(sample)
     }
 
     /// A slice of S16 values at the spine's scale.

@@ -16,12 +16,10 @@ use jasper_daemon::json::{
     push_kv_f64_opt as push_json_f64_opt, push_kv_u64 as push_json_u64,
 };
 
-use crate::{
-    assistant_profile_confidence_in_range, assistant_profile_db_in_range, VolumeContext, CHANNELS,
-};
+use crate::{assistant_profile_confidence_in_range, assistant_profile_db_in_range, VolumeContext};
 pub use crate::{AssistantProfile, SegmentKind};
+use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 
-pub const SAMPLE_RATE: u32 = 48_000;
 pub const DEFAULT_TTS_GAIN_DB: f32 = 0.0;
 pub const MIN_TTS_GAIN_DB: f32 = -60.0;
 

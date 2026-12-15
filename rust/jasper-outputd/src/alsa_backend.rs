@@ -12,10 +12,11 @@
 use alsa::pcm::{Access, Format, HwParams, State, IO, PCM};
 use alsa::Direction;
 use anyhow::{Context, Result};
-use jasper_alsa::{is_xrun_errno, prepare_hw_params, BufferSize, HwRequest};
+use jasper_pcm::hw::{is_xrun_errno, prepare_hw_params, BufferSize, HwRequest};
 
 use crate::config::Config;
-use crate::types::{narrow_period, narrow_period_i24_le, ProgramSample, SampleFormat, CHANNELS};
+use crate::types::{narrow_period, narrow_period_i24_le, SampleFormat};
+use jasper_pcm::{ProgramSample, CHANNELS};
 
 const MAX_RECOVERIES_PER_PERIOD: u32 = 3;
 
@@ -261,7 +262,7 @@ pub struct PairedCompositeSink {
 ///
 /// A CLOSED trait — exactly two implementations, both in this module — rather
 /// than a conversion closure passed in by the caller. With a closure, a call
-/// site could hand the split loop `jasper_resampler::s32_high_word_to_s16`
+/// site could hand the split loop `jasper_pcm::s32_high_word_to_s16`
 /// (UAC2 *capture* truncation) and put a half-LSB downward bias on every sample
 /// at the speaker edge, and nothing about the split would look wrong. Here the
 /// conversion is a property of the output type, so the wrong one is unreachable
@@ -275,7 +276,7 @@ impl ChildEdgeSample for i16 {
     /// primitive the coherent sink's `S16Le` edge narrows through, so the two
     /// final edges cannot drift into rounding differently.
     fn from_program(sample: ProgramSample) -> Self {
-        jasper_resampler::narrow_i32_to_i16_round(sample)
+        jasper_pcm::narrow_i32_to_i16_round(sample)
     }
 }
 
@@ -563,7 +564,7 @@ impl AlsaBackend {
             // given up, and it is given up ONCE: round-to-nearest, not the
             // truncating capture conversion. For content that arrived as S16 at
             // unity gain this is bit-identical to the wide spine (see
-            // `jasper_resampler::s16_widened_then_narrowed_is_bit_identical`).
+            // `jasper_pcm::s16_widened_then_narrowed_is_bit_identical`).
             SampleFormat::S16Le => {
                 narrow_period(samples, &mut self.dac_narrow_buf)?;
                 let io = self
@@ -610,7 +611,7 @@ impl AlsaBackend {
                     &self.dac,
                     &self.dac_pcm,
                     &self.dac_pack_buf,
-                    channels * jasper_resampler::I24_LE_BYTES_PER_SAMPLE,
+                    channels * jasper_pcm::I24_LE_BYTES_PER_SAMPLE,
                     &mut self.counters.dac_xrun_count,
                 )?;
             }
@@ -1550,17 +1551,17 @@ fn s16_staging(format: SampleFormat, period_frames: u32, channels: u32) -> Vec<i
 /// The byte-shaped sibling of [`s16_staging`]: called once, at open, never on
 /// the audio path, and it reserves nothing at a width that does not use it.
 ///
-/// The 3 comes from `jasper_resampler::I24_LE_BYTES_PER_SAMPLE`, the same
+/// The 3 comes from `jasper_pcm::I24_LE_BYTES_PER_SAMPLE`, the same
 /// constant the packing primitive's length contract reads, so the staging and the
 /// conversion cannot disagree about the stride.
 fn i24_packed_staging(format: SampleFormat, period_frames: u32, channels: u32) -> Vec<u8> {
     match format {
-        SampleFormat::S24_3Le => vec![
-            0u8;
-            (period_frames as usize)
-                * (channels as usize)
-                * jasper_resampler::I24_LE_BYTES_PER_SAMPLE
-        ],
+        SampleFormat::S24_3Le => {
+            vec![
+                0u8;
+                (period_frames as usize) * (channels as usize) * jasper_pcm::I24_LE_BYTES_PER_SAMPLE
+            ]
+        }
         SampleFormat::S16Le | SampleFormat::S32Le => Vec::new(),
     }
 }
@@ -1928,7 +1929,7 @@ mod tests {
     /// something ~65536x quieter than the author intended, which compiles green
     /// while asserting the wrong audio.
     fn w(sample: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(sample)
+        jasper_pcm::widen_i16_to_i32(sample)
     }
 
     #[test]

@@ -39,5 +39,3 @@ pub mod shm_ring_source;
 pub mod state;
 pub mod tts;
 pub mod types;
-
-pub use types::{CHANNELS, SAMPLE_RATE};

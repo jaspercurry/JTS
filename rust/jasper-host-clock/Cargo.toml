@@ -9,6 +9,7 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+jasper-pcm = { path = "../jasper-pcm" }
 log = "0.4"
 alsa = { workspace = true, optional = true }
 

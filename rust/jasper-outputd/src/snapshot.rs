@@ -795,7 +795,7 @@ impl OutputdState {
         push_kv_u64(
             buf,
             "speaker_reference_channels",
-            crate::types::CHANNELS as u64,
+            jasper_pcm::CHANNELS as u64,
         );
         buf.push(',');
         push_kv_str_opt(buf, "chip_ref_pcm", self.chip_ref_pcm.as_deref());

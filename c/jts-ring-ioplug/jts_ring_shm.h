@@ -35,7 +35,7 @@ _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2,
 #define JTS_RING_SAMPLE_FORMAT_S32LE 2u
 
 // The one rate a JTS ring carries; `jts_ring_geometry_validate` accepts no
-// other and the paced waits divide by it. Rust twin: `jasper_ring::RATE_HZ`.
+// other and the paced waits divide by it. Rust twin: `jasper_pcm::SAMPLE_RATE`.
 #define JTS_RING_RATE_HZ 48000u
 
 // Channel accept-set for the wire: 2..=8. Floor 2: every producer in the graph

@@ -1,0 +1,18 @@
+[package]
+name = "jasper-pcm"
+version.workspace = true
+edition.workspace = true
+description = "The JTS program format (rate, channels, sample widths) and, with the alsa feature, shared ALSA hardware-parameter preparation."
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+alsa = { workspace = true, optional = true }
+libc = { version = "0.2", optional = true }
+
+[features]
+# The format must also link on hosts without libasound (ring, TTS wire).
+default = []
+alsa = ["dep:alsa", "dep:libc"]

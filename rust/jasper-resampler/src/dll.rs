@@ -8,7 +8,7 @@
 //! (`spa/include/spa/utils/dll.h`, MIT, © 2019 Wim Taymans) — the ~20-line
 //! second-order DLL it uses to reconcile two free-running audio clocks into a
 //! rate ratio near 1.0. The math is lifted verbatim (see [`SpaDll`]); this
-//! crate adds, on top of the bare loop, the operational hardening PipeWire's
+//! module adds, on top of the bare loop, the operational hardening PipeWire's
 //! ALSA plugin wraps around it: the variance-driven adaptive bandwidth and the
 //! `max_resync` hard-jump.
 //!
@@ -22,13 +22,13 @@
 //! a steady ratio with no residual drift. That property is the whole reason
 //! this exists; it is pinned by the unit tests.
 //!
-//! # What this crate is NOT
+//! # What this module is NOT
 //!
 //! No I/O, no ALSA, no threads, no PipeWire dependency. It is fed a scalar
 //! error each cycle and returns a scalar ratio. The *error source* (a buffer
 //! fill delta, an `snd_pcm_delay` reading, a reference-vs-output timing gap)
 //! and what to *do* with the ratio (drive a resampler, or merely observe) are
-//! the caller's concern — this crate is the single shared loop primitive that
+//! the caller's concern — this module is the single shared loop primitive that
 //! every clock-domain boundary composes.
 //!
 //! # Units
@@ -42,10 +42,10 @@
 //! clock whose error it is fed, so at lock the error is nulled. Drive it open
 //! loop with a fixed non-zero error and the integrators ramp without bound —
 //! that is unphysical, not a bug. The closed-loop convergence (a constant
-//! offset → steady ratio, zero residual) is exercised by the crate's tests.
+//! offset → steady ratio, zero residual) is exercised by the module's tests.
 //!
 //! ```
-//! use jasper_clock::{Dll, DllConfig};
+//! use jasper_resampler::dll::{Dll, DllConfig};
 //!
 //! // Period and rate set the loop timescale; bandwidth auto-tunes from there.
 //! let mut dll = Dll::new(DllConfig::for_rate(1024, 48_000));
@@ -56,8 +56,6 @@
 //! assert!(dll.is_locked());
 //! assert_eq!(dll.ratio_ppm(), 0.0);
 //! ```
-
-#![forbid(unsafe_code)]
 
 /// PipeWire's bandwidth clamp (`SPA_DLL_BW_MAX` / `SPA_DLL_BW_MIN`). Wide to
 /// acquire lock fast, narrow once locked to reject jitter.

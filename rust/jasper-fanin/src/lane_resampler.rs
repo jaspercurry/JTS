@@ -868,10 +868,10 @@ mod tests {
         let mut out = Vec::with_capacity(frames * 2);
         for n in 0..frames {
             let t = (phase + n) as f64;
-            out.push(jasper_resampler::widen_i16_to_i32(clamp_i16(
+            out.push(jasper_pcm::widen_i16_to_i32(clamp_i16(
                 8000.0 * (t * 0.013).sin(),
             )));
-            out.push(jasper_resampler::widen_i16_to_i32(clamp_i16(
+            out.push(jasper_pcm::widen_i16_to_i32(clamp_i16(
                 7000.0 * (t * 0.019).cos(),
             )));
         }
@@ -879,7 +879,7 @@ mod tests {
     }
 
     /// One i16 LSB at spine scale, for thresholds stated in i16 steps.
-    const I16_STEP: i32 = jasper_resampler::SPINE_SCALE_F64 as i32;
+    const I16_STEP: i32 = jasper_pcm::SPINE_SCALE_F64 as i32;
 
     #[test]
     fn rejects_undersized_ring_and_zero_dims() {
