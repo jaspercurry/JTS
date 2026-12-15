@@ -11,7 +11,7 @@ import time
 import pytest
 from dbus_next.errors import DBusError
 
-from jasper.accessories import reconcile as accessory_reconcile
+from jasper.bluetooth import accessory_request
 from jasper.bluetooth import engine as engine_module
 from jasper.bluetooth.engine import (
     BluetoothEngine,
@@ -328,7 +328,7 @@ async def test_accessory_refresh_publishes_a_request_for_the_root_owner(
     jasper-accessory-reconcile.path acts on — never by running systemctl."""
     request = tmp_path / "accessory-reconcile.request"
     monkeypatch.setattr(
-        accessory_reconcile, "DEFAULT_RECONCILE_REQUEST_FILE", str(request),
+        accessory_request, "DEFAULT_RECONCILE_REQUEST_FILE", str(request),
     )
     monkeypatch.setattr("jasper.bluetooth.adapter.remove_device", _device_removed)
     caplog.set_level(logging.INFO, logger="jasper.bluetooth.engine")
@@ -359,15 +359,15 @@ async def test_the_request_is_published_only_after_bluez_has_acted(
     order: list[str] = []
     request = tmp_path / "accessory-reconcile.request"
     monkeypatch.setattr(
-        accessory_reconcile, "DEFAULT_RECONCILE_REQUEST_FILE", str(request),
+        accessory_request, "DEFAULT_RECONCILE_REQUEST_FILE", str(request),
     )
-    real_write = accessory_reconcile.atomic_write_text
+    real_write = accessory_request.atomic_write_text
 
     def record_request(*args, **kwargs):
         order.append("request")
         return real_write(*args, **kwargs)
 
-    monkeypatch.setattr(accessory_reconcile, "atomic_write_text", record_request)
+    monkeypatch.setattr(accessory_request, "atomic_write_text", record_request)
 
     async def record_removal(_mac: str, _adapter: str) -> None:
         order.append("bluez")
@@ -403,7 +403,7 @@ async def test_an_unwritable_request_keeps_the_device_action_successful(
     blocked = tmp_path / "accessory-reconcile.request"
     blocked.mkdir()  # publishing over a directory is a real OSError
     monkeypatch.setattr(
-        accessory_reconcile, "DEFAULT_RECONCILE_REQUEST_FILE", str(blocked),
+        accessory_request, "DEFAULT_RECONCILE_REQUEST_FILE", str(blocked),
     )
     monkeypatch.setattr("jasper.bluetooth.adapter.remove_device", _device_removed)
     caplog.set_level(logging.WARNING, logger="jasper.bluetooth.engine")

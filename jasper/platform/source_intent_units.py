@@ -278,7 +278,7 @@ COUPLING_AUTO_TIMEOUT_START_SEC = (
 # Owner oneshots are different: a synchronous ``systemctl start`` may join and
 # wait for their full Type=oneshot activation. USB starts coupling once.
 # Bluetooth does not start the accessory owner at all — it publishes a
-# request file (jasper.accessories.reconcile.request_reconcile) — so that entry
+# request file (jasper.bluetooth.accessory_request.request_reconcile) — so that entry
 # and the two accessory barriers below are unspent headroom in the budget, not
 # a bound this coordinator can reach. Their 5-second margin includes
 # broker/client overhead.
