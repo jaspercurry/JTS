@@ -304,7 +304,11 @@ _apply_jts_oom_score_adj_live() {
                 case "${rc}" in
                     0) live_writes=$((live_writes+1)) ;;
                     1) live_skips=$((live_skips+1)) ;;
-                    4) write_failures=$((write_failures+1)) ;;
+                    4)
+                        write_failures=$((write_failures+1))
+                        _mem_log "oom_score_adj.write_failed" \
+                            "WARN — unit=${unit} pid=${pid} oom_score_adj write failed"
+                        ;;
                 esac
                 unit="" pid="" want=""
                 ;;
