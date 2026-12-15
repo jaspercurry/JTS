@@ -45,7 +45,7 @@ from typing import Any
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from jasper.platform.env_load import SPOTIFY_CREDENTIALS_ENV_PATH
-from jasper.service_state.accounts import (
+from jasper.local_sources.spotify_accounts import (
     ACCOUNT_NAME_PATTERN,
     Account,
     Registry,
@@ -53,7 +53,7 @@ from jasper.service_state.accounts import (
     default_cache_path_for,
     valid_account_name,
 )
-from jasper.service_state.spotify_router import (
+from jasper.local_sources.spotify_router import (
     ACCOUNT_NEEDS_OAUTH,
     ACCOUNT_OK,
     ACCOUNT_REVOKED,
@@ -62,7 +62,7 @@ from jasper.service_state.spotify_router import (
     BuildResult,
     build_clients,
 )
-from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
+from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.tools.spotify_uri import parse_playlist_uri, playlist_id_from_uri
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets

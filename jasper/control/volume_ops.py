@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from jasper.local_sources import librespot_state
 from jasper.camilla.client import CamillaController
 from jasper.local_sources.renderer import RendererClient
-from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
+from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.camilla.volume_owner import volume_owner
 from jasper.service_state.volume_persistence import (
     VolumePersistence,
@@ -22,7 +22,7 @@ from jasper.service_state.volume_persistence import (
 from jasper.volume.volume_state import VolumeState
 
 if TYPE_CHECKING:
-    from jasper.service_state.spotify_router import Router
+    from jasper.local_sources.spotify_router import Router
 
 # Every `# lazy: import cost` below defers for one reason: jasper-control is
 # resident, so the coordinator/actuator graph (~16 modules, ~1.5 MB) must stay
@@ -52,7 +52,7 @@ async def spotify_router_or_none() -> "Router | None":
     volume_push_sources.push_spotify_volume treats as "skip Spotify"."""
     global _spotify_router
     try:
-        from jasper.service_state.spotify_router import build_router_or_none  # lazy: import cost, see module header
+        from jasper.local_sources.spotify_router import build_router_or_none  # lazy: import cost, see module header
 
         with _spotify_router_lock:
             if _spotify_router is None:

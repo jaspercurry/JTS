@@ -13,8 +13,8 @@ from rapidfuzz import fuzz
 from .registry import tool
 from jasper.local_sources.music_sources import SOURCE_TO_ACTIVE_KEY, Source
 from jasper.local_sources.renderer import airplay_now_playing
-from jasper.service_state.spotify_router import airplay_client_name
-from jasper.service_state.spotify_routing import resolve_target, stop_renderers
+from jasper.local_sources.spotify_router import airplay_client_name
+from jasper.local_sources.spotify_routing import resolve_target, stop_renderers
 
 logger = logging.getLogger(__name__)
 

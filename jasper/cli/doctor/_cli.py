@@ -18,7 +18,7 @@ import time
 from types import SimpleNamespace
 
 from jasper.control.system_metrics import read_build_info
-from jasper.service_state.accounts import registry_path
+from jasper.local_sources.spotify_accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
 from jasper.service_state.volume_persistence import configured_path as volume_state_path
@@ -35,7 +35,7 @@ from jasper.identity.install_profile import (
 from jasper.platform.log_event import render_logfmt
 from jasper.platform.secret_redaction import redact_secrets
 from ...identity.speaker_name import runtime_name as _speaker_runtime_name
-from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
+from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.voice.usage import DEFAULT_USAGE_DB
 
 from ._evidence import PROBES_NOT_RUN, evidence

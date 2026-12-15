@@ -10,7 +10,7 @@ account. Spotify's auth model is per-account — there is no shared
 family token. So we maintain one OAuth refresh token per household
 member and route commands to the right one by cross-referencing the
 AirPlay-pushed track title against each account's currently-playing
-Spotify track (see `jasper.service_state.spotify_router`).
+Spotify track (see `jasper.local_sources.spotify_router`).
 
 State layout on disk:
 

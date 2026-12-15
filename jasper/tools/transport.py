@@ -17,7 +17,7 @@ from ..bluetooth.avrcp import bluetooth_avrcp_call as _bluetooth_call
 from jasper.local_sources.renderer import airplay_now_playing, audible_source
 from .registry import tool
 from .spotify import ensure_clients, no_account_msg
-from jasper.service_state.spotify_router import airplay_client_name
+from jasper.local_sources.spotify_router import airplay_client_name
 
 logger = logging.getLogger(__name__)
 

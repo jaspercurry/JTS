@@ -48,7 +48,7 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     # Source events span the unprivileged client and root reconciler boundary.
     "source": ("control", "jasper", "local_sources"),
     "source_intent": ("local_sources",),
-    "spotify": ("service_state", "voice", "web"),
+    "spotify": ("local_sources", "voice", "web"),
     "transit": ("tools", "transit", "web"),
     "tts_fanin": ("fanin", "voice"),
     "usage": ("voice",),

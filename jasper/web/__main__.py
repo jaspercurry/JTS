@@ -39,7 +39,7 @@ from jasper.platform.log_event import log_event
 from jasper.active_speaker.audition import recover_web_audition
 from jasper.camilla.client import primary_controller
 
-from jasper.service_state.accounts import registry_path as spotify_registry_path
+from jasper.local_sources.spotify_accounts import registry_path as spotify_registry_path
 from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH, VOICE_PROVIDER_ENV_PATH
 from jasper.tools.google_creds import registry_path as google_registry_path
 from ..platform import systemd as _systemd

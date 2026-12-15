@@ -53,8 +53,8 @@ from jasper.local_sources.source_state import (
     spotify_playing_observed as spotify_playing,
     usbsink_direct_streaming,
 )
-from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
-from jasper.service_state.spotify_router import Router, build_router_or_none
+from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
+from jasper.local_sources.spotify_router import Router, build_router_or_none
 from jasper.volume.volume_coordinator import build_volume_coordinator
 from jasper.volume.volume_observers import VolumeObserver
 from jasper.platform.logging_setup import configure_logging
