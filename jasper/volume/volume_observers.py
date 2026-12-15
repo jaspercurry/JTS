@@ -51,7 +51,7 @@ from typing import Optional
 
 from jasper.platform import busctl
 from jasper.local_sources import librespot_state
-from jasper.device_probe.bluealsa_probe import active_transport_path
+from jasper.bluetooth.bluealsa_probe import active_transport_path
 from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator

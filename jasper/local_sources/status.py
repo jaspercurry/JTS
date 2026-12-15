@@ -31,7 +31,7 @@ from jasper.local_sources.music_sources import SOURCE_SPECS, Source
 from jasper.output.classify import current_usb_data_role
 from jasper.platform.service_units import read_unit_states, unit_active, unit_activating, unit_loaded
 from jasper.local_sources.source_intent import read_source_intents
-from jasper.device_probe.usbgadget import uac2_card_present
+from jasper.output.usbgadget import uac2_card_present
 from .markers import local_sources_allowed
 from .registry import local_source_lifecycle
 

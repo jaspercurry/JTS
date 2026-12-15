@@ -447,7 +447,7 @@ layers = [
   "i2s_hat",
   "dac",
   "hat_eeprom",
-  "config_txt : text_property : topology_evaluation",
+  "config_txt : text_property : topology_evaluation : usbgadget",
 ]
 
 [[tool.importlinter.contracts]]

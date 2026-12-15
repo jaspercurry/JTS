@@ -32,7 +32,7 @@ from jasper.identity.speaker_name import DEFAULT_SPEAKER_NAME, runtime_name
 from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.service_units import USBGADGET_SERVICE
 from jasper.platform.systemd_probe import unit_active
-from jasper.device_probe.usbgadget import GADGET_CONFIGFS_PATH
+from jasper.output.usbgadget import GADGET_CONFIGFS_PATH
 
 INTENT_ENV_OWNER = "JTS /aec USB mic control"
 INTENT_KEY = "JASPER_USB_MIC"

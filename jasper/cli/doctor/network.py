@@ -13,7 +13,7 @@ from pathlib import Path
 
 from jasper.identity.reader import resolve_hostname
 from jasper.output.classify import current_usb_data_role
-from jasper.device_probe.usbgadget import DEFAULT_UDC_CLASS_DIR, network_wanted
+from jasper.output.usbgadget import DEFAULT_UDC_CLASS_DIR, network_wanted
 from jasper.device_probe.usb_network import (
     DEFAULT_DNSMASQ_PATH,
     DEFAULT_NM_PATH,
