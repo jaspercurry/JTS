@@ -11,10 +11,8 @@ StartLimitIntervalSec=600
 StartLimitBurst=20
 
 [Service]
-# Type=notify — daemon sends READY=1 after fd adoption. WATCHDOG=1
-# keeps systemd from killing us; hang gets re-spawned by next request.
+# Type=notify — daemon sends READY=1 after fd adoption.
 Type=notify
-WatchdogSec=30s
 EnvironmentFile=-/etc/jasper/jasper.env
 # Args ignored when socket-activated (daemon adopts inherited fd)
 # but kept for direct CLI invocation in dev.

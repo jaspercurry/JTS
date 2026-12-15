@@ -172,7 +172,7 @@ def test_idle_tracker_bump_resets_timer() -> None:
     """bump() resets last-request time; with short threshold + bumps,
     process never exits."""
     tracker = _systemd.IdleShutdownTracker(
-        idle_threshold_sec=10.0, watchdog_period_sec=0.05,
+        idle_threshold_sec=10.0, poll_sec=0.05,
     )
     tracker.start()
     try:
@@ -494,16 +494,18 @@ def test_deferred_idle_exit_is_logged_and_rate_limited(
 ) -> None:
     """A held-open idle exit is visible, but costs at most one line per window."""
     tracker = _systemd.IdleShutdownTracker(
-        idle_threshold_sec=0.0, watchdog_period_sec=0.001,
+        idle_threshold_sec=0.0, poll_sec=0.001,
     )
     polls: list[int] = []
+    idle_status = tracker._idle_status
 
-    def _tick() -> None:
+    def _tick() -> tuple[bool, float, int]:
         polls.append(1)
         if len(polls) >= 3:
             tracker.stop()
+        return idle_status()
 
-    monkeypatch.setattr(_systemd, "notify_watchdog", _tick)
+    monkeypatch.setattr(tracker, "_idle_status", _tick)
     monkeypatch.setattr(
         _systemd.os,
         "_exit",
@@ -540,11 +542,8 @@ def test_idle_exit_notifies_stopping_then_exits(
     class _Exit(Exception):
         pass
 
-    events: list[str] = []
-    monkeypatch.setattr(_systemd, "notify_watchdog", lambda: None)
-    monkeypatch.setattr(
-        _systemd, "notify_stopping", lambda: events.append("stopping")
-    )
+    sent: list[str] = []
+    monkeypatch.setattr(_systemd, "_notify", sent.append)
     monkeypatch.setattr(
         _systemd.os,
         "_exit",
@@ -553,11 +552,12 @@ def test_idle_exit_notifies_stopping_then_exits(
 
     tracker = _systemd.IdleShutdownTracker(
         idle_threshold_sec=0.0,
-        watchdog_period_sec=0.001,
+        poll_sec=0.001,
     )
     with pytest.raises(_Exit):
         tracker._run()
-    assert events == ["stopping"]
+    # No WATCHDOG=1: the web units have no WatchdogSec= (ADR-0487 decision 5).
+    assert sent == ["STOPPING=1"]
 
 
 def test_notify_with_no_socket_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
