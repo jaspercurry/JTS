@@ -81,9 +81,15 @@ def test_read_status_socket_or_none_returns_object(short_sock_path):
     assert result == payload
 
 
-@pytest.mark.parametrize("case", ["good", "missing", "timeout", "bad_json", "not_object"])
-def test_read_outputd_status_returns_the_reply_or_none(monkeypatch, tmp_path, caplog, case):
-    if case != "missing":
+@pytest.mark.parametrize(
+    "case", ["good", "missing", "refused", "timeout", "empty", "bad_json", "not_object"],
+)
+def test_read_outputd_status_returns_the_reply_or_none(monkeypatch, short_sock_path, caplog, case):
+    if case == "refused":
+        unbound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        unbound.bind(short_sock_path)
+        unbound.close()
+    elif case != "missing":
         fake = FakeStatusSocket(
             payload={"good": b'{"backend":"alsa"}', "bad_json": b"x", "not_object": b"[]"}.get(case, b""),
             recv_error=TimeoutError() if case == "timeout" else None,
@@ -91,7 +97,7 @@ def test_read_outputd_status_returns_the_reply_or_none(monkeypatch, tmp_path, ca
         monkeypatch.setattr(socket, "socket", lambda *a, **kw: fake)
 
     with caplog.at_level("DEBUG"):
-        result = status_socket.read_outputd_status(str(tmp_path / "nope.sock"))
+        result = status_socket.read_outputd_status(short_sock_path)
 
     events = [getattr(rec, "jasper_event", None) for rec in caplog.records]
     if case == "good":
