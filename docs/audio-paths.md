@@ -421,11 +421,12 @@ accepted volume context and stamp, held content/assistant values, the live
 `envelope_offset_lu`, and `volume_context_rejected`. `/state.fanin`
 embeds that STATUS block verbatim.
 
-`jasper-doctor` warns if that telemetry is missing or malformed, or if
-`final_gain_db` disagrees with the decision it came from — the published gain
-must equal `max(gain floor, min(requested_gain_db, peak_cap_gain_db))`. It
-checks no fixed range, because the ceiling is the per-decision peak cap, not a
-literal. Read that surface first when debugging a loudness report: it names
+The clamp `final_gain_db = max(MIN_TTS_GAIN_DB, min(requested_gain_db,
+peak_cap_gain_db))` has one owner, `decide_gain` in
+`rust/jasper-tts-protocol/src/loudness.rs`, and its unit tests pin it; there
+is no fixed ceiling, because the ceiling is the per-decision peak cap.
+`jasper-doctor` shows the decision fields and does not judge them. Read that
+STATUS block first when debugging a loudness report: it names
 whether a calibrated profile was used, which reference won (`live_content`,
 `held_content`, `held_assistant`, `first_use_fallback`) and which clamp path
 applied (`target`, `peak_cap`, `fallback_profile`, `gain_floor`).
