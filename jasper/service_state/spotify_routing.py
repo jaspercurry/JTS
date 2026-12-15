@@ -27,7 +27,7 @@ import re
 from dataclasses import dataclass, field
 
 from jasper.bluetooth.avrcp import bluetooth_avrcp_call
-from jasper.playback_state.music_sources import SOURCE_TO_ACTIVE_KEY, Source
+from jasper.local_sources.music_sources import SOURCE_TO_ACTIVE_KEY, Source
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
 

@@ -24,7 +24,7 @@ from jasper.audio_measurement.program import ExcitationProgram
 from jasper.audio_measurement.program_analysis import analyze_program_capture
 from jasper.audio_measurement.program_analysis.model import SummedAlignmentReference
 from jasper.audio_measurement.wired_capture import decode_wav_to_mono
-from jasper.audio_routes.camilla_emit import emit_delay_filter
+from jasper.camilla.emit import emit_delay_filter
 from jasper.platform.log_event import log_event
 from jasper.platform.speaker_layout import measurement_target_id
 

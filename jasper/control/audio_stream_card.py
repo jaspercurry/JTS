@@ -17,7 +17,7 @@ from typing import Any
 
 from ..route.latency_mode import MODE_LABELS
 from jasper.fanin.coupling import RING_SLOT_FRAMES
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from ..platform.status_socket import OUTPUTD_STALE_MS, outputd_backend
 from ._health_fields import as_int, detail_row, finite_number, mapping
 from ._health_sources import SOURCE_LABELS

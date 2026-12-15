@@ -11,7 +11,7 @@ import os
 import pytest
 
 import jasper.audio_routes.volume_curve as volume_curve
-from jasper.playback_state.music_sources import VolumeMode
+from jasper.local_sources.music_sources import VolumeMode
 from jasper.sound import settings as sound_settings
 from jasper.audio_routes.volume_curve import (
     canonical_target_db,

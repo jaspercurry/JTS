@@ -8,13 +8,13 @@ import asyncio
 import logging
 
 from jasper.platform.busctl import run_busctl
-from jasper.playback_state.source_state import (
+from jasper.local_sources.source_state import (
     GNOME_DEST, GNOME_PATH, GNOME_REMOTE_IFACE, MPRIS_DEST, MPRIS_PATH, MPRIS_PLAYER_IFACE,
 )
 from ..identity.reader import resolve_hostname
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from ..bluetooth.avrcp import bluetooth_avrcp_call as _bluetooth_call
-from jasper.audio_control.renderer import airplay_now_playing, audible_source
+from jasper.local_sources.renderer import airplay_now_playing, audible_source
 from .registry import tool
 from .spotify import ensure_clients, no_account_msg
 from jasper.service_state.spotify_router import airplay_client_name
