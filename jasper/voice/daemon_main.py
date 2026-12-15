@@ -382,10 +382,6 @@ def _build_registry(
     # to the relevant packs via ToolDeps below. See
     # jasper/tools/__init__.py UntrustedContentMonitor.
     untrusted_monitor = UntrustedContentMonitor()
-    # Falls back to building fresh only for backward-compat with a caller
-    # that doesn't plumb the coordinator's router through; resolved once
-    # so transport + spotify capture the same Router.
-    router = spotify_router if spotify_router is not None else _build_router(cfg)
     # Tool registration is data-driven: the ordered TOOL_PACKS registry
     # in jasper.tools.packs decides what's included. Per-tool gates
     # (timer's `is not None`, calendar/gmail's `list_account_names()`)
@@ -395,7 +391,7 @@ def _build_registry(
     deps = ToolDeps(
         volume_coordinator=volume_coordinator,
         renderer=renderer,
-        router=router,
+        router=spotify_router,
         weather=weather,
         spotify_device_name=cfg.spotify_device_name,
         spotify_setup_url=cfg.spotify_setup_url,
