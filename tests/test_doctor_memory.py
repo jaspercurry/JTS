@@ -189,7 +189,7 @@ def _fake_statvfs(*, total_bytes: int, free_bytes: int, frsize: int = 4096):
 
 
 # ------------------------------ memory_policy.disk_usage (the shared reader
-# every disk consumer — this check, /state.resilience.disk, and the sampler —
+# every disk consumer — this check, /state.doctor_memory.disk, and the sampler —
 # reads through, so they share the fixture above)
 
 
@@ -311,6 +311,70 @@ def test_check_memory_pressure_verdicts_on_the_live_average(
     assert (result.status, result.reason) == (status, reason)
 
 
-def test_check_memory_pressure_is_registered():
+def test_memory_checks_are_registered():
     names = {check.func.__name__ for check in doctor.registered_checks()}
-    assert "check_memory_pressure" in names
+    assert {"check_memory_pressure", "check_supply_voltage"} <= names
+
+
+# ------------------------------------------------------- check_supply_voltage
+
+
+@pytest.mark.parametrize(
+    "current, status, reason",
+    [
+        # No jasper-control /system/snapshot reachable: n/a, not a failure.
+        (None, "skipped", doctor_memory.REASON_SNAPSHOT_UNAVAILABLE),
+        # Bits absent/wrong-typed from a stale or malformed snapshot: n/a.
+        (
+            {"throttled_now": None, "throttled_history": None}, "skipped",
+            doctor_memory.REASON_THROTTLED_BITS_UNREPORTED,
+        ),
+        # Clean box: neither bit set. Both fields are already the shifted
+        # nibbles jasper.control.system_metrics._read_throttled() publishes
+        # (raw & 0xF, (raw >> 16) & 0xF) -- never a raw 0x50005-style value.
+        ({"throttled_now": 0x0, "throttled_history": 0x0}, "ok", ""),
+        # Bit 0 of throttled_now: under-voltage right now outranks history.
+        (
+            {"throttled_now": 0x5, "throttled_history": 0x5},
+            "fail",
+            doctor_memory.REASON_UNDERVOLTAGE_NOW,
+        ),
+        # Bit 0 of throttled_history only (raw bit 16): happened since boot,
+        # not now. The firmware latches it until the next reboot and there is
+        # nothing left to act on, so it reports rather than warns.
+        (
+            {"throttled_now": 0x0, "throttled_history": 0x1},
+            "ok",
+            doctor_memory.REASON_UNDERVOLTAGE_HISTORY,
+        ),
+        # Other throttled bits set (frequency cap, temp limit) but neither
+        # under-voltage bit: not this check's concern.
+        ({"throttled_now": 0x2, "throttled_history": 0x2}, "ok", ""),
+    ],
+)
+def test_check_supply_voltage_verdicts(monkeypatch, current, status, reason):
+    monkeypatch.setattr(_evidence.evidence, "system_metrics_current", lambda: current)
+
+    result = doctor_memory.check_supply_voltage()
+
+    assert result.status == status
+    if reason:
+        assert result.reason == reason
+
+
+def test_check_supply_voltage_reports_a_stale_sampler_distinctly(monkeypatch):
+    """A reachable but wedged sampler must not masquerade as
+    REASON_SNAPSHOT_UNAVAILABLE (ADR-0226) — that reason is for jasper-
+    control itself being unreachable."""
+    import jasper.platform.control_client as control
+
+    monkeypatch.setattr(_evidence.evidence, "system_metrics_current", lambda: None)
+    monkeypatch.setattr(
+        control, "get_system_snapshot",
+        lambda **kw: {"metrics": {"last_sample_at": 0}},
+    )
+
+    result = doctor_memory.check_supply_voltage()
+
+    assert result.status == "warn"
+    assert result.reason == doctor_memory.REASON_SUPPLY_VOLTAGE_SAMPLER_STALE

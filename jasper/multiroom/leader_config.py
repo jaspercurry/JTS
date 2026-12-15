@@ -232,7 +232,7 @@ async def restore_solo_config(*, camilla_factory=_camilla) -> str | None:
     if action == "none":
         return None
 
-    if action == "stash":
+    if action == "stash" and stash:
         candidate = stash
         prepare = None
     else:  # re_emit — stash missing or its file is gone

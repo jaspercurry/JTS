@@ -2,11 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-doctor checks — memory domain: live headroom, pressure, audio-path
-swap, and disk space. The installed memory settings (sysctls, MGLRU, zram
-sizing, the memory cgroup) are rows of the drift table (``drift.py``)."""
+"""jasper-doctor checks — host resources: live memory headroom, pressure,
+audio-path swap, disk space and the supply voltage. The installed memory
+settings (sysctls, MGLRU, zram sizing, the memory cgroup) are rows of the
+drift table (``drift.py``)."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from jasper.platform.memory_policy import (
     DISK_FAIL_PERCENT,
@@ -22,7 +24,7 @@ from jasper.platform.memory_policy import (
 )
 from ._evidence import evidence
 from ._registry import doctor_check
-from ._shared import CheckResult
+from ._shared import CheckResult, nested_dict
 
 # Machine-stable codes naming which branch of a memory check produced a
 # result (AGENTS.md: tests pin status + reason, never detail prose).
@@ -43,6 +45,12 @@ REASON_DISK_STATVFS_FAILED = "disk_statvfs_failed"
 REASON_DISK_ZERO_SIZED = "disk_zero_sized_filesystem"
 REASON_DISK_FULL = "disk_full"
 REASON_DISK_NEAR_FULL = "disk_near_full"
+
+REASON_SNAPSHOT_UNAVAILABLE = "supply_voltage_snapshot_unavailable"
+REASON_SUPPLY_VOLTAGE_SAMPLER_STALE = "supply_voltage_sampler_stale"
+REASON_THROTTLED_BITS_UNREPORTED = "supply_voltage_throttled_bits_unreported"
+REASON_UNDERVOLTAGE_NOW = "supply_voltage_undervoltage_now"
+REASON_UNDERVOLTAGE_HISTORY = "supply_voltage_undervoltage_history"
 
 # "memory-sample" keeps this off the wire while another check is holding a
 # large transient allocation of its own. Today that is voice.py's
@@ -277,3 +285,70 @@ def check_disk_space() -> CheckResult:
             reason=REASON_DISK_NEAR_FULL,
         )
     return CheckResult("disk space", "ok", summary)
+
+
+# vcgencmd get_throttled bit layout (Pi firmware): raw bit 0 = under-voltage
+# now, raw bit 16 = under-voltage since boot.
+# jasper.control.system_metrics._read_throttled() splits the raw value into
+# (throttled_now=raw & 0xF, throttled_history=(raw >> 16) & 0xF) before
+# publishing it, so the published throttled_history is pre-shifted — its own
+# bit 0 is raw bit 16.
+_UNDER_VOLTAGE_NOW_BIT = 0x1
+_UNDER_VOLTAGE_HISTORY_BIT = 0x1
+
+
+@doctor_check()
+def check_supply_voltage() -> CheckResult:
+    """Surface the Pi firmware's under-voltage flags (`vcgencmd
+    get_throttled`, read from jasper-control's existing poller). NOW fails;
+    the since-boot history bit reports `ok` — latched until reboot, so it
+    cannot be acted on. Both bits stay in the detail."""
+    name = "Supply voltage"
+    current = evidence.system_metrics_current()
+    if current is None:
+        metrics = nested_dict(evidence.control_system_snapshot().payload, "metrics")
+        sampled_at = metrics.get("last_sample_at") if metrics else None
+        if metrics is not None:
+            age = (
+                "warming up" if sampled_at is None
+                else f"{time.time() - sampled_at:.0f}s old"
+            )
+            return CheckResult(
+                name, "warn", f"jasper-control sampler stale ({age})",
+                reason=REASON_SUPPLY_VOLTAGE_SAMPLER_STALE,
+            )
+        return CheckResult(
+            name, "skipped", "jasper-control /system/snapshot unavailable",
+            reason=REASON_SNAPSHOT_UNAVAILABLE,
+        )
+    now_bits = current.get("throttled_now")
+    history_bits = current.get("throttled_history")
+    if not isinstance(now_bits, int) or not isinstance(history_bits, int):
+        return CheckResult(
+            name, "skipped", "throttled bits not reported",
+            reason=REASON_THROTTLED_BITS_UNREPORTED,
+        )
+    if now_bits & _UNDER_VOLTAGE_NOW_BIT:
+        return CheckResult(
+            name, "fail",
+            f"under-voltage NOW — throttled={hex(now_bits)}, bit 0 set. "
+            "Bit 0 is the Pi firmware's under-voltage-detected flag "
+            "(`vcgencmd get_throttled`). Check the power supply and cable.",
+            reason=REASON_UNDERVOLTAGE_NOW,
+        )
+    if history_bits & _UNDER_VOLTAGE_HISTORY_BIT:
+        return CheckResult(
+            name, "ok",
+            f"under-voltage occurred since boot — throttled_history="
+            f"{hex(history_bits)}, bit 0 set (raw vcgencmd bit 16 — "
+            "jasper-control publishes throttled_history pre-shifted). This "
+            "is the Pi firmware's under-voltage-has-occurred flag "
+            "(`vcgencmd get_throttled`); not active now, but the supply was "
+            "marginal at some point since the last boot.",
+            reason=REASON_UNDERVOLTAGE_HISTORY,
+        )
+    return CheckResult(
+        name, "ok",
+        f"no under-voltage flags (throttled_now={hex(now_bits)}, "
+        f"throttled_history={hex(history_bits)})",
+    )

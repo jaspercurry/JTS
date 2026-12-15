@@ -195,20 +195,6 @@ def _outputd_status_payload(
             "dropped_commands": 0,
             "dropped_audio_frames": 0,
         },
-        "assistant_loudness": {
-            "content_short_lufs": -31.2,
-            "content_anchor_lufs": -30.8,
-            "decision_seen": False,
-            "calibrated": False,
-            "profile_confidence": 0.0,
-            "baseline_lufs": None,
-            "target_lufs": None,
-            "source_lufs": None,
-            "source_peak_dbfs": None,
-            "requested_gain_db": None,
-            "peak_cap_gain_db": None,
-            "final_gain_db": None,
-        },
         "watchdog": {"last_progress_age_ms": progress_age_ms},
     }
     if sink_mode == "dual_apple":

@@ -13,7 +13,7 @@ import os
 import signal
 import sys
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -418,8 +418,8 @@ def _build_registry(
 
 
 async def _serve_while_connecting(
-    connect: Callable[[], Awaitable[None]],
-    serve: Callable[[], Awaitable[None]],
+    connect: Callable[[], Coroutine[Any, Any, None]],
+    serve: Callable[[], Coroutine[Any, Any, None]],
 ) -> None:
     """Serve wake while the first provider connect is still dialling.
 
@@ -737,7 +737,7 @@ def _open_live_session(
     pricing: Pricing,
     registry: ToolRegistry,
     integrations: _Integrations,
-) -> tuple[LiveConnection, Callable[[], Awaitable[None]]]:
+) -> tuple[LiveConnection, Callable[[], Coroutine[Any, Any, None]]]:
     """Open the one live connection, metered for the spend cap, and its dial.
 
     Opened once and held for the daemon's lifetime: wake events acquire turns
@@ -932,7 +932,7 @@ async def _serve_until_stopped(
     *,
     wake_loop: WakeLoop,
     timer_scheduler: TimerScheduler,
-    connect_live_session: Callable[[], Awaitable[None]],
+    connect_live_session: Callable[[], Coroutine[Any, Any, None]],
 ) -> None:
     """Start the schedulers and the control socket, then serve wake."""
     # Before every source of assistant audio (restored timers, the control
@@ -1150,7 +1150,7 @@ def main() -> None:
         )
         if arm.remedy is not None:
             fields["remedy"] = arm.remedy
-        log_event(logger, arm.event, level=arm.level, **fields)
+        log_event(logger, arm.event, level=arm.level, fields=fields)
         print(str(exc), file=sys.stderr)
         if arm.cue_slug is not None:
             _announce_park_at_boot(arm.cue_slug)

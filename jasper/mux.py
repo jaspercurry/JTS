@@ -278,7 +278,7 @@ class Mux:
             log_event(
                 logger,
                 "source.manual_restored",
-                **{
+                fields={
                     "source": self._manual_source.value,
                     "from": mode_state_path,
                 },
@@ -1195,7 +1195,7 @@ class Mux:
         log_event(
             logger,
             "source.handoff_start",
-            **{
+            fields={
                 "id": handoff_id,
                 "from": prev_source.value,
                 "to": source.value,
@@ -1236,7 +1236,7 @@ class Mux:
             log_event(
                 logger,
                 "source.handoff",
-                **{
+                fields={
                     "id": handoff_id,
                     "from": prev_source.value,
                     "to": source.value,
@@ -1254,7 +1254,7 @@ class Mux:
             log_event(
                 logger,
                 "source.handoff_finalize_failed",
-                **{
+                fields={
                     "id": handoff_id,
                     "from": prev_source.value,
                     "to": source.value,

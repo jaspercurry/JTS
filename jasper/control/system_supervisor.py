@@ -443,6 +443,8 @@ def _read_reboot_state(path: Path) -> float | None:
     if raw is None:
         return None
     value = raw.get("last_reboot_at")
+    if value is None:
+        return None
     try:
         return float(value)
     except (TypeError, ValueError):

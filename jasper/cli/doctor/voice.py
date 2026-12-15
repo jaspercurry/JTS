@@ -115,7 +115,7 @@ REASON_BUS_KEY_MISSING = "bus_key_missing"
 REASON_BUS_CONFIGURED = "bus_configured"
 
 # check_provider_importable, check_tool_packs and check_pricing share
-# resilience.check_voice_unit_running's ADR-0217 gate (check_provider_key
+# units.check_voice_unit_running's ADR-0217 gate (check_provider_key
 # and check_spend_cap need Config fields the streambox cfg lacks; see
 # _registry.STREAMBOX_OMITTED_DOCTOR_CHECKS).
 def _voice_gated_skip(label: str) -> CheckResult | None:

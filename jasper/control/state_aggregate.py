@@ -204,7 +204,7 @@ def _sound_runtime_status(
     except (TypeError, ValueError):
         filter_count = 0
     desired_has_filters = bool(sound_profile.get("enabled")) and filter_count > 0
-    runtime = {
+    runtime: dict[str, Any] = {
         "active_config_path": active_config_path,
         "last_apply_config_path": last_apply_path,
         "matches_last_apply": None,

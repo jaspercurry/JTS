@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable
 
 from dbus_next import BusType  # type: ignore
 from dbus_next.aio import MessageBus  # type: ignore
@@ -100,7 +100,7 @@ class DeviceObserver:
         self._battery_read_tasks: dict[str, asyncio.Task] = {}
         self._listeners: set[asyncio.Queue] = set()
         self._bus: MessageBus | None = None
-        self._om = None
+        self._om: Any = None  # dbus-next proxy; methods come from introspection
         # Idempotency key. `_bus` is set the moment the bus connects, so keying
         # on it would make a start() that died in the BlueZ snapshot below
         # self-no-op forever; the engine's lazy recovery retries on this.
