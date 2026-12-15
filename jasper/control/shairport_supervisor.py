@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Protocol-level liveness supervisor for shairport-sync — Tier 3
-of the JTS resilience ladder.
+"""Protocol-level liveness supervisor for shairport-sync (the
+protocol-liveness rung of ADR-0487).
 
 shairport-sync's AP2 control plane occasionally wedges: the process
 stays alive, mDNS still advertises, MPRIS still answers, but new
@@ -361,7 +361,7 @@ class ShairportSupervisor:
         (systemctl missing, timeout, not-found, unparseable state)
         resolve False so a broken enablement read degrades to today's
         behavior — keep supervising — rather than silently turning
-        Tier 3 off. An unexpected exception escapes to `run()`'s
+        this supervisor off. An unexpected exception escapes to `run()`'s
         tick_crash handler: loud, and the aborted tick restarts
         nothing.
         """

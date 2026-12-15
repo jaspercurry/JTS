@@ -36,7 +36,7 @@ def test_unit_file_exists():
     ("key", "expected"),
     [
         # With Type=simple systemd ignores READY=1/WATCHDOG=1 — silently
-        # disabling Tier 2.
+        # disabling the watchdog.
         pytest.param("Type", "notify", id="type_notify_for_sd_notify_contract"),
         pytest.param("WatchdogSec", "30s", id="watchdog_sec_set"),
         # -800 sits between Camilla (-900, silence-critical) and the AEC

@@ -796,7 +796,7 @@ async def _open_wake_legs(
     transport) to UdpMicCapture and anything else (`Array` chip-direct, a
     `hw:` USB mic) to the PortAudio MicCapture.
 
-    The one leg ("on") carries session audio plus the Tier-1 heartbeat, so a
+    The one leg ("on") carries session audio plus the watchdog heartbeat, so a
     mic-open failure is fatal-but-CLEAN — re-raised as
     `InputDeviceUnavailable` so `main()` parks the unit rather than
     crash-loop into `failed`. It is the backstop for what
@@ -1068,7 +1068,7 @@ async def run() -> None:
             startup_tasks=startup_fire_and_forget,
         )
 
-        # Tier 1 of the resilience ladder: bumped on every mic frame inside
+        # Watchdog heartbeat (ADR-0487): bumped on every mic frame inside
         # WakeLoop.run, paired with `Type=notify` + `WatchdogSec=30s` in
         # jasper-voice.service. See jasper/platform/watchdog.py.
         heartbeat = Heartbeat(stale_threshold_sec=HEARTBEAT_STALE_THRESHOLD_SEC, interval_sec=10.0)
