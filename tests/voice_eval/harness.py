@@ -20,7 +20,7 @@ from datetime import datetime, time as datetime_time
 from pathlib import Path
 from typing import Literal
 
-from jasper import transit
+from jasper.transit.registry import active_transit
 from jasper.voice.mic_capture import MicCapture
 from jasper.camilla.client import CamillaController
 from jasper.voice.config import Config
@@ -157,7 +157,7 @@ def _build_test_registry(
         test_state["timer_db_path"] = timer_db.name
 
     # Providers own their env parsing; use the same transit builder as the daemon.
-    active = transit.active_transit(os.environ)
+    active = active_transit(os.environ)
     if test_state is not None:
         # Retain the client owner so aclose() can release its HTTP pools.
         test_state["active_transit"] = active

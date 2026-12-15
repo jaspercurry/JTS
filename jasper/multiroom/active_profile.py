@@ -16,7 +16,7 @@ from jasper.platform.atomic_io import atomic_write_text
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
 from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer
 from jasper.camilla.apply import CamillaConfigValidationResult, validate_camilla_config
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 
 from .grouping_ring import GROUPING_RING_FORMAT, GROUPING_RING_PCM
 

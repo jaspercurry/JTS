@@ -269,7 +269,7 @@ class PackOutcome:
 
     Surfaced via jasper-voice STATUS -> /state.voice.tool_packs and
     cross-checked by jasper-doctor's check_tool_packs. Mirrors and
-    slightly improves on transit.active_transit, which today logs a
+    slightly improves on jasper.transit.registry.active_transit, which today logs a
     failed provider only to the journal."""
     name: str
     status: str  # "registered" | "skipped" | "failed"

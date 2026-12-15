@@ -39,7 +39,7 @@ from jasper.local_sources.markers import (
 from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging
 from jasper.playback_state.music_sources import Source
-from jasper.audio_routes.output_hardware import current_usb_data_role
+from jasper.output.classify import current_usb_data_role
 from jasper.platform.service_units import (
     LIBRESPOT_SERVICE,
     SHAIRPORT_SYNC_SERVICE,
