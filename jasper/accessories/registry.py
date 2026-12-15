@@ -2,17 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Known third-party HID remote profiles and keycode → control mappings.
+"""Known third-party HID remote profiles and keycode to control mappings.
 
-The bridge daemon (bridge.py) watches /dev/input/event* for any device
-matching a profile below, and translates matched key events into HTTP
-calls against jasper-control on localhost.
-
-Adding a normal evdev-backed HID remote is a one-entry change in
-`KNOWN_PROFILES`. Hardware that needs vendor feature reports, LED
-feedback, or a real remote microphone should extend the profile
-metadata first, then add the narrow runtime adapter it needs as a task
-in the bridge process (bridge.MIC_ADAPTERS).
+A normal evdev remote is one ``KNOWN_PROFILES`` entry. Hardware that needs
+vendor feature reports, LED feedback or a real mic extends the profile
+metadata first, then adds a narrow adapter task in the bridge process.
 """
 from __future__ import annotations
 

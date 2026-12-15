@@ -2,14 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Small HTTP guardrails for JTS' LAN-local management surfaces.
+"""Small HTTP guardrails for the LAN-local management surfaces.
 
-JTS intentionally runs on a trusted household LAN, but browsers make
-"LAN-only" less crisp than it sounds: a hostile public web page can try
-to POST to private IPs, and DNS rebinding can put a private service
-behind an attacker-controlled Host header. These helpers keep the
-management endpoints ergonomic for curl, dials, and local dashboards
-while rejecting the browser shapes that should never reach a speaker.
+"LAN-only" is not a browser boundary: a hostile public page can POST to a
+private IP, and DNS rebinding can put a speaker behind an attacker's Host
+header. These helpers reject those browser shapes and stay easy for curl,
+dials and local dashboards.
 """
 from __future__ import annotations
 

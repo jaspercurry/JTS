@@ -2,15 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Factory: pick the TTS backend that matches the active voice
-provider so cues sound in the same voice the assistant uses for
-live replies.
+"""Picks the cue TTS backend that matches the active voice provider.
 
-Lives here (rather than in voice/wake_loop.py) so both the daemon and
-the `jasper-cues` CLI dispatch identically — important because
-install.sh runs the CLI for regeneration, and a divergence between
-CLI and daemon would mean cached cues use one provider while
-runtime synthesis uses another.
+The daemon and the ``jasper-cues`` CLI (which ``install.sh`` runs) both use
+this one factory, so cached cues and runtime synthesis never come from
+different providers.
 """
 from __future__ import annotations
 

@@ -6,10 +6,9 @@
 
 ``grouping.env`` is the requested bond; a safe reconcile can refuse it and
 land solo. Each grant is bound to a fingerprint of the parsed request and to
-the current Linux boot. Missing, malformed, prior-boot or stale status never
-grants a follower local sources: callers park until grouping reconciles. The
-prior role keeps a new solo or leader role parked across an interrupted
-transition.
+the current boot. Missing, malformed or stale status never grants a follower
+local sources, and the prior role keeps a new solo or leader role parked
+across an interrupted transition, until grouping reconciles.
 """
 
 from __future__ import annotations
