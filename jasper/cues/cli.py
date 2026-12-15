@@ -2,34 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""`jasper-cues` — operator CLI for the audio-cue subsystem.
+"""``jasper-cues``: operator CLI for the audio-cue subsystem.
 
-Subcommands:
-  list                       — show every registered cue, its rendered
-                                text, expected filename, whether the
-                                cached file exists.
-  regenerate [--cue X]
-             [--force]       — synthesise missing (or all, with
-                                --force) cues. Uses the same shared
-                                factory the daemon uses to pick a
-                                TTS backend matching the active
-                                JASPER_VOICE_PROVIDER, so install-
-                                time regen and runtime synthesis
-                                agree on which file is canonical.
-  play <slug>                — play a cached cue for testing by routing
-                                through the running jasper-voice daemon's
-                                control socket (jasper-control's
-                                /cue/play HTTP endpoint), so it plays
-                                through the same audio chain and ducking
-                                as a real failure-triggered cue. Useful
-                                when you change a template and want to
-                                hear the new phrasing before deploying.
-  park <slug>                — play a cached cue straight into fan-in's TTS
-                                socket, for a park while jasper-voice is
-                                down (deploy/bin/jasper-recover). Exits 0
-                                only when the cue played.
-
-Designed to be run interactively or from `install.sh` post-install.
+``regenerate`` uses the daemon's own TTS backend factory, so install-time and
+runtime synthesis agree on the canonical file. ``play`` routes through the
+running voice chain (same ducking as a real cue); ``park`` writes straight to
+fan-in's TTS socket for use while jasper-voice is down and exits 0 only when
+the cue played.
 """
 from __future__ import annotations
 
