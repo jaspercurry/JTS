@@ -549,9 +549,12 @@ _STATE_KEY_SETS: dict[tuple[str, ...], set[str]] = {
     },
     ("fanin",): set(_FAKE_FANIN_STATUS),
     ("outputd",): set(_FAKE_OUTPUTD_STATUS),
-    # The three supervisors that live only in this process's memory. Every
-    # other resilience fact is read from its own module (ADR-0270).
-    ("resilience",): {"shairport", "grouping_supervisor", "system_supervisor"},
+    ("resilience",): {
+        "shairport", "grouping_supervisor", "system_supervisor",
+        "open_parks", "counts", "last_boot",
+    },
+    ("resilience", "counts"): {"parked", "retried", "recovered"},
+    ("resilience", "last_boot"): {"cause", "detail", "at", "boot_id"},
 }
 
 
@@ -594,7 +597,7 @@ async def test_state_payload_key_set_is_pinned(path, monkeypatch, tmp_path):
 
 async def test_state_carries_its_schema_version(monkeypatch, tmp_path):
     payload = await _state_payload(monkeypatch, tmp_path)
-    assert payload["schema_version"] == 6
+    assert payload["schema_version"] == 7
 
 
 async def test_state_opens_no_secret_compartment(monkeypatch, tmp_path):

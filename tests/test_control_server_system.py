@@ -486,6 +486,8 @@ def test_system_action_reboot_audits_and_asks_the_broker(
     assert body["status"] == "accepted"
     assert broker_calls == [(verb, [], 5.0, True)]
     assert event_fields(caplog, "system.action")["action"] == verb
+    pending = json.loads(Path(os.environ["JASPER_REBOOT_RECORD"]).read_text())
+    assert (pending["cause"], pending["detail"]) == ("requested", verb)
 
 
 @pytest.mark.parametrize("verb", ["reboot", "poweroff"])

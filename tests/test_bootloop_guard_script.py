@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
+from jasper.control import reboot_record
 from tests.install_surface import installer_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,6 +73,8 @@ class Harness:
             "JASPER_BOOTLOOP_THRESHOLD": str(threshold),
             "JASPER_SYSTEMCTL": str(self.fake_systemctl),
             "JASPER_FAKE_SYSTEMCTL_RC": str(systemctl_rc),
+            "JASPER_REBOOT_RECORD": os.environ["JASPER_REBOOT_RECORD"],
+            "JASPER_LAST_BOOT_RECORD": os.environ["JASPER_LAST_BOOT_RECORD"],
         }
         return subprocess.run(
             ["bash", str(SCRIPT), "--reason", reason],
@@ -351,6 +355,22 @@ def test_rerun_within_the_same_boot_is_idempotent(tmp_path):
     assert "event=bootloop_guard.ok" in r.stderr
     assert h.marker()["boots_in_window"] == 1
     assert not h.dropin_for("jasper-camilla.service").exists()
+
+
+def test_the_reboot_record_names_only_the_boot_right_after_it(tmp_path):
+    """A requester's record becomes this boot's last_boot; the boot after
+    that, which nothing requested (power loss), reads unknown."""
+    h = Harness(tmp_path)
+    reboot_record.write(reboot_record.CAUSE_SUPERVISOR, "sshd")
+
+    h.run(now=1000)
+    last = reboot_record.read_last_boot()
+
+    assert (last.cause, last.detail) == ("supervisor", "sshd")
+    assert not Path(os.environ["JASPER_REBOOT_RECORD"]).exists()
+    Path(os.environ["JASPER_LAST_BOOT_RECORD"]).unlink()  # /run is tmpfs
+    h.run(now=2000)
+    assert reboot_record.read_last_boot() == reboot_record.LastBoot("unknown")
 
 
 def test_marker_json_survives_hostile_reason(tmp_path):

@@ -190,6 +190,11 @@ _HOST_STATE_FILES = (
     # per-test absent marker so a host's real tripped boot-loop guard can't leak into drift
     # tests.
     ("JASPER_BOOTLOOP_MARKER_FILE", "state.json"),
+    # jasper.control.reboot_record and park_record: a reboot request in a test must not
+    # write the host's /var/lib/jasper, and /state must not read the host's parks.
+    ("JASPER_REBOOT_RECORD", "reboot_record.json"),
+    ("JASPER_LAST_BOOT_RECORD", "last_boot.json"),
+    ("JASPER_PARK_DIR", "jasper-park"),
 )
 
 

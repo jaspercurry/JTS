@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import tempfile
 import time
 import uuid
@@ -145,6 +147,8 @@ async def test_three_consecutive_failures_trigger_one_reboot():
     assert sup.consecutive_failures == 0   # reset after reboot
     assert sup.reboot_count == 1
     assert sup.last_reboot_at is not None
+    pending = json.loads(Path(os.environ["JASPER_REBOOT_RECORD"]).read_text())
+    assert (pending["cause"], pending["detail"]) == ("supervisor", "sshd")
 
 
 async def test_reboot_failed_is_logged_when_reboot_system_raises(caplog):
@@ -162,6 +166,7 @@ async def test_reboot_failed_is_logged_when_reboot_system_raises(caplog):
         for _ in range(3):
             await sup._tick()
     assert event_records(caplog, "system_supervisor.reboot_failed")
+    assert not Path(os.environ["JASPER_REBOOT_RECORD"]).exists()
 
 
 async def test_recovery_before_threshold_resets_counter():

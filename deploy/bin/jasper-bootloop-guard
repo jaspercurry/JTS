@@ -27,6 +27,11 @@ set -uo pipefail
 
 STATE_FILE="${JASPER_BOOTLOOP_STATE_FILE:-/var/lib/jasper/bootloop_guard_boots}"
 MARKER_FILE="${JASPER_BOOTLOOP_MARKER_FILE:-/run/jasper-bootloop-guard/state.json}"
+# The one reboot record (jasper/control/reboot_record.py): a requester writes
+# REBOOT_RECORD before it reboots; the run at the next boot moves it to
+# LAST_BOOT_FILE, so it names exactly the boot before this one. ADR-0487.
+REBOOT_RECORD="${JASPER_REBOOT_RECORD:-/var/lib/jasper/reboot_record.json}"
+LAST_BOOT_FILE="${JASPER_LAST_BOOT_RECORD:-/run/jasper-bootloop-guard/last_boot.json}"
 DROPIN_DIR="${JASPER_BOOTLOOP_DROPIN_DIR:-/run/systemd/system}"
 UNITS_DIR="${JASPER_BOOTLOOP_UNITS_DIR:-/etc/systemd/system}"
 WINDOW_SEC="${JASPER_BOOTLOOP_WINDOW_SEC:-3600}"
@@ -111,6 +116,17 @@ fi
 # diagnosing a loop, a unit retrigger) is idempotent — only the FIRST
 # run of a boot appends to the history. Test seam mirrors NOW's.
 BOOT_ID="${JASPER_BOOTLOOP_BOOT_ID:-$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)}"
+
+# ---- 0. Take over the previous boot's reboot record (fail-open) -----------
+
+if [[ -f "$REBOOT_RECORD" ]]; then
+    if mkdir -p "$(dirname "$LAST_BOOT_FILE")" 2>/dev/null \
+        && mv -f -- "$REBOOT_RECORD" "$LAST_BOOT_FILE" 2>/dev/null; then
+        emit last_boot "file=$LAST_BOOT_FILE"
+    else
+        emit error "reason=reboot_record_move_failed file=$REBOOT_RECORD"
+    fi
+fi
 
 # ---- 1. Record this boot; prune the window -------------------------------
 
