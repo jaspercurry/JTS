@@ -18,8 +18,8 @@ from ..platform import systemd, wire
 from ..platform.uds import mux_socket_command
 from ..local_sources import status as source_status
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS, Source
-from jasper.audio_routes.source_intent import request_source_intent, source_intent_enabled
+from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, Source
+from jasper.local_sources.source_intent import request_source_intent, source_intent_enabled
 from ._common import (
     JsonBodyError,
     begin_request,

@@ -768,7 +768,7 @@ async def test_control_builds_one_router_and_hides_an_empty_one(
 async def test_dispatch_transport_reuses_spotify_router_helper(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     import jasper.control.volume_ops as volume_ops_mod
-    import jasper.audio_control.renderer as renderer_mod
+    import jasper.local_sources.renderer as renderer_mod
     import jasper.tools.transport as transport_mod
 
     router = object()

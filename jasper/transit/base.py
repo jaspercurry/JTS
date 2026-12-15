@@ -195,6 +195,7 @@ class TransitProvider(Protocol):
         voice-runtime stack."""
         ...
 
+
 _EARTH_RADIUS_MI = 3958.8  # WGS84 mean radius
 
 

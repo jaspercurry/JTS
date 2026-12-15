@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ
-from jasper.audio_routes.camilla_emit import DEFAULT_VOLUME_LIMIT_DB
+from jasper.camilla.emit import DEFAULT_VOLUME_LIMIT_DB
 from jasper.fanin.coupling import (
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,

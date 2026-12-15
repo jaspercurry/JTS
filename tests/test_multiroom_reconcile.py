@@ -2575,7 +2575,7 @@ def test_crossover_teardown_contains_spawn_oserror(monkeypatch, caplog):
 def test_unit_state_queries_share_exact_systemctl_contract(monkeypatch):
     """`_systemctl_unit_state` is a thin wrapper: the spawn + classification
     it delegates to is jasper.platform.systemd_probe.unit_query (shared with
-    jasper.audio_routes.source_intent's `_query_unit_state`)."""
+    jasper.local_sources.source_intent's `_query_unit_state`)."""
     import subprocess as sp
 
     calls: list[list[str]] = []

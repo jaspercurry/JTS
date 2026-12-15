@@ -8,9 +8,9 @@ import asyncio
 
 import pytest
 
-from jasper.device_probe import bluealsa_probe
+from jasper.bluetooth import bluealsa_probe
 from jasper.volume import volume_observers as observer_mod
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_observers import VolumeObserver
 
 from tests._async_wait import wait_signalled

@@ -445,7 +445,7 @@ def _household_fader(
     where `read_measurement_hold` asks for it."""
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     monkeypatch.setattr(
-        "jasper.audio_control.renderer.RendererClient", lambda **_: _FakeBackend(selected="idle"),
+        "jasper.local_sources.renderer.RendererClient", lambda **_: _FakeBackend(selected="idle"),
     )
     hold = measurement_hold.MeasurementHold()
     monkeypatch.setattr(

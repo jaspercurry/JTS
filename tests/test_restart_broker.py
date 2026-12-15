@@ -21,7 +21,7 @@ import pytest
 
 from jasper.platform import source_intent_units as units
 from jasper.platform import restart_broker
-from jasper.local_sources import (
+from jasper.local_sources.registry import (
     local_source_audio_refresh_units,
     local_source_lifecycles,
     local_source_park_units,

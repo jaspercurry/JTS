@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.platform.atomic_io import atomic_write_text
-from jasper.playback_state.music_sources import MUSIC_SOURCES, Source
+from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
 
 logger = logging.getLogger("jasper.mux_mode_persistence")
 

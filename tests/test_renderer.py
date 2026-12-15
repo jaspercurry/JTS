@@ -9,12 +9,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from jasper.audio_control.renderer import (
+from jasper.local_sources.renderer import (
     RendererClient,
     _parse_mpris_metadata,
     audible_source,
 )
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 
 from tests._librespot_state import write_librespot_state
 from tests._spotify_tool_fakes import FakeRenderer
@@ -30,11 +30,11 @@ def renderer(tmp_path, monkeypatch):
     # (or leave it absent) to control what source_state.spotify_playing
     # observes via active_renderers.
     monkeypatch.setattr(
-        "jasper.audio_control.renderer.usbsink_streaming",
+        "jasper.local_sources.renderer.usbsink_streaming",
         AsyncMock(return_value=False),
     )
     monkeypatch.setattr(
-        "jasper.playback_state.source_state.a2dp_sink_playing",
+        "jasper.local_sources.source_state.a2dp_sink_playing",
         AsyncMock(return_value=False),
     )
     return RendererClient(
@@ -74,7 +74,7 @@ async def test_active_renderers_all_inactive(renderer):
 async def test_active_renderers_reports_fanin_usb_activity(renderer):
     with (
         patch("asyncio.create_subprocess_exec", new=_mock_subprocess(stdout=b"")),
-        patch("jasper.audio_control.renderer.usbsink_streaming", new=AsyncMock(return_value=True)),
+        patch("jasper.local_sources.renderer.usbsink_streaming", new=AsyncMock(return_value=True)),
     ):
         result = await renderer.active_renderers()
 
@@ -151,7 +151,7 @@ async def test_active_renderers_spotify_playing(renderer):
 
 async def test_active_renderers_bluetooth_playing(renderer, monkeypatch):
     monkeypatch.setattr(
-        "jasper.playback_state.source_state.a2dp_sink_playing",
+        "jasper.local_sources.source_state.a2dp_sink_playing",
         AsyncMock(return_value=True),
     )
     with patch(
@@ -232,7 +232,7 @@ async def test_currentsong_follows_the_audible_source(
         side_effect=mux_answer if isinstance(mux_answer, Exception) else None,
     )
     with (
-        patch("jasper.audio_control.renderer.mux_socket_command", new=mux),
+        patch("jasper.local_sources.renderer.mux_socket_command", new=mux),
         patch("asyncio.create_subprocess_exec", side_effect=_shairport_playing),
     ):
         assert await renderer.get_currentsong() == expected
