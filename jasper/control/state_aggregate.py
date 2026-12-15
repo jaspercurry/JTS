@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import Any, Callable, Sequence, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Sequence, TypeVar
 
 from jasper.playback_state import librespot_state
 from ..accessories import status as accessory_status
@@ -36,10 +36,7 @@ from ..sound.profile import build_sound_filters, estimate_headroom_db, load_prof
 from ..sound.settings import load_sound_settings, output_trim_db
 from ..identity.speaker_name import read_state as _read_speaker_name_state
 from ..platform import wire
-from ..platform.status_socket import (
-    FANIN_STATUS_SOCKET,
-    OUTPUTD_STATUS_SOCKET,
-)
+from ..platform.status_socket import FANIN_STATUS_SOCKET, OUTPUTD_STATUS_SOCKET
 from jasper.volume.volume_diagnostics import build_volume_policy_snapshot
 from jasper.service_state.volume_persistence import VolumePersistence, configured_path as volume_state_path
 from jasper.volume.volume_state import VolumeState
@@ -54,6 +51,9 @@ from . import (
     system_supervisor,
 )
 from ..platform.uds import local_status_json, mux_socket_command, voice_socket_command
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -138,7 +138,7 @@ _VOICE_STATUS_WITHHELD_KEYS = frozenset({
 })
 
 
-def _usbsink_renderer_playing(fanin_status: dict[str, Any] | None) -> bool:
+def _usbsink_renderer_playing(fanin_status: FaninStatus | None) -> bool:
     """Whether the USB-sink DIRECT lane is audible: the level predicate, not
     mux's streaming edge (see :func:`jasper.playback_state.source_state.usbsink_streaming`).
     False when fan-in exposes no DIRECT lane.
@@ -241,7 +241,7 @@ def _sound_runtime_status(
     return runtime
 
 
-def outputd_section(status: dict | None) -> dict | None:
+def outputd_section(status: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     """jasper-outputd's STATUS body as every operator surface publishes it.
 
     The chip-reference writer's per-write ring is dropped (~25 KB of every
@@ -259,7 +259,7 @@ def outputd_section(status: dict | None) -> dict | None:
 async def outputd_status(
     *,
     local_status_json: Callable[..., Any] = local_status_json,
-) -> dict | None:
+) -> Mapping[str, Any] | None:
     """Probe jasper-outputd's STATUS endpoint.
 
     Missing socket is fail-soft here so /state remains available while

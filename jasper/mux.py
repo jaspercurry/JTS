@@ -21,7 +21,7 @@ import os
 import signal
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, cast
 
 from jasper.platform.log_event import log_event
 
@@ -40,10 +40,7 @@ from jasper.playback_state.music_sources import (
     volume_mode,
 )
 from .platform import wire
-from .platform.status_socket import (
-    FANIN_STATUS_SOCKET,
-    MUX_CONTROL_SOCKET_PATH,
-)
+from .platform.status_socket import FANIN_STATUS_SOCKET, MUX_CONTROL_SOCKET_PATH
 from .platform.uds import fanin_command, local_status_json
 from jasper.audio_control.renderer import RendererClient
 from jasper.platform.service_units import LIBRESPOT_SERVICE
@@ -60,6 +57,9 @@ from jasper.service_state.spotify_router import Router, build_router_or_none
 from jasper.volume.volume_coordinator import build_volume_coordinator
 from jasper.volume.volume_observers import VolumeObserver
 from jasper.platform.logging_setup import configure_logging
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 logger = logging.getLogger(__name__)
 
@@ -492,14 +492,15 @@ class Mux:
         state; do not issue a second STATUS probe.
         """
         status = await self._fanin_status_best_effort()
-        muted = (fanin_usbsink_input(status) or {}).get("muted")
+        lane = fanin_usbsink_input(status)
+        muted = lane.get("muted") if lane else None
         self._usbsink_fanin_muted = muted if isinstance(muted, bool) else None
         return usbsink_direct_streaming(status)
 
-    async def _fanin_status_best_effort(self) -> dict[str, Any] | None:
-        return await local_status_json(
+    async def _fanin_status_best_effort(self) -> FaninStatus | None:
+        return cast("FaninStatus | None", await local_status_json(
             FANIN_CONTROL_SOCKET, timeout=1.0, max_bytes=65_536,
-        )
+        ))
 
     async def _tick(
         self, *, defer_probes: frozenset[Source] = frozenset(),
