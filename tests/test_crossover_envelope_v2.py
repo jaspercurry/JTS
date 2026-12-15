@@ -21,7 +21,6 @@ from jasper.audio_measurement.timing_verification import timing_verification
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.active_speaker.crossover_v2.refusal_copy import (
     FAILURE_SCOPE_DAEMON,
-    REASON_APPLY_FAILED,
     REASON_COMPLETE_REQUESTED,
     REASON_GRAPH_RESTORE_FAILED,
     REASON_LOCATE_FAILED,
@@ -174,6 +173,18 @@ def test_a_session_that_ended_complete_with_an_unfinished_round_is_served_failed
 
 
 @pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("fault", [REASON_LOCATE_FAILED, REASON_COMPLETE_REQUESTED])
+def test_an_unfinished_rounds_stored_fault_keeps_its_end_page_once_the_slot_empties(active, fault):
+    """A normal speaker's late line drops only the words that the round did not complete."""
+    capture = {"status": "complete", "kind": "crossover_v2:session", "run": {"status": "partial", "fault": fault}}
+    end, late = (build_crossover_envelope_v2({**_status(slot, failure={"code": fault}), "active": active})
+                 for slot in (capture, None))
+    keys = ("screen", "next_action", *(("verdict_text", "nudges", "steps", "terminal_status") if active else ()))
+    assert {key: late[key] for key in keys} == {key: end[key] for key in keys}
+    assert late["verdict_text"] == (end["verdict_text"] if active else REASON_REGISTRY[fault].message)
+
+
+@pytest.mark.parametrize("active", [False, True])
 @pytest.mark.parametrize("capture", [
     None, {"status": "complete", "run": {"status": "complete"}},
     {"status": "failed", "code": REASON_LOCATE_FAILED, "run": {"fault": REASON_LOCATE_FAILED}}])
@@ -316,14 +327,6 @@ def test_retaking_a_failure_requires_a_live_run(capture_status, expected_action)
     assert env["terminal_status"] == (None if live else "failed")
     assert env["capture"] == (capture if live else None)
     assert [nudge["code"] for nudge in env["nudges"]] == ([] if live else ["run_failed"])
-
-
-@pytest.mark.parametrize("capture", [None, {"status": "failed"}])
-def test_a_failed_apply_is_not_a_failed_run(capture):
-    """Start over would delete the staged candidate the apply needs."""
-    env = build_crossover_envelope_v2({**_status(failure={"code": REASON_APPLY_FAILED}), "capture": capture})
-    assert (env["next_action"], [nudge["code"] for nudge in env["nudges"]], _step_statuses(env)["done"]) == (
-        None, ["run_ended"], "active")
 
 
 @pytest.mark.parametrize("terminal, fault", [

@@ -27,7 +27,7 @@ from .crossover_v2.refusal_copy import (
     REASON_INTERNAL_ERROR,
     failure_message,
 )
-from .crossover_v2.refusal_copy import REASON_APPLY_FAILED, REASON_SPL_CEILING_EXCEEDED, REASON_VOLUME_UNRESOLVED
+from .crossover_v2.refusal_copy import REASON_SPL_CEILING_EXCEEDED, REASON_VOLUME_UNRESOLVED
 
 CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION = 20
 
@@ -190,31 +190,31 @@ def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
             action = _retake_action() if live else None
     if live and action:
         action = {**action, "show_during_capture": True}
-    # An ended run's next step is a new round: Start over clears the failure. A failed apply ended no run.
-    return action if live or action or code == REASON_APPLY_FAILED else _reset_action()
+    # An ended run's next step is a new round: Start over clears the failure.
+    return action if live or action else _reset_action()
 
 
 def _failure_envelope(code: str, status: Mapping[str, Any], *, of_round: bool = True) -> dict[str, Any]:
     capture = as_mapping(status.get("capture"))
     live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
-    apply_failed = code == REASON_APPLY_FAILED and not live
-    nudge = ({"code": "run_ended", "severity": "info", "text": RUN_ENDED} if apply_failed
-             else {"code": "run_failed", "severity": "info", "text": ROUND_UNFINISHED})
     return _envelope(
-        screen="finished", active_step="done" if apply_failed else "measure",
-        terminal_status=None if live else CAPTURE_FAILED,
+        screen="finished", active_step="measure", terminal_status=None if live else CAPTURE_FAILED,
         verdict=_failure_verdict(code, status),
-        nudges=[] if live or not of_round else [nudge],
+        nudges=[] if live or not of_round else [{"code": "run_failed", "severity": "info", "text": ROUND_UNFINISHED}],
         next_action=_failure_action(code, live), status=status, advertise_capture=live,
     )
 
 
-def _unfinished_fault(capture: Mapping[str, Any]) -> str:
-    """The fault of a session that ended complete with a round that did not; ``jts-tune wait`` answers failed."""
-    run = as_mapping(capture.get("run"))
+def unfinished_fault(run: Mapping[str, Any]) -> str:
+    """The fault of a round that ended unfinished (partial, or Done pressed early); ``jts-tune wait`` answers failed.
+    The run's end handler stores it, so the page says the same once the capture slot empties."""
     fault = str(run.get("fault") or "")
-    unfinished = capture.get("status") == CAPTURE_COMPLETE and run.get("status") not in (None, CAPTURE_COMPLETE)
-    return fault if unfinished and fault in REASON_REGISTRY else ""
+    return fault if run.get("status") not in (None, CAPTURE_COMPLETE) and fault in REASON_REGISTRY else ""
+
+
+def _unfinished_fault(capture: Mapping[str, Any]) -> str:
+    """The fault of a session that ended complete with a round that did not."""
+    return unfinished_fault(as_mapping(capture.get("run"))) if capture.get("status") == CAPTURE_COMPLETE else ""
 
 
 def _daemon_failure(status: Mapping[str, Any]) -> str:

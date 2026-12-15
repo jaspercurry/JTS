@@ -657,6 +657,23 @@ def test_plan_host_controls_drain_the_session(monkeypatch, tmp_path, box, signal
     assert manifest.finalized
 
 
+@pytest.mark.parametrize("run, stored", [
+    ({"status": "partial", "fault": refusal_copy.REASON_COMPLETE_REQUESTED}, refusal_copy.REASON_COMPLETE_REQUESTED),
+    ({"status": "partial", "fault": refusal_copy.REASON_LOCATE_FAILED}, refusal_copy.REASON_LOCATE_FAILED),
+    ({"status": "complete", "fault": None}, None),
+])
+def test_an_unfinished_round_keeps_the_fault_its_end_page_shows(monkeypatch, tmp_path, box, run, stored):
+    """A page opened after the capture slot empties reads the stored fault; a good round clears it."""
+    gate = SimpleNamespace(published=lambda: {"run": run})
+    runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
+    manifest.reason = "complete_requested" if stored == refusal_copy.REASON_COMPLETE_REQUESTED else ""
+    monkeypatch.setattr(plan_run, "run_plan", AsyncMock(return_value=manifest))
+    saved = []
+    monkeypatch.setattr(v2state, "persist_conductor_state", lambda conductor, **kw: saved.append(kw["failure_code"]))
+    asyncio.run(runner(session))
+    assert saved == [stored]
+
+
 _SPL = WiredSplCeilingExceeded(87.1, 85.0)
 _SPL_STOP = StimulusCaptureStopped(_SPL.code, str(_SPL), None)
 
