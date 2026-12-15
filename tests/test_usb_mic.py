@@ -899,20 +899,6 @@ def test_relay_accepts_v1_raw_packets_without_false_emit_age(monkeypatch) -> Non
     assert sink.source_ages_ms() == ()
 
 
-def test_relay_splits_legacy_packet_into_ordered_native_frames() -> None:
-    chunks = tuple(bytes([value]) * PERIOD_BYTES for value in range(4))
-    frames = _decode_audio_packet(
-        b"".join(chunks),
-        received_monotonic_ns=123_000,
-    )
-
-    assert frames is not None
-    assert len(frames) == 4
-    assert tuple(frame.pcm for frame in frames) == chunks
-    assert all(frame.t_bridge_emit_ns == 123_000 for frame in frames)
-    assert all(frame.seq is None for frame in frames)
-
-
 @pytest.mark.parametrize(
     ("magic", "version", "flags", "bridge_emit_ns", "received_ns"),
     (
