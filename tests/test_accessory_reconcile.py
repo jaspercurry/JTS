@@ -11,6 +11,7 @@ from jasper.accessories.constants import WIIM_REMOTE_2_MIC_DEVICE
 from jasper.accessories import reconcile
 from jasper.accessories import status as accessory_status
 from jasper.accessories.mic_env import ADAPTER_PLAN_HEADER, adapter_plan_path
+from jasper.bluetooth import accessory_request
 from tests.systemd_unit_helpers import value_for as _value_for
 from tests._log_events import event_field_maps, event_fields
 from jasper.local_sources.music_sources import Source
@@ -474,26 +475,26 @@ def test_a_request_is_published_readably_and_claimed_exactly_once(tmp_path):
     ordinary group/other bits like anyone else."""
     request = tmp_path / "accessory-reconcile.request"
 
-    reconcile.request_reconcile("bluetooth-pair", path=str(request))
+    accessory_request.request_reconcile("bluetooth-pair", path=str(request))
 
     assert request.read_text(encoding="utf-8") == "bluetooth-pair"
     assert request.stat().st_mode & 0o777 == 0o664
 
-    assert reconcile.claim_reconcile_request(str(request)) == "bluetooth-pair"
+    assert accessory_request.claim_reconcile_request(str(request)) == "bluetooth-pair"
     assert list(tmp_path.iterdir()) == []
 
 
 def test_claiming_nothing_is_not_an_error(tmp_path):
-    assert reconcile.claim_reconcile_request(str(tmp_path / "absent")) is None
+    assert accessory_request.claim_reconcile_request(str(tmp_path / "absent")) is None
 
 
 def test_a_request_written_during_a_pass_survives_its_claim(tmp_path):
     """The whole point of claiming by rename. A requester whose change landed
     after the pass read BlueZ must get its own pass, not this one's verdict."""
     request = tmp_path / "accessory-reconcile.request"
-    reconcile.request_reconcile("source-intent", path=str(request))
+    accessory_request.request_reconcile("source-intent", path=str(request))
 
-    real_replace = reconcile.os.replace
+    real_replace = accessory_request.os.replace
 
     def replace_then_race(src, dst):
         real_replace(src, dst)
@@ -501,15 +502,15 @@ def test_a_request_written_during_a_pass_survives_its_claim(tmp_path):
         # Keyed on the claim's own source: os.replace is global here, and
         # request_reconcile publishes through it too (tmp -> request).
         if str(src) == str(request):
-            reconcile.request_reconcile("bluetooth-forget", path=str(request))
+            accessory_request.request_reconcile("bluetooth-forget", path=str(request))
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(reconcile.os, "replace", replace_then_race)
-        assert reconcile.claim_reconcile_request(str(request)) == "source-intent"
+        patch.setattr(accessory_request.os, "replace", replace_then_race)
+        assert accessory_request.claim_reconcile_request(str(request)) == "source-intent"
 
     assert request.exists(), "the racing request did not survive the claim"
     assert request.read_text(encoding="utf-8") == "bluetooth-forget"
-    assert reconcile.claim_reconcile_request(str(request)) == "bluetooth-forget"
+    assert accessory_request.claim_reconcile_request(str(request)) == "bluetooth-forget"
 
 
 @pytest.mark.parametrize(
@@ -530,7 +531,7 @@ def test_main_prefers_a_claimed_reason_over_the_fallback_argument(
     waiting names its own requester and must win — on both failure branches,
     since the soft one is the common outcome and the one that still exits 0."""
     request = tmp_path / "accessory-reconcile.request"
-    reconcile.request_reconcile("bluetooth-forget", path=str(request))
+    accessory_request.request_reconcile("bluetooth-forget", path=str(request))
 
     def fail_run(awaitable):
         awaitable.close()
@@ -971,7 +972,7 @@ def test_the_path_unit_watches_the_request_file_this_module_publishes():
     )
 
     assert _value_for(body, "PathExists") == (
-        reconcile.DEFAULT_RECONCILE_REQUEST_FILE
+        accessory_request.DEFAULT_RECONCILE_REQUEST_FILE
     )
     assert _value_for(body, "Unit") == "jasper-accessory-reconcile.service"
     assert _value_for(body, "WantedBy") == "multi-user.target"
