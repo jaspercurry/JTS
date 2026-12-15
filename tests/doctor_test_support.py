@@ -151,7 +151,7 @@ def _write_identity_env(
 
 
 def _grouping_cfg(**overrides):
-    from jasper.multiroom.config import (
+    from jasper.grouping.config import (
         DEFAULT_BUFFER_MS,
         DEFAULT_CODEC,
         GroupingConfig,

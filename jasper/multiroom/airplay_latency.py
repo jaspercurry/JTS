@@ -19,8 +19,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import config
-from .config import GroupingConfig
+from jasper.grouping import config
+from jasper.grouping.config import GroupingConfig
 
 # --- shairport / AP2 contract constants ---
 
@@ -258,7 +258,7 @@ def bonded_airplay_latency_snapshot(
     the full fit. Returns None only if the read itself errors, matching the
     per-section nullability of ``/state``. Total: never raises.
 
-    Gated on the SAME :func:`jasper.multiroom.config.is_active_leader` the
+    Gated on the SAME :func:`jasper.grouping.config.is_active_leader` the
     reconciler uses to WRITE the bonded offset (airplay_grouping_env), so the
     surface can never claim "applicable" when the offset is not armed (or
     vice versa).

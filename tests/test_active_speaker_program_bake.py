@@ -14,7 +14,7 @@ from jasper.active_speaker.camilla_yaml.emit_program_bake import (
 )
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.platform.biquad import PeqFilter
-from jasper.multiroom.snapfifo import SNAPFIFO
+from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import SimpleEq, SoundProfile
 

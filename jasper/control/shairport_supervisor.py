@@ -18,8 +18,8 @@ import time
 from typing import Any
 
 from jasper.platform.log_event import log_event
-from jasper.multiroom import config as grouping_config
-from jasper.multiroom.effective_role import effective_local_sources_park_reason
+from jasper.grouping import config as grouping_config
+from jasper.grouping.effective_role import effective_local_sources_park_reason
 from jasper.platform.service_units import SHAIRPORT_SYNC_SERVICE
 from jasper.local_sources.source_state import airplay_playbackstatus_observed
 from jasper.platform.systemd_probe import async_unit_probe

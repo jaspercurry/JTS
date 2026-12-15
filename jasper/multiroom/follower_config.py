@@ -23,7 +23,7 @@ from jasper.active_speaker.graph_types import (
 from ..active_speaker.state_paths import baseline_config_path
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, camilla_statefile
 from jasper.platform.log_event import log_event
-from .config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from .role_stash import RoleStash
 from jasper.output.topology import OutputTopologyError
 

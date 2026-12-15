@@ -451,7 +451,7 @@ def test_program_bake_carrier_hosts_eq_via_pipe_under_active_topology(
     out_path = config_dir / "sound_current.yml"
 
     with mock.patch(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         return_value={"playback_pipe_path": "/run/jasper-snapserver/snapfifo"},
     ):
         carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
@@ -481,7 +481,7 @@ def test_grouping_leader_pipe_config_does_not_resolve_to_program_bake(
 ):
     # Passive multiroom leaders also write generic JTS stereo YAML to SnapFIFO;
     # grouping files must not be reclassified or re-stamped as program bakes.
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.profile import SoundProfile
 
     _persist_topology(
@@ -515,7 +515,7 @@ def test_program_bake_carrier_requires_pipe_sink(tmp_path):
     with mock.patch(
         "jasper.sound.graph_carrier.emit_sound_config"
     ) as emit, mock.patch(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         return_value={"playback_pipe_path": None},
     ):
         carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
@@ -533,7 +533,7 @@ def test_eq_block_probe_sees_what_can_host_eq_alone_misses(tmp_path):
     path.write_text(_program_bake_yaml(), encoding="utf-8")
 
     with mock.patch(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         return_value={"playback_pipe_path": None},
     ):
         assert carrier_for_loaded_config(
@@ -554,7 +554,7 @@ def test_reemit_defaults_to_disk_read_member_kwargs(tmp_path):
     with mock.patch(
         "jasper.sound.graph_carrier.emit_sound_config", return_value="yaml"
     ) as emit, mock.patch(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         return_value={"playback_pipe_path": None},
     ) as disk_read:
         carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
@@ -778,7 +778,7 @@ def test_solo_reemit_carries_the_ring_geometry(tmp_path, wire):
         RING_CAMILLA_QUEUELIMIT,
         RING_CAMILLA_TARGET_LEVEL,
     )
-    from jasper.multiroom.member_config import member_camilla_kwargs
+    from jasper.grouping.member_config import member_camilla_kwargs
 
     carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
     cfg = carrier.reemit(
@@ -1020,7 +1020,7 @@ def test_materialise_saved_dsp_fails_closed_for_invalid_topology(
 
 def test_pipe_sink_reemit_is_never_width_matched(tmp_path, monkeypatch):
     """A bonded leader writes the SHARED stereo program to Snapcast's FIFO."""
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.profile import SoundProfile
 
     _persist_topology(_full_range_mono_topology(), tmp_path, monkeypatch)

@@ -51,10 +51,10 @@ from jasper.platform.source_intent_units import (
 from jasper.platform.source_intent_units import RECONCILE_UNIT as SOURCE_INTENT_RECONCILE_UNIT
 from jasper.platform.boot_id import normalise_boot_id, read_current_boot_id
 from jasper.platform.systemd_probe import state_is_live, unit_query, unit_state
-from . import config
-from .config import SNAP_STREAM_ID, GroupingConfig
+from jasper.grouping import config
+from jasper.grouping.config import SNAP_STREAM_ID, GroupingConfig
 from .dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
-from .effective_role import (
+from jasper.grouping.effective_role import (
     FOLLOWER_STATUS_FILE,
     grouping_request_fingerprint,
     read_effective_role_status,

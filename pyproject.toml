@@ -325,6 +325,7 @@ layers = [
   "accessories | usbsink",
   "route",
   "local_sources",
+  "grouping",
   "bluetooth",
   "camilla",
   "route_latency",

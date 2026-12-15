@@ -29,7 +29,7 @@ from jasper.active_speaker import graph_selector, graph_types
 import jasper.camilla.apply as dsp_apply_mod
 import jasper.output.topology_store as output_topology_mod
 from jasper.multiroom import follower_config as fc
-from jasper.multiroom.config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 
 # Reuse the commissioning-evidence fixtures from the baseline-profile tests so
 # the follower arm is exercised against the SAME evidence shape the solo apply

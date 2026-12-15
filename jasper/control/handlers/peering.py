@@ -12,8 +12,8 @@ import logging
 from typing import Any
 
 from jasper.platform.log_event import log_event
-from ...multiroom import config as grouping_config
-from ...multiroom.effective_role import effective_follower_leader_addr
+from ...grouping import config as grouping_config
+from ...grouping.effective_role import effective_follower_leader_addr
 from ...platform.control_client import (
     PEER_RESPONSE_MAX_BYTES,
     ControlError,
@@ -36,7 +36,7 @@ _PAIR_FORWARD_TIMEOUT_SECONDS = 2.5
 
 def pair_follower_leader_addr() -> str | None:
     """The leader's handle when THIS speaker is an active bonded follower,
-    else None. One tiny env-file read per call (multiroom.config.load_config
+    else None. One tiny env-file read per call (grouping.config.load_config
     — never the runtime derive with its systemctl/RPC probes: this gates
     every /volume request). The predicate is the shared effective-role
     reader, so a refused bond that safely landed solo does not forward local

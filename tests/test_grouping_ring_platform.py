@@ -15,7 +15,7 @@ from jasper.fanin import ring_conf
 from jasper.fanin import ring_header
 from jasper.cli.doctor import audio_runtime_ring
 from jasper.fanin.coupling import RING_SLOT_FRAMES
-from jasper.multiroom.config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from jasper.multiroom.grouping_ring import (
     GROUPING_RING_CHANNELS,
     GROUPING_RING_CONF_D,

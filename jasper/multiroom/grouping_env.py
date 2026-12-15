@@ -18,8 +18,8 @@ from jasper.fanin import tts_routing as _tts_routing
 from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
 from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 from jasper.platform.log_event import log_event
-from . import config
-from .config import GroupingConfig
+from jasper.grouping import config
+from jasper.grouping.config import GroupingConfig
 from .dac_content_ring import (
     OUTPUTD_DAC_CONTENT_CHANNEL_ENV,
     OUTPUTD_DAC_CONTENT_TRIM_ENV,

@@ -16,8 +16,8 @@ from jasper.control import (
     shairport_supervisor,
     system_supervisor,
 )
-from jasper.multiroom import config as grouping_config
-from jasper.multiroom.config import GroupingConfig, is_active_member
+from jasper.grouping import config as grouping_config
+from jasper.grouping.config import GroupingConfig, is_active_member
 
 
 _STARTERS = [

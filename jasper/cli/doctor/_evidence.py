@@ -140,7 +140,7 @@ def _parked_as_bonded_follower() -> bool:
     intended state. Fail-open to NOT-parked: a broken read must never mask a
     real failure on a solo speaker."""
     try:
-        from ...multiroom.effective_role import (
+        from ...grouping.effective_role import (
             effective_local_sources_park_reason,
         )
 
@@ -313,7 +313,7 @@ class Evidence:
         return self.get("parked_bonded_follower", _parked_as_bonded_follower)
 
     def grouping_config(self) -> Any:
-        from ...multiroom.config import load_config
+        from ...grouping.config import load_config
 
         return self.get("grouping_config", load_config)
 

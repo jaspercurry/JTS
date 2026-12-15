@@ -37,7 +37,7 @@ from .supervisor_runtime import (
     snapshot_or_disabled,
     spawn_on_control_loop,
 )
-from ..multiroom.config import (
+from ..grouping.config import (
     SNAP_STREAM_ID,
     GroupingConfig,
     is_active_member,

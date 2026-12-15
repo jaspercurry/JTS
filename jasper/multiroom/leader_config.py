@@ -22,10 +22,10 @@ from jasper.camilla.config_contract import (
 )
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.platform.log_event import log_event
-from .config import GroupingConfig
-from .member_config import member_camilla_kwargs
+from jasper.grouping.config import GroupingConfig
+from jasper.grouping.member_config import member_camilla_kwargs
 from .role_stash import RoleStash
-from .snapfifo import SNAPFIFO
+from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.output.topology_store import load_output_topology_strict
 
 logger = logging.getLogger(__name__)

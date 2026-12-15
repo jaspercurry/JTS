@@ -44,7 +44,7 @@ def test_pipe_sink_format_matches_snapserver_wire_contract():
     the ``sampleformat=`` literal baked into
     jasper.multiroom.reconcile_plan.snapserver_argv.
     """
-    from jasper.multiroom.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
+    from jasper.grouping.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
     from jasper.multiroom.reconcile_plan import snapserver_argv
 
     cfg = GroupingConfig(

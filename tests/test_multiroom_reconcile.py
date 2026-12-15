@@ -18,7 +18,7 @@ from jasper.route.ring_assets import (
     RING_WRITER_LOCK_SUFFIX,
     ring_writer_lock_path,
 )
-from jasper.multiroom.config import GroupingConfig, local_sources_parked
+from jasper.grouping.config import GroupingConfig, local_sources_parked
 from tests._bonded_member import bonded_grouping_env
 from tests._log_events import event_field_maps, event_fields, event_records
 from tests.multiroom_reconcile_fixtures import (
@@ -870,7 +870,7 @@ def test_follower_aborts_if_fail_safe_source_deny_cannot_be_published(
 ):
     import json
 
-    from jasper.multiroom.effective_role import grouping_request_fingerprint
+    from jasper.grouping.effective_role import grouping_request_fingerprint
 
     requested = _follower(leader_addr="192.168.1.50")
     _target, order = _patch_main_io(monkeypatch, tmp_path, requested)
@@ -929,7 +929,7 @@ def test_follower_to_solo_keeps_sources_denied_until_role_lands(
 ):
     import json
 
-    from jasper.multiroom.effective_role import grouping_request_fingerprint
+    from jasper.grouping.effective_role import grouping_request_fingerprint
 
     requested = _disabled()
     previous = _follower(leader_addr="192.168.1.50")
@@ -990,7 +990,7 @@ def test_failed_follower_to_solo_transition_stays_parked_across_retry(
 ):
     import json
 
-    from jasper.multiroom.effective_role import grouping_request_fingerprint
+    from jasper.grouping.effective_role import grouping_request_fingerprint
 
     requested = _disabled()
     previous = _follower(leader_addr="192.168.1.50")
@@ -2990,7 +2990,7 @@ def test_refused_follower_status_allows_sources_after_solo_fallback(
 ):
     """A refused follower is not left mute: the status main() persists un-parks
     local sources, and the guard that reads it agrees."""
-    from jasper.multiroom.effective_role import (
+    from jasper.grouping.effective_role import (
         effective_local_sources_park_reason,
         read_effective_role_status,
     )
