@@ -80,7 +80,7 @@ from jasper.service_state.volume_persistence import (
 
 if TYPE_CHECKING:
     from jasper.volume.volume_handoff import SourceHandoff
-    from jasper.audio_control.camilla import CamillaController
+    from jasper.camilla.client import CamillaController
 
 logger = logging.getLogger("jasper.volume_coordinator")
 

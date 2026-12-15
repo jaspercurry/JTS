@@ -33,7 +33,7 @@ from jasper.active_speaker.crossover_v2.session_graph import (
     temporary_graph_anchor,
 )
 from jasper.active_speaker.crossover_v2.tuning_scope import COMPARABILITY_BOUNDARY
-from jasper.audio_control.camilla import CamillaUnavailable
+from jasper.camilla.client import CamillaUnavailable
 from jasper.sound.profile import build_sound_filters
 from tests._log_events import event_fields, event_records, parse_event
 from tests.active_speaker_fixtures import standard_design_draft

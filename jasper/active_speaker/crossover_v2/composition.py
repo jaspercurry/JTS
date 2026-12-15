@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
 from jasper.platform.log_event import log_event
 from jasper.platform.speaker_layout import measurement_target_id
-from jasper.audio_control.camilla import CamillaConfigRejected
+from jasper.camilla.client import CamillaConfigRejected
 
 from .._common import MeasurementGraphRefused
 from .journey import PHASE_CHECK

@@ -1038,7 +1038,7 @@ def _commissioning_io(monkeypatch) -> aec_commission.SystemIO:
     """The real `SystemIO` with only the volume-ramp sleep stubbed; the fader
     path itself stays production. The owner install is the shape `main()`
     registers through `install_env_canonical_target_provider`."""
-    from jasper.audio_control.camilla import primary_controller
+    from jasper.camilla.client import primary_controller
     from jasper.audio_resources.volume_owner import VolumeOwner, install_volume_owner
 
     fader = primary_controller()
@@ -1076,7 +1076,7 @@ def test_a_commissioning_volume_above_the_ceiling_lands_clamped_and_refuses(
     """One hardware door: the write reaches `_coerce_main_volume_db`, so a
     request above 0 dB lands AT 0 dB and the readback confirm then refuses,
     rather than the caller believing a level the speaker never played."""
-    from jasper.audio_control.camilla import CamillaVolumeError
+    from jasper.camilla.client import CamillaVolumeError
 
     state = _stateful_camilladsp(monkeypatch, level_db=-18.0)
     io = _commissioning_io(monkeypatch)
@@ -1089,7 +1089,7 @@ def test_a_commissioning_volume_above_the_ceiling_lands_clamped_and_refuses(
 
 def test_a_non_finite_commissioning_fader_value_is_refused(monkeypatch) -> None:
     """No commissioning capture may start against a fader nobody can name."""
-    from jasper.audio_control.camilla import (
+    from jasper.camilla.client import (
         CamillaVolumeError,
         declare_main_volume_db,
         read_main_volume_db,

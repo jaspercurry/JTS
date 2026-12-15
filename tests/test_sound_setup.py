@@ -50,7 +50,7 @@ from jasper.audio_hardware.dac import (
     DUAL_APPLE_USB_C_DAC_4CH_ID, all_profiles as dac_all_profiles,
 )
 from jasper.platform.biquad import PeqFilter
-from jasper.audio_control.camilla import CamillaController, CamillaUnavailable
+from jasper.camilla.client import CamillaController, CamillaUnavailable
 from jasper.control import measurement_hold
 from jasper.dsp_control.dsp_apply import (
     DspApplyError,
@@ -1532,7 +1532,7 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
     controller.set_config_file_path.return_value = applied
     manage_units = Mock()
     monkeypatch.setattr("jasper.control.restart_broker.manage_units", manage_units)
-    monkeypatch.setattr("jasper.audio_control.camilla.primary_controller", lambda: controller)
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: controller)
     monkeypatch.setattr(
         "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
         park_and_commit_topology,
@@ -2549,7 +2549,7 @@ def test_state_reports_whether_the_loaded_graph_can_host_eq(
     )
     if config_name == "foreign.yml":
         (config_dir / config_name).write_text("devices: {}\n")
-    monkeypatch.setattr("jasper.audio_control.camilla.primary_controller", lambda: fake)
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: fake)
 
     with sound_server(tmp_path) as base:
         payload = json.loads(
@@ -2575,7 +2575,7 @@ def test_state_falls_open_when_camilla_cannot_be_read(
                 raise RuntimeError("CamillaDSP websocket is not answering")
             return None
 
-    monkeypatch.setattr("jasper.audio_control.camilla.primary_controller", _Unreachable)
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", _Unreachable)
 
     with sound_server(tmp_path) as base:
         with urllib.request.urlopen(f"{base}/state") as resp:
@@ -2594,7 +2594,7 @@ def test_state_skips_the_carrier_probe_off_the_eq_page(
     # A reachable controller with a real loaded config, so nothing but the page
     # mode can be what stops the probe.
     _, fake = _eq_box(monkeypatch, tmp_path, peqs=())
-    monkeypatch.setattr("jasper.audio_control.camilla.primary_controller", lambda: fake)
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: fake)
 
     def _must_not_probe(*_args, **_kwargs):
         raise AssertionError("a hardware page must not probe the loaded graph")
@@ -4531,7 +4531,7 @@ async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):
     async def anchor(**kwargs):
         return str(current)
     monkeypatch.setattr(cam, "get_config_file_path", anchor)
-    monkeypatch.setattr("jasper.audio_control.camilla.MAIN_VOLUME_RAMP_SETTLE_S", 0.0)
+    monkeypatch.setattr("jasper.camilla.client.MAIN_VOLUME_RAMP_SETTLE_S", 0.0)
     payload = await sound_setup._live_draft_profile(
         SoundProfile(curve_id="harman", simple_eq=SimpleEq(bass_db=2.0)),
         expected_dsp_write_epoch=dsp_write_epoch(), config_dir=tmp_path,

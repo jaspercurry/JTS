@@ -92,7 +92,7 @@ from jasper.platform.log_event import log_event
 from jasper.playback_state import librespot_state, mux_mode_persistence
 from jasper.playback_state.airplay_session import AirplaySessionCleanup
 from .bluetooth.avrcp import bluetooth_avrcp_call
-from jasper.audio_control.camilla import primary_controller
+from jasper.camilla.client import primary_controller
 from .control import restart_broker
 from .identity.speaker_name import runtime_name as speaker_runtime_name
 from jasper.playback_state.music_sources import (

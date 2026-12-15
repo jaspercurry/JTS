@@ -344,6 +344,7 @@ layers = [
   "audio_control",
   "aec : runtime_config",
   "service_state",
+  "camilla",
   "dsp_control",
   "audio_routes : route_latency",
   "device_probe : mics : xvf",
@@ -406,8 +407,17 @@ exhaustive = true
 layers = [
   "audio_runtime_plan : audio_validation_hardware_checks",
   "audio_validation_readiness : transport_coherence",
-  "audio_validation_probes : camilla : ring_assets",
+  "audio_validation_probes : ring_assets",
   "renderer",
+]
+
+[[tool.importlinter.contracts]]
+name = "Camilla layers"
+type = "layers"
+containers = ["jasper.camilla"]
+exhaustive = true
+layers = [
+  "client",
 ]
 
 [[tool.importlinter.contracts]]
@@ -422,6 +432,23 @@ layers = [
   "assistant_volume : volume_echo : volume_handoff : volume_measurement_gate : volume_push_sources : volume_reconcile",
   "volume_scales : volume_state : volume_carrier",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Volume below the Camilla client"
+type = "forbidden"
+source_modules = [
+  "jasper.volume.assistant_volume",
+  "jasper.volume.volume_carrier",
+  "jasper.volume.volume_diagnostics",
+  "jasper.volume.volume_echo",
+  "jasper.volume.volume_handoff",
+  "jasper.volume.volume_measurement_gate",
+  "jasper.volume.volume_push_sources",
+  "jasper.volume.volume_reconcile",
+  "jasper.volume.volume_scales",
+  "jasper.volume.volume_state",
+]
+forbidden_modules = ["jasper.camilla.client"]
 
 [[tool.importlinter.contracts]]
 name = "Audio routes layers"

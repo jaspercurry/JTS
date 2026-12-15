@@ -17,7 +17,7 @@ from jasper.audio_routes.volume_curve import main_mute_for_db
 from jasper.audio_resources.volume_owner import VolumeOwner
 
 if TYPE_CHECKING:
-    from jasper.audio_control.camilla import CamillaController
+    from jasper.camilla.client import CamillaController
 
 logger = logging.getLogger("jasper.volume_carrier")
 

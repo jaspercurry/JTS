@@ -346,7 +346,7 @@ def test_the_camilla_rung_answers_a_down_daemon_the_same_way_it_used_to(
 ):
     """The pre-#2664 control for the guard above."""
 
-    from jasper.audio_control.camilla import CamillaUnavailable
+    from jasper.camilla.client import CamillaUnavailable
     from jasper.fanin import coupling_reconcile as cr
     from jasper.sound import runtime
 

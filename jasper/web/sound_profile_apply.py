@@ -74,7 +74,7 @@ _SOUND_SETTINGS_FIELDS = frozenset({
 
 
 def _camilla():
-    from jasper.audio_control.camilla import primary_controller
+    from jasper.camilla.client import primary_controller
 
     return primary_controller()
 

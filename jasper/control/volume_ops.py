@@ -11,7 +11,7 @@ import threading
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from jasper.playback_state import librespot_state
-from jasper.audio_control.camilla import CamillaController
+from jasper.camilla.client import CamillaController
 from jasper.audio_control.renderer import RendererClient
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.audio_resources.volume_owner import volume_owner

@@ -36,7 +36,7 @@ from typing import Any
 from jasper.platform import atomic_io
 from jasper.platform.env_file import parse_env_mapping, read_env_file_text
 from jasper.service_state import tts_routing as _tts_routing
-from jasper.audio_control.camilla import CamillaUnavailable
+from jasper.camilla.client import CamillaUnavailable
 from ..control import restart_broker
 from jasper.dsp_control.dsp_apply import DspApplyError
 from jasper.platform.env_load import (

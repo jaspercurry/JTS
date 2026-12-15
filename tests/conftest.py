@@ -213,8 +213,7 @@ def _isolate_host_state_paths(tmp_path_factory, monkeypatch):
 @pytest.fixture(autouse=True)
 def _isolate_canonical_target_provider():
     """Reset the process-global canonical main_volume target around each test."""
-    from jasper.audio_control import camilla
-
+    from jasper.camilla import client as camilla
     saved = camilla._canonical_target_db_provider
     camilla.set_canonical_target_db_provider(None)
     try:

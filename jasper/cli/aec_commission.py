@@ -31,7 +31,7 @@ from jasper.platform.volume_latch import fader_matches
 from jasper.platform.atomic_io import atomic_write_json
 from jasper.audio_hardware import dac as dac_registry
 from jasper.audio_measurement.correction_lane import run_correction_play
-from jasper.audio_control.camilla import (
+from jasper.camilla.client import (
     MAIN_VOLUME_RAMP_SETTLE_S,
     declare_main_volume_db,
     read_main_volume_db,
