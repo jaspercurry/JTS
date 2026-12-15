@@ -332,10 +332,10 @@ def _stage_ring_geometry(
     # the resolution's `source` label.
     monkeypatch.setattr("jasper.platform.env_load.FANIN_ENV_PATH", str(fanin_env))
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.FANIN_ENV_PATH", str(fanin_env)
+        "jasper.route.ring_readiness.FANIN_ENV_PATH", str(fanin_env)
     )
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.BASE_ENV_PATH", str(jasper_env)
+        "jasper.route.ring_readiness.BASE_ENV_PATH", str(jasper_env)
     )
     return fanin_env, program
 

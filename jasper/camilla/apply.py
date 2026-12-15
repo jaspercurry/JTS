@@ -42,7 +42,7 @@ from jasper.platform.atomic_io import (
     atomic_write_text,
     read_json_mapping,
 )
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     VolumeLimitViolation,
     check_volume_limit_file,
 )

@@ -439,7 +439,7 @@ def test_buffer_health_resolves_the_wire_with_the_boxs_topology(monkeypatch):
     a shear on a box whose Ring B legitimately carries a different width — the
     doctor contradicting the reconciler that armed it.
     """
-    import jasper.fanin.ring_readiness as rh
+    import jasper.route.ring_readiness as rh
     import jasper.dsp_control.fanin_coupling as fc
     import jasper.route.ring_wire as ring_wire
 

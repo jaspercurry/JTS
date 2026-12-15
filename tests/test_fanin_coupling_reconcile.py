@@ -28,7 +28,7 @@ from jasper.fanin.coupling_reconcile import (
 )
 from jasper.fanin.env_actions import _write_env_actions
 from jasper.platform.env_load import FANIN_ENV_PATH, OUTPUTD_ENV_PATH
-from jasper.fanin.ring_readiness import ring_edge_width_ready
+from jasper.route.ring_readiness import ring_edge_width_ready
 from jasper.dsp_control.fanin_coupling import (
     COUPLING_SHM_RING,
     DEFAULT_FANIN_RING_SLOTS,
@@ -55,7 +55,7 @@ def isolate_base_jasper_env(tmp_path, monkeypatch):
     jasper_env = tmp_path / "jasper.env"
     jasper_env.write_text("", encoding="utf-8")
     monkeypatch.setattr("jasper.platform.env_load.BASE_ENV_PATH", str(jasper_env))
-    monkeypatch.setattr("jasper.fanin.ring_readiness.BASE_ENV_PATH", str(jasper_env))
+    monkeypatch.setattr("jasper.route.ring_readiness.BASE_ENV_PATH", str(jasper_env))
     # ...and of its /var/lib state. ``resolve_ring_wire`` reads the box's declared
     # ring wire off the SAME jasper.env -> fanin.env chain jasper-fanin resolves,
     # so a real /var/lib/jasper/fanin.env on the host running the suite (a Pi, or
@@ -65,7 +65,7 @@ def isolate_base_jasper_env(tmp_path, monkeypatch):
     fanin_env = tmp_path / "isolated-fanin.env"
     fanin_env.write_text("", encoding="utf-8")
     monkeypatch.setattr("jasper.platform.env_load.FANIN_ENV_PATH", str(fanin_env))
-    monkeypatch.setattr("jasper.fanin.ring_readiness.FANIN_ENV_PATH", str(fanin_env))
+    monkeypatch.setattr("jasper.route.ring_readiness.FANIN_ENV_PATH", str(fanin_env))
     # Keep every main() invocation's entry flock inside the test tmp dir — never
     # the real /run path — so parallel test workers can't contend on one file.
     monkeypatch.setattr(

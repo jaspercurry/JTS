@@ -32,7 +32,7 @@ from jasper.platform.logging_setup import configure_logging
 if TYPE_CHECKING:
     from jasper.volume.volume_state import VolumeState
 
-from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
+from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import bounded_env_int
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
 from jasper.playback_state.music_sources import Source

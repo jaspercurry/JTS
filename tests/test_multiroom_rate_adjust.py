@@ -153,7 +153,7 @@ def test_the_leader_bake_emits_rate_adjust_off_unasked():
     """inv-5 at the emitter, with nobody passing the flag: the leader's
     File/pipe sink is what resolves it, so a bonded leader's baked config cannot
     carry a rate-adjuster to fight snapclient's sample-stuffing."""
-    from jasper.dsp_control.camilla_config_contract import parse_camilla_devices_config
+    from jasper.camilla.config_contract import parse_camilla_devices_config
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import SimpleEq, SoundProfile
 

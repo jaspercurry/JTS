@@ -896,7 +896,7 @@ def check_ring_geometry_coherence() -> CheckResult:
     start creates it coherently.
     """
     label = "ring geometry"
-    from jasper.fanin.ring_readiness import resolve_effective_fanin_ring_slots
+    from jasper.route.ring_readiness import resolve_effective_fanin_ring_slots
     from jasper.dsp_control.fanin_coupling import RING_SLOTS_ENV_VAR
 
     # Axis 1: fan-in's resolved env slot count (fail-loud on a bad value).

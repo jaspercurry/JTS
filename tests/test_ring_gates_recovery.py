@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from jasper.platform import ring_header
-from jasper.fanin.ring_readiness import (
+from jasper.route.ring_readiness import (
     ring_edge_width_ready,
     ring_wire_caps_ready,
 )
@@ -325,7 +325,7 @@ def test_wire_gate_refuses_the_jts3_graph_shear_and_names_the_graph_end(
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.load_topology_for_wire", _mono_two_way_topology
+        "jasper.route.ring_readiness.load_topology_for_wire", _mono_two_way_topology
     )
     config = tmp_path / "active-speaker-baseline.yml"
     config.write_text(
@@ -376,7 +376,7 @@ def test_wire_gate_refuses_a_graph_whose_active_width_is_not_the_resolved_one(
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.load_topology_for_wire", _mono_two_way_topology
+        "jasper.route.ring_readiness.load_topology_for_wire", _mono_two_way_topology
     )
     config = tmp_path / "active-speaker-baseline.yml"
     config.write_text(
@@ -428,7 +428,7 @@ def test_wire_gate_holds_the_active_ring_to_its_OWN_width_not_ring_bs(
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.load_topology_for_wire", _three_way_topology
+        "jasper.route.ring_readiness.load_topology_for_wire", _three_way_topology
     )
 
     wire = resolve_ring_wire(_three_way_topology())
@@ -473,7 +473,7 @@ def test_wire_gate_holds_a_non_ring_graph_to_nothing(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.load_topology_for_wire", _mono_two_way_topology
+        "jasper.route.ring_readiness.load_topology_for_wire", _mono_two_way_topology
     )
     config = tmp_path / "active-speaker-baseline.yml"
     config.write_text(
@@ -498,7 +498,7 @@ def test_wire_gate_says_so_when_it_could_not_read_the_graph(monkeypatch, tmp_pat
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.load_topology_for_wire", _mono_two_way_topology
+        "jasper.route.ring_readiness.load_topology_for_wire", _mono_two_way_topology
     )
     statefile = tmp_path / "outputd-statefile.yml"
     statefile.write_text(f"config_path: {tmp_path / 'gone.yml'}\n", encoding="utf-8")
@@ -515,7 +515,7 @@ def test_topology_read_fails_soft_when_its_module_will_not_import(monkeypatch):
     """An unimportable ``jasper.audio_routes.output_topology`` answers ``None``, not a raise."""
     import sys
 
-    from jasper.fanin import ring_readiness as rr
+    from jasper.route import ring_readiness as rr
 
     monkeypatch.setitem(sys.modules, "jasper.audio_routes.output_topology", None)
 

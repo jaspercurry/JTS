@@ -805,7 +805,7 @@ def test_playback_format_ok_for_file_sink_pinned_narrow_while_the_lane_is_wide(
     # the ALSA lane is S32 — the two constants now genuinely differ, no
     # monkeypatch needed. Without the lane split this would red-line every
     # healthy pipe-sink leader and parked box.
-    from jasper.dsp_control.camilla_config_contract import DEFAULT_PIPE_SINK_FORMAT
+    from jasper.camilla.config_contract import DEFAULT_PIPE_SINK_FORMAT
     from jasper.dsp_control.fanin_coupling import DEFAULT_PLAYBACK_FORMAT
 
     assert DEFAULT_PIPE_SINK_FORMAT != DEFAULT_PLAYBACK_FORMAT
@@ -828,7 +828,7 @@ def test_playback_format_fails_on_a_deliberately_wide_file_sink_config(
 
 def test_expected_playback_format_names_one_owner_per_lane(monkeypatch, tmp_path):
     """WHICH constant owns the width, lane by lane."""
-    from jasper.dsp_control.camilla_config_contract import DEFAULT_PIPE_SINK_FORMAT
+    from jasper.camilla.config_contract import DEFAULT_PIPE_SINK_FORMAT
     from jasper.dsp_control.fanin_coupling import (
         DEFAULT_PLAYBACK_FORMAT,
         RING_ACTIVE_PLAYBACK_DEVICE,

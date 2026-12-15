@@ -2908,7 +2908,7 @@ _FLOOR_PLAN_PROBE_FAILS = {
 def test_reconcile_emits_the_declared_latency_floor(
     tmp_path: Path, listing: str, dac_id: str
 ):
-    from jasper.dsp_control.camilla_config_contract import DEFAULT_CHUNKSIZE, DEFAULT_TARGET_LEVEL
+    from jasper.camilla.config_contract import DEFAULT_CHUNKSIZE, DEFAULT_TARGET_LEVEL
 
     # A box upgraded from when outputd read a period key carries a stale line.
     result = _run_reconcile(

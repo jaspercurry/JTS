@@ -52,7 +52,7 @@ from jasper.output.dac import (
 from jasper.platform.biquad import PeqFilter
 from jasper.camilla.client import CamillaController, CamillaUnavailable
 from jasper.control import measurement_hold
-from jasper.dsp_control.dsp_apply import (
+from jasper.camilla.apply import (
     DspApplyError,
     DspApplyState,
     camilla_graph_mutation,
@@ -2411,7 +2411,7 @@ async def test_active_speaker_baseline_apply_converges_route_before_source_auto(
 
 async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch, tmp_path):
     from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-    from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
+    from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
     from jasper.web import correction_crossover_v2_apply as apply_host
     from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
