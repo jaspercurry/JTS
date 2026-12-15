@@ -24,7 +24,7 @@ Class is the unit's restart class (see [Restart classes](#restart-classes)). Run
 | [`jasper-snapserver.service`](../deploy/systemd/jasper-snapserver.service) | Snapcast server for multi-room | Snapcast `snapserver` | port 1704 stream, 1780 JSON-RPC (from code) | root | `default` |
 | [`jasper-system-web.service`](../deploy/systemd/jasper-system-web.service) | System dashboard | `jasper.web.system_setup` | 127.0.0.1:8772 (socket) | jasper-web | `default` |
 | [`jasper-usb-hcd-recover.service`](../deploy/systemd/jasper-usb-hcd-recover.service) | Rebinds a dead USB host controller | shell `deploy/bin/jasper-usb-hcd-recover` | see unit | root | `default` |
-| [`jasper-usbmic.service`](../deploy/systemd/jasper-usbmic.service) | Sends the mic to a USB host (†) | `jasper.cli.usb_mic` | see unit | jasper-usbmic | `default` |
+| [`jasper-usbmic.service`](../deploy/systemd/jasper-usbmic.service) | Sends the mic to a USB host (†) | `jasper.usbsink.mic_relay` | see unit | jasper-usbmic | `default` |
 | [`jasper-usbnet-dhcp.service`](../deploy/systemd/jasper-usbnet-dhcp.service) | DHCP on the USB network | dnsmasq | see unit | root | `default` |
 | [`jasper-usbsink-volume.service`](../deploy/systemd/jasper-usbsink-volume.service) | Watches USB host volume | `jasper.cli.usbsink_volume_main` | see unit | root | `default` |
 | [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice.daemon_main` | `/run/jasper/voice.sock`; UDP 9876 mic in | jasper-voice | `default` |

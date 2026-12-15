@@ -54,7 +54,7 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "tts_flush": ("runtime", "voice"),
     "tts_write": ("runtime",),
     "usage": ("runtime_config", "service_state"),
-    "usb_mic": ("aec", "cli", "control"),
+    "usb_mic": ("aec", "cli", "control", "usbsink"),
     "usbsink": ("jasper", "usbsink"),
     "voice": ("runtime", "voice", "web"),
     "volume": ("audio_control", "audio_resources", "control", "tools"),
@@ -64,11 +64,9 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
 }
 
 # Event names a jasper/ reader names but no jasper/ site emits: `usbsink_name.*`
-# comes from deploy/usbsink/jasper-usbsink-name-patch and `fanin.ring.opened`
-# from rust/jasper-fanin, both invisible to a Python AST collector.
-# Removal condition: drop an entry when its emitter moves into jasper/, or when
-# the collector learns to read rust/ and deploy/ too.
+# comes from deploy/usbsink/jasper-usbsink-name-patch, invisible to a Python AST
+# collector. Removal condition: drop an entry when its emitter moves into
+# jasper/, or when the collector learns to read deploy/ too.
 CONSUMED_ELSEWHERE: tuple[str, ...] = (
-    "fanin.ring.opened",
     "usbsink_name",
 )

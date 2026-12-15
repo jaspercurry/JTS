@@ -169,7 +169,7 @@ async def test_start_failure_unwinds_exactly_what_it_acquired(
 
 async def test_retry_does_not_rerender_avahi_advert(monkeypatch):
     """A failed multicast bind is retried by re-calling start() (see
-    jasper.control.handlers.peering's supervisor tick); the Avahi advert
+    jasper.control.peering_supervisor's tick); the Avahi advert
     render/install (an atomic file write Avahi picks up via inotify) must
     happen once per daemon lifetime, not once per retry."""
     render_calls: list[int] = []

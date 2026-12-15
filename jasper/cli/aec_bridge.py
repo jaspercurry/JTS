@@ -761,7 +761,7 @@ def main() -> int:
     )
     stats_t.start()
 
-    # Tier 1 of the resilience ladder, bumped after each successful frame in
+    # Watchdog heartbeat (ADR-0487), bumped after each successful frame in
     # `_aec_loop`: if the loop wedges (e.g. the mic InputStream stops
     # invoking its callback after a USB underrun on the XVF UAC2 capture),
     # the daemon stops patting, the unit's `WatchdogSec=` expires, and

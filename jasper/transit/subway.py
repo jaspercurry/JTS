@@ -414,7 +414,7 @@ class SubwayClient:
         self._http_get = http_get or self._default_http_get
         self._clock = clock or (lambda: datetime.now())
         # Direct MTA feed cache: line -> (feed, last_refresh_monotonic)
-        self._feed_cache: dict[str, tuple[object, float]] = {}
+        self._feed_cache: dict[str, tuple[_GTFSRealtimeFeed, float]] = {}
         # Subway Now response cache: stop_id -> (json_dict, last_refresh_monotonic)
         self._sn_cache: dict[str, tuple[dict, float]] = {}
 
@@ -740,7 +740,7 @@ class SubwayClient:
         arrivals.sort(key=lambda a: a["minutes_from_now"])
         return arrivals[:ARRIVAL_LIMIT]
 
-    def _get_feed(self, line: str):
+    def _get_feed(self, line: str) -> _GTFSRealtimeFeed:
         now_mono = time.monotonic()
         cached = self._feed_cache.get(line)
         if cached is not None:

@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 
 use crate::aec_clock::SroEstimator;
-use crate::alsa_backend::{CompositeStatus, IoCounters, NegotiatedPcm};
+use crate::alsa_backend::composite::CompositeStatus;
+use crate::alsa_backend::{IoCounters, NegotiatedPcm};
 use crate::config::Config;
 use crate::dac_content::DacContentMetrics;
 use crate::tts::TtsMetrics;

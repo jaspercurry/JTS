@@ -11,7 +11,6 @@ StartLimitBurst=20
 
 [Service]
 Type=notify
-WatchdogSec=30s
 EnvironmentFile=-/etc/jasper/jasper.env
 # Args ignored when socket-activated (the daemon adopts the inherited
 # fd) but kept for direct CLI invocation in dev.
@@ -51,7 +50,7 @@ SystemCallArchitectures=native
 MemoryHigh=60M
 MemoryMax=90M
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon
 OOMScoreAdjust=200
 
 [Install]

@@ -4,7 +4,7 @@
 
 """What a datagram on outputd's ``:9891`` reference stream is.
 
-Wire truth (``rust/jasper-outputd/src/main.rs``): headerless LE interleaved
+Wire truth (``rust/jasper-outputd/src/reference.rs``): headerless LE interleaved
 stereo int16 @ 48 kHz, one DAC period per datagram. The PERIOD is a per-box
 declaration, not a constant, so callers pass it in (outputd's STATUS
 ``dac.period_frames``) or let the first datagram establish it.

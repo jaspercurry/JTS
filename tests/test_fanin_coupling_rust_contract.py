@@ -34,7 +34,7 @@ _FANIN_MIXER_MODULE_RS = (
     _REPO_ROOT / "rust" / "jasper-fanin" / "src" / "mixer" / "pcm_open.rs",
     _REPO_ROOT / "rust" / "jasper-fanin" / "src" / "mixer" / "ring_output.rs",
 )
-_OUTPUTD_TYPES_RS = _REPO_ROOT / "rust" / "jasper-outputd" / "src" / "types.rs"
+_PCM_RS = _REPO_ROOT / "rust" / "jasper-pcm" / "src" / "lib.rs"
 _RING_IOPLUG_C = _REPO_ROOT / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
 
 
@@ -91,13 +91,8 @@ def test_shm_ring_env_var_names_and_defaults_agree():
 
 _CHANNEL_DECLARATIONS = (
     (
-        "rust/jasper-fanin/src/mixer.rs (CHANNELS)",
-        _FANIN_MIXER_RS,
-        r"^pub const CHANNELS:\s*u32\s*=\s*(\d+);",
-    ),
-    (
-        "rust/jasper-outputd/src/types.rs (CHANNELS)",
-        _OUTPUTD_TYPES_RS,
+        "rust/jasper-pcm/src/lib.rs (CHANNELS)",
+        _PCM_RS,
         r"^pub const CHANNELS:\s*u16\s*=\s*(\d+);",
     ),
     (
@@ -235,15 +230,31 @@ def test_step_fills_the_ring_payload_once_above_the_ring_publish():
     )
 
 
-def _compiled_fanin_lane_labels() -> list[str]:
+def _compiled_fanin_lanes() -> list[tuple[str, str]]:
+    """``INPUT_LANES`` as ``(label, capture pcm)`` pairs."""
     rs = _config_rs_text()
     m = re.search(r"pub const INPUT_LANES:.*?= \[(.*?)\];", rs, re.S)
     assert m, "could not find INPUT_LANES in config.rs"
-    # Entries are either a bare "label" literal or a named const spelled
+    # A label is either a bare "label" literal or a named const spelled
     # via a `pub const NAME: &str = "...";` reference (issue #3461).
     consts = dict(re.findall(r'pub const (\w+): &str = "([^"]+)";', rs))
-    raw_items = [x.strip('"') for x in re.findall(r'\(\s*("[^"]+"|\w+),', m.group(1))]
-    return [consts.get(item, item) for item in raw_items]
+    items = re.findall(r'\(\s*("[^"]+"|\w+),\s*"([^"]*)"\s*\)', m.group(1))
+    return [(consts.get(label.strip('"'), label.strip('"')), pcm) for label, pcm in items]
+
+
+def _compiled_fanin_lane_labels() -> list[str]:
+    return [label for label, _pcm in _compiled_fanin_lanes()]
+
+
+def test_every_aloop_lane_reads_the_pair_its_renderer_writes():
+    """fan-in's capture half of each aloop cable is the same pair the
+    renderer alias plays into, so a swapped or renumbered pair in Rust
+    cannot pass silently."""
+    from jasper.cli.doctor.audio_runtime_fanin import _ALOOP_LANES
+
+    compiled = {label: pcm for label, pcm in _compiled_fanin_lanes() if pcm}
+    expected = {label: f"hw:Loopback,1,{pair}" for label, _alias, pair in _ALOOP_LANES}
+    assert compiled == expected
 
 
 @pytest.mark.parametrize("spec", MUSIC_SOURCE_SPECS, ids=lambda s: s.id.value)

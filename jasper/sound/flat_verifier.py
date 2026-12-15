@@ -294,11 +294,16 @@ def _flat_graph_allowed(
     #   than assigned outputs means at least one lands somewhere undeclared
     #   under ANY injective mapping. This is why a 2-wide dual-Apple stereo box
     #   on outputs 0 and 2 is not refused.
-    if isinstance(playback_channels, int) and not isinstance(playback_channels, bool):
-        live_outputs = frozenset(range(playback_channels)) - hard_muted_outputs
-    else:
-        live_outputs = None
-    if allowed and contract.topology_configured and live_outputs is not None:
+    playback_width = (
+        playback_channels
+        if isinstance(playback_channels, int) and not isinstance(playback_channels, bool)
+        else None
+    )
+    live_outputs = (
+        frozenset(range(playback_width)) - hard_muted_outputs
+        if playback_width is not None else frozenset()
+    )
+    if allowed and contract.topology_configured and playback_width is not None:
         code = "flat_full_range_graph_wider_than_topology"
         if program_dest_map is not None:
             undeclared = sorted(live_outputs - full_range_outputs)
@@ -328,7 +333,7 @@ def _flat_graph_allowed(
                 )
             else:
                 detail = ""
-        elif playback_channels > FLAT_PROGRAM_WIDTH:
+        elif playback_width > FLAT_PROGRAM_WIDTH:
             code = "flat_full_range_graph_mapping_undecided"
             detail = (
                 f"flat full-range graph is {playback_channels} channels wide on "

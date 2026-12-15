@@ -1322,7 +1322,7 @@ async def test_state_aggregate_budget_fails_loud_on_runaway_probe(
     """If a probe blows past its own ceiling, the aggregate liveness
     budget converts the hang into a logged failure (the handler turns it
     into a 502) rather than parking a bounded worker forever — so an
-    overload can't manufacture a T5.2 reboot via a wedged /state."""
+    overload can't manufacture a system-supervisor reboot via a wedged /state."""
     import jasper.audio_control.camilla as camilla_mod
     import jasper.control.state_aggregate as sa
 

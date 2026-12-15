@@ -8,7 +8,8 @@ use anyhow::{Context, Result};
 use jasper_env::{env_f32, env_str, env_switch, env_u32_positive_or_bail};
 
 use crate::dac_content::ChannelPick;
-use crate::types::{SampleFormat, SAMPLE_RATE};
+use crate::types::SampleFormat;
+use jasper_pcm::SAMPLE_RATE;
 
 pub const DEFAULT_DAC_BUFFER_FRAMES: u32 = 3072;
 /// The fake (parked) backend's period: 21.3 ms at 48 kHz, so an idle parked box

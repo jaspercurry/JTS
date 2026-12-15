@@ -47,9 +47,8 @@ Implementation notes:
   - The .service should NOT have Restart=always (that would defeat
     idle-exit by respawning immediately). Restart=on-failure keeps
     the failure path covered without fighting the lifecycle.
-  - WatchdogSec=30s in the .service unit; the idle tracker sends
-    WATCHDOG=1 every ~15 s. If the daemon hangs, systemd kills it
-    and the socket activation re-spawns on next request.
+  - No WatchdogSec=: no heartbeat here proves the serve loops progress
+    (ADR-0487 decision 5).
 
 Reference: gfxmonk.net/2012/05/15/systemd-socket-activation-in-python.html
 plus the Trixie systemd.socket(5) manpage. See PR comments for the
@@ -79,9 +78,7 @@ SD_LISTEN_FDS_START = 3
 # bursts of activity (OAuth flow takes ~2 min) then go cold for weeks.
 DEFAULT_IDLE_SHUTDOWN_SEC = 600.0
 
-# Send WATCHDOG=1 at half the systemd WatchdogSec= interval per
-# sd_notify(3) guidance. The wizards' .service units use WatchdogSec=30s.
-DEFAULT_WATCHDOG_NOTIFY_SEC = 15.0
+DEFAULT_IDLE_POLL_SEC = 15.0
 
 # How often a held-open idle exit may be reported. The poll below runs every
 # ~15 s, so an unrate-limited line would spam the journal for the whole of a
@@ -292,9 +289,9 @@ class IdleShutdownTracker:
     and inactive in ``handle_one_request``'s ``finally`` block. ``log_request``
     also bumps the timestamp for every response. Background work a request
     starts but does not await takes the same busy counter through
-    :meth:`hold`. The background thread polls every WATCHDOG_NOTIFY_SEC, sends
-    WATCHDOG=1, and `os._exit(0)`'s only when nothing is active and completed
-    activity exceeds the threshold.
+    :meth:`hold`. The background thread polls every DEFAULT_IDLE_POLL_SEC and
+    `os._exit(0)`'s only when nothing is active and completed activity exceeds
+    the threshold.
 
     `os._exit` rather than `sys.exit` because the latter raises
     SystemExit which serve_forever() catches and resumes. We need
@@ -304,7 +301,7 @@ class IdleShutdownTracker:
     def __init__(
         self,
         idle_threshold_sec: float = DEFAULT_IDLE_SHUTDOWN_SEC,
-        watchdog_period_sec: float = DEFAULT_WATCHDOG_NOTIFY_SEC,
+        poll_sec: float = DEFAULT_IDLE_POLL_SEC,
     ) -> None:
         self._lock = threading.Lock()
         self._last_request = time.monotonic()
@@ -322,7 +319,7 @@ class IdleShutdownTracker:
         # which label owns it.
         self._busy_since: float | None = None
         self._idle_threshold = idle_threshold_sec
-        self._watchdog_period = watchdog_period_sec
+        self._poll_sec = poll_sec
         self._stopped = False
         self._thread = threading.Thread(
             target=self._run, name="jasper-web-idle", daemon=True,
@@ -475,10 +472,9 @@ class IdleShutdownTracker:
 
     def _run(self) -> None:
         while not self._stopped:
-            time.sleep(self._watchdog_period)
+            time.sleep(self._poll_sec)
             if self._stopped:
                 return
-            notify_watchdog()
             expired, idle, active = self._idle_status()
             # Would have exited, but something is still in flight. (`active`
             # non-zero is exactly why `expired` is False here.)

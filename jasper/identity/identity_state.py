@@ -50,7 +50,6 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Mapping
 from typing import Any
 
 from jasper.platform.env_load import parse_env_file
@@ -131,7 +130,7 @@ def configured_hostname(path: str | None = None) -> str:
     return _cached(path)[0].get("JASPER_IDENTITY_CONFIGURED_HOSTNAME", "").strip()
 
 
-def management_read_allowed(headers: Mapping[str, str]) -> tuple[bool, str]:
+def management_read_allowed(headers: http_security.HeadersLike) -> tuple[bool, str]:
     """:func:`jasper.net.http_security.management_read_allowed` with this
     speaker's observed names folded into the allowlist."""
     return http_security.management_read_allowed(
@@ -139,7 +138,7 @@ def management_read_allowed(headers: Mapping[str, str]) -> tuple[bool, str]:
     )
 
 
-def mutating_request_allowed(headers: Mapping[str, str]) -> tuple[bool, str]:
+def mutating_request_allowed(headers: http_security.HeadersLike) -> tuple[bool, str]:
     """:func:`jasper.net.http_security.mutating_request_allowed` with this
     speaker's observed names folded into the allowlist."""
     return http_security.mutating_request_allowed(

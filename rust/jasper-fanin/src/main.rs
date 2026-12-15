@@ -14,13 +14,12 @@
 //!
 //! - `config` — `JASPER_FANIN_*` parsing and the compile-time defaults.
 //! - `mixer` — the read/sum/publish work loop, its lanes, and their recovery.
-//! - `lane_resampler`, `host_clock` — the USB lane's rate reconciliation.
+//! - `lane_resampler`, `usb_clock` — the USB lane's rate reconciliation.
 //! - `tts`, `playout` — the assistant/cue mix-in and its playout ledger.
 //! - `source_notify`, `state` — mux wakeups and the UDS STATUS endpoint
 //!   `/state` aggregates.
 
 mod config;
-mod host_clock;
 mod lane_resampler;
 mod log_writer;
 mod mixer;
@@ -29,6 +28,7 @@ mod playout;
 mod source_notify;
 mod state;
 mod tts;
+mod usb_clock;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -209,7 +209,7 @@ fn run() -> Result<()> {
     // Combo-mode host-slaved USB clock (C5). DEFAULT-OFF. When
     // JASPER_FANIN_HOST_CLOCK=enabled AND USB DIRECT is armed, a dedicated
     // `fanin-host-clock` thread steers the gadget's Capture Pitch ctl toward the
-    // DAC clock (the shared jasper_host_clock ladder). The direct-off gate is
+    // DAC clock (the `usb_clock` ladder). The direct-off gate is
     // resolved HERE so a `enabled`+direct-off box logs one noop line and never
     // opens the ctl (the process that owns direct gadget capture also owns its
     // pitch control).
@@ -239,8 +239,8 @@ fn run() -> Result<()> {
             u64::from(config.input_resampler_target_frames)
                 + u64::from(config.input_resampler_warmup_cushion_frames)
         });
-    let host_clock_config = crate::host_clock::build_config(host_clock_enabled_effective);
-    let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::host_clock::initial_fragment(
+    let host_clock_config = crate::usb_clock::build_config(host_clock_enabled_effective);
+    let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::usb_clock::initial_fragment(
         host_clock_config,
     )));
     // Spawn the servo thread ONLY when armed AND the mixer exposes the direct
@@ -253,18 +253,19 @@ fn run() -> Result<()> {
             // The ctl card the servo thread opens — computed here (cheap string
             // op) and moved in, because the `AlsaPitchCtl` handle is `!Send` and
             // must be constructed inside the thread.
-            let ctl_card = crate::host_clock::ctl_card_for_device(&config.usb_direct_device);
+            let ctl_card =
+                crate::usb_clock::servo::ctl_card_from_capture(&config.usb_direct_device);
             let hc_fragment = Arc::clone(&host_clock_fragment);
             let hc_shutdown = Arc::clone(&shutdown);
             info!(
                 "event=fanin.host_clock.armed probe_ppm={} correction_probe_secs={} setpoint_frames={}",
-                crate::host_clock::PROBE_PPM,
-                jasper_host_clock::CORRECTION_PROBE_STEP_SECS,
+                crate::usb_clock::PROBE_PPM,
+                crate::usb_clock::servo::CORRECTION_PROBE_STEP_SECS,
                 host_clock_setpoint,
             );
             Some(
                 jasper_daemon::spawn_helper("fanin-host-clock".into(), move || {
-                    crate::host_clock::run_host_clock_thread(
+                    crate::usb_clock::run_host_clock_thread(
                         host_clock_config,
                         signals,
                         ctl_card,
@@ -282,10 +283,10 @@ fn run() -> Result<()> {
             // rendering, or `/state.fanin.host_clock.enabled` would read `true`
             // forever while nothing runs (review N4). Build a disabled config
             // with the same knobs so only `enabled` flips.
-            let disabled = crate::host_clock::build_config(false);
+            let disabled = crate::usb_clock::build_config(false);
             *host_clock_fragment
                 .lock()
-                .unwrap_or_else(|p| p.into_inner()) = crate::host_clock::initial_fragment(disabled);
+                .unwrap_or_else(|p| p.into_inner()) = crate::usb_clock::initial_fragment(disabled);
             None
         }
         (false, _) => None,
