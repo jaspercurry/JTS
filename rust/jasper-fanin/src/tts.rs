@@ -2414,7 +2414,7 @@ mod tests {
         assert_eq!(ack.flushed_frames, 33_600);
 
         // The ack JSON carries the per-segment provider item id and real
-        // played-ms, and is no longer the hardcoded empty/zero shape.
+        // played-ms, not a hardcoded empty/zero shape.
         let line = ack.to_json_line();
         assert!(line.contains("\"provider_item_id\":\"item-7\""), "{line}");
         assert!(line.contains("\"max_audio_played_ms\":300"), "{line}");
