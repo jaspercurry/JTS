@@ -859,7 +859,7 @@ def test_no_doctor_remedy_names_a_coupling_the_cli_rejects():
     import re
     from pathlib import Path
 
-    import jasper.fanin.coupling_reconcile as cr
+    import jasper.cli.fanin_coupling_reconcile as cr
     from jasper.cli import doctor as doctor_pkg
 
     modules = sorted(Path(doctor_pkg.__file__).parent.glob("*.py"))

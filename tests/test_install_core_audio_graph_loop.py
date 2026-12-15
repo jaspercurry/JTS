@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import source_intent_units as units
-from jasper.fanin.coupling_reconcile import ENTRY_LOCK_PATH
+from jasper.route.coupling import ENTRY_LOCK_PATH
 from jasper.local_sources.registry import local_source_audio_refresh_units
 
 ROOT = Path(__file__).resolve().parents[1]

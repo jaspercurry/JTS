@@ -17,7 +17,7 @@ import pytest
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.cli.doctor import _evidence, audio_runtime_outputd, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence
-from jasper.fanin import coupling_reconcile
+from jasper.route import coupling as coupling_reconcile
 from jasper.dsp_control.fanin_coupling import (
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_PLAYBACK_DEVICE,

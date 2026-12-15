@@ -43,7 +43,7 @@ _ENTRY_POINTS = {
     "jasper/multiroom/reconcile.py": "main",
     # `jasper-fanin-coupling-reconcile` — `reconcile_current_dsp` reloads the
     # profile config (jasper/sound/runtime.py).
-    "jasper/fanin/coupling_reconcile.py": "main",
+    "jasper/cli/fanin_coupling_reconcile.py": "main",
     # `jasper-aec-commission` — an OWNER-reason row rather than a graph-swap
     # one, and the one that shows why the reason matters: it swaps nothing,
     # but its `prepare_volume`/`restore_volume` pair writes the fader through

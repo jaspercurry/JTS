@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.fanin import converge
+from jasper.control import fanin_converge as converge
 
 #: The REAL re-emit, captured before any fixture replaces the attribute.
 #: ``_Box`` stubs ``converge._reemit_graph_at_ring``, so a test that wants the
@@ -125,7 +125,7 @@ def test_it_is_a_no_op_once_the_graph_is_at_the_ring(box):
 
 def test_a_commissioned_box_can_report_converged(box, monkeypatch):
     """THE ENDPOINT PREDICATE, NOT THE ANCHOR ONE."""
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     box.applied = {"config": {"path": "/x.yml"}}
     box.converged = True
@@ -254,8 +254,8 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
     """
     import types
 
-    from jasper.fanin import converge as cv
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.control import fanin_converge as cv
+    from jasper.cli import fanin_coupling_reconcile
 
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     converged: list[str] = []
@@ -265,7 +265,7 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
         lambda **k: converged.append(k.get("reason", "")) or "converged",
     )
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_auto",
         lambda **k: types.SimpleNamespace(
             gadget_present=False,
@@ -279,7 +279,7 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_coupling",
         lambda **k: types.SimpleNamespace(
             ok=True,
@@ -292,7 +292,7 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
     )
     args = types.SimpleNamespace(auto=False, coupling=None, reason="test")
 
-    cr._run_entry_verb(args)
+    fanin_coupling_reconcile._run_entry_verb(args)
 
     assert converged == []
 
@@ -304,7 +304,7 @@ def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconci
     import logging
     import types
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.cli import fanin_coupling_reconcile
 
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     converged: list[str] = []
@@ -314,11 +314,11 @@ def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconci
         raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
 
     monkeypatch.setattr(
-        "jasper.fanin.converge.converge_active_endpoint", _raise_after_recording
+        "jasper.control.fanin_converge.converge_active_endpoint", _raise_after_recording
     )
     reached: list[str] = []
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_auto",
         lambda **k: reached.append("pass ran")
         or types.SimpleNamespace(
@@ -336,8 +336,8 @@ def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconci
         auto=True, no_apply=False, coupling=None, reason="test"
     )
 
-    with caplog.at_level(logging.ERROR, logger="jasper.fanin.coupling_reconcile"):
-        rc = cr._run_entry_verb(args)
+    with caplog.at_level(logging.ERROR, logger="jasper.route.coupling"):
+        rc = fanin_coupling_reconcile._run_entry_verb(args)
 
     assert rc == 0
     assert converged == ["test"], "the pass's own reason must reach the step"
@@ -351,8 +351,8 @@ def test_a_non_derived_raise_inside_the_cli_costs_only_the_convergence(
     """THE AVAILABILITY WRAP, and why it is broad where its neighbours are narrow."""
     import types
 
-    from jasper.fanin import converge as cv
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.control import fanin_converge as cv
+    from jasper.cli import fanin_coupling_reconcile
 
     def _boom(*a, **k):
         raise TypeError("a type-confused applied record")
@@ -375,7 +375,7 @@ def test_a_non_derived_raise_inside_the_cli_costs_only_the_convergence(
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     reached: list[str] = []
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_auto",
         lambda **k: reached.append("pass ran")
         or types.SimpleNamespace(
@@ -388,5 +388,5 @@ def test_a_non_derived_raise_inside_the_cli_costs_only_the_convergence(
         auto=True, no_apply=False, coupling=None, reason="test"
     )
 
-    assert cr._run_entry_verb(args) == 0
+    assert fanin_coupling_reconcile._run_entry_verb(args) == 0
     assert reached == ["pass ran"], "the reconcile must still run"

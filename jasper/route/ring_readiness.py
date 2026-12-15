@@ -723,7 +723,7 @@ def graph_at_active_ring_endpoint(
     are read and both are proved.
 
     TWO CALLERS. :func:`ring_endpoint_anchor_converged` asks this between its
-    anchor-identity and all-muted axes; :mod:`jasper.fanin.converge` asks it
+    anchor-identity and all-muted axes; :mod:`jasper.control.fanin_converge` asks it
     alone, because its question is narrower — "has the transport move already
     happened to whatever graph is loaded". A COMMISSIONED box rides an applied
     baseline, so anchor identity is false there forever and all-muted is false by
@@ -836,7 +836,7 @@ def ring_endpoint_anchor_converged(
     anchor, a record that is not ``staged``, a lane that declares no format or no
     channel count, an unparseable or unmuted graph.
 
-    NOT a gate in :func:`jasper.fanin.converge._ring_gates` and not a preflight —
+    NOT a gate in :func:`jasper.control.fanin_converge._ring_gates` and not a preflight —
     it is the camilla step's own acceptance criterion, consulted only after
     ``reconcile_current_dsp`` has already declined.
     """

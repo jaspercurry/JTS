@@ -153,7 +153,7 @@ def _endpoint_graph_refusal() -> str | None:
 
     The shape ADR-0178's four classes and ADR-0184's seam all miss: a box the
     ring CAN serve, whose endpoint marker IS armed, whose program was never
-    moved onto that endpoint. :mod:`jasper.fanin.converge` refuses such a box
+    moved onto that endpoint. :mod:`jasper.control.fanin_converge` refuses such a box
     on every unattended pass and — by its own contract — leaves it exactly as
     it found it, but the refusal is a journald line and nothing else: no
     statefile, no env key, no ``/state`` field. So the box reads ``parked:

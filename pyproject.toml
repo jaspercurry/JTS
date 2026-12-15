@@ -161,7 +161,7 @@ jasper-bluetooth-agent = "jasper.bluetooth.no_code_agent:main"
 jasper-bluetooth-web = "jasper.web.bluetooth_setup:main"
 jasper-source-intent-reconcile = "jasper.local_sources.reconcile:main"
 jasper-sound = "jasper.cli.sound:main"
-jasper-fanin-coupling-reconcile = "jasper.fanin.coupling_reconcile:main"
+jasper-fanin-coupling-reconcile = "jasper.cli.fanin_coupling_reconcile:main"
 jasper-system-web = "jasper.web.system_setup:main"
 jasper-chat-web = "jasper.web.chat_setup:main"
 jasper-settings = "jasper.cli.settings:main"
@@ -404,6 +404,7 @@ type = "layers"
 containers = ["jasper.route"]
 exhaustive = true
 layers = [
+  "coupling",
   "plan : observe",
   "transport_coherence",
   "ring_readiness",

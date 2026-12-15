@@ -228,7 +228,7 @@ def _crossed_transport_pair(label: str, reason: str, stranded: str) -> CheckResu
     held for the whole pass, so a held lock is the pass itself saying it is
     between rungs.
     """
-    from jasper.fanin.coupling_reconcile import reconcile_in_progress
+    from jasper.route.coupling import reconcile_in_progress
 
     remedy = (
         "Converge the pair: sudo /opt/jasper/.venv/bin/"

@@ -59,7 +59,7 @@ that permits local sources, and the coordinator-derived
 `disabled` rather than unsetting, so a stale `enabled` in
 `/etc/jasper/jasper.env` cannot win. The decision lives in
 `jasper/fanin/coupling_auto.py`; the env I/O and daemon transitions in
-`jasper/fanin/coupling_reconcile.py`. `jasper-usbsink.service` itself runs no
+`jasper/route/coupling.py`. `jasper-usbsink.service` itself runs no
 process — it is the readiness marker the coordinator drives.
 
 The lane labels, and which label carries which source, are owned in two places

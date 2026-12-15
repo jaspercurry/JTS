@@ -132,7 +132,7 @@ def _point_ring_files_at(monkeypatch, tmp_path):
 
 def test_stale_file_guard_deletes_a_format_mismatched_ring(tmp_path, monkeypatch):
     """A stale S16 header is removed even when slots and period still match."""
-    import jasper.fanin.coupling_reconcile as cr
+    import jasper.route.coupling as cr
 
     ring_a, ring_b = _point_ring_files_at(monkeypatch, tmp_path)
     # Slots and period MATCH the shipped conf.d; only the format is stale. A

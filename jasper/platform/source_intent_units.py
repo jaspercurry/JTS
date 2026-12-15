@@ -187,7 +187,7 @@ _CAMILLA_START_TIMEOUT_SEC = (
     + _DAEMON_OP_CLIENT_MARGIN_SEC
 )
 
-# How long the ENDPOINT-CONVERGENCE kick (``jasper.fanin.converge``) may wait
+# How long the ENDPOINT-CONVERGENCE kick (``jasper.control.fanin_converge``) may wait
 # on a blocking start of the audio-hardware reconciler: the same bound the
 # topology save/reset wizard surfaces use
 # (``jasper.runtime.output_topology_runtime.trigger_reconcile``), because a
@@ -199,12 +199,12 @@ _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
 # --- The outer ceiling one `--auto` pass needs -------------------------------
 #
 # ``jasper-fanin-coupling-auto.service`` is the Type=oneshot that runs
-# :func:`~jasper.fanin.coupling_reconcile.reconcile_auto`. Its TimeoutStartSec
+# :func:`~jasper.route.coupling.reconcile_auto`. Its TimeoutStartSec
 # must outlast the pass's blocking work. Two multipliers apply to every daemon op:
 #
 #   * a start-consuming verb on a crash-budget unit is preceded by a blocking
 #     best-effort ``reset-failed`` (see
-#     :func:`~jasper.fanin.coupling_reconcile._restart_unit`), and
+#     :func:`~jasper.route.coupling._restart_unit`), and
 #   * ``restart_broker.manage_units`` waits ``timeout + 5 s`` on the socket, then
 #     — as root, which this unit is — retries the SAME call through
 #     ``_direct_systemctl`` when the socket raises ``BrokerUnavailable`` (a
@@ -231,7 +231,7 @@ def _coupling_auto_pass_ceiling_sec(*, broker_dead: bool) -> float:
     """One ``--auto`` pass, enumerated along its worst reachable path.
 
     The coupling half and the USB-combo half are ADDITIVE, in that order:
-    :func:`~jasper.fanin.coupling_reconcile.reconcile_auto` delegates convergence
+    :func:`~jasper.route.coupling.reconcile_auto` delegates convergence
     to ``reconcile_coupling`` and only THEN runs the coordinated restart, so
     fan-in is restarted TWICE
     across the worst path — once by the convergence spine, once by the combo
@@ -266,7 +266,7 @@ COUPLING_AUTO_ENUMERATED_WORST_SEC = _coupling_auto_pass_ceiling_sec(broker_dead
 # the ceiling mid-heal. It retries on the next trigger, and the fail-closed
 # usbsink rollback can recur in that window.
 COUPLING_AUTO_BROKER_DEAD_WORST_SEC = _coupling_auto_pass_ceiling_sec(broker_dead=True)
-# THE UNQUANTIFIED TERM: :func:`~jasper.fanin.coupling_reconcile._reconcile_camilla`
+# THE UNQUANTIFIED TERM: :func:`~jasper.route.coupling._reconcile_camilla`
 # calls ``asyncio.run(reconcile_current_dsp())`` with NO timeout of its own, so no
 # finite ceiling covers the pass and this headroom is a courtesy.
 # Removal condition: delete once that call carries its own bound.

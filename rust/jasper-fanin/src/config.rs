@@ -11,7 +11,7 @@
 //!
 //! Operator overrides go in `/etc/jasper/jasper.env` (system-wide);
 //! `/var/lib/jasper/fanin.env` is single-writer, owned by
-//! `jasper.fanin.coupling_reconcile`.
+//! `jasper.route.coupling`.
 
 use crate::lane_resampler::LatencyMode;
 use anyhow::Result;
