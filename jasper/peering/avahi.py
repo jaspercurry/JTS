@@ -2,22 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Render and install the Avahi service file for `_jasper-peer._udp`.
+"""Render and install the Avahi service file for ``_jasper-peer._udp``.
 
-Avahi (the system mDNS-SD daemon installed on Pi OS by default) is
-the only mDNS responder on the host — we never advertise from the
-Python side, which would hit the dual-stack conflict
-(see https://github.com/pyvisa/pyvisa-py/issues/378).
-
-Static template at `/etc/jasper/avahi-templates/jasper-peer.service`
-is installed by `deploy/install.sh`. At runtime, this module
-substitutes `peer_id`, `room`, and `primary` and writes the rendered
-file to `/etc/avahi/services/jasper-peer.service`. Avahi picks up the
-change on its own via inotify.
-
-When peering is turned off, the rendered file is removed. Removal is
-the single switch that distinguishes "peering off" from "peering on"
-at the network level — when off, we're invisible to other JTS speakers.
+Avahi is the host's only mDNS responder; Python never advertises, which would
+hit the dual-stack conflict (https://github.com/pyvisa/pyvisa-py/issues/378).
+Removing the rendered file is the one switch that makes peering off invisible
+to other speakers.
 """
 from __future__ import annotations
 

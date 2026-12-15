@@ -2,14 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The one reboot record: why the boot before this one ended (ADR-0487, decision 8).
+"""The one reboot record: why the boot before this one ended (ADR-0487).
 
-A requester writes the pending record just before it asks for a reboot or a
-poweroff, and removes it when the request fails. At its start in a later boot
-jasper-control takes it over into the last-boot record, stamped with that
-boot's id, so it is shown in exactly one boot. A boot that left no record (a
-start-limit reboot, a hardware-watchdog reset, an ssh ``reboot``, power loss)
-reads as ``unknown``.
+A requester writes the pending record just before a reboot or poweroff and
+removes it if the request fails. jasper-control takes it over at the next
+boot, stamped with that boot's id, so it shows in exactly one boot. A boot
+that left no record (start-limit, watchdog, ssh reboot, power loss) reads as
+``unknown``.
 """
 from __future__ import annotations
 

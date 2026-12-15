@@ -2,14 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""CLI entry point for install.sh's model staging.
+"""CLI entry point for install.sh's model staging: the composition root that
+maps a ``--registry`` name to its asset registry.
 
-jasper.audio_resources.model_downloads is a leaf: it owns the generic download/hash/retry
-primitives but knows nothing about wake models or openWakeWord assets.
-This module is the composition root that wires a
-`--registry` name to the registry that builds its `StageAsset` list —
-`jasper.cli` sits above every registry, so it is free to import them
-where `jasper.audio_resources.model_downloads` is not. See #4726.
+``jasper.audio_resources.model_downloads`` is a leaf that knows no registry;
+``jasper.cli`` sits above every registry, so it may import them (#4726).
 """
 from __future__ import annotations
 

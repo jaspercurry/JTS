@@ -2,23 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Static registry of all audio cues. Add new cues here.
+"""Static registry of every audio cue (non-negotiable 6: no silent failure).
 
-A cue is a named, pre-rendered audio file the daemon plays when it
-hits a known failure state and would otherwise fall silent. Each
-cue's text is a .format() template with {hostname}-style placeholders
-that get filled at generation time from the current management URL.
-
-Adding a new cue:
-  1. Append a CueDef below.
-  2. Run `jasper-cues regenerate` (or just restart jasper-voice — its
-     startup task will detect the missing file and bake it).
-  3. Wire `manager.play("<slug>")` into the failure path that should
-     trigger it (see jasper/voice/wake_loop.py for examples).
-
-Cues must be PROVIDER-AGNOSTIC. Don't say "Google" or "Gemini" — the
-project may switch voice backends and audio files baked with
-provider names would mislead users post-switch.
+Cue text must be provider-agnostic: never name a vendor, because baked audio
+outlives a provider switch. Templates take ``{hostname}``-style placeholders
+filled at generation time.
 """
 from __future__ import annotations
 

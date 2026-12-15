@@ -2,19 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Single owner of local-source availability/enabled/effective status.
+"""Single owner of local-source availability, enabled and effective status.
 
-Everything that answers "is this source installed, parked by the grouping
-role, effectively on, or blocked from turning on" for the four
-local music sources (AirPlay, Bluetooth, Spotify Connect, USB Audio Input)
-lives here. The /sources/ wizard (``jasper.web.sources_setup``) and
-jasper-control's mux-status augmenter (``jasper.control.handlers.volume``)
-both consume it; neither owns it, so control no longer has to reach into a
-web module private to learn per-source availability.
-
-``read_source_status()`` is a WIRE FORMAT: it is exactly the JSON body
-``GET /state`` on the /sources/ wizard sends, and the shape jasper-control's
-mux-status augmenter reads ``available``/``enabled`` out of.
+``read_source_status()`` is a wire format: the exact JSON body of the
+``/sources/`` wizard's ``GET /state``, and the shape jasper-control's
+mux-status augmenter reads ``available`` and ``enabled`` from.
 """
 from __future__ import annotations
 

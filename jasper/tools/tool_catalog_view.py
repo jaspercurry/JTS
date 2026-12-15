@@ -2,20 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Light read-side view of the tool catalog: overlay the user's desired
-disabled-set onto the catalog JSON jasper-voice wrote.
+"""Light read-side view of the tool catalog: the fresh disabled set overlaid on
+the catalog JSON jasper-voice wrote.
 
-jasper-voice writes /run/jasper/tools.json at startup (jasper.tools.catalog),
-baking each tool's status from the LIVE registry. But the /assistant/tools/ wizard
-writes the disabled-set to tool_state.env WITHOUT restarting voice — an
-explicit Apply does that — so the baked `status` goes stale the instant a
-tool is toggled. This module re-derives each CONFIGURED tool's on/off status
-from the FRESH disabled-set, so the page (and /state) reflect the user's
-choice immediately, decoupled from the restart. It also reports whether a
-restart is PENDING (the desired set differs from what voice baked).
-
-The catalog builder imports every tool factory; this reader must stay light
-for the socket-activated wizard and doctor.
+The wizard saves the disabled set without restarting voice, so the baked
+``status`` goes stale on every toggle; this view re-derives it and reports a
+pending restart. It must stay light: the socket-activated wizard and the
+doctor import it, and the catalog builder imports every tool factory.
 """
 from __future__ import annotations
 

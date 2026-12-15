@@ -2,23 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Fail-soft field readers shared by the audio-health composer and the
-incident store.
+"""Fail-soft field readers and shared constants for the audio-health composer
+and the incident store.
 
-A leaf on purpose: ``audio_incidents`` must not import the composer, so the
-two ends of one dashboard payload read its untyped daemon JSON through this
-module instead of through each other. A field that may simply be absent reads
-as ``None`` rather than raising, and a number stays an ``int`` where
-:func:`jasper.platform.json_fields.finite_float` would widen it to ``float``.
-``read_text_file`` and ``read_int_file`` apply the same rule to a small /proc
-or /sys file.
-
-Also the shared home for ``MONITOR_ERRORS``, the fail-soft exception tuple
-every observability probe across the audio-health split degrades on, and for
-``RESTART_REMEDY``/``DIAGNOSTICS_REMEDY``, the two household remedy sentences
-several leaves splice into their own text -- for the same downward-only
-reason: two leaves (e.g. the composer and a source/timing card) must share
-the constant without importing each other.
+A leaf on purpose: ``audio_incidents`` must not import the composer, and two
+leaves that share ``MONITOR_ERRORS`` or the remedy sentences must not import
+each other. An absent field reads as ``None``; an integer stays an ``int``.
 """
 
 from __future__ import annotations

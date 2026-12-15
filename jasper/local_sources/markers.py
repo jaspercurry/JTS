@@ -4,12 +4,9 @@
 
 """Start verdicts for local music sources, published as marker files.
 
-One source's verdict is household intent plus current grouping role (plus, for
-USB, the physical data-role capability); the shared verdict is role only, for
-infrastructure with no single source intent.  The source coordinator
-(:mod:`jasper.local_sources.reconcile`) is the single writer; every gated unit consumes
-one marker as ``ConditionPathExists=``, so an absent marker — or an absent
-directory before the first pass — blocks the start.  See ADR-0221.
+The source coordinator is the single writer. Every gated unit consumes one
+marker as ``ConditionPathExists=``, so an absent marker, or an absent
+directory before the first pass, blocks the start (ADR-0221).
 """
 
 from __future__ import annotations

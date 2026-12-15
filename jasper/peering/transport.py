@@ -2,20 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Multicast UDP transport for peering messages.
+"""Multicast UDP transport for peering: one JSON object per datagram (under
+300 bytes).
 
-One JSON object per UDP datagram, max ~300 bytes.
-Wire schema is documented inline. Malformed packets are silently
-dropped (a buggy neighbor on the same multicast group shouldn't take
-down the fleet).
-
-Socket setup follows RFC 6762 (mDNS) / RFC 2365 (admin-local scope)
-plus the standard Linux IP_MULTICAST_* knobs:
-
-  - TTL = 1 (single subnet — packet dies at first router hop)
-  - LOOP = 1 (we receive our own multicast)
-  - REUSEPORT (allow multiple processes on the host to join the same
-    group; matches python-zeroconf's pattern)
+TTL 1 (RFC 2365 admin-local scope; the packet dies at the first router), LOOP
+on, REUSEPORT. Malformed packets are dropped silently, so a buggy neighbour
+cannot take down the fleet.
 """
 from __future__ import annotations
 

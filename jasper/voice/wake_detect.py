@@ -4,12 +4,9 @@
 
 """jasper-voice's wake detection on its one leg, the chip's cleaned beam.
 
-Owns the detector, its refractory latch, the capture ring and the acoustic
-condition, and turns a scored frame into at most one `WakeFire` per user
-attempt. `WakeLoop` builds one at construction time, reads and writes its
-public attributes directly, and owns everything a fire leads to — the
-pre-roll freeze, the acquire buffer, peer arbitration, cues and the turn.
-See ADR-0458.
+It turns scored frames into at most one ``WakeFire`` per user attempt (the
+refractory latch). ``WakeLoop`` owns everything a fire leads to: pre-roll,
+arbitration, cues and the turn. See ADR-0458.
 """
 
 from __future__ import annotations
