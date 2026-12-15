@@ -66,7 +66,7 @@ class VolumeObserver:
     feeds detected changes into the coordinator. One instance covers
     the built-in protocol-volume surfaces (AirPlay, Spotify,
     Bluetooth); USB sink's host-volume observer lives in
-    `jasper.usbsink.volume_bridge`. Per-source last-seen state makes
+    `jasper.volume.volume_bridge`. Per-source last-seen state makes
     change detection cheap.
 
     The observer runs as one asyncio task and is started/stopped by

@@ -55,7 +55,7 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "tts_write": ("runtime",),
     "usage": ("service_state", "voice"),
     "usb_mic": ("aec", "cli", "control", "usbsink"),
-    "usbsink": ("jasper", "usbsink"),
+    "usbsink": ("jasper", "volume"),
     "voice": ("runtime", "voice", "web"),
     "volume": ("audio_resources", "control", "tools", "volume"),
     "wake": ("service_state", "voice", "web"),

@@ -416,7 +416,7 @@ type = "layers"
 containers = ["jasper.volume"]
 exhaustive = true
 layers = [
-  "volume_observers : volume_diagnostics",
+  "volume_observers : volume_diagnostics : volume_bridge",
   "volume_process",
   "volume_coordinator",
   "assistant_volume : volume_echo : volume_handoff : volume_measurement_gate : volume_push_sources : volume_reconcile",
