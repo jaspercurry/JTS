@@ -315,13 +315,17 @@ containers = ["jasper"]
 broken_contract_guidance = "A lower layer must not import a higher one, directly or through any chain. grimp counts function-local imports, so deferring the import does not fix it: move the fact into the module that owns it."
 layers = [
   "mux : cli : turntable : web",
+  "audio_hardware",
   "voice",
   "tools",
+  "transit",
   "volume",
   "audio_validation",
   "aec",
+  "accessories | usbsink",
   "route",
   "local_sources",
+  "bluetooth",
   "camilla",
   "route_latency",
   "chip_aec | peering",
@@ -336,16 +340,11 @@ layers = [
 exhaustive = true
 # Not yet ranked.
 exhaustive_ignores = [
-  "accessories",
   "active_speaker",
-  "audio_hardware",
-  "bluetooth",
   "control",
   "cues",
   "multiroom",
   "sound",
-  "transit",
-  "usbsink",
 ]
 
 [[tool.importlinter.contracts]]
