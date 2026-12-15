@@ -28,7 +28,7 @@ from jasper.web import (
     correction_runtime,
     correction_setup,
 )
-from jasper.runtime.measurement_window import MEASUREMENT_GATE_OWNER
+from jasper.measurement_window.window import MEASUREMENT_GATE_OWNER
 from tests._log_events import event_field_maps, event_fields, event_records
 from tests.conftest import bare_root_logger, owner_door, seat_process_volume_owner
 from tests.test_web_wizard_cli import (

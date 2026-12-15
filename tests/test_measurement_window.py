@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 import jasper.mux as mux_module
-from jasper.runtime import measurement_window as coordinator
-from jasper.runtime.measurement_window import (
+from jasper.measurement_window import window as coordinator
+from jasper.measurement_window.window import (
     MeasurementWindowError,
     measurement_window,
 )

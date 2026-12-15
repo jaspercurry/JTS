@@ -21,7 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 import pytest
 
 from jasper.accessories import status as accessory_status
-from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
+from jasper.measurement_window.window import MEASUREMENT_FANIN_LABEL
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
 from jasper.control import state_aggregate

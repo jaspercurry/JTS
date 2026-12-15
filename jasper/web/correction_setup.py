@@ -39,8 +39,8 @@ from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT
 from jasper.camilla.client import CamillaUnavailable
 from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.control.measurement_hold import read_measurement_hold
-from jasper.runtime.measurement_window import MEASUREMENT_GATE_OWNER
+from jasper.measurement_window.hold import read_measurement_hold
+from jasper.measurement_window.window import MEASUREMENT_GATE_OWNER
 
 from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging

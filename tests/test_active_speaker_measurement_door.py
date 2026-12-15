@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 from jasper.web import correction_crossover_v2_evidence as v2evidence
-from jasper.runtime import measurement_window as coordinator
-from jasper.runtime.measurement_window import MeasurementWindowError
+from jasper.measurement_window import window as coordinator
+from jasper.measurement_window.window import MeasurementWindowError
 
 import asyncio
 from contextlib import asynccontextmanager

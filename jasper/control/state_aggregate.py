@@ -44,11 +44,11 @@ from . import (
     debug_control,
     grouping_supervisor,
     ha_status_cache,
-    measurement_hold,
     reboot_record,
     shairport_supervisor,
     system_supervisor,
 )
+from jasper.measurement_window import hold as measurement_hold
 from ..platform import park_record
 from ..platform.uds import local_status_json, mux_socket_command, voice_socket_command
 

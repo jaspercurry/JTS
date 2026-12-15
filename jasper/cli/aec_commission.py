@@ -66,7 +66,7 @@ from jasper.chip_aec.record import (
 )
 from jasper.chip_aec.shipped import render_entry
 from jasper.aec import chip_init
-from jasper.runtime.measurement_window import (
+from jasper.measurement_window.window import (
     HeldWindow,
     MEASUREMENT_GATE_COMMAND_TIMEOUT_SEC,
     MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC,

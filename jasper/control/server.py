@@ -40,10 +40,10 @@ from ..platform.control_client import CONTROL_PORT
 from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from . import (
     grouping_supervisor,
-    measurement_hold,
     shairport_supervisor,
     system_supervisor,
 )
+from jasper.measurement_window import hold as measurement_hold
 from jasper.playback_state.install_profile import (
     STREAMBOX_INSTALL_PROFILE,
     Capability,

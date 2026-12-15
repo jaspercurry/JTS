@@ -17,10 +17,10 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from jasper.active_speaker import session_volume_plan as svp
-from jasper.control import measurement_hold as mh
+from jasper.measurement_window import hold as mh
 from jasper.control.server import _make_handler
-from jasper.runtime import measurement_window as coordinator
-from jasper.runtime.measurement_window import (
+from jasper.measurement_window import window as coordinator
+from jasper.measurement_window.window import (
     MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC,
     MEASUREMENT_LEASE_REFRESH_SEC,
     MEASUREMENT_LEASE_RETRY_SEC,
@@ -372,7 +372,7 @@ def test_the_release_line_reports_what_the_demotion_suppressed(control_server, c
         _post(f"{base}/volume/set", {"percent": 91, "source": "usbsink"})
 
     with caplog.at_level(
-        logging.DEBUG, logger="jasper.control.measurement_hold",
+        logging.DEBUG, logger="jasper.measurement_window.hold",
     ):
         _post(f"{base}/measurement/release", {"owner": "seat-level"})
 

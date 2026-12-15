@@ -327,7 +327,7 @@ async def test_measurement_auto_clear_releases_reconcile_guard(monkeypatch):
     timer_started = asyncio.Event()
     release_timer = asyncio.Event()
 
-    from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
+    from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
 
     async def fake_sleep(seconds):
         assert seconds == MEASUREMENT_AUTOCLEAR_SEC
@@ -335,7 +335,7 @@ async def test_measurement_auto_clear_releases_reconcile_guard(monkeypatch):
         await release_timer.wait()
 
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold._measurement_safety_sleep",
+        "jasper.measurement_window.voice_lease._measurement_safety_sleep",
         fake_sleep,
     )
 
