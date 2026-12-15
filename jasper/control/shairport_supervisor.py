@@ -21,7 +21,7 @@ from jasper.platform.log_event import log_event
 from jasper.multiroom import config as grouping_config
 from jasper.multiroom.effective_role import effective_local_sources_park_reason
 from jasper.platform.service_units import SHAIRPORT_SYNC_SERVICE
-from jasper.playback_state.source_state import airplay_playbackstatus_observed
+from jasper.local_sources.source_state import airplay_playbackstatus_observed
 from jasper.platform.systemd_probe import async_unit_probe
 
 from jasper.platform import restart_broker

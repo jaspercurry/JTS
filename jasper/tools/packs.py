@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from jasper.service_state.google_creds import GoogleClients
     from jasper.tools.google_routes import GoogleRoutesClient
     from jasper.service_state.home_assistant import HAClient
-    from jasper.audio_control.renderer import RendererClient
+    from jasper.local_sources.renderer import RendererClient
     from jasper.service_state.spotify_router import Router
     from jasper.service_state.timers import TimerScheduler
     from jasper.volume.volume_coordinator import VolumeCoordinator

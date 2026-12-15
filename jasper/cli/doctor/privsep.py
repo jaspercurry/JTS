@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 
 from jasper.voice import conversation_history
 from jasper.mics import mute_persistence
-from jasper.playback_state import mux_mode_persistence
+from jasper.local_sources import mux_mode_persistence
 from ...active_speaker.design_draft import DEFAULT_DESIGN_DRAFT_PATH
 from ...sound.profile import PROFILE_PATH
 from ...sound.settings import SETTINGS_PATH

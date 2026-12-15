@@ -12,7 +12,7 @@ from typing import Any, Callable, Mapping, cast
 
 from jasper.output.dac import by_id as dac_profile_by_id
 from jasper.output.dac import latency_floor_for
-from jasper.audio_routes.audio_runtime_overrides import (
+from jasper.route.runtime_overrides import (
     DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
     load_runtime_overrides,
     runtime_overrides_path,
