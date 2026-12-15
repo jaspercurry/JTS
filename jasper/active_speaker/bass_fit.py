@@ -20,7 +20,7 @@ from jasper.bass_extension.dynamic import (
     COMPRESSOR_THRESHOLD_DBFS_MAX, LINKWITZ_SOURCE_HZ_MAX, OPTIONAL_FIELDS, DynamicBassDescriptor,
     DynamicBassDescriptorError, as_dynamic_bass_descriptor, dynamic_bass_gain_reserve_db, expected_boost_db,
 )
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 
 from .crossover_v2.bass_prescription import ADVISED_RANGES
 from .crossover_v2.position_cycle import curve_band, measured_curve_band

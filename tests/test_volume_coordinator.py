@@ -38,8 +38,8 @@ from jasper.control.volume_ops import with_coordinator
 from jasper.platform.control_client import ControlError
 from jasper.service_state.spotify_router import AccountClient, Router
 from jasper.local_sources.music_sources import Source
-from jasper.voice import measurement_hold as voice_measurement
-from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
+from jasper.measurement_window import voice_lease as voice_measurement
+from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_echo import ECHO_WINDOW_SEC
 from jasper.volume.volume_scales import (

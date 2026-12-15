@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 from typing import Any, Mapping
 
-from jasper.control import park_record
+from jasper.platform import park_record
 from jasper.platform.service_units import OUTPUTD_SERVICE, unit_failed, unit_unstable
 
 #: The unit whose ``ExecStopPost=`` writes the record and ``ExecStartPost=``
@@ -70,7 +70,7 @@ def snapshot(
 
     ``last_park`` carries the most recently retired park (R15, #4416), or
     ``None`` when this box has not retired one — the ``.last`` convention
-    itself lives in :mod:`jasper.control.park_record`.
+    itself lives in :mod:`jasper.platform.park_record`.
     """
     target = path if path is not None else os.environ.get(
         "JASPER_OUTPUTD_RECONCILE_PARK_STATE", DEFAULT_RECORD_PATH

@@ -15,7 +15,7 @@ from jasper.platform.log_event import log_event
 from jasper.audio_measurement.wired_capture import WiredSplMonitor
 from jasper.camilla.apply import dsp_writer_lock
 from jasper.camilla.volume_owner import volume_owner
-from jasper.voice.input_presence import voice_parked_no_mic
+from jasper.mics.input_presence import voice_parked_no_mic
 
 from ..candidate_bank import CandidateBankRefusal, find_banked_candidate
 from ..design_draft import load_design_draft
@@ -84,7 +84,7 @@ async def isolation_hold(
     volume_state_path: str | Path | None = None,
     wall_clock_ceiling_s: float | None = None, plan: Any = None,
 ) -> AsyncIterator[IsolationHold]:
-    from jasper.runtime.measurement_window import measurement_window  # lazy: coordinator boundary
+    from jasper.measurement_window.window import measurement_window  # lazy: coordinator boundary
     from ..session_volume_plan import (  # lazy: live plan binding
         DEFAULT_SESSION_VOLUME_STATE_PATH, SessionVolumePlan, live_measurement_session,
     )

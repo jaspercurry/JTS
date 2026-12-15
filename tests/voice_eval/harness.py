@@ -28,7 +28,7 @@ from jasper.service_state.google_creds import build_google_clients
 from jasper.tools.google_routes import build_google_routes_client
 from jasper.service_state.home_assistant import build_ha_client
 from jasper.local_sources.renderer import RendererClient
-from jasper.service_state.timers import TimerScheduler, TimerStore
+from jasper.tools.timers import TimerScheduler, TimerStore
 from jasper.tools.registry import ToolRegistry
 from jasper.tools.untrusted import UntrustedContentMonitor
 from jasper.tools.packs import ToolDeps, register_packs
@@ -44,7 +44,7 @@ from jasper.voice.turn_playback import play_responses
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.service_state.volume_persistence import VolumePersistence
 from jasper.voice.wake_events import WakeEventStore
-from jasper.service_state.weather import WeatherClient
+from jasper.tools.weather_client import WeatherClient
 from tests.voice_replay import RecordingPlayout
 
 from . import tts

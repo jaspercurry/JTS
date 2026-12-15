@@ -37,9 +37,9 @@ __all__ = [
 ]
 
 # How long one acquire keeps the hold alive without a renewal. Mirrors
-# voice.measurement_hold.MEASUREMENT_AUTOCLEAR_SEC. Must stay comfortably
+# voice_lease.MEASUREMENT_AUTOCLEAR_SEC. Must stay comfortably
 # above the window's renewal cadence
-# (measurement_window.MEASUREMENT_LEASE_REFRESH_SEC) with room for one failed
+# (window.MEASUREMENT_LEASE_REFRESH_SEC) with room for one failed
 # renewal and its MEASUREMENT_LEASE_RETRY_SEC back-off; a test pins the triple.
 MEASUREMENT_HOLD_TTL_SEC = 120.0
 
@@ -375,7 +375,7 @@ def read_measurement_hold(*, timeout: float | None = None) -> dict[str, Any] | N
     not conflated. ``timeout`` bounds the round trip in seconds; ``None`` keeps
     the control client's default.
     """
-    from ..platform.control_client import ControlError, get_measurement  # lazy: test patch boundary (tests/test_measurement_hold.py)
+    from jasper.platform.control_client import ControlError, get_measurement  # lazy: test patch boundary (tests/test_measurement_hold.py)
 
     try:
         hold = get_measurement() if timeout is None else get_measurement(timeout=timeout)

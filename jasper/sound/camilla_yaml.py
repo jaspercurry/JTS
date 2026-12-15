@@ -43,7 +43,7 @@ from jasper.camilla.emit import (
 )
 from jasper.camilla.stereo_prefix import build_stereo_prefix
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
-from jasper.platform.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
+from jasper.fanin.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
 
 from .profile import (
     SoundProfile,

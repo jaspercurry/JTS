@@ -40,7 +40,7 @@ from jasper.platform.json_fields import require_sha256_hex
 from jasper.platform.log_event import log_event
 from jasper.bass_extension.dynamic import DynamicBassDescriptor, dynamic_bass_gain_reserve_db
 from jasper.output.topology import OutputTopology
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 
 from .camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name, output_rear_pending_mute_name
 from .graph_safety import (

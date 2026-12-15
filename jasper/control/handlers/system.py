@@ -46,7 +46,7 @@ from jasper.platform import systemd_probe
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import CAMILLA_SERVICE, JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
-from .. import camilla_topology_gate_state
+from jasper.camilla import topology_gate_state as camilla_topology_gate_state
 from .. import debug_control
 from .. import reboot_record
 from jasper.platform import restart_broker

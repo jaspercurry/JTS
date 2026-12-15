@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.control import park_record
+from jasper.platform import park_record
 from tests.systemd_unit_helpers import values_for
 
 ROOT = Path(__file__).resolve().parents[1]

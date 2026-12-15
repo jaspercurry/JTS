@@ -7,12 +7,12 @@
 Shaped like jasper-mux's ``TEST_SELECT`` and ``TEST_RELEASE`` pair, not as a
 REST resource: acquire doubles as renew for the incumbent, so the owner's
 refresh loop re-issues one command. TTL, expiry and owner scoping live in
-``jasper.control.measurement_hold``.
+``jasper.measurement_window.hold``.
 """
 
 from __future__ import annotations
 
-from .. import measurement_hold
+from jasper.measurement_window import hold as measurement_hold
 from ._base import ControlHandlerMixin
 
 

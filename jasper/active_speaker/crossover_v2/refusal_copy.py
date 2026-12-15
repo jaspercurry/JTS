@@ -18,7 +18,7 @@ from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNRE
 from jasper.audio_measurement.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
-from jasper.platform.speaker_layout import MAIN_DRIVER_ROLES_BY_MODE, measurement_target_name, measurement_target_parts
+from jasper.output.speaker_layout import MAIN_DRIVER_ROLES_BY_MODE, measurement_target_name, measurement_target_parts
 
 logger = logging.getLogger(__name__)
 
@@ -1183,7 +1183,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         "The arm host stopped the measurement because the executor made no progress. "
         "Check the run status and arm trail before starting another measurement.",
     ),
-    # The isolation window's own codes (jasper.runtime.measurement_window), where the door holds voice strictly.
+    # The isolation window's own codes (jasper.measurement_window.window), where the door holds voice strictly.
     **{code: ReasonSpec(code, TEMPLATE_SESSION_RESTART, 0,
                         "The voice assistant did not stay paused, so the measurement stopped before it played on. "
                         "Try again.",

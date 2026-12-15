@@ -17,7 +17,7 @@ from jasper.platform.biquad import PEAK_EPS_DB
 from jasper.platform.json_fields import as_float, finite_float, issue as _issue
 from jasper.platform.log_event import log_event
 from jasper.audio_measurement.null_walk import MAX_DSP_DELAY_US
-from jasper.platform.speaker_layout import (
+from jasper.output.speaker_layout import (
     LOWEST_DRIVER_ROLE_BY_MAIN_MODE,
     SUB_CROSSOVER_HZ_HI,
     SUB_CROSSOVER_HZ_LO,

@@ -233,7 +233,7 @@ async def test_input_pause_during_acquire_never_uploads_frozen_prefix(
     monkeypatch, tmp_path, gate, resume, wait_at,
 ):
     wl = _acquire_loop(monkeypatch)
-    monkeypatch.setattr("jasper.voice.measurement_hold.MEASUREMENT_INFLIGHT_DRAIN_SEC", 0.0)
+    monkeypatch.setattr("jasper.measurement_window.voice_lease.MEASUREMENT_INFLIGHT_DRAIN_SEC", 0.0)
     wl._cfg.mic_mute_state_path = str(tmp_path / "mute.env")
     wl._play_mute_click = AsyncMock()
     wl._play_listening_chirp = AsyncMock()

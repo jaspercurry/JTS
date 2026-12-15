@@ -26,7 +26,7 @@ from jasper.voice.vad import SpeechVAD
 from .config import Config
 from jasper.voice.conversation_history import ConversationStore
 from jasper.platform.watchdog import Heartbeat
-from jasper.service_state.timers import Timer, announcement_text
+from jasper.tools.timers import Timer, announcement_text
 from jasper.service_state.usage import (
     SpendCap,
     UsageStore,
@@ -41,7 +41,7 @@ from .speech_activity import (
 from ._base import SESSION_CLOSE_TIMEOUT_SEC
 from ._tasks import cancel_tracked_tasks, capture_cleanup_error, track_task
 from .input_policy import contract_from_config
-from .measurement_hold import MeasurementHold
+from jasper.measurement_window.voice_lease import MeasurementHold
 from .peering_client import PeeringClient
 from .wake_detect import (
     WAKE_REFRACTORY_SEC,

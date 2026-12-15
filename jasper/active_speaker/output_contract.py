@@ -18,11 +18,11 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup
-from jasper.platform.speaker_layout import LOWEST_DRIVER_ROLE_BY_MAIN_MODE, CardioidCabinet, cardioid_cabinets
+from jasper.output.speaker_layout import LOWEST_DRIVER_ROLE_BY_MAIN_MODE, CardioidCabinet, cardioid_cabinets
 
 from jasper.camilla.emit import FLAT_PROGRAM_WIDTH
 from jasper.platform.json_fields import issue as _issue
-from jasper.platform.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
+from jasper.fanin.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
 
 
 ACTIVE_BASELINE_SOURCE = (

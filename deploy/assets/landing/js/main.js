@@ -30,7 +30,7 @@ function initVolume() {
   var flushing = false;
   var safetyMuted = false;
   // A measurement hold owns the fader (jasper-control refuses the write
-  // with 409; see measurement_hold.py). The already-running poll() reads
+  // with 409; see measurement_window/hold.py). The already-running poll() reads
   // /volume's own `measurement` field every tick and is the sole source of
   // truth for whether the hold is still live — no local deadline, no new
   // timer.
@@ -115,7 +115,7 @@ function initVolume() {
   }
 
   // A measurement's hold refused the write (409; see
-  // jasper/control/measurement_hold.py) or poll()'s own /volume read still
+  // jasper/measurement_window/hold.py) or poll()'s own /volume read still
   // reports it active. Name the incumbent and lock the fader; poll() clears
   // it the moment the SERVER reports the hold gone, not on a local timer.
   function applyMeasurementHold(owner) {

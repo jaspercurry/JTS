@@ -17,7 +17,7 @@ from jasper.platform.env_load import ENV_FILES
 from jasper.voice.mic_presence import (
     MIC_ABSENT_NO_LOCAL_OR_ACCESSORY,
 )
-from jasper.voice.input_presence import (
+from jasper.mics.input_presence import (
     DEFAULT_VOICE_INPUT_ABSENT_MARKER,
     voice_input_absent_marker_path,
     voice_parked_no_mic,

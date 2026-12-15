@@ -33,7 +33,7 @@ from ...active_speaker.session_volume_plan import (
     MAX_WALL_CLOCK_CEILING_S,
     SessionVolumePlan,
 )
-from ...control.measurement_hold import MEASUREMENT_HOLD_TTL_SEC
+from jasper.measurement_window.hold import MEASUREMENT_HOLD_TTL_SEC
 from ...platform.systemd import DEFERRED_EXIT_LOG_PERIOD_SEC
 
 REASON_WEB_SOCKET_INACTIVE = "correction_web_socket_inactive"

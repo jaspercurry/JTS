@@ -37,10 +37,10 @@ if TYPE_CHECKING:
     from jasper.service_state.home_assistant import HAClient
     from jasper.local_sources.renderer import RendererClient
     from jasper.service_state.spotify_router import Router
-    from jasper.service_state.timers import TimerScheduler
+    from jasper.tools.timers import TimerScheduler
     from jasper.volume.volume_coordinator import VolumeCoordinator
     from jasper.voice.wake_events import WakeEventStore
-    from jasper.service_state.weather import WeatherClient
+    from jasper.tools.weather_client import WeatherClient
     from .registry import Tool, ToolRegistry
     from .untrusted import UntrustedContentMonitor
 

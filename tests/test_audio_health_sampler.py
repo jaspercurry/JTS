@@ -191,6 +191,26 @@ def test_confirmed_output_failure_outranks_mux_observability_gap() -> None:
     )
 
 
+def test_mux_socket_away_reports_mux_status_unavailable() -> None:
+    def _socket_away() -> dict[str, object]:
+        raise FileNotFoundError("mux socket")
+
+    sampler = AudioHealthSampler(
+        airplay_sampler=_FakeAirPlay([_airplay(selected="usbsink", ladder="l0_locked")]),
+        outputd_probe=lambda: None,
+        mux_probe=_socket_away,
+        route_probe=_route,
+        time_fn=lambda: 1000.0,
+    )
+
+    sampler._tick()
+
+    assert any(
+        issue["key"] == "monitor.mux_status_unavailable"
+        for issue in sampler.snapshot()["issues"]
+    )
+
+
 def test_sampler_wires_the_output_hardware_probe_into_the_setup_hint() -> None:
     """The sampler must actually call its output-hardware AND output-topology
     probes each tick / slow-cadence pass and thread both into

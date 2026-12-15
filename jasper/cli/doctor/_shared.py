@@ -114,7 +114,7 @@ _CLOCK_SET_EPOCH = 1577836800  # 2020-01-01T00:00:00Z
 
 def parked_ago(parked_at: int | None, *, now: float | None = None) -> str:
     """How long ago a park record's epoch stamp was, for the rows both park
-    readers render (jasper.control.park_record)."""
+    readers render (jasper.platform.park_record)."""
     if parked_at is None:
         return "at an unrecorded time"
     if parked_at < _CLOCK_SET_EPOCH:

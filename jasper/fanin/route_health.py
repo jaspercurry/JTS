@@ -9,7 +9,7 @@ import time
 from collections.abc import Collection, Mapping
 from typing import Any
 
-from .status_socket import FANIN_STATUS_SOCKET, OUTPUTD_STATUS_SOCKET, read_status_socket_or_none
+from jasper.platform.status_socket import FANIN_STATUS_SOCKET, OUTPUTD_STATUS_SOCKET, read_status_socket_or_none
 
 ROUTE_SURFACES = ("fanin", "outputd")
 
@@ -38,8 +38,8 @@ def snapshot_route_health() -> dict[str, Any]:
     """Fan-in's and outputd's STATUS; a surface whose daemon is unreachable is ``None``."""
     return {
         "captured_at_monotonic_ns": time.monotonic_ns(),
-        "fanin": read_status_socket_or_none(FANIN_STATUS_SOCKET, event="route_health.snapshot_unavailable"),
-        "outputd": read_status_socket_or_none(OUTPUTD_STATUS_SOCKET, event="route_health.snapshot_unavailable"),
+        "fanin": read_status_socket_or_none(FANIN_STATUS_SOCKET),
+        "outputd": read_status_socket_or_none(OUTPUTD_STATUS_SOCKET),
     }
 
 

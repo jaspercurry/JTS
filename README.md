@@ -113,7 +113,7 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
   mux.py             Renderer arbitration (latest-source-wins)
   local_sources/     Music sources: registry, renderer and session state
   audio_routes/      Output topology, DAC selection and route state
-  runtime/           Audio validation, capture, TTS and flight recorder
+  measurement_window/ The measurement window, its control hold and voice lease
   voice/             Wake loop (wake → LLM → tools → TTS), its Config, provider adapters
   tools/             LLM tool packs and the tool registry
   web/               Setup wizards (primitives in web/_common.py, shell in web/chrome.py)

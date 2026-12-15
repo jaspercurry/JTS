@@ -315,7 +315,6 @@ containers = ["jasper"]
 broken_contract_guidance = "A lower layer must not import a higher one, directly or through any chain. grimp counts function-local imports, so deferring the import does not fix it: move the fact into the module that owns it."
 layers = [
   "mux : cli : turntable : web",
-  "runtime",
   "volume",
   "audio_validation",
   "aec",
@@ -329,6 +328,7 @@ layers = [
   "playback_state",
   "audio_measurement : bass_extension",
   "fanin : identity : net",
+  "measurement_window",
   "platform | data",
 ]
 exhaustive = true
@@ -355,7 +355,7 @@ type = "layers"
 containers = ["jasper.service_state"]
 exhaustive = true
 layers = [
-  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : location_state : spotify_router : spotify_routing : timers : usage : weather",
+  "google_oauth : home_assistant : spotify_oauth : volume_persistence : accounts : google_creds : spotify_router : spotify_routing : usage",
   "oauth_redirect",
 ]
 
@@ -380,6 +380,7 @@ type = "layers"
 containers = ["jasper.camilla"]
 exhaustive = true
 layers = [
+  "topology_gate_state",
   "client",
   "apply : latency : volume_owner",
   "config_contract : stereo_prefix : volume_latch",
@@ -448,6 +449,7 @@ layers = [
   "dac",
   "hat_eeprom",
   "config_txt : text_property : topology_evaluation : usbgadget",
+  "speaker_layout",
 ]
 
 [[tool.importlinter.contracts]]
@@ -456,7 +458,8 @@ type = "layers"
 containers = ["jasper.platform"]
 exhaustive = true
 layers = [
+  "park_record",
   "restart_broker",
   "flight_recorder : logging_setup : boot_id",
-  "atomic_io : backoff : biquad : debug_mode : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : route_health : status_socket : status_types : systemd : uds : wire : ring_header : secret_redaction : service_units : shell_env : source_intent_units : speaker_layout : systemd_probe : transition_log : volume_floor : watchdog",
+  "atomic_io : backoff : biquad : debug_mode : busctl : doctor_contract : env_file : env_load : id_prefix : json_fields : log_event : memory_policy : os_fault : paths : percentiles : control_client : driver_gain : status_socket : status_types : systemd : uds : wire : secret_redaction : service_units : shell_env : source_intent_units : systemd_probe : transition_log : volume_floor : watchdog",
 ]

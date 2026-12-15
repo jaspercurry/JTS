@@ -76,7 +76,7 @@ PROVED_STAMP="${STATEFILE}.topology"
 UNPROVED_STAMP="${STATEFILE}.topology.unproved"
 # Per-boot, like every other park record: a reboot re-runs the reconciler, so a
 # stale record must not outlive the boot it describes. Path duplicated from
-# jasper/control/camilla_topology_gate_state.py.
+# jasper/camilla/topology_gate_state.py.
 GATE_STATE="${JASPER_CAMILLA_TOPOLOGY_GATE_STATE:-/run/jasper-camilla-topology-gate.state}"
 
 REFUSE_ACTION="run the hardware reconciler, then start the graph: systemctl start jasper-audio-hardware-reconcile.service && systemctl start jasper-camilla.service"

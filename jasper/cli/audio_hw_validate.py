@@ -36,9 +36,9 @@ from jasper.audio_validation.live import (
     build_chip_aec_readiness_artifact,
     build_outputd_stability_hardware_validation_artifact,
 )
+from jasper.platform.status_socket import read_outputd_status
 from jasper.audio_validation.probes import (
     outputd_socket_path,
-    query_outputd_status,
     read_system_env,
     read_voice_wake_legs,
     service_state,
@@ -250,13 +250,13 @@ def _run_outputd_stability_validation(
 ) -> HardwareValidationRun:
     service_states = _collect_service_states()
     outputd_socket = outputd_socket_path(system_env)
-    first_outputd = query_outputd_status(outputd_socket)
+    first_outputd = read_outputd_status(outputd_socket)
     outputd_samples: list[Mapping[str, Any]] = []
     if isinstance(first_outputd, Mapping):
         outputd_samples.append(first_outputd)
     if not report_only and duration_seconds > 0:
         time.sleep(duration_seconds)
-        final_outputd = query_outputd_status(outputd_socket)
+        final_outputd = read_outputd_status(outputd_socket)
         if isinstance(final_outputd, Mapping):
             outputd_samples.append(final_outputd)
     artifact = build_outputd_stability_hardware_validation_artifact(
@@ -286,7 +286,7 @@ def _run_chip_aec_validation(
     mic_probe = probe_xvf_mic()
     service_states = _collect_service_states()
     outputd_socket = outputd_socket_path(system_env)
-    first_outputd = query_outputd_status(outputd_socket)
+    first_outputd = read_outputd_status(outputd_socket)
     first_bridge = read_bridge_stats()
     voice_wake_legs = read_voice_wake_legs()
 
@@ -327,7 +327,7 @@ def _run_chip_aec_validation(
         preflight_seconds = min(1.0, duration_seconds)
         remaining_seconds = max(0.0, duration_seconds - preflight_seconds)
         time.sleep(preflight_seconds)
-        preflight_outputd = query_outputd_status(outputd_socket)
+        preflight_outputd = read_outputd_status(outputd_socket)
         if isinstance(preflight_outputd, Mapping):
             outputd_samples.append(preflight_outputd)
         preflight_bridge = read_bridge_stats()
@@ -381,7 +381,7 @@ def _run_chip_aec_validation(
         if remaining_seconds > 0:
             time.sleep(remaining_seconds)
     if not report_only and duration_seconds > preflight_seconds:
-        final_outputd = query_outputd_status(outputd_socket)
+        final_outputd = read_outputd_status(outputd_socket)
         if isinstance(final_outputd, Mapping):
             outputd_samples.append(final_outputd)
         final_bridge = read_bridge_stats()
