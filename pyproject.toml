@@ -355,8 +355,7 @@ type = "layers"
 containers = ["jasper.service_state"]
 exhaustive = true
 layers = [
-  "spotify_oauth : volume_persistence : accounts : spotify_router : spotify_routing",
-  "oauth_redirect",
+  "volume_persistence",
 ]
 
 [[tool.importlinter.contracts]]

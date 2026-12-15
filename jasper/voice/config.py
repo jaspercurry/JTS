@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from jasper.tools import home_assistant_client as _ha_env
 from jasper.service_state import volume_persistence as _volume_persistence
-from jasper.service_state.accounts import registry_path
+from jasper.local_sources.spotify_accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import VOICE_PROVIDER_ENV_PATH, parse_bool_value
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
@@ -33,7 +33,7 @@ from ..identity.speaker_name import runtime_name as _speaker_runtime_name
 from jasper.tools.google_creds import registry_path as google_registry_path
 from jasper.tools.google_oauth import resolved_google_redirect_uri
 from ..identity.reader import resolve_hostname
-from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
+from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from jasper.voice.usage import (
     DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER,
@@ -344,7 +344,7 @@ def _parse_spotify_env(hostname: str) -> dict[str, Any]:
         # The speaker wizard name also sets librespot's name; device matching
         # uses a case-insensitive substring of sp.devices()[].name.
         spotify_device_name=_speaker_runtime_name(),
-        # See jasper.service_state.accounts for the household-account registry shape.
+        # See jasper.local_sources.spotify_accounts for the household-account registry shape.
         spotify_accounts_path=registry_path(),
         # Override for a reverse proxy with a different hostname or path.
         spotify_setup_url=_env(

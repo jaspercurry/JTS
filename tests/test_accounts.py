@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state.accounts import (
+from jasper.local_sources.spotify_accounts import (
     Account,
     Registry,
     SPOTIFY_CACHE_FILE_MODE,
@@ -31,7 +31,7 @@ def _tmp_registry(tmp_path: Path) -> str:
 
 
 def _install_fake_spotipy_cache_handler(monkeypatch):
-    from jasper.service_state import accounts as accounts_mod
+    from jasper.local_sources import spotify_accounts as accounts_mod
 
     class FakeCacheFileHandler:
         def __init__(self, cache_path=None, *args, **kwargs):

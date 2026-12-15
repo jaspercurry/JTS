@@ -19,7 +19,7 @@ from jasper.cli.doctor import voice as doctor_voice
 from jasper.cli.doctor._evidence import evidence
 from jasper.voice.config import Config
 from jasper.voice.mic_presence import MicPresence
-from jasper.service_state.spotify_router import ACCOUNT_OK, AccountStatus, BuildResult
+from jasper.local_sources.spotify_router import ACCOUNT_OK, AccountStatus, BuildResult
 from jasper.tools.packs import TOOL_PACKS
 from jasper.voice.catalog import PROVIDERS, default_model_id, provider_ids_manifest_text
 
@@ -258,7 +258,7 @@ def test_spotify_connect_device_consumes_build_result(monkeypatch, tmp_path: Pat
             default_name="jasper",
         )
 
-    with patch("jasper.service_state.spotify_router.build_clients", side_effect=fake_build_clients):
+    with patch("jasper.local_sources.spotify_router.build_clients", side_effect=fake_build_clients):
         result = renderers.check_spotify_connect_device(cfg)
 
     assert result.status == "ok"

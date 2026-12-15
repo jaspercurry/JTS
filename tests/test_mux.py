@@ -21,11 +21,11 @@ import pytest
 
 import jasper.local_sources.airplay_session as airplay_session
 import jasper.mux as mux_module
-from jasper.service_state.accounts import Account
+from jasper.local_sources.spotify_accounts import Account
 from jasper.platform.busctl import BusctlResult
 from jasper.local_sources.music_sources import MUSIC_SOURCES, VolumeMode
 from jasper.mux import Mux, Source
-from jasper.service_state.spotify_router import (
+from jasper.local_sources.spotify_router import (
     ACCOUNT_OK,
     AccountClient,
     AccountStatus,
@@ -600,7 +600,7 @@ def test_spotify_router_carries_the_household_accounts(mux, tmp_path, monkeypatc
         account=Account(name="jasper", cache_path="/nope"), sp=MagicMock(),
     )
     monkeypatch.setattr(
-        "jasper.service_state.spotify_router.build_clients",
+        "jasper.local_sources.spotify_router.build_clients",
         lambda _registry, **_: BuildResult(
             clients={"jasper": client},
             statuses=[AccountStatus(name="jasper", state=ACCOUNT_OK)],

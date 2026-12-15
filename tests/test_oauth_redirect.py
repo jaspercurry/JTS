@@ -14,7 +14,7 @@ from jasper.tools.google_oauth import (
     GOOGLE_OAUTH_CALLBACK_BASE,
     resolved_google_redirect_uri,
 )
-from jasper.service_state.spotify_oauth import (
+from jasper.local_sources.spotify_oauth import (
     SPOTIFY_OAUTH_CALLBACK_BASE,
     resolved_spotify_redirect_uri,
 )
@@ -24,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class Provider(NamedTuple):
-    """One provider's half of jasper.service_state.oauth_redirect's contract."""
+    """One provider's half of jasper.identity.oauth_redirect's contract."""
     constant: str
     base: str
     resolved_uri: Callable[[], str]
@@ -39,7 +39,7 @@ PROVIDERS = [
             base="https://jaspercurry.github.io/spotify-oauth-callback/",
             resolved_uri=resolved_spotify_redirect_uri,
             env_var="SPOTIFY_REDIRECT_URI",
-            owner="jasper/service_state/spotify_oauth.py",
+            owner="jasper/local_sources/spotify_oauth.py",
         ),
         id="spotify",
     ),

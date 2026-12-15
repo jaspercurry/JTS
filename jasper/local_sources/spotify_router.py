@@ -25,13 +25,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from jasper.service_state.accounts import (
+from jasper.local_sources.spotify_accounts import (
     Account, Registry, build_cache_handler, registry_path,
 )
 from jasper.platform.busctl import run_busctl
 from jasper.platform.log_event import log_event
 from jasper.local_sources.source_state import GNOME_DEST, GNOME_PATH, GNOME_REMOTE_IFACE
-from jasper.service_state.spotify_routing import normalise
+from jasper.local_sources.spotify_routing import normalise
 
 logger = logging.getLogger("jasper.spotify_router")
 

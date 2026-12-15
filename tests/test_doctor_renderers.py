@@ -1285,7 +1285,7 @@ def test_classify_mux_mode_reports_a_valid_manual_pin(tmp_path):
 
 def test_check_spotify_connect_device_redacts_client_build_crash(monkeypatch):
     cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", SPOTIFY_CLIENT_ID="cid")
-    import jasper.service_state.spotify_router as spotify_router_mod
+    import jasper.local_sources.spotify_router as spotify_router_mod
 
     def _boom(*a, **k):
         raise RuntimeError("token=abcdef0123456789 client build failed")
@@ -1302,8 +1302,8 @@ def test_check_spotify_connect_device_redacts_client_build_crash(monkeypatch):
 def test_check_spotify_connect_device_redacts_devices_fetch_crash(monkeypatch):
     cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", SPOTIFY_CLIENT_ID="cid")
     cfg = dataclasses.replace(cfg, spotify_device_name="jts-test-device")
-    import jasper.service_state.spotify_router as spotify_router_mod
-    from jasper.service_state.accounts import Account
+    import jasper.local_sources.spotify_router as spotify_router_mod
+    from jasper.local_sources.spotify_accounts import Account
 
     class _OkSp:
         def devices(self):

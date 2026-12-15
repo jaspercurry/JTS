@@ -54,7 +54,7 @@ from jasper.identity.install_profile import (
     read_install_profile,
 )
 from jasper.local_sources.renderer import RendererClient
-from jasper.service_state.spotify_router import Router, build_router_or_none
+from jasper.local_sources.spotify_router import Router, build_router_or_none
 from jasper.tools.timers import Timer, TimerScheduler, announcement_text
 from ..tools.registry import ToolRegistry
 from ..tools.untrusted import UntrustedContentMonitor
