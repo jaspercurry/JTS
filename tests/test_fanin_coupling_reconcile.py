@@ -30,7 +30,7 @@ from jasper.route.coupling import (
 from jasper.route.fanin_env_actions import _write_env_actions
 from jasper.platform.env_load import FANIN_ENV_PATH, OUTPUTD_ENV_PATH
 from jasper.route.ring_readiness import ring_edge_width_ready
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
     DEFAULT_FANIN_RING_SLOTS,
 )
@@ -735,7 +735,7 @@ def _break_ring_kwargs_override(monkeypatch, *, playback_format: str | None):
 
 def test_ring_edge_width_ready_passes_on_the_fixed_wide_wire():
     """The fixed program wire agrees at every declaring end."""
-    from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
+    from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 
     ok, detail = ring_edge_width_ready()
     assert ok is True

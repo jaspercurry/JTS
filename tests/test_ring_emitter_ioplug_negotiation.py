@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.dsp_control import ring_conf
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin import ring_conf
+from jasper.fanin.coupling import (
     DEFAULT_FANIN_RING_SLOTS,
     RING_A_CHANNELS,
     RING_CAMILLA_CHUNKSIZE,

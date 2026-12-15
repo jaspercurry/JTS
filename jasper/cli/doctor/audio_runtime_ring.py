@@ -18,10 +18,10 @@ import time
 from typing import Any
 
 from jasper.route import ring_assets
-from jasper.dsp_control import ring_conf
+from jasper.fanin import ring_conf
 from jasper.platform import ring_header
 from ...output.dac import latency_floor_for
-from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
+from jasper.fanin.coupling import RING_SLOT_FRAMES
 from jasper.audio_routes.output_hardware import active_dac_profile_id
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -283,7 +283,7 @@ def check_content_transport_coherence() -> CheckResult:
     """
     from jasper.route.observe import output_endpoint_evidence_from_statefiles
     from jasper.platform.paths import crossover_statefile
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
         OUTPUTD_RING_PATH_ENV_VAR,
         RING_ACTIVE_PLAYBACK_DEVICE,
@@ -406,7 +406,7 @@ def check_ring_platform_assets() -> CheckResult:
     """Verify the jts_ring transport platform assets are present.
 
     Three assets: the compiled ioplug .so, the conf.d PCM definitions
-    (jasper.dsp_control.ring_conf.RING_CONF_PCMS), and the /dev/shm/jts-ring directory.
+    (jasper.fanin.ring_conf.RING_CONF_PCMS), and the /dev/shm/jts-ring directory.
     Since ADR-0100 they are load-bearing on every box.
 
     Statuses:
@@ -897,7 +897,7 @@ def check_ring_geometry_coherence() -> CheckResult:
     """
     label = "ring geometry"
     from jasper.route.ring_readiness import resolve_effective_fanin_ring_slots
-    from jasper.dsp_control.fanin_coupling import RING_SLOTS_ENV_VAR
+    from jasper.fanin.coupling import RING_SLOTS_ENV_VAR
 
     # Axis 1: fan-in's resolved env slot count (fail-loud on a bad value).
     # Off the per-run memo instead of re-opening fanin.env (ADR-0233 rule 4).

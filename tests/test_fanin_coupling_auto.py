@@ -17,7 +17,7 @@ from jasper.platform.env_file import read_value
 from jasper.route import coupling_auto as ca
 from jasper.route import coupling as cr
 from jasper.route import latency_mode as lm
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
     DEFAULT_FANIN_RING_SLOTS,
     RING_CAMILLA_CHUNKSIZE,

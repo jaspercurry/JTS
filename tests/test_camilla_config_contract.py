@@ -18,7 +18,7 @@ from jasper.camilla.config_contract import (
 )
 from jasper.platform.biquad import PeqFilter, total_positive_boost_db
 from jasper.camilla.latency import resolve_camilla_latency_for_devices
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     DEFAULT_PLAYBACK_FORMAT,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAMILLA_CHUNKSIZE,
