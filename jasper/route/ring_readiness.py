@@ -4,7 +4,7 @@
 
 """Ring readiness: what this box can be proved to declare about the ring.
 
-Read-only. ``coupling_reconcile`` composes these answers and is the single
+Read-only. :mod:`jasper.route.coupling` composes these answers and is the single
 writer of the keys they read; the dependency is one-way. Every gate answers
 ``(ok, detail)`` and fails closed, never to a fallback (ADR-0100). Heavy trees
 stay lazy because ``jasper.route.plan`` reaches this module at import time
