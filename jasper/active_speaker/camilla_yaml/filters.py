@@ -10,7 +10,7 @@ from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.biquad import SHELF_BIQUAD_TYPES, FilterSpec, PeqFilter
 from jasper.camilla.emit import emit_delay_filter, emit_gain_filter, emit_linkwitz_riley, emit_peaking_biquad, fmt
 from jasper.camilla.stereo_prefix import emit_filter_spec
-from jasper.platform.speaker_layout import SUB_CROSSOVER_ORDER
+from jasper.output.speaker_layout import SUB_CROSSOVER_ORDER
 
 from ..camilla_names import (
     STARTUP_MUTE_GAIN_DB,

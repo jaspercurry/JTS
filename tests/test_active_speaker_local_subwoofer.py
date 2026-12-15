@@ -19,7 +19,7 @@ from jasper.active_speaker.profile import (
     LocalSubwoofer,
     lowest_driver_role,
 )
-from jasper.platform.speaker_layout import DEFAULT_SUB_CROSSOVER_HZ
+from jasper.output.speaker_layout import DEFAULT_SUB_CROSSOVER_HZ
 from jasper.active_speaker.output_contract import classify_output_contract
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph

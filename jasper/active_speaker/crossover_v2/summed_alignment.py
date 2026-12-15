@@ -26,7 +26,7 @@ from jasper.audio_measurement.program_analysis.model import SummedAlignmentRefer
 from jasper.audio_measurement.wired_capture import decode_wav_to_mono
 from jasper.camilla.emit import emit_delay_filter
 from jasper.platform.log_event import log_event
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 
 from .contracts import REFERENCE_MARK_DESIGN_AXIS, on_design_axis
 from .measurement_context import capture_basis

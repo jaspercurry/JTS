@@ -31,7 +31,7 @@ from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.bass_extension.dynamic import as_dynamic_bass_descriptor, expected_boost_db
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.json_fields import finite_float
-from jasper.platform.speaker_layout import CardioidCabinet
+from jasper.output.speaker_layout import CardioidCabinet
 from .._common import MeasurementGraphRefused
 from ._prescription_common import PRESCRIPTION_MALFORMED, advise, refuse
 

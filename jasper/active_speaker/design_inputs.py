@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from jasper.output.topology import OutputTopology
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 
 
 def _overlay(base: Mapping[str, Any], edits: Mapping[str, Any]) -> dict[str, Any]:
