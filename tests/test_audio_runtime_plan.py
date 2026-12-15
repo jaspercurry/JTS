@@ -1009,10 +1009,10 @@ def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wir
 ):
     """The axis can still fail (the doctor-can-fail / mutation rule)."""
     import jasper.dsp_control.fanin_coupling as coupling
-    import jasper.route.ring_wire as ring_wire
+    import jasper.route.transport_coherence as transport_coherence
 
     monkeypatch.setattr(
-        ring_wire,
+        transport_coherence,
         "resolve_ring_wire",
         lambda topology=None: coupling.RingWire(
             sample_format="S32_LE",
