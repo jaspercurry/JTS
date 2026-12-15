@@ -635,7 +635,7 @@ def _topology_gate_allowed_result(label: str) -> CheckResult:
     (see `deploy/bin/jasper-camilla-topology-gate`). The next convergence that
     writes a statefile clears either.
     """
-    from jasper.audio_routes.output_topology_store import (
+    from jasper.output.topology_store import (
         read_topology_fingerprint_stamp,
         statefile_topology_stamp_path,
         statefile_unproved_stamp_path,

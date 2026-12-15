@@ -476,7 +476,7 @@ def check_active_speaker_output_hardware_match() -> CheckResult:
     """Keep saved active-speaker topology mismatch out of basic playback health."""
 
     from jasper.active_speaker.output_contract import classify_output_contract
-    from jasper.audio_routes.output_topology import OutputTopologyError  # lazy: doctor per-check import budget (ADR-0233)
+    from jasper.output.topology import OutputTopologyError  # lazy: doctor per-check import budget (ADR-0233)
     from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch  # lazy: doctor per-check import budget (ADR-0233)
 
     try:

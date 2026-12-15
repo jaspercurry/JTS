@@ -13,7 +13,7 @@ from jasper.output.classify import (
     OutputHardwareState,
     classify_output_cards,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )

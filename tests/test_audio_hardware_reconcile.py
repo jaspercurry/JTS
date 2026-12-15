@@ -43,14 +43,14 @@ from tests.reconcile_fixtures import (
     fake_systemctl as _fake_systemctl,
     systemctl_log as _systemctl_log,
 )
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import (
     save_output_topology,
     load_output_topology_strict,
     read_topology_fingerprint_stamp,
     statefile_unproved_stamp_path,
     topology_fingerprint_stamp,
 )
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 
 
 ROOT = Path(__file__).resolve().parents[1]

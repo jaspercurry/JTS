@@ -267,7 +267,7 @@ class Pass:
             try:
                 # lazy: import cost — 2k lines a single-DAC install pass
                 # never needs (ADR-0226).
-                from jasper.audio_routes.output_topology_store import load_output_topology_strict  # lazy: topology parse cost on composite paths
+                from jasper.output.topology_store import load_output_topology_strict  # lazy: topology parse cost on composite paths
 
                 self._topology = load_output_topology_strict(
                     self.output_topology_path

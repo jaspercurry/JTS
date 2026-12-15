@@ -21,7 +21,7 @@ from jasper.audio_measurement.room_boundary import AUDIO_BAND_TOP_HZ
 from jasper.platform.json_fields import finite_float
 from jasper.platform.log_event import log_event
 from jasper.platform.speaker_layout import measurement_target_id
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 
 from .driver_protection import (
     FULL_RANGE_ROLES,

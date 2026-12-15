@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.audio_routes import output_topology_store as topology_mod
+from jasper.output import topology_store as topology_mod
 
 import asyncio
 import io
@@ -117,13 +117,13 @@ from ._web_test_helpers import (
     json_post_with_csrf,
     make_csrf_session,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
     OutputTopologyError,
 )
-from jasper.audio_routes.output_topology_store import new_topology_draft
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import new_topology_draft
+from jasper.output.topology_store import (
     OutputTopologyMutation,
     load_output_topology,
     output_topology_mutation,

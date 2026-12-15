@@ -10,8 +10,8 @@ import pytest
 
 from jasper.runtime import output_topology_runtime as topology_runtime
 from jasper.output.classify import OutputHardwareState, write_state
-from jasper.audio_routes.output_topology import OutputTopology
-from jasper.audio_routes.output_topology_store import load_output_topology_strict, save_output_topology
+from jasper.output.topology import OutputTopology
+from jasper.output.topology_store import load_output_topology_strict, save_output_topology
 
 
 class _ParkResult:

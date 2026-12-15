@@ -512,11 +512,11 @@ def test_wire_gate_says_so_when_it_could_not_read_the_graph(monkeypatch, tmp_pat
 
 
 def test_topology_read_fails_soft_when_its_module_will_not_import(monkeypatch):
-    """An unimportable ``jasper.audio_routes.output_topology`` answers ``None``, not a raise."""
+    """An unimportable ``jasper.output.topology`` answers ``None``, not a raise."""
     import sys
 
     from jasper.route import ring_readiness as rr
 
-    monkeypatch.setitem(sys.modules, "jasper.audio_routes.output_topology", None)
+    monkeypatch.setitem(sys.modules, "jasper.output.topology", None)
 
     assert rr.load_topology_for_wire() is None

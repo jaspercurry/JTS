@@ -27,7 +27,7 @@ from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import TUNE, program_call
 from jasper.active_speaker.wizard_client import error_of
 from jasper.audio_measurement.household_mic import household_mic_path
-from jasper.audio_routes.output_topology_store import topology_path
+from jasper.output.topology_store import topology_path
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 from ._report import render_report

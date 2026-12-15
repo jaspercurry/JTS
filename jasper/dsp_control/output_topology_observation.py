@@ -28,12 +28,12 @@ from jasper.output.classify import (
     apple_output_card_ids,
     normalize_output_device_id,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     SCHEMA_VERSION,
     OutputHardware,
     OutputTopology,
 )
-from jasper.audio_routes.output_topology_store import load_output_topology, topology_path
+from jasper.output.topology_store import load_output_topology, topology_path
 
 CLOCK_DOMAIN_REPORT_KIND = "jts_output_clock_domain_report"
 

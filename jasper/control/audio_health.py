@@ -334,7 +334,7 @@ def compose_audio_health(
     ``output_hardware`` is an
     :class:`~jasper.output.classify.OutputHardwareState` or ``None``, and
     ``output_topology_snapshot`` is a
-    :class:`~jasper.audio_routes.output_topology_store.OutputTopologySnapshot` or ``None``
+    :class:`~jasper.output.topology_store.OutputTopologySnapshot` or ``None``
     (before the sampler's first slow-cadence read) — deliberately the
     snapshot, not the bare topology; see :func:`undeclared_hardware_signal`.
 

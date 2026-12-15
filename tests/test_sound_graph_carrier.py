@@ -48,8 +48,8 @@ from jasper.sound.runtime import materialise_saved_dsp_on_carrier
 from jasper.sound.settings import SoundSettings, save_sound_settings
 from tests.test_active_speaker_runtime_contract import _active_baseline_yaml, _flat_yaml
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo
-from jasper.audio_routes.output_topology_store import save_output_topology
-from jasper.audio_routes.output_topology_store import new_topology_draft
+from jasper.output.topology_store import save_output_topology
+from jasper.output.topology_store import new_topology_draft
 
 _STEREO_HOST_KINDS = {"base_flat", "sound_or_correction"}
 

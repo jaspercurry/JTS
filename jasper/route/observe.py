@@ -30,7 +30,7 @@ from jasper.route.transport_coherence import transport_coherence_report
 
 # lazy: import cost — callers can supply a parsed topology (ADR-0226).
 if TYPE_CHECKING:
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
 
 # Both transports use the same active-lane hardware/topology proof.
 _ACTIVE_ENDPOINT_DEVICES = frozenset(

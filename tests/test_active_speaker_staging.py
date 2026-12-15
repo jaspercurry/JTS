@@ -52,7 +52,7 @@ from jasper.active_speaker.declaration_vocabulary import (
 )
 from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import (
     mono_output_topology,

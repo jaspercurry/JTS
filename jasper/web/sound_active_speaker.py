@@ -45,12 +45,12 @@ from ._common import bonded_follower_active
 from jasper.platform.log_event import log_event
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputHardware,
     OutputTopology,
     OutputTopologyError,
 )
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import (
     load_output_topology,
     new_topology_draft,
     load_output_topology_snapshot,

@@ -25,7 +25,7 @@ from jasper.dsp_control.fanin_coupling import (
     RING_CAMILLA_QUEUELIMIT,
     RING_CAMILLA_TARGET_LEVEL,
 )
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology_store import save_output_topology
 from tests._log_events import event_field_maps
 
 
