@@ -51,7 +51,7 @@ from jasper.active_speaker.output_contract import (
     CONTRACT_SUBWOOFER_PRESENT,
     classify_output_contract,
 )
-from jasper.dsp_control.outputd_active_lane import OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS
+from jasper.route.outputd_lane import OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS
 from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block, flat_program_graph_blocked_reason
 from jasper.active_speaker.graph_types import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,

@@ -46,13 +46,10 @@ SAMPLE_BYTES = 2
 PERIOD_FRAMES = 320
 PERIOD_BYTES = PERIOD_FRAMES * SAMPLE_BYTES
 # The bridge's dedicated USB-mic leg emits one native AEC frame (20 ms).
-# This new relay accepts the old raw 20 ms and 80 ms shapes during a coupled
-# upgrade, but an old relay cannot decode v2. All accepted shapes split into
-# the same bounded 20 ms sink periods.
+# Both accepted shapes (raw and v2) carry one 20 ms sink period.
 PACKET_BYTES = PERIOD_BYTES
-LEGACY_PACKET_BYTES = 1280 * SAMPLE_BYTES
 V2_PACKET_BYTES = USB_MIC_HEADER_BYTES + PACKET_BYTES
-ACCEPTED_PACKET_BYTES = frozenset((PACKET_BYTES, LEGACY_PACKET_BYTES, V2_PACKET_BYTES))
+ACCEPTED_PACKET_BYTES = frozenset((PACKET_BYTES, V2_PACKET_BYTES))
 QUEUE_PERIODS = 2
 SOURCE_AGE_WINDOW_PERIODS = 512
 SOURCE_AGE_BASIS = USB_MIC_SOURCE_AGE_BASIS
@@ -838,15 +835,6 @@ def _decode_audio_packet(
         )
     if len(payload) == PACKET_BYTES:
         return (QueuedFrame(received_monotonic_ns, None, payload),)
-    if len(payload) == LEGACY_PACKET_BYTES:
-        return tuple(
-            QueuedFrame(
-                received_monotonic_ns,
-                None,
-                payload[offset : offset + PERIOD_BYTES],
-            )
-            for offset in range(0, len(payload), PERIOD_BYTES)
-        )
     return None
 
 
@@ -1058,7 +1046,6 @@ def run_relay(
     packets = 0
     v2_packets = 0
     v1_packets = 0
-    legacy_packets = 0
     periods = 0
     malformed_packets = 0
     packets_lost = 0
@@ -1097,10 +1084,8 @@ def run_relay(
                         packets += 1
                         if len(payload) == V2_PACKET_BYTES:
                             v2_packets += 1
-                        elif len(payload) == PACKET_BYTES:
-                            v1_packets += 1
                         else:
-                            legacy_packets += 1
+                            v1_packets += 1
                         last_packet_monotonic = time.monotonic()
                         last_packet_epoch_sec = time.time()
                         packet_seq = frames[0].seq
@@ -1175,7 +1160,6 @@ def run_relay(
                         "packets_received": packets,
                         "v2_packets_received": v2_packets,
                         "v1_packets_received": v1_packets,
-                        "legacy_packets_received": legacy_packets,
                         "malformed_packets": malformed_packets,
                         "packets_lost": packets_lost,
                         "sequence_resets": sequence.resets,
@@ -1252,7 +1236,6 @@ def run_relay(
                 "packets_received": packets,
                 "v2_packets_received": v2_packets,
                 "v1_packets_received": v1_packets,
-                "legacy_packets_received": legacy_packets,
                 "malformed_packets": malformed_packets,
                 "packets_lost": packets_lost,
                 "sequence_resets": sequence.resets,

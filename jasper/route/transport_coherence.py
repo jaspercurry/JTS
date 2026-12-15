@@ -34,9 +34,9 @@ from jasper.dsp_control.fanin_coupling import (
     outputd_content_is_central_ring,
     resolve_outputd_ring_path,
     resolve_ring_path,
-    resolve_ring_wire,
     ring_active_endpoint_armed,
 )
+from jasper.route.ring_wire import resolve_ring_wire
 from jasper.multiroom.dac_content_ring import (
     DAC_CONTENT_RING_CHANNELS,
     DAC_CONTENT_RING_FILE,

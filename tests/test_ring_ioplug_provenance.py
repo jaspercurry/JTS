@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_control import ring_assets
+from jasper.route import ring_assets
 from jasper.dsp_control import ring_conf
 from jasper.dsp_control.fanin_coupling import RingWire
 
@@ -432,7 +432,7 @@ def test_the_wire_is_resolved_through_the_arm_gates_own_two_calls(monkeypatch):
     monkeypatch.setattr(
         "jasper.fanin.ring_readiness.load_topology_for_wire", lambda: topology
     )
-    monkeypatch.setattr("jasper.dsp_control.fanin_coupling.resolve_ring_wire", _spy)
+    monkeypatch.setattr("jasper.route.ring_wire.resolve_ring_wire", _spy)
     assert audio._resolved_ring_wire() == "RESOLVED-WIRE"
     assert passed == [topology]
 

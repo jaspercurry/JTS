@@ -367,8 +367,8 @@ async def test_boot_anchor_derives_the_ring_device_block(
         RING_CAMILLA_ENABLE_RATE_ADJUST,
         RING_CAMILLA_QUEUELIMIT,
         RING_CAMILLA_TARGET_LEVEL,
-        resolve_ring_wire,
     )
+    from jasper.route.ring_wire import resolve_ring_wire
 
     topology, preset = commissioning_box
     monkeypatch.setattr(
