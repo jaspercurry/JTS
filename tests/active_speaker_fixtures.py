@@ -21,9 +21,9 @@ from jasper.active_speaker.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE
 from jasper.active_speaker.profile import required_driver_roles
 from jasper.active_speaker.rear_recipe import rear_recipe
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
-from jasper.audio_hardware import dac as dac_registry
+from jasper.output import dac as dac_registry
 from jasper.cli import tune_document
-from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, DacProfile
+from jasper.output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, DacProfile
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
 from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer, emit_gain_filter
 from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus

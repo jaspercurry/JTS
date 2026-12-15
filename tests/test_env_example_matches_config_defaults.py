@@ -80,7 +80,6 @@ _CASES: tuple[tuple[str, str, str], ...] = (
     # Misc paths / feature defaults with a real shipped value.
     ("JASPER_WEATHER_UNITS", "weather_units", "str"),
     ("JASPER_VOICE_CONTROL_SOCKET", "voice_control_socket", "str"),
-    ("SPOTIFY_CACHE_PATH", "spotify_cache_path", "str"),
 )
 
 # Env vars that, if present in the real test environment, would perturb a

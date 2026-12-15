@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.audio_hardware.i2s_hat import I2S_HAT_BLOCK_BEGIN, I2S_HAT_BLOCK_END
+from jasper.output.i2s_hat import I2S_HAT_BLOCK_BEGIN, I2S_HAT_BLOCK_END
 from jasper.cli.doctor.boot_config import (
     REASON_BOOT_CONFIG_UNREADABLE,
     REASON_I2S_HAT_BLOCK_MALFORMED,

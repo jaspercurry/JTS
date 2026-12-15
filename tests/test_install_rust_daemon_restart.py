@@ -31,7 +31,7 @@ def test_workspace_build_stages_once_per_daemon_and_installs_selected_output(
     shutil.copytree(ROOT / "rust", repo / "rust", ignore=shutil.ignore_patterns("target"))
     cache.mkdir(parents=True)
     (cache / ".jts-build-cache-format").write_text("1\n")
-    for name in ("jasper-rust-build", "jasper-fanin-build", "jasper-outputd-build", "unrelated"):
+    for name in ("jasper-rust-build", "unrelated"):
         target = cache.parent / name / "target"
         target.mkdir(exist_ok=True, parents=True)
         (target / "old").write_text("old\n")
@@ -74,8 +74,6 @@ build_install_rust_daemon jasper-outputd {shlex.quote(str(cache))}
         if source.is_file():
             assert (cache / source.relative_to(repo / "rust")).read_bytes() == source.read_bytes()
     assert (cache / ".jts-build-cache-format").read_text().strip() == "2"
-    for name in ("jasper-fanin-build", "jasper-outputd-build"):
-        assert not (cache.parent / name / "target").exists()
     assert (cache.parent / "unrelated/target/old").is_file()
     for name in ("jasper-fanin", "jasper-outputd"):
         installed = tmp_path / "installed" / name

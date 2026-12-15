@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_hardware.config_txt import MANAGED_BLOCK_BEGIN, render_boot_config
-from jasper.audio_hardware.i2s_hat import (
+from jasper.output.config_txt import MANAGED_BLOCK_BEGIN, render_boot_config
+from jasper.output.i2s_hat import (
     I2S_HAT_BLOCK_BEGIN,
     I2sHatCollision,
     write_i2s_hat_intent,
 )
-from jasper.audio_hardware.usb_port_role import (
+from jasper.output.usb_port_role import (
     UsbPortRoleState,
     reconcile_boot_config,
     resolve_usb_port_role,
@@ -204,7 +204,7 @@ def test_hat_changed_and_durability_are_reported(
 
     config.write_text(PERIPHERAL, encoding="utf-8")
     monkeypatch.setattr(
-        "jasper.audio_hardware.usb_port_role.atomic_write_text", publish_then_fail
+        "jasper.output.usb_port_role.atomic_write_text", publish_then_fail
     )
     monkeypatch.setenv("JASPER_PI_MODEL_FILE", str(model))
     monkeypatch.setenv("JTS_BOOT_CONFIG_FILE", str(config))

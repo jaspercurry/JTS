@@ -480,7 +480,7 @@ unsaved draft when no topology is saved — so two Apple adapters can appear as
 an observed four-output shape without outputd having switched to a dual-sink
 graph.
 
-**Adding a DAC**: add one `DacProfile` row to `jasper/audio_hardware/dac.py`.
+**Adding a DAC**: add one `DacProfile` row to `jasper/output/dac.py`.
 That module owns detection (ALSA card label, HAT EEPROM product, or the
 wizard's I2S HAT toggle), each row's `final_edge_format` and `latency_floor`,
 and the lookup functions the wizard, classifier and boot-config writer resolve
