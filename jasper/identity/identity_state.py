@@ -4,47 +4,26 @@
 
 """Read the speaker's *effective* network identity.
 
-``jasper-identity-reconcile`` (a boot + 5-min systemd timer, the single
-writer) snapshots the three names a speaker really has into
-``/var/lib/jasper/identity.env``:
+``jasper-identity-reconcile`` (boot + 5-min systemd timer, the single writer)
+snapshots into ``/var/lib/jasper/identity.env`` the OS hostname, Avahi's
+effective mDNS hostname (differs after an RFC 6762 collision rename to
+``<name>-2.local``) and ``JASPER_HOSTNAME`` (the *intended* identity that the
+TLS cert, OAuth bounce and spoken URLs derive from).
 
-  * the OS hostname (what Avahi *tries* to advertise),
-  * Avahi's effective mDNS hostname (what the LAN can actually resolve —
-    differs after an RFC 6762 collision rename to ``<name>-2.local``),
-  * ``JASPER_HOSTNAME`` (the *intended* identity that the TLS cert,
-    OAuth bounce, and spoken URLs derive from).
-
-This module is the read side, mirroring
-:mod:`jasper.voice.provider_state`'s lesson: long-lived daemons must
-re-read wizard/reconciler-owned files fresh, never trust the
-``os.environ`` snapshot taken at process start. Two kinds of consumer:
-
-  * :func:`effective_hostnames` and :func:`configured_hostname` — on the
-    management request path and behind every URL
-    :func:`jasper.identity.reader.resolve_hostname` builds, so both read through
-    one mtime/size-keyed cache (a ``stat()`` per call, a re-parse only
-    when the reconciler rewrote the file). Both follow a rename within one
-    reconciler period for readers that re-resolve per call, rather than
-    answering with the ``os.environ`` snapshot a unit started with; a
-    consumer that caches its answer (``Config.from_env``) still needs a
-    restart.
-  * :func:`snapshot` — the doctor surface; reads fresh, derives a
-    status, never raises.
-
-A missing file (fresh install before the first reconciler run, dev
-checkout) degrades to "no extra names / status=absent" — exactly the
-pre-reconciler behavior.
+Long-lived daemons re-read this file fresh, never the ``os.environ`` snapshot
+taken at process start. :func:`effective_hostnames` and
+:func:`configured_hostname` sit on the management request path, so they read
+through one mtime/size-keyed cache; a consumer that caches its answer
+(``Config.from_env``) still needs a restart after a rename. :func:`snapshot`
+reads fresh, derives a status and never raises. A missing file degrades to "no
+extra names / status=absent".
 
 Scope split with :mod:`jasper.identity.reader`: that module reads the
-*intended* identity (display name, room, configured hostname, stable
-peer_id — who the speaker is supposed to be). This one reads the
-*observed* network identity (what the LAN currently resolves). The
-reconciler exists precisely because the two can disagree. The one
-place they meet is ``JASPER_IDENTITY_CONFIGURED_HOSTNAME``, which
-records intent rather than observation: this file is the one place a
-process can read it fresh — a CLI over ssh has no ``EnvironmentFile=``
-at all, and a daemon's copy is frozen at unit start — so
-``jasper.identity.reader`` takes its hostname from here first.
+*intended* identity, this one the *observed* network identity. The one meeting
+point is ``JASPER_IDENTITY_CONFIGURED_HOSTNAME`` (intent): this file is the one
+place a process can read it fresh (a CLI over ssh has no ``EnvironmentFile=``;
+a daemon's copy is frozen at unit start), so ``jasper.identity.reader`` takes
+its hostname from here first.
 """
 from __future__ import annotations
 

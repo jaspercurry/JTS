@@ -4,30 +4,22 @@
 
 """Log flight recorder — Tier C of the observability plan.
 
-Keeps the last N DEBUG+ log records per daemon in a bounded in-RAM ring
-and dumps them to the journal (tagged ``event=flightrec.dump``) only
-when an anomaly fires — a WARNING/ERROR record (automatic), or an
-explicit :func:`dump`: the "flag that" voice tool or an operator
-``systemctl kill -s USR1 jasper-voice``. A doctor-fail auto-trigger
-was considered and dropped.
+Keeps the last N DEBUG+ log records per daemon in a bounded in-RAM ring (RAM,
+not SD writes) and dumps them to the journal (tagged ``event=flightrec.dump``)
+only on a WARNING/ERROR record or an explicit :func:`dump` (the "flag that"
+voice tool, or ``systemctl kill -s USR1 jasper-voice``).
 
-*Why.* The intermittent bugs that matter most already happened before
-anyone could flip the Tier-B debug toggle. The ring captures the
-verbose window around every anomaly automatically, at the cost of RAM
-(not SD writes) — the same idea as the wake-event 6 s audio rings,
-generalized to logs.
+The logger level is decoupled from the journal level:
 
-*Mechanism — decouple the logger level from the journal level.*
+* the ``jasper`` logger runs at DEBUG, so DEBUG records exist,
+* the live journal ``StreamHandler`` stays at INFO, so DEBUG never hits the SD
+  card (the Tier-B Debug card lowers *this* handler to DEBUG),
+* :class:`RingFlushHandler` at DEBUG buffers everything and writes to a
+  separate dump stream only on flush.
 
-* the ``jasper`` logger runs at DEBUG (so DEBUG records exist),
-* the live journal ``StreamHandler`` stays at INFO (so DEBUG never hits
-  the SD card) — the Tier-B Debug card lowers *this* handler to DEBUG,
-* :class:`RingFlushHandler` at DEBUG buffers everything and writes the
-  buffer to a separate dump stream only on flush.
-
-Additive-only: the recorder never lowers a level; it only adds the ring
-and dumps on anomaly. Off via ``JASPER_FLIGHT_RECORDER=disabled`` (then
-the Tier-B toggle falls back to the plain logger-level path).
+Additive-only: it never lowers a level. Off via
+``JASPER_FLIGHT_RECORDER=disabled`` (the Tier-B toggle then falls back to the
+plain logger-level path).
 """
 from __future__ import annotations
 
