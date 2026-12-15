@@ -86,7 +86,7 @@ def capture_kwargs_for_coupling() -> dict[str, object]:
     is one per box.
 
     THE DEVICE AXIS ONLY. CamillaDSP's latency geometry is resolved per graph
-    by ``camilla_latency.resolve_camilla_latency_for_devices`` (a ring end
+    by ``camilla.latency.resolve_camilla_latency_for_devices`` (a ring end
     takes :data:`RING_CAMILLA_GEOMETRY`); the two graphs built end-to-end on
     the ring pass it explicitly.
 
@@ -119,7 +119,7 @@ def content_lane_format_for_coupling() -> str:
     NOT a sink-type axis: a bonded leader's File/pipe sink is pinned to
     ``DEFAULT_PIPE_SINK_FORMAT`` and does not write this hop at all. Callers that
     need the format for an arbitrary sink want
-    ``jasper.dsp_control.camilla_config_contract`` instead.
+    ``jasper.camilla.config_contract`` instead.
     """
     value = capture_kwargs_for_coupling().get("playback_format")
     if isinstance(value, str) and value:

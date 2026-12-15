@@ -573,7 +573,7 @@ def test_an_unproven_endpoint_reaches_no_household_surface():
 
 def _loaded_graph(monkeypatch, *, note="", converged=True, detail="elsewhere"):
     """Stand in for the loaded CamillaDSP graph the refusal signal reads."""
-    from jasper.fanin import ring_readiness
+    from jasper.route import ring_readiness
 
     reads: list[object] = []
 
@@ -635,7 +635,7 @@ def test_a_converged_or_unreadable_graph_claims_no_refusal(monkeypatch, kwargs):
 def test_grouped_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch, leader, fault):
     import yaml
 
-    from jasper.fanin import ring_readiness
+    from jasper.route import ring_readiness
     from jasper.route.ring_wire import resolve_ring_wire
     from jasper.multiroom.snapfifo import SNAPFIFO
 

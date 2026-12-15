@@ -371,8 +371,6 @@ exhaustive = true
 layers = [
     "ring_conf",
     "output_topology_observation",
-    "camilla_latency : dsp_apply",
-    "camilla_config_contract",
     "fanin_coupling",
 ]
 
@@ -406,6 +404,7 @@ exhaustive = true
 layers = [
   "plan : observe",
   "transport_coherence",
+  "ring_readiness",
   "correction_latency : outputd_lane : ring_assets",
   "ring_wire",
 ]
@@ -417,8 +416,8 @@ containers = ["jasper.camilla"]
 exhaustive = true
 layers = [
   "client",
-  "volume_owner",
-  "volume_latch",
+  "apply : latency : volume_owner",
+  "config_contract : stereo_prefix : volume_latch",
 ]
 
 [[tool.importlinter.contracts]]
@@ -457,7 +456,7 @@ type = "layers"
 containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
-  "audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : camilla_stereo_prefix : usb_mic",
+  "audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : usb_mic",
   "source_intent : volume_curve : output_topology_store",
   "output_topology",
   "output_topology_evaluation",

@@ -147,7 +147,7 @@ def bind_program_playback_seams(
     those bytes rather than the composed program; ``play_wav`` plays only bytes
     an allowed admission read.
     """
-    from jasper.dsp_control.dsp_apply import dsp_writer_lock  # lazy: test_crossover_v2_program_transaction patches dsp_apply.dsp_writer_lock
+    from jasper.camilla.apply import dsp_writer_lock  # lazy: test_crossover_v2_program_transaction patches dsp_apply.dsp_writer_lock
 
     from ..program_admission import (  # lazy: test_crossover_v2_program_transaction patches program_admission
         readmit_program_from_wav,

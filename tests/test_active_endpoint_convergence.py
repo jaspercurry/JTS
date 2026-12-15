@@ -31,7 +31,7 @@ class _Box:
         self.roleful = True
         self.gates: tuple = ()
 
-        cr = "jasper.fanin.ring_readiness"
+        cr = "jasper.route.ring_readiness"
         monkeypatch.setattr(converge, "_ring_gates", lambda: self.gates)
         monkeypatch.setattr(
             converge, "load_output_topology_strict", lambda *a, **k: object()
@@ -149,7 +149,7 @@ def test_a_refused_gate_stops_the_move(box):
 
 
 def test_graph_move_gate_order():
-    from jasper.fanin import ring_readiness as rr
+    from jasper.route import ring_readiness as rr
 
     gates = dict(converge._ring_gates())
 
@@ -164,7 +164,7 @@ def test_graph_move_gate_order():
 
 def test_the_width_gate_does_not_refuse_the_graph_it_has_not_moved_yet():
     """THE OTHER GATE THAT READS THE LOADED GRAPH, and why it needs no skip."""
-    from jasper.fanin.ring_readiness import (
+    from jasper.route.ring_readiness import (
         LoadedCamillaGraph,
         ring_edge_width_ready,
     )

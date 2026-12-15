@@ -93,7 +93,7 @@ from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNRE
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
 from jasper.audio_measurement.timing_verification import timing_needs_hint
 from jasper.audio_routes.output_topology_store import load_output_topology
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 
 from ._refusal import (

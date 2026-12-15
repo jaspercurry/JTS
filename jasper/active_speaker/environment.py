@@ -19,14 +19,14 @@ from typing import Any, Callable, Sequence
 
 import yaml
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_PLAYBACK_DEVICE,
     VolumeLimitViolation,
     check_volume_limit,
     parse_camilla_devices_config,
 )
 from jasper.audio_measurement.evidence_reasons import unavailable
-from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, validate_camilla_config
+from jasper.camilla.apply import CamillaConfigValidationResult, validate_camilla_config
 from jasper.platform.json_fields import issue as _issue
 from jasper.platform.paths import camilla_statefile
 

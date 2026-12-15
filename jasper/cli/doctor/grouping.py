@@ -113,7 +113,7 @@ def _camilla_block_field(text: str, block: str, key: str) -> str | None:
     Block-scoped, but not depth-scoped: use it only for keys unambiguous at
     any depth within their block. Depth-sensitive safety fields such as
     ``devices.volume_limit`` use
-    :func:`jasper.dsp_control.camilla_config_contract.parse_camilla_devices_config`."""
+    :func:`jasper.camilla.config_contract.parse_camilla_devices_config`."""
     in_block = False
     for raw in text.splitlines():
         stripped = raw.strip()
@@ -513,7 +513,7 @@ def check_grouping_rate_adjust() -> CheckResult:
     scope, and deliberately so: it plays the round-tripped stream through
     outputd's ``dac_content`` lane, and its own CamillaDSP stays on the solo
     fallback feed — whose sink is Ring B, so
-    :func:`jasper.dsp_control.camilla_config_contract.resolve_enable_rate_adjust` emits
+    :func:`jasper.camilla.config_contract.resolve_enable_rate_adjust` emits
     ``false`` there too. Its local CamillaDSP never joins the bonded chain, so
     there is no bond apply here to catch.
 
@@ -650,7 +650,7 @@ def check_grouping_leader_pipe() -> CheckResult:
     """
     from jasper.platform.paths import camilla_statefile
     from ...multiroom.config import is_active_leader
-    from jasper.dsp_control.camilla_config_contract import playback_is_pipe
+    from jasper.camilla.config_contract import playback_is_pipe
     from ...multiroom.snapfifo import SNAPFIFO
     from .correction import (
         REASON_CAMILLA_CONFIG_MISSING,

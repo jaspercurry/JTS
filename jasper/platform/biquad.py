@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Iterable, Sequence
 
 # The rate every emitted biquad runs at. CamillaDSP's pipeline runs at it
-# (``camilla_config_contract.DEFAULT_SAMPLE_RATE`` aliases this), so a response
+# (``camilla.config_contract.DEFAULT_SAMPLE_RATE`` aliases this), so a response
 # evaluated here is the response the speaker realises.
 RESPONSE_SAMPLE_RATE_HZ = 48000
 RESPONSE_NYQUIST_HZ = 0.5 * RESPONSE_SAMPLE_RATE_HZ
