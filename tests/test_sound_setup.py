@@ -90,7 +90,7 @@ from jasper.sound.settings import (
 from jasper.volume.volume_carrier import CamillaCarrier
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_resources.volume_owner import install_volume_owner
+from jasper.camilla.volume_owner import install_volume_owner
 from jasper.platform.control_client import ControlError
 from jasper.service_state.volume_persistence import VolumePersistence, configured_path
 from jasper.web import (

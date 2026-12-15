@@ -418,6 +418,7 @@ containers = ["jasper.camilla"]
 exhaustive = true
 layers = [
   "client",
+  "volume_owner",
 ]
 
 [[tool.importlinter.contracts]]

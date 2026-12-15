@@ -225,8 +225,7 @@ def _isolate_canonical_target_provider():
 @pytest.fixture(autouse=True)
 def _isolate_process_volume_owner():
     """Reset the process-global fader owner around each test."""
-    from jasper.audio_resources import volume_owner
-
+    from jasper.camilla import volume_owner
     saved = volume_owner.volume_owner()
     volume_owner.install_volume_owner(None)
     try:
@@ -259,7 +258,7 @@ def _isolate_root_logger_filters():
 
 def seat_process_volume_owner(monkeypatch, set_fader_db, get_fader_db) -> None:
     """Seat a real ``VolumeOwner`` over one (set, get) fader pair."""
-    import jasper.audio_resources.volume_owner as volume_owner_module
+    import jasper.camilla.volume_owner as volume_owner_module
 
     monkeypatch.setattr(
         volume_owner_module,
@@ -274,7 +273,7 @@ def owner_door(set_fader_db, get_fader_db):
     """The session's ``VolumeDoor`` over one (set, get) fader pair: its own owner,
     a real measurement claim and a PHYSICAL read, as production binds it."""
     from jasper.active_speaker.crossover_v2.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor  # lazy: conftest loads for every test
-    from jasper.audio_resources.volume_owner import VolumeOwner  # lazy: conftest loads for every test
+    from jasper.camilla.volume_owner import VolumeOwner  # lazy: conftest loads for every test
 
     owner = VolumeOwner(set_fader_db=set_fader_db, get_fader_db=get_fader_db)
     return OwnerVolumeDoor(owner, read_fader=get_fader_db, claim=MeasurementVolumeClaim(owner))

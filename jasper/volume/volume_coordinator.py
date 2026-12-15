@@ -58,7 +58,7 @@ from jasper.volume.volume_echo import (
 )
 from jasper.volume.volume_carrier import CamillaCarrier
 from jasper.volume.volume_measurement_gate import MeasurementGate
-from jasper.audio_resources.volume_owner import VolumeOwner, volume_owner as registered_volume_owner
+from jasper.camilla.volume_owner import VolumeOwner, volume_owner as registered_volume_owner
 from jasper.volume.volume_scales import native_to_listening_level
 from jasper.audio_routes.volume_curve import (
     canonical_target_db,

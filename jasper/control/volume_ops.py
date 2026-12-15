@@ -14,7 +14,7 @@ from jasper.playback_state import librespot_state
 from jasper.camilla.client import CamillaController
 from jasper.audio_control.renderer import RendererClient
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
-from jasper.audio_resources.volume_owner import volume_owner
+from jasper.camilla.volume_owner import volume_owner
 from jasper.service_state.volume_persistence import (
     VolumePersistence,
     configured_path as volume_state_path,

@@ -14,7 +14,7 @@ here.
 from __future__ import annotations
 
 from jasper.volume.volume_carrier import CamillaCarrier
-from jasper.audio_resources.volume_owner import install_volume_owner
+from jasper.camilla.volume_owner import install_volume_owner
 
 
 async def env_canonical_target_db() -> float:
