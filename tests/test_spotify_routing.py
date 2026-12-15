@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from jasper.service_state.spotify_routing import (
@@ -175,6 +177,21 @@ async def test_resolve_idle_targets_librespot_no_stop():
     r = await resolve_target(sp, renderer, "JTS")
     assert r.device_id == "renderer-id"
     assert r.stop_renderers == []
+
+
+async def test_resolve_treats_a_cancelled_fetch_as_nothing_known():
+    class _CancelledRenderer(_FakeRenderer):
+        async def get_currentsong(self):
+            raise asyncio.CancelledError
+
+    sp = _FakeSp(
+        playback={"is_playing": True, "device": {"id": "phone-id"}, "item": {"name": "Hey Jude"}},
+        devices=_devices(("JTS jasper", "renderer-id")),
+    )
+    renderer = _CancelledRenderer(renderers={"aplactive": True}, song={})
+    r = await resolve_target(sp, renderer, "JTS")
+    assert r.device_id == "renderer-id"
+    assert r.stop_renderers == ["airplay"]
 
 
 async def test_resolve_librespot_active_no_stop():

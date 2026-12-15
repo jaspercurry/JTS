@@ -1351,23 +1351,12 @@ def test_resolve_output_layout_answers_the_ring_without_reading_the_marker(
 ):
     """The single chooser, and it no longer branches on the endpoint marker."""
 
-    topo = _active_topology("mono", "active_2_way")
+    def read_marker(*_args, **_kwargs):
+        raise AssertionError("the chooser read the endpoint marker")
 
-    layouts = []
-    for marker_armed in (False, True):
-        monkeypatch.setattr(
-            "jasper.fanin.coupling.ring_active_endpoint_armed",
-            lambda env=None, armed=marker_armed: armed,
-        )
-        layout = resolve_output_layout(topo, env={})
-        assert layout.playback_device == RING_ACTIVE_PLAYBACK_DEVICE, marker_armed
-        layouts.append(layout)
-
-    # The SOURCE token is unchanged, which is why nothing keyed on it (the
-    # baseline handoff-issue path) needed an edit.
-    unarmed, armed = layouts
-    assert armed.playback_device_source == unarmed.playback_device_source
-    assert armed.transport_channel_count == unarmed.transport_channel_count
+    monkeypatch.setattr("jasper.fanin.coupling.ring_active_endpoint_armed", read_marker)
+    layout = resolve_output_layout(_active_topology("mono", "active_2_way"), env={})
+    assert layout.playback_device == RING_ACTIVE_PLAYBACK_DEVICE
 
 
 # --------------------------------------------------------------------------
@@ -1703,12 +1692,13 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(monkeypatch):
     preset = _mono_two_way_preset()
 
     # --- The convergence, executed rather than asserted. ------------------
-    # The marker is stubbed CLEAR throughout: an auto-resolving re-emit still
+    # The marker is unreadable throughout: an auto-resolving re-emit still
     # reaches the ring and still derives the marker SET, which is only true
     # because the chooser stopped reading it.
-    monkeypatch.setattr(
-        "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: False
-    )
+    def read_marker(*_args, **_kwargs):
+        raise AssertionError("the arm sequence read the endpoint marker")
+
+    monkeypatch.setattr("jasper.fanin.coupling.ring_active_endpoint_armed", read_marker)
     device = resolve_output_layout(topology, env={}).playback_device
     for _ in range(3):
         graph = _emit_active_baseline(preset, device, topology=topology)

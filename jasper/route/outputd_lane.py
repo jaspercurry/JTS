@@ -186,19 +186,14 @@ def outputd_active_lane_decision(
             reason=primary_problem,
         )
     topology = topology or load_output_topology_strict(topology_path)
-    authority = {
-        "applied_baseline_path": Path(
-            applied_baseline_path or baseline_profile_state_path()
-        ),
-        "staged_metadata_path": Path(
-            staged_metadata_path or default_staged_path()
-        ),
-    }
+    baseline_path = Path(applied_baseline_path or baseline_profile_state_path())
+    staged_path = Path(staged_metadata_path or default_staged_path())
     primary_graph = classify_bass_extension_graph(
         topology,
         evidence_source="persisted_boot",
         statefile_path=primary_statefile,
-        **authority,
+        applied_baseline_path=baseline_path,
+        staged_metadata_path=staged_path,
     )
     width, problem, endpoint_device = _outputd_endpoint_width(primary_graph, cap)
     if width is not None:
@@ -235,7 +230,8 @@ def outputd_active_lane_decision(
         topology,
         evidence_source="persisted_boot",
         statefile_path=crossover_statefile,
-        **authority,
+        applied_baseline_path=baseline_path,
+        staged_metadata_path=staged_path,
     )
     if not crossover_graph.allowed:
         _unused, crossover_problem = _config_path_from_statefile_with_reason(
