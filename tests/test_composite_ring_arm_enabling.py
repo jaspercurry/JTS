@@ -344,7 +344,7 @@ def test_the_unattended_pass_refuses_a_composite_carrying_neither_proven_arm(
     monkeypatch, tmp_path
 ):
     """D5's rule, mechanically: landing 1b-1e ENABLES arming and ARMS NOTHING."""
-    from jasper.fanin import converge
+    from jasper.control import fanin_converge as converge
     from jasper.route import ring_readiness
 
     gate_names = [name for name, _ in converge._ring_gates()]

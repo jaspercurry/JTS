@@ -75,7 +75,7 @@ MANAGED_UNITS = frozenset({
     "jasper-grouping-reconcile-trailing.service",
     CAMILLA_SERVICE,
     OUTPUTD_SERVICE,
-    # jasper.fanin.coupling_reconcile restarts fan-in to apply a coupling or
+    # jasper.route.coupling restarts fan-in to apply a coupling or
     # USB-combo flip; keep this allowlist in step with the polkit grant.
     FANIN_SERVICE,
     # Root oneshot that captures `jasper-doctor --probe --json` at full fidelity for the

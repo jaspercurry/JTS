@@ -682,7 +682,7 @@ def test_the_unattended_pass_has_its_own_roleful_gate():
     """Independent of every eligibility predicate, on purpose.
 
     """
-    from jasper.fanin.converge import _ring_gates
+    from jasper.control.fanin_converge import _ring_gates
 
     names = [name for name, _gate in _ring_gates()]
     assert names[0] == "ring_roleful_unattended", (
@@ -994,7 +994,7 @@ def test_the_stale_active_ring_file_is_deleted_like_the_other_two(
     tmp_path, monkeypatch
 ):
     """BEHAVIOURAL, not a source scan — the active file must actually be cleared."""
-    import jasper.fanin.coupling_reconcile as cr
+    import jasper.route.coupling as cr
     from jasper.dsp_control.fanin_coupling import DEFAULT_FANIN_RING_SLOTS
     paths = _point_all_ring_files_at(monkeypatch, tmp_path)
     # S32_LE — every block in the shipped conf.d now DECLARES `format S32_LE`

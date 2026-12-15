@@ -15,7 +15,7 @@ import pytest
 
 from jasper.platform.env_file import read_value
 from jasper.fanin import coupling_auto as ca
-from jasper.fanin import coupling_reconcile as cr
+from jasper.route import coupling as cr
 from jasper.fanin import latency_mode as lm
 from jasper.dsp_control.fanin_coupling import (
     COUPLING_SHM_RING,

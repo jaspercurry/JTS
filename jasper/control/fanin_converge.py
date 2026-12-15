@@ -12,7 +12,7 @@ import logging
 
 from jasper.active_speaker.output_contract import active_ring_channels_for_topology
 from jasper.route import ring_readiness as rr
-from jasper.fanin.coupling_reconcile import start_audio_hardware_reconcile
+from jasper.route.coupling import start_audio_hardware_reconcile
 from jasper.platform.log_event import log_event
 from jasper.audio_routes.output_topology import OutputTopologyError
 from jasper.audio_routes.output_topology_store import load_output_topology_strict

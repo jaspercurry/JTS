@@ -133,7 +133,7 @@ def test_converge_passes_the_owner_resolved_statefile(
 ) -> None:
     """``--statefile`` and the check it guards must name ONE statefile."""
 
-    from jasper.fanin import converge
+    from jasper.control import fanin_converge as converge
 
     seen: list[list[str]] = []
 

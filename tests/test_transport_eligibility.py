@@ -592,7 +592,7 @@ def _loaded_graph(monkeypatch, *, note="", converged=True, detail="elsewhere"):
 
 def test_an_armed_endpoint_whose_graph_never_moved_names_itself(monkeypatch):
     """The shape neither ADR-0178 nor ADR-0184 covers: ring-eligible, marker
-    ARMED, program never moved onto the endpoint. jasper/fanin/converge.py
+    ARMED, program never moved onto the endpoint. jasper/control/fanin_converge.py
     refuses such a box every pass and leaves it as found, logging and keeping
     nothing — so every surface read `parked: false` about a box going nowhere.
     """
