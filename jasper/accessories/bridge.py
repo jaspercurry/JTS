@@ -24,7 +24,7 @@ opens a reader for matched devices; "remove" cancels that device's
 reader. Each reader runs under a per-device supervisor task that
 re-arms it on a bounded backoff when it ends, and reports its state
 in the status file so a dead reader is visible to jasper-doctor
-(``jasper.cli.doctor.resilience.check_accessory_bridges``).
+(``jasper.cli.doctor.units.check_accessory_bridges``).
 
 The bridge is the translation boundary for supported HID devices that
 surface as kernel input nodes.
