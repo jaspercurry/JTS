@@ -8,21 +8,39 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 
+from jasper.measurement_window.hold import read_measurement_hold
+from jasper.platform.log_event import log_event
+from jasper.platform.systemd import notify_extend_timeout, notify_watchdog
 from jasper.voice.tts_playout import TtsPlayout
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from .factory import build_env_cue_manager
 
 # Keep cue failures within systemd's startup deadline.
 PARK_CUE_TIMEOUT_SEC = 12.0
+# Seconds per hold read; within the startup deadline with the cap above.
+HOLD_READ_TIMEOUT_SEC = 2.0
+# Seconds between hold reads while a self-parked daemon waits out a hold.
+HOLD_POLL_SEC = 5.0
+PARK_CUE_DEFERRED = "deferred"
+
+
+def _measurement_hold_live() -> bool:
+    # Unreadable means jasper-control is down, and its hold dies with it, so
+    # the cue plays (non-negotiable 6). A read also lapses a dead owner's hold.
+    hold = read_measurement_hold(timeout=HOLD_READ_TIMEOUT_SEC)
+    return bool(hold and hold.get("active"))
 
 
 def play_park_cue(slug: str, *, logger: logging.Logger) -> str:
     """Play `slug` through the fan-in TTS socket. Never raises.
 
-    Returns the result code the caller logs: ``ok``, ``play_failed``,
-    ``play_error``, ``timeout`` or ``interrupted``. The ``event=`` line stays
-    with the caller so each park keeps its own package's event prefix.
+    Returns the result code the caller logs: ``ok``, ``deferred`` (a
+    measurement hold is live, so nothing was opened; see ADR-0305),
+    ``play_failed``, ``play_error``, ``timeout`` or ``interrupted``. The
+    ``event=`` line stays with the caller so each park keeps its own
+    package's event prefix.
 
     Owns its own event loop, so callers must not be inside a running one.
     Nothing escapes — not even a ``BaseException``: this is called from inside
@@ -48,6 +66,8 @@ def play_park_cue(slug: str, *, logger: logging.Logger) -> str:
             return "ok" if await manager.play(slug) else "play_failed"
 
     try:
+        if _measurement_hold_live():
+            return PARK_CUE_DEFERRED
         return asyncio.run(_play())
     except TimeoutError:
         if cap is not None and cap.expired():
@@ -59,3 +79,31 @@ def play_park_cue(slug: str, *, logger: logging.Logger) -> str:
         return "play_error"
     except BaseException:  # noqa: BLE001
         return "interrupted"
+
+
+def announce_park(slug: str, *, event: str, logger: logging.Logger) -> str:
+    """Play a self-parked daemon's cue once, after any live measurement hold.
+
+    For a daemon that parks on its own exit (no `failed` state, so the
+    recover sweep never sees it): the parked process owns its deferred cue and
+    stays in start-up until the hold ends. Never raises; returns the result.
+    """
+    result = play_park_cue(slug, logger=logger)
+    try:
+        if result == PARK_CUE_DEFERRED:
+            log_event(logger, event, slug=slug, result=result)
+        while result == PARK_CUE_DEFERRED:
+            notify_extend_timeout(3 * HOLD_POLL_SEC)
+            notify_watchdog()
+            time.sleep(HOLD_POLL_SEC)
+            result = play_park_cue(slug, logger=logger)
+    except BaseException:  # noqa: BLE001
+        result = "interrupted"
+    log_event(
+        logger,
+        event,
+        slug=slug,
+        result=result,
+        level=logging.INFO if result == "ok" else logging.WARNING,
+    )
+    return result
