@@ -117,11 +117,7 @@
     "drivers_each": {
       "description": "The design mark, 1 m on axis, once for the woofer role and once for the tweeter.",
       "use_when": "Use to take each driver alone without moving the microphone.",
-      "poses": [{"azimuth_deg": 0, "elevation_deg": 0, "driver": "woofer"}, {"azimuth_deg": 0, "elevation_deg": 0, "driver": "tweeter"}]},
-    "rear_behind": {
-      "description": "Two poses held by hand: 1 m in front of the cabinet, then 0.1 m behind its back panel.",
-      "use_when": "Use to read the cardioid null toward the wall, which the arm cannot reach.",
-      "mover": "human", "poses": [{"azimuth_deg": 0, "elevation_deg": 0, "headline": "Place the microphone in front of the speaker", "detail": "One metre in front of the cabinet, at woofer height, pointed at the front baffle. Keep it still for all passes."}, {"azimuth_deg": 0, "elevation_deg": 0, "kind": "behind", "distance_m": 0.1, "headline": "Place the microphone behind the speaker", "detail": "0.1 m behind the back panel, at woofer height, pointed at the back of the cabinet. Keep it still for all passes."}]}
+      "poses": [{"azimuth_deg": 0, "elevation_deg": 0, "driver": "woofer"}, {"azimuth_deg": 0, "elevation_deg": 0, "driver": "tweeter"}]}
   },
   "presets": [
     {"preset": "speaker/mark", "layout": "speaker_mark", "layouts": ["speaker_mark", "baseline_express", "baseline_full"], "purposes": ["speaker"], "regime": "per_driver", "timing_take": true,
@@ -136,12 +132,12 @@
     {"preset": "front_rear/express", "layout": "tournament_express", "purposes": ["speaker"], "regime": "branches", "branch_pair": "front_rear",
      "description": "The front and rear woofer branches of one saved candidate, as that candidate plays them, on one clock at the mark.",
      "use_when": "Use on a cardioid speaker to read the woofer pair through a candidate's own rear stage; name the candidate with candidates."},
-    {"preset": "rear/pair", "layout": "tournament_express", "layouts": ["tournament_express", "rear_express", "speaker_mark", "rear_behind"], "purposes": ["rear"], "regime": "branches", "branch_pair": "front_rear",
+    {"preset": "rear/pair", "layout": "tournament_express", "layouts": ["tournament_express", "rear_express", "speaker_mark"], "purposes": ["rear"], "regime": "branches", "branch_pair": "front_rear",
      "description": "The front and rear woofers each alone, then both, on one clock at each pose, through the applied tune or one named candidate with its rear stage, bass and room cleared.",
      "use_when": "Use once per cabinet design, the cabinet 1 m or more from every wall, one side named on a pair: fit rear --round reads its path and level, and previews read its pair model."},
-    {"preset": "rear/express", "layout": "rear_express", "layouts": ["rear_express", "rear_wide", "rear_behind"], "purposes": ["rear"], "regime": "summed",
+    {"preset": "rear/express", "layout": "rear_express", "layouts": ["rear_express", "rear_wide"], "purposes": ["rear"], "regime": "summed",
      "description": "The whole speaker summed at each pose, with bass and room off, through the applied tune or each named candidate.",
-     "use_when": "Use to trial rear documents with candidates at bearings, or in front of and behind the cabinet with rear_behind."},
+     "use_when": "Use to trial rear documents with candidates at bearings."},
     {"preset": "rear/seat", "layout": "seat_express", "purposes": ["rear", "room", "bass"], "regime": "summed",
      "description": "The whole speaker summed at the seat poses, with bass and room off, read by the rear, room and bass views.",
      "use_when": "Use for the rear trial: compare rear candidates with the base at the seats; the chosen set is the in-room base."},

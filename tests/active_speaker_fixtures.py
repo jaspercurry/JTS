@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import errno
+import json
 import re
 from pathlib import Path
 
@@ -37,6 +38,11 @@ from jasper.output.topology import (
 REAR_RECIPE_GEOMETRY = DeclaredGeometry(speaker_height_m=0.84, mic_height_m=0.84, distance_m=1.0,
                                         cabinet_back_wall_m=0.2, cabinet_depth_m=0.3, cabinet_width_m=0.2,
                                         cabinet_height_m=0.35, toe_in_degrees=0.0)
+
+#: A hand-held run's two poses as ``--poses`` states them: 1 m in front of the cabinet, then
+#: 0.1 m behind its back panel (ADR-0498).
+FRONT_AND_BEHIND_POSES = json.dumps([{"azimuth_deg": 0, "elevation_deg": 0},
+                                     {"azimuth_deg": 0, "elevation_deg": 0, "kind": "behind", "distance_m": 0.1}])
 
 
 def rear_recipe_document(**overrides) -> dict:

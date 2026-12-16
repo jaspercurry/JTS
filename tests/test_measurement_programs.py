@@ -590,21 +590,6 @@ def test_a_purpose_row_declares_the_applied_layers_its_takes_clear(purpose, base
     assert mp.cleared_layers(purpose, base=base, regime=regime) == cleared
 
 
-@pytest.mark.parametrize("preset,regime,pair", [
-    ("rear/pair", mp.REGIME_BRANCHES, mp.BRANCH_PAIR_FRONT_REAR),
-    ("rear/express", mp.REGIME_SUMMED, mp.BRANCH_PAIR_DRIVERS),
-])
-def test_rear_behind_places_the_microphone_behind_the_cabinet(preset, regime, pair) -> None:
-    row = mp.run_preset(preset, "rear_behind")
-    assert (row.layout, row.purpose, row.regime, row.branch_pair, row.mover) == (
-        "rear_behind", mp.PURPOSE_REAR, regime, pair, "human")
-    assert [(pose.azimuth_deg, pose.elevation_deg, pose.kind, pose.distance_m, pose.repeats)
-            for pose in row.poses] == [
-        (0, 0, mp.POSE_KIND_BEARING, None, 1),
-        (0, 0, mp.POSE_KIND_BEHIND, 0.1, 1),
-    ]
-
-
 def test_a_behind_pose_states_its_own_distance_from_the_back_panel() -> None:
     """A behind pose carries no seat offset; its distance validates like a
     close pose's (issue #5330)."""

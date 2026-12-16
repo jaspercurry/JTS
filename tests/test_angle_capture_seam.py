@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
+from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 
 from jasper.active_speaker import angle_capture as ac
 from jasper.active_speaker import measurement_programs as mp
@@ -411,7 +412,7 @@ def test_a_program_beyond_the_arms_reach_refuses_at_statement_time() -> None:
         (mp.preset("tournament/express"), ("fp-a", "fp-b")),
         (mp.run_preset("tournament", "tournament_full"), ("fp-a", "fp-b", "fp-c")),
         (mp.run_preset("speaker", "baseline_express"), ("fp-a", "fp-b")),
-        (mp.run_preset("rear/express", "rear_behind"), ("base", "fp-a", "muted")),
+        (mp.run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES), ("base", "fp-a", "muted")),
     ],
     ids=["no-cycle", "one-pose", "three-poses", "with-repeats", "rear-behind"],
 )
@@ -585,7 +586,7 @@ def test_a_seat_stop_is_stated_from_the_head_not_the_mark() -> None:
 
 @pytest.mark.parametrize("elevation", [0, 10])
 def test_position_gate_names_the_behind_pose_without_changing_the_action_body(elevation):
-    request = ac.request_for_preset(mp.run_preset("rear/pair", "rear_behind"), candidates=("rear-candidate",))
+    request = ac.request_for_preset(mp.run_preset("rear/pair", poses=FRONT_AND_BEHIND_POSES), candidates=("rear-candidate",))
     front, behind = ac.resolve_request(request)
     gate = PositionGate()
     actions = [gate.invitation(SimpleNamespace(screen={**capture_plan.position_screen_keys(stop.prompt),
