@@ -22,7 +22,7 @@ from jasper.mics.input_presence import (
     voice_input_absent_marker_path,
     voice_parked_no_mic,
 )
-from jasper.cues.registry import (
+from jasper.voice.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
     VOICE_NOT_SET_UP_CUE_SLUG,
 )
@@ -232,7 +232,7 @@ def _parking_daemon(
     async def _boom() -> None:
         raise exc
 
-    from jasper.cues import park as cue_park
+    from jasper.voice.cues import park as cue_park
 
     spy = _ParkCues(cue_result)
     monkeypatch.setattr(daemon_main, "run", _boom)

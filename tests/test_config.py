@@ -45,7 +45,7 @@ def test_defaults_with_only_gemini_key(monkeypatch):
         "JASPER_DAILY_SPEND_CAP_USD",
         "JASPER_MIC_DEVICE", "JASPER_MANUAL_MIC_SOURCES",
         "JASPER_SPEAKER_NAME",
-        "JASPER_DEFAULT_LOCATION", "JASPER_WEATHER_LAT",
+        "JASPER_WEATHER_LAT",
         "JASPER_WEATHER_LON", "JASPER_WEATHER_DISPLAY_NAME",
         "JASPER_WEATHER_UNITS",
         "JASPER_SUBWAY_STATION_ID", "JASPER_SUBWAY_DEFAULT_DIRECTION",
@@ -101,7 +101,6 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     assert cfg.camilla_port == 1234
     assert cfg.vad_barge_in_threshold == 0.5
     assert cfg.spotify_device_name == "JTS"
-    assert cfg.weather_default_location == ""
     assert cfg.weather_default_lat is None
     assert cfg.weather_default_lon is None
     assert cfg.weather_default_display_name == ""

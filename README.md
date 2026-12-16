@@ -116,7 +116,8 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
   volume/             Speaker volume: percent-to-dB curve, persisted level, reconcile, handoff
   camilla/            CamillaDSP client, config apply and emit, fader owner, volume floor and ceiling
   measurement_window/ The measurement window, the control hold and the voice lease
-  voice/              Wake loop (wake → LLM → tools → TTS), its Config, provider adapters
+  voice/              Wake loop (wake → LLM → tools → TTS), its Config, provider adapters,
+                      cues/ (pre-rendered cues played when a wake would otherwise fail silently)
   tools/              LLM tool packs and the tool registry
   web/                Setup wizards (primitives in web/_common.py, shell in web/chrome.py)
   control/            jasper-control: /state, management and automation HTTP API, health
@@ -135,7 +136,6 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
   multiroom/          Speaker grouping (bonds): leader, followers, snapcast config
   grouping/           Grouping facts: config reader, snapcast FIFO path, member config, effective role
   transit/            Transit providers: registry, subway, bus, bike-share, geocoding
-  cues/               Pre-rendered audio cues played when a wake would otherwise fail silently
   peering/            Multi-speaker wake arbitration: one speaker answers
   usbsink/            USB gadget (UAC2) audio source and mic relay helpers
   accessories/        HID accessory bridge: volume knobs and remotes to HTTP calls

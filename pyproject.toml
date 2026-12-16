@@ -153,7 +153,7 @@ jasper-correction-web = "jasper.web.correction_setup:main"
 jasper-active-speaker = "jasper.cli.active_speaker:main"
 jts-tune = "jasper.cli.tune:main"
 jasper-output-topology-reset = "jasper.cli.output_topology_reset:main"
-jasper-cues = "jasper.cues.cli:main"
+jasper-cues = "jasper.voice.cues.cli:main"
 jasper-input = "jasper.accessories.bridge:main"
 jasper-accessory-reconcile = "jasper.accessories.reconcile:main"
 jasper-wiim-remote-ce = "jasper.accessories.wiim_remote_ce:main"
@@ -340,7 +340,6 @@ exhaustive = true
 # Not yet ranked.
 exhaustive_ignores = [
   "active_speaker",
-  "cues",
   "sound",
 ]
 

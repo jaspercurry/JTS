@@ -10,7 +10,7 @@ import asyncio
 import json
 from typing import Any
 
-from ...cues.manager import REASON_BUSY, REASON_UNKNOWN_SLUG
+from ...voice.cues.manager import REASON_BUSY, REASON_UNKNOWN_SLUG
 from jasper.platform.log_event import log_event
 from ...platform import wire
 from ...platform.uds import voice_socket_command

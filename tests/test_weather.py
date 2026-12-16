@@ -433,37 +433,6 @@ def _mock_transport(handler) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
-async def test_get_weather_uses_default_location_when_empty():
-    captured_geocode_query = []
-    captured_forecast_query = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "geocoding-api" in str(request.url):
-            captured_geocode_query.append(request.url.params["name"])
-            return httpx.Response(200, json={
-                "results": [{
-                    "name": "Toronto", "admin1": "Ontario",
-                    "latitude": 43.7, "longitude": -79.4,
-                }],
-            })
-        captured_forecast_query.append(dict(request.url.params))
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=18.5, cur_code=2,
-            today_high=22, today_low=14, today_code=2, today_prob=10,
-        ))
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_location="Toronto", units="celsius", http=http)
-    try:
-        result = await weather.get_weather()  # no location given
-        assert "error" not in result
-        assert result["location"] == "Toronto, Ontario"
-        assert captured_geocode_query == ["Toronto"]
-        assert "latitude" in captured_forecast_query[0]
-    finally:
-        await http.aclose()
-
-
 async def test_get_weather_uses_default_coordinates_without_geocoding():
     geocode_calls = 0
     captured_forecast_query = []
@@ -481,7 +450,6 @@ async def test_get_weather_uses_default_coordinates_without_geocoding():
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
     weather = WeatherClient(
-        default_location="11232",
         units="fahrenheit",
         default_lat=40.76,
         default_lon=-73.99,
@@ -515,7 +483,9 @@ async def test_get_weather_explicit_location_overrides_default():
         ))
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_location="Toronto", http=http)
+    weather = WeatherClient(
+        default_lat=43.7, default_lon=-79.4, default_name="Toronto", http=http,
+    )
     try:
         result = await weather.get_weather(location="Paris")
         assert result["location"] == "Paris, France"
@@ -623,7 +593,7 @@ async def test_get_weather_parses_spoken_location_qualifiers(
         ))
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_location="Toronto", http=http)
+    weather = WeatherClient(http=http)
     try:
         result = await weather.get_weather(location=query)
         assert "error" not in result
@@ -660,11 +630,10 @@ async def test_get_weather_caches_geocode():
         ))
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_location="Toronto", http=http)
+    weather = WeatherClient(http=http)
     try:
-        await weather.get_weather()
-        await weather.get_weather()
-        await weather.get_weather()
+        for _ in range(3):
+            await weather.get_weather(location="Toronto")
         # First call geocodes; subsequent calls hit cache.
         assert geocode_calls == 1
     finally:
@@ -672,7 +641,7 @@ async def test_get_weather_caches_geocode():
 
 
 async def test_get_weather_no_default_no_arg_returns_error():
-    weather = WeatherClient(default_location="", http=httpx.AsyncClient())
+    weather = WeatherClient(http=httpx.AsyncClient())
     try:
         result = await weather.get_weather()
         assert "error" in result
@@ -683,7 +652,6 @@ async def test_get_weather_no_default_no_arg_returns_error():
 
 async def test_get_weather_no_default_error_includes_setup_url():
     weather = WeatherClient(
-        default_location="",
         http=httpx.AsyncClient(),
         setup_url="jts4.local/assistant/weather/",
     )

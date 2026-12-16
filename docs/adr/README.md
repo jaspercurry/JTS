@@ -37,6 +37,7 @@ later records' Status lines too.
 | [0493](0493-the-measurement-window-is-its-own-package.md) | The measurement window is its own package: the window, the control hold and the voice lease are `jasper/measurement_window/` (`window`, `hold`, `voice_lease`), ranked one line above `platform`; `jasper/runtime/` is deleted | accepted; extends 0489 |
 | [0494](0494-a-package-init-file-holds-a-docstring-and-nothing-else.md) | A package init file holds a docstring and nothing else: no import, re-export, `__all__`, registry or function; a caller imports a name from its defining module; a registry is a `registry.py` module; exceptions by name: `cli/doctor/`, `turntable/vendor/` and the tuning engine | accepted; amends 0489 |
 | [0495](0495-the-leaf-grouping-facts-are-their-own-package.md) | The leaf grouping facts are their own package: the grouping config, the snapcast FIFO path, the member config and the effective role are `jasper/grouping/` (`config`, `snapfifo`, `member_config`, `effective_role`), ranked one line below `local_sources`; `jasper/multiroom/` keeps the feature | accepted; extends 0489 |
+| [0496](0496-the-cue-package-lives-inside-the-voice-package.md) | The cue package lives inside the voice package: `jasper/cues/` moves whole to `jasper/voice/cues/` (init holds a docstring only); the `cues`–`voice` package pair is gone; the `jasper-cues` command keeps its name; non-negotiable 6 names `jasper/voice/cues/registry.py` | accepted; extends 0489 |
 
 ### Deploy, install & system
 
