@@ -730,19 +730,14 @@ def _publish_fails_on(key: str, value: str) -> str:
     ("setup", "voice_mic"),
     [
         (_publish_fails_on("JASPER_AEC_CHIP_AEC_ENABLED", "0"), "Array"),
-        (
-            "runtime = importlib.import_module('jasper.aec.reconcile.runtime')\n"
-            "def fail(self):\n    raise OSError('restart failed')\n"
-            "runtime.Reconcile.restart_voice = fail\n",
-            "Array",
-        ),
         # The env file still names the bridge's socket, which nothing feeds:
         # a started voice would be deaf, so it stays down and the doctor fails it.
+        (_publish_fails_on("JASPER_AEC_CHIP_AEC_ENABLED", "1"), None),
         (_publish_fails_on("JASPER_MIC_DEVICE", "Array"), None),
     ],
-    ids=["publish", "restart_voice", "env_unwritable"],
+    ids=["fallback_legs", "chip_legs", "env_unwritable"],
 )
-def test_a_failed_direct_fallback_never_leaves_voice_parked_as_validating(
+def test_a_failed_chip_lane_never_leaves_voice_parked_as_validating(
     tmp_path: Path, setup: str, voice_mic: str | None,
 ) -> None:
     env_file = _stage(tmp_path, "Array", channels=6)

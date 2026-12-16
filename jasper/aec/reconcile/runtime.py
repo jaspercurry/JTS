@@ -280,21 +280,9 @@ class Reconcile:
     def fault(self, disposition: str) -> None:
         # A present mic never parks on a chip fault: it is captured directly,
         # with no echo cancel, under the fault record (ADR-0450).
-        try:
-            self.alignment(disposition)
-            self.log(f"event=aec_reconcile.chip_aec_fault disposition={disposition} mic={self.aec_mic}")
-            self.direct()
-        except Exception:  # noqa: BLE001 - re-raised below
-            # activate_chip stopped voice under the validating marker. Never end
-            # there; start voice only once its env names the mic, not the
-            # unfed bridge socket (non-negotiable 6, ADR-0340).
-            _unlink(self.absent_marker)
-            hears = self.values.get("JASPER_MIC_DEVICE") == self.aec_mic
-            if hears:
-                self.system("enable", "jasper-voice.service")
-                self.restart("jasper-voice.service", no_block=True)
-            self.log(f"event=aec_reconcile.direct_fallback_failed voice={'restarted' if hears else 'stopped'} mic={self.values.get('JASPER_MIC_DEVICE', '')}")
-            raise
+        self.alignment(disposition)
+        self.log(f"event=aec_reconcile.chip_aec_fault disposition={disposition} mic={self.aec_mic}")
+        self.direct()
 
     def direct(self) -> None:
         # No echo cancel: the alignment record already published says why (ADR-0450).
@@ -318,6 +306,21 @@ class Reconcile:
         self.alignment("checking")
         self.mark_absent("chip_aec_validating", "validating commissioned chip-AEC alignment")
         self.stop("jasper-voice.service", "jasper-aec-bridge.service")
+        try:
+            self.chip_lane()
+        except Exception:  # noqa: BLE001 - re-raised below
+            # Never end under the validating marker; start voice only once its
+            # env names the mic, not the unfed bridge socket (non-negotiable 6,
+            # ADR-0340).
+            _unlink(self.absent_marker)
+            voice = "stopped"
+            if self.values.get("JASPER_MIC_DEVICE") == self.aec_mic:
+                self.system("enable", "jasper-voice.service")
+                voice = "restarted" if self.restart("jasper-voice.service", no_block=True) else "restart_failed"
+            self.log(f"event=aec_reconcile.chip_lane_failed voice={voice} mic={self.values.get('JASPER_MIC_DEVICE', '')}")
+            raise
+
+    def chip_lane(self) -> None:
         self.write_legs("1")
         if not self.outputd_restart(strict=True):
             self.fault("reference_producer_down")
