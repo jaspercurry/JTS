@@ -10,7 +10,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -2783,51 +2782,36 @@ def test_measurement_exclusion_skips_the_registry_without_a_usb_card(
 
 
 @pytest.mark.parametrize(
-    ("lands_after_sec", "budget_sec", "state", "no_candidate_passes"),
-    [(0.5, 20.0, "settled", 0), (None, 0.3, "timeout", 1)],
-    ids=("stream0-lands-mid-pass", "stream0-never-lands"),
+    ("budget_sec", "state", "absent"),
+    [(20.0, "settled", False), (0.0, "timeout", True)],
+    ids=("stream0-lands-mid-wait", "stream0-never-lands"),
 )
 def test_a_card_still_registering_is_not_read_as_an_absent_mic(
-    tmp_path: Path,
-    lands_after_sec: float | None,
-    budget_sec: float,
-    state: str,
-    no_candidate_passes: int,
+    tmp_path: Path, budget_sec: float, state: str, absent: bool,
 ) -> None:
     """A card directory without a stream0 is mid-registration (udev fires on
     controlC* first), so the pass waits for it; only a card that never
-    registers is absent."""
+    registers is absent. The wait's first sleep lands stream0, so no case
+    races a clock."""
     _stage(tmp_path, "Array", channels=6)
     stream = tmp_path / "asound" / "Array" / "stream0"
     body = stream.read_text()
     stream.unlink()
-    timer = (
-        threading.Timer(lands_after_sec, lambda: stream.write_text(body))
-        if lands_after_sec is not None
-        else None
+    launcher = _package_launcher(
+        tmp_path / "settle-budget",
+        "import types, time\n"
+        f"observation.CARD_SETTLE_BUDGET_SEC = {budget_sec}\n"
+        f"land = lambda _s: open({str(stream)!r}, 'w').write({body!r})\n"
+        "observation.time = types.SimpleNamespace(monotonic=time.monotonic, sleep=land)\n",
     )
-    if timer:
-        timer.start()
-    try:
-        result = _run_reconcile(
-            tmp_path,
-            "--reason",
-            "test",
-            extra_env={"JASPER_MIC_PROFILE_PYTHON": str(_package_launcher(
-                tmp_path / "settle-budget",
-                f"observation.CARD_SETTLE_BUDGET_SEC = {budget_sec}\n",
-            ))},
-        )
-    finally:
-        if timer:
-            timer.cancel()
+    result = _run_reconcile(
+        tmp_path, "--reason", "test",
+        extra_env={"JASPER_MIC_PROFILE_PYTHON": str(launcher)},
+    )
 
     assert result.returncode == 0, result.stderr
     assert [
         d["state"]
         for d in stderr_events(result.stderr, "aec_reconcile.mic_card_registering")
     ] == [state]
-    assert (
-        len(stderr_events(result.stderr, "aec_reconcile.no_candidate_mic"))
-        == no_candidate_passes
-    )
+    assert _marker(tmp_path).exists() is absent

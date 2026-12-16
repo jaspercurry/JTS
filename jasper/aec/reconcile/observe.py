@@ -46,7 +46,7 @@ def _await_card_registration(cards: tuple[str, ...], asound_root: Path, log) -> 
             and not (asound_root / card / "stream0").is_file()
         ]
 
-    pending = registering()
+    pending = waited = registering()
     if not pending:
         return
     started = time.monotonic()
@@ -55,7 +55,7 @@ def _await_card_registration(cards: tuple[str, ...], asound_root: Path, log) -> 
         pending = registering()
     log(
         f"event=aec_reconcile.mic_card_registering cards={','.join(pending) or '-'} "
-        f"state={'timeout' if pending else 'settled'} "
+        f"state={'timeout' if pending else 'settled' if all((asound_root / c / 'stream0').is_file() for c in waited) else 'removed'} "
         f"waited_ms={int((time.monotonic() - started) * 1000)}"
     )
 
