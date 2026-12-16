@@ -394,90 +394,6 @@ EOF
     return 0
 }
 
-# Portable across macOS/Linux without getent (Linux-only) or dig (not
-# always installed): python3's socket.getaddrinfo ships on both. Prints
-# one IPv4 address per line, de-duplicated; prints nothing on any
-# resolution failure (unknown host, offline) — the Python side itself
-# exits 0 in that case. The `|| true` at the call site below still
-# matters: if python3 itself is missing, the command substitution fails
-# with a real "command not found" (127), and under `set -e` an unguarded
-# `var=$(...)` assignment would propagate that as a script-aborting
-# failure (verified by hand with a stubbed-missing python3; see PR body).
-resolve_pi_host_ipv4_addrs() {
-    python3 - "$PI_HOST" <<'PY' 2>/dev/null
-import socket
-import sys
-
-host = sys.argv[1]
-try:
-    infos = socket.getaddrinfo(host, None, socket.AF_INET)
-except OSError:
-    sys.exit(0)
-seen = set()
-for info in infos:
-    addr = info[4][0]
-    if addr not in seen:
-        seen.add(addr)
-        print(addr)
-PY
-}
-
-# USB-gadget-network deploy advisory (non-blocking, prints BEFORE rsync).
-# See _lib.sh's usb_gadget_management_cidrs/ipv4_in_cidr docstrings for the
-# "why" (issue #2340): a mid-install gadget rebuild can sever a deploy whose
-# own ssh session is riding ncm.usb0. Since the install runs as its own unit
-# (#4190) that costs poll reconnects, not the install.
-# Degrades to a quiet skip whenever the subnet or PI_HOST's address can't
-# be determined (a checkout missing deploy/usb-network/, offline, an
-# unresolvable hostname): the goal is to warn when we KNOW, never to guess
-# or fail a deploy over a DNS hiccup. When PI_HOST is a hostname with
-# multiple resolved addresses (a dual-homed mDNS name), this warns on the
-# first in-subnet match rather than trying to determine which one ssh
-# will actually pick — ssh resolves DNS internally with no introspection
-# hook, so "warn on any match, name which" is the honest simplest answer.
-warn_if_pi_host_on_gadget_network() {
-    local cidr cidrs matched="" matched_cidr="" addr addrs
-    cidrs="$(usb_gadget_management_cidrs)" || return 0
-    [[ -n "$cidrs" ]] || return 0
-
-    if is_ipv4_host "$PI_HOST"; then
-        while IFS= read -r cidr; do
-            [[ -z "$cidr" ]] && continue
-            if ipv4_in_cidr "$PI_HOST" "$cidr"; then
-                matched="$PI_HOST"
-                matched_cidr="$cidr"
-                break
-            fi
-        done <<< "$cidrs"
-    else
-        addrs="$(resolve_pi_host_ipv4_addrs)" || true
-        [[ -n "$addrs" ]] || return 0
-        while IFS= read -r addr; do
-            [[ -z "$addr" ]] && continue
-            while IFS= read -r cidr; do
-                [[ -z "$cidr" ]] && continue
-                if ipv4_in_cidr "$addr" "$cidr"; then
-                    matched="$addr"
-                    matched_cidr="$cidr"
-                    break 2
-                fi
-            done <<< "$cidrs"
-        done <<< "$addrs"
-    fi
-
-    [[ -n "$matched" ]] || return 0
-
-    printf '%s\n' "─────────────────────────────────────────────────────────────
- ⚠ ${PI_HOST} resolves to ${matched}, inside the USB gadget
-   management allocation (${matched_cidr}).
-   If the gadget's composition changes mid-install, this deploy's own
-   link drops (#2340); the install keeps running as its own unit and
-   this reconnects (event=deploy.install_poll_reconnect). To avoid the gap,
-   deploy over the Wi-Fi/LAN address instead:
-     PI_HOST=<pi-lan-hostname-or-ip> bash scripts/deploy-to-pi.sh
-─────────────────────────────────────────────────────────────" >&2
-}
-
 mark_airplay_health_maintenance() {
     local ttl_sec="$1"
     local marker_command
@@ -776,13 +692,6 @@ echo "    sha:    ${SHA}${DIRTY} (${SHA_FULL})"
 echo "    remote: ${REMOTE_REPO_DIR}"
 if [[ -n "$HOSTNAME_FOR_INSTALL" ]]; then
     echo "    speaker hostname: ${HOSTNAME_FOR_INSTALL}"
-fi
-
-if [[ "${SKIP_INSTALL:-}" != "1" ]]; then
-    # USB-gadget-network advisory — before rsync, before sudo/ssh preflight,
-    # since it only needs PI_HOST resolution. See warn_if_pi_host_on_gadget_network
-    # above for the "why" (issue #2340).
-    warn_if_pi_host_on_gadget_network
 fi
 
 preflight_sudo
