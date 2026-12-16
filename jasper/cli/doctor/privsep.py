@@ -466,8 +466,8 @@ def _check_daemon(unit: str) -> CheckResult:
     return _classify_readable_inputs(label, spec.paths, uid, gids, user)
 
 
-# skipped < ok < warn: a unit skipped (not installed for this profile, runs
-# as root, systemctl unavailable, ...) must never outrank an actual warn, nor
+# skipped < ok < warn: a unit skipped (not installed for this profile,
+# systemctl unavailable, ...) must never outrank an actual warn, nor
 # stop the row from being ok when nothing else is wrong.
 _STATUS_RANK: dict[str, int] = {"skipped": 0, "ok": 1, "warn": 2, "fail": 3}
 
