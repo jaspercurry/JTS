@@ -188,11 +188,9 @@ class _FakeHandler:
 
 
 def _bind(HandlerClass, path, *, body: bytes = b"", cookie: str = ""):
-    """Return a _FakeHandler with the real do_GET/do_POST bound to it."""
-    fake = _FakeHandler(path, body=body, cookie=cookie)
-    for attr in ("do_GET", "do_POST"):
-        setattr(fake, attr, getattr(HandlerClass, attr).__get__(fake, HandlerClass))
-    return fake
+    """A _FakeHandler that dispatches through the real page handler class."""
+    bound = type("_BoundFake", (_FakeHandler, HandlerClass), {})
+    return bound(path, body=body, cookie=cookie)
 
 
 def _make_bound_handler(cfg, path, *, body: bytes = b"", cookie: str = ""):
