@@ -331,21 +331,14 @@ def _systemctl_available() -> bool:
 
 
 def _resolve_unit(unit: str) -> _Identity | None:
-    """``_Identity`` for a running NON-root ``unit``, or ``None`` to skip it (not
-    installed / runs as root / user unresolvable / a transient systemctl miss).
-
-    A root unit resolves to ``None`` deliberately: as a member it reads
-    everything anyway, and as a non-member it is root — root reading a secret
-    is not the compartment leak this guards.
-    """
+    """``_Identity`` for a running ``unit``, or ``None`` to skip it (not
+    installed / user unresolvable / a transient systemctl miss)."""
     info = privsep.unit_runtime_identity(unit)
     if info is None:
         return None
     if info.get("LoadState", "") in ("not-found", "masked"):
         return None
     user = info.get("User", "").strip()
-    if user in ("", "root"):
-        return None
     resolved = privsep.resolve_identity(
         user,
         info.get("Group", "").strip() or "jasper",

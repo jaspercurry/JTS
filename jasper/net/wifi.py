@@ -548,7 +548,9 @@ def _read_scan_repair_state() -> dict[str, Any]:
     return read_json_mapping(wifi_scan_repair.DEFAULT_STATE_PATH) or {}
 
 
-def _root_scan_repair_result(iface: str) -> dict[str, Any]:
+def _repair_scan_suppression(iface: str) -> dict[str, Any]:
+    """Start the root scan-repair unit (``jasper.net.wifi_scan_repair``) and
+    read its verdict from the helper's state file."""
     started_at = time.time()
     resp = manage_units(
         _SCAN_REPAIR_UNIT,
@@ -588,13 +590,6 @@ def _root_scan_repair_result(iface: str) -> dict[str, Any]:
         result["reason"] = "cooldown"
         result["cooldownRemaining"] = round(remaining, 3)
     return result
-
-
-def _repair_scan_suppression(iface: str) -> dict[str, Any]:
-    """Run the bounded scan repair directly as root or via the root helper."""
-    if os.geteuid() == 0:
-        return wifi_scan_repair.maybe_repair_scan_suppression(iface).to_dict()
-    return _root_scan_repair_result(iface)
 
 
 def scan_networks_report(*, allow_repair: bool = True) -> dict[str, Any]:
