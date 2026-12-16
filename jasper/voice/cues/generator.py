@@ -403,7 +403,7 @@ class ChimeTTSGenerator:
     """Provider-free fallback: a short deterministic chime, not speech.
 
     Used only when no provider backend can be built at all —
-    `jasper.cues.factory.build_env_cue_manager` reaches for this when
+    `jasper.voice.cues.factory.build_env_cue_manager` reaches for this when
     `JASPER_VOICE_PROVIDER` is unset (or its key is missing), which is
     otherwise the one way a genuinely fresh box has no audio at all for
     its park cues (AGENTS.md non-negotiable 6, issue #4814). Once a
