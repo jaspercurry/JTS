@@ -4,12 +4,9 @@
 
 """The renderer-neutral frequency view, shared with the JTS web page.
 
-* ``frequency <source-a> [<source-b>]`` — the renderer-neutral frequency view
-  shared with the JTS web page. A source may be a banked round, a session
-  bundle, or a JSON measurement/analysis document. A round's or a bundle's
-  curves carry the set and selection its run manifest gives them. A banked
-  round reads the view its bank filed, and the view never writes over a file
-  it read.
+A source may be a banked round, a session bundle, or a JSON measurement or
+analysis document. A banked round reads the view its bank filed, and the view
+never writes over a file it read.
 """
 
 from __future__ import annotations

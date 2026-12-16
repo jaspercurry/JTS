@@ -51,7 +51,6 @@ ARM_MODULES_THAT_MUST_EXIST: tuple[str, ...] = (
 
 
 def _imported_names(path: Path) -> list[tuple[int, str]]:
-    """Every module name this file imports, absolute and relative alike."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     package = list(path.relative_to(REPO_ROOT).parts[:-1])
     names: list[tuple[int, str]] = []

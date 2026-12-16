@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.dsp_control.fanin_coupling import resolve_ring_wire
-from jasper.audio_control.ring_assets import ring_conf_wire_report
-from jasper.dsp_control.ring_conf import (
+from jasper.route.ring_wire import resolve_ring_wire
+from jasper.route.ring_assets import ring_conf_wire_report
+from jasper.fanin.ring_conf import (
     RING_ACTIVE_CONF_PCM,
     render_ring_conf_wire,
     ring_conf_channels,
@@ -29,7 +29,7 @@ from jasper.active_speaker.output_contract import (
 from jasper.active_speaker.output_contract import flat_graph_program_dest_map
 from jasper.active_speaker.runtime_contract import classify_camilla_graph
 from jasper.sound.flat_verifier import _flat_hard_muted_outputs
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.sound.camilla_yaml import (
     FlatChannelPlan,
     emit_flat_outputd_cutover_config,
@@ -255,25 +255,11 @@ def test_a_passive_composite_still_resolves_no_ring_at_all():
 # --- 1c: the composite LatencyFloor -----------------------------------------
 
 
-def test_composite_floor_period_equals_ring_slot_with_its_reason():
-    """The period pin, WITH the reason, so it fails if either number moves."""
-    from jasper.audio_hardware.dac import latency_floor_for
-    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
-
-    floor = latency_floor_for("dual_apple_usb_c_dac_4ch")
-    assert floor is not None, "the composite must DECLARE a floor or nothing renders"
-    assert floor.outputd_period_frames == RING_SLOT_FRAMES
-    assert RING_SLOT_FRAMES == 128, (
-        "the reason this equality matters is that the ring slot is 128; if the "
-        "slot moved, re-derive the composite floor rather than re-pinning this"
-    )
-
-
 def test_composite_floor_equals_its_children():
     """Both children ARE the Apple dongle, so the composite's floor is the
     measured Apple floor — the same silicon at the same rate, twice. A different
     number here would claim a timing property no dongle was measured at."""
-    from jasper.audio_hardware.dac import (
+    from jasper.output.dac import (
         DUAL_APPLE_USB_C_DAC_4CH,
         latency_floor_for,
     )
@@ -343,7 +329,7 @@ def test_active_emit_devices_needs_no_composite_change():
     from jasper.active_speaker.camilla_yaml.devices import ActiveEmitDevices
 
     assert "channels" not in {f.name for f in dataclasses.fields(ActiveEmitDevices)}
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
     for device in (RING_ACTIVE_PLAYBACK_DEVICE, "hw:CARD=Lab,DEV=0"):
         assert active_emit_devices(
@@ -358,7 +344,8 @@ def test_the_unattended_pass_refuses_a_composite_carrying_neither_proven_arm(
     monkeypatch, tmp_path
 ):
     """D5's rule, mechanically: landing 1b-1e ENABLES arming and ARMS NOTHING."""
-    from jasper.fanin import converge, ring_readiness
+    from jasper.control import fanin_converge as converge
+    from jasper.route import ring_readiness
 
     gate_names = [name for name, _ in converge._ring_gates()]
     assert "ring_roleful_unattended" in gate_names
@@ -369,7 +356,7 @@ def test_the_unattended_pass_refuses_a_composite_carrying_neither_proven_arm(
     )
     monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "absent.yml"))
     monkeypatch.setattr(
-        "jasper.audio_routes.output_topology_store.load_output_topology_strict", _composite_active_2way
+        "jasper.output.topology_store.load_output_topology_strict", _composite_active_2way
     )
     ok, detail = ring_readiness.ring_roleful_unattended_ready()
     assert ok is False

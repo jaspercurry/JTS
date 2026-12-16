@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test scripts/_lib.sh deploy-direction helpers — the downgrade guard."""
 from __future__ import annotations
 
 import os
@@ -372,7 +371,6 @@ def test_default_main_ref_is_origin_main(main_history):
 
 @pytest.fixture
 def deploy_history(tmp_path):
-    """Linear repo A -> B -> C on main, with origin/main pinned at tip C."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")

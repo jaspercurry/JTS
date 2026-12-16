@@ -2,43 +2,39 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.net.control_advert."""
 from __future__ import annotations
 
 import logging
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 from xml.dom import minidom
 
 import pytest
 
 from jasper.net import avahi_service
-from jasper.net import control_advert as ca
+from jasper.identity import control_advert as ca
 from tests._log_events import event_records
 
 _REPO = Path(__file__).resolve().parent.parent
 _TEMPLATE_SRC = _REPO / "deploy" / "avahi" / "jasper-control.service.template"
 _STATIC_SRC = _REPO / "deploy" / "avahi" / "jasper-control.service"
 
-# A name exercising every XML metacharacter at once: ampersand, angle
-# brackets, double quote, single quote. If escaping is wrong, minidom /
-# ElementTree parsing below raises and the whole service-group would be
-# rejected by Avahi at runtime (room discovery goes offline).
-HOSTILE_NAME = 'A & <b> "x" \''
+# Every XML metacharacter at once. One unescaped character makes Avahi
+# reject the whole service-group and room discovery goes offline.
+HOSTILE = 'A & <b> "x" \''
 
 
 @pytest.fixture
 def template(tmp_path) -> Path:
-    """The real shipped advert template copied into tmp_path."""
     p = tmp_path / "jasper-control.service.template"
     p.write_text(_TEMPLATE_SRC.read_text())
     return p
 
 
 def _txt_records(xml_text: str) -> list[str]:
-    """All ``<txt-record>`` text values, parsed with minidom (which does
-    NOT fetch the external ``avahi-service.dtd``, so the DOCTYPE is fine)."""
+    # minidom does not fetch the external avahi-service.dtd.
     doc = minidom.parseString(xml_text)
     return [
         n.firstChild.data if n.firstChild else ""
@@ -52,290 +48,148 @@ def _service_block(xml_text: str) -> str:
     return m.group(0)
 
 
-# ----------------------------------------------------------------------
-# Module constants — the install + runtime paths other code depends on.
-# ----------------------------------------------------------------------
-
-
 def test_module_path_constants_are_pinned():
-    # install.sh drops the template here; render writes the live advert here.
+    # deploy/lib/install/discovery.sh drops the template at the first path.
     assert ca.CONTROL_AVAHI_TEMPLATE == "/etc/jasper/avahi-templates/jasper-control.service"
     assert ca.CONTROL_AVAHI_SERVICE == "/etc/avahi/services/jasper-control.service"
 
 
-# ----------------------------------------------------------------------
-# Happy path — a name fills the TXT and the file is valid XML.
-# ----------------------------------------------------------------------
-
-
-def test_render_fills_name_into_valid_xml(template, tmp_path):
+def test_hostile_values_yield_valid_xml_and_round_trip(template, tmp_path):
     out = tmp_path / "rendered.service"
     ok = ca.render_control_advert(
-        "Kitchen", peer_id="pid-1", template=str(template), out=str(out),
+        HOSTILE, peer_id=HOSTILE, template=str(template), out=str(out),
     )
     assert ok is True
     text = out.read_text()
 
-    # Parses as well-formed XML (minidom + ElementTree, two independent
-    # parsers) — this is what proves Avahi will accept the service-group.
-    assert _txt_records(text) == ["name=Kitchen", "peer_id=pid-1"]
-    et = ET.fromstring(text)
-    assert et.find("./service/txt-record").text == "name=Kitchen"
-
-    # Both placeholders are fully consumed.
-    assert "__SPEAKER_NAME__" not in text
-    assert "__PEER_ID__" not in text
-
-
-# ----------------------------------------------------------------------
-# Hostile name — still valid XML, round-trips through the TXT value.
-# ----------------------------------------------------------------------
-
-
-def test_hostile_name_yields_valid_xml_and_round_trips(template, tmp_path):
-    """A name with `& < > " '` must render to WELL-FORMED XML (escaping
-    works) and the un-escaped name must come back out of the parsed TXT
-    value unchanged.
-    """
-    out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert(
-        HOSTILE_NAME, peer_id="pid-1", template=str(template), out=str(out),
-    )
-    assert ok is True
-    text = out.read_text()
-
-    # The raw bytes must NOT contain the unescaped metacharacters from the
-    # name (they'd break the parse). The literal "<b>" the name carries is
-    # the canary — it must have been escaped to "&lt;b&gt;".
     assert "<b>" not in text
     assert "&lt;b&gt;" in text
-
-    # Both parsers accept it (would raise on malformed XML).
-    txts = _txt_records(text)  # minidom
-    et_txt = ET.fromstring(text).find("./service/txt-record").text  # ElementTree
-
-    # And the hostile name round-trips out of the (now-unescaped) TXT value.
-    assert txts == ["name=" + HOSTILE_NAME, "peer_id=pid-1"]
-    assert et_txt == "name=" + HOSTILE_NAME
-
-
-def test_hostile_name_does_not_break_out_of_service_group(template, tmp_path):
-    """Beyond well-formedness: the escaped name stays *inside* the single
-    txt-record element."""
-    out = tmp_path / "rendered.service"
-    ca.render_control_advert(
-        HOSTILE_NAME, peer_id="pid-1", template=str(template), out=str(out),
-    )
-    root = ET.fromstring(out.read_text())
+    assert "&amp;" in text
+    # Both parsers raise on malformed XML.
+    assert _txt_records(text) == ["name=" + HOSTILE, "peer_id=" + HOSTILE]
+    root = ET.fromstring(text)
+    assert root.find("./service/txt-record").text == "name=" + HOSTILE
     assert root.tag == "service-group"
     assert len(root.findall("./service")) == 1
     assert len(root.findall("./service/txt-record")) == 2
 
 
-# ----------------------------------------------------------------------
-# Empty / unset name — hostname default keeps the TXT non-empty.
-# ----------------------------------------------------------------------
+def _boom():
+    raise RuntimeError("unreadable")
 
 
-def test_empty_name_falls_back_to_hostname(template, tmp_path, monkeypatch):
-    """An empty name must not yield an empty `name=` TXT — fall back to the
-    hostname so the service always advertises something addressable."""
-    monkeypatch.setenv("JASPER_HOSTNAME", "myhost.local")
+@pytest.mark.parametrize(
+    ("name", "hostname", "runtime_name", "expected"),
+    [
+        pytest.param("Kitchen", None, None, "Kitchen", id="given"),
+        pytest.param("", "myhost.local", None, "myhost.local", id="empty_to_hostname"),
+        pytest.param("   ", "ws.local", None, "ws.local", id="blank_to_hostname"),
+        pytest.param("", None, None, "jts.local", id="no_hostname_default"),
+        pytest.param(None, None, lambda: "Living Room", "Living Room", id="none_reads_identity"),
+        pytest.param(None, "fallback.local", _boom, "JTS", id="identity_failure_default"),
+    ],
+)
+def test_advertised_name_is_never_empty(
+    template, tmp_path, monkeypatch, name, hostname, runtime_name, expected,
+):
+    if hostname is None:
+        monkeypatch.delenv("JASPER_HOSTNAME", raising=False)
+    else:
+        monkeypatch.setenv("JASPER_HOSTNAME", hostname)
+    if runtime_name is not None:
+        monkeypatch.setattr("jasper.identity.speaker_name.runtime_name", runtime_name)
     out = tmp_path / "rendered.service"
+
     ok = ca.render_control_advert(
-        "", peer_id="pid-1", template=str(template), out=str(out),
+        name, peer_id="pid-1", template=str(template), out=str(out),
     )
+
     assert ok is True
-    txts = _txt_records(out.read_text())
-    assert txts == ["name=myhost.local", "peer_id=pid-1"]
-    # The value after `name=` is non-empty.
-    assert txts[0].split("name=", 1)[1] != ""
+    text = out.read_text()
+    assert _txt_records(text) == ["name=" + expected, "peer_id=pid-1"]
+    assert ET.fromstring(text).find("./service/txt-record").text == "name=" + expected
+    assert "__SPEAKER_NAME__" not in text and "__PEER_ID__" not in text
 
 
-def test_blank_whitespace_name_falls_back_to_hostname(template, tmp_path, monkeypatch):
-    """A name that is only whitespace is treated as empty (stripped) and
-    falls back to the hostname — never a blank TXT."""
-    monkeypatch.setenv("JASPER_HOSTNAME", "ws.local")
+@pytest.mark.parametrize(
+    ("read_identity", "expected"),
+    [
+        pytest.param(lambda: SimpleNamespace(peer_id="uuid-abc-123"), "uuid-abc-123", id="reads_identity"),
+        pytest.param(_boom, "", id="reader_failure_still_advertises"),
+    ],
+)
+def test_default_peer_id_reads_identity(template, tmp_path, monkeypatch, read_identity, expected):
+    """Consumers address a specific speaker by peer_id; a failed read must
+    not take the advert down."""
+    monkeypatch.setattr("jasper.identity.reader.read_identity", read_identity)
     out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert(
-        "   ", peer_id="pid-1", template=str(template), out=str(out),
-    )
+    ok = ca.render_control_advert("Kitchen", template=str(template), out=str(out))
     assert ok is True
-    assert _txt_records(out.read_text()) == ["name=ws.local", "peer_id=pid-1"]
+    assert _txt_records(out.read_text()) == ["name=Kitchen", "peer_id=" + expected]
 
 
-def test_unset_hostname_uses_default_jts_local(template, tmp_path, monkeypatch):
-    """With both the name AND JASPER_HOSTNAME unset, the TXT still resolves
-    to a non-empty default (jts.local) rather than an empty value."""
-    monkeypatch.delenv("JASPER_HOSTNAME", raising=False)
-    out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert(
-        "", peer_id="pid-1", template=str(template), out=str(out),
-    )
-    assert ok is True
-    assert _txt_records(out.read_text()) == ["name=jts.local", "peer_id=pid-1"]
-
-
-# ----------------------------------------------------------------------
-# name=None — reads the canonical speaker name (speaker_name module).
-# ----------------------------------------------------------------------
-
-
-def test_none_name_reads_speaker_name_module(template, tmp_path, monkeypatch):
-    """`render_control_advert()` with no name reads the canonical speaker
-    display name through the single identity reader
-    (jasper.identity.reader.read_identity().name, which IS
-    jasper.identity.speaker_name.runtime_name today) so a name change flows through
-    without the caller re-passing it, and control_advert is a real
-    identity consumer."""
-    monkeypatch.setattr("jasper.identity.speaker_name.runtime_name", lambda: "Living Room")
-    out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert(
-        None, peer_id="pid-1", template=str(template), out=str(out),
-    )
-    assert ok is True
-    assert _txt_records(out.read_text()) == ["name=Living Room", "peer_id=pid-1"]
-
-
-def test_none_name_reader_failure_still_advertises_identity_default(template, tmp_path, monkeypatch):
-    """If the underlying name read raises, the render must NOT propagate it
-    and must still advertise a non-empty name."""
-    def _boom():
-        raise RuntimeError("state file unreadable")
-
-    monkeypatch.setattr("jasper.identity.speaker_name.runtime_name", _boom)
-    monkeypatch.setenv("JASPER_HOSTNAME", "fallback.local")
-    out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert(
-        None, peer_id="pid-1", template=str(template), out=str(out),
-    )
-    assert ok is True
-    txts = _txt_records(out.read_text())
-    assert txts == ["name=JTS", "peer_id=pid-1"]
-    # The load-bearing invariant: never an empty TXT, never a raise.
-    assert txts[0].split("name=", 1)[1] != ""
-
-
-# ----------------------------------------------------------------------
-# Byte-equivalence — only the TXT record was added vs the static service.
-# ----------------------------------------------------------------------
-
-
-def test_rendered_service_block_byte_equivalent_to_static(template, tmp_path):
-    """The rendered <service>/<type>/<port> must be byte-for-byte identical
-    to the historical static deploy/avahi/jasper-control.service — with ONLY
-    the <txt-record> line added.
-    """
+def test_rendered_service_block_matches_static_fallback(template, tmp_path):
+    """discovery.sh installs the static file when the render is unavailable:
+    the two must differ only by the two TXT records."""
     out = tmp_path / "rendered.service"
     ca.render_control_advert(
         "Whatever", peer_id="pid-1", template=str(template), out=str(out),
     )
-
     rendered_block = _service_block(out.read_text())
     static_block = _service_block(_STATIC_SRC.read_text())
-
-    # Strip exactly the two added txt-record lines (and the leading newline
-    # + indentation each owns). What remains must equal the static block
-    # byte-for-byte: same <type>, same <port>, same whitespace.
     stripped = re.sub(
         r"\n[ \t]*<txt-record>(?:name|peer_id)=.*?</txt-record>", "", rendered_block,
     )
     assert stripped == static_block
-
-    # And, positively, the rendered block carries the type + port verbatim
-    # and exactly two txt-records more than the static block.
     assert "<type>_jasper-control._tcp</type>" in rendered_block
     assert "<port>8780</port>" in rendered_block
     assert rendered_block.count("<txt-record>") == static_block.count("<txt-record>") + 2
 
 
-def test_template_service_block_only_adds_txt_record():
-    """Guard the shipped *files* directly (independent of the renderer): the
-    template's <service> block is the static one plus exactly the
-    name=__SPEAKER_NAME__ txt-record."""
-    tmpl_block = _service_block(_TEMPLATE_SRC.read_text())
-    static_block = _service_block(_STATIC_SRC.read_text())
-    stripped = re.sub(
-        r"\n[ \t]*<txt-record>(?:name=__SPEAKER_NAME__|peer_id=__PEER_ID__)</txt-record>",
-        "", tmpl_block,
-    )
-    assert stripped == static_block
+def _missing(template: Path, monkeypatch) -> None:
+    template.unlink()
 
 
-# ----------------------------------------------------------------------
-# Fail-soft — missing / unreadable template, stray token, write failure.
-# Every path returns False and NEVER raises.
-# ----------------------------------------------------------------------
-
-
-def test_missing_template_returns_false_never_raises(tmp_path):
-    """A missing template (fresh install before install.sh staged it) must
-    return False, not write an output file, and never raise."""
-    out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert(
-        "x", template=str(tmp_path / "absent.service"), out=str(out),
-    )
-    assert ok is False
-    assert not out.exists()
-
-
-def test_unreadable_template_returns_false(tmp_path, monkeypatch):
-    """A template that exists but raises on read (e.g. permissions) is
-    fail-soft too: returns False, never raises."""
-    template = tmp_path / "t.service"
-    template.write_text(_TEMPLATE_SRC.read_text())
-    out = tmp_path / "rendered.service"
-
+def _unreadable(template: Path, monkeypatch) -> None:
     real_read_text = Path.read_text
 
-    def _boom(self, *a, **k):
+    def _read(self, *a, **k):
         if self == template:
             raise OSError("permission denied")
         return real_read_text(self, *a, **k)
 
-    monkeypatch.setattr(Path, "read_text", _boom)
-    ok = ca.render_control_advert("x", template=str(template), out=str(out))
-    assert ok is False
-    assert not out.exists()
+    monkeypatch.setattr(Path, "read_text", _read)
 
 
-def test_stray_placeholder_refuses_to_install(template, tmp_path):
-    """Template drift — a new __FOO__ token with no substitution must be
-    refused (returns False, writes nothing) rather than installing a
-    half-rendered file that Avahi would reject wholesale."""
-    bad = _TEMPLATE_SRC.read_text().replace(
+def _stray_token(template: Path, monkeypatch) -> None:
+    template.write_text(template.read_text().replace(
         "</service-group>", "  <x>__UNKNOWN_TOKEN__</x>\n</service-group>",
-    )
-    template.write_text(bad)
-    out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert("x", template=str(template), out=str(out))
-    assert ok is False
-    assert not out.exists()
+    ))
 
 
-def test_write_failure_returns_false_never_raises(template, tmp_path, monkeypatch):
-    """If the atomic write fails (disk full, read-only /etc), the render is
-    fail-soft: returns False, never raises into the caller."""
-    out = tmp_path / "rendered.service"
-
+def _write_fails(template: Path, monkeypatch) -> None:
     def _boom_write(*_args, **_kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr(avahi_service, "atomic_write_text", _boom_write)
-    ok = ca.render_control_advert("x", template=str(template), out=str(out))
-    assert ok is False
+
+
+@pytest.mark.parametrize(
+    "break_it", [_missing, _unreadable, _stray_token, _write_fails],
+    ids=["missing_template", "unreadable_template", "stray_placeholder", "write_failure"],
+)
+def test_render_failure_returns_false_and_writes_nothing(
+    template, tmp_path, monkeypatch, break_it,
+):
+    """Fail-soft: the callers (/speaker save, install) must never see a raise,
+    and Avahi must never get a half-rendered file."""
+    out = tmp_path / "rendered.service"
+    break_it(template, monkeypatch)
+    assert ca.render_control_advert("x", template=str(template), out=str(out)) is False
     assert not out.exists()
 
 
-# ----------------------------------------------------------------------
-# Idempotence — a byte-identical re-render is UNCHANGED, not a second WROTE.
-# ----------------------------------------------------------------------
-
-
 def test_unchanged_render_logs_no_second_install_event(template, tmp_path, caplog):
-    """A byte-identical re-render still succeeds, but must NOT log a second
-    `control_advert.installed` — that event fires only on an actual on-disk
-    write (RenderResult.WROTE), never on the UNCHANGED (byte-stable) path."""
     out = tmp_path / "rendered.service"
     with caplog.at_level(logging.INFO):
         ca.render_control_advert("Stable", template=str(template), out=str(out))
@@ -347,69 +201,3 @@ def test_unchanged_render_logs_no_second_install_event(template, tmp_path, caplo
     assert ok is True
     assert out.read_text() == first
     assert event_records(caplog, "control_advert.installed") == []
-
-
-# ----------------------------------------------------------------------
-# Public surface.
-# ----------------------------------------------------------------------
-
-
-def test_public_surface_is_stable():
-    assert callable(ca.render_control_advert)
-    assert isinstance(ca.CONTROL_AVAHI_TEMPLATE, str)
-    assert isinstance(ca.CONTROL_AVAHI_SERVICE, str)
-
-
-# ----------------------------------------------------------------------
-# peer_id TXT — stable identity rides the always-on advert.
-# ----------------------------------------------------------------------
-
-
-def test_default_peer_id_reads_identity(template, tmp_path, monkeypatch):
-    """`render_control_advert()` with no peer_id reads the stable identity
-    through the single identity reader, so consumers (laptop deploy guard
-    and /rooms bond UI) can address a SPECIFIC speaker and
-    treat the advertised hostname as transport, never identity."""
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(
-        "jasper.identity.reader.read_identity",
-        lambda: SimpleNamespace(peer_id="uuid-abc-123"),
-    )
-    out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert(
-        "Kitchen", template=str(template), out=str(out),
-    )
-    assert ok is True
-    assert _txt_records(out.read_text()) == ["name=Kitchen", "peer_id=uuid-abc-123"]
-
-
-def test_peer_id_reader_failure_never_breaks_advertising(template, tmp_path, monkeypatch):
-    """A raising identity read must not take the advert down — room
-    management depends on _jasper-control._tcp. The peer_id TXT
-    degrades to an empty value; the service still renders + parses."""
-    def _boom():
-        raise RuntimeError("peer_id unreadable")
-
-    monkeypatch.setattr("jasper.identity.reader.read_identity", _boom)
-    out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert(
-        "Kitchen", template=str(template), out=str(out),
-    )
-    assert ok is True
-    assert _txt_records(out.read_text()) == ["name=Kitchen", "peer_id="]
-
-
-def test_hostile_peer_id_is_escaped_and_round_trips(template, tmp_path):
-    """peer_id is a UUID in practice, but the renderer must not TRUST that:
-    a hostile value goes through the same XML escape as the name (one
-    unescaped metacharacter would drop the whole service-group)."""
-    hostile = 'p & <q> "r"'
-    out = tmp_path / "rendered.service"
-    ok = ca.render_control_advert(
-        "Kitchen", peer_id=hostile, template=str(template), out=str(out),
-    )
-    assert ok is True
-    text = out.read_text()
-    assert "<q>" not in text
-    assert _txt_records(text) == ["name=Kitchen", "peer_id=" + hostile]

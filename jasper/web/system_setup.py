@@ -4,25 +4,12 @@
 
 """Status dashboard at /system/ (System) and /system/audio/ (Audio).
 
-Read-only(ish) view of what the speaker is doing — RAM/CPU/temp/disk
-with 60-min sparklines, software version, network + renderer state,
-and a few action buttons (restart voice / audio / reboot, run
-diagnostics). Voice spend status and cap settings live on /assistant/voice/.
+Data and mutations are proxied to jasper-control (127.0.0.1:8780); this module
+renders the page shell and proxies the JSON. Polling is client-side (fetch
+/data.json every 5 s) from the ES modules under /assets/system-status/js/.
 
-Data and mutations are proxied to jasper-control.
-
-Wake detection lives on /assistant/wake/ — the model picker, the AEC + per-leg
-toggles, and the sensitivity slider all share that page now since they
-share a restart cycle. /system/ carries no AEC controls; its Software card
-shows the build, the uptime and the voice provider.
-
-This wizard's job is to render the page shell and proxy the JSON. The UI
-itself is the canonical design system: `canonical_page()` emits the shared
-/assets/app.css link + CSRF meta + icon sprite, and the page's behaviour
-lives in static ES modules under /assets/system-status/js/ (served +
-revalidated by nginx). Polling is client-side (fetch /data.json every 5 s);
-the server keeps a thin proxy connection to jasper-control on
-127.0.0.1:8780.
+Wake detection and AEC controls live on /assistant/wake/; voice spend status
+and cap settings on /assistant/voice/. /system/ carries no AEC controls.
 
 Hosted by jasper-web (`jasper/web/__main__.py`); its idle exit and cold
 start apply.

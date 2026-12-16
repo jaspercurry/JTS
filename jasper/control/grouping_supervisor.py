@@ -4,56 +4,21 @@
 
 """Runtime liveness supervisor for a bonded multiroom member.
 
-The grouping reconciler converges a bond at RECONCILE TIME (boot,
-wizard save, deploy). This supervisor closes the runtime gap between
-reconciles: both silence classes below can leave every systemd unit green:
-
-  1. **Round-trip starvation.** The member's snapclient stops feeding
-     the dac-content return ring (process gone, wedged, or the
-     dac_content lane never armed because a reconcile failed).
-     outputd's per-period fallback keeps the DAC fed with silence —
-     correct for a transient, but a SUSTAINED fallback means the
-     speaker plays no music indefinitely (inv-B). Detection: outputd's
-     STATUS `dac_content.serving_fifo`. Repair: kick the reconciler —
-     the designed convergence engine (units, env, camilla config,
-     stream binding) — rate-limited so a non-converging failure makes
-     bounded noise instead of a restart storm.
-
-  2. **Binding drift** (leader only). Snapcast PERSISTS group→stream
-     bindings in server.json, and any snapcast app on the LAN can
-     rebind a group at runtime; a group bound elsewhere receives no
-     chunks while snapclient faithfully plays the silence. The
-     reconciler pins bindings at reconcile time;
-     `ensure_groups_on_stream` re-run on every poll makes that pin
-     continuous. The pin IS the repair — no kick needed, and a healthy
-     poll costs one loopback RPC (~1 ms).
-
-Starvation watch applies when the saved topology permits the dac-content
-round-trip. Binding repair runs on every leader. See #4860.
-
-No active-session gate, deliberately: a starved lane means no music is
-reaching the DAC, so there is nothing to disrupt, and the kick is a
-near-no-op on a converged system (compare-before-write env, idempotent
-unit plan, idempotent pin). A follower whose leader is powered off
-will kick once per rate-limit window indefinitely — harmless, and the
-bond IS degraded; /rooms and the doctor carry the user-facing story.
-
-Out of scope (deferred until a real non-converging shape is observed):
-auto-unwind to solo. Tearing down a bond the user explicitly created
-is a judgment call we don't make from a 30 s poll; disband stays one
-tap away on /rooms.
-
-Disable knob: set `JASPER_GROUPING_SUPERVISOR=disabled` in
-/etc/jasper/jasper.env and restart jasper-control. Mirrors
-JASPER_SHAIRPORT_SUPERVISOR / JASPER_SYSTEM_SUPERVISOR (exact match,
-case-insensitive; anything else logs a warning and stays enabled).
+It catches two silences that leave every unit green: a sustained outputd
+silence fallback on the dac-content ring (repair: a rate-limited reconciler
+kick) and, on a leader, a snapcast group rebound to another stream (repair:
+re-pin on every poll). No session gate: a starved lane plays no music. It
+never unwinds a bond to solo. See issue #4860.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
-from typing import Any
+from collections.abc import Mapping
+from concurrent.futures import Future
+from typing import TYPE_CHECKING, Any, cast
 
 from jasper.identity import reader as identity
 from jasper.platform.log_event import log_event
@@ -68,12 +33,11 @@ from ..platform.control_client import (
 )
 from ..platform.uds import local_status_json
 from .supervisor_runtime import (
-    resolve_env_mode,
     run_supervisor_loop,
     snapshot_or_disabled,
     spawn_on_control_loop,
 )
-from ..multiroom.config import (
+from ..grouping.config import (
     SNAP_STREAM_ID,
     GroupingConfig,
     is_active_member,
@@ -83,9 +47,11 @@ from ..multiroom.grouping_env import output_topology_state
 from ..multiroom.state import parse_grouping_response
 from ..multiroom.snapcast_rpc import ensure_groups_on_stream
 
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
+
 logger = logging.getLogger(__name__)
 
-OUTPUTD_CONTROL_SOCKET = OUTPUTD_STATUS_SOCKET
 RECONCILE_KICK_HELPER = "/usr/local/sbin/jasper-grouping-reconcile-kick"
 
 
@@ -326,7 +292,7 @@ class GroupingSupervisor:
                 level=logging.ERROR,
                 exc_info=True,
             )
-        dac = (status or {}).get("dac_content") or {}
+        dac: Mapping[str, Any] = (status.get("dac_content") if status else None) or {}
         # A bonded member is healthy only when the lane is armed AND
         # serving. "outputd unreachable" and "lane never armed" both
         # count as starved on purpose: each is a state the reconciler
@@ -410,10 +376,10 @@ class GroupingSupervisor:
     def output_topology_state(self) -> tuple[bool | None, bool]:
         return output_topology_state()
 
-    async def outputd_status(self) -> dict | None:
-        return await local_status_json(
-            OUTPUTD_CONTROL_SOCKET, timeout=self._probe_timeout,
-        )
+    async def outputd_status(self) -> OutputdStatus | None:
+        return cast("OutputdStatus | None", await local_status_json(
+            OUTPUTD_STATUS_SOCKET, timeout=self._probe_timeout,
+        ))
 
     async def repair_bindings(self) -> dict[str, Any]:
         """Run the binding pin once (no retries — we poll again in 30 s).
@@ -551,43 +517,39 @@ class GroupingSupervisor:
         }
 
 
-# Module-level supervisor instance, set by start_supervisor() when
-# enabled. snapshot() reads it; the HTTP handler thread is read-only
-# wrt the instance and Python attribute reads are atomic at the
-# snapshot dict's resolution.
+# The running supervisor and its task while this speaker is an active bond
+# member; both None otherwise. HTTP handler threads call sync_supervisor().
 _supervisor: GroupingSupervisor | None = None
+_task: Future[None] | None = None
+_lock = threading.Lock()
 
 
 def snapshot() -> dict[str, Any]:
-    """Read-only state for /state. Returns `{"enabled": False}` when
-    the supervisor is disabled or not yet running."""
+    """Read-only state for /state. Returns `{"enabled": False}` while
+    the supervisor is not running (this speaker is not a bond member)."""
     return snapshot_or_disabled(
         None if _supervisor is None else _supervisor.snapshot,
     )
 
 
-def start_supervisor() -> None:
-    """Start the supervisor on jasper-control's shared background loop.
-    No-op when `JASPER_GROUPING_SUPERVISOR=disabled` (exact match, case-
-    insensitive). Idempotent under sequential calls — the sole
-    caller is `jasper-control`'s single-threaded `main()`."""
-    global _supervisor
-    if _supervisor is not None:
-        return
-    mode = resolve_env_mode("JASPER_GROUPING_SUPERVISOR")
-    if mode == "disabled":
-        log_event(logger, "grouping_supervisor.disabled")
-        return
-    if mode != "auto":
-        logger.warning(
-            "JASPER_GROUPING_SUPERVISOR=%r unrecognized; "
-            "treating as 'auto'. Use 'disabled' to turn the supervisor off.",
-            mode,
-        )
-    _supervisor = GroupingSupervisor()
-    spawn_on_control_loop(
-        target=_supervisor.run,
-        name="grouping-supervisor",
-        logger=logger,
-        crash_event="grouping_supervisor.thread_crash",
-    )
+def sync_supervisor(cfg: GroupingConfig | None = None) -> None:
+    """Run the supervisor iff `cfg` (default: a fresh grouping.env read)
+    makes this speaker an active bond member; start or stop it to match."""
+    global _supervisor, _task
+    if cfg is None:
+        cfg = load_config()
+    with _lock:
+        if is_active_member(cfg):
+            if _supervisor is None:
+                _supervisor = GroupingSupervisor()
+                _task = spawn_on_control_loop(
+                    target=_supervisor.run,
+                    name="grouping-supervisor",
+                    logger=logger,
+                    crash_event="grouping_supervisor.thread_crash",
+                )
+        elif _task is not None:
+            _task.cancel()
+            _supervisor = None
+            _task = None
+            log_event(logger, "grouping_supervisor.stop")

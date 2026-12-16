@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from jasper.multiroom.config import DEFAULT_CODEC, GroupingConfig
+from jasper.grouping.config import DEFAULT_CODEC, GroupingConfig
 from jasper.multiroom.runtime_balance import (
     apply_local_trim,
     camilla_patch_for_trim,

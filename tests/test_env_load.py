@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for environment-value parsing shared by runtime knobs."""
-
 from __future__ import annotations
 
 import logging
@@ -14,7 +12,6 @@ import pytest
 
 from jasper.platform import env_load
 from jasper.platform.env_load import (
-    bounded_env_float,
     bounded_env_int,
     parse_bool_value,
     read_env_file_or_warn,
@@ -38,49 +35,6 @@ def test_parse_bool_value_reads_the_shared_vocabulary(
     # log_event keeps a stdlib-only copy of the truthy half.
     env = {} if value is None else {"JASPER_LOG_JSON": value}
     assert json_mode_enabled(env) is log_expected
-
-
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        (" 1.25 ", 1.25),
-        ("-2.0", -2.0),
-        ("3", 3.0),
-        ("", 9.0),
-        ("not-a-number", 9.0),
-        ("nan", 9.0),
-        ("inf", 9.0),
-        ("-2.01", 9.0),
-        ("3.01", 9.0),
-    ],
-)
-def test_bounded_env_float_preserves_parse_range_and_fallback_contract(
-    monkeypatch: pytest.MonkeyPatch,
-    raw: str,
-    expected: float,
-) -> None:
-    monkeypatch.setenv("JASPER_TEST_BOUNDED_FLOAT", raw)
-    assert (
-        bounded_env_float(
-            "JASPER_TEST_BOUNDED_FLOAT",
-            9.0,
-            lo=-2.0,
-            hi=3.0,
-        )
-        == expected
-    )
-
-
-def test_bounded_env_float_missing_uses_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("JASPER_TEST_BOUNDED_FLOAT", raising=False)
-    assert bounded_env_float(
-        "JASPER_TEST_BOUNDED_FLOAT",
-        9.0,
-        lo=-2.0,
-        hi=3.0,
-    ) == 9.0
 
 
 @pytest.mark.parametrize(

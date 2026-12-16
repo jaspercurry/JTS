@@ -10,10 +10,9 @@ from pathlib import Path
 import pytest
 
 from jasper.cli.doctor import env
-from jasper.cli.doctor.env import _classify_state_group_write
 from jasper.platform.env_load import parse_env_file
 
-from .doctor_test_support import _fresh_cfg, _pretend_group_is_jasper, _registered_check_names
+from .doctor_test_support import _registered_check_names
 from .secret_env_fixtures import SECRET_ENV_NAMES
 
 
@@ -125,8 +124,6 @@ def test_load_env_files_shell_wins_over_files(monkeypatch, tmp_path: Path):
 
 
 def os_environ_get(name: str) -> str | None:
-    import os
-
     return os.environ.get(name)
 
 
@@ -200,126 +197,3 @@ def test_check_env_file_secrets_warns_when_file_unreadable(monkeypatch, tmp_path
 
 def test_check_env_file_secrets_is_registered():
     assert "check_env_file_secrets" in _registered_check_names()
-
-
-# -------------------------------------------- shared-state group-writability
-#
-# The whole /var/lib/jasper state tree is group-`jasper` writable so every
-# non-root daemon that writes it can. A file that regresses to group-read-only
-# is the readonly-DB outage condition.
-
-
-def test_state_group_write_no_files_is_ok(tmp_path):
-    res = _classify_state_group_write(
-        tmp_path / "usage.db", tmp_path / "speaker_volume.json"
-    )
-    assert res.status == "ok"
-
-
-@pytest.mark.parametrize(
-    "name, mode, status, reason",
-    [
-        ("usage.db", 0o660, "ok", ""),
-        ("usage.db", 0o644, "warn", env.REASON_STATE_GROUP_WRITE_VIOLATION),
-        # Readable by /chat but not writable by jasper-voice.
-        (
-            "conversation_history.db", 0o640, "warn",
-            env.REASON_STATE_GROUP_WRITE_VIOLATION,
-        ),
-    ],
-    ids=["group-writable", "group-readonly", "history-group-readonly"],
-)
-def test_state_group_write_verdicts(monkeypatch, tmp_path, name, mode, status, reason):
-    _pretend_group_is_jasper(monkeypatch)
-    target = tmp_path / name
-    target.write_text("x", encoding="utf-8")
-    target.chmod(mode)
-
-    res = _classify_state_group_write(
-        tmp_path / "usage.db", tmp_path / "speaker_volume.json"
-    )
-
-    assert res.status == status
-    assert res.reason == reason
-
-
-def test_state_group_write_check_is_registered():
-    assert "check_state_dir_group_writable" in _registered_check_names()
-
-
-@pytest.mark.parametrize("mode, status", [(0o640, "warn")], ids=["group-readonly"])
-def test_state_group_write_checks_configured_volume_path(
-    monkeypatch, tmp_path, mode, status
-):
-    """volume_state_path is whatever the caller passes, not a hardcoded
-    filename — an override at a non-default name/location is still
-    checked (JASPER_VOLUME_STATE_PATH)."""
-    _pretend_group_is_jasper(monkeypatch)
-    volume_state_path = tmp_path / "custom" / "vol_state.json"
-    volume_state_path.parent.mkdir()
-    volume_state_path.write_text("x", encoding="utf-8")
-    volume_state_path.chmod(mode)
-
-    res = _classify_state_group_write(tmp_path / "usage.db", volume_state_path)
-
-    assert res.status == status
-
-
-# ---------- check_state_dir: os.access(W_OK) always reports jasper-doctor's
-# own root access, not the non-root jasper-voice/-mux writers'. Converged
-# onto the same _shared.group_writable_dir predicate as
-# audio_runtime_camilla.check_camilla_configs_writable and
-# correction.check_correction_state_dirs,
-# but require_setgid=False: ensure_state_dir (install.sh) leaves STATE_DIR
-# itself plain root:jasper 0770, not setgid, because every writer here
-# already declares Group=jasper in its own unit rather than relying on
-# setgid inheritance.
-
-
-def test_check_state_dir_warns_when_missing(monkeypatch, tmp_path):
-    cfg = _fresh_cfg(
-        monkeypatch,
-        GEMINI_API_KEY="AIzaSyTest",
-        JASPER_USAGE_DB=str(tmp_path / "missing" / "usage.db"),
-    )
-
-    r = env.check_state_dir(cfg)
-
-    assert r.status == "warn"
-    assert r.reason == env.REASON_STATE_DIR_MISSING
-
-
-def test_check_state_dir_ok_when_group_writable_without_setgid(monkeypatch, tmp_path):
-    """The real STATE_DIR posture (0770, no setgid) must not be flagged —
-    require_setgid=False is load-bearing here, unlike the correction/
-    active_speaker and CamillaDSP-configs trees."""
-    _pretend_group_is_jasper(monkeypatch)
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
-    os.chmod(state_dir, 0o770)
-    cfg = _fresh_cfg(
-        monkeypatch,
-        GEMINI_API_KEY="AIzaSyTest",
-        JASPER_USAGE_DB=str(state_dir / "usage.db"),
-    )
-
-    r = env.check_state_dir(cfg)
-
-    assert r.status == "ok"
-
-
-def test_check_state_dir_fails_when_not_group_writable(monkeypatch, tmp_path):
-    _pretend_group_is_jasper(monkeypatch)
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
-    os.chmod(state_dir, 0o700)
-    cfg = _fresh_cfg(
-        monkeypatch,
-        GEMINI_API_KEY="AIzaSyTest",
-        JASPER_USAGE_DB=str(state_dir / "usage.db"),
-    )
-
-    r = env.check_state_dir(cfg)
-
-    assert r.status == "fail"
-    assert r.reason == env.REASON_STATE_DIR_NOT_WRITABLE

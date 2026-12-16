@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The floor tone's ``main_mute`` writes, through the one writer, and what a failed step lets go."""
-
 from __future__ import annotations
 
 import logging
@@ -11,9 +9,9 @@ import logging
 import pytest
 
 from jasper.platform.atomic_io import flock_held
-from jasper.audio_control.volume_carrier import CamillaCarrier
-from jasper.dsp_control.dsp_apply import dsp_apply_lock_path
-from jasper.audio_resources.volume_owner import install_volume_owner
+from jasper.volume.volume_carrier import CamillaCarrier
+from jasper.camilla.apply import dsp_apply_lock_path
+from jasper.camilla.volume_owner import install_volume_owner
 from jasper.web import volume_floor_tone
 
 from ._log_events import event_field_maps
@@ -23,8 +21,6 @@ HOUSEHOLD_DB = -18.0
 
 
 class _SilentTone:
-    """The runner seam, playing nothing: the subject is the fader."""
-
     error = None
     running = True
 
@@ -40,7 +36,6 @@ class _SilentTone:
 
 @pytest.fixture
 def audition(tmp_path, monkeypatch):
-    """A session, its CamillaDSP, and the process owner the web binds over it."""
     monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setenv("JASPER_VOLUME_FLOOR_TONE_DIR", str(tmp_path / "tones"))
     camilla = _FakeCamilla(db=HOUSEHOLD_DB)

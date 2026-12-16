@@ -52,7 +52,8 @@ use anyhow::Result;
 use crate::core::OutputCore;
 use crate::ledger::{PlayoutEvent, SegmentId};
 use crate::mixer::gain_db_to_linear;
-use crate::types::{SegmentKind, SAMPLE_RATE};
+use crate::types::SegmentKind;
+use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
 use jasper_tts_protocol::loudness::TtsLoudnessSnapshot;
 use jasper_tts_protocol::{
@@ -150,14 +151,10 @@ pub fn spawn_tts_server(
         epoch,
         counters: metrics.counters.clone(),
     };
-    jasper_tts_protocol::serve(
-        "outputd",
-        &path,
-        slots,
-        |line| eprintln!("{line}"),
-        move |stream| handle_tts_client(stream, &sink, &flush_tx, &metrics, TTS_FRAME_DEADLINE),
-    )?;
-    eprintln!("event=outputd.tts_socket.listening path={}", path.display());
+    jasper_tts_protocol::serve("outputd", &path, slots, move |stream| {
+        handle_tts_client(stream, &sink, &flush_tx, &metrics, TTS_FRAME_DEADLINE)
+    })?;
+    log::info!("event=outputd.tts_socket.listening path={}", path.display());
     Ok(())
 }
 
@@ -172,7 +169,6 @@ fn handle_tts_client(
         sink,
         stream,
         frame_deadline,
-        |line| eprintln!("{line}"),
         || {
             metrics.requests.fetch_add(1, Ordering::Relaxed);
         },
@@ -287,7 +283,7 @@ impl TtsBridge {
             self.metrics
                 .flushed_frames
                 .fetch_add(flushed, Ordering::Relaxed);
-            eprintln!(
+            log::info!(
                 "event=outputd.tts_flush epoch={} pending_frames={} segments={} flushed_frames={}",
                 flush.epoch,
                 pending_before,
@@ -338,7 +334,7 @@ impl TtsBridge {
                 } => {
                     let context_ready = match volume_context {
                         Some(context) if core.update_volume_context(context) => {
-                            eprintln!(
+                            log::info!(
                                 "event=outputd.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={} source=prepare",
                                 context.canonical_db,
                                 context.downstream_db,
@@ -349,14 +345,14 @@ impl TtsBridge {
                             true
                         }
                         Some(context) => {
-                            eprintln!(
+                            log::warn!(
                                 "event=outputd.volume_context_rejected reason=stale_or_invalid incoming_stamp_boot_ns={} action=fail_closed",
                                 context.stamp_boot_ns,
                             );
                             false
                         }
                         None => {
-                            eprintln!(
+                            log::warn!(
                                 "event=outputd.volume_context_unavailable reason=prepare_without_context action=fail_closed"
                             );
                             false
@@ -377,7 +373,7 @@ impl TtsBridge {
                     // shared with fan-in; a rejected update is logged, not
                     // applied.
                     if core.update_volume_context(context) {
-                        eprintln!(
+                        log::info!(
                             "event=outputd.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={}",
                             context.canonical_db,
                             context.downstream_db,
@@ -386,7 +382,7 @@ impl TtsBridge {
                             context.stamp_boot_ns,
                         );
                     } else {
-                        eprintln!(
+                        log::warn!(
                             "event=outputd.volume_context_rejected reason=stale_or_invalid incoming_stamp_boot_ns={}",
                             context.stamp_boot_ns,
                         );
@@ -411,7 +407,7 @@ impl TtsBridge {
                         > self.metrics.max_pending_frames
                     {
                         self.metrics.counters.mark_dropped_audio(incoming);
-                        eprintln!(
+                        log::warn!(
                             "event=outputd.tts_command_dropped reason=pending_budget_exceeded command=audio epoch={} frames={} pending_frames={} budget_frames={}",
                             queued.epoch,
                             incoming,
@@ -449,12 +445,12 @@ impl TtsBridge {
 
 #[cfg(test)]
 mod tests {
-    use crate::types::ProgramSample;
-    use jasper_tts_protocol::flush::DEFAULT_MAX_PENDING_FRAMES;
+    use jasper_pcm::ProgramSample;
+    use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
     use std::sync::mpsc;
 
     fn w(sample: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(sample)
+        jasper_pcm::widen_i16_to_i32(sample)
     }
 
     use super::*;
@@ -465,8 +461,7 @@ mod tests {
         SyncSender<QueuedTtsCommand>,
         SyncSender<QueuedFlush>,
     ) {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) =
-            tts_channels(DEFAULT_MAX_PENDING_FRAMES);
+        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(MAX_PENDING_FRAMES);
         let bridge = TtsBridge::new(rx, flush_rx, metrics, -12.0);
         let core = OutputCore::new(4);
         (bridge, core, tx, flush_tx)

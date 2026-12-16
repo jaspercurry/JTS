@@ -8,8 +8,7 @@
 # cross-Pi or cross-chip diff workflows.
 #
 # Always tags output by chip iSerial so we never confuse chip
-# identity from physical position (the lesson of the 2026-05-15
-# jts2 raw-mic-silent debug).
+# identity from physical position.
 #
 # Usage:
 #   bash scripts/xvf-interrogate.sh --host jts.local

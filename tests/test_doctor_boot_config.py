@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.audio_hardware.i2s_hat import I2S_HAT_BLOCK_BEGIN, I2S_HAT_BLOCK_END
+from jasper.output.i2s_hat import I2S_HAT_BLOCK_BEGIN, I2S_HAT_BLOCK_END
 from jasper.cli.doctor.boot_config import (
     REASON_BOOT_CONFIG_UNREADABLE,
     REASON_I2S_HAT_BLOCK_MALFORMED,
@@ -22,8 +22,8 @@ from jasper.cli.doctor.boot_config import (
     check_i2s_dac_overlay_persists,
     check_i2s_hat_block_orphaned,
 )
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import save_output_topology
 
 _MANAGED_I2S_BLOCK = (
     f"[all]\n{I2S_HAT_BLOCK_BEGIN}\n"

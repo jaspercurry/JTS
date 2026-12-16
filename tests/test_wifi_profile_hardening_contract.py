@@ -2,15 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Drift guard for the NetworkManager profile-hardening contract."""
 from __future__ import annotations
 
-from jasper.net import wifi
-
 import re
-import subprocess
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,20 +21,6 @@ REQUIRED_PAIRS = [
 ]
 
 
-def _python_harden_argv() -> list[str]:
-    """The actual nmcli argv the wizard's hardening hook issues (mocked)."""
-
-    captured: dict[str, list[str]] = {}
-
-    def fake(cmd, *args, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    with patch.object(wifi, "_run_nmcli", side_effect=fake):
-        wifi._harden_wifi_profile("SomeProfile")
-    return captured["cmd"]
-
-
 def _bash_func_body(path: Path, name: str) -> str:
     """Return a bash function's body with comment lines stripped, so prose
     that names the keys can't false-pass the value assertions."""
@@ -52,17 +33,6 @@ def _bash_func_body(path: Path, name: str) -> str:
     )
     # Collapse line-continuations + whitespace so `a \<nl>  b` reads as `a b`.
     return re.sub(r"\s+", " ", body.replace("\\\n", " "))
-
-
-def test_python_wizard_hardening_argv_matches_contract():
-    argv = _python_harden_argv()
-    assert argv[:3] == ["nmcli", "connection", "modify"]
-    for key, value in REQUIRED_PAIRS:
-        assert key in argv, f"{key} missing from wizard hardening argv"
-        assert argv[argv.index(key) + 1] == value, (
-            f"wizard hardening sets {key} to {argv[argv.index(key) + 1]!r}, "
-            f"contract is {value!r}"
-        )
 
 
 def test_guardian_harden_profile_matches_contract():

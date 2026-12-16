@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from jasper.tools import ToolExecutor, ToolRegistry
+from jasper.tools.registry import ToolExecutor, ToolRegistry
 from .turn_trace import active
 
 

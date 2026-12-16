@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.timers."""
 from __future__ import annotations
 
 import asyncio
@@ -11,7 +10,7 @@ from contextlib import closing
 
 import pytest
 
-from jasper.service_state.timers import (
+from jasper.tools.timers import (
     Timer,
     TimerScheduler,
     TimerStore,

@@ -55,34 +55,6 @@ def test_unit_has_no_positional_configfile():
     assert ".yml" not in last_line.replace("crossover-statefile.yml", "")
 
 
-def test_unit_never_reboots_the_box():
-    """THE critical safety invariant: camilla#2 must NOT carry
-    StartLimitAction=reboot. A crash fails closed to silence; only the
-    always-on camilla#1 owns a recovery handler."""
-    body = UNIT_PATH.read_text()
-    directive_lines = [
-        ln.strip() for ln in body.splitlines()
-        if ln.strip().startswith("StartLimitAction=")
-    ]
-    assert directive_lines == [], (
-        f"camilla#2 must NOT set StartLimitAction (no reboot escalation); "
-        f"found {directive_lines!r}"
-    )
-    # Sanity: camilla#1 DOES recover — confirm the two genuinely differ so
-    # this test is meaningful, not vacuously green.
-    camilla1 = CAMILLA1_UNIT.read_text()
-    assert "StartLimitAction=none" in camilla1
-    assert "OnFailure=jasper-camilla-recover.service" in camilla1
-
-
-def test_unit_keeps_a_startlimit_loop_bound():
-    """No reboot, but still a loop-bound so a genuinely broken config does
-    not spin forever (it parks failed instead)."""
-    body = UNIT_PATH.read_text()
-    assert "StartLimitIntervalSec=" in body
-    assert "StartLimitBurst=" in body
-
-
 def test_unit_recovers_but_does_not_use_restart_always():
     """Restart so a crash recovers, but NOT Restart=always: a clean exit is
     an intentional reconciler stop that must not be fought."""

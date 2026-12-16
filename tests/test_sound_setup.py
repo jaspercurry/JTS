@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.audio_routes import output_topology_store as topology_mod
+from jasper.output import topology_store as topology_mod
 
 import asyncio
 import io
@@ -45,14 +45,14 @@ from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.runtime_convergence import PARK_SKIPPED, park_and_commit_topology
 from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_UNCONFIGURED
-from jasper.audio_hardware.dac import (
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID, all_profiles as dac_all_profiles,
 )
 from jasper.platform.biquad import PeqFilter
-from jasper.audio_control.camilla import CamillaController, CamillaUnavailable
-from jasper.control import measurement_hold
-from jasper.dsp_control.dsp_apply import (
+from jasper.camilla.client import CamillaController, CamillaUnavailable
+from jasper.measurement_window import hold as measurement_hold
+from jasper.camilla.apply import (
     DspApplyError,
     DspApplyState,
     camilla_graph_mutation,
@@ -60,14 +60,14 @@ from jasper.dsp_control.dsp_apply import (
     last_dsp_apply_state,
     record_dsp_apply_state,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
     load_state as load_output_hardware_state,
     write_state as write_output_hardware_state,
 )
-from jasper.dsp_control.output_topology_observation import clock_domain_report
+from jasper.output.topology_observation import clock_domain_report
 from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import (
     ParametricBand,
@@ -87,12 +87,12 @@ from jasper.sound.settings import (
     SoundSettings,
     load_sound_settings,
 )
-from jasper.audio_control.volume_carrier import CamillaCarrier
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_resources.volume_owner import install_volume_owner
+from jasper.volume.volume_carrier import CamillaCarrier
+from jasper.volume.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_curve import percent_to_db
+from jasper.camilla.volume_owner import install_volume_owner
 from jasper.platform.control_client import ControlError
-from jasper.service_state.volume_persistence import VolumePersistence, configured_path
+from jasper.volume.volume_persistence import VolumePersistence, configured_path
 from jasper.web import (
     _common,
     nav,
@@ -117,13 +117,13 @@ from ._web_test_helpers import (
     json_post_with_csrf,
     make_csrf_session,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
     OutputTopologyError,
 )
-from jasper.audio_routes.output_topology_store import new_topology_draft
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import new_topology_draft
+from jasper.output.topology_store import (
     OutputTopologyMutation,
     load_output_topology,
     output_topology_mutation,
@@ -159,7 +159,7 @@ class _RuntimeMutation:
 
 def _commit_topology_runtime(_topology, commit, **_kwargs):
     from jasper.active_speaker.runtime_convergence import OUTPUTD_UNIT
-    from jasper.control.restart_broker import manage_units
+    from jasper.platform.restart_broker import manage_units
 
     stopped = manage_units(
         OUTPUTD_UNIT,
@@ -182,7 +182,7 @@ def _no_privileged_unit_actions(monkeypatch, tmp_path: Path):
         return {"ok": False, "error": "stubbed in tests"}
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         fake_manage_units,
     )
     monkeypatch.setenv(
@@ -445,7 +445,7 @@ def _household_fader(
     where `read_measurement_hold` asks for it."""
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     monkeypatch.setattr(
-        "jasper.audio_control.renderer.RendererClient", lambda **_: _FakeBackend(selected="idle"),
+        "jasper.local_sources.renderer.RendererClient", lambda **_: _FakeBackend(selected="idle"),
     )
     hold = measurement_hold.MeasurementHold()
     monkeypatch.setattr(
@@ -950,7 +950,7 @@ def test_i2s_hat_save_reuses_start_only_reconcile_broker(monkeypatch):
         calls.append((unit, kwargs))
         return {"ok": True}
 
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", manage)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", manage)
 
     payload, result = sound_setup._save_i2s_hat_payload("innomaker_hifi_amp_pro")
 
@@ -966,7 +966,7 @@ def test_i2s_hat_save_reuses_start_only_reconcile_broker(monkeypatch):
     def fail_apply(*_args, **_kwargs):
         raise OSError("broker unavailable")
 
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", fail_apply)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", fail_apply)
     refreshed, failed = sound_setup._save_i2s_hat_payload(None)
     assert refreshed["restart_required"] is True
     assert refreshed["warnings"] == ["collision"]
@@ -1425,7 +1425,7 @@ def test_topology_save_kicks_hardware_and_grouping_reconcile(
         return sentinel
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units", fake_manage_units
+        "jasper.platform.restart_broker.manage_units", fake_manage_units
     )
 
     saved = sound_active_speaker._save_output_topology_payload(
@@ -1455,7 +1455,7 @@ RECONCILE_FAILED = {"ok": False, "error": "private backend detail"}
 
 def _stub_reconcile(monkeypatch, result: dict) -> None:
     monkeypatch.setattr(
-        "jasper.runtime.output_topology_runtime.trigger_reconcile",
+        "jasper.audio_hardware.output_topology_runtime.trigger_reconcile",
         lambda **_kwargs: result,
     )
 
@@ -1531,8 +1531,8 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
     controller.get_config_file_path.return_value = prior_path
     controller.set_config_file_path.return_value = applied
     manage_units = Mock()
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", manage_units)
-    monkeypatch.setattr("jasper.audio_control.camilla.primary_controller", lambda: controller)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", manage_units)
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: controller)
     monkeypatch.setattr(
         "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
         park_and_commit_topology,
@@ -2251,7 +2251,7 @@ def _stale_setup_state(
         events.append("clear")
         return clear_active_speaker_setup_state()
 
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", stop_outputd)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", stop_outputd)
     monkeypatch.setattr(
         "jasper.active_speaker.reset.clear_active_speaker_setup_state",
         clear_and_record,
@@ -2411,7 +2411,7 @@ async def test_active_speaker_baseline_apply_converges_route_before_source_auto(
 
 async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch, tmp_path):
     from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-    from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
+    from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
     from jasper.web import correction_crossover_v2_apply as apply_host
     from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
@@ -2549,7 +2549,7 @@ def test_state_reports_whether_the_loaded_graph_can_host_eq(
     )
     if config_name == "foreign.yml":
         (config_dir / config_name).write_text("devices: {}\n")
-    monkeypatch.setattr("jasper.audio_control.camilla.primary_controller", lambda: fake)
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: fake)
 
     with sound_server(tmp_path) as base:
         payload = json.loads(
@@ -2575,7 +2575,7 @@ def test_state_falls_open_when_camilla_cannot_be_read(
                 raise RuntimeError("CamillaDSP websocket is not answering")
             return None
 
-    monkeypatch.setattr("jasper.audio_control.camilla.primary_controller", _Unreachable)
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", _Unreachable)
 
     with sound_server(tmp_path) as base:
         with urllib.request.urlopen(f"{base}/state") as resp:
@@ -2594,7 +2594,7 @@ def test_state_skips_the_carrier_probe_off_the_eq_page(
     # A reachable controller with a real loaded config, so nothing but the page
     # mode can be what stops the probe.
     _, fake = _eq_box(monkeypatch, tmp_path, peqs=())
-    monkeypatch.setattr("jasper.audio_control.camilla.primary_controller", lambda: fake)
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: fake)
 
     def _must_not_probe(*_args, **_kwargs):
         raise AssertionError("a hardware page must not probe the loaded graph")
@@ -3929,7 +3929,7 @@ def _active_baseline_config() -> str:
 
 def _program_bake_member_kwargs(monkeypatch) -> None:
     monkeypatch.setattr(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         lambda: {"enable_rate_adjust": True, "playback_pipe_path": None},
     )
 
@@ -4500,8 +4500,8 @@ def test_web_startup_recovers_after_installing_idle_hold(monkeypatch):
     monkeypatch.setattr(web_main, "primary_controller", lambda: object())
     monkeypatch.setattr(web_main, "_specs_for_role", lambda role: (spec,))
     monkeypatch.setattr(web_main, "_active_install_role", lambda: "speaker")
-    monkeypatch.setattr("jasper.audio_control.volume_process.install_env_canonical_target_provider", lambda: None)
-    monkeypatch.setattr(web_main._systemd, "IdleShutdownTracker", lambda **_kw: tracker)
+    monkeypatch.setattr("jasper.volume.volume_process.install_env_canonical_target_provider", lambda: None)
+    monkeypatch.setattr(web_main._systemd, "IdleShutdownTracker", lambda: tracker)
     monkeypatch.setattr(web_main._systemd, "adopt_systemd_sockets", lambda: [])
     monkeypatch.setattr(web_main._systemd, "install_request_idle_bump", lambda *args: None)
     monkeypatch.setattr(web_main._systemd, "notify_ready", lambda: None)
@@ -4531,7 +4531,7 @@ async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):
     async def anchor(**kwargs):
         return str(current)
     monkeypatch.setattr(cam, "get_config_file_path", anchor)
-    monkeypatch.setattr("jasper.audio_control.camilla.MAIN_VOLUME_RAMP_SETTLE_S", 0.0)
+    monkeypatch.setattr("jasper.camilla.client.MAIN_VOLUME_RAMP_SETTLE_S", 0.0)
     payload = await sound_setup._live_draft_profile(
         SoundProfile(curve_id="harman", simple_eq=SimpleEq(bass_db=2.0)),
         expected_dsp_write_epoch=dsp_write_epoch(), config_dir=tmp_path,
@@ -4702,6 +4702,24 @@ def test_setup_clears_refused_research_and_an_unplaced_row_without_losing_a_valu
     assert draft['driver_research'] is not None
     assert {row['target_id']: row['gain_offset_db'] for row in draft['manual_settings']['drivers']} == {
         'left:woofer': -2, 'right:woofer': -2}
+
+
+def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_speakers_drivers(tmp_path, monkeypatch):
+    setup, active, _inputs, _research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
+    _store(path, rows=[{'role': 'woofer', 'target_id': 'mono:woofer', 'gain_offset_db': -2}])
+    before = setup.load_setup_view()
+    assert (before['kind'], [target['target_id'] for target in before['draft']['targets']]) == (
+        'active', ['mono:woofer', 'mono:tweeter'])
+
+    normal = mono_output_topology(mode='full_range_passive')
+    monkeypatch.setattr(setup, 'load_output_topology', lambda: normal)
+    view = setup.load_setup_view()
+    assert (view['kind'], view['stage'], view['issues'], view['draft'], view['base_preview']) == (
+        'normal', 'tune', [], {'operator_inputs': {}, 'manual_settings': {}, 'targets': []}, {})
+    assert [program['id'] for program in view['programs']] == list(programs_for_topology(normal))
+
+    monkeypatch.setattr(setup, 'load_output_topology', lambda: active)
+    assert setup.load_setup_view() == before
 
 
 def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, monkeypatch):

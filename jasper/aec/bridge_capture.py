@@ -4,13 +4,8 @@
 
 """The AEC bridge's near-end capture thread.
 
-The XVF3800 chip stream is opened here, and the 16 kHz mono int16 frames it
-yields are published onto the queues `_aec_loop` drains. Capture geometry and
-the queue-drop accounting sit behind this one surface.
-
-The process-wide `BridgeStats` the thread counts into arrives as an argument,
-the way the reference transport takes its own, and the shutdown signal and the
-device settings arrive from the caller that owns them.
+It opens the XVF3800 chip stream and publishes 16 kHz mono int16 frames onto
+the queues ``_aec_loop`` drains.
 """
 from __future__ import annotations
 

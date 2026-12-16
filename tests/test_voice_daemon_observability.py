@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.service_state.tts_routing import FANIN_TTS_SOCKET
+from jasper.fanin.tts_routing import FANIN_TTS_SOCKET
 from tests._live_turn_fake import silent_frame
 from tests._wake_loop import wake_loop_for_tests
 from jasper.voice.daemon_main import _tts_ready_detail
@@ -44,7 +44,7 @@ def test_require_usable_input_raises_when_nothing_opened() -> None:
     """A daemon with no wake leg AND no manual mic is permanently deaf."""
     import pytest
 
-    from jasper.runtime.mic_capture import InputDeviceUnavailable
+    from jasper.voice.mic_capture import InputDeviceUnavailable
     from jasper.voice.daemon_main import _require_usable_input
 
     with pytest.raises(InputDeviceUnavailable) as exc:
@@ -73,7 +73,6 @@ def test_require_usable_input_accepts_either_input_alone() -> None:
 
 
 def _arm_turn(wl, *, wake: bool) -> None:
-    """Park `wl` mid-turn with a freshly anchored timeline."""
     import time
 
     from jasper.voice.turn_lifecycle import State
@@ -90,8 +89,6 @@ def _arm_turn(wl, *, wake: bool) -> None:
 
 
 def _timeline_loop(*, wake: bool):
-    """A WakeLoop parked mid-turn, configured for `wake`'s endpointer."""
-
     wl = wake_loop_for_tests()
     wl._turns.input.speech_seen = True
     wl._turns.input.manual = not wake
@@ -109,7 +106,7 @@ async def test_wake_turn_timeline_carries_every_stage_in_order(caplog):
 
     from tests._log_events import event_fields
 
-    caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
+    caplog.set_level(logging.INFO, logger="jasper.voice")
     wl = _timeline_loop(wake=True)
 
     # Real sleeps between stages so the ordering assertion below is a pin
@@ -151,7 +148,7 @@ async def test_manual_turn_anchors_on_itself_and_omits_absent_stages(caplog):
 
     from tests._log_events import event_fields
 
-    caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
+    caplog.set_level(logging.INFO, logger="jasper.voice")
     wl = _timeline_loop(wake=False)
 
     await wl._send_session_audio(silent_frame())
@@ -175,7 +172,7 @@ async def test_a_wake_that_opened_no_turn_does_not_anchor_a_later_one(caplog):
 
     from tests._log_events import event_fields
 
-    caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
+    caplog.set_level(logging.INFO, logger="jasper.voice")
     wl = _timeline_loop(wake=False)
     wl._wake_event_at_monotonic = time.monotonic() - 300.0
 
@@ -196,7 +193,7 @@ async def test_an_aborted_turn_is_journalled_but_not_published_as_the_ruler(
 
     from tests._log_events import event_field_maps
 
-    caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
+    caplog.set_level(logging.INFO, logger="jasper.voice")
     wl = _timeline_loop(wake=True)
     await wl._play_listening_chirp(going_on=True)
 
@@ -227,7 +224,7 @@ async def test_push_to_talk_release_stamps_end_of_input(caplog):
 
     from tests._log_events import event_fields
 
-    caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
+    caplog.set_level(logging.INFO, logger="jasper.voice")
     wl = _timeline_loop(wake=False)
 
     assert await wl.manual_session_end() == "OK"
@@ -358,11 +355,10 @@ async def test_stop_cancels_a_still_dialling_connect() -> None:
 
 
 def _wake_loop_with_legs(*tokens):
-    """A WakeLoop with exactly the given wake-input legs armed, in order."""
     from unittest.mock import MagicMock
 
     from jasper.voice.wake_detect import LegRuntime
-    from jasper.service_state.wake_ports import ON_LEG
+    from jasper.aec.wake_ports import ON_LEG
 
     return wake_loop_for_tests(legs=[
         LegRuntime(ON_LEG, MagicMock(), MagicMock(), None)
@@ -407,11 +403,11 @@ async def test_manual_mic_task_death_logs_leg_died(case, caplog):
     from unittest.mock import MagicMock
 
     from jasper.voice.wake_detect import LegRuntime
-    from jasper.service_state.wake_ports import ON_LEG
+    from jasper.aec.wake_ports import ON_LEG
     from tests._log_events import event_fields, event_records
     from tests._manual_mics import remote_mic
 
-    caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
+    caplog.set_level(logging.INFO, logger="jasper.voice")
     wl = wake_loop_for_tests(
         legs=[LegRuntime(ON_LEG, MagicMock(), MagicMock(), None)],
         manual_mics=[remote_mic()],

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the transit setup wizard at /assistant/transit/."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -17,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io, env_file
-from jasper.service_state.location_state import SavedLocation
+from jasper.tools.location_state import SavedLocation
 from jasper.web import transit_page, transit_setup
 from jasper.web._common import RestartOutcome
 
@@ -402,7 +401,6 @@ def wizard_server(tmp_path: Path, monkeypatch):
 
 
 def _post(url: str, form: dict) -> urllib.request.addinfourl:
-    """POST that handles the CSRF round-trip transparently."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 
@@ -493,19 +491,11 @@ def test_handler_clear_relocks_bus_card_on_next_render(wizard_server, tmp_path):
 
 def test_handler_save_uses_registry_bus_provider_by_default(wizard_server, monkeypatch):
     """The wizard's save handler doesn't pass `bus_provider=` — it
-    defaults to `transit.by_id('nyc_bus')`."""
-    from jasper import transit as transit_mod
+    defaults to `by_id('nyc_bus')`."""
     base_url, state_path, _restarts = wizard_server
     stub = _StubBus(accept=True)
     monkeypatch.setattr(
-        transit_mod, "by_id",
-        lambda pid: stub if pid == "nyc_bus" else None,
-    )
-    # `_apply_save` uses `transit.by_id` via the transit module
-    # reference imported at the top of transit_setup.py. Patch the
-    # name the wizard actually reads.
-    monkeypatch.setattr(
-        transit_setup.transit, "by_id",
+        transit_setup, "by_id",
         lambda pid: stub if pid == "nyc_bus" else None,
     )
 

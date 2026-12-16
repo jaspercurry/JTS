@@ -19,7 +19,7 @@ from ...active_speaker.setup_status import read_active_speaker_setup_status
 from jasper.platform.atomic_io import atomic_write_text, locked_update_env_file
 from jasper.platform.env_load import GROUPING_ENV_FILE
 from jasper.platform.log_event import log_event
-from ...multiroom.config import (
+from ...grouping.config import (
     BondMember,
     GroupingConfig,
     format_roster,
@@ -31,7 +31,7 @@ from ...multiroom.runtime_balance import apply_local_trim as apply_live_grouping
 from ...multiroom.state import grouping_response, read_grouping_state
 from .. import grouping_supervisor
 from .. import household_credential
-from .. import restart_broker
+from jasper.platform import restart_broker
 from ._base import ControlHandlerMixin, logger
 
 _GROUPING_RECONCILE_TRAILING_UNIT = "jasper-grouping-reconcile-trailing.service"
@@ -603,6 +603,7 @@ class GroupingRoutes(ControlHandlerMixin):
                 roster=roster_str,
             )
             after_grouping = load_grouping_config(GROUPING_ENV_FILE)
+            grouping_supervisor.sync_supervisor(after_grouping)
             if enabled and trim_db is not None and before_grouping == after_grouping:
                 live_apply_payload = {
                     "applied": True,

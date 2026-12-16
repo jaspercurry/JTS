@@ -5,43 +5,27 @@
 """Tool catalog wizard at /assistant/tools/.
 
 Browse + search the first-party voice tool packs and turn packs/tools on/off.
-"Add" = enable, "remove" = disable. No install-from-store (that is the
-later marketplace). A pack whose backend is not configured starts off; when
-the user turns it on, the detail page surfaces the setup wizard.
+A pack whose backend is not configured starts off; when the user turns it on,
+the detail page surfaces the setup wizard.
 
-This page READS the catalog jasper-voice wrote at /run/jasper/tools.json
-and writes tool UI state to /var/lib/jasper/tool_state.env plus prompt
-overrides to /var/lib/jasper/tool_prompt_overrides.json. The light
+This page READS the catalog jasper-voice wrote at /run/jasper/tools.json and
+writes tool UI state to /var/lib/jasper/tool_state.env plus prompt overrides to
+/var/lib/jasper/tool_prompt_overrides.json. The light
 jasper.tools.tool_catalog_view reader keeps the tool factories out of this
 socket-activated wizard.
 
-Toggle stages, Apply commits — two-step on purpose:
-  * POST /toggle just writes staged tool UI state. It does NOT restart voice:
-    restarting the assistant drops any in-progress conversation and makes
-    the speaker briefly deaf, so doing it per-toggle (silently, N times as
-    you tick boxes) is user-hostile — and an unthrottled per-toggle restart
-    can feed jasper-voice's StartLimitAction=reboot ladder. The page reads
-    each tool's on/off back through the overlay (catalog_view) so the UI
-    converges instantly without waiting on — or being raced by — a restart.
-  * POST /apply restarts jasper-voice ONCE so the staged changes go live. It
-    is rate-limited (and reports honestly when a restart won't happen — no
-    provider / bonded follower) so a burst of Apply calls can't trip reboot.
+Toggle stages, Apply commits, two-step on purpose:
+  * POST /toggle only writes staged tool UI state and does NOT restart voice:
+    a restart drops any in-progress conversation and makes the speaker briefly
+    deaf, and an unthrottled per-toggle restart can spend jasper-voice's
+    restart burst. The page reads each tool's on/off back through the overlay
+    (catalog_view) so the UI converges without waiting on a restart.
+  * POST /apply restarts jasper-voice ONCE. It is rate-limited (and reports
+    honestly when a restart will not happen: no provider, bonded follower) so
+    a burst of Apply calls cannot park voice.
 
-Persistence: tool_state.env at mode 0644 (a list of names, not a secret).
-Fail-safe: a missing/malformed file = nothing disabled (every tool ON).
-
-URL surface (after nginx strips /assistant/tools/):
-  GET  /             page render
-  GET  /catalog.json catalog metadata + the fresh disabled-set overlaid
-                     ({..., tools:[...], pending: bool})
-  GET  /guide        static contributor/developer authoring guide
-  GET  /pack/<id>    pack detail page render
-  POST /toggle-pack  body {id: str, enabled: bool} — write pack state
-  POST /toggle       body {name: str, enabled: bool} — write tool_state.env
-                     (stage only, no restart)
-  POST /prompt       body {name: str, prompt: str} — write prompt override
-  POST /prompt-reset body {name: str} — delete prompt override
-  POST /apply        restart jasper-voice once to apply staged changes
+tool_state.env is mode 0644 (a list of names, not a secret). Fail-safe: a
+missing/malformed file means nothing is disabled (every tool ON).
 """
 from __future__ import annotations
 from jasper.control.service_restart import restart_voice_daemon, voice_restart_skip_reason
@@ -85,14 +69,14 @@ logger = logging.getLogger(__name__)
 TOOLS_PAGE_CSS_HREF = "/assets/tools/tools.css"
 _JSON_BODY_LIMIT = 65536
 
-# Minimum seconds between /assistant/tools/-driven voice restarts. jasper-voice has
-# StartLimitBurst=20 / StartLimitIntervalSec=300 / StartLimitAction=reboot
-# (crash-loop guard); 20s caps Apply-driven restarts at ~15 per 300s, safely
-# under that ladder, so neither a key-mashing household member nor a scripted
-# LAN client can reboot the speaker by spamming Apply. The staged change is
+# Minimum seconds between /assistant/tools/-driven voice restarts: one start
+# limit window holds fewer Apply-driven restarts than jasper-voice's burst
+# (tests/test_web_tools_setup.py reads both from the unit), so neither a key-mashing
+# household member nor a scripted LAN client can park the assistant `failed`
+# by spamming Apply. The staged change is
 # already persisted, so a throttled Apply loses nothing — the in-flight (or a
 # later) restart picks it up.
-_APPLY_MIN_INTERVAL_SEC = 20.0
+_APPLY_MIN_INTERVAL_SEC = 40.0
 
 # Upper bound on a single user-edited tool prompt override. The override text
 # ships verbatim to the realtime model, which has a hard instructions+tools
@@ -111,7 +95,7 @@ _STATE_LOCK = threading.Lock()
 # timestamp is the cross-restart source of truth, but if it can't be written
 # (read-only rootfs after an unclean shutdown, disk full, bad perms) the file
 # read would return 0.0 and the throttle would collapse — letting an Apply
-# retry loop feed jasper-voice's StartLimitAction=reboot ladder. This module
+# retry loop spend jasper-voice's restart burst. This module
 # global holds the last apply time within the (long-lived, socket-activated)
 # wizard process, so the throttle still bounds the rate across a burst even
 # when the file write fails.

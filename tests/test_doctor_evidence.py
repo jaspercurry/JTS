@@ -68,7 +68,7 @@ def test_grouping_config_is_read_once_per_registry_run(
     per run — the whole point of routing every consumer through
     ``evidence.grouping_config()`` instead of calling the reader directly.
     """
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     from jasper.cli import doctor
     from jasper.cli.doctor import _cli, _harness
 
@@ -81,7 +81,7 @@ def test_grouping_config_is_read_once_per_registry_run(
 
     monkeypatch.setattr(mr_config, "load_config", counting_load_config)
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.build_audio_runtime_plan_from_system",
+        "jasper.route.plan.build_audio_runtime_plan_from_system",
         lambda *a, **k: None,
     )
     monkeypatch.setattr(_harness, "read_install_profile", lambda: install_profile)
@@ -310,6 +310,23 @@ def test_read_unit_property_is_none_without_systemctl(monkeypatch):
 
     monkeypatch.setattr(service_units.subprocess, "run", raises)
     assert service_units.read_unit_property("MainPID", ["unit-a"]) is None
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("RuntimeWatchdogUSec=1min\nWatchdogLastPingTimestampMonotonic=5\n",
+         {"RuntimeWatchdogUSec": "1min", "WatchdogLastPingTimestampMonotonic": "5"}),
+        ("RuntimeWatchdogUSec=\nWatchdogLastPingTimestampMonotonic=0\n",
+         {"WatchdogLastPingTimestampMonotonic": "0"}),
+        ("", None),
+    ],
+)
+def test_read_manager_properties(monkeypatch, stdout, expected):
+    _patch_systemctl(monkeypatch, stdout)
+    assert service_units.read_manager_properties(
+        "RuntimeWatchdogUSec", "WatchdogLastPingTimestampMonotonic",
+    ) == expected
 
 
 def test_status_read_retries_once_when_the_socket_refuses(monkeypatch):

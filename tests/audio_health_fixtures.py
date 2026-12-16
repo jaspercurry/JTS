@@ -7,10 +7,10 @@
 from __future__ import annotations
 
 from jasper.control.audio_health import compose_audio_health
-from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
-from jasper.audio_routes.output_hardware import OutputHardwareState
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import OutputTopologySnapshot
+from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
+from jasper.output.classify import OutputHardwareState
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import OutputTopologySnapshot
 
 # #2285 P2 (A6) retired the snd-aloop ACTIVE lane's outputd capture PAIRING
 # along with the endpoint, so this shape no longer reports a capture MISMATCH —
@@ -196,23 +196,17 @@ def _compose(
 
 def _airplay_link(
     *,
-    ring: dict | None,
     rx_bytes_per_sec: float | None,
     rx_bytes_per_sec_baseline: float | None,
     udp_rcvbuf_errors_delta: int | None = 0,
-    receiver_state: str | None = "S",
-    majflt_per_sec: float | None = 0.0,
 ) -> dict:
-    """An `_airplay()` snapshot with AirPlay selected, plus the ring +
-    link blocks `input_attribution` reads."""
+    """An `_airplay()` snapshot with AirPlay selected, plus its link block."""
     airplay = _airplay(selected="airplay")
-    airplay["current"]["fanin"]["inputs"]["airplay"]["ring"] = ring
     airplay["current"]["link"] = {
         "rx_bytes_per_sec": rx_bytes_per_sec,
         "rx_bytes_per_sec_baseline": rx_bytes_per_sec_baseline,
         "udp_in_datagrams_per_sec": 128.0,
         "udp_rcvbuf_errors_delta": udp_rcvbuf_errors_delta,
-        "receiver": {"state": receiver_state, "majflt_per_sec": majflt_per_sec},
     }
     return airplay
 

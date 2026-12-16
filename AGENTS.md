@@ -135,7 +135,7 @@ A gate claiming "safety" that is not on this list is a nanny — demote it.
   sentinel line — a piped/truncated run lies.
 - Deploy: `bash scripts/deploy-to-pi.sh` (flags: `SKIP_INSTALL=1` rsync-only,
   `SKIP_RESTART=1`). Verify: `http://jts.local/system/` shows the new SHA;
-  `sudo /opt/jasper/.venv/bin/jasper-doctor` on the Pi. Runtime Python lives
+  `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` on the Pi. Runtime Python lives
   in `/opt/jasper/`, not the rsync checkout — edits aren't live until install
   re-copies.
 - A post-merge fetch can miss GitHub's ref advance and redeploy stale code —

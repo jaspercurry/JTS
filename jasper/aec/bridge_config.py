@@ -10,7 +10,7 @@ import logging
 import os
 from pathlib import Path
 
-from jasper.service_state.wake_ports import (
+from jasper.aec.wake_ports import (
     DEFAULT_AEC_ON_PORT,
     DEFAULT_AEC_UDP_HOST as OUT_HOST,
 )
@@ -20,7 +20,7 @@ from jasper.aec.bridge_telemetry import (
     BRIDGE_STATS_PATH_ENV,
     logger,
 )
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     INTENT_PATH as USB_MIC_INTENT_PATH,
     USB_HOST_MIC_UDP_PORT,
     USB_MIC_LEG_KEY,

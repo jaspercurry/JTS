@@ -26,7 +26,7 @@ from jasper.active_speaker.commission_wiring import resolve_capture_preset
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, effective_preset
 from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 from jasper.active_speaker.crossover_v2.programs import (
     SessionExcitation, compose_summed_probe, excitation_from_context, probe_fader_db, program_for_spec,
 )
@@ -72,7 +72,7 @@ from jasper.active_speaker.graph.bass_extension import (
     classify_bass_extension_graph, desired_graph_approved, prove_desired_graph,
 )
 from jasper.bass_extension.dynamic import DynamicBassDescriptor, dynamic_bass_gain_reserve_db
-from jasper.audio_routes.camilla_emit import emit_gain_filter, emit_linkwitz_riley
+from jasper.camilla.emit import emit_gain_filter, emit_linkwitz_riley
 from jasper.audio_measurement.branch_program import build_branch_program
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import (

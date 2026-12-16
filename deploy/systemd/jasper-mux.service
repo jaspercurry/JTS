@@ -80,7 +80,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 # Spotify token refreshes are legitimate runtime writes.
 # /var/lib/jasper — mux's write target for the source-selection pin
-# (mux_mode.json) + shared speaker_volume.json, now that mux no longer declares
+# (mux_mode.json) + shared speaker_volume.json, because mux does not declare
 # StateDirectory=jasper. Under ProtectSystem=strict these explicit paths are
 # what keep those writes possible.
 ReadWritePaths=/var/lib/jasper /var/lib/jasper-intsecrets

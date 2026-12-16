@@ -10,48 +10,48 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state import audio_runtime_settings as audio_settings
-from jasper.audio_control import audio_runtime_plan as audio_plan
-from jasper.audio_control import transport_coherence
-from jasper.audio_hardware.dac import (
+from jasper.route import settings as audio_settings
+from jasper.route import plan as audio_plan
+from jasper.route import transport_coherence
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     HIFIBERRY_DAC8X_ID,
 )
-from jasper.service_state.audio_runtime_settings import (
+from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     FANIN_USB_DIRECT_PERIOD_KEY,
     OUTPUTD_DAC_BUFFER_KEY,
-    OUTPUTD_PERIOD_KEY,
     ROUTE_CORRECTED_48K,
     ROUTE_USB_LOW_LATENCY_48K,
 )
-from jasper.audio_control.audio_runtime_plan import (
+from jasper.route.correction_latency import (
+    correction_latency_eligibility,
+    correction_latency_eligibility_for_config,
+)
+from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
+from jasper.route.plan import (
     ROUTE_POLICY_OUTPUTD_OFF_RING,
     apply_capture_precedence,
     build_audio_runtime_plan,
-    correction_latency_eligibility,
-    correction_latency_eligibility_for_config,
     outputd_latency_floor_actions,
-    output_endpoint_evidence_from_statefiles,
     resolve_audio_route_profile,
     route_owned_env_actions,
-    validate_outputd_env,
 )
-from jasper.audio_control.transport_coherence import (
+from jasper.route.transport_coherence import (
     transport_coherence_report,
     transport_topology_for_coupling,
 )
 from jasper.platform.env_load import EnvFileState
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
     OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
     TRANSPORT_DAC_CONTENT_RING,
     TRANSPORT_OFF_RING,
-    capture_kwargs_for_coupling,
 )
+from jasper.route.ring_wire import capture_kwargs_for_coupling
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -115,7 +115,6 @@ def test_outputd_latency_floor_actions_set_profile_floor_when_no_operator_env():
     assert [(a.action, a.key, a.value) for a in actions] == [
         ("unset", "JASPER_CAMILLA_CHUNKSIZE", ""),
         ("unset", "JASPER_CAMILLA_TARGET_LEVEL", ""),
-        ("set", "JASPER_OUTPUTD_PERIOD_FRAMES", "128"),
         ("set", "JASPER_OUTPUTD_DAC_BUFFER_FRAMES", "256"),
     ]
 
@@ -124,7 +123,7 @@ def test_validate_outputd_env_reads_the_override_store(tmp_path):
     base_env = tmp_path / "jasper.env"
     base_env.write_text("", encoding="utf-8")
     outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text(f"{OUTPUTD_DAC_BUFFER_KEY}=1536\n", encoding="utf-8")
+    outputd_env.write_text(f"{OUTPUTD_DAC_BUFFER_KEY}=200\n", encoding="utf-8")
     store = tmp_path / "audio_runtime_overrides.json"
     store.write_text(
         json.dumps(
@@ -133,9 +132,9 @@ def test_validate_outputd_env_reads_the_override_store(tmp_path):
                 "schema_version": 1,
                 "overrides": {
                     OUTPUTD_DAC_BUFFER_KEY: {
-                        "value": "1536",
+                        "value": "200",
                         "created_at": "2026-07-02T00:00:00Z",
-                        "reason": "latency-tuning-outputd-dac-buffer-1536-verified-floor",
+                        "reason": "latency-tuning-outputd-dac-buffer-200-verified-floor",
                     }
                 },
             }
@@ -156,7 +155,7 @@ def test_validate_outputd_env_reads_the_override_store(tmp_path):
     assert "minimum ALSA jitter margin" in printed
     assert str(store) in printed
     assert "created_at=2026-07-02T00:00:00Z" in printed
-    assert "reason=latency-tuning-outputd-dac-buffer-1536-verified-floor" in printed
+    assert "reason=latency-tuning-outputd-dac-buffer-200-verified-floor" in printed
 
 
 def test_validate_outputd_env_accepts_a_parked_box(tmp_path):
@@ -188,12 +187,12 @@ def test_audio_runtime_plan_import_does_not_load_runtime_contract():
     import subprocess
     import sys
 
-    heavy = ("jasper.active_speaker.runtime_contract", "jasper.audio_routes.output_topology")
+    heavy = ("jasper.active_speaker.runtime_contract", "jasper.output.topology")
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import sys, jasper.audio_control.audio_runtime_plan; "
+            "import sys, jasper.route.plan, jasper.route.observe; "
             f"print([m for m in {heavy!r} if m in sys.modules])",
         ],
         capture_output=True,
@@ -206,13 +205,12 @@ def test_audio_runtime_plan_import_does_not_load_runtime_contract():
 def test_outputd_latency_floor_actions_unset_when_operator_env_owns_key():
     actions = outputd_latency_floor_actions(
         profile_id=APPLE_USB_C_DONGLE_ID,
-        base_env={OUTPUTD_PERIOD_KEY: "512"},
-        outputd_env={OUTPUTD_PERIOD_KEY: "128"},
+        base_env={OUTPUTD_DAC_BUFFER_KEY: "512"},
+        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "256"},
     )
 
     by_key = {action.key: action for action in actions}
-    assert by_key[OUTPUTD_PERIOD_KEY].action == "unset"
-    assert by_key[OUTPUTD_DAC_BUFFER_KEY].action == "set"
+    assert by_key[OUTPUTD_DAC_BUFFER_KEY].action == "unset"
 
 
 def test_outputd_latency_floor_actions_unset_for_an_unrecognized_dac():
@@ -232,7 +230,7 @@ def test_outputd_latency_floor_actions_unset_for_an_unrecognized_dac():
 
 def test_outputd_latency_floor_actions_set_the_dac8x_soak_floor():
     # The R7a hardware-validated floor reaches outputd.env through the same
-    # writer-side policy the Apple dongle uses: period 128 / dac_buffer 256.
+    # writer-side policy the Apple dongle uses: dac_buffer 256.
     actions = outputd_latency_floor_actions(
         profile_id=HIFIBERRY_DAC8X_ID,
         base_env={},
@@ -240,8 +238,7 @@ def test_outputd_latency_floor_actions_set_the_dac8x_soak_floor():
     )
 
     by_key = {action.key: action for action in actions}
-    assert by_key[OUTPUTD_PERIOD_KEY].action == "set"
-    assert by_key[OUTPUTD_PERIOD_KEY].value == "128"
+    assert by_key[OUTPUTD_DAC_BUFFER_KEY].action == "set"
     assert by_key[OUTPUTD_DAC_BUFFER_KEY].value == "256"
 
 
@@ -328,19 +325,19 @@ def test_a_setting_is_never_attributed_to_the_grouping_env_layer(tmp_path):
     grouping layer happened to carry can never be reported as coming from the
     file an operator would go and edit."""
 
-    def period(**kw):
+    def buffer(**kw):
         return audio_plan.build_audio_runtime_plan(
             profile_id="hifiberry_dac8x",
-            outputd_env={"JASPER_OUTPUTD_PERIOD_FRAMES": "128"},
+            outputd_env={OUTPUTD_DAC_BUFFER_KEY: "256"},
             outputd_env_label="/var/lib/jasper/outputd.env",
             **kw,
-        ).setting(audio_settings.OUTPUTD_PERIOD_KEY)
+        ).setting(OUTPUTD_DAC_BUFFER_KEY)
 
-    alone = period()
-    with_grouping = period(grouping_outputd_env={"JASPER_OUTPUTD_PERIOD_FRAMES": "999"})
+    alone = buffer()
+    with_grouping = buffer(grouping_outputd_env={OUTPUTD_DAC_BUFFER_KEY: "999"})
 
     assert alone == with_grouping
-    assert with_grouping.value == 128
+    assert with_grouping.value == 256
     assert "999" not in str(with_grouping)
 
 
@@ -391,7 +388,7 @@ def test_usb_low_latency_route_identity_carries_direct_capture_and_resampler():
         "min_buffer_frames": 768,
         "buffer_period_aligned": True,
     }
-    assert identity["outputd_config"]["JASPER_OUTPUTD_PERIOD_FRAMES"] == 128
+    assert identity["outputd_config"][OUTPUTD_DAC_BUFFER_KEY] == 256
     assert identity["uac2_gadget_attrs"]["c_sync"] == "async"
 
 
@@ -522,7 +519,7 @@ def test_capture_precedence_grouped_sink_keeps_the_capture_half_only():
 
 def test_capture_half_is_one_owner_shared_by_both_sink_owning_callers():
     """`capture_half` is the single answer to "which keys are the capture half"."""
-    from jasper.dsp_control.fanin_coupling import CAPTURE_HALF_KEYS, capture_half
+    from jasper.fanin.coupling import CAPTURE_HALF_KEYS, capture_half
 
     full = capture_kwargs_for_coupling()
     assert set(CAPTURE_HALF_KEYS) == {"capture_device", "capture_format"}
@@ -543,7 +540,7 @@ def test_capture_half_is_one_owner_shared_by_both_sink_owning_callers():
 
 
 def _grouping_cfg(**kw):
-    from jasper.multiroom.config import GroupingConfig
+    from jasper.grouping.config import GroupingConfig
 
     base = dict(
         enabled=False,
@@ -607,21 +604,19 @@ _T5_CELLS = [
 
 
 def _t5_decision(cfg, active_endpoint: bool, flat_output_allowed: bool):
-    from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
     from jasper.multiroom.grouping_env import member_lane_decision
 
     return member_lane_decision(
         cfg,
         active_endpoint=active_endpoint,
         flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=DAC_CONTENT_RING_PERIOD_FRAMES,
     )
 
 
 def test_t5_cells_are_reachable():
     """Guard the table itself: every row must be a state the system can be in."""
     from jasper.active_speaker import output_contract as oc
-    from jasper.multiroom.config import is_active_member
+    from jasper.grouping.config import is_active_member
 
     for label, cfg, endpoint, flat, _expected in _T5_CELLS:
         # (1) an active endpoint is an active MEMBER on an active box.
@@ -659,8 +654,7 @@ def test_t5_cells_are_reachable():
 
 def test_the_lane_arms_on_exactly_the_dumb_member_cells():
     """Exactly the two DUMB-member rows arm; the other eight clear."""
-    from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
-    from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
+    from jasper.fanin.coupling import dac_content_lane_marker_armed
     from jasper.multiroom.grouping_env import outputd_grouping_env
 
     for label, cfg, endpoint, flat, expected_armed in _T5_CELLS:
@@ -669,7 +663,6 @@ def test_the_lane_arms_on_exactly_the_dumb_member_cells():
             cfg,
             active_endpoint=endpoint,
             flat_output_allowed=flat,
-            outputd_period_frames=DAC_CONTENT_RING_PERIOD_FRAMES,
         )
         assert dac_content_lane_marker_armed(written) is expected_armed, label
 
@@ -681,8 +674,6 @@ def test_each_unarmed_member_cell_names_which_condition_refused_it():
     from jasper.multiroom.grouping_env import (
         LANE_REFUSED_ACTIVE_ENDPOINT,
         LANE_REFUSED_FLAT_OUTPUT_DENIED,
-        LANE_REFUSED_PERIOD,
-        member_lane_decision,
     )
 
     for label, cfg, endpoint, flat, expected_armed in _T5_CELLS:
@@ -695,16 +686,6 @@ def test_each_unarmed_member_cell_names_which_condition_refused_it():
             assert decision.reason == LANE_REFUSED_ACTIVE_ENDPOINT, label
         else:
             assert decision.reason == LANE_REFUSED_FLAT_OUTPUT_DENIED, label
-
-    # The fourth condition, on a cell that would otherwise arm.
-    refused = member_lane_decision(
-        _VALID_FOLLOWER,
-        active_endpoint=False,
-        flat_output_allowed=True,
-        outputd_period_frames=1024,
-    )
-    assert refused.armed is False
-    assert refused.reason == LANE_REFUSED_PERIOD
 
 
 def test_an_off_ring_box_still_publishes_ring_a_and_no_post_dsp_hop():
@@ -1027,10 +1008,11 @@ def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wir
     monkeypatch,
 ):
     """The axis can still fail (the doctor-can-fail / mutation rule)."""
-    import jasper.dsp_control.fanin_coupling as coupling
+    import jasper.fanin.coupling as coupling
+    import jasper.route.transport_coherence as transport_coherence
 
     monkeypatch.setattr(
-        coupling,
+        transport_coherence,
         "resolve_ring_wire",
         lambda topology=None: coupling.RingWire(
             sample_format="S32_LE",
@@ -1092,10 +1074,10 @@ def test_removed_adaptive_buffer_keys_are_read_by_nothing():
 
 def test_shm_ring_transport_reports_the_resolved_wire_not_a_literal(monkeypatch):
     """/state names the geometry the ring is built to."""
-    import jasper.dsp_control.fanin_coupling as fc
+    import jasper.fanin.coupling as fc
 
     monkeypatch.setattr(
-        "jasper.audio_control.transport_coherence.resolve_ring_wire",
+        "jasper.route.transport_coherence.resolve_ring_wire",
         lambda topology=None: fc.RingWire(
             sample_format="S32_LE",
             ring_a_channels=2,
@@ -1202,7 +1184,7 @@ _MARKER_ARMED_ENV = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
 
 def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
     """A DUMB bonded member is a shape of its own, not the off-ring one."""
-    from jasper.multiroom.dac_content_ring import (
+    from jasper.route.dac_content_ring import (
         DAC_CONTENT_RING_FILE,
         DAC_CONTENT_RING_PCM,
     )
@@ -1227,7 +1209,7 @@ def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
 
 def test_a_bonded_member_keeps_ring_a_checked_and_claims_no_post_dsp_pair():
     """The coherence report's branch for the bonded shape."""
-    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE
+    from jasper.fanin.coupling import RING_CAPTURE_DEVICE
 
     healthy = transport_coherence.transport_coherence_report(
         outputd_env=_MARKER_ARMED_ENV,
@@ -1313,7 +1295,7 @@ def test_an_undeclared_bridge_under_a_ring_plan_is_coherent(marker):
 
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
     """The pass-scoped saved-topology reader is an optimization, not a verdict."""
-    import jasper.fanin.ring_readiness as rh
+    import jasper.route.ring_readiness as rh
 
     outputd_env = {
         "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT": "1",

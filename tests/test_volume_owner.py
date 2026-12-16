@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One owner arbitrates the main fader; 18 writers had nothing between them."""
-
 from __future__ import annotations
 
 import asyncio
@@ -14,8 +12,8 @@ import pytest
 
 from ._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_signalled
 
-from jasper.platform.volume_latch import READBACK_TOLERANCE_DB
-from jasper.audio_resources.volume_owner import (
+from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB
+from jasper.camilla.volume_owner import (
     ClaimKind,
     VolumeClaimConflict,
     VolumeClaimRefused,

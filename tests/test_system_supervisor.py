@@ -2,10 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.control.system_supervisor (T5.2)."""
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import tempfile
 import time
@@ -15,10 +15,9 @@ from unittest.mock import patch
 
 import pytest
 
-from jasper.control import restart_broker
+from jasper.platform import restart_broker
 from jasper.control.system_supervisor import (
     SystemSupervisor,
-    _control_health_response_alive,
     _read_reboot_state,
 )
 from tests._log_events import event_fields, event_records
@@ -28,8 +27,6 @@ from tests._log_events import event_fields, event_records
 
 
 class _FakeSupervisor(SystemSupervisor):
-    """Drives `_tick` with scripted probe + reboot outcomes."""
-
     def __init__(self, **kw) -> None:
         # Never touch the real /var/lib/jasper from a unit test. A unique
         # temp path per instance keeps reboot-persistence isolated and lets
@@ -46,9 +43,9 @@ class _FakeSupervisor(SystemSupervisor):
             cold_start_sec=0.0,
             **kw,
         )
-        # Each entry is a tuple (sshd, control, loadavg) for one tick.
+        # Each entry is a tuple (sshd, loadavg) for one tick.
         # An entry of None means "all probes pass" (shortcut).
-        # An entry of (a, b, c) lets you set each individually; if any
+        # An entry of (a, b) lets you set each individually; if any
         # value is a BaseException, that probe raises.
         self.probe_results: list = []
         self.reboot_calls = 0
@@ -65,7 +62,7 @@ class _FakeSupervisor(SystemSupervisor):
             )
         result = self.probe_results.pop(0)
         if result is None:
-            return (True, True, True)
+            return (True, True)
         return result
 
     async def _run_all_probes(self) -> tuple[bool, str | None]:
@@ -85,14 +82,8 @@ class _FakeSupervisor(SystemSupervisor):
             raise v
         return v
 
-    async def probe_jasper_control(self) -> bool:
-        v = self._current_tick[1]
-        if isinstance(v, BaseException):
-            raise v
-        return v
-
     async def probe_loadavg(self) -> bool:
-        v = self._current_tick[2]
+        v = self._current_tick[1]
         if isinstance(v, BaseException):
             raise v
         return v
@@ -149,13 +140,15 @@ async def test_three_consecutive_failures_trigger_one_reboot():
     Exactly one reboot per threshold crossing — not 3 separate ones."""
     sup = _FakeSupervisor()
     # Each tick: sshd fails, others would not be called (short-circuit).
-    sup.probe_results = [(False, True, True)] * 3
+    sup.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup._tick()
     assert sup.reboot_calls == 1
     assert sup.consecutive_failures == 0   # reset after reboot
     assert sup.reboot_count == 1
     assert sup.last_reboot_at is not None
+    pending = json.loads(Path(os.environ["JASPER_REBOOT_RECORD_DIR"], "reboot_record.json").read_text())
+    assert (pending["cause"], pending["detail"]) == ("supervisor", "sshd")
 
 
 async def test_reboot_failed_is_logged_when_reboot_system_raises(caplog):
@@ -168,20 +161,21 @@ async def test_reboot_failed_is_logged_when_reboot_system_raises(caplog):
         raise RuntimeError("restart broker refused reboot: {'ok': False}")
 
     sup.reboot_system = _raising_reboot
-    sup.probe_results = [(False, True, True)] * 3
+    sup.probe_results = [(False, True)] * 3
     with caplog.at_level("ERROR", logger="jasper.control.system_supervisor"):
         for _ in range(3):
             await sup._tick()
     assert event_records(caplog, "system_supervisor.reboot_failed")
+    assert not Path(os.environ["JASPER_REBOOT_RECORD_DIR"], "reboot_record.json").exists()
 
 
 async def test_recovery_before_threshold_resets_counter():
     """Failure-failure-success pattern: no reboot."""
     sup = _FakeSupervisor()
     sup.probe_results = [
-        (False, True, True),
-        (False, True, True),
-        (True, True, True),  # recovered
+        (False, True),
+        (False, True),
+        (True, True),  # recovered
     ]
     for _ in range(3):
         await sup._tick()
@@ -189,13 +183,13 @@ async def test_recovery_before_threshold_resets_counter():
     assert sup.consecutive_failures == 0
 
 
-@pytest.mark.parametrize("failed_probe", ["sshd", "jasper_control", "loadavg"])
+@pytest.mark.parametrize("failed_probe", ["sshd", "loadavg"])
 @pytest.mark.parametrize("failure", [False, OSError(), asyncio.CancelledError()])
 async def test_probe_failure_attribution_and_cancellation(failed_probe, failure):
     sup = _FakeSupervisor()
-    probes = ["sshd", "jasper_control", "loadavg"]
+    probes = ["sshd", "loadavg"]
     index = probes.index(failed_probe)
-    outcomes = [True] * index + [failure] + [asyncio.CancelledError()] * (2 - index)
+    outcomes = [True] * index + [failure] + [asyncio.CancelledError()] * (1 - index)
     sup.probe_results = [outcomes] * 3
     if isinstance(failure, asyncio.CancelledError):
         with pytest.raises(asyncio.CancelledError):
@@ -214,7 +208,7 @@ async def test_disabled_sshd_probe_skips_to_other_liveness_checks():
     The sshd probe must not consume the failure budget or reboot the box."""
     sup = _FakeSupervisor()
     sup.sshd_probe_enabled = False
-    sup.probe_results = [(False, True, True)] * 3
+    sup.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup._tick()
     assert sup.sshd_probe_calls == 0
@@ -224,15 +218,15 @@ async def test_disabled_sshd_probe_skips_to_other_liveness_checks():
 
 
 async def test_disabled_sshd_probe_still_reboots_on_other_probe_failure():
-    """Skipping sshd is not disabling the supervisor: jasper-control or
-    loadavg failures still trip the same threshold."""
+    """Skipping sshd is not disabling the supervisor: loadavg failures
+    still trip the same threshold."""
     sup = _FakeSupervisor()
     sup.sshd_probe_enabled = False
-    sup.probe_results = [(True, False, True)] * 3
+    sup.probe_results = [(True, False)] * 3
     for _ in range(3):
         await sup._tick()
     assert sup.sshd_probe_calls == 0
-    assert sup.last_failed_probe == "jasper_control"
+    assert sup.last_failed_probe == "loadavg"
     assert sup.reboot_calls == 1
 
 
@@ -279,57 +273,11 @@ async def test_sshd_policy_skips_when_common_units_disabled_or_missing():
     assert reason == "ssh.service:disabled,sshd.service:not-found"
 
 
-async def test_sshd_port_zero_env_disables_only_sshd_probe(caplog):
-    class _PortZeroSupervisor(SystemSupervisor):
-        def __init__(self) -> None:
-            super().__init__(
-                interval_sec=0.0,
-                jitter_sec=0.0,
-                cold_start_sec=0.0,
-                reboot_state_path=(
-                    Path(tempfile.gettempdir())
-                    / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"
-                ),
-            )
-            self.sshd_probe_calls = 0
-
-        async def probe_sshd(self) -> bool:
-            self.sshd_probe_calls += 1
-            return False
-
-        async def probe_jasper_control(self) -> bool:
-            return True
-
-        async def probe_loadavg(self) -> bool:
-            return True
-
-    with patch.dict(os.environ, {"JASPER_SYSTEM_SUPERVISOR_SSHD_PORT": "0"}):
-        sup = _PortZeroSupervisor()
-    with caplog.at_level("INFO", logger="jasper.control.system_supervisor"):
-        await sup._tick()
-    assert sup.sshd_probe_calls == 0
-    assert sup.last_probe_ok is True
-    fields = event_fields(caplog, "system_supervisor.sshd_probe_skipped")
-    assert fields["reason"] == "port_disabled"
-
-
-def test_control_health_overload_response_counts_as_alive():
-    """429 from jasper-control's admission gate is alive-but-shedding."""
-    assert _control_health_response_alive(b"HTTP/1.1 200 OK\r\n") is True
-    assert (
-        _control_health_response_alive(
-            b"HTTP/1.1 429 Too Many Requests\r\n",
-        )
-        is True
-    )
-    assert _control_health_response_alive(b"HTTP/1.1 503 Unavailable\r\n") is False
-
-
 async def test_rate_limit_blocks_second_reboot_in_window():
     """After the first reboot, even sustained probe failures don't
     trigger a second one within the rate-limit window."""
     sup = _FakeSupervisor(rate_limit_sec=60.0)
-    sup.probe_results = [(False, True, True)] * 6
+    sup.probe_results = [(False, True)] * 6
     # First three: reboot
     for _ in range(3):
         await sup._tick()
@@ -344,7 +292,7 @@ async def test_rate_limit_blocks_second_reboot_in_window():
 async def test_rate_limit_lifts_after_window():
     """Past the rate-limit window, a fresh failure storm CAN reboot."""
     sup = _FakeSupervisor(rate_limit_sec=10.0)
-    sup.probe_results = [(False, True, True)] * 6
+    sup.probe_results = [(False, True)] * 6
     for _ in range(3):
         await sup._tick()
     assert sup.reboot_calls == 1
@@ -367,7 +315,7 @@ async def test_reboot_window_survives_simulated_reboot_via_persisted_state():
     # First "boot": the supervisor wedges and reboots at wall-clock t=1000.
     sup1 = _FakeSupervisor(rate_limit_sec=86_400.0, reboot_state_path=state_path)
     sup1.now = 1000.0
-    sup1.probe_results = [(False, True, True)] * 3
+    sup1.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup1._tick()
     assert sup1.reboot_calls == 1
@@ -379,7 +327,7 @@ async def test_reboot_window_survives_simulated_reboot_via_persisted_state():
     sup2 = _FakeSupervisor(rate_limit_sec=86_400.0, reboot_state_path=state_path)
     assert sup2.last_reboot_at == 1000.0  # loaded from disk on construction
     sup2.now = 1000.0 + 210.0  # ~3.5 min later — well inside 24h
-    sup2.probe_results = [(False, True, True)] * 3
+    sup2.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup2._tick()
     assert sup2.reboot_calls == 0           # SUPPRESSED across the reboot
@@ -396,14 +344,14 @@ async def test_reboot_window_persists_across_instance_past_window_allows_reboot(
     )
     sup1 = _FakeSupervisor(rate_limit_sec=86_400.0, reboot_state_path=state_path)
     sup1.now = 1000.0
-    sup1.probe_results = [(False, True, True)] * 3
+    sup1.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup1._tick()
     assert sup1.reboot_calls == 1
 
     sup2 = _FakeSupervisor(rate_limit_sec=86_400.0, reboot_state_path=state_path)
     sup2.now = 1000.0 + 86_400.0 + 1.0   # just past the 24h window
-    sup2.probe_results = [(False, True, True)] * 3
+    sup2.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup2._tick()
     assert sup2.reboot_calls == 1
@@ -467,7 +415,7 @@ async def test_corrupt_or_missing_reboot_state_fails_open(contents):
     sup = _FakeSupervisor(rate_limit_sec=86_400.0, reboot_state_path=state_path)
     assert sup.last_reboot_at is None       # failed open
     sup.now = 5000.0
-    sup.probe_results = [(False, True, True)] * 3
+    sup.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup._tick()
     assert sup.reboot_calls == 1            # reboot NOT blocked
@@ -478,11 +426,11 @@ async def test_single_success_during_failure_streak_does_not_trigger_reboot():
     bounces and never reaches threshold."""
     sup = _FakeSupervisor()
     sup.probe_results = [
-        (False, True, True),
-        (False, True, True),
-        (True, True, True),    # reset
-        (False, True, True),
-        (False, True, True),
+        (False, True),
+        (False, True),
+        (True, True),    # reset
+        (False, True),
+        (False, True),
     ]
     for _ in range(5):
         await sup._tick()
@@ -491,7 +439,7 @@ async def test_single_success_during_failure_streak_does_not_trigger_reboot():
 
 async def test_snapshot_returns_expected_fields():
     sup = _FakeSupervisor()
-    sup.probe_results = [(False, True, True)]
+    sup.probe_results = [(False, True)]
     await sup._tick()
     snap = sup.snapshot()
     assert snap["enabled"] is True
@@ -517,21 +465,32 @@ async def test_probe_loadavg_succeeds_in_normal_conditions():
     assert result is True
 
 
-# ---------- jasper-control probe target ----------
+def test_the_reboot_record_names_only_the_boot_after_it(monkeypatch):
+    """Taken over at control start in the next boot, kept across a second
+    control start, and gone the boot after (power loss leaves no record)."""
+    from jasper.control import reboot_record
 
+    boot_a, boot_b, boot_c = (str(uuid.UUID(int=n)) for n in (1, 2, 3))
+    Path(os.environ["JASPER_FIRMWARE_RSTS"]).write_bytes(bytes.fromhex("00001000"))
 
-async def test_control_probe_dials_the_port_it_was_constructed_with():
-    """The self-probe is a LOCAL loopback call, and it must reach the daemon
-    it is probing: a supervisor built against another port dials THAT one, or
-    a healthy jasper-control reads as three failures and reboots the Pi."""
+    def boot(boot_id: str) -> None:
+        monkeypatch.setattr(reboot_record, "read_current_boot_id", lambda: boot_id)
 
-    async def healthz(reader, writer):
-        await reader.read(256)
-        writer.write(b"HTTP/1.0 200 OK\r\n\r\n")
-        await writer.drain()
-        writer.close()
+    boot(boot_a)
+    reboot_record.write(reboot_record.CAUSE_SUPERVISOR, "sshd")
+    reboot_record.take_over()
+    assert reboot_record.read_last_boot().cause == "unknown"  # still this boot's
 
-    server = await asyncio.start_server(healthz, "127.0.0.1", 0)
-    port = server.sockets[0].getsockname()[1]
-    async with server:
-        assert await SystemSupervisor(control_port=port).probe_jasper_control()
+    boot(boot_b)
+    reboot_record.take_over()
+    reboot_record.take_over()
+    last = reboot_record.read_last_boot()
+    assert (last.cause, last.detail, last.boot_id, last.firmware_reset_status) == (
+        "supervisor", "sshd", boot_a, "00001000",
+    )
+
+    boot(boot_c)
+    reboot_record.take_over()
+    assert reboot_record.read_last_boot() == reboot_record.LastBoot(
+        "unknown", firmware_reset_status="00001000",
+    )

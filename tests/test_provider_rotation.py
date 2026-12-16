@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from jasper.tools import ToolRegistry
+from jasper.tools.registry import ToolRegistry
 from jasper.voice.session import ConnectionState
 from tests._async_wait import wait_until
 from tests._provider_fakes import release_turn, persistent_provider as persistent_provider

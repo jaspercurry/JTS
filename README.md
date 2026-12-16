@@ -65,7 +65,7 @@ network. If you choose another hostname, use `<hostname>.local` instead.
 | Amplifier and speakers | Your choice. |
 
 The DAC registry is `REGISTRY` in
-[`jasper/audio_hardware/dac.py`](jasper/audio_hardware/dac.py); it owns the
+[`jasper/output/dac.py`](jasper/output/dac.py); it owns the
 list. To add a DAC, add one `DacProfile` row there.
 
 The microphone registry is [`jasper/mics/xvf3800.py`](jasper/mics/xvf3800.py);
@@ -110,25 +110,47 @@ Read further:
 
 ```
 jasper/            Product Python: daemons, wizards, CLIs, tool packs
-  voice_daemon.py    Main loop: wake → real-time LLM → tools → TTS
-  mux.py             Renderer arbitration (latest-source-wins)
-  audio_control/     DSP, volume and renderer control
-  audio_routes/      Output topology, DAC selection and route state
-  runtime/           Audio validation, capture, TTS and flight recorder
-  voice/             Provider-agnostic LiveConnection + per-provider adapters
-  tools/             LLM tool packs and the tool registry
-  web/               Setup wizards (primitives in web/_common.py, shell in web/chrome.py)
-  control/           jasper-control: /state, management + automation HTTP API
-  cli/               jasper-doctor, jasper-aec-*, measurement CLIs
-  platform/          Shared I/O, paths, math, logs, systemd and IPC clients
-  aec/               Input-path reconciler and the chip-AEC bridge
-  fanin/ multiroom/ transit/ cues/ peering/ usbsink/ accessories/
-  sound/             CamillaDSP config emission and the graph carrier
-  active_speaker/ audio_measurement/
-                     The speaker tuning + measurement program
-  mics/ xvf/ audio_hardware/  Mic families, XVF3800 control, DAC registry
+  mux.py              Renderer arbitration (latest-source-wins)
+  local_sources/      Music-source lifecycle: registry, renderer and session state
+  playback_state/     The capture-plan contract shared by commissioning and the wired capture driver
+  volume/             Speaker volume: percent-to-dB curve, persisted level, reconcile, handoff
+  camilla/            CamillaDSP client, config apply and emit, fader owner, volume floor and ceiling
+  measurement_window/ The measurement window, the control hold and the voice lease
+  voice/              Wake loop (wake → LLM → tools → TTS), its Config, provider adapters
+  tools/              LLM tool packs and the tool registry
+  web/                Setup wizards (primitives in web/_common.py, shell in web/chrome.py)
+  control/            jasper-control: /state, management and automation HTTP API, health
+  cli/                jasper-doctor, jasper-aec-*, measurement and setup CLIs
+  platform/           Shared I/O, paths, math, logs, systemd and IPC clients
+  identity/           Speaker name, room, mDNS hostname, stable peer id
+  net/                HTTP guardrails, mDNS/Avahi, Wi-Fi repair
+  aec/                Input-path reconciler and the chip-AEC bridge
+  chip_aec/           Chip-AEC alignment, policy, health and commission records
+  audio_validation/   Live chip-AEC and hardware validation checks, probes, artifacts
+  route/              Audio runtime plan, route policy, ring readiness, latency mode, Snapcast rings
+  route_latency/      Latency click track and reference-tap helpers for the pipe probe
+  fanin/              Python helpers for jasper-fanin: coupling, ring config, route health
+  output/             DAC registry, HAT EEPROM, output topology, speaker layout
+  audio_hardware/     Output probe, topology runtime and audio-hardware reconcilers
+  multiroom/          Speaker grouping (bonds): leader, followers, snapcast config
+  grouping/           Grouping facts: config reader, snapcast FIFO path, member config, effective role
+  transit/            Transit providers: registry, subway, bus, bike-share, geocoding
+  cues/               Pre-rendered audio cues played when a wake would otherwise fail silently
+  peering/            Multi-speaker wake arbitration: one speaker answers
+  usbsink/            USB gadget (UAC2) audio source and mic relay helpers
+  accessories/        HID accessory bridge: volume knobs and remotes to HTTP calls
+  bluetooth/          Bluetooth adapter, scan, pair, connect and per-class handlers
+  sound/              Preference-EQ: profile, settings, CamillaDSP YAML, graph carrier
+  bass_extension/     Dynamic bass extension DSP
+  active_speaker/     The speaker tuning program: crossover commissioning
+  audio_measurement/  The measurement kernel: capture, analysis, filter maths
+  mics/               Mic family profiles, input presence, mute persistence
+  xvf/                XVF3800 USB vendor-control interface
+  turntable/          USB turntable controller
+  skills/             Agent Skills (jts-tuning)
+  data/               Model pricing table, transit station list
 rust/              jasper-fanin (mixer), jasper-outputd (final output owner),
-                     jasper-ring, jasper-resampler, jasper-clock and crates
+                     jasper-ring, jasper-pcm (format), jasper-resampler and crates
 c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
                      ALSA/CamillaDSP templates, web assets (app.css)
@@ -156,7 +178,7 @@ bash scripts/tail-pi-logs.sh                      # live tail all units
 On the speaker:
 
 ```sh
-sudo /opt/jasper/.venv/bin/jasper-doctor          # codified smoke tests
+sudo /opt/jasper/.venv/bin/jasper-doctor --probe  # codified smoke tests
 curl -s http://<hostname>.local:8780/state        # jasper-control's own posture
 ```
 

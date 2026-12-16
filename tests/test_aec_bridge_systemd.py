@@ -5,9 +5,10 @@
 """Lock down jasper-aec-bridge.service's corpus env-file chain."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from jasper.service_state import aec_ready
+from jasper.aec import ready as aec_ready
 from tests.systemd_unit_helpers import (
     value_for as _value_for,
     values_for as _values_for,
@@ -86,8 +87,10 @@ def test_bridge_gates_on_the_reconciler_published_ready_marker() -> None:
     assert f"rm -f {marker}" in INSTALL_UNITS_PATH.read_text()
 
 
-# The permanent-fault exit codes (66/78 as SuccessExitStatus AND
-# RestartPreventExitStatus, so a config/no-mic fault parks instead of
-# spending the StartLimitAction=reboot budget) and RestartSec=5 are pinned
-# for every reboot-ladder unit, this one included, by
-# tests/test_systemd_hardening.py's RESTART_POLICY table (R22, #4416).
+def test_permanent_faults_park_without_spending_the_burst() -> None:
+    """main() parks on EX_CONFIG and EX_NOINPUT; the unit treats both as a
+    clean, unrestarted exit, so a mic absence stays silent (ADR-0340)."""
+    unit = UNIT_PATH.read_text()
+    for code in (os.EX_CONFIG, os.EX_NOINPUT):
+        assert str(code) in _values_for(unit, "SuccessExitStatus")
+        assert str(code) in _values_for(unit, "RestartPreventExitStatus")

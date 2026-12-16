@@ -12,11 +12,10 @@ ConditionPathExists=!/run/jasper-outputd-failure-reconcile.park
 
 StartLimitIntervalSec=300
 StartLimitBurst=5
-# The policy for all three audio units: an exhausted burst reboots only where
-# a reboot can clear the failure class (here a wedged USB/I2S driver, which
-# nothing in userspace un-wedges) AND an EX_CONFIG exit fences the config
-# class out of the burst (RestartPreventExitStatus=78 below); a unit that is
-# neither parks instead, which is why jasper-camilla carries none (ADR-0175).
+# Core restart class (docs/daemons.md): a spent burst reboots, because a
+# reboot can clear a wedged USB/I2S driver that nothing in userspace un-wedges;
+# RestartPreventExitStatus=78 below keeps config faults out of the burst.
+# See ADR-0487.
 StartLimitAction=reboot
 
 [Service]
@@ -64,17 +63,17 @@ RuntimeDirectoryMode=0750
 EnvironmentFile=/etc/jasper/jasper.env
 Environment="JASPER_OUTPUTD_BACKEND=alsa"
 Environment="JASPER_OUTPUTD_DAC_PCM=outputd_dac"
-# NO Environment= FOR JASPER_OUTPUTD_PERIOD_FRAMES / _DAC_BUFFER_FRAMES: a
-# literal here wins over /etc/jasper/jasper.env above it (later line wins),
-# shadowing the documented operator seam. Absent, outputd resolves both against
-# its own compile-time defaults (rust/jasper-outputd/src/config.rs), which is
-# the bottom layer jasper.audio_control.audio_runtime_plan models.
+# NO Environment= FOR JASPER_OUTPUTD_DAC_BUFFER_FRAMES: a literal here wins
+# over /etc/jasper/jasper.env above it (later line wins), shadowing the
+# documented operator seam. Absent, outputd resolves it against its own
+# compile-time default (rust/jasper-outputd/src/config.rs), which is the bottom
+# layer jasper.route.plan models.
 # JASPER_OUTPUTD_CONTENT_BRIDGE is deliberately UNSET: undeclared IS the one
 # transport (ADR-0100).
 Environment="JASPER_OUTPUTD_CONTROL_SOCKET=/run/jasper-outputd/control.sock"
 # Operator retune file, written by the audio-hardware reconciler. Keep it after
 # /etc/jasper/jasper.env so a reconciler-derived DAC floor wins over a hand-set
-# one — the precedence jasper.audio_control.audio_runtime_plan models.
+# one — the precedence jasper.route.plan models.
 EnvironmentFile=-/var/lib/jasper/outputd.env
 # Written ONLY by jasper-grouping-reconcile:
 # JASPER_OUTPUTD_DAC_CONTENT_LANE + _CHANNEL arm the dac_content reader onto

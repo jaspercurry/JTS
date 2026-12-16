@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The tuning truth layer imports nothing from the product runtime."""
-
 from __future__ import annotations
 
 import ast
@@ -19,9 +17,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = (
     "jasper.web",
     "jasper.control",
-    "jasper.voice_daemon",
+    "jasper.voice.wake_loop",
     "jasper.mux",
-    "jasper.audio_control.camilla",
+    "jasper.camilla.client",
 )
 
 #: The active-speaker truth layer (ADR-0228 entries 1 and 8).
@@ -70,8 +68,6 @@ def _import_nodes(
     *,
     deferred: bool,
 ) -> Iterator[ast.Import | ast.ImportFrom]:
-    """Import statements in ``body``; ``deferred`` also enters function bodies."""
-
     for node in body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             yield node
@@ -90,8 +86,6 @@ def _import_nodes(
 
 
 def _imports(path: Path, *, deferred: bool) -> set[str]:
-    """Every ``jasper.*`` name ``path`` imports."""
-
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     package = _dotted(path).split(".")
     if path.name != "__init__.py":
@@ -112,8 +106,6 @@ def _imports(path: Path, *, deferred: bool) -> set[str]:
 
 
 def _closure(start: str) -> set[str]:
-    """Every ``jasper`` module executed by ``import <start>``."""
-
     seen: set[str] = set()
     stack = [start]
     while stack:

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.runtime.flight_recorder — the Tier C log flight recorder."""
 from __future__ import annotations
 
 import io
@@ -10,9 +9,9 @@ import logging
 
 import pytest
 
-from jasper.audio_control import debug_mode
-from jasper.runtime import flight_recorder as fr
-from jasper.runtime.conversation_history import ConversationStore
+from jasper.platform import debug_mode
+from jasper.platform import flight_recorder as fr
+from jasper.voice.conversation_history import ConversationStore
 from jasper.platform.log_event import log_event
 
 
@@ -31,7 +30,6 @@ def test_ring_drops_oldest_beyond_capacity():
 
 
 def _dump_sizes(stream: io.StringIO) -> list[int]:
-    """`records=N` off every dump header the stream has collected."""
     return [
         int(line.split("records=")[1])
         for line in stream.getvalue().splitlines()

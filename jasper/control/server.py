@@ -2,24 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HTTP control surface for local and household-network clients.
+"""HTTP control surface (stdlib ``ThreadingHTTPServer``) for local and
+household-network clients.
 
-Stack: stdlib http.server (bounded ThreadingHTTPServer), pycamilladsp
-client, VolumeCoordinator (source-aware dispatch). `_GET_ROUTES` /
-`_POST_ROUTES` are the route tables; `do_GET`/`do_POST` own dispatch in one
-place.
-
-- /state: cross-daemon JSON snapshot — voice / audio / renderers;
-  consumable from the management UI, jasper-doctor, or `curl`.
-- /cue/play: proxy to voice_daemon's UDS so a cue plays through
-  the daemon's already-correctly-gained TtsPlayout.
-
-Volume dispatch builds a fresh VolumeCoordinator per call: it reads the
-canonical volume state (`volume_persistence.configured_path()`), applies
-the change, dispatches the derived effective level to the active source
-(or CamillaDSP when idle), and persists it. This daemon runs no inbound
-observers — that's voice_daemon's job; both converge through persistence
-and share the same VolumeState interpretation.
+Volume dispatch builds a fresh ``VolumeCoordinator`` per call from the
+persisted volume state. This daemon runs no inbound volume observers; that is
+the voice daemon's job, and both converge through persistence.
 """
 from __future__ import annotations
 
@@ -38,49 +26,48 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Callable
 
 from jasper.platform.log_event import log_event
-from jasper.runtime import flight_recorder
+from jasper.platform import flight_recorder
 from jasper.platform.logging_setup import configure_logging
 
 if TYPE_CHECKING:
-    from jasper.audio_control.volume_state import VolumeState
+    from jasper.volume.volume_state import VolumeState
 
-from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
+from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import bounded_env_int
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from ..platform.control_client import CONTROL_PORT
 from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from . import (
     grouping_supervisor,
-    measurement_hold,
     shairport_supervisor,
     system_supervisor,
 )
-from jasper.playback_state.install_profile import (
+from jasper.measurement_window import hold as measurement_hold
+from jasper.identity.install_profile import (
     STREAMBOX_INSTALL_PROFILE,
     Capability,
     install_profile_has_capability,
     read_install_profile,
 )
 from . import household_credential
-from . import restart_broker
+from . import reboot_record
+from jasper.platform import restart_broker
 from . import state_aggregate as _state_aggregate
 from . import volume_ops as _volume_ops
-from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_control.volume_process import install_env_canonical_target_provider
+from jasper.volume.volume_curve import percent_to_db
+from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.watchdog import Heartbeat
 from .audio_incidents import IncidentStore
 from .ha_status_cache import HomeAssistantStatusCache
-from .handlers import (
-    AecRoutes,
-    GroupingRoutes,
-    MeasurementRoutes,
-    PeeringRoutes,
-    SystemRoutes,
-    VoiceRoutes,
-    VolumeRoutes,
-)
-from .handlers.peering import start_peering_daemon_if_enabled, stop_peering_daemon
+from .handlers.aec import AecRoutes
+from .handlers.grouping import GroupingRoutes
+from .handlers.measurement import MeasurementRoutes
+from .handlers.peering import PeeringRoutes
+from .handlers.system import SystemRoutes
+from .handlers.voice import VoiceRoutes
+from .handlers.volume import VolumeRoutes
+from .peering_supervisor import start_peering_daemon_if_enabled, stop_peering_daemon
 from .single_flight import SingleFlightTTLCache
 from ..platform.uds import (
     local_status_json as _local_status_json,
@@ -169,11 +156,6 @@ def _control_route_allowed_for_install_profile(
 CONTROL_MAX_POST_BYTES = bounded_env_int(
     "JASPER_CONTROL_MAX_POST_BYTES", 4096, lo=1, hi=sys.maxsize,
 )
-# Listen socket refused (address in use, unreachable bind host, privileged
-# port). Listed in jasper-control.service's SuccessExitStatus +
-# RestartPreventExitStatus so the daemon parks instead of climbing
-# StartLimitBurst into StartLimitAction=reboot. See ADR-0251.
-CONTROL_BIND_FAILED_EXIT = os.EX_CONFIG
 CONTROL_MAX_WORKERS = 8
 CONTROL_REQUEST_QUEUE_SIZE = 16
 CONTROL_REQUEST_TIMEOUT_SEC = 5.0
@@ -319,9 +301,9 @@ class _ControlHandler(
     def log_request(  # noqa: A003
         self, code: int | str = "-", size: int | str = "-",
     ) -> None:
-        # The supervisor polls its own /healthz every few seconds
-        # (system_supervisor.py); a 200 there is a liveness no-op, not
-        # an event, and was ~45% of this daemon's idle journal volume.
+        # The deploy and onboard checks poll /healthz
+        # (scripts/deploy-to-pi.sh, scripts/onboard.sh); a 200 there is a
+        # liveness no-op, not an event.
         # /system/snapshot gets the same treatment: the dashboard polls
         # it every 5s per open tab (main.js POLL_MS), pure read, no
         # state change. Every other response, and any non-200 on
@@ -812,6 +794,7 @@ def _start_companion_services() -> Any:
     # non-fatal (logged): callers fall back to their fail-soft "restart didn't
     # happen, logged" behaviour.
     restart_broker_server = restart_broker.start_broker()
+    reboot_record.take_over()
     # Multi-device peering daemon. The coroutine always starts; it reads
     # /var/lib/jasper/peering.env and returns immediately (no multicast
     # socket) when JASPER_PEERING=off — the default. The /sound/pair/
@@ -819,21 +802,18 @@ def _start_companion_services() -> Any:
     # pick up the new mode.
     start_peering_daemon_if_enabled()
     # Protocol-level liveness probe so a wedged shairport-sync AP2 control
-    # plane recovers without manual intervention. Off via
-    # JASPER_SHAIRPORT_SUPERVISOR=disabled in /etc/jasper/jasper.env.
+    # plane recovers without manual intervention.
     shairport_supervisor.start_supervisor()
     # Userspace-liveness supervisor for the case where PID 1 still pats the
-    # kernel watchdog but userspace is dead. Probes the sshd banner, our own
-    # HTTP /healthz, and /proc/loadavg; clean `systemctl reboot` after 3
-    # consecutive failures, rate-limited to 1 reboot per 24 hours.
-    # Off via JASPER_SYSTEM_SUPERVISOR=disabled.
+    # kernel watchdog but userspace is dead. Probes the sshd banner and
+    # /proc/loadavg; clean `systemctl reboot` after 3 consecutive failures,
+    # rate-limited to 1 reboot per 24 hours.
     system_supervisor.start_supervisor()
     # Bonded-member runtime liveness between grouping reconciles: sustained
     # dac_content starvation kicks the reconciler (rate-limited), and the
     # leader's snapcast group→stream bindings are read-repaired every poll.
-    # Costs one grouping.env read per 30 s when solo. Off via
-    # JASPER_GROUPING_SUPERVISOR=disabled.
-    grouping_supervisor.start_supervisor()
+    # Runs only on an active bond member; a solo speaker schedules nothing.
+    grouping_supervisor.sync_supervisor()
     return restart_broker_server
 
 
@@ -843,7 +823,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     # install() holds the jasper logger at DEBUG for the in-RAM ring, keeps
     # the journal at INFO, applies the /system Debug card's toggle, and wires
-    # SIGUSR1 -> dump. See jasper/runtime/flight_recorder.py.
+    # SIGUSR1 -> dump. See jasper/platform/flight_recorder.py.
     flight_recorder.install("control")
 
     # The live pair-balance trim patches the graph from this process, so its
@@ -866,24 +846,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     audio_health_sampler.start()
 
-    try:
-        server = build_server(
-            args.host, args.port,
-            args.camilla_host, args.camilla_port,
-            args.voice_socket,
-            sampler=sampler,
-            audio_health_sampler=audio_health_sampler,
-        )
-    except OSError as exc:
-        # A refused listen socket does not heal on a restart, so park rather
-        # than spend the burst that ends in StartLimitAction=reboot.
-        log_event(
-            logger, "control.bind_failed",
-            level=logging.ERROR,
-            host=args.host, port=args.port,
-            errno=exc.errno, error=exc.strerror or str(exc),
-        )
-        return CONTROL_BIND_FAILED_EXIT
+    server = build_server(
+        args.host, args.port,
+        args.camilla_host, args.camilla_port,
+        args.voice_socket,
+        sampler=sampler,
+        audio_health_sampler=audio_health_sampler,
+    )
     restart_broker_server = _start_companion_services()
     # systemd watchdog (Type=notify + WatchdogSec in the unit). READY=1 goes
     # out here; serve_forever()'s poll loop bumps the progress sentinel via

@@ -16,7 +16,6 @@ import logging
 import re
 from contextlib import nullcontext
 from http import HTTPStatus
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -29,13 +28,13 @@ from jasper.web import (
     correction_runtime,
     correction_setup,
 )
-from jasper.runtime.measurement_window import MEASUREMENT_GATE_OWNER
+from jasper.measurement_window.window import MEASUREMENT_GATE_OWNER
 from tests._log_events import event_field_maps, event_fields, event_records
 from tests.conftest import bare_root_logger, owner_door, seat_process_volume_owner
 from tests.test_web_wizard_cli import (
     wizard_harness_fixture as _wizard_harness_fixture,
 )
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology_store import save_output_topology
 
 _IMPORTED_FIXTURES = (_wizard_harness_fixture,)
 
@@ -112,6 +111,21 @@ def test_the_crossover_page_shell_copy_is_hardware_blind():
         "ceiling", "table", "furniture",
     ):
         assert not re.search(rf"\b{noun}s?\b", page), noun
+
+
+def test_the_crossover_page_serves_its_active_only_parts_hidden():
+    """A speaker with no active crossover must not see them before the first envelope."""
+    from html.parser import HTMLParser
+
+    parts: list[dict[str, str | None]] = []
+
+    class Parts(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if any(name == "data-active-only" for name, _ in attrs):
+                parts.append(dict(attrs))
+
+    Parts().feed(correction_crossover_flow.render_page("jts.local").decode())
+    assert len(parts) == 4 and all("hidden" in attrs for attrs in parts)
 
 
 def test_get_measurements_renders_independent_history_page():
@@ -542,7 +556,7 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
     from jasper.active_speaker.camilla_yaml import (
         emit_active_speaker_program_config, protected_neutral_program_origin,
     )
-    from jasper.dsp_control import dsp_apply
+    from jasper.camilla import apply as dsp_apply
     from tests.test_active_speaker_program_config import (
         ACTIVE_PCM, ROLE_CHANNELS, _confirmed_protection, _preset,
     )
@@ -767,41 +781,6 @@ def test_service_start_restores_the_fader_a_killed_run_left(
 # ---------------------------------------------------------------------------
 # P4 auto-revert wiring (the verify-upload handler → session.auto_revert).
 # ---------------------------------------------------------------------------
-
-
-class _FakeSession:
-    """Minimal stand-in for the auto-revert helper: it exposes just the
-    verdict accessor and an async auto_revert that records the target."""
-
-    def __init__(self, verdict: str | None, config_dir: Path) -> None:
-        self._verdict = verdict
-        self.cfg = SimpleNamespace(config_dir=config_dir)
-        self.revert_calls: list[str | None] = []
-
-    @property
-    def acceptance_verdict(self) -> str | None:
-        return self._verdict
-
-    async def auto_revert(self, camilla_set_config, *, target_config_path=None):
-        self.revert_calls.append(target_config_path)
-        # A real revert flips to IDLE; the fake just reports it acted.
-        return True
-
-
-def _patch_no_op_camilla(monkeypatch) -> None:
-    class _FakeCam:
-        async def set_config_file_path(self, path, *, best_effort=False):
-            return True
-
-        async def get_config_file_path(self, *, best_effort=False):
-            return "/etc/camilladsp/outputd-cutover.yml"
-
-    monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: _FakeCam())
-    # Resolve target without touching the topology-aware carrier.
-    async def resolve(_sess, _cam):
-        return Path("/etc/camilladsp/no-room.yml")
-
-    monkeypatch.setattr(correction_handlers, "_resolve_reset_target_async", resolve)
 
 
 class _RecordingCam:

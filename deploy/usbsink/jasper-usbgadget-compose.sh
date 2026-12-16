@@ -81,7 +81,7 @@ _jasper_usbgadget_env_value() {
     # direction. Never source/eval: this runs as root, and sourcing turns an
     # inert config value into a code path.
     #
-    # Mode 0 mirrors jasper.platform.env_load.parse_env_text; mode 1 adds
+    # Mode 0 mirrors jasper.platform.env_file.parse_env_mapping; mode 1 adds
     # jasper.identity.speaker_name's shlex rules on top — `KEY=` with no spacing, and an
     # unquoted value ends at the first whitespace or `#`.
     #
@@ -137,7 +137,7 @@ _jasper_usbgadget_env_usb_network() {
 
 jasper_usbgadget_usb_mic_enabled() {
     # True only for an explicit, valid `enabled`, the answer
-    # jasper.audio_routes.usb_mic.read_intent gives without its interpreter; missing or
+    # jasper.usbsink.usb_mic.read_intent gives without its interpreter; missing or
     # corrupt is Off, which keeps p_chmask=0. 4096 is THAT reader's
     # _MAX_ENV_BYTES, tighter than the 64 KiB default. The one shape the two
     # read differently is an UNBALANCED quote (`="enabled`), which resolves
@@ -220,9 +220,8 @@ jasper_usbgadget_desired() {
     fi
 
     # Network is on unless the kill switch is the exact literal `disabled`
-    # (case-insensitive; any other value stays enabled — mirrors
-    # JASPER_SHAIRPORT_SUPERVISOR). Lowercase via tr: ${var,,} is bash 4+ only
-    # and the test harness runs on macOS bash 3.2.
+    # (case-insensitive; any other value stays enabled). Lowercase via tr:
+    # ${var,,} is bash 4+ only and the test harness runs on macOS bash 3.2.
     #
     # An assignment already in the environment wins over the file, exactly as
     # it does for the gadget unit (systemd's EnvironmentFile= never overrides an

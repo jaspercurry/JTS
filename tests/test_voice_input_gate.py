@@ -12,12 +12,12 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.accessories.mic_env import DEFAULT_ACCESSORY_MIC_ENV_FILE
-from jasper.runtime.mic_capture import InputDeviceUnavailable
+from jasper.voice.mic_capture import InputDeviceUnavailable
 from jasper.platform.env_load import ENV_FILES
-from jasper.audio_control.mic_presence import (
+from jasper.voice.mic_presence import (
     MIC_ABSENT_NO_LOCAL_OR_ACCESSORY,
 )
-from jasper.voice.input_presence import (
+from jasper.mics.input_presence import (
     DEFAULT_VOICE_INPUT_ABSENT_MARKER,
     voice_input_absent_marker_path,
     voice_parked_no_mic,
@@ -26,9 +26,9 @@ from jasper.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
     VOICE_NOT_SET_UP_CUE_SLUG,
 )
-from jasper.config import VoiceConfigError, VoiceProviderNotConfigured
-from jasper.service_state.vad import SpeechVADSetupError
-from jasper.voice_daemon import (
+from jasper.voice.config import VoiceConfigError, VoiceProviderNotConfigured
+from jasper.voice.vad import SpeechVADSetupError
+from jasper.voice.wake_loop import (
     VOICE_MIC_UNAVAILABLE_EXIT,
     VOICE_PROVIDER_NOT_CONFIGURED_EXIT,
     VOICE_STARTUP_CONFIG_ERROR_EXIT,
@@ -45,7 +45,6 @@ def _unit_text() -> str:
 
 
 def _directive_values(text: str, key: str) -> list[str]:
-    """Tokens of the last `key=` line in a unit file (systemd: last wins)."""
     vals: list[str] = []
     for line in text.splitlines():
         line = line.strip()
@@ -128,7 +127,7 @@ LOCAL_MIC_PRESENT_KEY = "JASPER_LOCAL_MIC_PRESENT"
 
 
 def _config_with(monkeypatch, **env) -> object:
-    from jasper.config import Config
+    from jasper.voice.config import Config
 
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
@@ -228,7 +227,6 @@ def _parking_daemon(
     connect_error: BaseException | None = None,
     cue_result: bool | BaseException = True,
 ):
-    """main() whose run() raises `exc` and whose cue path is spied on."""
     from jasper.voice import daemon_main
 
     async def _boom() -> None:
@@ -279,7 +277,7 @@ def test_boot_parks_keep_their_exit_code_and_cue_policy(
 ) -> None:
     daemon_main, spy = _parking_daemon(exc, monkeypatch)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -312,7 +310,7 @@ def test_a_park_cue_that_cannot_play_still_parks_with_the_same_code(
         connect_error=connect_error,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -334,7 +332,7 @@ def test_a_park_cue_interrupted_still_parks_with_the_same_code(
         cue_result=KeyboardInterrupt(),
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -356,7 +354,7 @@ def test_a_park_cue_with_no_cached_asset_is_named_play_failed(
         cue_result=False,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 

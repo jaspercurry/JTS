@@ -3,13 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
-from jasper.local_sources import (
+from jasper.local_sources.registry import (
     local_source_lifecycle,
     local_source_audio_refresh_units,
     local_source_lifecycles,
     local_source_park_units,
 )
-from jasper.playback_state.music_sources import (
+from jasper.local_sources.music_sources import (
     MUSIC_SOURCE_SPECS,
     Source,
 )

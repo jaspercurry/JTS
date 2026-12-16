@@ -4,17 +4,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Cross-boot circuit breaker for the T5.1 StartLimitAction=reboot ladder.
+# Cross-boot circuit breaker for the StartLimitAction=reboot units (ADR-0487).
 #
-# The gap (audit C1): jasper-outputd / -fanin / -voice / -control /
-# -aec-bridge escalate a per-service restart spiral to a
-# system reboot (Tier 4.5). That escalation is correct for a *transient*
-# wedge — but it has no cross-boot memory, so a PERMANENT daemon failure
-# (corrupt config, dead binary, half-finished deploy) reboots the Pi
-# every few minutes forever. The household can never reach jts.local to
-# fix it. T5.2's SystemSupervisor already solved this shape for its own
-# reboots with persisted state; this guard is the same idea for the
-# unit-level ladder.
+# jasper-outputd and jasper-fanin escalate a restart spiral to a system
+# reboot. That is correct for a *transient* wedge, but it has no
+# cross-boot memory, so a PERMANENT daemon failure (corrupt config, dead
+# binary, half-finished deploy) reboots the Pi every few minutes forever
+# and the household can never reach jts.local to fix it. SystemSupervisor
+# solves this shape for its own reboots with persisted state; this guard
+# does the same for the unit-level reboot.
 #
 # JASPER_BOOTLOOP_WINDOW_SEC / JASPER_BOOTLOOP_THRESHOLD are TEST SEAMS
 # only, not production knobs: jasper-bootloop-guard.service sets no

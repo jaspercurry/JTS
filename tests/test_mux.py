@@ -19,24 +19,24 @@ from unittest.mock import ANY, DEFAULT, AsyncMock, MagicMock, call
 
 import pytest
 
-import jasper.playback_state.airplay_session as airplay_session
+import jasper.local_sources.airplay_session as airplay_session
 import jasper.mux as mux_module
-from jasper.service_state.accounts import Account
+from jasper.local_sources.spotify_accounts import Account
 from jasper.platform.busctl import BusctlResult
-from jasper.playback_state.music_sources import MUSIC_SOURCES, VolumeMode
+from jasper.local_sources.music_sources import MUSIC_SOURCES, VolumeMode
 from jasper.mux import Mux, Source
-from jasper.service_state.spotify_router import (
+from jasper.local_sources.spotify_router import (
     ACCOUNT_OK,
     AccountClient,
     AccountStatus,
     BuildResult,
     Router,
 )
-from jasper.audio_control.renderer import audible_source
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_control.volume_handoff import SourceHandoff
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.local_sources.renderer import audible_source
+from jasper.volume.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_curve import percent_to_db
+from jasper.volume.volume_handoff import SourceHandoff
+from jasper.volume.volume_persistence import VolumePersistence
 
 from ._async_wait import wait_signalled
 from .volume_coordinator_fixtures import _coord, _real_coord, pushes as pushes
@@ -48,8 +48,6 @@ S, A, B, U = Source.SPOTIFY, Source.AIRPLAY, Source.BLUETOOTH, Source.USBSINK
 
 
 class _FakeVolumeCoordinator:
-    """The coordinator's handoff surface; every step lands in `events`."""
-
     def __init__(self):
         self.events: list[str] = []
         self.next_result = "ok"
@@ -102,7 +100,6 @@ class _FakeVolumeCoordinator:
 
 
 def _handoff(source: Source) -> list[str]:
-    """One successful handoff's coordinator steps, as `_record_order` logs them."""
     return [
         "handoff_lease_enter",
         f"prepare:{source.value}",
@@ -140,8 +137,6 @@ def mux(tmp_path, monkeypatch):
 
 
 class _Probes:
-    """The four source probes; `play(*sources)` sets the next snapshot."""
-
     def __init__(self, mocks: dict[Source, AsyncMock]) -> None:
         self._mocks = mocks
 
@@ -164,7 +159,6 @@ def probes(monkeypatch, mux):
 
 @pytest.fixture
 def mux_clock(monkeypatch):
-    """Advanceable jasper.mux clock. The asyncio loop clock is untouched."""
     clock = FakeClock(start=1000.0)
     monkeypatch.setattr(mux_module, "time", clock)
     return clock
@@ -176,7 +170,6 @@ def _stub_pauses(mux: Mux):
 
 
 def _record_order(mux: Mux) -> list[str]:
-    """Log gate moves and losing-source cleanup into the coordinator's events."""
     events = mux._volume_coordinator.events
 
     async def select(source, **_):
@@ -395,7 +388,6 @@ def _parked(started: asyncio.Event):
 
 
 def _run(mux, monkeypatch, reconcile, *, patrol_sec, control=None, adapter=None):
-    """`mux.run()` with its I/O parked and `reconcile` standing in for policy."""
     mux.POLL_INTERVAL_SEC = patrol_sec
     mux._fanin_none_best_effort = AsyncMock()
     mux._run_control_server = control or _parked(asyncio.Event())
@@ -608,7 +600,7 @@ def test_spotify_router_carries_the_household_accounts(mux, tmp_path, monkeypatc
         account=Account(name="jasper", cache_path="/nope"), sp=MagicMock(),
     )
     monkeypatch.setattr(
-        "jasper.service_state.spotify_router.build_clients",
+        "jasper.local_sources.spotify_router.build_clients",
         lambda _registry, **_: BuildResult(
             clients={"jasper": client},
             statuses=[AccountStatus(name="jasper", state=ACCOUNT_OK)],
@@ -781,7 +773,7 @@ async def test_the_volume_coordinator_reads_the_winner_in_process(
         lambda **kw: built.update(kw) or _FakeVolumeCoordinator(),
     )
     monkeypatch.setattr(
-        "jasper.audio_control.renderer.mux_socket_command",
+        "jasper.local_sources.renderer.mux_socket_command",
         AsyncMock(return_value={"active_source": "idle"}),
     )
     m = _new_mux(tmp_path)
@@ -1565,7 +1557,6 @@ async def test_bluetooth_preempt_is_a_best_effort_avrcp_pause(
 
 
 def _daemon_main(monkeypatch, tmp_path, ready: asyncio.Event) -> asyncio.Task:
-    """Start `_amain` with its I/O stubbed, signalling `ready` on `mux.ready`."""
     real_log_event = mux_module.log_event
 
     def signalling_log_event(target, name, **kwargs):

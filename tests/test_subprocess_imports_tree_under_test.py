@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A spawned subprocess must import the tree under test, not the venv's."""
-
 from __future__ import annotations
 
 import os

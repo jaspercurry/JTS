@@ -2,27 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""AudioCueManager — central object the daemon calls to play cues
-and ensure the cache is fresh.
+"""``AudioCueManager``: the daemon's one object for playing and refreshing cues.
 
-One instance per daemon, created at startup with the speaker's
-hostname (for `{hostname}` substitution in templates), voice (for
-TTS consistency with the rest of the assistant), TTS backend (for
-regeneration), and TtsPlayout (for playback through the existing
-audio chain).
-
-Threading model:
-  - `play(slug)` is async — it queues PCM onto TtsPlayout's existing
-    write coroutine, so cue audio rides the same volume / ducking
-    pipeline as Gemini Live audio.
-  - `regenerate(...)` is SYNC because the underlying TTS HTTP call
-    is blocking. Callers from asyncio code wrap it with
-    `asyncio.to_thread(...)`. This keeps the CLI simple.
-
-Failure semantics — every public method swallows IO / network errors
-and logs them. The whole point of this subsystem is to make failure
-modes audible; an exception thrown back into the failure handler
-that called `play()` would defeat that.
+Cues play through ``TtsPlayout``, so they get the same volume and ducking as
+assistant audio. ``regenerate`` is sync (blocking TTS HTTP); async callers wrap
+it in ``asyncio.to_thread``. Every public method logs and swallows IO and
+network errors: a raise into the failure handler that called ``play()`` would
+silence the very failure the cue reports.
 """
 from __future__ import annotations
 
@@ -34,7 +20,7 @@ import wave
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from jasper.runtime_config.assistant_loudness import AssistantLoudnessProfile, measure_pcm_24k_mono
+from jasper.voice.assistant_loudness import AssistantLoudnessProfile, measure_pcm_24k_mono
 from jasper.platform.json_fields import age_seconds
 from jasper.platform.log_event import log_event
 from .generator import (

@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_hardware import dac
-from jasper.audio_hardware.hat_eeprom import HatEeprom, read_hat_eeprom
-from jasper.audio_hardware.dac import (
+from jasper.output import dac
+from jasper.output.hat_eeprom import HatEeprom, read_hat_eeprom
+from jasper.output.dac import (
     APPLE_DONGLE_USB_ID,
     APPLE_USB_C_DONGLE,
     APPLE_USB_C_DONGLE_ID,
@@ -549,21 +549,33 @@ def test_registry_children_reference_known_profiles() -> None:
 # --- #27 per-DAC latency floor ------------------------------------------------
 
 
-def test_latency_floor_rejects_dac_buffer_below_two_periods() -> None:
-    with pytest.raises(ValueError, match="outputd_dac_buffer_frames must be >= 2 x"):
-        LatencyFloor(outputd_period_frames=256, outputd_dac_buffer_frames=511)
+def test_latency_floor_rejects_a_nonpositive_dac_buffer() -> None:
+    with pytest.raises(ValueError):
+        LatencyFloor(outputd_dac_buffer_frames=0)
 
 
-def test_latency_floor_rejects_nonpositive_values() -> None:
-    with pytest.raises(ValueError, match="must be > 0"):
-        LatencyFloor(outputd_period_frames=0, outputd_dac_buffer_frames=512)
+@pytest.mark.parametrize(
+    "profile",
+    [p for p in dac.all_profiles() if p.latency_floor is not None],
+    ids=lambda p: p.id,
+)
+def test_every_declared_floor_passes_outputd_buffer_rule(profile) -> None:
+    from jasper.route.settings import (
+        outputd_dac_buffer_pair_error,
+    )
+
+    assert (
+        outputd_dac_buffer_pair_error(
+            dac_buffer_frames=profile.latency_floor.outputd_dac_buffer_frames
+        )
+        is None
+    )
 
 
 def test_apple_dongle_declares_the_measured_floors() -> None:
     # The codified floor must match the measured Apple-dongle floor; outputd
     # 64/128 was too tight on jts.local.
     assert APPLE_USB_C_DONGLE.latency_floor == LatencyFloor(
-        outputd_period_frames=128,
         outputd_dac_buffer_frames=256,
     )
 
@@ -571,7 +583,7 @@ def test_apple_dongle_declares_the_measured_floors() -> None:
 def test_floor_accessors_round_trip_by_profile_id() -> None:
     floor = dac.latency_floor_for(APPLE_USB_C_DONGLE_ID)
     assert floor is not None
-    assert (floor.outputd_period_frames, floor.outputd_dac_buffer_frames) == (128, 256)
+    assert floor.outputd_dac_buffer_frames == 256
 
 
 def test_floor_accessor_is_none_for_an_unknown_dac() -> None:
@@ -580,30 +592,11 @@ def test_floor_accessor_is_none_for_an_unknown_dac() -> None:
 
 
 def test_innomaker_declares_the_jts4_outputd_floor() -> None:
-    # jts4 (Pi Zero 2 W + InnoMaker HiFi AMP Pro): period 128 / dac_buffer 256 —
-    # the pair both other declaring profiles use — took 1 DAC xrun in 5 minutes
-    # here, and 512 took zero in 5 minutes plus zero in a 3-minute run through
-    # the armed ring.
+    # jts4 (Pi Zero 2 W + InnoMaker HiFi AMP Pro): dac_buffer 256 — what both
+    # other declaring profiles use — took 1 DAC xrun in 5 minutes here, and 512
+    # took zero in 5 minutes plus zero in a 3-minute run through the armed ring.
     assert INNOMAKER_HIFI_AMP_PRO.latency_floor == LatencyFloor(
-        outputd_period_frames=128,
         outputd_dac_buffer_frames=512,
-    )
-
-
-def test_innomaker_floor_period_is_what_makes_the_ring_reachable() -> None:
-    """The 128 is not cosmetic: it is the whole ring-eligibility fact."""
-    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
-
-    floor = dac.latency_floor_for(INNOMAKER_HIFI_AMP_PRO_ID)
-    assert floor is not None
-    assert floor.outputd_period_frames == RING_SLOT_FRAMES
-    # And the deeper DAC ring this board needed is a real divergence from the
-    # two profiles measured on Pi 5 silicon, not a copy of them.
-    assert floor.outputd_dac_buffer_frames == 512
-    assert APPLE_USB_C_DONGLE.latency_floor is not None
-    assert (
-        floor.outputd_dac_buffer_frames
-        != APPLE_USB_C_DONGLE.latency_floor.outputd_dac_buffer_frames
     )
 
 
@@ -613,7 +606,6 @@ def test_dac8x_declares_the_soak_validated_floors() -> None:
     # 63.833 -> 5.167 ms. Same numbers as the dongle, independently measured —
     # this pins the DECLARATION, not the transfer.
     assert HIFIBERRY_DAC8X.latency_floor == LatencyFloor(
-        outputd_period_frames=128,
         outputd_dac_buffer_frames=256,
     )
 
@@ -679,14 +671,14 @@ def test_the_accepted_final_edge_format_set_is_exactly_what_outputd_parses() -> 
     # blocks rather than nothing.
     assert rust_arms == set(accepted), (
         "outputd's JASPER_OUTPUTD_DAC_FORMAT parse arms changed — update "
-        "DacProfile.__post_init__'s tuple in jasper/audio_hardware/dac.py AND "
+        "DacProfile.__post_init__'s tuple in jasper/output/dac.py AND "
         "this literal set. Both edit sites, every time: the registry emitting a "
         "value outputd rejects parks jasper-outputd at exit 78 and silences the "
         f"speaker. Parsed from config.rs: {sorted(rust_arms)}"
     )
     assert registry_values == rust_arms, (
         "the DAC edge-format vocabulary drifted between its two owners. "
-        f"jasper/audio_hardware/dac.py accepts {sorted(registry_values)}; "
+        f"jasper/output/dac.py accepts {sorted(registry_values)}; "
         f"rust/jasper-outputd/src/config.rs parses {sorted(rust_arms)}. "
         f"Registry-only (emitted but unparseable -> parked final-output owner at "
         f"exit 78): {sorted(registry_values - rust_arms)}. "
@@ -874,7 +866,7 @@ def test_every_registry_row_declares_a_sink_outputd_can_parse() -> None:
     emitted = {profile.outputd_sink for profile in dac.all_profiles()}
     assert emitted <= rust_arms, (
         "the outputd sink vocabulary drifted between its two owners. "
-        f"jasper/audio_hardware/dac.py emits {sorted(emitted)}; "
+        f"jasper/output/dac.py emits {sorted(emitted)}; "
         f"rust/jasper-outputd/src/config.rs parses {sorted(rust_arms)}. "
         "Registry-only (emitted but unparseable -> parked final-output owner "
         f"at exit 78): {sorted(emitted - rust_arms)}"

@@ -10,34 +10,35 @@ from pathlib import Path
 import pytest
 
 import jasper.cli.output_hardware as output_hardware_cli
-import jasper.audio_routes.output_hardware as output_hardware
-import jasper.dsp_control.output_topology_observation as output_topology_observation
-from jasper.audio_routes import output_topology_store as output_topology
-from jasper.audio_hardware import dac, output_probe
-from jasper.audio_hardware.dac import (
+import jasper.output.classify as output_hardware
+import jasper.output.topology_observation as output_topology_observation
+from jasper.output import topology_store as output_topology
+from jasper.audio_hardware import output_probe
+from jasper.output import dac
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputCardFact,
     classify_output_cards,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     write_state as write_output_hardware_state,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputHardware,
     OutputTopology,
 )
-from jasper.dsp_control.output_topology_observation import (
+from jasper.output.topology_observation import (
     CLOCK_DOMAIN_REPORT_KIND,
     clock_domain_report,
     declared_hardware_mismatch,
     dual_apple_runtime_mapping,
     observed_output,
 )
-from jasper.audio_routes.output_topology_store import load_output_topology, new_topology_draft
+from jasper.output.topology_store import load_output_topology, new_topology_draft
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo
 from tests.output_topology_fixtures import (
     _dual_apple_hardware,
@@ -134,7 +135,7 @@ def test_absent_and_corrupt_saved_intent_keep_distinct_policies(
     survivor = classify_output_cards(cards[:1])
 
     mapping = dual_apple_runtime_mapping(pair, topology_path=path)
-    result = output_topology_observation.apply_saved_topology_policy(
+    result = output_probe.apply_saved_topology_policy(
         survivor, cards[:1], topology_path=path,
     )
 
@@ -227,8 +228,6 @@ def test_clock_domain_report_flags_unknown_output_clocking() -> None:
 
 
 def _dual_apple_active_topology() -> OutputTopology:
-    """A fully commissioned dual-Apple pair: one active 2-way per side."""
-
     def group(group_id: str, kind: str, woofer: int, tweeter: int) -> dict:
         return {
             "id": group_id,
@@ -590,11 +589,11 @@ def test_raw_hardware_and_saved_topology_read_the_same_selected_file(
         monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(override_path))
     expected = override if use_env else default
 
-    assert output_topology_observation._read_topology_hardware() == (
+    assert output_topology_observation.read_topology_hardware() == (
         True, expected.hardware.to_dict(),
     )
     assert load_output_topology().to_dict() == expected.to_dict()
-    assert output_topology_observation._saved_topology_requires_roleful_graph() is (
+    assert output_probe._saved_topology_requires_roleful_graph() is (
         not use_env
     )
 
@@ -629,7 +628,7 @@ def _assert_saved_rolefulness(topology_path: Path, expected: bool) -> None:
         f"{topology_path} loaded with no speaker groups — the fixture is "
         "malformed and soft-loaded to an empty draft"
     )
-    assert output_topology_observation._saved_topology_requires_roleful_graph(
+    assert output_probe._saved_topology_requires_roleful_graph(
         topology_path
     ) is expected
 
@@ -647,8 +646,6 @@ def _roleful_composite_topology(tmp_path: Path) -> Path:
 
 
 def _passive_composite_topology(tmp_path: Path) -> Path:
-    """A composite whose declared speakers all sit on child A's outputs."""
-
     path = _saved_topology(
         tmp_path,
         _full_range_stereo(),
@@ -693,7 +690,7 @@ def test_saved_composite_with_one_child_present_is_never_ready(
     assert observed.status == "ready"
     assert observed.profile_id == APPLE_USB_C_DONGLE_ID
 
-    state = output_topology_observation.apply_saved_topology_policy(
+    state = output_probe.apply_saved_topology_policy(
         observed,
         cards,
         topology_path=topology_path,
@@ -725,7 +722,7 @@ def test_saved_passive_composite_missing_a_child_still_plays(
     cards = [_apple_child("A", "left", "1-1")]
     observed = classify_output_cards(cards)
 
-    state = output_topology_observation.apply_saved_topology_policy(
+    state = output_probe.apply_saved_topology_policy(
         observed,
         cards,
         topology_path=topology_path,
@@ -746,7 +743,7 @@ def test_saved_composite_with_both_children_present_is_untouched(
     ]
     observed = classify_output_cards(cards)
 
-    state = output_topology_observation.apply_saved_topology_policy(
+    state = output_probe.apply_saved_topology_policy(
         observed,
         cards,
         topology_path=topology_path,
@@ -778,7 +775,7 @@ def test_saved_single_topology_keeps_full_range_stereo_ready(
     cards = [_apple_child("A", "left", "1-1")]
     observed = classify_output_cards(cards)
 
-    state = output_topology_observation.apply_saved_topology_policy(
+    state = output_probe.apply_saved_topology_policy(
         observed,
         cards,
         topology_path=topology_path,
@@ -809,7 +806,7 @@ def test_saved_single_topology_is_untouched_when_the_observed_dac_differs(
     observed = classify_output_cards(cards)
     assert observed.profile_id == dac.HIFIBERRY_DAC8X_ID
 
-    state = output_topology_observation.apply_saved_topology_policy(
+    state = output_probe.apply_saved_topology_policy(
         observed,
         cards,
         topology_path=topology_path,
@@ -825,7 +822,7 @@ def test_unsaved_topology_keeps_todays_classification(tmp_path: Path) -> None:
     cards = [_apple_child("A", "left", "1-1")]
     observed = classify_output_cards(cards)
 
-    state = output_topology_observation.apply_saved_topology_policy(
+    state = output_probe.apply_saved_topology_policy(
         observed,
         cards,
         topology_path=tmp_path / "output_topology.json",
@@ -843,7 +840,7 @@ def test_saved_composite_with_no_output_hardware_keeps_missing_status(
     topology_path = _roleful_composite_topology(tmp_path)
     observed = classify_output_cards([])
 
-    state = output_topology_observation.apply_saved_topology_policy(
+    state = output_probe.apply_saved_topology_policy(
         observed,
         [],
         topology_path=topology_path,
@@ -878,7 +875,7 @@ def test_reason_never_names_a_child_that_is_physically_present(
     assert observed.profile_id == dac.HIFIBERRY_DAC8X_ID
     assert [child.card_id for child in observed.child_devices] == ["DAC8"]
 
-    state = output_topology_observation.apply_saved_topology_policy(
+    state = output_probe.apply_saved_topology_policy(
         observed,
         cards,
         topology_path=topology_path,
@@ -915,7 +912,7 @@ def test_reason_says_so_when_the_topology_declares_no_children(
     _assert_saved_rolefulness(topology_path, True)
     cards = [_apple_child("A", "left", "1-1")]
 
-    state = output_topology_observation.apply_saved_topology_policy(
+    state = output_probe.apply_saved_topology_policy(
         classify_output_cards(cards),
         cards,
         topology_path=topology_path,

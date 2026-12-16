@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""AirPlay drop attribution (`jasper.control.audio_attribution`) and the
-presented-incident shape (`jasper.control.audio_incident_view`): which
+"""The presented-incident shape (`jasper.control.audio_incident_view`): which
 ongoing issue `compose_audio_health` surfaces as `current_incident`, the
 30-minute recurrence rollup, and the evidence/likely-area rows an incident
 carries.
@@ -11,13 +10,7 @@ carries.
 
 from __future__ import annotations
 
-import pytest
-
-from jasper.control import (
-    audio_attribution,
-    audio_health_sampler,
-    audio_incident_view,
-)
+from jasper.control import audio_health_sampler, audio_incident_view
 from jasper.control.audio_health import compose_audio_health
 
 from .audio_health_fixtures import _airplay, _airplay_link, _mux, _outputd, _route
@@ -229,68 +222,12 @@ def test_old_recovered_row_does_not_claim_recent_recurrence() -> None:
     assert "recurrence" not in health["recent_incidents"][0]
 
 
-@pytest.mark.parametrize(
-    (
-        "ring", "rx_bytes_per_sec", "baseline", "rcvbuf_delta",
-        "receiver_state", "majflt_per_sec", "expected_verdict",
-    ),
-    [
-        # Ring drained + packets collapsed + a healthy receiver -> network.
-        ({"attached": True}, 100.0, 1000.0, 0, "S", 0.0, "network"),
-        # Rate at baseline -> internal:receiver.
-        ({"attached": True}, 1000.0, 1000.0, 0, "S", 0.0, "internal:receiver"),
-        # Receiver stopped outranks a collapsed rate.
-        ({"attached": True}, 100.0, 1000.0, 0, "T", 0.0, "internal:receiver"),
-        # A page fault this tick outranks a collapsed rate.
-        ({"attached": True}, 100.0, 1000.0, 0, "S", 1.0, "internal:receiver"),
-        # No baseline yet -> unknown.
-        ({"attached": True}, 100.0, None, 0, "S", 0.0, "unknown"),
-        # A zero baseline is treated like no baseline -> unknown, never a
-        # divide-by-zero ratio.
-        ({"attached": True}, 100.0, 0.0, 0, "S", 0.0, "unknown"),
-        # RcvbufErrors is system-wide and cannot implicate shairport-sync by
-        # itself — it stays evidence only, so a collapsed rate still reads
-        # network even with errors climbing.
-        ({"attached": True}, 100.0, 1000.0, 5, "S", 0.0, "network"),
-        # Lane not ring-armed -> unknown, regardless of the other signals.
-        (None, 100.0, 1000.0, 0, "S", 0.0, "unknown"),
-    ],
-)
-def test_input_attribution_rules(
-    ring, rx_bytes_per_sec, baseline, rcvbuf_delta,
-    receiver_state, majflt_per_sec, expected_verdict,
-) -> None:
+def test_incident_evidence_keeps_link_and_legacy_rows_uncapped() -> None:
+    """The AirPlay link rows plus the 3 legacy rows must all survive: the
+    evidence list must not drop rows past a fixed cap."""
     airplay = _airplay_link(
-        ring=ring,
-        rx_bytes_per_sec=rx_bytes_per_sec,
-        rx_bytes_per_sec_baseline=baseline,
-        udp_rcvbuf_errors_delta=rcvbuf_delta,
-        receiver_state=receiver_state,
-        majflt_per_sec=majflt_per_sec,
-    )
-
-    attribution = audio_attribution.input_attribution(airplay, "airplay")
-
-    assert attribution["verdict"] == expected_verdict
-    assert expected_verdict in audio_attribution.ATTRIBUTION_VERDICTS
-
-
-def test_input_attribution_is_none_off_the_airplay_source() -> None:
-    airplay = _airplay_link(
-        ring={"attached": True}, rx_bytes_per_sec=100.0,
-        rx_bytes_per_sec_baseline=1000.0,
-    )
-
-    assert audio_attribution.input_attribution(airplay, "usbsink") is None
-    assert audio_attribution.input_attribution(airplay, None) is None
-
-
-def test_incident_evidence_keeps_attribution_and_legacy_rows_uncapped() -> None:
-    """A full 5-row attribution plus the 3 legacy rows must all survive —
-    the evidence list must not silently drop rows past a fixed cap."""
-    airplay = _airplay_link(
-        ring={"attached": True}, rx_bytes_per_sec=100.0,
-        rx_bytes_per_sec_baseline=1000.0, udp_rcvbuf_errors_delta=5,
+        rx_bytes_per_sec=100.0, rx_bytes_per_sec_baseline=1000.0,
+        udp_rcvbuf_errors_delta=5,
     )
     airplay["current"]["fanin"]["host_clock"] = {
         "enabled": True, "ladder": "l0_locked",
@@ -303,6 +240,15 @@ def test_incident_evidence_keeps_attribution_and_legacy_rows_uncapped() -> None:
     evidence = audio_incident_view._incident_evidence(issue)
 
     assert [row["label"] for row in evidence] == [
-        "Verdict", "Link rate", "Receiver state", "Packets in",
-        "UDP recv buffer errors", "Clock mode", "Input level", "DAC queue",
+        "Link rate", "Packets in", "UDP recv buffer errors",
+        "Clock mode", "Input level", "DAC queue",
     ]
+
+
+def test_link_evidence_is_captured_only_for_airplay() -> None:
+    airplay = _airplay_link(rx_bytes_per_sec=100.0, rx_bytes_per_sec_baseline=1000.0)
+
+    for source in ("usbsink", None):
+        assert "link" not in audio_health_sampler._incident_context(
+            airplay, _outputd(), source,
+        )

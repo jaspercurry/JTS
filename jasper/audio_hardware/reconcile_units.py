@@ -22,7 +22,10 @@ from jasper.platform.service_units import (
     JASPER_VOICE_SERVICE,
     OUTPUTD_SERVICE,
     SYSTEMCTL_TIMEOUT_SEC,
+    restart_for_change,
     run_systemctl,
+    start_for_change,
+    stop_for_change,
 )
 
 if TYPE_CHECKING:
@@ -82,24 +85,6 @@ def systemctl_required(
         raise _Abort(rc)
 
 
-def bounce(run: Pass, unit: str, verb: str, *, quiet: bool = True) -> None:
-    """Clear a parked unit's failure state, then ask systemd for the
-    transition WITHOUT waiting on it.
-
-    --no-block throughout: this runs from udev and from install, where a
-    blocking transition can deadlock against the jobs it waits on. The
-    BLOCKING start in :func:`gate_role_services` is deliberately not this
-    and stays written out.
-
-    The direct-systemctl spelling of the broker's ``reset_then_manage``:
-    this pass is a ROOT oneshot, which is outside the client set
-    :mod:`jasper.control.restart_broker` exists for (see its docstring's
-    "NOT brokered, by design").
-    """
-    systemctl_call(run, "reset-failed", unit, quiet=True)
-    systemctl_call(run, "--no-block", verb, unit, quiet=quiet)
-
-
 def restart_dac_init_for_record_change(run: Pass) -> None:
     """Restart the mixer pin only when the record it reads CHANGED.
 
@@ -112,7 +97,7 @@ def restart_dac_init_for_record_change(run: Pass) -> None:
     """
     if not run.record_changed:
         return
-    bounce(run, DAC_INIT_UNIT, "restart", quiet=False)
+    restart_for_change(DAC_INIT_UNIT, no_block=True, executable=run.systemctl)
     run.log("dac_init_restarted", output_dac_id=run.output_dac_id or "unknown")
 
 
@@ -122,18 +107,19 @@ def gate_role_services(run: Pass) -> None:
     # --no-reload: this pass does not write the unit's file, so the
     # implicit reload `enable` would otherwise trigger buys nothing and
     # only costs time under memory pressure (#3639, the same fix
-    # jasper/audio_routes/source_intent.py's _UNIT_ENABLEMENT_VERBS already made).
+    # jasper/local_sources/source_intent.py's _UNIT_ENABLEMENT_VERBS already made).
     systemctl_required(run, "enable", "--no-reload", DAC_INIT_UNIT, timeout=None)
     if run.record_changed:
         restart_dac_init_for_record_change(run)
     else:
-        systemctl_call(run, "reset-failed", DAC_INIT_UNIT, quiet=True)
-        systemctl_call(run, "start", DAC_INIT_UNIT, timeout=None)
+        start_for_change(DAC_INIT_UNIT, timeout=None, executable=run.systemctl)
 
 
 def park_output_audio(run: Pass) -> None:
-    systemctl_call(run, "--no-block", "stop", VOICE_UNIT, OUTPUTD_UNIT, quiet=True)
-    systemctl_call(run, "reset-failed", VOICE_UNIT, OUTPUTD_UNIT, quiet=True)
+    # Blocking, so the reset finds both stopped and the sweep leaves them off:
+    # one transaction, voice's TimeoutStopSec=14s bounds it (outputd's is 5s),
+    # inside this unit's TimeoutStartSec=50s.
+    stop_for_change(VOICE_UNIT, OUTPUTD_UNIT, timeout=None, executable=run.systemctl)
     run.log(
         "output_parked",
         output_dac_id=run.output_dac_id,
@@ -167,10 +153,10 @@ def restart_audio_if_needed(run: Pass) -> None:
     # to certify a STATUS older than outputd.env and leaves the chip
     # bypassed; the AEC reconciler keeps the chip beam lane, disclosed, until
     # the init unit runs again (ADR-0450).
-    bounce(run, OUTPUTD_UNIT, "restart")
+    restart_for_change(OUTPUTD_UNIT, no_block=True, executable=run.systemctl)
     if profile == "full":
-        # Not `bounce`: this oneshot declares no start-rate limit, so it has
-        # no parked state a reset-failed would have to clear first.
+        # A plain restart: this oneshot declares no start-rate limit, so it
+        # has no parked state a reset-failed would have to clear first.
         systemctl_call(
             run, "--no-block", "restart", AEC_RECONCILE_UNIT, quiet=True
         )
@@ -191,7 +177,7 @@ def restart_outputd_only(run: Pass) -> None:
     detection stays up across the restart instead of being deafened for
     ~10-15 s on a routine /sources/ toggle (#1257).
     """
-    bounce(run, OUTPUTD_UNIT, "restart")
+    restart_for_change(OUTPUTD_UNIT, no_block=True, executable=run.systemctl)
     run.log(
         "outputd_only_restarted",
         output_dac_id=run.output_dac_id,
@@ -201,7 +187,7 @@ def restart_outputd_only(run: Pass) -> None:
 
 def restart_route_runtime_if_needed(run: Pass) -> None:
     if run.route_fanin_changed:
-        bounce(run, FANIN_UNIT, "restart")
+        restart_for_change(FANIN_UNIT, no_block=True, executable=run.systemctl)
     run.log(
         "route_runtime_restarted",
         fanin_env=run.fanin_env_file,
@@ -211,13 +197,12 @@ def restart_route_runtime_if_needed(run: Pass) -> None:
 
 def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> None:
     """Ask the coupling reconciler to converge after a successful runtime
-    graph convergence — the DAC-swap edge (#2285 P7).
+    graph convergence — the DAC-swap edge (#2285 P7): it owns the ring files
+    a width change leaves stale. One direction only; that pass writes no
+    outputd.env and does not start this one for it.
 
-    --no-block IS LOAD-BEARING: the coupling pass kicks this unit back
-    synchronously during its arm, so a blocking start would wait on a pass
-    waiting on this one. systemd also coalesces starts of an already-active
-    oneshot, so each external event causes at most one follow-up pass and
-    the pair cannot ping-pong.
+    --no-block: the coupling pass can run for minutes, and this unit's
+    TimeoutStartSec is 50 s.
     """
     # Refused while an install owns the core-graph window (#5470).
     rc = systemctl_call(run, "--no-block", "start", COUPLING_AUTO_UNIT, quiet=True)
@@ -231,7 +216,11 @@ def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> 
 
 
 def start_outputd_if_recognized(run: Pass) -> None:
-    bounce(run, OUTPUTD_UNIT, "start")
+    # A plain start, no reset-failed: this pass changed nothing, and a failure
+    # path never resets outputd's start count (ADR-0409). jasper-camilla
+    # Wants= this unit, so a reset here would let a camilla crash loop keep
+    # an outputd crash loop off its StartLimitAction.
+    systemctl_call(run, "--no-block", "start", OUTPUTD_UNIT, quiet=True)
     run.log(
         "outputd_start_requested",
         output_dac_id=run.output_dac_id,

@@ -2,19 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Single owner of local-source availability/enabled/effective status.
+"""Single owner of local-source availability, enabled and effective status.
 
-Everything that answers "is this source installed, parked by the grouping
-role, effectively on, or blocked from turning on" for the four
-local music sources (AirPlay, Bluetooth, Spotify Connect, USB Audio Input)
-lives here. The /sources/ wizard (``jasper.web.sources_setup``) and
-jasper-control's mux-status augmenter (``jasper.control.handlers.volume``)
-both consume it; neither owns it, so control no longer has to reach into a
-web module private to learn per-source availability.
-
-``read_source_status()`` is a WIRE FORMAT: it is exactly the JSON body
-``GET /state`` on the /sources/ wizard sends, and the shape jasper-control's
-mux-status augmenter reads ``available``/``enabled`` out of.
+``read_source_status()`` is a wire format: the exact JSON body of the
+``/sources/`` wizard's ``GET /state``, and the shape jasper-control's
+mux-status augmenter reads ``available`` and ``enabled`` from.
 """
 from __future__ import annotations
 
@@ -22,8 +14,8 @@ import asyncio
 import logging
 from typing import Any, Mapping
 
-from ..audio_hardware.usb_port_role import gadget_unavailable_detail
-from ..bluetooth.availability import (
+from ..output.usb_port_role import gadget_unavailable_detail
+from jasper.local_sources.bluetooth_availability import (
     BLUETOOTH_CONTROL_PLANE_UNIT,
     BluetoothAvailability,
     bluetooth_unavailable_reason,
@@ -35,11 +27,11 @@ from ..fanin.status import (
     extract_direct_sample,
     read_fanin_status,
 )
-from jasper.playback_state.music_sources import SOURCE_SPECS, Source
-from jasper.audio_routes.output_hardware import current_usb_data_role
+from jasper.local_sources.music_sources import SOURCE_SPECS, Source
+from jasper.output.classify import current_usb_data_role
 from jasper.platform.service_units import read_unit_states, unit_active, unit_activating, unit_loaded
-from jasper.audio_routes.source_intent import read_source_intents
-from jasper.device_probe.usbgadget import uac2_card_present
+from jasper.local_sources.source_intent import read_source_intents
+from jasper.output.usbgadget import uac2_card_present
 from .markers import local_sources_allowed
 from .registry import local_source_lifecycle
 
@@ -62,7 +54,7 @@ def _single_unit(units: tuple[str, ...], label: str) -> str:
 
 
 # jasper-usbsink.service is the derived USB lifecycle unit; canonical intent is
-# owned by jasper.audio_routes.source_intent. The composite gadget unit owns the host-visible
+# owned by jasper.local_sources.source_intent. The composite gadget unit owns the host-visible
 # ConfigFS gadget (default-on network where hardware permits + user-toggled audio).
 USBSINK_UNIT = _intent_unit(Source.USBSINK)
 USBSINK_GADGET_UNIT = _single_unit(
@@ -320,7 +312,7 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
     usbsink_main_active = unit_active(records_map.get(USBSINK_UNIT))
     # Host-visible audio device presence is the uac2 ALSA card, NOT gadget-unit
     # activity: the composite gadget can outlive audio (it also carries the USB
-    # management network), so its being active no longer implies audio is
+    # management network), so its being active does not imply audio is
     # advertised. The card exists iff the uac2 function is composed.
     usbsink_card_present = uac2_card_present()
     usbsink_starting = unit_activating(records_map.get(USBSINK_UNIT))

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Offline harness checks. Connections and prompt synthesis are always replaced."""
 from __future__ import annotations
 
 import asyncio
@@ -13,8 +12,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from jasper.fanin.tts_client import confirmed_tts_flush
-from jasper.config import Config
-from jasper.tools import ToolRegistry, dispatch_tool, tool
+from jasper.voice.config import Config
+from jasper.tools.registry import ToolRegistry, dispatch_tool, tool
 from jasper.voice import trace
 from jasper.voice.session import AudioOutChunk, TurnCapture, TurnUsage
 from tests._live_turn_fake import FakeLiveTurn

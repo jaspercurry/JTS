@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from jasper.service_state.usage import (
+from jasper.voice.usage import (
     AggregateUsageReader,
     BillableActivityMeter,
     USAGE_RETENTION_DAYS,
@@ -35,7 +35,7 @@ from jasper.service_state.usage import (
 )
 
 
-from jasper.runtime_config.usage_writer import VoiceUsageStore
+from jasper.voice.usage_writer import VoiceUsageStore
 
 from tests._log_events import event_fields, event_records
 from tests._wake_loop import wake_loop_for_tests
@@ -894,7 +894,6 @@ def test_read_only_open_performs_no_writes(tmp_path: Path):
 
 
 def _record_cost(db_path: str, cost_usd: float, *, provider: str = "openai") -> None:
-    """Write one closed session with an explicit cost into a usage DB."""
     store = UsageStore(db_path)
     sid = store.open_session(provider=provider)
     # Force the row's stored cost to a known value regardless of pricing.
@@ -1019,7 +1018,7 @@ def test_read_only_ctor_closes_connection_on_corrupt_file(
         created.append(conn)
         return conn
 
-    monkeypatch.setattr("jasper.service_state.usage.sqlite3.connect", spy_connect)
+    monkeypatch.setattr("jasper.voice.usage.sqlite3.connect", spy_connect)
     with pytest.raises(sqlite3.Error):
         UsageStore(str(db), read_only=True)
     assert len(created) == 1
@@ -1325,7 +1324,7 @@ async def test_buffered_snapshots_follow_day_month_and_rolling_windows(tmp_path,
         def now(cls, tz=None):
             return cls.current
 
-    monkeypatch.setattr("jasper.service_state.usage.datetime", Clock)
+    monkeypatch.setattr("jasper.voice.usage.datetime", Clock)
     monkeypatch.setattr(VoiceUsageStore, "_REFRESH_SECONDS", 0.02)
     db = str(tmp_path / "usage.db")
     UsageStore(db).close()

@@ -19,15 +19,11 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Generic, TypeVar, cast
 
 from ...control.system_metrics import VCGENCMD_INTERVAL_SEC
 from jasper.platform.env_load import parse_env_mapping
-from ...platform.status_socket import (
-    FANIN_STATUS_SOCKET,
-    OUTPUTD_STATUS_SOCKET,
-    read_status_socket,
-)
+from ...platform.status_socket import FANIN_STATUS_SOCKET, OUTPUTD_STATUS_SOCKET, read_status_socket
 from jasper.platform.service_units import (
     DOCTOR_UNIT_ROSTER,
     read_unit_property,
@@ -36,7 +32,11 @@ from jasper.platform.service_units import (
 from ._shared import nested_dict
 from ._shared import install_profile_is_streambox as _install_profile_is_streambox
 
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus, OutputdStatus
+
 T = TypeVar("T")
+P = TypeVar("P", default=dict[str, Any])
 
 STATUS_TIMEOUT_SECONDS = 2.0
 STATUS_RETRY_DELAY_SECONDS = 0.1
@@ -44,15 +44,17 @@ UNIT_SHOW_TIMEOUT_SECONDS = 10.0
 
 DOCTOR_MAX_CONCURRENCY = 8
 DOCTOR_CHECK_TIMEOUT_SECONDS = 15.0
+# Memo key: how many probe checks the run left out, for the report header.
+PROBES_NOT_RUN = "probes_not_run"
 
 _LOOPBACK_STATUS_GLOB = "/proc/asound/Loopback/pcm0p/sub*/status"
 
 
 @dataclass(frozen=True)
-class StatusRead:
+class StatusRead(Generic[P]):
     """One daemon's STATUS reply, or why it could not be read."""
 
-    payload: dict[str, Any] | None
+    payload: P | None
     error: BaseException | None = None
     # Wall-clock time of the read that produced this value, for a caller
     # (system_metrics_current) that must compare it against a sample
@@ -138,7 +140,7 @@ def _parked_as_bonded_follower() -> bool:
     intended state. Fail-open to NOT-parked: a broken read must never mask a
     real failure on a solo speaker."""
     try:
-        from ...multiroom.effective_role import (
+        from ...grouping.effective_role import (
             effective_local_sources_park_reason,
         )
 
@@ -186,11 +188,11 @@ class Evidence:
     ) -> StatusRead:
         return self.get(f"status:{path}", lambda: _read_status(path, timeout))
 
-    def fanin_status(self) -> StatusRead:
-        return self.daemon_status(FANIN_STATUS_SOCKET)
+    def fanin_status(self) -> StatusRead[FaninStatus]:
+        return cast("StatusRead[FaninStatus]", self.daemon_status(FANIN_STATUS_SOCKET))
 
-    def outputd_status(self) -> StatusRead:
-        return self.daemon_status(OUTPUTD_STATUS_SOCKET)
+    def outputd_status(self) -> StatusRead[OutputdStatus]:
+        return cast("StatusRead[OutputdStatus]", self.daemon_status(OUTPUTD_STATUS_SOCKET))
 
     # -- systemd -----------------------------------------------------------
 
@@ -249,8 +251,7 @@ class Evidence:
 
     def mem_total_kb(self) -> int | None:
         """``MemTotal``, in KiB, read once regardless of how many of
-        ``check_ram``, ``check_memory_headroom``, and
-        ``check_zram_size_ratio`` consume it — safe to memoize because it is
+        ``check_memory_headroom`` and the drift table's zram row consume it — safe to memoize because it is
         a boot-time constant. ``None`` when ``/proc/meminfo`` is unreadable.
 
         ``MemAvailable`` must NOT be memoized here: it moves second to
@@ -258,7 +259,7 @@ class Evidence:
         ``memory-sample`` exclusive lane specifically so it is never
         observed while ``voice.check_provider_importable`` (the same lane)
         is transiently depressing it — a value captured here by an unlaned
-        caller (``check_ram``) could already be stale by the time that
+        caller (the drift table) could already be stale by the time that
         lane's turn comes.
         """
         from jasper.platform.memory_policy import meminfo_kb
@@ -312,13 +313,13 @@ class Evidence:
         return self.get("parked_bonded_follower", _parked_as_bonded_follower)
 
     def grouping_config(self) -> Any:
-        from ...multiroom.config import load_config
+        from ...grouping.config import load_config
 
         return self.get("grouping_config", load_config)
 
     def saved_topology_for_wire(self) -> Any:
-        """Fail-soft to None; see ``fanin.ring_readiness.load_topology_for_wire``."""
-        from ...fanin.ring_readiness import load_topology_for_wire
+        """Fail-soft to None; see ``route.ring_readiness.load_topology_for_wire``."""
+        from ...route.ring_readiness import load_topology_for_wire
 
         return self.get("saved_topology_for_wire", load_topology_for_wire)
 
@@ -349,12 +350,12 @@ class Evidence:
     def boot_config_text(self) -> str | None:
         """``config.txt``'s content, read once; None when it could not be
         read."""
-        from ...audio_hardware.config_txt import read_boot_config_or_none
+        from ...output.config_txt import read_boot_config_or_none
 
         return self.get("boot_config_text", read_boot_config_or_none)
 
     def output_hardware_state(self) -> Any:
-        from jasper.audio_routes.output_hardware import load_state
+        from jasper.output.classify import load_state
 
         return self.get("output_hardware_state", load_state)
 
@@ -362,14 +363,14 @@ class Evidence:
         """Whether the reconciler's last pass hit a probe it depends on
         being unavailable (the marker carries no other detail — see
         ``output_hardware.degraded_marker_path``)."""
-        from jasper.audio_routes.output_hardware import degraded_marker_path
+        from jasper.output.classify import degraded_marker_path
 
         return self.get(
             "output_hardware_degraded", lambda: degraded_marker_path().is_file(),
         )
 
     def output_topology(self) -> Any:
-        from jasper.audio_routes.output_topology_store import load_output_topology
+        from jasper.output.topology_store import load_output_topology
 
         return self.get("output_topology", load_output_topology)
 
@@ -381,12 +382,12 @@ class Evidence:
         to see (and fail on) a corrupt/unreadable saved topology, so
         ``OutputTopologyError`` propagates here uncaught.
         """
-        from jasper.audio_routes.output_topology_store import load_output_topology_strict
+        from jasper.output.topology_store import load_output_topology_strict
 
         return self.get("output_topology_strict", load_output_topology_strict)
 
     def mic_presence(self) -> Any:
-        from jasper.audio_control.mic_presence import read_mic_presence
+        from jasper.voice.mic_presence import read_mic_presence
 
         return self.get("mic_presence", read_mic_presence)
 

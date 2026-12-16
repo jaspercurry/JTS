@@ -31,7 +31,7 @@ from ..platform.control_client import (
     post as control_post,
 )
 from ..net.mdns import browse_once, instance_label
-from ..multiroom.config import is_private_or_loopback_ipv4
+from ..grouping.config import is_private_or_loopback_ipv4
 from ..multiroom.state import (
     GROUPING_READINESS_KEY,
     parse_grouping_readiness,
@@ -127,7 +127,7 @@ def _hostname_label(server: str) -> str:
 
 def _peer_label(props: dict, server: str, full_name: str) -> str:
     """Pick the directory label for a discovered speaker, best-first:
-      1. the `name=` TXT record `jasper.net.control_advert` publishes on
+      1. the `name=` TXT record `jasper.identity.control_advert` publishes on
          `_jasper-control._tcp` (the production path),
       2. the resolved SRV hostname (`jts3.local.` -> `jts3`),
       3. the raw mDNS instance name — a last resort, since the default

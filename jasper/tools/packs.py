@@ -2,26 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Capability-pack registry (Pattern 2 — registry, not typed Config).
+"""Capability-pack registry: one typed ``ToolDeps`` bundle, not a DI container.
 
-`_build_registry` in jasper/voice/daemon_main.py builds one `ToolDeps`
-bundle and hands it to `register_packs`, which WALKS the ordered
-TOOL_PACKS tuple below — mirroring jasper.transit.active_transit's
-per-provider guard so one broken pack contributes no tools instead of
-crashing the daemon.
-
-The order of TOOL_PACKS is load-bearing: models over-rely on tool
-ordering. tests/_tool_pack_contract.py's PACK_ORDER and
-EXPECTED_TOOL_NAMES pin the pack order and the full shipped tool set;
-test_tool_packs_registry.py asserts against them.
-
-This is NOT a DI container. `deps` (`ToolDeps`) is the one typed bundle
-every pack's `gate`/`build` reads. Ordinary tools own no connection pool,
-so there is deliberately NO managed-result / aclose lifecycle here (that
-lives in jasper.transit.ActiveTransit for the one subsystem that needs
-it). A capability pack is the copyable contributor boundary: metadata,
-setup gate, runtime builder, tool definitions/executors, and catalog
-grouping live together here.
+The ``TOOL_PACKS`` order is load-bearing (models over-rely on tool order);
+``tests/_tool_pack_contract.py`` pins it. One broken pack contributes no tools
+instead of crashing the daemon. Packs have no ``aclose`` lifecycle because
+ordinary tools own no connection pool. See ADR-0338.
 """
 from __future__ import annotations
 
@@ -30,7 +16,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import PackOutcome, Tool, build_tool
+from .registry import PackOutcome, Tool, build_tool
 from jasper.platform.log_event import log_event
 from .tool_state import read_tool_state
 from .audio import make_audio_tools
@@ -46,16 +32,17 @@ from .travel_routes import make_travel_routes_tools
 from .weather import make_weather_tools
 
 if TYPE_CHECKING:
-    from jasper.service_state.google_creds import GoogleClients
-    from jasper.runtime.google_routes import GoogleRoutesClient
-    from jasper.service_state.home_assistant import HAClient
-    from jasper.audio_control.renderer import RendererClient
-    from jasper.service_state.spotify_router import Router
-    from jasper.service_state.timers import TimerScheduler
-    from jasper.audio_control.volume_coordinator import VolumeCoordinator
-    from jasper.service_state.wake_events import WakeEventStore
-    from jasper.service_state.weather import WeatherClient
-    from . import Tool, ToolRegistry, UntrustedContentMonitor
+    from jasper.tools.google_creds import GoogleClients
+    from jasper.tools.google_routes import GoogleRoutesClient
+    from jasper.tools.home_assistant_client import HAClient
+    from jasper.local_sources.renderer import RendererClient
+    from jasper.local_sources.spotify_router import Router
+    from jasper.tools.timers import TimerScheduler
+    from jasper.volume.volume_coordinator import VolumeCoordinator
+    from jasper.voice.wake_events import WakeEventStore
+    from jasper.tools.weather_client import WeatherClient
+    from .registry import Tool, ToolRegistry
+    from .untrusted import UntrustedContentMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +68,7 @@ class ToolDeps:
     spotify_device_name: str
     spotify_setup_url: str
     google_setup_url: str
-    # Pre-built by transit.active_transit in run() (it owns the aclose
+    # Pre-built by jasper.tools.transit_pack.active_transit in run() (it owns the aclose
     # lifecycle); here just the flat list of decorated tool callables.
     transit_tools: Iterable[Callable[..., Any]]
     google_routes: GoogleRoutesClient | None
@@ -262,7 +249,7 @@ TOOL_PACKS: tuple[CapabilityPack, ...] = (
         category="Utilities",
         catalog_pack=WEATHER_PACK,
     ),
-    # Transit is pre-built by transit.active_transit in run() (it owns an
+    # Transit is pre-built by jasper.tools.transit_pack.active_transit in run() (it owns an
     # aclose lifecycle the daemon needs); here we only register the flat
     # list. Each provider already self-gated, so an empty list is correct.
     CapabilityPack(
@@ -332,7 +319,7 @@ def _register_pack(
     registry: "ToolRegistry", deps: Any, pack: CapabilityPack,
     disabled: frozenset[str], disabled_packs: frozenset[str], claimed_names: set[str],
 ) -> PackOutcome:
-    originals: dict[str, tuple[bool, Any, bool, str | None]] = {}
+    originals: dict[str, tuple[bool, Any, str | None]] = {}
     pack_claimed_names: list[str] = []
 
     def remember_original(name: str) -> None:
@@ -340,7 +327,6 @@ def _register_pack(
             originals[name] = (
                 name in registry.tools,
                 registry.tools.get(name),
-                name in registry.tool_packs,
                 registry.tool_packs.get(name),
             )
 
@@ -387,14 +373,14 @@ def _register_pack(
         # Treat gate, build, and registration as one pack transaction. A
         # bad contributor must not stop sibling packs or leave a
         # half-registered pack behind.
-        for name, (had_tool, old_tool, had_pack, old_pack) in reversed(
+        for name, (had_tool, old_tool, old_pack) in reversed(
             list(originals.items()),
         ):
             if had_tool:
                 registry.tools[name] = old_tool
             else:
                 registry.tools.pop(name, None)
-            if had_pack:
+            if old_pack is not None:
                 registry.tool_packs[name] = old_pack
             else:
                 registry.tool_packs.pop(name, None)

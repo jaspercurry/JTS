@@ -31,7 +31,7 @@ from dbus_next.errors import (  # type: ignore
 )
 
 from ..platform import systemd
-from ..bluetooth.availability import (
+from jasper.local_sources.bluetooth_availability import (
     BLUETOOTH_CONTROL_PLANE_UNIT,
     BluetoothAvailability,
     bluetooth_unavailable_reason,
@@ -62,10 +62,10 @@ from ..bluetooth.adapter import (
 from ..bluetooth.engine import BluetoothEngine
 from ..bluetooth.models import BluetoothActionResult
 from jasper.platform.log_event import log_event
-from ..local_sources import local_source_lifecycle
-from jasper.playback_state.music_sources import Source
+from ..local_sources.registry import local_source_lifecycle
+from jasper.local_sources.music_sources import Source
 from jasper.platform.service_units import read_unit_states, unit_active, unit_loaded
-from jasper.audio_routes.source_intent import (
+from jasper.local_sources.source_intent import (
     request_source_intent,
     source_intent_enabled,
 )

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Offline checks for Snapcast bindings and health probes."""
 from __future__ import annotations
 
 import json
@@ -42,8 +41,6 @@ def _client(name, connected=True, muted=False, percent=100, latency=0):
 
 
 class FakeTransport:
-    """Canned Server.GetStatus responses + a recorder for SetStream."""
-
     def __init__(self, statuses):
         self.statuses = list(statuses)  # popped per GetStatus call
         self.set_calls: list[tuple[str, str]] = []

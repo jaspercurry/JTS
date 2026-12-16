@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
-from jasper.dsp_control.dsp_apply import same_config_file, dsp_writer_lock
+from jasper.camilla.apply import same_config_file, dsp_writer_lock
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as DEFAULT_CONFIG_DIR, camilla_statefile
-from jasper.dsp_control.fanin_coupling import capture_kwargs_for_coupling
+from jasper.route.ring_wire import capture_kwargs_for_coupling
 from jasper.platform.log_event import log_event
 from jasper.sound.profile import (
     PROFILE_PATH,
@@ -107,7 +107,7 @@ def _log_reconcile_result(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def default_camilla_factory():
-    from jasper.audio_control.camilla import primary_controller
+    from jasper.camilla.client import primary_controller
 
     return primary_controller()
 
@@ -240,7 +240,7 @@ async def load_profile_config(
     load, confirm, and optionally persist the saved profile.
     """
 
-    from jasper.dsp_control.dsp_apply import apply_dsp_config
+    from jasper.camilla.apply import apply_dsp_config
     from jasper.sound.camilla_yaml import (
         sound_audition_config_path,
         sound_config_path,
@@ -365,7 +365,7 @@ async def reconcile_current_dsp(
     ordinary skip result names why it could not.
     """
 
-    from jasper.audio_control.camilla import CamillaConfigRejected, CamillaUnavailable
+    from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable
     from jasper.sound.camilla_yaml import sound_audition_config_path, sound_config_path
     from jasper.sound.graph_carrier import CarrierCannotHostEq
 

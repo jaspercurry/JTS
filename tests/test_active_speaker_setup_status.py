@@ -16,8 +16,8 @@ pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 import jasper.active_speaker.applied_tune as applied_tune_mod
 import jasper.active_speaker.baseline_profile as baseline_mod
 import jasper.active_speaker.setup_status as setup_mod
-from jasper.audio_routes.output_topology import OutputTopology, OutputTopologyError
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.output.topology_store import save_output_topology
 from tests.active_speaker_fixtures import (
     mono_output_topology,
 )
@@ -91,13 +91,6 @@ def _subwoofer_topology() -> OutputTopology:
         "mono_group_id": None,
         "subwoofer_group_ids": ["sub"],
     }
-    return OutputTopology.from_mapping(raw)
-
-
-def _invalid_passive_topology() -> OutputTopology:
-    raw = _passive_topology().to_dict()
-    raw["topology_id"] = "invalid_passive_stereo"
-    raw["speaker_groups"][1]["channels"][0]["physical_output_index"] = 0
     return OutputTopology.from_mapping(raw)
 
 

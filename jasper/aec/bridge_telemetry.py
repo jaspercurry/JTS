@@ -11,20 +11,22 @@ counts into rather than reaching for a module global.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import socket
 import struct
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 
 from jasper.platform.atomic_io import atomic_write_text, read_json_mapping
 from jasper.platform.log_event import log_event
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     USB_MIC_HEADER_STRUCT,
     USB_MIC_PACKET_MAGIC,
     USB_MIC_PACKET_VERSION,
@@ -48,6 +50,10 @@ BRIDGE_STATS_SCHEMA_VERSION = 5
 # silent-reference alarm count (5) for that verdict to be reachable.
 RMS_LOG_INTERVAL_SEC = 15.0
 RMS_WINDOW_HISTORY = 6
+# Monotonic seconds. The writer thread rewrites the snapshot every 0.5 s, and
+# keeps writing while the processing loop is wedged, so an older snapshot
+# belongs to a stopped or frozen process.
+BRIDGE_STATS_STALE_SEC = 5.0
 
 
 def read_bridge_stats(path: Path | None = None) -> dict[str, Any] | None:
@@ -60,6 +66,46 @@ def read_bridge_stats(path: Path | None = None) -> dict[str, Any] | None:
     if stats is None and stats_path.exists():
         log_event(logger, "aec_bridge.stats_unreadable", path=str(stats_path), level=logging.DEBUG)
     return stats
+
+
+@dataclass(frozen=True)
+class BridgeStatsFreshness:
+    """A snapshot's ``reference_input.snapshot_monotonic_ms`` judged against now.
+
+    ``unreadable``: no finite non-negative stamp, or one ahead of now. The
+    monotonic stamp, not ``updated_epoch_sec``, because NTP steps the wall
+    clock of a Pi that has no RTC.
+    """
+
+    state: Literal["fresh", "stale", "absent", "unreadable"]
+    age_sec: float | None
+
+
+def bridge_stats_freshness(
+    stats: Mapping[str, Any] | None, now_monotonic_sec: float | None = None,
+) -> BridgeStatsFreshness:
+    if stats is None:
+        return BridgeStatsFreshness("absent", None)
+    reference_input = stats.get("reference_input")
+    stamp_ms = (
+        reference_input.get("snapshot_monotonic_ms")
+        if isinstance(reference_input, Mapping) else None
+    )
+    if isinstance(stamp_ms, bool) or not isinstance(stamp_ms, (int, float)):
+        return BridgeStatsFreshness("unreadable", None)
+    try:
+        stamp_sec = float(stamp_ms) / 1000.0
+    except OverflowError:
+        return BridgeStatsFreshness("unreadable", None)
+    if not math.isfinite(stamp_sec) or stamp_sec < 0:
+        return BridgeStatsFreshness("unreadable", None)
+    now = time.monotonic() if now_monotonic_sec is None else now_monotonic_sec
+    age_sec = now - stamp_sec
+    if age_sec < 0:
+        return BridgeStatsFreshness("unreadable", age_sec)
+    return BridgeStatsFreshness(
+        "stale" if age_sec > BRIDGE_STATS_STALE_SEC else "fresh", age_sec,
+    )
 
 
 @dataclass(frozen=True)

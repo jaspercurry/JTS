@@ -2,61 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active *leader* CamillaDSP apply/restore arm — the grouping reconciler's
-two-instance arm for an ACTIVE speaker that LEADS a bond.
+"""Active-leader CamillaDSP arm: camilla#1 bakes the program, camilla#2 runs the crossover.
 
-An active leader is **brains + an endpoint**: it bakes the program domain to the
-wire AND runs its own per-driver crossover on the round-tripped stream, so it
-needs TWO CamillaDSP instances — "one CamillaDSP drives one sink, and the leader
-must feed both the wire (2 ch) and its own DACs (N ch)":
-
-  - **camilla#1** (the always-on instance, ``:1234``) runs the PROGRAM-domain
-    bake — Layer B room correction + Layer C preference EQ + headroom — to a
-    ``File`` sink writing the snapserver pipe (``SNAPFIFO``), so the follower(s)
-    receive a corrected stereo wire. ``enable_rate_adjust: false`` (a File sink
-    has no output clock to steer; the one rate loop is downstream). This is
-    :func:`jasper.active_speaker.emit_active_speaker_program_bake_config`.
-  - **camilla#2** (the endpoint-crossover instance, ``:1235``,
-    ``jasper-camilla-crossover.service``) runs the
-    DRIVER domain — Layer A: the ``2->N`` split + per-driver crossover / delay /
-    gain / soft-clip limiter (+ tweeter high-pass) — captured from the grouping
-    ring (snapclient -> ``jts_ring_grouping`` -> camilla#2 -> DAC). This is
-    **literally the follower endpoint config**
-    (via ``active_profile.build_grouped_profile``), so the
-    leader's own drivers are protected by the SAME re-proven Layer-A graph a
-    wireless follower uses.
-
-This is the **music-only validated seam**: no ``outputd-summer`` — leader
-assistant TTS still goes through the ordinary fan-in path, unparked, not
-through this two-instance graph. camilla#2 runs the active
-follower's clock seam unchanged — same capture (the grouping ring), same
-per-sink rate-adjust resolution — so a failure here has one candidate cause (the
-two-instance setup), not a new clock topology.
-
-Structure mirrors :mod:`jasper.multiroom.follower_config` (a fail-closed precheck
-GATE + late applies + an unbond restore, all fail-LOUD; the reconciler catches,
-logs ``event=multiroom.reconcile.camilla_*``, and keeps managing units). Two
-differences from the follower:
-
-  - The precheck builds + RE-PROVES **two** configs (camilla#1 bake + camilla#2
-    driver-domain). Either failing refuses the bond (fail-safe to solo active —
-    invariant 5).
-  - camilla#1 is the always-on instance; camilla#2 is reconciler-armed
-    (``systemctl enable --now`` the crossover unit, owned by the reconciler) on a
-    statefile this module RE-SEEDS with the re-proven driver-domain config. That
-    seam matters: the install seed is flat on a non-active box and the crossover
-    guard repairs only a dead pipe (NOT a flat statefile), so the never-flat
-    (never full-range to a tweeter) guarantee for an ARMED camilla#2 rests on
-    THIS arm-time re-seed (deploy/install.sh ``ensure_crossover_camilla_statefile``
-    flags exactly this hand-off). The reconciler owns camilla#2 unit lifecycle:
-    disable before bake, then start from the reseeded statefile after the active
-    content PCM release is proven.
-
-The unbond restore re-uses :func:`jasper.multiroom.follower_config.restore_active_camilla_solo`
-(the shared "restore camilla#1 to a RE-PROVEN active baseline, never passive"
-ladder) — both arms restore the SAME always-on camilla#1 to the SAME re-proven
-baseline; only the stashed-prior path and the own-config to exclude differ.
-Disabling the camilla#2 UNIT on unbond is the reconciler's job (it owns systemctl).
+camilla#2 (``:1235``) runs this box's follower endpoint config on the
+round-tripped grouping ring; the seam is music-only (leader TTS stays on
+fan-in). Either config failing its re-proof refuses the bond. The never
+full-range-to-a-tweeter guarantee for an armed camilla#2 rests on the
+arm-time statefile re-seed. See ADR-0123.
 """
 from __future__ import annotations
 
@@ -72,9 +24,9 @@ from jasper.active_speaker.graph_types import (
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, crossover_statefile
 from jasper.platform.log_event import log_event
 from . import _stash, follower_config
-from .config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from .follower_config import program_channel_for
-from jasper.audio_routes.output_topology import OutputTopologyError
+from jasper.output.topology import OutputTopologyError
 
 logger = logging.getLogger(__name__)
 
@@ -137,8 +89,9 @@ async def precheck_active_leader(
     )
     from jasper.active_speaker.profile import ActiveSpeakerConfigError
     from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
-    from jasper.dsp_control.fanin_coupling import capture_half, capture_kwargs_for_coupling
-    from jasper.audio_routes.output_topology_store import load_output_topology_strict  # lazy: test_multiroom_active_leader_config pins the store lookup
+    from jasper.fanin.coupling import capture_half
+    from jasper.route.ring_wire import capture_kwargs_for_coupling
+    from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_active_leader_config pins the store lookup
     from jasper.sound.profile import load_profile
     from jasper.sound.settings import load_sound_settings, output_trim_db
 
@@ -154,8 +107,7 @@ async def precheck_active_leader(
     # (snapserver) AND plays its own channel through the round-trip (snapclient);
     # without those binaries there is no FIFO reader for camilla#1's bake, so the
     # bake cannot release the DAC — and arming camilla#2 onto the DAC would then
-    # fight camilla#1 and exhaust its recovery budget (the 2026-06-23 JTS5
-    # incident, on a box with no Snapcast installed).
+    # fight camilla#1 and exhaust its recovery budget.
     # Refuse the bond UP FRONT (the box stays solo-active) rather than commit to a
     # two-instance setup the hardware cannot support. The reconciler's step-5
     # gates (snapserver-actually-active + arm-only-if-bake-succeeded) are the
@@ -172,7 +124,7 @@ async def precheck_active_leader(
     # explicitly to classify_camilla_graph, so a fail-SOFT loader would hand them
     # an empty draft (requires_roleful_graph=False) on a corrupt topology.json —
     # and a flat full-range graph would then RE-PROVE allowed (the tweeter guard
-    # is keyed on a roleful topology). The 2026-05-23 filesystem-loss class
+    # is keyed on a roleful topology). Filesystem loss
     # corrupts topology.json too, so refuse to bond on an unreadable topology.
     #
     # ORDERED BEFORE THE COUPLING CHECK, and that PRECEDENCE IS DELIBERATE. The
@@ -302,7 +254,7 @@ async def apply_active_leader_bake(*, camilla_factory=_stash.camilla) -> str:
     is up (the pipe's reader exists — a FIFO write-open blocks until a reader
     exists, exactly like the passive leader's apply_bonded_leader_config).
     """
-    from jasper.dsp_control.dsp_apply import apply_dsp_config, dsp_writer_lock
+    from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
 
     cam = camilla_factory()
     async with dsp_writer_lock(

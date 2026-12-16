@@ -22,7 +22,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import InvalidStatus
 from websockets.http11 import Response
 
-from jasper.tools import ToolRegistry, tool
+from jasper.tools.registry import ToolRegistry, tool
 from jasper.voice import _base, openai_live_session
 from jasper.voice._supervisor import (
     CANT_CONNECT_CUE_SLUG,
@@ -44,8 +44,6 @@ QUIET_PCM = bytes(240)
 
 
 class FrozenClock:
-    """The adapter reads only `time.monotonic()`; hold it still."""
-
     def __init__(self, now=10_000.0):
         self.now = now
 

@@ -15,7 +15,7 @@ import pytest
 from jasper.voice.session import AudioOutChunk
 from jasper.voice.turn_playback import play_responses
 from jasper.voice.turn_lifecycle import State
-from jasper.service_state.tts_routing import FANIN_TTS_SOCKET, OUTPUTD_TTS_SOCKET
+from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, OUTPUTD_TTS_SOCKET
 from tests._async_wait import wait_signalled, wait_until
 from tests._live_turn_fake import FakeLiveTurn as _FakeTurn, silent_frame
 from tests._log_events import event_fields
@@ -204,7 +204,7 @@ async def test_shared_playback_result_wins_over_same_tick_watchdog(mode, end_pat
     watchdog = asyncio.create_task(asyncio.sleep(0))
     wl._turns.bg_tasks = {playback, watchdog}
     await asyncio.gather(playback, watchdog, return_exceptions=True)
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         try:
             if end_path == "callback":
                 wl._turns.arm_background_end()
@@ -261,7 +261,7 @@ async def test_teardown_joins_accepted_prefix_before_its_final_outcome(reason, w
     playback = _start_playback(wl)
     wl._turns.bg_tasks = {playback}
     await wait_signalled(writing, "pending output write", producer=playback)
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await wl._turns.end(reason)
     failed = write_fails and reason == "ended"
     wl._wake_telemetry.outcome.assert_awaited_once_with(

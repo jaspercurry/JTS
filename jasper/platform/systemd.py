@@ -4,56 +4,26 @@
 
 """systemd socket-activation + idle-shutdown for setup wizards.
 
-Each wizard runs as its own systemd service paired with a .socket unit.
-systemd binds the listening port(s) and hands the file descriptor(s) to
-us via the LISTEN_FDS / LISTEN_PID environment variables; we adopt the
-listening fd without re-binding. After IDLE_SHUTDOWN_SEC of no incoming
-requests across all our adopted sockets — with no request in flight and
-no background-work hold outstanding — the process exits cleanly.
-systemd's socket stays in LISTEN state throughout, so the next request
-re-activates the service without losing any connections.
+systemd binds the port(s) and hands the fds over via LISTEN_FDS / LISTEN_PID;
+we adopt them without re-binding. After IDLE_SHUTDOWN_SEC (default 600 s) with
+no request in flight and no background-work hold outstanding, the process
+exits and the next request re-activates it (~300-800 ms cold start; saves
+~60-90 MB Pss across the wizard processes).
 
-Background work must hold the tracker:
-  Inbound requests are the only activity this module can observe on its
-  own. Work a request STARTS but does not await — the correction wizard's
-  browser capture measurement session, whose mid-session traffic is all
-  OUTBOUND to the capture — therefore looks exactly like an abandoned tab,
-  and the process exits out from under it (2026-07-29 JTS3 incident,
-  issue #1854: a verify capture died 5 s after arriving). Whoever owns
-  that work's lifetime wraps it in `IdleShutdownTracker.hold()`, which
-  takes the same busy counter an in-flight request takes.
+Background work must hold the tracker. Inbound requests are the only activity
+this module observes, so work a request STARTS but does not await (the
+correction wizard's browser capture session, whose mid-session traffic is all
+OUTBOUND) looks like an abandoned tab and the process exits under it (issue
+#1854). Whoever owns that work's lifetime wraps it in
+`IdleShutdownTracker.hold()`.
 
-Why bother:
-  Setup wizards (Spotify OAuth, voice provider, room correction,
-  Bluetooth pair) are touched maybe once a month, but each was
-  costing ~10-30 MB Pss resident
-  24/7. With socket activation, the daemon exits after 10 min idle
-  and only re-spawns when a tab actually opens the page — saving
-  ~60-90 MB Pss combined across the wizard processes.
-
-Trade-off:
-  ~300-800 ms cold-start latency on the first request after idle
-  (Python interpreter + the wizard's imports + handler construction).
-  For OAuth/pairing flows the user is already context-switching to
-  their phone; this is invisible. Subsequent requests in the same
-  session are instant.
-
-Implementation notes:
-  - Accept=no in the .socket unit (single daemon per .socket, not one
-    Python interpreter per connection — startup cost forbids that).
-  - Type=notify in the .service unit; this module's notify_ready()
-    must be called after the listener is up so systemd marks the
-    service READY and nginx's proxy queues unblock.
-  - The .service should NOT have Restart=always (that would defeat
-    idle-exit by respawning immediately). Restart=on-failure keeps
-    the failure path covered without fighting the lifecycle.
-  - WatchdogSec=30s in the .service unit; the idle tracker sends
-    WATCHDOG=1 every ~15 s. If the daemon hangs, systemd kills it
-    and the socket activation re-spawns on next request.
-
-Reference: gfxmonk.net/2012/05/15/systemd-socket-activation-in-python.html
-plus the Trixie systemd.socket(5) manpage. See PR comments for the
-full prior-art survey (Cockpit, FPM, systemd-socket-proxyd).
+Unit requirements:
+  - Accept=no in the .socket unit (one daemon per .socket).
+  - Type=notify in the .service unit; ``notify_ready()`` must be called after
+    the listener is up so nginx's proxy queues unblock.
+  - No Restart=always (it would defeat idle-exit); Restart=on-failure.
+  - No WatchdogSec=: no heartbeat here proves the serve loops progress
+    (ADR-0487 decision 5).
 """
 from __future__ import annotations
 
@@ -79,9 +49,7 @@ SD_LISTEN_FDS_START = 3
 # bursts of activity (OAuth flow takes ~2 min) then go cold for weeks.
 DEFAULT_IDLE_SHUTDOWN_SEC = 600.0
 
-# Send WATCHDOG=1 at half the systemd WatchdogSec= interval per
-# sd_notify(3) guidance. The wizards' .service units use WatchdogSec=30s.
-DEFAULT_WATCHDOG_NOTIFY_SEC = 15.0
+DEFAULT_IDLE_POLL_SEC = 15.0
 
 # How often a held-open idle exit may be reported. The poll below runs every
 # ~15 s, so an unrate-limited line would spam the journal for the whole of a
@@ -170,8 +138,8 @@ class _WizardHTTPServer(ThreadingHTTPServer):
 
 
 def make_http_server(target, handler_cls) -> ThreadingHTTPServer:
-    """Build a ThreadingHTTPServer for either an int port (legacy
-    direct bind) or a pre-bound socket.socket (systemd handoff)."""
+    """Build a ThreadingHTTPServer for a ``(host, port)`` tuple or a
+    pre-bound socket.socket (systemd handoff)."""
     if isinstance(target, socket.socket):
         srv = _WizardHTTPServer(("", 0), handler_cls, bind_and_activate=False)
         srv.socket = target
@@ -179,11 +147,9 @@ def make_http_server(target, handler_cls) -> ThreadingHTTPServer:
         return srv
     if isinstance(target, tuple) and len(target) == 2:
         return _WizardHTTPServer(target, handler_cls)
-    if isinstance(target, int):
-        return _WizardHTTPServer(("127.0.0.1", target), handler_cls)
     raise TypeError(
-        f"make_http_server: target must be socket, (host, port) tuple, "
-        f"or int port; got {type(target).__name__}"
+        f"make_http_server: target must be socket or (host, port) tuple; "
+        f"got {type(target).__name__}"
     )
 
 
@@ -292,9 +258,9 @@ class IdleShutdownTracker:
     and inactive in ``handle_one_request``'s ``finally`` block. ``log_request``
     also bumps the timestamp for every response. Background work a request
     starts but does not await takes the same busy counter through
-    :meth:`hold`. The background thread polls every WATCHDOG_NOTIFY_SEC, sends
-    WATCHDOG=1, and `os._exit(0)`'s only when nothing is active and completed
-    activity exceeds the threshold.
+    :meth:`hold`. The background thread polls every DEFAULT_IDLE_POLL_SEC and
+    `os._exit(0)`'s only when nothing is active and completed activity exceeds
+    the threshold.
 
     `os._exit` rather than `sys.exit` because the latter raises
     SystemExit which serve_forever() catches and resumes. We need
@@ -304,7 +270,7 @@ class IdleShutdownTracker:
     def __init__(
         self,
         idle_threshold_sec: float = DEFAULT_IDLE_SHUTDOWN_SEC,
-        watchdog_period_sec: float = DEFAULT_WATCHDOG_NOTIFY_SEC,
+        poll_sec: float = DEFAULT_IDLE_POLL_SEC,
     ) -> None:
         self._lock = threading.Lock()
         self._last_request = time.monotonic()
@@ -322,7 +288,7 @@ class IdleShutdownTracker:
         # which label owns it.
         self._busy_since: float | None = None
         self._idle_threshold = idle_threshold_sec
-        self._watchdog_period = watchdog_period_sec
+        self._poll_sec = poll_sec
         self._stopped = False
         self._thread = threading.Thread(
             target=self._run, name="jasper-web-idle", daemon=True,
@@ -475,10 +441,9 @@ class IdleShutdownTracker:
 
     def _run(self) -> None:
         while not self._stopped:
-            time.sleep(self._watchdog_period)
+            time.sleep(self._poll_sec)
             if self._stopped:
                 return
-            notify_watchdog()
             expired, idle, active = self._idle_status()
             # Would have exited, but something is still in flight. (`active`
             # non-zero is exactly why `expired` is False here.)

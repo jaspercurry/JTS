@@ -6,7 +6,7 @@ import logging
 
 import pytest
 
-from jasper.config import Config
+from jasper.voice.config import Config
 from jasper.voice.speech_activity import SUSTAINED_SPEECH_TO_ARM_SEC
 
 from tests._live_turn_fake import silent_frame
@@ -15,8 +15,6 @@ from tests._wake_loop import wake_loop_for_tests
 
 
 class _SpyTurn:
-    """LiveTurn stand-in exposing just the barge-in + forward surface."""
-
     def __init__(
         self,
         *,
@@ -60,8 +58,6 @@ class _SpyTurn:
 
 
 class _FixedVad:
-    """Silero stand-in returning a fixed probability + a predict counter."""
-
     def __init__(self, score: float) -> None:
         self.score = score
         self.predict_calls = 0
@@ -75,7 +71,6 @@ class _FixedVad:
 
 
 def _playback_loop(*, score: float, active: bool, ref_ok: bool = True):
-    """A WakeLoop parked mid-playback (``_input_ended`` set)."""
     from jasper.voice.turn_lifecycle import State
 
     wl = wake_loop_for_tests()
@@ -222,8 +217,6 @@ def _continuous_loop(*, score: float = 0.9, ref_ok: bool = True):
 
 
 async def _drive_sustained_speech(wl) -> None:
-    """Two frames either side of the sustained-arming window."""
-
     await wl._handle_session_frame(silent_frame())
     wl._turns.input.speech.run_started_at -= SUSTAINED_SPEECH_TO_ARM_SEC + 0.05
     await wl._handle_session_frame(silent_frame())
@@ -231,7 +224,7 @@ async def _drive_sustained_speech(wl) -> None:
 
 def test_continuous_barge_in_uses_capture_time(monkeypatch):
     wl = _continuous_loop()
-    monkeypatch.setattr("jasper.voice_daemon.time.monotonic", lambda: 100.0)
+    monkeypatch.setattr("jasper.voice.wake_loop.time.monotonic", lambda: 100.0)
 
     async def drive() -> None:
         await wl._handle_session_frame(silent_frame(), captured_at=10.0)
@@ -252,7 +245,7 @@ def test_continuous_barge_in_on_a_live_turn_measures_and_counts_nothing(caplog, 
     wl = _continuous_loop()
     turn = wl._turns.turn
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         asyncio.run(_drive_sustained_speech(wl))
         if settle is not None:
             (on_settled,) = turn.armed
@@ -297,7 +290,7 @@ def test_barge_in_reports_its_fields(caplog):
     """/state and the journal describe a barge-in with one vocabulary."""
     wl = _playback_loop(score=0.9, active=True)
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         asyncio.run(_drive_sustained_speech(wl))
 
     fields = event_fields(caplog, "barge.detected")
@@ -340,7 +333,7 @@ def test_resolve_disables_barge_in_without_aec_reference(monkeypatch, tmp_path, 
     wl._barge_in_reference_available = False
     wl._turns._barge_in_no_ref_warned = False
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         wl._turns._resolve_barge_in_for_turn()
         first = event_records(caplog, "barge.disabled_no_reference")
         # WARN is one-shot per daemon — a second turn does not re-spam.

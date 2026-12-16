@@ -42,7 +42,7 @@ REASON_REFRESH_FAILED = "refresh_failed"
 # evidence carries `blocked_by` = that row's id. See ADR-0488.
 REASON_BLOCKED = "blocked_by_failed_check"
 
-# Must match the `--out` literal in deploy/systemd/jasper-doctor-json.service:30.
+# Must match the `--out` literal in deploy/systemd/jasper-doctor-json.service.
 DOCTOR_RESULT_PATH = "/run/jasper-control/doctor-result.json"
 
 

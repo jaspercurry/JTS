@@ -68,12 +68,6 @@ defaults.pcm.rate_converter "__RATE_CONVERTER__"
 # Assistant TTS enters jasper-fanin alongside the renderers, so it reaches
 # outputd as part of the same post-DSP program.
 #
-# The pre-2026-05-26 renderer-side dmix topology was retired after
-# measurements showed it caused periodic AirPlay drops via a WiFi
-# A-MPDU burst × dmix per-write timing interaction. The fan-in topology
-# preserves the good part of that work (multi-renderer safety) without
-# a shared userspace dmix write lock in front of the renderer path.
-#
 # RATE LOCK: snd-aloop's parameters are set per substream pair, not for
 # the whole card. Each renderer writes through a `plug:` wrapper to its
 # assigned substream and jasper-fanin opens every capture side at 48 kHz

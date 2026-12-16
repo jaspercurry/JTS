@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_control import audio_runtime_plan as audio_plan
+from jasper.route import plan as audio_plan
 from jasper.active_speaker import environment as env_mod
 from jasper.cli.doctor import correction as doctor_correction
 from jasper.multiroom import leader_config
@@ -20,7 +20,7 @@ from jasper.platform.paths import DEFAULT_CAMILLA_STATEFILE, camilla_statefile
 def _pipe_wired_config(tmp_path: Path) -> Path:
     """A REAL emitted leader config whose playback sink is the snapserver pipe."""
 
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
@@ -40,7 +40,7 @@ def test_every_folded_reader_resolves_one_statefile_fixture_identically(
 ) -> None:
     """One statefile on disk; four readers; one answer."""
 
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     config = _pipe_wired_config(tmp_path)
     statefile = tmp_path / "outputd-statefile.yml"
@@ -133,7 +133,7 @@ def test_converge_passes_the_owner_resolved_statefile(
 ) -> None:
     """``--statefile`` and the check it guards must name ONE statefile."""
 
-    from jasper.fanin import converge
+    from jasper.control import fanin_converge as converge
 
     seen: list[list[str]] = []
 
@@ -164,7 +164,7 @@ def test_leader_pipe_path_delegates_to_the_canonical_reader(
 ) -> None:
     """Same lazy-import patch target as the plan, and the ``None`` contract."""
 
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     config = _pipe_wired_config(tmp_path)
     monkeypatch.setattr(

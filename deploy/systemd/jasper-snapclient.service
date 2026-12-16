@@ -19,21 +19,16 @@ Wants=jasper-camilla.service
 # binary, bad args) must DEGRADE this speaker, not reboot it. The most
 # important case: a FOLLOWER whose leader is powered off must NOT
 # reboot-loop — it goes `failed`, surfaced on /state + jasper-doctor,
-# and self-rejoins when the leader returns. After the burst systemd
-# stops retrying (default StartLimitAction=none). Design doc §7:
+# and jasper-recover starts it again every 3 minutes. Design doc §7:
 # "follower degrades, visible; never reboots the household."
 #
-# The burst is SIX because this unit writes a ring: a SIGKILLed ring
-# writer leaves its heartbeat frozen, so a successor is refused with
-# -EBUSY for up to JTS_RING_WRITER_LIVENESS_TIMEOUT_NS
-# (c/jts-ring-ioplug/jts_ring_shm.h), and a start limit that a burst of
-# those refusals can reach PARKS the unit — the one non-self-healing
-# shape. `RestartSec` below clears the window; the burst is what keeps a
-# run of them from parking an endpoint. Raising 4 -> 6 PRESERVES the
-# anti-storm intent above (still bounded, still no reboot) and gives a
-# follower whose leader is powered off six tries in 300 s instead of four.
-StartLimitIntervalSec=300
-StartLimitBurst=6
+# This unit writes a ring: a SIGKILLed ring writer leaves its heartbeat
+# frozen, so a successor is refused with -EBUSY for up to
+# JTS_RING_WRITER_LIVENESS_TIMEOUT_NS (c/jts-ring-ioplug/jts_ring_shm.h).
+# `RestartSec` below clears that window; the default class's burst keeps a
+# run of refusals from parking an endpoint.
+StartLimitIntervalSec=600
+StartLimitBurst=20
 
 [Service]
 # Output-side audio: never swap to zram. Slice enforces
@@ -67,7 +62,7 @@ UMask=0007
 # `active_endpoint`); ExecStart itself is indifferent.
 #
 #   DUMB member (active_endpoint false) — `--player alsa --soundcard
-#   jts_ring_dac_content` (`jasper.multiroom.dac_content_ring.
+#   jts_ring_dac_content` (`jasper.route.dac_content_ring.
 #   DAC_CONTENT_RING_PCM`), the dac-content RETURN ring. An SHM ring,
 #   never the raw DAC: an ALSA sink on the card would fight outputd for
 #   it (the observed `Device or resource busy` failure of the first
@@ -78,7 +73,7 @@ UMask=0007
 #   ACTIVE-speaker endpoint (active_endpoint true — an active follower
 #   or an active-speaker leader, distributed-active Slice 3) — `--player
 #   alsa --soundcard jts_ring_grouping`
-#   (`jasper.multiroom.grouping_ring.GROUPING_RING_PCM`). That IS an ALSA
+#   (`jasper.route.grouping_ring.GROUPING_RING_PCM`). That IS an ALSA
 #   sink, and it does not contend for the DAC: it writes the grouping
 #   ring, this box's CamillaDSP captures THE SAME PCM (one ring device,
 #   opened in both directions) and runs the crossover inside the bonded

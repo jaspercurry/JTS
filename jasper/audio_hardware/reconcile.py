@@ -45,8 +45,8 @@ from jasper.audio_hardware import reconcile_hardware as hardware
 from jasper.audio_hardware import reconcile_outputd_lane as outputd_lane
 from jasper.audio_hardware import reconcile_render as render
 from jasper.audio_hardware import reconcile_units as units
-from jasper.audio_hardware.config_txt import boot_config_path
-from jasper.audio_hardware.i2s_hat import i2s_hat_intent_path
+from jasper.output.config_txt import boot_config_path
+from jasper.output.i2s_hat import i2s_hat_intent_path
 from jasper.audio_hardware.output_probe import DEFAULT_PROC_ASOUND_PATH
 from jasper.audio_hardware.reconcile_common import (
     ENV_DIR_MODE,
@@ -55,8 +55,8 @@ from jasper.audio_hardware.reconcile_common import (
     _log_token,
 )
 from jasper.audio_hardware.reconcile_inputs import publish_reconcile_inputs
-from jasper.audio_hardware.usb_port_role import DEFAULT_MODEL_PATH
-from jasper.device_probe.usbgadget import DEFAULT_UDC_CLASS_DIR
+from jasper.output.usb_port_role import DEFAULT_MODEL_PATH
+from jasper.output.usbgadget import DEFAULT_UDC_CLASS_DIR
 from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH, OUTPUTD_ENV_PATH
 from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging
@@ -65,13 +65,13 @@ from jasper.platform.paths import (
     camilla_statefile,
     crossover_statefile,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     ObservedOutput,
     degraded_marker_path,
     state_path,
 )
 from jasper.platform.shell_env import render_shell_assignments
-from jasper.playback_state.install_profile import INSTALL_PROFILE_FILE
+from jasper.identity.install_profile import INSTALL_PROFILE_FILE
 
 logger = logging.getLogger(__name__)
 
@@ -267,7 +267,7 @@ class Pass:
             try:
                 # lazy: import cost — 2k lines a single-DAC install pass
                 # never needs (ADR-0226).
-                from jasper.audio_routes.output_topology_store import load_output_topology_strict  # lazy: topology parse cost on composite paths
+                from jasper.output.topology_store import load_output_topology_strict  # lazy: topology parse cost on composite paths
 
                 self._topology = load_output_topology_strict(
                     self.output_topology_path
@@ -290,7 +290,7 @@ class Pass:
         ``(False, reason)`` and every caller fails closed.
         """
         try:
-            from jasper.dsp_control.outputd_active_lane import (  # lazy: graph proof import cost on active-endpoint paths
+            from jasper.route.outputd_lane import (  # lazy: graph proof import cost on active-endpoint paths
                 outputd_active_lane_decision,
             )
 
@@ -407,8 +407,7 @@ class Pass:
             env_files.finish_outputd_env_stage(self)
         if self.outputd_env_stage_rejected:
             # Stopping anything here would convert a healthy box into a silent
-            # one on behalf of a change that never landed (jts3 2026-08-11 lost
-            # the assistant that way, with no cue and no journal line saying so).
+            # one on behalf of a change that never landed.
             return self.rejected_stage_exit(
                 "outputd_candidate_rejected",
                 action="preserve_runtime_env",

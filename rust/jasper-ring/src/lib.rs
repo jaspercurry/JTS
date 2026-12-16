@@ -31,7 +31,7 @@
 //! |---|---|---|---|
 //! | 0  | magic | u32 | [`MAGIC`] `0x4A52494E` ("JRIN" LE). Written LAST during init, Release. Attach validity gate. |
 //! | 4  | version | u32 | [`VERSION`] = 1 |
-//! | 8  | rate | u32 | [`RATE_HZ`] = 48000 |
+//! | 8  | rate | u32 | [`jasper_pcm::SAMPLE_RATE`] = 48000 |
 //! | 12 | channels | u32 | 2..=8 ([`MAX_RING_CHANNELS`]) |
 //! | 16 | sample_format | u32 | 1 = S16LE ([`SAMPLE_FORMAT_S16LE`]), 2 = S32LE ([`SAMPLE_FORMAT_S32LE`]) |
 //! | 20 | period_frames | u32 | frames per slot |
@@ -144,7 +144,7 @@ pub fn ring_open_error_is_config_class(error: &io::Error) -> bool {
 
 pub use layout::{
     layout_json, Geometry, HEADER_BYTES, MAGIC, MAX_N_SLOTS, MAX_RING_CHANNELS, MAX_SLOT_BYTES,
-    MIN_N_SLOTS, MIN_RING_CHANNELS, RATE_HZ, RING_SLOTS, RING_SLOT_FRAMES, SAMPLE_FORMAT_S16LE,
+    MIN_N_SLOTS, MIN_RING_CHANNELS, RING_SLOTS, RING_SLOT_FRAMES, SAMPLE_FORMAT_S16LE,
     SAMPLE_FORMAT_S32LE, VERSION,
 };
 pub use writer::{
@@ -231,7 +231,7 @@ const OPEN_LOCK_SUFFIX: &str = ".open.lock";
 /// Adjacent lock file whose EXCLUSIVE flock a C writer holds for the life of
 /// its mapping. A Rust `RingWriter` does not take it (fan-in owns Ring A by
 /// construction), so nothing in this crate opens the path — but the C ioplug
-/// and `jasper.audio_control.ring_assets` both spell it, so the declaration lives here with
+/// and `jasper.route.ring_assets` both spell it, so the declaration lives here with
 /// the rest of the ring ABI and reaches them through [`layout::layout_json`].
 pub const WRITER_LOCK_SUFFIX: &str = ".writer.lock";
 const OPEN_LOCK_MODE: u32 = 0o660;
@@ -337,7 +337,7 @@ impl OpenTransactionLock {
                 wait_reported = true;
             }
             if monotonic_ns() >= deadline_ns {
-                eprintln!(
+                log::warn!(
                     "event={} path={path}",
                     ring_event(role, "open_lock_exhausted")
                 );
@@ -663,7 +663,7 @@ impl RingReader {
         // is the code the C reader returns for this same refusal — see
         // `jts_ring_reader_open` in `c/jts-ring-ioplug/jts_ring_shm.c`.
         if let Some(other) = foreign_reader_is_live(&map, monotonic_ns()) {
-            eprintln!(
+            log::warn!(
                 "event={} path={path} existing_reader_pid={other}",
                 ring_event(RingRole::Reader, "busy")
             );
@@ -941,7 +941,7 @@ where
                     match mapping_owns_linked_path(path, &map) {
                         Ok(true) => return Ok(map),
                         Ok(false) => {
-                            eprintln!(
+                            log::warn!(
                                 "event={} path={path}",
                                 ring_event(role, "creator_path_lost")
                             );
@@ -1027,14 +1027,14 @@ where
                     if e.kind() == io::ErrorKind::NotFound {
                         continue; // another reclaimer won; retry create
                     }
-                    eprintln!(
+                    log::warn!(
                         "event={} errno={} path={path}",
                         ring_event(role, "reclaim_failed"),
                         e.raw_os_error().unwrap_or(-1)
                     );
                     return Err(e);
                 }
-                eprintln!(
+                log::warn!(
                     "event={} path={path}",
                     ring_event(role, "reclaimed_magic_invalid")
                 );
@@ -1042,7 +1042,7 @@ where
             }
         }
     }
-    eprintln!("event={} path={path}", ring_event(role, "attach_exhausted"));
+    log::warn!("event={} path={path}", ring_event(role, "attach_exhausted"));
     Err(io::Error::from_raw_os_error(libc::EAGAIN))
 }
 
@@ -1538,7 +1538,7 @@ mod tests {
 
     fn proto_geometry() -> Geometry {
         Geometry {
-            rate: RATE_HZ,
+            rate: jasper_pcm::SAMPLE_RATE,
             channels: 2,
             sample_format: SAMPLE_FORMAT_S16LE,
             period_frames: 128,
@@ -1793,7 +1793,7 @@ mod tests {
 
     fn wide_geometry(sample_format: u32, channels: u32) -> Geometry {
         Geometry {
-            rate: RATE_HZ,
+            rate: jasper_pcm::SAMPLE_RATE,
             channels,
             sample_format,
             period_frames: 128,

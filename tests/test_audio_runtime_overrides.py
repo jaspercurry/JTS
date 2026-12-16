@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 import pytest
 
 from jasper.cli.audio_config import main as audio_config_main
-from jasper.audio_routes.audio_runtime_overrides import (
+from jasper.route.runtime_overrides import (
     clear_runtime_override,
     load_runtime_overrides,
     runtime_overrides_path,
@@ -98,7 +98,7 @@ def test_runtime_override_expiry_and_malformed_entries_warn(tmp_path):
                         "reason": "expired trial",
                         "expires_at": "2026-06-30T11:00:00Z",
                     },
-                    "JASPER_OUTPUTD_PERIOD_FRAMES": {
+                    "JASPER_OUTPUTD_DAC_BUFFER_FRAMES": {
                         "value": "384",
                         "reason": "",
                     },
@@ -117,7 +117,7 @@ def test_runtime_override_expiry_and_malformed_entries_warn(tmp_path):
         path,
         allowed_keys={
             "JASPER_CAMILLA_TARGET_LEVEL",
-            "JASPER_OUTPUTD_PERIOD_FRAMES",
+            "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
         },
         now=datetime(2026, 6, 30, 12, 0, tzinfo=UTC),
     )
@@ -169,7 +169,7 @@ def test_audio_config_override_cli_default_path_honors_env(
 
     assert audio_config_main([
         "overrides-set",
-        "JASPER_OUTPUTD_PERIOD_FRAMES",
+        "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
         "384",
         "--reason",
         "env-path smoke",
@@ -178,6 +178,6 @@ def test_audio_config_override_cli_default_path_honors_env(
 
     loaded = load_runtime_overrides(
         path,
-        allowed_keys={"JASPER_OUTPUTD_PERIOD_FRAMES"},
+        allowed_keys={"JASPER_OUTPUTD_DAC_BUFFER_FRAMES"},
     )
-    assert loaded.values() == {"JASPER_OUTPUTD_PERIOD_FRAMES": "384"}
+    assert loaded.values() == {"JASPER_OUTPUTD_DAC_BUFFER_FRAMES": "384"}

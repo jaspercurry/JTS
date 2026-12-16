@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Atomic publication, permissions, durability, and env serialization."""
 from __future__ import annotations
 
 import asyncio
@@ -183,8 +182,6 @@ def test_fsync_directory_tolerance_contract(
 
 @pytest.fixture
 def foreign_parent_gid(tmp_path, monkeypatch):
-    """Make ``tmp_path`` report a group the writing process is NOT in."""
-
     gid = os.stat(tmp_path).st_gid + 1
     real_stat = os.stat
 

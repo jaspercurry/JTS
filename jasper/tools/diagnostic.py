@@ -2,34 +2,23 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Diagnostic / self-observation tools.
+"""Diagnostic voice tool ``flag_recent_issue``: the user labels the last wake
+interaction as wrong, for offline review of the wake-event corpus.
 
-One tool today: ``flag_recent_issue``. Lets the user point at the
-previous wake-event interaction and say "that one was wrong" in
-their own words, so the corpus at ``/var/lib/jasper/wake-events/``
-accumulates a labeled set of real-world failures that can be
-reviewed offline.
-
-The persistence layer is ``WakeEventStore.record_flag`` — this file
-is just the LLM-facing surface. See that method's docstring for the
-"which event gets flagged" semantics.
-
-The tool's description teaches the model WHEN to call (positive
-framing — phrases that should trigger it) and WHEN NOT to call
-(failure modes we caught in early iteration). Per-tool conditional
-rules live here, not in ``SYSTEM_INSTRUCTION``.
+``WakeEventStore.record_flag`` owns which event gets flagged. When to call
+and when not to call live in the tool description (ADR-0155).
 """
 from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING
 
-from jasper.runtime import flight_recorder
+from jasper.platform import flight_recorder
 from jasper.platform.log_event import log_event
-from . import tool
+from .registry import tool
 
 if TYPE_CHECKING:
-    from jasper.service_state.wake_events import WakeEventStore
+    from jasper.voice.wake_events import WakeEventStore
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +142,7 @@ def make_diagnostic_tools(wake_event_store: "WakeEventStore | None"):
         )
         # Tier C: the user flagged an issue the daemon may not have logged
         # as a WARNING, so dump the recent DEBUG context (voice's flight
-        # recorder) to the journal. Best-effort. See jasper/runtime/flight_recorder.py.
+        # recorder) to the journal. Best-effort. See jasper/platform/flight_recorder.py.
         try:
             flight_recorder.dump("voice_flagged")
         except Exception:  # noqa: BLE001

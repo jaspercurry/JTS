@@ -4,27 +4,19 @@
 
 """One bounded, normalized audio-health snapshot for management surfaces.
 
-Composes the AirPlay collector -- which owns the expensive monitoring cadence
-(fan-in STATUS, shairport/Camilla journals, MPRIS, Camilla status) -- with
-cheap local outputd and mux STATUS reads plus a slow route-claim read.  Mux
-owns the canonical per-source ``playing`` predicates; the dashboard does not
-duplicate them.  Only
-:class:`~jasper.control.audio_health_sampler.AudioHealthSampler`'s thread is
-resident; the AirPlay collector is sampled inline.
-
-Continuity and timing are separate axes.  A USB host-clock ``l2_fallback``
-keeps audio playing safely, so it degrades the latency axis but does not
-claim the signal path failed.  ``l0_locked`` is live clocking state, not an
-end-to-end latency number; ``current_stream.latency`` is where the summed
-queues are reported.
+Mux owns the per-source ``playing`` predicates; this module does not copy
+them. Continuity and timing are separate axes: a USB host-clock
+``l2_fallback`` keeps audio playing, so it degrades latency, not the signal
+path. ``l0_locked`` is clock state, not a latency; the summed queues are in
+``current_stream.latency``.
 """
 from __future__ import annotations
 
 import copy
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.platform.service_units import (
     CAMILLA_SERVICE,
     FANIN_SERVICE,
@@ -38,6 +30,7 @@ from .audio_incident_view import (
     present_incident,
 )
 from .audio_signal_path import (
+    SIGNAL_PATH_CODES,
     activity_truth_unknown,
     activity_unavailable_signal,
     classify_signal_path,
@@ -54,6 +47,9 @@ from .audio_source_cards import (
     usb_timing,
 )
 from .audio_stream_card import build_current_stream
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 SCHEMA_VERSION = 1
 
@@ -100,7 +96,7 @@ def _yields_to_a_named_cause(signal_path: Mapping[str, Any]) -> bool:
 
 def health_prelude(
     ap: Mapping[str, Any],
-    outputd: Mapping[str, Any] | None,
+    outputd: OutputdStatus | None,
     mux: Mapping[str, Any] | None,
     route_state: Mapping[str, Any],
 ) -> tuple[str | None, bool, dict[str, Any], dict[str, Any]]:
@@ -273,7 +269,7 @@ def _activity_unknown_stream(
 
 def _technical(
     ap: Mapping[str, Any],
-    outputd: Mapping[str, Any] | None,
+    outputd: OutputdStatus | None,
     route_state: Mapping[str, Any],
 ) -> dict[str, Any]:
     """The daemons' own readings behind the household card."""
@@ -320,7 +316,7 @@ def _technical(
 def compose_audio_health(
     *,
     airplay: Mapping[str, Any] | None,
-    outputd: Mapping[str, Any] | None,
+    outputd: OutputdStatus | None,
     route: Mapping[str, Any] | None,
     issues: list[dict[str, Any]],
     sampled_at: float,
@@ -336,9 +332,9 @@ def compose_audio_health(
     """Compose the public, presentation-ready audio-health contract.
 
     ``output_hardware`` is an
-    :class:`~jasper.audio_routes.output_hardware.OutputHardwareState` or ``None``, and
+    :class:`~jasper.output.classify.OutputHardwareState` or ``None``, and
     ``output_topology_snapshot`` is a
-    :class:`~jasper.audio_routes.output_topology_store.OutputTopologySnapshot` or ``None``
+    :class:`~jasper.output.topology_store.OutputTopologySnapshot` or ``None``
     (before the sampler's first slow-cadence read) — deliberately the
     snapshot, not the bare topology; see :func:`undeclared_hardware_signal`.
 
@@ -377,7 +373,10 @@ def compose_audio_health(
         "schema_version": SCHEMA_VERSION,
         "sampled_at": sampled_at,
         "overall": overall,
-        "signal_path": signal_path,
+        "signal_path": {
+            **signal_path,
+            "silent": SIGNAL_PATH_CODES.get(str(signal_path.get("code"))),
+        },
         "latency": latency,
         "sources": source_cards,
         "issues": copy.deepcopy(issues),

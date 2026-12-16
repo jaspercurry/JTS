@@ -50,7 +50,7 @@ from jasper.active_speaker.profile import ramp_bound_db_spl
 from jasper.audio_measurement.ramp import MAX_STEP_DB
 from jasper.active_speaker.crossover_v2.composition import bass_reserve_db
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 from jasper.web.correction_run_host import compose_plan_program
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.test_preflight import _boost

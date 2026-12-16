@@ -927,14 +927,13 @@ int jts_ring_writer_open(const char *path, const jts_ring_geometry_t *expected,
     // ring. Done AFTER the mmap but BEFORE any stamp, so a rejected open leaves
     // writer_epoch / writer_pid / write_seq exactly as the incumbent left them.
     //
-    // WHY THIS EXISTS AT ALL, given the reader half shipped alone. Until U3 / P6
-    // every ring writer was a single controlled daemon (jasper-fanin on Ring A,
-    // one CamillaDSP on Ring B), so a second writer was unreachable and the
-    // asymmetry was harmless. A RENDERER-ingress ring is different in kind: its
+    // WHY THIS EXISTS. Program rings have one controlled writer (jasper-fanin
+    // on Ring A, one CamillaDSP on Ring B), so a second writer is unreachable
+    // there. A RENDERER-ingress ring is different in kind: its
     // writer is a renderer whose device name is public, resolvable by every user
     // on the box, and DELIBERATELY probed — jasper-doctor's
     // `check_renderer_device_resolvable` runs `aplay -D <device>` as the renderer
-    // user on every install (the PR #214 class), and an operator debugging a lane
+    // user on every install, and an operator debugging a lane
     // will do the same by hand. On an snd-aloop lane that second open returns
     // EBUSY and the doctor accepts it as proof the incumbent owns the lane. With
     // no guard here the ring's second open would SUCCEED, and two writers

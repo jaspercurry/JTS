@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.control.shairport_supervisor."""
 from __future__ import annotations
 
 import asyncio
@@ -18,7 +17,6 @@ from jasper.platform.busctl import BusctlResult
 from jasper.control.shairport_supervisor import (
     ShairportSupervisor,
     _OPTIONS_REQUEST,
-    snapshot,
 )
 
 
@@ -26,8 +24,6 @@ from jasper.control.shairport_supervisor import (
 
 
 class _FakeSupervisor(ShairportSupervisor):
-    """Drives `_tick` with scripted probe/gate/restart outcomes."""
-
     def __init__(self, **kw) -> None:
         super().__init__(
             interval_sec=0.0,
@@ -382,7 +378,7 @@ async def test_is_shairport_unit_disabled_fails_open_without_systemctl(
     monkeypatch,
 ):
     """A broken enablement read must degrade to 'keep supervising', not
-    silently park Tier 3 for an enabled unit."""
+    silently park the supervisor for an enabled unit."""
     async def boom(*args, **kwargs):
         raise FileNotFoundError("no such file: systemctl")
 
@@ -409,13 +405,6 @@ async def test_snapshot_keys_and_values():
     assert snap["last_probe_ok"] is True
     assert snap["consecutive_failures"] == 0
     assert snap["restart_count"] == 0
-
-
-def test_module_snapshot_when_disabled():
-    """`snapshot()` returns enabled=False when no supervisor has been
-    started — the /state default for fresh installs and for
-    JASPER_SHAIRPORT_SUPERVISOR=disabled."""
-    assert snapshot() == {"enabled": False}
 
 
 # ---------- default probe IO tests ----------
@@ -525,19 +514,18 @@ async def test_default_is_session_active_fails_safe_on_non_zero_exit(
     assert await sup.is_session_active() is True
 
 
-async def test_default_restart_uses_broker_reset_then_manage(monkeypatch):
-    """`restart_shairport` must route through the audited broker door, not a
-    direct systemctl call, with the two AirPlay units and the reset-first
-    semantics `reset_then_manage` owns."""
+async def test_wedge_restart_uses_the_broker_without_a_reset(monkeypatch):
+    """A wedge restart goes through the audited broker door with the two
+    AirPlay units, as one plain restart: no reset-failed leg."""
     calls: list[tuple] = []
 
-    def fake_reset_then_manage(*units, **kwargs):
+    def fake_manage_units(*units, **kwargs):
         calls.append((units, kwargs))
         return {"ok": True}
 
     monkeypatch.setattr(
-        "jasper.control.shairport_supervisor.restart_broker.reset_then_manage",
-        fake_reset_then_manage,
+        "jasper.control.shairport_supervisor.restart_broker.manage_units",
+        fake_manage_units,
     )
     sup = ShairportSupervisor()
     assert await sup.restart_shairport() is True
@@ -551,12 +539,12 @@ async def test_default_restart_uses_broker_reset_then_manage(monkeypatch):
 
 async def test_broker_refusal_does_not_count_as_restart(caplog, monkeypatch):
     """A broker refusal is attempt-rate-limited but not counted as a restart."""
-    def fake_reset_then_manage(*units, **kwargs):  # noqa: ARG001
+    def fake_manage_units(*units, **kwargs):  # noqa: ARG001
         return {"ok": False, "rc": 1, "stderr": "denied"}
 
     monkeypatch.setattr(
-        "jasper.control.shairport_supervisor.restart_broker.reset_then_manage",
-        fake_reset_then_manage,
+        "jasper.control.shairport_supervisor.restart_broker.manage_units",
+        fake_manage_units,
     )
 
     class _WedgedSupervisor(ShairportSupervisor):
@@ -586,8 +574,8 @@ async def test_broker_refusal_does_not_count_as_restart(caplog, monkeypatch):
 
 
 def test_refused_follower_solo_fallback_keeps_airplay_supervision(monkeypatch):
-    from jasper.multiroom.config import GroupingConfig
-    from jasper.multiroom.effective_role import grouping_request_fingerprint
+    from jasper.grouping.config import GroupingConfig
+    from jasper.grouping.effective_role import grouping_request_fingerprint
 
     cfg = GroupingConfig(
         enabled=True,
@@ -599,14 +587,14 @@ def test_refused_follower_solo_fallback_keeps_airplay_supervision(monkeypatch):
         codec="flac",
         error=None,
     )
-    monkeypatch.setattr("jasper.multiroom.config.load_config", lambda: cfg)
+    monkeypatch.setattr("jasper.grouping.config.load_config", lambda: cfg)
     boot_id = "11111111-1111-4111-8111-111111111111"
     monkeypatch.setattr(
-        "jasper.multiroom.effective_role.read_current_boot_id",
+        "jasper.grouping.effective_role.read_current_boot_id",
         lambda: boot_id,
     )
     monkeypatch.setattr(
-        "jasper.multiroom.effective_role.read_effective_role_status",
+        "jasper.grouping.effective_role.read_effective_role_status",
         lambda: {
             "requested_fingerprint": grouping_request_fingerprint(cfg),
             "local_sources_allowed": True,
@@ -684,7 +672,7 @@ async def test_session_gate_maps_probe_to_active(
 ):
     sup = ShairportSupervisor()
     monkeypatch.setattr(
-        "jasper.playback_state.source_state.run_busctl", AsyncMock(return_value=busctl),
+        "jasper.local_sources.source_state.run_busctl", AsyncMock(return_value=busctl),
     )
     monkeypatch.setattr(
         sup, "is_shairport_unit_active", AsyncMock(return_value=unit_active),

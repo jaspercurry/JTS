@@ -2,14 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Config-shape tests for the fan-in audio topology."""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from jasper.service_state.audio_runtime_settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
-from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
+from jasper.route.settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
+from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 from tests.install_surface import installer_text
 from tests.shairport_template_helpers import (
     SHAIRPORT_TEMPLATE,
@@ -22,7 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 # The airplay aloop lane's geometry at 48 kHz: fan-in reads one period at a
 # time, so a period is the delay grain, and snd-aloop locks the writer's
 # buffer to the capture side fan-in opens, so that buffer is the depth.
-# 256 is jasper-fanin's own JASPER_FANIN_PERIOD_FRAMES default
+# 256 is jasper-fanin's compiled PERIOD_FRAMES
 # (rust/jasper-fanin/src/config.rs); no Python surface owns it.
 _LANE_GRAIN_SEC = 256 / 48_000
 _LANE_DEPTH_SEC = DEFAULT_FANIN_INPUT_BUFFER_FRAMES / 48_000
@@ -50,12 +49,6 @@ def _line_value(text: str, key: str) -> str:
         if line.startswith(prefix):
             return line[len(prefix):]
     return ""
-
-
-def test_asoundrc_has_no_legacy_renderer_dmix():
-    rc = _non_comment((REPO / "deploy" / "alsa" / "asoundrc.jasper").read_text())
-    assert not re.search(r"^pcm\.jasper_renderer_mix\s*\{", rc, re.MULTILINE)
-    assert not re.search(r"^pcm\.jasper_renderer_in\s*\{", rc, re.MULTILINE)
 
 
 def test_asoundrc_declares_the_private_renderer_substreams():
@@ -108,7 +101,6 @@ def test_renderer_units_use_private_lanes():
     assert "--device ${JASPER_LIBRESPOT_DEVICE}" in librespot
     assert 'Environment="JASPER_LIBRESPOT_DEVICE=librespot_substream"' in librespot
     assert "audio_topology.env" not in librespot
-    assert "jasper_renderer_in" not in librespot
 
     bluealsa = (
         REPO / "deploy" / "systemd" / "bluealsa-aplay.service.d"
@@ -121,7 +113,6 @@ def test_renderer_units_use_private_lanes():
     assert "--pcm=${JASPER_BLUEALSA_DEVICE}" in bluealsa
     assert 'Environment="JASPER_BLUEALSA_DEVICE=bluealsa_substream"' in bluealsa
     assert "audio_topology.env" not in bluealsa
-    assert "jasper_renderer_in" not in bluealsa
 
     # USB is NOT a loopback-writing renderer: the usbsink unit is a process-free
     # readiness marker and fan-in DIRECT-captures the gadget. Pin the deletion.

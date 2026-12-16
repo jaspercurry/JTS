@@ -212,3 +212,17 @@ def test_play_reports_unreachable_on_control_error(cli_env, capsys):
     err = capsys.readouterr().err
     assert "could not reach jasper-control" in err
     assert "/cue/play" in err
+
+
+@pytest.mark.parametrize(("result", "code"), [("ok", 0), ("timeout", 1), ("play_error", 1)])
+def test_park_exits_0_only_when_the_cue_played(monkeypatch, result, code):
+    played: list[str] = []
+
+    def _fake_play(slug, *, logger):
+        played.append(slug)
+        return result
+
+    monkeypatch.setattr(cli, "play_park_cue", _fake_play)
+
+    assert cli.main(["park", "voice_assets_missing"]) == code
+    assert played == ["voice_assets_missing"]

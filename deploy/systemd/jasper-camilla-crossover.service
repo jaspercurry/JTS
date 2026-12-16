@@ -8,23 +8,16 @@ Wants=sound.target jasper-fanin.service
 # grouping reconcile enables/starts it only while the box is a bonded
 # active leader and disables it again on unbond.
 #
-# Start-limit loop-bound ONLY — NO StartLimitAction. camilla#1
-# owns a separate bounded recovery/forensics oneshot because it is the
-# always-on solo music daemon. camilla#2 is the OPPOSITE case: it is a
-# secondary, reconciler-gated instance, so a crash must fail CLOSED to
-# silence through the crossover, NEVER reboot
-# the household speaker. We keep the burst guard (so a genuinely broken
-# config does not spin forever) but deliberately leave
-# StartLimitAction at its default (none) — see the no-reboot note in
-# the [Service] OOMScoreAdjust comment for the resilience rationale.
+# camilla#1's start limit, not the default class's: on the music path a short
+# burst parks a broken config fast for jasper-recover. No StartLimitAction:
+# a crash fails closed to silence, never reboots. See ADR-0487, ADR-0492.
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
 # Same audio-protection slice as camilla#1: MemorySwapMax=0 keeps
 # CamillaDSP's biquad/limiter DSP state off zram so it cannot suffer
-# zstd-decompression jitter under memory pressure (the 2026-05-24
-# stress-test finding).
+# zstd-decompression jitter under memory pressure.
 Slice=jts-audio.slice
 Type=simple
 # --statefile + NO positional CONFIGFILE, for the SAME reason as
@@ -50,13 +43,10 @@ ExecStartPre=-/usr/local/sbin/jasper-camilla-crossover-guard
 ExecStart=/opt/camilladsp/camilladsp \
     -p 1235 -a 127.0.0.1 \
     --statefile /var/lib/camilladsp/crossover-statefile.yml
-# Recover from a crash, but do NOT escalate: with the StartLimit burst
-# guard above and StartLimitAction left at its default (none), a
-# genuinely broken config stops retrying after the burst and the
-# instance stays failed (visible to systemctl / the doctor) rather than
-# rebooting the box. on-failure (not always): a clean exit is an
-# intentional reconciler stop, which must not be fought with a restart.
+# on-failure (not always): a clean exit is an intentional reconciler stop,
+# which must not be fought with a restart.
 Restart=on-failure
+# 2 s, not the class 5 s: each second of a restart is silence. See ADR-0492.
 RestartSec=2
 # Audio-quality knobs consistent with camilla#1 (jasper-camilla.service):
 # negative Nice + realtime I/O so the DSP loop is not starved, and the

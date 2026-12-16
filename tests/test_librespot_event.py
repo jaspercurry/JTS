@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""End-to-end pin for the librespot --onevent hook."""
 from __future__ import annotations
 
 import stat
@@ -11,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from jasper.playback_state import librespot_state, source_state
+from jasper.local_sources import librespot_state
+from jasper.local_sources import source_state
 
 SCRIPT = (
     Path(__file__).resolve().parent.parent

@@ -8,8 +8,8 @@ Documentation=https://github.com/jaspercurry/JTS/issues/5443
 # a line that can never name a target here.
 ConditionPathExistsGlob=/sys/bus/platform/drivers/xhci-hcd/xhci-hcd.*
 After=systemd-journald.service
-StartLimitIntervalSec=300
-StartLimitBurst=5
+StartLimitIntervalSec=600
+StartLimitBurst=20
 
 [Service]
 Type=simple

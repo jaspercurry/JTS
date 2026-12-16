@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.peering.transport — encoding / decoding only."""
 from __future__ import annotations
 
 import pytest

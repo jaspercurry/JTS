@@ -14,8 +14,6 @@ from jasper.transit import _mta_stations
 
 @pytest.fixture(autouse=True)
 def _clear_station_cache():
-    """Each case must exercise resource I/O, not a prior cached result."""
-
     _mta_stations.load_stations.cache_clear()
     yield
     _mta_stations.load_stations.cache_clear()

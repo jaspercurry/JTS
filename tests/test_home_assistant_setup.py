@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /assistant/ha/ wizard."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -16,7 +15,7 @@ import urllib.request
 import httpx
 import pytest
 
-from jasper.service_state import home_assistant as ha_mod
+from jasper.tools import home_assistant_client as ha_mod
 from jasper.web import home_assistant_setup as ha_setup
 from jasper.web._common import RESTART_CLAUSE, RestartOutcome
 
@@ -122,7 +121,6 @@ def test_profile_link_empty_for_empty_url():
 # that mapping through the shared jasper.net.mdns.browse_once boundary.
 
 def _ds(**kw):
-    """Build a jasper.net.mdns.DiscoveredService with sensible defaults."""
     from jasper.net.mdns import DiscoveredService
     base = dict(
         name="Home._home-assistant._tcp.local.",
@@ -278,7 +276,6 @@ def _get(url: str) -> tuple[int, str]:
 
 
 def _post(url: str, form: dict) -> tuple[int, str, str | None]:
-    """Returns (status, body, location_header)."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 
@@ -385,7 +382,7 @@ def test_save_full_round_trip_writes_env_and_restarts(wizard_server):
 
 
 def test_verify_ssl_env_var_constant_matches_module():
-    """The wizard re-exports ENV_* constants from jasper.service_state.home_assistant
+    """The wizard re-exports ENV_* constants from jasper.tools.home_assistant_client
     rather than defining its own — that's the staff-review fix for
     env-var-string duplication."""
     assert ha_setup.ENV_URL == ha_mod.ENV_URL == "JASPER_HA_URL"

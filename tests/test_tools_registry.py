@@ -8,7 +8,7 @@ import typing
 
 import pytest
 
-from jasper.tools import (
+from jasper.tools.registry import (
     DEFAULT_TOOL_TIMEOUT_SEC,
     PythonExecutor,
     Tool,
@@ -17,7 +17,7 @@ from jasper.tools import (
     build_tool,
     tool,
 )
-from jasper.tools import _annotation_to_schema
+from jasper.tools.registry import _annotation_to_schema
 from tests._log_events import event_fields, event_records
 
 

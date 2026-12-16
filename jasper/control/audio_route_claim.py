@@ -22,8 +22,8 @@ from ..active_speaker.playback_route import (
     ActiveLaneCapabilityGap,
     active_lane_capability_gap,
 )
-from jasper.audio_routes.output_topology import OutputTopologyError
-from jasper.audio_routes.output_topology_store import load_output_topology_strict, load_output_topology
+from jasper.output.topology import OutputTopologyError
+from jasper.output.topology_store import load_output_topology_strict, load_output_topology
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ def _transport_state(
     means.  The capability gap says *why* it cannot self-heal when the saved
     layout needs hardware the DAC does not have.
     """
-    from jasper.audio_control.transport_coherence import transport_coherence_report  # lazy: import cost, keeps route assembly off control startup
+    from jasper.route.transport_coherence import transport_coherence_report  # lazy: import cost, keeps route assembly off control startup
 
     report = transport_coherence_report(
         outputd_env=dict(outputd_env),
@@ -117,7 +117,7 @@ def _read_transport_state(plan: Any) -> dict[str, Any]:
     mixes these contradictions with USB low-latency route-policy errors, and a
     policy error is not a reason to tell a household its speaker is parked.
     """
-    from jasper.audio_control.audio_runtime_plan import output_endpoint_evidence_from_statefiles  # lazy: import cost, keeps route assembly off control startup
+    from jasper.route.observe import output_endpoint_evidence_from_statefiles  # lazy: import cost, keeps route assembly off control startup
 
     evidence = output_endpoint_evidence_from_statefiles(
         paths.camilla_statefile(), paths.crossover_statefile()
@@ -146,7 +146,7 @@ def read_route_claim() -> dict[str, Any]:
     live audio probe, so it runs on the slow cadence.
     """
     try:
-        from jasper.audio_control.audio_runtime_plan import build_audio_runtime_plan_from_system  # lazy: import cost, keeps route assembly off control startup
+        from jasper.route.plan import build_audio_runtime_plan_from_system  # lazy: import cost, keeps route assembly off control startup
 
         plan = build_audio_runtime_plan_from_system()
         profile = plan.route_profile

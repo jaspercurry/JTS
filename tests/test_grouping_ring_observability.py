@@ -12,13 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from jasper.platform import ring_header
+from jasper.fanin import ring_header
 from jasper.cli.doctor import grouping as doctor_grouping
 from jasper.cli.doctor.grouping import _GROUPING_PCM_PROBE
-from jasper.multiroom import config as grouping_config, grouping_ring
-from jasper.multiroom.grouping_ring import GROUPING_RING_FILE, GROUPING_RING_PCM
+from jasper.route import grouping_ring
+from jasper.grouping import config as grouping_config
+from jasper.route.grouping_ring import GROUPING_RING_FILE, GROUPING_RING_PCM
 from jasper.multiroom.state import read_grouping_state
-from jasper.platform.ring_header import RING_FLOW_PRIMING, RING_FLOW_READER_STALLED
+from jasper.fanin.ring_header import RING_FLOW_PRIMING, RING_FLOW_READER_STALLED
 
 # --- C-2: the /state block -------------------------------------------------
 

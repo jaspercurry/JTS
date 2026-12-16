@@ -23,12 +23,12 @@ from jasper.active_speaker.state_paths import (
     BASELINE_PROFILE_STATE_ENV as STATE_PATH_ENV,
 )
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
     DEFAULT_PLAYBACK_DEVICE,
     parse_camilla_devices_config,
 )
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     DEFAULT_PLAYBACK_FORMAT,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
@@ -104,10 +104,6 @@ def _preference_filters(profile_path: Path):
 
 def _codes(payload: dict) -> set[str]:
     return {issue.get("code") for issue in payload.get("issues") or []}
-
-
-def _issue(payload: dict, code: str) -> dict:
-    return next(i for i in payload["issues"] if i.get("code") == code)
 
 
 # --------------------------------------------------------------------------
@@ -333,7 +329,7 @@ async def test_every_ring_pcm_shares_one_capture_transport():
     """Ring A is the source for EVERY ring sink, so a ring emit's pair is
     coherent whichever member it names (ADR-0100)."""
     from jasper.active_speaker.camilla_yaml import capture_device_for_playback
-    from jasper.dsp_control.fanin_coupling import RING_PCM_DEVICES
+    from jasper.fanin.coupling import RING_PCM_DEVICES
 
     assert RING_PLAYBACK_DEVICE in RING_PCM_DEVICES
     assert RING_PLAYBACK_DEVICE != RING_ACTIVE_PLAYBACK_DEVICE
@@ -355,25 +351,22 @@ async def test_every_ring_pcm_shares_one_capture_transport():
 
 @pytest.mark.parametrize("route", ["marker", "explicit"])
 async def test_boot_anchor_derives_the_ring_device_block(
-    commissioning_box, tmp_path, monkeypatch, route,
+    commissioning_box, tmp_path, route,
 ):
-    """On an armed box the anchor is NOT refused, and every half of its device
+    """On a ring box the anchor is NOT refused, and every half of its device
     contract is the ring's — each value asserted against its OWNER, since a
     literal would pass against a graph that had drifted from what fan-in
     declares."""
     from jasper.active_speaker.camilla_yaml import active_emit_devices
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_CAMILLA_CHUNKSIZE,
         RING_CAMILLA_ENABLE_RATE_ADJUST,
         RING_CAMILLA_QUEUELIMIT,
         RING_CAMILLA_TARGET_LEVEL,
-        resolve_ring_wire,
     )
+    from jasper.route.ring_wire import resolve_ring_wire
 
     topology, preset = commissioning_box
-    monkeypatch.setattr(
-        "jasper.dsp_control.fanin_coupling.ring_active_endpoint_armed", lambda env=None: True
-    )
     yaml = _anchor_yaml(
         topology,
         preset,
@@ -456,14 +449,14 @@ async def test_the_ring_emit_changes_the_transport_and_nothing_else(
     commissioning_box, tmp_path,
 ):
     """Only transport device/geometry fields may change; hearing and graph fields stay."""
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_CAMILLA_CHUNKSIZE,
         RING_CAMILLA_ENABLE_RATE_ADJUST,
         RING_CAMILLA_QUEUELIMIT,
         RING_CAMILLA_TARGET_LEVEL,
     )
 
-    from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
+    from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 
     wire = RING_WIRE_FORMAT_WIDE
     topology, preset = commissioning_box

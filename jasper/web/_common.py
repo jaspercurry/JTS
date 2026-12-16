@@ -4,17 +4,15 @@
 
 """Shared helpers for the JTS web setup pages.
 
-Every wizard under `jasper/web/` (Spotify, voice, transit, wake, …)
-shares the jasper-voice restart request (routed through jasper-control's
-restart broker, not a direct shell-out) and the request-response plumbing
-for navigation hygiene (flash cookies, CSRF tokens, no-store caching); the
-page shell itself lives in `chrome.py`.
-What's NOT shared: per-wizard route handlers, page layouts, form bodies.
+Request-response plumbing for navigation hygiene (flash cookies, CSRF tokens,
+no-store caching) and the jasper-voice restart request, which is routed
+through jasper-control's restart broker, never a direct shell-out. The page
+shell lives in `chrome.py`.
 
 ## Conventions for new wizards
 
 A wizard is two route tables of bare `handler_fn(handler)` callables and a
-dispatcher that hands them to the shared seam — nothing else:
+dispatcher that hands them to the shared seam:
 
     _GET_ROUTES = {"/": _get_index, "/state": _get_state}
     _POST_ROUTES = {"/save": _post_save, "/clear": _post_clear}
@@ -25,57 +23,43 @@ dispatcher that hands them to the shared seam — nothing else:
     def do_POST(self):
         dispatch_post(self, _POST_ROUTES, guard="header")
 
-The tables live wherever their bodies reach the wizard's state: inside
-`_make_handler`'s closure when they close over `cfg` or the `Handler` class,
-at module level when they close over nothing. The pins drive real handler
-instances, so the two read the same.
-
 Unknown paths 404 before any guard, never revealing CSRF state. `route_path`
-makes `/save`, `/save/` and `/save?x=1` one key; a prefix family such as
+makes `/save`, `/save/` and `/save?x=1` one key. A prefix family such as
 `/pair/<addr>/stream` passes `resolve=`, a `path -> callable or None` hook that
-may only inspect the path string — no I/O, no state lookup — because it runs
+may only inspect the path string (no I/O, no state lookup), because it runs
 ahead of every guard on a request that has proved nothing. Wear
-`@resolve_samples({"/pair/AA:BB:CC:DD:EE:FF/stream": _get_pair_stream})` on
-that hook: the generic
-route pins drive one sample path per prefix family exactly as they drive a
-table key, so a family that names no sample is pinned by nothing. A family
-shaped `prefix + <param> + suffix` is `prefix_route("/pair/", "/stream",
-_get_pair_stream)` rather than a hand-rolled hook, and several of them
-compose with `first_match(...)`.
-`guard="header"` runs `guard_mutating_request` in the dispatcher, ahead of
-any body read, and those POST bodies wear `@json_body`. A wizard whose
-guard varies per route passes `guard="per-body"` and each body declares its
-own — `@form_guarded` (token in the form body), `@header_guarded` (token in
-the header), `@read_guarded` (read-only probe: no token, cross-site
-navigations refused). A GET that changes state is a table entry wrapped in
-`read_guarded(...)`: under the dispatcher's permissive read guard that
-composes to the strict one, refusing the cross-site navigation a plain GET
-route allows.
+`@resolve_samples({...})` on that hook: the generic route pins drive one sample
+path per prefix family, so a family that names no sample is pinned by nothing.
+A family shaped `prefix + <param> + suffix` is `prefix_route(...)` rather than
+a hand-rolled hook; several compose with `first_match(...)`.
 
-Every `<form method="post">` includes `{csrf_field_html(csrf_token)}`
-inside it. Every page that uses fetch() for state changes includes
-`{csrf_meta_html(csrf_token)}` in the document and imports
-`deploy/assets/shared/js/http.js`, then uses `jsonHeaders()` or
-`csrfHeaders({...})` on state-changing POSTs.
+`guard="header"` runs `guard_mutating_request` ahead of any body read, and
+those POST bodies wear `@json_body`. `guard="per-body"` lets each body declare
+`@form_guarded` (token in the form body), `@header_guarded` (token in the
+header) or `@read_guarded` (read-only probe: no token, cross-site navigations
+refused). A GET that changes state is a table entry wrapped in
+`read_guarded(...)`, which composes the permissive read guard to the strict one.
+
+Every `<form method="post">` includes `{csrf_field_html(csrf_token)}`. Every
+page that uses fetch() for state changes includes
+`{csrf_meta_html(csrf_token)}` and imports `deploy/assets/shared/js/http.js`,
+then uses `jsonHeaders()` or `csrfHeaders({...})` on state-changing POSTs.
 
 DO NOT:
-* redirect to `./?msg=Saved…` — that pollutes browser history. Use
-  `send_see_other(self, "./", flash="Saved.")` instead.
-* roll your own `_redirect` or `_send_html` — call `send_see_other`
-  / `send_html_response` directly. They emit `Cache-Control: no-store`,
-  the CSRF cookie, and the flash-clear cookie consistently.
-* skip the CSRF check on a form-bodied POST because "it's LAN-only".
-  A cross-origin attacker page can still trigger a same-site POST via
-  `<form action="http://jts.local/...">`. SameSite=Strict on the CSRF
-  cookie + the double-submit check is what stops it.
+* redirect to `./?msg=Saved…`, which pollutes browser history. Use
+  `send_see_other(self, "./", flash="Saved.")`.
+* roll your own `_redirect` or `_send_html`; `send_see_other` /
+  `send_html_response` emit `Cache-Control: no-store`, the CSRF cookie and the
+  flash-clear cookie consistently.
+* skip the CSRF check on a form-bodied POST because "it's LAN-only": a
+  cross-origin page can still trigger a same-site POST via
+  `<form action="http://jts.local/...">`. SameSite=Strict on the CSRF cookie
+  plus the double-submit check stops it.
 
-JSON-bodied POSTs (Content-Type: application/json) are CORS-preflighted
-by browsers, which blocks simple cross-origin form attacks, but new
-mutating fetch() endpoints should still send the shared `X-CSRF-Token`
-header. That keeps every write path under one obvious rule. Read-only
-probe endpoints may skip CSRF when they don't reveal secrets or mutate
-speaker state. If a wizard adds a form-bodied POST, it MUST add the
-CSRF check.
+JSON-bodied POSTs are CORS-preflighted, which blocks simple cross-origin form
+attacks, but new mutating fetch() endpoints should still send the shared
+`X-CSRF-Token` header. Read-only probe endpoints may skip CSRF when they do not
+reveal secrets or mutate speaker state.
 
 See `tests/test_web_common.py` for the helpers' behavior contracts.
 """
@@ -101,8 +85,8 @@ from ..platform import control_client as control
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
 from ..local_sources.markers import local_sources_allowed
 from jasper.platform.log_event import log_event
-from ..multiroom import config as grouping_config, effective_role
-from ..multiroom.config import LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER
+from ..grouping import config as grouping_config, effective_role
+from ..grouping.config import LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER
 from jasper.platform.secret_redaction import redact_secrets
 
 logger = logging.getLogger(__name__)

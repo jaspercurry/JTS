@@ -2,59 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""NYC MTA real-time subway arrivals.
+"""NYC MTA real-time subway arrivals: Subway Now first, MTA GTFS-Realtime as fallback.
 
-Two data paths, primary + fallback:
-
-1. **Subway Now** (api.subwaynow.app) — third-party server (open source as
-   blahblahblah-/subwaynow-server) that polls all 7 MTA GTFS-RT feeds
-   every 15s and writes a station-keyed `routes_stop_at` index server-
-   side. **One call returns every train at the station regardless of
-   which feed group it came from** — including trains rerouted off
-   their normal line during service changes (an N running on D tracks
-   stays in the NQRW feed; Subway Now indexes it under the D station's
-   stop_id anyway). This is what Tidbyt's goodservice app and HA's MTA
-   integration both use; see prior-art research at v2 review time.
-
-2. **MTA GTFS-Realtime direct** (api-endpoint.mta.info protobuf) —
-   self-contained fallback used when Subway Now is slow/down. We parse
-   the standard GTFS-Realtime fields with MobilityData's maintained
-   bindings, poll each unique MTA line-group feed for the station's
-   CSV-documented lines, and union the results. **Reroutes are not
-   visible on this path** — an N at a D station would live in NQRW,
-   which we wouldn't poll for a D-only station. Acceptable degradation:
-   Subway Now is the primary for a reason, and reroutes are a rare
-   overlap with Subway-Now outages.
-
-Response shape (both paths):
-
-  {
-    "station": str,
-    "directions_queried": ["N"] / ["S"] / ["N", "S"],
-    "arrivals": [
-      {
-        "line": "D",
-        "direction": "N",
-        "direction_label": "Manhattan",
-        "minutes_from_now": 3,
-      },
-      ...
-    ],
-    "source": "subwaynow" | "mta-gtfs",
-  }
-
-Arrivals are sorted by ETA ascending, capped at 4. The voice model
-weaves them into a response naming line + direction per train so
-the user knows which is which.
-
-Layered features common to both paths:
-- 20-second in-memory cache to avoid re-polling on rapid voice queries.
-- Direction normalisation: voice users say 'uptown', 'toward Manhattan',
-  'toward Coney', etc. We map to N/S using a base alias table plus the
-  station's own north_label/south_label from MTA's official station data
-  ('Manhattan' / 'Coney Island' for 9 Av).
-- Stale-feed detection: protobuf >120s old → return error rather than
-  confidently-wrong arrivals.
+Subway Now (api.subwaynow.app) indexes every feed by station, so it shows
+trains rerouted off their normal line. The direct GTFS-RT fallback polls only
+the station's own line-group feeds and cannot see reroutes; that is an
+accepted degradation. A feed older than ``STALE_AFTER_SEC`` is an error, not an
+answer.
 """
 from __future__ import annotations
 
@@ -414,7 +368,7 @@ class SubwayClient:
         self._http_get = http_get or self._default_http_get
         self._clock = clock or (lambda: datetime.now())
         # Direct MTA feed cache: line -> (feed, last_refresh_monotonic)
-        self._feed_cache: dict[str, tuple[object, float]] = {}
+        self._feed_cache: dict[str, tuple[_GTFSRealtimeFeed, float]] = {}
         # Subway Now response cache: stop_id -> (json_dict, last_refresh_monotonic)
         self._sn_cache: dict[str, tuple[dict, float]] = {}
 
@@ -740,7 +694,7 @@ class SubwayClient:
         arrivals.sort(key=lambda a: a["minutes_from_now"])
         return arrivals[:ARRIVAL_LIMIT]
 
-    def _get_feed(self, line: str):
+    def _get_feed(self, line: str) -> _GTFSRealtimeFeed:
         now_mono = time.monotonic()
         cached = self._feed_cache.get(line)
         if cached is not None:

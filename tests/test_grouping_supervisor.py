@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.control.grouping_supervisor."""
 from __future__ import annotations
 
 import logging
@@ -12,10 +11,9 @@ import pytest
 from jasper.platform.control_client import PEER_DETAIL_MAX_CHARS, ControlResponse
 from jasper.control.grouping_supervisor import (
     GroupingSupervisor,
-    snapshot,
 )
 from jasper.control.grouping_supervisor import logger as _gs_logger
-from jasper.multiroom.config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from tests._log_events import event_fields
 
 
@@ -48,8 +46,6 @@ NOT_ARMED = {"dac_content": {"enabled": False}}
 
 
 class _FakeSupervisor(GroupingSupervisor):
-    """Drives `_tick` with scripted config/status/binding/kick outcomes."""
-
     def __init__(self, **kw) -> None:
         super().__init__(
             interval_sec=0.0,
@@ -471,13 +467,6 @@ async def test_snapshot_keys_and_values():
         "attempt_total", "failed_total", "last_attempt_at", "last_ok",
         "last_detail",
     }
-
-
-def test_module_snapshot_when_disabled():
-    """`snapshot()` returns enabled=False when no supervisor has been
-    started — the /state default for fresh installs and for
-    JASPER_GROUPING_SUPERVISOR=disabled."""
-    assert snapshot() == {"enabled": False}
 
 
 class _FakeErrorBodyClient:

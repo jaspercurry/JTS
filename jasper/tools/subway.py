@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 
-from . import tool
+from .registry import tool
 
 
 GET_SUBWAY_ARRIVALS_LLM_DESCRIPTION = (

@@ -20,7 +20,7 @@ from jasper.active_speaker import baseline_profile
 from jasper.active_speaker.baseline_reemit import reemit_applied_baseline
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
 from jasper.active_speaker.playback_route import resolve_active_playback_device
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.environment import (
@@ -43,8 +43,8 @@ from jasper.active_speaker.startup_load import (
     reemit_staged_startup_anchor,
     startup_anchor_from_decision,
 )
-from jasper.audio_routes.output_topology import OutputTopology, OutputTopologyError
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.output.topology_store import load_output_topology_strict
 from jasper.platform.paths import camilla_statefile
 
 

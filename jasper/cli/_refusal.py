@@ -2,19 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The tuning CLIs' shared source reader, exit-code rule, its output, and the
+"""The tuning CLIs' shared source reader, exit-code rule and output, and the
 ``--help`` they render from their catalog rows (ADR-0393).
 
-A failure is an output, not an error, and there are three of them: the
-instrument REFUSED a round it could read, the input was UNREADABLE, or the
-result was UNWRITABLE. The machine-readable record goes to stdout, one
-sentence goes to stderr, and the exit code says which of the three it was,
-because that is what tells an operator where to go. The refusal record's own
-fields and each tool's ``--help`` are the reference.
-
-Every tuning tool takes its codes from here; a tool whose
-own failures are finer-grained than three says so in its ``reason`` slug,
-never by numbering them itself.
+A failure is an output: REFUSED, UNREADABLE or UNWRITABLE, each with its own
+exit code; the record goes to stdout and one sentence to stderr (ADR-0237).
+Every tuning tool takes its codes from here; a finer failure goes in the
+``reason`` slug, never in a new exit code.
 """
 from __future__ import annotations
 
@@ -33,7 +27,7 @@ from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import TUNE, program_call
 from jasper.active_speaker.wizard_client import error_of
 from jasper.audio_measurement.household_mic import household_mic_path
-from jasper.audio_routes.output_topology_store import topology_path
+from jasper.output.topology_store import topology_path
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 from ._report import render_report
@@ -160,17 +154,6 @@ def read_source_bytes(path: str) -> bytes:
     """The document named by ``path``, or stdin when ``path`` is ``-``."""
 
     return sys.stdin.buffer.read() if path == "-" else Path(path).read_bytes()
-
-
-def read_json_source(path: str) -> Any:
-    """The same source parsed as JSON. Unreadable and unparsable arrive as one
-    ``ValueError`` naming the source, because they are the one outcome
-    :data:`EXIT_UNREADABLE` publishes."""
-
-    try:
-        return json.loads(read_source_bytes(path))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"{path}: {exc}") from exc
 
 
 def answered(document: Mapping[str, Any], line: str = "", *, sort_keys: bool = True) -> int:

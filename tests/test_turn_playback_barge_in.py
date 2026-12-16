@@ -117,12 +117,10 @@ class _QueueTurn:
 
 
 def _tts(**kwargs) -> FakeTts:
-    """Playout whose flush confirms, the way a healthy socket's does."""
     return FakeTts(flush_ack=_flush_ack(), **kwargs)
 
 
 def _chunk_barge_tts(turn: _FakeTurn, **kwargs) -> FakeTts:
-    """Trips a local barge-in during the first chunk write."""
     tripped: list[str] = []
 
     def barge(method: str) -> None:
@@ -351,7 +349,7 @@ def test_flush_failure_warns_and_ends_turn(caplog):
     turn = _FakeTurn(n_chunks=3)
     tts = _chunk_barge_tts(turn, flush_error=RuntimeError("fan-in socket gone"))
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         # Must NOT raise — falls through to normal turn end.
         asyncio.run(_play_responses(turn, tts, barge_in_enabled=True))
 
@@ -421,7 +419,7 @@ async def test_interrupt_stop_and_item_boundary_are_distinct(
         return ack
 
     tts.flush = flush
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await turn_playback._flush_for_interrupt(turn, tts) is confirmed
     assert turn.seam_calls == [("cancel", "barge_in")] + [
         ("truncate", item, ms) for item, ms in boundaries
@@ -542,8 +540,6 @@ def _completed_turn(pending: int) -> BaseLiveTurn:
 
 
 class _PollClock:
-    """The monotonic clock `idle_watchdog` reads once per poll."""
-
     def __init__(self, *, step: float, on_poll=None) -> None:
         self._now = 0.0
         self._step = step
@@ -577,7 +573,7 @@ async def test_idle_watchdog_ends_a_turn_whose_playout_stopped_moving(
     turn = _completed_turn(pending=3)
     clock = _PollClock(step=5.0)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await _run_watchdog(turn, clock, monkeypatch)
 
     fields = event_fields(caplog, "turn.playout_stalled")
@@ -597,7 +593,7 @@ async def test_idle_watchdog_keeps_deferring_while_playout_drains(
     # sentinel, one poll at a time.
     clock = _PollClock(step=5.0, on_poll=turn._audio_q.get_nowait)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await _run_watchdog(turn, clock, monkeypatch)
 
     assert turn.audio_chunks_pending() == 0

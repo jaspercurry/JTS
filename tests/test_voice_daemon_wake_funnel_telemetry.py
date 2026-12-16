@@ -9,8 +9,8 @@ from __future__ import annotations
 import asyncio
 
 
-from jasper.tools import ToolRegistry, dispatch_tool
-from jasper.service_state.wake_events import WakeEventStore
+from jasper.tools.registry import ToolRegistry, dispatch_tool
+from jasper.voice.wake_events import WakeEventStore
 from tests._async_wait import wait_signalled
 from tests._wake_loop import wake_loop_for_tests
 
@@ -33,7 +33,6 @@ async def test_shared_dispatch_observer_populates_active_wake_event(tmp_path):
         )
 
         async def get_weather() -> dict:
-            """Return a test forecast."""
             return {"temperature": 72}
 
         registry = ToolRegistry()
@@ -133,8 +132,8 @@ async def test_actual_fire_ids_and_delayed_observers_stay_with_their_turn(tmp_pa
     import time
     from contextlib import closing
     from datetime import datetime, timezone
-    from jasper.service_state import wake_events
-    from jasper.playback_state.wake_condition_context import classify_condition
+    from jasper.voice import wake_events
+    from jasper.voice.wake_condition_context import classify_condition
 
     class FrozenDateTime(datetime):
         @classmethod
@@ -190,7 +189,6 @@ async def test_tool_completion_from_old_event_cannot_stamp_new_event(tmp_path):
             )
         wl = wake_loop_for_tests(wake_event_store=store, current_event_id="A")
         async def slow() -> dict:
-            """Wait for another turn."""
             started.set()
             await release.wait()
             return {"ok": True}

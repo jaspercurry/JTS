@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Peering Avahi files use temporary paths."""
 from __future__ import annotations
 
 import logging

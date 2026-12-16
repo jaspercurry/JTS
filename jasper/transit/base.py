@@ -4,20 +4,13 @@
 
 """Shared types for the transit-provider registry.
 
-The wizard at `/assistant/transit/` and the provider modules under
-`jasper.transit.providers.` all agree on these shapes. New providers
-implement the `TransitProvider` Protocol (structural — no inheritance
-required) and are listed in `jasper.transit.REGISTRY`.
-
-Design intent: keep this file as small as the contract. Anything
-provider-specific (CSV parsers, MTA API quirks) belongs in the
-provider module; anything wizard-specific belongs in
-`jasper.web.transit_setup`.
+Keep this file as small as the contract: provider-specific parsing belongs in
+the provider module, wizard-specific code in ``jasper.web.transit_setup``.
 """
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
@@ -131,11 +124,18 @@ class TransitProvider(Protocol):
 
     id: str
     label: str
-    kind: ProviderKind
     help_url: str
     bbox: BoundingBox
-    env_keys: tuple[str, ...]
-    credentials: tuple[CredentialSpec, ...]
+
+    # Properties, so providers may declare narrower literals and tuples.
+    @property
+    def kind(self) -> ProviderKind: ...
+
+    @property
+    def env_keys(self) -> tuple[str, ...]: ...
+
+    @property
+    def credentials(self) -> tuple[CredentialSpec, ...]: ...
 
     def find_stops_near(
         self,
@@ -185,7 +185,7 @@ class TransitProvider(Protocol):
         its OWN keys — the same keys it declares in `env_keys` — rather than
         reading a typed field off the central `Config`. That's the boundary
         that makes a provider truly self-contained: adding a new provider (or
-        city) needs no edit to `jasper/config.py`, only this module. Parse with
+        city) needs no edit to `jasper/voice/config.py`, only this module. Parse with
         the same canonical helpers `Config` uses (`jasper.transit.bus.parse_bus_stops`,
         `jasper.transit.citibike.parse_saved_stations`) so behaviour is identical.
 
@@ -193,11 +193,6 @@ class TransitProvider(Protocol):
         `from ...subway import SubwayClient`) so importing the discovery layer
         — which the socket-activated /assistant/transit/ wizard does — never drags in the
         voice-runtime stack."""
-        ...
-
-    def make_tools(self, client: object) -> Iterable[Callable[..., object]]:
-        """The provider's voice-tool functions for an already-built client.
-        Lazy-imports its tool factory, same rationale as `build_client`."""
         ...
 
 

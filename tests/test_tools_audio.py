@@ -7,8 +7,8 @@ from __future__ import annotations
 import asyncio
 
 from jasper.tools.audio import make_audio_tools
-from jasper.audio_routes.volume_curve import db_to_percent, percent_to_db
-from jasper.platform.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
+from jasper.volume.volume_curve import db_to_percent, percent_to_db
+from jasper.camilla.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
 from tests.control_server_fixtures import FakeCoordinator
 
 
@@ -94,7 +94,7 @@ def test_unmute_without_prior_mute_uses_default():
 
 
 def _follower_cfg():
-    from jasper.multiroom.config import GroupingConfig
+    from jasper.grouping.config import GroupingConfig
     return GroupingConfig(
         enabled=True, role="follower", channel="right", bond_id="bond-1",
         leader_addr="jts.local", buffer_ms=400, codec="flac", error=None,
@@ -141,8 +141,8 @@ class _FakeControlClient:
 def _arm_follower(monkeypatch, **client_kw):
     """Patch this speaker into an active bonded follower with the control
     client faked. Returns the fake client (inspect .seen)."""
-    import jasper.multiroom.config as mcfg
-    import jasper.multiroom.effective_role as effective_role
+    import jasper.grouping.config as mcfg
+    import jasper.grouping.effective_role as effective_role
     import jasper.tools.audio as audio_mod
 
     monkeypatch.setattr(mcfg, "load_config", lambda *a, **k: _follower_cfg())
@@ -229,8 +229,8 @@ async def test_follower_leader_reject_is_relayed_not_generic(monkeypatch):
 async def test_leader_and_solo_keep_the_local_coordinator(monkeypatch):
     """role=leader (and any non-active-follower shape) never forwards —
     the coordinator IS the pair volume on the leader."""
-    import jasper.multiroom.config as mcfg
-    from jasper.multiroom.config import GroupingConfig
+    import jasper.grouping.config as mcfg
+    from jasper.grouping.config import GroupingConfig
 
     monkeypatch.setattr(
         mcfg, "load_config",
@@ -246,8 +246,8 @@ async def test_leader_and_solo_keep_the_local_coordinator(monkeypatch):
 
 
 async def test_refused_follower_landed_solo_uses_local_coordinator(monkeypatch):
-    import jasper.multiroom.config as mcfg
-    import jasper.multiroom.effective_role as effective_role
+    import jasper.grouping.config as mcfg
+    import jasper.grouping.effective_role as effective_role
     import jasper.tools.audio as audio_mod
 
     cfg = _follower_cfg()

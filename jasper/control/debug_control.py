@@ -2,15 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Control-side write path for the runtime debug-logging toggle.
+"""Control-side write path for the runtime debug-logging toggle in
+``/var/lib/jasper/debug.env``.
 
-``jasper-control`` owns the *write* side of the debug toggle (the read
-+ pure helpers live in :mod:`jasper.audio_control.debug_mode`). It
-persists a toggle to ``/var/lib/jasper/debug.env`` and applies it:
-restart the target daemon so its ``apply_for`` runs again, or set the
-level **in process** for ``control`` itself (a self-restart would drop
-the request). Expiry needs no timer here: every reader resolves an
-expired file as off, and each daemon self-quiets in process.
+A target daemon is restarted to apply it; ``control`` sets its own level in
+process, because a self-restart would drop the request. Expiry needs no timer:
+every reader resolves an expired file as off.
 """
 from __future__ import annotations
 
@@ -21,11 +18,11 @@ from typing import Any
 
 from jasper.platform.log_event import log_event
 
-from jasper.audio_control import debug_mode
+from jasper.platform import debug_mode
 from jasper.platform.atomic_io import locked_update_env_file
-from jasper.audio_control.debug_mode import SUBSYSTEMS
+from jasper.platform.debug_mode import SUBSYSTEMS
 from jasper.platform.env_file import read_env_file
-from . import restart_broker
+from jasper.platform import restart_broker
 
 logger = logging.getLogger(__name__)
 

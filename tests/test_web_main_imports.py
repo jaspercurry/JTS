@@ -112,7 +112,7 @@ def test_wizard_availability_follows_the_capability_not_the_profile(
     derivation and not today's rows: a tier without WAKE_DETECTION gets
     none of the wake wizards, whichever profile it is.
     """
-    from jasper.playback_state import install_profile
+    from jasper.identity import install_profile
     from jasper.web import __main__ as web_main
 
     granted = frozenset(getattr(install_profile.Capability, n) for n in grants)
@@ -128,7 +128,7 @@ def test_wizard_availability_follows_the_capability_not_the_profile(
 
 
 def test_streambox_nginx_routes_every_non_wake_wizard_port():
-    from jasper.playback_state.install_profile import Capability
+    from jasper.identity.install_profile import Capability
     from jasper.web import __main__ as web_main
 
     wake_ports = {
@@ -164,7 +164,7 @@ _PEERING_FILES = [
     "jasper/web/rooms_setup.py",
     "jasper/web/rooms_peers.py",
     "jasper/web/__main__.py",
-    "jasper/voice_daemon.py",
+    "jasper/voice/wake_loop.py",
     "jasper/control/server.py",
     "jasper/cli/doctor/",  # whole subtree — doctor is a package since the decomposition
 ]

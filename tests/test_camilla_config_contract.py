@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CHUNKSIZE,
     DEFAULT_QUEUELIMIT,
     DEFAULT_PIPE_SINK_FORMAT,
@@ -17,8 +17,8 @@ from jasper.dsp_control.camilla_config_contract import (
     resolve_enable_rate_adjust,
 )
 from jasper.platform.biquad import PeqFilter, total_positive_boost_db
-from jasper.dsp_control.camilla_latency import resolve_camilla_latency_for_devices
-from jasper.dsp_control.fanin_coupling import (
+from jasper.camilla.latency import resolve_camilla_latency_for_devices
+from jasper.fanin.coupling import (
     DEFAULT_PLAYBACK_FORMAT,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAMILLA_CHUNKSIZE,
@@ -44,7 +44,7 @@ def test_pipe_sink_format_matches_snapserver_wire_contract():
     the ``sampleformat=`` literal baked into
     jasper.multiroom.reconcile_plan.snapserver_argv.
     """
-    from jasper.multiroom.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
+    from jasper.grouping.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
     from jasper.multiroom.reconcile_plan import snapserver_argv
 
     cfg = GroupingConfig(

@@ -15,7 +15,7 @@ from typing import Any, Mapping
 
 import pytest
 
-from jasper.platform.volume_latch import READBACK_TOLERANCE_DB
+from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB
 
 from jasper.active_speaker.crossover_v2 import spatial
 from jasper.active_speaker.crossover_v2.contracts import (

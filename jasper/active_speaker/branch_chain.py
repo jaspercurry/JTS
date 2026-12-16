@@ -26,7 +26,7 @@ from jasper.platform.biquad import (
     FilterSpec,
     filter_response_complex, freq_trig, headroom_charge_db,
 )
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 
 from .crossover_section import CrossoverSection
 from .rear_calibration import BRANCHES as REAR_BRANCHES, direct_allpass_filters, read_rear_calibration, rear_is_silent
