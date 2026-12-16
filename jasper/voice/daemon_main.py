@@ -586,7 +586,6 @@ async def _open_integrations(
 ) -> _Integrations:
     """Every third-party service behind a tool pack or a prompt nudge."""
     weather = WeatherClient(
-        cfg.weather_default_location,
         cfg.weather_units,
         default_lat=cfg.weather_default_lat,
         default_lon=cfg.weather_default_lon,

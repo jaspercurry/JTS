@@ -17,7 +17,6 @@ from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import VOICE_PROVIDER_ENV_PATH, parse_bool_value
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
 from jasper.tools.location_state import (
-    WEATHER_DEFAULT_LOCATION_ENV,
     WEATHER_DISPLAY_NAME_ENV,
     WEATHER_LAT_ENV,
     WEATHER_LON_ENV,
@@ -159,14 +158,11 @@ def _env_mapping(name: str, default: str) -> MappingProxyType[str, str]:
     return MappingProxyType(result)
 
 
-def _weather_defaults() -> tuple[str, float | None, float | None, str]:
-    """``(location, lat, lon, display_name)`` for a weather question that names
-    no place; an unset display name falls back to ``location``."""
-    location = _env(WEATHER_DEFAULT_LOCATION_ENV, "").strip()
+def _weather_defaults() -> tuple[float | None, float | None, str]:
+    """``(lat, lon, display_name)`` for a weather question that names no place."""
     lat = _env_optional_float(WEATHER_LAT_ENV)
     lon = _env_optional_float(WEATHER_LON_ENV)
-    display_name = _env(WEATHER_DISPLAY_NAME_ENV, "").strip()
-    return location, lat, lon, display_name or location
+    return lat, lon, _env(WEATHER_DISPLAY_NAME_ENV, "").strip()
 
 
 def _parse_provider_env(
@@ -597,7 +593,6 @@ class Config:
     # daemon (and `jasper-cues regenerate`) can write here.
     sounds_dir: str
 
-    weather_default_location: str
     weather_default_lat: float | None
     weather_default_lon: float | None
     weather_default_display_name: str
@@ -694,7 +689,7 @@ class Config:
         # other devices reach this speaker?" — read first so URL
         # defaults below can derive from it.
         hostname = resolve_hostname()
-        weather_location, weather_lat, weather_lon, weather_name = _weather_defaults()
+        weather_lat, weather_lon, weather_name = _weather_defaults()
         return _validate(cls(
             voice_provider=provider,
             hostname=hostname,
@@ -713,7 +708,6 @@ class Config:
             gemini_tts_model=_env(
                 "JASPER_GEMINI_TTS_MODEL", "gemini-3.1-flash-tts-preview",
             ),
-            weather_default_location=weather_location,
             weather_default_lat=weather_lat,
             weather_default_lon=weather_lon,
             weather_default_display_name=weather_name,
@@ -760,8 +754,6 @@ class Config:
         """Human-readable default location for the system addendum."""
         if self.weather_default_display_name:
             return self.weather_default_display_name
-        if self.weather_default_location:
-            return self.weather_default_location
         if self.weather_default_lat is not None and self.weather_default_lon is not None:
             return f"{self.weather_default_lat:.3f}, {self.weather_default_lon:.3f}"
         return ""
