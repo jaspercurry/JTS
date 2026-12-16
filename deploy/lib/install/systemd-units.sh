@@ -59,8 +59,9 @@ PYTHON
 # `install [options] SRC DST` that a power cut cannot leave empty or partial:
 # systemd reads a zero-length unit file as masked (#6462). The staged name
 # beside DST starts with a dot and ends in no unit, `.conf` or `.rules`
-# suffix, so systemd, udev and nginx skip a copy a killed run leaves; the
-# next run overwrites it. Inside a unit transaction DST is snapshotted first.
+# suffix, so systemd, udev, nginx, kmod, tmpfiles and the alsa-lib conf.d
+# hook skip a copy a killed run leaves; the next run overwrites it. Inside a
+# unit transaction DST is snapshotted first.
 install_file_atomic() {
     local destination="${!#}"
     local staged="${destination%/*}/.${destination##*/}.jts-new"
