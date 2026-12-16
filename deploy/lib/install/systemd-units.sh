@@ -1243,7 +1243,6 @@ reconcile_aec_state() {
     # enabled; the UI must record an explicit household choice first.
     jasper_env_file_seed_absent "${STATE_DIR}/usb_mic.env" 0644 0770 \
         JASPER_USB_MIC=disabled JASPER_USB_MIC_LEG=primary
-    # aec_mode.env has one BASH writer: ensure_mode_file in the run below.
     local aec_bridge_marker="/run/jasper-aec-reconcile/aec-bridge-ready"
     systemctl enable jasper-aec-reconcile.service
     if ! install_run_bounded 215 -- /usr/local/sbin/jasper-aec-reconcile --reason install; then

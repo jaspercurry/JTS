@@ -75,9 +75,7 @@ PY
 install_camilladsp() {
     install -d -m 0755 "${CAMILLA_DIR}" "${CAMILLA_CONF}"
     # State + emitted-correction-config dirs. outputd uses
-    # outputd-statefile.yml so corrections survive Pi restarts. The
-    # room-correction wizard writes correction_<id>_<unixtime>.yml
-    # under configs/.
+    # outputd-statefile.yml so corrections survive Pi restarts.
     install -d -m 0755 /var/lib/camilladsp
     # configs/ is written atomically (temp file in-dir + rename) by the non-root
     # jasper-web user for active-speaker staging and
