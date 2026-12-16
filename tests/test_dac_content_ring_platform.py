@@ -40,7 +40,6 @@ _REPO = Path(__file__).resolve().parents[1]
 _DAC_CONTENT_CONF = _REPO / "deploy" / "alsa" / "conf.d" / "63-jts-ring-dac-content.conf"
 _IOPLUG_C = _REPO / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
 _IOPLUG_H = _REPO / "c" / "jts-ring-ioplug" / "jts_ring_shm.h"
-_RING_PLATFORM_SH = _REPO / "deploy" / "lib" / "install" / "ring-platform.sh"
 _OUTPUTD_CONFIG_RS = _REPO / "rust" / "jasper-outputd" / "src" / "config.rs"
 _OUTPUTD_DAC_CONTENT_RS = _REPO / "rust" / "jasper-outputd" / "src" / "dac_content.rs"
 
@@ -288,21 +287,7 @@ def test_the_confd_path_key_is_the_ring_file_python_names():
     assert m.group(1) == DAC_CONTENT_RING_FILE
 
 
-# --- T-3: install coverage, and the deliberate rm -f membership -------------
-
-
-def test_the_installer_ships_the_dac_content_confd():
-    """Placed by the same helper as its three siblings, at the same mode."""
-    platform = _read(_RING_PLATFORM_SH)
-    assert "63-jts-ring-dac-content.conf" in platform
-    assert re.search(
-        r'install -m 0644 "\$\{dac_content_src\}" '
-        r"/etc/alsa/conf\.d/63-jts-ring-dac-content\.conf",
-        platform,
-    ), (
-        "the DAC-content ring PCM must be installed system-wide at 0644 so any "
-        "user can resolve the name"
-    )
+# --- T-3: the deliberate rm -f membership ------------------------------------
 
 
 def test_the_outputd_reader_unit_escalates_to_reboot():

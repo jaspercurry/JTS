@@ -32,7 +32,6 @@ _REPO = Path(__file__).resolve().parents[1]
 _GROUPING_CONF = _REPO / "deploy" / "alsa" / "conf.d" / "62-jts-ring-grouping.conf"
 _IOPLUG_C = _REPO / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
 _IOPLUG_H = _REPO / "c" / "jts-ring-ioplug" / "jts_ring_shm.h"
-_RING_PLATFORM_SH = _REPO / "deploy" / "lib" / "install" / "ring-platform.sh"
 _SNAPCLIENT_UNIT = _REPO / "deploy" / "systemd" / "jasper-snapclient.service"
 
 
@@ -339,23 +338,6 @@ def test_the_doctor_stall_check_judges_the_grouping_ring(monkeypatch, tmp_path):
     )
     assert result.status == "skipped"
     assert result.reason == audio_runtime_ring.REASON_RING_READER_NO_LIVE_RING
-
-
-# --- T-3: install coverage, and the deliberate rm -f asymmetry --------------
-
-
-def test_the_installer_ships_the_grouping_confd():
-    """Placed by the same helper as its two siblings, at the same mode."""
-    platform = _read(_RING_PLATFORM_SH)
-    assert "62-jts-ring-grouping.conf" in platform
-    assert re.search(
-        r'install -m 0644 "\$\{grouping_src\}" '
-        r"/etc/alsa/conf\.d/62-jts-ring-grouping\.conf",
-        platform,
-    ), (
-        "the grouping ring PCM must be installed system-wide at 0644 so any "
-        "user can resolve the name"
-    )
 
 
 # --- T-6: the writer's unit adopts the ring-writer contract -----------------

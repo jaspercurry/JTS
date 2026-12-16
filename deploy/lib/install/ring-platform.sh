@@ -160,7 +160,7 @@ build_install_jts_ring_ioplug() {
         pre_sha="$(sha256sum "${so_dest}" | awk '{print $1}')"
     fi
     install -d -m 0755 "${JTS_RING_ALSA_PLUGIN_DIR}"
-    install -m 0644 -o root -g root "${built_so}" "${so_dest}"
+    install_file_atomic -m 0644 -o root -g root "${built_so}" "${so_dest}"
     new_sha="$(sha256sum "${so_dest}" | awk '{print $1}')"
     if [[ "${new_sha}" != "${pre_sha}" ]]; then
         echo "  -> installed ${so_dest} — content changed"
@@ -274,7 +274,7 @@ install_jts_ring_conf_assets() {
     local conf_src="${REPO_DIR}/deploy/alsa/conf.d/60-jts-ring.conf"
     if [[ -f "${conf_src}" ]]; then
         install -d -m 0755 /etc/alsa/conf.d
-        install -m 0644 "${conf_src}" /etc/alsa/conf.d/60-jts-ring.conf
+        install_file_atomic -m 0644 "${conf_src}" /etc/alsa/conf.d/60-jts-ring.conf
         echo "  Installed /etc/alsa/conf.d/60-jts-ring.conf (pcm.jts_ring_capture + pcm.jts_ring_playback + pcm.jts_ring_active_playback)"
     else
         echo "  WARN: ${conf_src} missing; jts_ring PCM definitions not installed" >&2
@@ -291,7 +291,7 @@ install_jts_ring_conf_assets() {
     local grouping_src="${REPO_DIR}/deploy/alsa/conf.d/62-jts-ring-grouping.conf"
     if [[ -f "${grouping_src}" ]]; then
         install -d -m 0755 /etc/alsa/conf.d
-        install -m 0644 "${grouping_src}" /etc/alsa/conf.d/62-jts-ring-grouping.conf
+        install_file_atomic -m 0644 "${grouping_src}" /etc/alsa/conf.d/62-jts-ring-grouping.conf
         echo "  Installed /etc/alsa/conf.d/62-jts-ring-grouping.conf (pcm.jts_ring_grouping; the bonded endpoint's snapcast ingress)"
     else
         echo "  WARN: ${grouping_src} missing; grouping-ingress ring PCM not installed" >&2
@@ -305,7 +305,7 @@ install_jts_ring_conf_assets() {
     local dac_content_src="${REPO_DIR}/deploy/alsa/conf.d/63-jts-ring-dac-content.conf"
     if [[ -f "${dac_content_src}" ]]; then
         install -d -m 0755 /etc/alsa/conf.d
-        install -m 0644 "${dac_content_src}" /etc/alsa/conf.d/63-jts-ring-dac-content.conf
+        install_file_atomic -m 0644 "${dac_content_src}" /etc/alsa/conf.d/63-jts-ring-dac-content.conf
         echo "  Installed /etc/alsa/conf.d/63-jts-ring-dac-content.conf (pcm.jts_ring_dac_content; a bonded dumb member's round-trip return)"
     else
         echo "  WARN: ${dac_content_src} missing; DAC-content return ring PCM not installed" >&2
@@ -321,7 +321,7 @@ install_jts_ring_conf_assets() {
     #    (the guardrail from the ring train).
     local tmpfiles_src="${REPO_DIR}/deploy/tmpfiles/jts-ring.conf"
     if [[ -f "${tmpfiles_src}" ]]; then
-        install -m 0644 "${tmpfiles_src}" /etc/tmpfiles.d/jts-ring.conf
+        install_file_atomic -m 0644 "${tmpfiles_src}" /etc/tmpfiles.d/jts-ring.conf
         # --create is idempotent; a failure here (e.g. group `jts-ring` not
         # yet present on a partial box) must not fail the install — the
         # dir self-heals on the next boot/apply. Capture stderr into the WARN

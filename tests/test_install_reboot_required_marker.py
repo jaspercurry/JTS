@@ -177,6 +177,7 @@ def test_a_busy_snd_aloop_defers_its_options_to_the_marker(
     r = _run(
         f"""
         install() {{ return 0; }}
+        install_file_atomic() {{ return 0; }}
         cmp() {{ return {1 if conf_changed else 0}; }}
         rmmod() {{ echo "rmmod $*" >> {shlex.quote(str(calls))}; return {rmmod_rc}; }}
         modprobe() {{ echo "modprobe $*" >> {shlex.quote(str(calls))}; return 0; }}
@@ -209,6 +210,7 @@ def test_a_module_that_will_not_load_fails_the_install(tmp_path: Path) -> None:
     r = _run(
         f"""
         install() {{ return 0; }}
+        install_file_atomic() {{ return 0; }}
         cmp() {{ return 1; }}
         rmmod() {{ return 0; }}
         modprobe() {{ return 1; }}
