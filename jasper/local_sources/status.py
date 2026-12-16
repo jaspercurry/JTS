@@ -236,7 +236,7 @@ async def _bt_state() -> tuple[bool | None, bool]:
     try:
         # Both lazy: dbus-next costs ~11 MB RSS, and jasper-control imports this
         # module at startup; only a Bluetooth probe should pay for it. Inside
-        # the guard so a broken dbus-next degrades to off like a wedged BlueZ.
+        # the guard so a broken dbus-next reads as unknown like a wedged BlueZ.
         from ..bluetooth.adapter import has_paired_hid  # lazy: import cost
         from ..bluetooth.adapter import state as _bt_adapter_state  # lazy: import cost
 
@@ -312,16 +312,17 @@ def bluetooth_state(
         unit: unit_active(records_map.get(unit)) for unit in BLUETOOTH_RUNTIME_UNITS
     }
     reasons: list[str] = []
+    # An absent adapter already explains an unreadable BlueZ.
+    bluez_unknown = powered is None and availability.radio_present
     if availability.error:
         reasons.append(f"RF-kill state is unreadable: {availability.error}")
     if desired:
         if availability.any_soft_blocked is True:
             reasons.append("the Bluetooth radio is RF-killed")
-        if powered is not True:
-            reasons.append(
-                "BlueZ reports the adapter powered off" if powered is False
-                else "BlueZ adapter state is unavailable"
-            )
+        if powered is False:
+            reasons.append("BlueZ reports the adapter powered off")
+        elif bluez_unknown:
+            reasons.append("BlueZ adapter state is unavailable")
         inactive = [unit for unit, running in active.items() if not running]
         if inactive:
             reasons.append(f"required services are inactive: {', '.join(inactive)}")
@@ -329,11 +330,10 @@ def bluetooth_state(
         still_active = [unit for unit, running in active.items() if running]
         if still_active:
             reasons.append(f"services are still active: {', '.join(still_active)}")
-        if powered is not False:
-            reasons.append(
-                "BlueZ still reports the adapter powered on" if powered
-                else "BlueZ adapter state is unavailable"
-            )
+        if powered:
+            reasons.append("BlueZ still reports the adapter powered on")
+        elif bluez_unknown:
+            reasons.append("BlueZ adapter state is unavailable")
         if availability.all_soft_blocked is False:
             reasons.append("the Bluetooth radio is not RF-killed")
     state = _source_state(
