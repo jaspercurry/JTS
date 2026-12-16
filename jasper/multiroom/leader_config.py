@@ -74,15 +74,14 @@ def restore_action(
 
     ``stash_usable`` means the stashed path exists AND its content is a
     genuinely SOLO config (``not _is_pipe_config``). The content check is
-    load-bearing: a /sound save WHILE BONDED regenerates
-    that wizard's own config file (sound_current.yml / correction_*.yml)
-    PIPE-shaped — the feature that keeps a bonded save from un-bonding
-    camilla — so a path that was solo when stashed can be pipe-shaped by
-    unwind time (or a later bonded reconcile can stash the wizard file
-    itself). Restoring a pipe config after disband would point camilla
-    at a FIFO whose creator (snapserver) is stopped and whose directory
-    is reaped — a restart-flapping core audio unit. NEVER restore a
-    pipe-shaped stash; fall through to re-emit.
+    load-bearing: a /sound save WHILE BONDED regenerates that wizard's own
+    config file (sound_current.yml) PIPE-shaped — the feature that keeps a
+    bonded save from un-bonding camilla — so a path that was solo when
+    stashed can be pipe-shaped by unwind time (or a later bonded reconcile
+    can stash the wizard file itself). Restoring a pipe config after
+    disband would point camilla at a FIFO whose creator (snapserver) is
+    stopped and whose directory is reaped — a restart-flapping core audio
+    unit. NEVER restore a pipe-shaped stash; fall through to re-emit.
 
     Returns one of:
       - ``"none"``     — nothing to restore (the common solo reconcile;

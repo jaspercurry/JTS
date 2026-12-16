@@ -27,11 +27,12 @@ from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 
+from jasper.platform.atomic_io import advisory_file_lock, atomic_write_text
+
 
 PLAN_VERSION = 1
 DERIVATION = "cpu-serial-sha256-v1"
 ALLOCATION_SUPERNET = ipaddress.IPv4Network("10.64.0.0/10")
-LEGACY_MANAGEMENT_CIDR = "10.12.194.1/24"
 DEFAULT_CPUINFO_PATH = Path("/proc/cpuinfo")
 DEFAULT_STATE_DIR = Path("/var/lib/jasper-usb-network")
 DEFAULT_PLAN_PATH = DEFAULT_STATE_DIR / "plan.json"
@@ -77,8 +78,6 @@ class IPv4Observation:
 def _write_boot_text(path: str | os.PathLike[str], text: str, mode: int) -> None:
     """Publish boot-critical state through JTS's canonical durable writer."""
 
-    from jasper.platform.atomic_io import atomic_write_text  # lazy: the laptop runs `python3 jasper/net/usb_network.py advisory-cidrs` by file path (tests/test_lib_usb_gadget_advisory.py)
-
     atomic_write_text(path, text, mode=mode, durable=True)
 
 
@@ -92,8 +91,6 @@ def owner_lock(
 
     Root-only state, so the lock keeps 0600 and root's own group.
     """
-
-    from jasper.platform.atomic_io import advisory_file_lock  # lazy: the laptop runs `python3 jasper/net/usb_network.py advisory-cidrs` by file path (tests/test_lib_usb_gadget_advisory.py)
 
     with ExitStack() as stack:
         try:
@@ -416,17 +413,12 @@ def _parser() -> argparse.ArgumentParser:
     converge.add_argument("--pending", type=Path, default=DEFAULT_PENDING_PATH)
     converge.add_argument("--interface", default="usb0")
     converge.add_argument("--lock", type=Path, default=DEFAULT_LOCK_PATH)
-    sub.add_parser("advisory-cidrs")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        if args.command == "advisory-cidrs":
-            print(ALLOCATION_SUPERNET)
-            print(LEGACY_MANAGEMENT_CIDR)
-            return 0
         with owner_lock(args.lock):
             if args.command == "converge":
                 plan = derive_plan(read_cpu_serial(args.cpuinfo))
@@ -473,7 +465,6 @@ __all__ = [
     "DERIVATION",
     "IPv4Observation",
     "IPv4ObservationState",
-    "LEGACY_MANAGEMENT_CIDR",
     "UsbNetworkPlanError",
     "apply_plan",
     "attest_plan",

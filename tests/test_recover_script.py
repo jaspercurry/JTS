@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import park_record
+from tests._log_events import stderr_events
 from tests.systemd_unit_helpers import values_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -388,6 +389,26 @@ def test_an_owed_cue_plays_on_the_next_sweep_exactly_once(box: Box):
 
     assert box.cues() == [PARK_CUE] * 2  # the failed try, then the one that played
     assert box.record(BRIDGE)["cue"] == "played"
+
+
+def test_a_cue_a_measurement_hold_defers_stays_owed_then_plays_once(box: Box):
+    box.env["FAKE_CUE_RC"] = "75"  # jasper-cues park: deferred by a live hold
+    box.unit(VOICE, "failed")
+    box.run(VOICE)
+    result = box.run("--sweep")
+
+    assert stderr_events(result.stderr, "recovery.cue_deferred") == [
+        {"unit": VOICE, "reason": "measurement_hold", "cue": "owed"},
+    ]
+    assert box.record(VOICE)["cue"] == "owed"
+    assert len(box.starts()) == 1
+
+    box.env["FAKE_CUE_RC"] = "0"
+    box.run("--sweep")
+    box.run("--sweep")
+
+    assert box.cues() == [PARK_CUE] * 3  # two deferred asks, then the one that played
+    assert box.record(VOICE)["cue"] == "played"
 
 
 def test_an_edge_without_the_lock_leaves_the_park_to_the_sweep(box: Box):

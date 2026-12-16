@@ -33,7 +33,7 @@ from jasper.voice.wake_loop import (
     VOICE_PROVIDER_NOT_CONFIGURED_EXIT,
     VOICE_STARTUP_CONFIG_ERROR_EXIT,
 )
-from tests._log_events import event_fields
+from tests._log_events import event_field_maps, event_fields
 from tests._playout import FakeTts
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -212,6 +212,7 @@ class _ParkCues:
     def __init__(self, result: bool | BaseException = True) -> None:
         self._result = result
         self.played: list[str] = []
+        self.opened = 0
 
     async def play(self, slug: str) -> bool:
         self.played.append(slug)
@@ -226,6 +227,7 @@ def _parking_daemon(
     *,
     connect_error: BaseException | None = None,
     cue_result: bool | BaseException = True,
+    read_hold=lambda **_kw: {"active": False},
 ):
     from jasper.voice import daemon_main
 
@@ -237,8 +239,14 @@ def _parking_daemon(
     spy = _ParkCues(cue_result)
     monkeypatch.setattr(daemon_main, "run", _boom)
     playout = FakeTts(connect_error=connect_error)
-    monkeypatch.setattr(cue_park, "TtsPlayout", lambda **_kw: playout)
+
+    def _open(**_kw):
+        spy.opened += 1
+        return playout
+
+    monkeypatch.setattr(cue_park, "TtsPlayout", _open)
     monkeypatch.setattr(cue_park, "build_env_cue_manager", lambda **_kw: spy)
+    monkeypatch.setattr(cue_park, "read_measurement_hold", read_hold)
     return daemon_main, spy
 
 
@@ -361,6 +369,68 @@ def test_a_park_cue_with_no_cached_asset_is_named_play_failed(
     assert raised.value.code == VOICE_PROVIDER_NOT_CONFIGURED_EXIT
     assert spy.played == [VOICE_NOT_SET_UP_CUE_SLUG]
     assert event_fields(caplog, "voice.park_cue")["result"] == "play_failed"
+
+
+def _run_park_through_a_hold(monkeypatch, caplog, read_hold, on_sleep=None):
+    from jasper.voice.cues import park as cue_park
+
+    daemon_main, spy = _parking_daemon(
+        VoiceProviderNotConfigured("not configured"), monkeypatch, read_hold=read_hold,
+    )
+    sleeps: list[float] = []
+
+    def _sleep(seconds: float) -> None:
+        # The cue may not open while the daemon waits out the hold.
+        assert spy.opened == 0
+        sleeps.append(seconds)
+        if on_sleep is not None:
+            on_sleep(seconds)
+
+    monkeypatch.setattr(cue_park.time, "sleep", _sleep)
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
+        with pytest.raises(SystemExit) as raised:
+            daemon_main.main()
+    assert raised.value.code == VOICE_PROVIDER_NOT_CONFIGURED_EXIT
+    results = [f["result"] for f in event_field_maps(caplog, "voice.park_cue")]
+    return spy, sleeps, results
+
+
+def test_a_self_park_waits_out_a_measurement_hold_then_cues_once(monkeypatch, caplog):
+    holds = iter([{"active": True}, {"active": True}, {"active": False}])
+
+    spy, sleeps, results = _run_park_through_a_hold(
+        monkeypatch, caplog, lambda **_kw: next(holds),
+    )
+
+    assert (spy.opened, spy.played) == (1, [VOICE_NOT_SET_UP_CUE_SLUG])
+    assert len(sleeps) == 2
+    assert results == ["deferred", "ok"]
+
+
+def test_a_dead_owners_hold_stops_deferring_the_cue_at_its_expiry(monkeypatch, caplog):
+    from jasper.measurement_window.hold import MEASUREMENT_HOLD_TTL_SEC, MeasurementHold
+
+    now = [0.0]
+    hold = MeasurementHold(clock=lambda: now[0])
+    hold.acquire("a-run-that-died")
+
+    def _advance(seconds: float) -> None:
+        now[0] += seconds
+
+    spy, sleeps, results = _run_park_through_a_hold(
+        monkeypatch, caplog, lambda **_kw: hold.snapshot(), on_sleep=_advance,
+    )
+
+    assert (spy.opened, spy.played) == (1, [VOICE_NOT_SET_UP_CUE_SLUG])
+    assert sum(sleeps) == pytest.approx(MEASUREMENT_HOLD_TTL_SEC)
+    assert results == ["deferred", "ok"]
+
+
+def test_an_unreadable_hold_does_not_silence_the_cue(monkeypatch, caplog):
+    spy, sleeps, results = _run_park_through_a_hold(monkeypatch, caplog, lambda **_kw: None)
+
+    assert (spy.opened, spy.played, sleeps) == (1, [VOICE_NOT_SET_UP_CUE_SLUG], [])
+    assert results == ["ok"]
 
 
 def test_check_mic_capture_reports_expected_idle_when_marked(
