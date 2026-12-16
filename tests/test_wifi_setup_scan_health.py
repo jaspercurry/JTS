@@ -44,7 +44,7 @@ def test_scan_report_happy_path_deduplicates_and_skips_hidden(monkeypatch):
 def test_scan_report_marks_driver_suppression_from_nmcli_error(monkeypatch):
 
     monkeypatch.setattr(wifi.time, "sleep", lambda *_args: None)
-    monkeypatch.setattr(wifi.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(wifi, "manage_units", lambda *_a, **_k: {"ok": False})
     with patch.object(
         wifi, "_run_nmcli",
         side_effect=_scripted_nmcli([
@@ -56,14 +56,6 @@ def test_scan_report_marks_driver_suppression_from_nmcli_error(monkeypatch):
         ]),
     ), patch.object(
         wifi, "_recent_kernel_scan_suppressed", return_value=False,
-    ), patch.object(
-        wifi.wifi_scan_repair,
-        "maybe_repair_scan_suppression",
-        return_value=wifi.wifi_scan_repair.RepairResult(
-            iface="wlan0",
-            attempted=False,
-            reason="driver_unknown",
-        ),
     ):
         report = wifi.scan_networks_report()
 
@@ -71,14 +63,14 @@ def test_scan_report_marks_driver_suppression_from_nmcli_error(monkeypatch):
     assert report["scan"]["degraded"] is True
     assert report["scan"]["reason"] == "driver_scan_suppressed"
     assert report["scan"]["debug"]["listReturncode"] == 1
-    assert report["scan"]["repair"]["reason"] == "driver_unknown"
+    assert report["scan"]["repair"]["reason"] == "root_unit_start_failed"
 
 
 def test_scan_report_marks_driver_suppression_from_kernel_log(monkeypatch):
 
     list_stdout = "*:ap1:Home:Infra:64:270 Mbit/s:84:WPA2"
     monkeypatch.setattr(wifi.time, "sleep", lambda *_args: None)
-    monkeypatch.setattr(wifi.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(wifi, "manage_units", lambda *_a, **_k: {"ok": False})
     with patch.object(
         wifi, "_run_nmcli",
         side_effect=_scripted_nmcli([
@@ -87,15 +79,6 @@ def test_scan_report_marks_driver_suppression_from_kernel_log(monkeypatch):
         ]),
     ), patch.object(
         wifi, "_recent_kernel_scan_suppressed", return_value=True,
-    ), patch.object(
-        wifi.wifi_scan_repair,
-        "maybe_repair_scan_suppression",
-        return_value=wifi.wifi_scan_repair.RepairResult(
-            iface="wlan0",
-            attempted=False,
-            reason="cooldown",
-            cooldown_remaining=30.0,
-        ),
     ):
         report = wifi.scan_networks_report()
 
@@ -149,47 +132,7 @@ def test_scan_report_tolerates_unavailable_kernel_log_probe(monkeypatch):
     assert report["scan"]["debug"]["recentSuppressionLog"] is None
 
 
-def test_scan_report_repairs_driver_suppression_and_retries(monkeypatch):
-
-    first_list = "*:ap1:Home:Infra:64:270 Mbit/s:84:WPA2"
-    healed_list = "\n".join([
-        "*:ap1:Home:Infra:64:270 Mbit/s:84:WPA2",
-        ":ap2:Guest:Infra:6:130 Mbit/s:70:WPA2",
-    ])
-    monkeypatch.setattr(wifi.time, "sleep", lambda *_args: None)
-    monkeypatch.setattr(wifi.os, "geteuid", lambda: 0)
-    with patch.object(
-        wifi, "_run_nmcli",
-        side_effect=_scripted_nmcli([
-            _mock_proc(),
-            _mock_proc(stdout=first_list),
-            _mock_proc(),
-            _mock_proc(stdout=healed_list),
-        ]),
-    ), patch.object(
-        wifi,
-        "_recent_kernel_scan_suppressed",
-        side_effect=[True, False],
-    ), patch.object(
-        wifi.wifi_scan_repair,
-        "maybe_repair_scan_suppression",
-        return_value=wifi.wifi_scan_repair.RepairResult(
-            iface="wlan0",
-            attempted=True,
-            reason="attempted",
-            ack=True,
-        ),
-    ):
-        report = wifi.scan_networks_report()
-
-    assert report["scan"]["degraded"] is False
-    assert report["scan"]["repair"]["attempted"] is True
-    assert report["scan"]["repair"]["ack"] is True
-    assert [n["ssid"] for n in report["networks"]] == ["Guest"]
-    assert report["scan"]["debug"]["rawNetworkCount"] == 2
-
-
-def test_scan_report_nonroot_starts_root_repair_helper_and_retries(
+def test_scan_report_starts_root_repair_helper_and_retries(
     monkeypatch,
     tmp_path,
 ):
@@ -215,7 +158,6 @@ def test_scan_report_nonroot_starts_root_repair_helper_and_retries(
 
     monkeypatch.setattr(wifi.time, "sleep", lambda *_args: None)
     monkeypatch.setattr(wifi.time, "time", lambda: 100.0)
-    monkeypatch.setattr(wifi.os, "geteuid", lambda: 999)
     monkeypatch.setattr(
         wifi.wifi_scan_repair, "DEFAULT_STATE_PATH", state_path,
     )
@@ -248,3 +190,4 @@ def test_scan_report_nonroot_starts_root_repair_helper_and_retries(
     assert report["scan"]["repair"]["attempted"] is True
     assert report["scan"]["repair"]["ack"] is True
     assert [n["ssid"] for n in report["networks"]] == ["Guest"]
+    assert report["scan"]["debug"]["rawNetworkCount"] == 2
