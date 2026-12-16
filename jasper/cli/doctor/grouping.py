@@ -1114,7 +1114,7 @@ def check_grouping_household_credential() -> CheckResult:
     place that loss is visible. A solo speaker needs no credential (absence =
     not-yet-paired), so it reads ``ok``. Strictly secret-free — it reports only
     whether the file is present, never reads or echoes the value."""
-    from ...control import household_credential
+    from ...multiroom import household_credential
     from ...grouping.config import is_active_member
 
     label = "grouping: household credential"

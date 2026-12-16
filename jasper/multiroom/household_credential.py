@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 
-from jasper.control import _secret_file
+from jasper.multiroom import _secret_file
 
 # The household-secret file. Seeded from the env var at import; callers read the
 # module attribute (not the env var) so tests can monkeypatch this single

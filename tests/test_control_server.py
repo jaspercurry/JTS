@@ -916,7 +916,7 @@ def test_every_get_route_refuses_a_rebinding_host(server_with_coordinator, route
 
 
 def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     path = tmp_path / "household_secret"
     path.write_text(secret + "\n")
@@ -925,13 +925,13 @@ def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
 
 
 def _unpair_household(monkeypatch, tmp_path):
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "absent_household"))
 
 
 # --------------------------------------------------------------------------
-# Household credential on /grouping/set (jasper/control/household_credential.py).
+# Household credential on /grouping/set (jasper/multiroom/household_credential.py).
 #
 # A peer fan-out / autonomous re-group presents the household secret as
 # X-JTS-Household, verified against each member's persisted copy. Only
@@ -989,7 +989,7 @@ def test_unbonded_follower_accepts_and_adopts_grouping_fanout(
     secret-distributing bond fan-out — proving the gate the secret installs
     doesn't deadlock the install — and ADOPT it so the next cross-device call
     verifies against it."""
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     base, _ = server_with_coordinator
     secret_path = tmp_path / "household_secret"
@@ -1017,7 +1017,7 @@ def test_follower_with_deleted_secret_can_be_rebonded(
     """RECOVERY regression: a follower whose household_secret was DELETED (the
     2026-05-23 ext4-loss class) must be re-bondable — fail-safe accept on absent,
     then re-adopt."""
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     base, _ = server_with_coordinator
     secret_path = tmp_path / "household_secret"
@@ -1054,7 +1054,7 @@ def test_unbond_clears_household_secret(
 ):
     """An unbond (/grouping/set enabled=false) carrying the matching secret
     clears it, so the speaker can later re-pair to a different household."""
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     base, _ = server_with_coordinator
     secret = _pair_household(monkeypatch, tmp_path, secret="to-be-cleared")
