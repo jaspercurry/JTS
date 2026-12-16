@@ -28,14 +28,13 @@ Class is the unit's restart class (see [Restart classes](#restart-classes)). Run
 | [`jasper-usbnet-dhcp.service`](../deploy/systemd/jasper-usbnet-dhcp.service) | DHCP on the USB network | dnsmasq | see unit | root | `default` |
 | [`jasper-usbsink-volume.service`](../deploy/systemd/jasper-usbsink-volume.service) | Watches USB host volume | `jasper.cli.usbsink_volume_main` | see unit | root | `default` |
 | [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice.daemon_main` | `/run/jasper/voice.sock`; UDP 9876 mic in | jasper-voice | `default` |
-| [`jasper-web-streambox.service`](../deploy/systemd/jasper-web-streambox.service) | Setup wizards, streambox set (‡) | `jasper.web` | 127.0.0.1: 8765, 8767, 8768, 8773, 8775, 8777-8779, 8783-8786 (socket) | root | `default` |
-| [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards, full speaker (‡) | `jasper.web` | 127.0.0.1: 8765, 8767, 8768, 8773-8775, 8777-8779, 8783-8786 (socket) | jasper-web | `default` |
+| [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards (‡) | `jasper.web` | 127.0.0.1: 8765, 8767, 8768, 8773-8775, 8777-8779, 8783-8786 (socket) | jasper-web | `default` |
 | [`librespot.service`](../deploy/systemd/librespot.service) | Spotify Connect renderer | librespot (`/usr/bin/librespot`) | see unit | pi | `default` |
 | [`nqptp.service`](../deploy/systemd/nqptp.service) | PTP clock for AirPlay 2 | nqptp (`/usr/local/bin/nqptp`) | see unit | root | `default` |
 | [`shairport-sync.service`](../deploy/systemd/shairport-sync.service) | AirPlay 2 renderer | shairport-sync (`/usr/local/bin/shairport-sync`) | see unit | shairport-sync | `default` |
 
 † Parked on a streambox: jasper-voice, jasper-aec-bridge, jasper-usbmic (and the oneshots jasper-aec-init and jasper-aec-reconcile). See `park_streambox_brain_units` in [`systemd-units.sh`](../deploy/lib/install/systemd-units.sh).
-‡ A streambox runs jasper-web-streambox and its socket instead of jasper-web (no port 8774).
+‡ A streambox runs the same unit and socket; it serves no page on port 8774 (`/wake`).
 
 Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy/nginx-jasper.conf), [`nginx-jasper-streambox.conf`](../deploy/nginx-jasper-streambox.conf)) is the front door.
 
@@ -76,7 +75,6 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-chat-web.socket`](../deploy/systemd/jasper-chat-web.socket) | connect to 127.0.0.1:8787 | Starts jasper-chat-web |
 | [`jasper-correction-web.socket`](../deploy/systemd/jasper-correction-web.socket) | connect to 127.0.0.1:8770 | Starts jasper-correction-web |
 | [`jasper-system-web.socket`](../deploy/systemd/jasper-system-web.socket) | connect to 127.0.0.1:8772 | Starts jasper-system-web |
-| [`jasper-web-streambox.socket`](../deploy/systemd/jasper-web-streambox.socket) | connect to a wizard port (12 ports) | Starts jasper-web-streambox |
 | [`jasper-web.socket`](../deploy/systemd/jasper-web.socket) | connect to a wizard port (13 ports) | Starts jasper-web |
 
 Two slices hold memory limits for the audio and mic paths: [`jts-audio.slice`](../deploy/systemd/jts-audio.slice) and [`jts-mic.slice`](../deploy/systemd/jts-mic.slice).
