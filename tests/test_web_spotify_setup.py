@@ -22,7 +22,8 @@ import pytest
 
 from jasper.web import spotify_setup
 from jasper.web.oauth_pending import PendingFlows
-from jasper.web._common import RESTART_CLAUSE, RestartOutcome
+from jasper.control.service_restart import RestartOutcome
+from jasper.web._common import RESTART_CLAUSE
 
 from ._web_test_helpers import assert_canonical_page
 from tests._log_events import leaked_lines

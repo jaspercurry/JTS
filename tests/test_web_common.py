@@ -495,8 +495,8 @@ def test_restart_systemd_units_routes_through_broker_no_block(monkeypatch):
 
 
 @pytest.mark.parametrize("broker_ok,expected", [
-    (True, _common.RestartOutcome.RAN),
-    (False, _common.RestartOutcome.REFUSED),
+    (True, service_restart.RestartOutcome.RAN),
+    (False, service_restart.RestartOutcome.REFUSED),
 ])
 def test_restart_systemd_units_reports_a_refused_restart(
     monkeypatch, broker_ok, expected,

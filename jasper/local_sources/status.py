@@ -275,7 +275,7 @@ def sources_parked() -> bool:
 
     Deliberately the markers role verdict
     (:func:`jasper.local_sources.markers.local_sources_allowed`), not
-    ``jasper.web._common.bonded_follower_active``: on a config read failure
+    ``jasper.control.service_restart.bonded_follower_active``: on a config read failure
     the verdict here honours a prior reconciler deny (stays parked) where
     ``_common`` fails open.
     """

@@ -18,7 +18,7 @@ import pytest
 from jasper.platform import atomic_io, env_file
 from jasper.tools.location_state import SavedLocation
 from jasper.web import transit_page, transit_setup
-from jasper.web._common import RestartOutcome
+from jasper.control.service_restart import RestartOutcome
 
 MIDTOWN = SavedLocation(40.758, -73.985, "Midtown")
 _MIDTOWN_WEATHER_ENV = {"JASPER_WEATHER_LAT": "40.758", "JASPER_WEATHER_LON": "-73.985"}

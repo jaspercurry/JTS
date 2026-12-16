@@ -20,7 +20,8 @@ import jasper.tools.location_state as ls
 from jasper.platform import env_file
 from jasper.transit import geocode as geocode_mod
 from jasper.web import _common, weather_setup
-from jasper.web._common import RESTART_CLAUSE, RestartOutcome
+from jasper.control.service_restart import RestartOutcome
+from jasper.web._common import RESTART_CLAUSE
 
 from ._web_test_helpers import (
     assert_canonical_page,

@@ -5,7 +5,7 @@
 """Hardware-free tests for the migrated /assistant/google/ wizard."""
 from __future__ import annotations
 
-from jasper.control.service_restart import RestartResult
+from jasper.control.service_restart import RestartOutcome, RestartResult
 
 import importlib
 import http
@@ -243,7 +243,7 @@ def patched_common():
          mock.patch.object(web_common, "send_see_other", send_see_other), \
          mock.patch.object(
              google_setup, "restart_voice_daemon",
-             return_value=RestartResult(web_common.RestartOutcome.RAN),
+             return_value=RestartResult(RestartOutcome.RAN),
          ) as rvd:
         yield SimpleNamespace(
             begin_request=br, send_html_response=shr,
@@ -387,11 +387,11 @@ def test_reset_credentials_deletes_creds_file(patched_common, tmp_path):
     assert location == "./"
     assert "msg=" not in location
     assert patched_common.send_see_other.call_args.kwargs["flash"] == (
-        "Credentials cleared." + web_common.RESTART_CLAUSE[web_common.RestartOutcome.RAN]
+        "Credentials cleared." + web_common.RESTART_CLAUSE[RestartOutcome.RAN]
     )
 
 
-@pytest.mark.parametrize("outcome", list(web_common.RestartOutcome))
+@pytest.mark.parametrize("outcome", list(RestartOutcome))
 def test_reset_credentials_describes_the_restart_it_actually_got(
     patched_common, tmp_path, outcome,
 ):

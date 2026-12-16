@@ -17,7 +17,8 @@ import pytest
 
 from jasper.tools import home_assistant_client as ha_mod
 from jasper.web import home_assistant_setup as ha_setup
-from jasper.web._common import RESTART_CLAUSE, RestartOutcome
+from jasper.control.service_restart import RestartOutcome
+from jasper.web._common import RESTART_CLAUSE
 
 # Captured before any fixture swaps it out, so the one test that must
 # exercise the real verify path can put it back.

@@ -79,7 +79,8 @@ from http.server import BaseHTTPRequestHandler
 from typing import Any, Literal
 
 from ..control.service_restart import (
-    RestartOutcome, bonded_follower_active, restart_systemd_units as restart_systemd_units,
+    RestartOutcome,
+    bonded_follower_active,
 )
 from ..platform import control_client as control
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed

@@ -21,7 +21,8 @@ import pytest
 from jasper.platform import atomic_io
 from jasper.voice import wake_models
 from jasper.web import _common, wake_setup
-from jasper.web._common import RESTART_CLAUSE, RestartOutcome
+from jasper.control.service_restart import RestartOutcome
+from jasper.web._common import RESTART_CLAUSE
 
 
 def _stage_bundled_asset(
