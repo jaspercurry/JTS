@@ -86,6 +86,7 @@ later records' Status lines too.
 | [0281](0281-renderer-ingress-is-aloop-lanes-plus-usb-direct-capture.md) | Renderer ingress is snd-aloop lanes plus USB direct capture — nothing else | accepted |
 | [0282](0282-the-pre-mix-lives-in-fan-in.md) | The pre-mix lives in fan-in, because CamillaDSP captures one device | accepted |
 | [0409](0409-outputds-stop-hook-only-records-the-park.md) | outputd's stop hook only records the park: on exit 78 it writes the park record and runs or starts no reconcile pass (its inline pass could never write `/etc` inside outputd's sandbox) | accepted |
+| [0497](0497-the-ring-protocol-keeps-its-two-implementations-until-it-next-changes.md) | The ring protocol keeps its two implementations until it next changes: the C core in the ALSA plugin and the `jasper-ring` crate both stay; the one-implementation step (the plugin links the Rust crate through a C ABI) is parked, not rejected, and is taken up when a protocol change must be made in both copies; the spike branch stays as the reference | accepted |
 
 ### Volume & hearing
 
