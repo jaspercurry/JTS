@@ -495,8 +495,8 @@ def test_restart_systemd_units_routes_through_broker_no_block(monkeypatch):
 
 
 @pytest.mark.parametrize("broker_ok,expected", [
-    (True, _common.RestartOutcome.RAN),
-    (False, _common.RestartOutcome.REFUSED),
+    (True, service_restart.RestartOutcome.RAN),
+    (False, service_restart.RestartOutcome.REFUSED),
 ])
 def test_restart_systemd_units_reports_a_refused_restart(
     monkeypatch, broker_ok, expected,
@@ -746,33 +746,6 @@ def test_pair_banner_html_renders_only_when_bonded(monkeypatch):
     monkeypatch.setattr(common, "bonded_follower_active", lambda: True)
     html = common.pair_banner_html()
     assert "stereo pair" in html and "/sound/pair/" in html
-
-
-@pytest.mark.parametrize("verdict, expected", [
-    # Not parked: a solo/leader speaker, OR a config read failure with NO
-    # prior reconciler deny — markers.local_sources_allowed fails open on
-    # that path (tests/test_local_source_markers.py covers which).
-    ((True, None), ""),
-    # An active bonded follower passes through verbatim — the pair-member
-    # case UI copy already names it.
-    ((False, "bonded_follower"), "bonded_follower"),
-    # A config read failure WITH a prior reconciler deny: markers fails
-    # CLOSED and returns the deny's raw blocked_reason (possibly already
-    # "role_transition_in_progress", possibly something more specific);
-    # either way it collapses here so a client never sees the reconciler's
-    # internal blocked_reason vocabulary.
-    ((False, "role_transition_in_progress"), "role_transition_in_progress"),
-    ((False, "some_other_blocked_reason"), "role_transition_in_progress"),
-])
-def test_bonded_follower_park_reason_bounds_to_two_values(monkeypatch, verdict, expected):
-    """/bluetooth/state (issue #3349) needs the WHY, not just the bool
-    bonded_follower_active() already gives — but only as one of two bounded
-    presentation values, never the reconciler's raw blocked_reason
-    vocabulary verbatim."""
-    import jasper.web._common as common
-
-    monkeypatch.setattr(common, "local_sources_allowed", lambda: verdict)
-    assert common.bonded_follower_park_reason() == expected
 
 
 def test_local_web_host_prefers_mdns_and_rejects_raw_ips():

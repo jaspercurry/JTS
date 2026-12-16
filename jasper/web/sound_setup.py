@@ -51,10 +51,10 @@ from jasper.sound.profile import (
 )
 from jasper.sound.settings import load_sound_settings
 
+from ..control.service_restart import bonded_follower_active
 from ._common import (
     JsonBodyError,
     begin_request,
-    bonded_follower_active,
     bonded_follower_leader_web_url,
     dispatch_get,
     dispatch_post,

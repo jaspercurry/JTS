@@ -7,7 +7,7 @@
 Discovery browses the ALWAYS-ON `_jasper-control._tcp` mDNS service (advertised
 by deploy/avahi/jasper-control.service), NOT the wake-peering-gated
 `_jasper-peer._udp`, which only exists when JASPER_PEERING=on.
-:mod:`jasper.web.rooms_peers` owns that browse and every cross-speaker control
+:mod:`jasper.multiroom.peers` owns that browse and every cross-speaker control
 call this module fans out.
 
 Room is NOT edited here: the speaker-identity home (/speaker/) owns name and
@@ -36,21 +36,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from ..identity import reader as identity
-from ..control import household_credential
+from ..multiroom import household_credential
 from ..multiroom.airplay_latency import with_airplay_latency_fit
 from ..grouping.config import TRIM_DB_MIN, TRIM_DB_MAX
 from ..multiroom.state import read_grouping_state
 from ..peering import config as peering_config
 from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import locked_transform_env_file
-from . import rooms_peers
+from ..multiroom import peers as rooms_peers
+from ..control.service_restart import restart_systemd_units
 from ._common import (
+    WizardHandler,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     local_web_host,
     read_json_body,
-    restart_systemd_units,
     send_html_response,
     send_json_response,
 )
@@ -1150,18 +1149,12 @@ _POST_ROUTES = {
 }
 
 
-class _Handler(BaseHTTPRequestHandler):
+class _Handler(WizardHandler):
     """No state paths are captured here, so every request re-reads mDNS,
     grouping and peering.env."""
 
-    def log_message(self, fmt, *args):  # noqa: ANN001, A003
-        logger.info("rooms-wizard: " + fmt, *args)
-
-    def do_GET(self):  # noqa: N802
-        dispatch_get(self, _GET_ROUTES)
-
-    def do_POST(self):  # noqa: N802
-        dispatch_post(self, _POST_ROUTES, guard="header")
+    get_routes = _GET_ROUTES
+    post_routes = _POST_ROUTES
 
 
 def _make_handler():

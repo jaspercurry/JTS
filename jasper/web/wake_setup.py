@@ -39,16 +39,14 @@ from ._common import (
     pair_banner_html,
     DEFAULT_CONTROL_BASE,
     RESTART_CLAUSE,
+    WizardHandler,
     begin_request,
     csrf_field_html,
-    dispatch_get,
-    dispatch_post,
     form_guarded,
     header_guarded,
     json_body,
     proxy_get,
     proxy_post,
-    read_json_body,
     send_html_response,
     send_proxy_json,
     send_see_other,
@@ -608,27 +606,11 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/save": _post_save,
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        def _read_json(self) -> dict[str, Any] | None:
-            """The adapter `@json_body` calls: the parsed body, or None
-            after answering the client the same 400 the route bodies used
-            to send by hand."""
-            body, err = read_json_body(self, max_bytes=_JSON_BODY_LIMIT)
-            if err is not None:
-                send_proxy_json(
-                    self, json.dumps({"error": err}).encode(), status=400,
-                )
-                return None
-            return body
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
+        max_json_bytes = _JSON_BODY_LIMIT
 
     return Handler
 

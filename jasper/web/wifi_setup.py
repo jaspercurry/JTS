@@ -13,7 +13,7 @@ from jasper.net import wifi
 from jasper.platform import systemd
 from jasper.platform.log_event import log_event
 from ._common import (
-    JsonBodyError, begin_request, dispatch_get, dispatch_post, json_body,
+    JsonBodyError, WizardHandler, begin_request, dispatch_post, json_body,
     read_json_object, route_path, send_html_response, send_json_response,
 )
 from .chrome import canonical_header, canonical_page
@@ -99,60 +99,6 @@ def _landing_html(csrf_token: str = "") -> bytes:
         csrf_token=csrf_token,
         page_css_href="/assets/wifi/wifi.css",
     )
-
-
-
-
-class _Handler(BaseHTTPRequestHandler):
-    # Write-once latch for the POST failure fallback below: a route that has
-    # already answered must never have a second body appended to it. Reset
-    # per request (the handler instance is reused across keep-alive).
-    _json_response_started = False
-
-    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-        logger.info("%s - %s", self.address_string(), fmt % args)
-
-    def _send_html(self, body: bytes, *, status: int = 200) -> None:
-        send_html_response(self, body, status=status)
-
-    def _send_json(self, payload: dict[str, Any], *, status: int = 200) -> None:
-        if self._json_response_started:
-            raise RuntimeError("response already committed")
-        self._json_response_started = True
-        send_json_response(self, payload, status=status)
-
-    def _read_json(self) -> dict[str, Any]:
-        try:
-            return read_json_object(self, max_bytes=_JSON_BODY_LIMIT)
-        except (JsonBodyError, OSError):
-            return {}
-
-    def do_GET(self) -> None:  # noqa: N802
-        self._json_response_started = False
-        dispatch_get(self, _GET_ROUTES)
-
-    def do_POST(self) -> None:  # noqa: N802
-        self._json_response_started = False
-        try:
-            dispatch_post(self, _POST_ROUTES, guard="header")
-        except Exception as e:  # noqa: BLE001
-            # A failure after the route answered is a transport failure on a
-            # response already on the wire; re-raise rather than write a
-            # second body over it.
-            if self._json_response_started:
-                raise
-            log_event(
-                logger,
-                "wifi.post_dispatch_failed",
-                action=route_path(self.path).removeprefix("/"),
-                error=type(e).__name__,
-                ok=False,
-                client=self.address_string(),
-                level=logging.ERROR,
-            )
-            self._send_json(
-                {"ok": False, "message": "Wi-Fi action failed"}, status=502,
-            )
 
 
 def _get_index(handler: _Handler) -> None:
@@ -261,6 +207,57 @@ _POST_ROUTES = {
     "/forget": _post_forget,
     "/radio": _post_radio,
 }
+
+
+class _Handler(WizardHandler):
+    # Write-once latch for the POST failure fallback below: a route that has
+    # already answered must never have a second body appended to it. Reset
+    # per request (the handler instance is reused across keep-alive).
+    _json_response_started = False
+    get_routes = _GET_ROUTES
+    post_routes = _POST_ROUTES
+
+    def _send_html(self, body: bytes, *, status: int = 200) -> None:
+        send_html_response(self, body, status=status)
+
+    def _send_json(self, payload: dict[str, Any], *, status: int = 200) -> None:
+        if self._json_response_started:
+            raise RuntimeError("response already committed")
+        self._json_response_started = True
+        send_json_response(self, payload, status=status)
+
+    def _read_json(self) -> dict[str, Any]:
+        try:
+            return read_json_object(self, max_bytes=_JSON_BODY_LIMIT)
+        except (JsonBodyError, OSError):
+            return {}
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._json_response_started = False
+        super().do_GET()
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._json_response_started = False
+        try:
+            dispatch_post(self, self.post_routes)
+        except Exception as e:  # noqa: BLE001
+            # A failure after the route answered is a transport failure on a
+            # response already on the wire; re-raise rather than write a
+            # second body over it.
+            if self._json_response_started:
+                raise
+            log_event(
+                logger,
+                "wifi.post_dispatch_failed",
+                action=route_path(self.path).removeprefix("/"),
+                error=type(e).__name__,
+                ok=False,
+                client=self.address_string(),
+                level=logging.ERROR,
+            )
+            self._send_json(
+                {"ok": False, "message": "Wi-Fi action failed"}, status=502,
+            )
 
 
 def _make_handler() -> type[BaseHTTPRequestHandler]:

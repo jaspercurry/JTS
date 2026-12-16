@@ -21,11 +21,14 @@ lines are plain ``KEY=value``. A caller whose writers race picks
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
+
+from jasper.platform.log_event import log_event
 
 logger = logging.getLogger("jasper.env_file")
 
@@ -202,10 +205,18 @@ def read_env_file(path: str | os.PathLike[str]) -> dict[str, str]:
 
 
 def delete_env_file(path: str | os.PathLike[str]) -> None:
-    """Best-effort unlink; an already-absent file is success."""
+    """Unlink ``path``; an absent file (or ``""``) is success. Any other
+    ``OSError`` is logged once, without the file name, and re-raised."""
     try:
         os.unlink(path)
     except FileNotFoundError:
         pass
     except OSError as e:
-        logger.warning("could not delete %s: %s", path, e)
+        # The base name can carry an account name (token files): log the
+        # directory and errno only.
+        log_event(
+            logger, "env_file.delete_failed", level=logging.WARNING,
+            dir=os.path.dirname(os.fspath(path)),
+            error=errno.errorcode.get(e.errno or 0, type(e).__name__),
+        )
+        raise

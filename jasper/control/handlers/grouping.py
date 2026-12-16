@@ -30,7 +30,7 @@ from ...grouping.config import (
 from ...multiroom.runtime_balance import apply_local_trim as apply_live_grouping_trim
 from ...multiroom.state import grouping_response, read_grouping_state
 from .. import grouping_supervisor
-from .. import household_credential
+from ...multiroom import household_credential
 from jasper.platform import restart_broker
 from ._base import ControlHandlerMixin, logger
 
@@ -438,7 +438,7 @@ class GroupingRoutes(ControlHandlerMixin):
         # under stable keys so either read can fail soft to null without
         # becoming indistinguishable from a real disabled/blocked value.
         # Read SERVER-SIDE by another speaker's /rooms /unbond
-        # fan-out (rooms_peers.get_member_grouping) to discover which
+        # fan-out (peers.get_member_grouping) to discover which
         # siblings share a bond_id; /rooms bond preflight reads readiness
         # from this SAME lightweight endpoint instead of downloading the
         # catch-all /state aggregate. The browser's landing-page

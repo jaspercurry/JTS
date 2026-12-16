@@ -351,7 +351,7 @@ async def test_leader_reasserts_rostered_follower_with_household_secret(
     monkeypatch, tmp_path,
 ):
     """Phase D: a leader repairing its roster peer presents X-JTS-Household."""
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     secret_path = tmp_path / "household_secret"
     secret_path.write_text("hh-secret\n")
@@ -385,7 +385,7 @@ async def test_leader_reassert_omits_header_when_household_secret_absent(
     monkeypatch, tmp_path,
 ):
     """Absent local secret stays safe: no fake header, no crash."""
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "missing_secret"))
 
@@ -491,7 +491,7 @@ async def test_post_peer_grouping_redacts_secret_shaped_body_before_capping(
     redact before capping to 160 chars: the credential here straddles the
     cap boundary, so cap-then-redact would leave its leading bytes exposed
     where redact-then-cap leaves none."""
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     household = "kR3n9QpZ7sT2vX8b"
     secret_path = tmp_path / "household_secret"

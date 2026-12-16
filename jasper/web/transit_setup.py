@@ -41,10 +41,9 @@ from jasper.platform.env_file import delete_env_file, read_env_file
 from jasper.platform.env_load import TRANSIT_ENV_PATH, WEATHER_ENV_PATH, GOOGLE_ROUTES_ENV_PATH
 from ._common import (
     RESTART_CLAUSE,
+    WizardHandler,
     api_key_token_is_valid,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     flash_error,
     form_guarded,
     send_html_response,
@@ -301,6 +300,15 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     send_html_response(handler, body)
 
 
+def _publish_routes_secret(path: str, values: dict[str, str]) -> None:
+    """Write the Routes secret file, or delete it when nothing is left.
+    Raises OSError when the file can't be written or deleted."""
+    if values:
+        write_env_file(path, values, mode=SECRET_ENV_MODE, owner=TRANSIT_ENV_OWNER)
+    else:
+        delete_env_file(path)
+
+
 def _post_save(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> None:
@@ -316,15 +324,7 @@ def _post_save(
         return
     try:
         _locked_apply(cfg["state_path"], current, new)
-        if routes_new:
-            write_env_file(
-                cfg["routes_secret_path"],
-                routes_new,
-                mode=SECRET_ENV_MODE,
-                owner=TRANSIT_ENV_OWNER,
-            )
-        else:
-            delete_env_file(cfg["routes_secret_path"])
+        _publish_routes_secret(cfg["routes_secret_path"], routes_new)
     except OSError as e:
         logger.exception("could not write transit.env after save")
         flash_error(handler, "Could not save", e)
@@ -343,7 +343,7 @@ def _post_clear(
     new = _apply_clear(current)
     try:
         _locked_apply(cfg["state_path"], current, new)
-        delete_env_file(cfg["routes_secret_path"])
+        _publish_routes_secret(cfg["routes_secret_path"], {})
     except OSError as e:
         logger.exception("could not write transit.env after clear")
         flash_error(handler, "Could not save", e)
@@ -371,15 +371,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/clear": form_guarded(functools.partial(_post_clear, cfg)),
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

@@ -50,14 +50,12 @@ from ..tools.tool_prompt_overrides import DEFAULT_PATH as PROMPT_OVERRIDES_FILE
 from ..tools.tool_prompt_overrides import read_prompt_overrides, write_prompt_overrides
 from ..tools.tool_catalog_view import DEFAULT_CATALOG_PATH, catalog_view
 from ..tools.tool_state import read_tool_state, write_tool_state
+from ..control.service_restart import RestartOutcome
 from ._common import (
-    RestartOutcome,
     RouteTable,
+    WizardHandler,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     json_body,
-    read_json_body,
     resolve_samples,
     send_html_response,
     send_json_response,
@@ -674,37 +672,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     )
     cfg.setdefault("prompt_overrides_path", PROMPT_OVERRIDES_FILE)
 
-    class Handler(BaseHTTPRequestHandler):
-        # Abort a connection whose client stalls mid-request (e.g. a lying
-        # Content-Length that never sends the body) instead of pinning a
-        # request thread indefinitely. Defense in depth — the wizard's idle
-        # watchdog already reaps stuck threads, but this fails the read fast.
-        timeout = 30
-
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        # nginx strips the /assistant/tools/ prefix so we see paths like "/"
-        # and "/catalog.json".
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES, resolve=_detail_route)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="header")
-
-        def _read_json(self) -> dict[str, Any] | None:
-            """Parse the request body, answering 400 and returning None on a
-            malformed one so `json_body` never dispatches it to a route."""
-            parsed, err = read_json_body(self, max_bytes=_JSON_BODY_LIMIT)
-            if err is not None:
-                send_json_response(self, {"error": err}, status=400)
-                return None
-            return parsed
-
     # The tables stay local to this closure because they bind each route
     # body to `cfg`. GET's two detail routes (/pack/<id>, /tool/<name>) carry
     # a path parameter, so `_detail_route` binds them through the seam's
-    # `resolve=` hook instead of a table key.
+    # `get_resolve` hook instead of a table key.
     _GET_ROUTES: RouteTable = {
         "/": _get_index,
         "/catalog.json": functools.partial(_get_catalog, cfg),
@@ -717,6 +688,19 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/prompt-reset": json_body(functools.partial(_post_prompt_reset, cfg)),
         "/apply": functools.partial(_post_apply, cfg),
     }
+
+    # nginx strips the /assistant/tools/ prefix so we see paths like "/"
+    # and "/catalog.json".
+    class Handler(WizardHandler):
+        # Abort a connection whose client stalls mid-request (e.g. a lying
+        # Content-Length that never sends the body) instead of pinning a
+        # request thread indefinitely. Defense in depth — the wizard's idle
+        # watchdog already reaps stuck threads, but this fails the read fast.
+        timeout = 30
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        get_resolve = _detail_route
+        max_json_bytes = _JSON_BODY_LIMIT
 
     return Handler
 

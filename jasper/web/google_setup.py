@@ -19,11 +19,9 @@ import functools
 import html
 import json
 import logging
-import os
 import re
 import urllib.parse
 import urllib.request
-from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -31,7 +29,7 @@ from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from jasper.platform.account_registry import ACCOUNT_NAME_PATTERN, valid_account_name
 from jasper.platform.atomic_io import write_env_file
-from jasper.platform.env_file import read_env_file
+from jasper.platform.env_file import delete_env_file, read_env_file
 from jasper.platform.env_load import GOOGLE_CREDENTIALS_ENV_PATH as CREDS_FILE
 from jasper.tools.google_creds import (
     GOOGLE_SCOPES,
@@ -45,11 +43,9 @@ from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 from ._common import (
     RESTART_CLAUSE,
-    access_log_line,
+    WizardHandler,
     begin_request,
     csrf_field_html,
-    dispatch_get,
-    dispatch_post,
     flash_error,
     form_guarded,
     send_html_response,
@@ -101,13 +97,6 @@ def _write_creds_file(client_id: str, client_secret: str, *, path: str) -> None:
         "GOOGLE_CLIENT_ID": client_id,
         "GOOGLE_CLIENT_SECRET": client_secret,
     }, mode=SECRET_ENV_MODE, owner="JTS /assistant/google wizard")
-
-
-def _delete_creds_file(path: str) -> None:
-    # Not `env_file.delete_env_file`: that one warns and continues, and the
-    # reset handler must not report a cleared secret that is still on disk.
-    with suppress(FileNotFoundError):
-        os.unlink(path)
 
 
 # ----------------------------------------------------------------------
@@ -822,7 +811,7 @@ def _post_reset_credentials(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
 ) -> None:
     try:
-        _delete_creds_file(cfg["creds_path"])
+        delete_env_file(cfg["creds_path"])
     except OSError as e:
         logger.exception("could not delete credentials file")
         flash_error(handler, "Could not clear credentials", e)
@@ -884,9 +873,12 @@ def _post_remove(
     if removed is None:
         send_see_other(handler, "./", flash="Account not found")
         return
+    try:
+        delete_env_file(removed.token_path)
+    except OSError as e:
+        flash_error(handler, f"Could not remove {name}", e)
+        return
     registry.save()
-    with suppress(OSError):
-        os.unlink(removed.token_path)
     clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
     log_event(logger, "google.unlink", client=handler.address_string())
     send_see_other(handler, "./", flash=f"Removed {name}.{clause}")
@@ -966,17 +958,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/default": form_guarded(functools.partial(_post_default, cfg)),
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info(
-                "%s - %s", self.address_string(), access_log_line(fmt, *args),
-            )
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

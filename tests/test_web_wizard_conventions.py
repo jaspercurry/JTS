@@ -9,7 +9,9 @@ import ast
 import functools
 import http
 import json
+import logging
 import re
+import sys
 import tempfile
 import textwrap
 import urllib.parse
@@ -40,7 +42,8 @@ from jasper.web import (
     weather_setup,
     wifi_setup,
 )
-from jasper.web._common import CSRF_COOKIE_NAME
+from jasper.web import __main__ as web_main
+from jasper.web._common import CSRF_COOKIE_NAME, WizardHandler
 from jasper.web.nav import NAV, hub_paths, render_hub
 
 # Every handler factory below points its state and secret files here. A fixed
@@ -475,26 +478,9 @@ def _route_table_paths(source_path: Path) -> dict[str, list[str]]:
     return tables
 
 
-def _resolve_samples(dispatch_fn) -> dict:
-    """`{sample path: route}` for each prefix family a dispatcher's `resolve=`
-    hook answers."""
-    if dispatch_fn is None:
-        return {}
-    reachable = [cell.cell_contents for cell in dispatch_fn.__closure__ or ()]
-    reachable += [
-        dispatch_fn.__globals__[name]
-        for name in dispatch_fn.__code__.co_names
-        if name in dispatch_fn.__globals__
-    ]
-    for value in reachable:
-        samples = getattr(value, "resolve_samples", None)
-        if isinstance(samples, dict):
-            return samples
-    return {}
-
-
-def _sample_paths(handler_cls, dispatcher: str) -> list[str]:
-    return list(_resolve_samples(getattr(handler_cls, dispatcher, None)))
+def _sample_paths(handler_cls) -> list[str]:
+    """One sample path per prefix family the page's `get_resolve` answers."""
+    return list(getattr(getattr(handler_cls, "get_resolve", None), "resolve_samples", {}))
 
 
 def _tabled_wizards():
@@ -514,8 +500,8 @@ def _tabled_wizards():
         out.append((
             module_name,
             handler_cls,
-            tables["_GET_ROUTES"] + _sample_paths(handler_cls, "do_GET"),
-            tables["_POST_ROUTES"] + _sample_paths(handler_cls, "do_POST"),
+            tables["_GET_ROUTES"] + _sample_paths(handler_cls),
+            tables["_POST_ROUTES"],
         ))
     return out
 
@@ -552,16 +538,12 @@ _COERCES_MALFORMED_BODY = frozenset({"wifi_setup"})
 
 
 def _post_route_table(handler_cls) -> dict:
-    """The wizard's live POST table plus its prefix-family samples — a
-    closure cell on `do_POST` when the table is closure-local (it captures
-    per-server cfg), else a module global."""
+    """The page's live POST table; sound_setup keeps its own handler, whose
+    `do_POST` closes over its table."""
+    if issubclass(handler_cls, WizardHandler):
+        return dict(handler_cls.post_routes)
     fn = handler_cls.do_POST
-    freevars = fn.__code__.co_freevars
-    if "_POST_ROUTES" in freevars:
-        table = fn.__closure__[freevars.index("_POST_ROUTES")].cell_contents
-    else:
-        table = fn.__globals__["_POST_ROUTES"]
-    return {**table, **_resolve_samples(fn)}
+    return fn.__closure__[fn.__code__.co_freevars.index("_POST_ROUTES")].cell_contents
 
 
 # `csrf_mode` per POST route — the marker `form_guarded` / `header_guarded` /
@@ -697,6 +679,39 @@ def test_a_malformed_json_body_never_reaches_a_route_body(
     )
     req.do_POST()
     assert req.status == int(http.HTTPStatus.BAD_REQUEST)
+
+
+# sound_setup is frozen with the tuning engine and keeps its own handler;
+# correction_setup runs as its own service, outside WIZARD_SPECS.
+_WIZARD_HANDLER_PAGES = [
+    *((s.label, s.make_server) for s in web_main.WIZARD_SPECS if s.label != "/sound"),
+    ("/correction", correction_setup.make_server),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "make_server"), _WIZARD_HANDLER_PAGES,
+    ids=[label for label, _ in _WIZARD_HANDLER_PAGES],
+)
+def test_page_access_log_drops_the_query_under_the_page_logger(
+    label, make_server, caplog,
+):
+    """An OAuth callback carries its single-use `?code=` on the request line,
+    which the stdlib hands to `log_message` verbatim (non-negotiable 3)."""
+    server = make_server(("127.0.0.1", 0))
+    server.server_close()
+    handler_cls = server.RequestHandlerClass
+    h = handler_cls.__new__(handler_cls)
+    h.address_string = lambda: "127.0.0.1"
+    with caplog.at_level(logging.INFO):
+        h.log_message(
+            '"%s" %s %s', "GET /callback?code=SECRET123&state=x HTTP/1.1", "302", "-",
+        )
+    (record,) = caplog.records
+    assert record.name == sys.modules[handler_cls.__module__].logger.name
+    assert record.name.startswith("jasper.web.") and "_common" not in record.name
+    assert "SECRET123" not in record.getMessage()
+    assert "/callback" in record.getMessage()
 
 
 # --- Wizards not yet on a route table ------------------------------------

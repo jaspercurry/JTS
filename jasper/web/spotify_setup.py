@@ -38,7 +38,6 @@ import os
 import re
 import time
 import urllib.parse
-from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -67,18 +66,15 @@ from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
+from ..control.service_restart import RestartOutcome, restart_systemd_units
 from ._common import (
     RESTART_CLAUSE,
-    RestartOutcome,
     SECRET_ENV_MODE,
-    access_log_line,
+    WizardHandler,
     begin_request,
     csrf_field_html,
-    dispatch_get,
-    dispatch_post,
     flash_error,
     form_guarded,
-    restart_systemd_units,
     send_html_response,
     send_json_response,
     send_see_other,
@@ -910,7 +906,11 @@ def _handle_setup_credentials(
 def _handle_reset_credentials(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
 ) -> None:
-    _delete_creds_file()
+    try:
+        _delete_creds_file()
+    except OSError as e:
+        flash_error(handler, "Could not clear credentials", e)
+        return
     cfg["client_id"] = ""
     cfg["mode"] = "bounce"
     _invalidate_health_cache()
@@ -1065,9 +1065,12 @@ def _handle_remove(
     if removed is None:
         send_see_other(handler, "./", flash="Account not found")
         return
+    try:
+        delete_env_file(removed.cache_path)
+    except OSError as e:
+        flash_error(handler, f"Could not remove {name}", e)
+        return
     registry.save()
-    with suppress(OSError):
-        os.unlink(removed.cache_path)
     _invalidate_health_cache()
     clause = RESTART_CLAUSE[_restart_spotify_consumers()]
     log_event(logger, "spotify.unlink", client=handler.address_string())
@@ -1190,17 +1193,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/playlist-remove": form_guarded(functools.partial(_handle_playlist_remove, cfg)),
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info(
-                "%s - %s", self.address_string(), access_log_line(fmt, *args),
-            )
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

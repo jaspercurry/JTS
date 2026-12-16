@@ -188,10 +188,27 @@ def test_read_source_status_renderer_units_unavailable(stub_backends):
     assert "install.sh" in unavailable
 
 
-def test_read_source_status_bluetooth_unavailable(stub_backends):
-    stub_backends(bt=(False, False), bt_adapter=False)
+# No adapter means BlueZ is unreadable (powered None); the absent adapter is
+# the cause, so a desired-Off row stays off, not degraded.
+@pytest.mark.parametrize(
+    ("desired", "powered", "effective"),
+    [
+        (True, False, "unavailable"),
+        (True, None, "unavailable"),
+        (False, None, "off"),
+    ],
+)
+def test_read_source_status_bluetooth_unavailable(
+    stub_backends, desired, powered, effective,
+):
+    stub_backends(
+        bt=(powered, False),
+        bt_adapter=False,
+        intents={**DEFAULT_INTENTS, Source.BLUETOOTH: desired},
+    )
     state = status.read_source_status()["bluetooth"]
-    assert state["effective"] == "unavailable"
+    assert state["effective"] == effective
+    assert "degradedReason" not in state
     assert state["available"] is False
     assert state["hasPairedHid"] is False
     assert "Bluetooth adapter" in str(state["unavailableReason"])
@@ -377,12 +394,20 @@ def test_enable_blocker_reports_unit_state_unavailable(
 
 
 @pytest.mark.parametrize(
-    ("verdict", "expected"),
-    [((True, None), False), ((False, "role_transition_in_progress"), True)],
+    ("verdict", "parked", "park_reason"),
+    [
+        ((True, None), False, ""),
+        ((False, "bonded_follower"), True, "bonded_follower"),
+        ((False, "role_transition_in_progress"), True, "role_transition_in_progress"),
+        # Any other reconciler blocked_reason collapses: clients never see
+        # the reconciler's internal vocabulary.
+        ((False, "some_other_blocked_reason"), True, "role_transition_in_progress"),
+    ],
 )
-def test_sources_parked_inverts_role_verdict(monkeypatch, verdict, expected):
+def test_park_verdict_follows_role_verdict(monkeypatch, verdict, parked, park_reason):
     monkeypatch.setattr(status, "local_sources_allowed", lambda: verdict)
-    assert status.sources_parked() is expected
+    assert status.sources_parked() is parked
+    assert status.bonded_follower_park_reason() == park_reason
 
 
 # ---- enable_blocker: one precedence table over every source/probe -----------

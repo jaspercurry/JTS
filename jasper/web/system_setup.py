@@ -19,14 +19,12 @@ from __future__ import annotations
 import logging
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
 
 from ..platform import systemd
 from ._common import (
     DEFAULT_CONTROL_BASE,
+    WizardHandler,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     proxy_get,
     proxy_post,
     route_path,
@@ -118,17 +116,9 @@ def _make_handler(
         "/usb-latency": _post_proxy,
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        def do_GET(self) -> None:  # noqa: N802
-            # nginx strips the /system/ prefix so we see paths like
-            # "/" and "/data.json".
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="header")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
 
     return Handler
 

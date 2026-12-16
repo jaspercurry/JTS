@@ -19,16 +19,17 @@ from unittest import mock
 
 import pytest
 
-from dbus_next.errors import AuthError
 
 from jasper.local_sources import source_intent
+from jasper.local_sources.bluetooth_availability import BluetoothAvailability
 from jasper.platform.json_fields import sha256_text
 from jasper.local_sources import reconcile as source_reconcile
-from jasper.bluetooth import engine as engine_module
 from jasper.bluetooth.models import BluetoothActionResult, adapter_not_ready_result
+from jasper.bluetooth import engine_loop
+from jasper.local_sources import status as source_status
 from jasper.web import bluetooth_setup
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_until_sync
-from tests._log_events import event_fields, event_records
+from tests._log_events import event_records
 from tests._web_test_helpers import assert_canonical_page, make_real_handler
 
 
@@ -49,8 +50,8 @@ def _availability(
     hard_blocked: bool = False,
     error: str = "",
     missing_units: tuple[str, ...] = (),
-) -> bluetooth_setup.BluetoothAvailability:
-    return bluetooth_setup.BluetoothAvailability(
+) -> BluetoothAvailability:
+    return BluetoothAvailability(
         available=available,
         radio_present=radio_present,
         any_soft_blocked=any_soft_blocked,
@@ -80,18 +81,18 @@ def _hardware_free_availability_and_pair_cleanup(monkeypatch):
     # Every requested unit loaded (installed) but not active by default --
     # the same fail-soft answer real systemctl gives in a container with no
     # systemd. probe_bluetooth_availability is separately stubbed below and
-    # ignores its unit_available callback, so only "active" (feeding
-    # _effective_bluetooth_state's per-unit dict) matters for most tests.
-    monkeypatch.setattr(
-        bluetooth_setup,
-        "read_unit_states",
-        lambda units, **_kwargs: {
+    # ignores its unit_available callback, so only "active" matters for most
+    # tests.
+    def installed_inactive(units, **_kwargs):
+        return {
             unit: {"load_state": "loaded", "active_state": "inactive"}
             for unit in units
-        },
-    )
+        }
+
+    monkeypatch.setattr(bluetooth_setup, "read_unit_states", installed_inactive)
+    monkeypatch.setattr(source_status, "read_unit_states", installed_inactive)
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(),
     )
@@ -215,7 +216,7 @@ class _FakeEngine:
 
 
 class _FakeDispatcher:
-    """Stand-in for _AsyncDispatcher: runs coroutines synchronously."""
+    """Stand-in for engine_loop.AsyncDispatcher: runs coroutines synchronously."""
 
     def __init__(self) -> None:
         self._engine = _FakeEngine()
@@ -278,10 +279,10 @@ def test_unexpected_pair_driver_failure_is_logged_once(monkeypatch, caplog):
             raise RuntimeError("synthetic-pair-crash")
 
     class _PairDispatcher:
-        _loop = object()
+        loop = object()
         engine = _PairEngine()
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     monkeypatch.setattr(
         bluetooth_setup.asyncio,
         "run_coroutine_threadsafe",
@@ -318,10 +319,10 @@ def test_expected_pair_error_event_is_not_logged_as_driver_failure(
             yield {"stage": "error", "message": "pairing rejected"}
 
     class _PairDispatcher:
-        _loop = object()
+        loop = object()
         engine = _PairEngine()
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     monkeypatch.setattr(
         bluetooth_setup.asyncio,
         "run_coroutine_threadsafe",
@@ -387,7 +388,7 @@ def test_device_mutation_returns_accepted_before_work_and_holds_idle(monkeypatch
             hold_events.append(f"exit:{label}")
 
     dispatcher = _DeferredDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", dispatcher)
+    monkeypatch.setattr(engine_loop, "DISPATCH", dispatcher)
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: False)
     monkeypatch.setattr(
         bluetooth_setup,
@@ -435,7 +436,7 @@ def test_device_mutation_retry_resumes_and_conflict_is_busy(monkeypatch):
             return _PendingFuture()
 
     dispatcher = _DeferredDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", dispatcher)
+    monkeypatch.setattr(engine_loop, "DISPATCH", dispatcher)
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: False)
     monkeypatch.setattr(
         bluetooth_setup,
@@ -512,7 +513,7 @@ def test_device_mutation_pending_registration_resumes_without_wait(monkeypatch):
             assert release_submission.wait(timeout=2)
             return _PendingFuture()
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _BlockingDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _BlockingDispatcher())
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: False)
     monkeypatch.setattr(
         bluetooth_setup,
@@ -582,7 +583,7 @@ def test_device_mutation_submission_failure_wakes_retained_stream(monkeypatch):
             assert consumer_waiting.wait(timeout=1)
             raise RuntimeError("loop stopped")
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _RejectingDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _RejectingDispatcher())
 
     with pytest.raises(RuntimeError):
         bluetooth_setup._start_device_mutation(
@@ -693,7 +694,7 @@ def test_pair_and_device_mutations_share_action_slot(monkeypatch):
             submitted.append(coro)
             return _PendingFuture()
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _DeviceDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _DeviceDispatcher())
     attempt, resumed = bluetooth_setup._start_device_mutation(
         "connect",
         mac,
@@ -711,9 +712,9 @@ def test_pair_and_device_mutations_share_action_slot(monkeypatch):
     bluetooth_setup._ACTIVE_BLUETOOTH_ACTION = active
 
     class _PairDispatcher:
-        _loop = object()
+        loop = object()
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     assert bluetooth_setup._start_pair_stream(mac) is False
 
 
@@ -790,7 +791,7 @@ def test_pair_attempt_is_registered_before_driver_submission(monkeypatch):
             yield {"stage": "unused"}
 
     class _PairDispatcher:
-        _loop = object()
+        loop = object()
         engine = _PairEngine()
 
     def submit(coro, _loop):
@@ -806,7 +807,7 @@ def test_pair_attempt_is_registered_before_driver_submission(monkeypatch):
         coro.close()
         return driver_future
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     monkeypatch.setattr(bluetooth_setup.asyncio, "run_coroutine_threadsafe", submit)
 
     assert bluetooth_setup._start_pair_stream(mac.lower()) is True
@@ -827,7 +828,7 @@ def test_fresh_duplicate_pair_attempt_is_rejected(monkeypatch):
             yield {"stage": "unused"}
 
     class _PairDispatcher:
-        _loop = object()
+        loop = object()
         engine = _PairEngine()
 
     def submit(coro, _loop):
@@ -837,7 +838,7 @@ def test_fresh_duplicate_pair_attempt_is_rejected(monkeypatch):
         submissions += 1
         return future
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     monkeypatch.setattr(bluetooth_setup.asyncio, "run_coroutine_threadsafe", submit)
 
     assert bluetooth_setup._start_pair_stream("aa:bb:cc:dd:ee:ff") is True
@@ -864,14 +865,14 @@ def test_stale_pair_attempt_is_replaced_and_cancelled(monkeypatch):
             yield {"stage": "unused"}
 
     class _PairDispatcher:
-        _loop = object()
+        loop = object()
         engine = _PairEngine()
 
     def submit(coro, _loop):
         coro.close()
         return new_future
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     monkeypatch.setattr(bluetooth_setup.asyncio, "run_coroutine_threadsafe", submit)
     monkeypatch.setattr(
         bluetooth_setup.time,
@@ -895,7 +896,7 @@ def test_pair_attempt_ttl_expiry_wakes_blocked_consumer_before_cancel(
 ):
     mac = "AA:BB:CC:DD:EE:FF"
     queue: asyncio.Queue[dict | None] = asyncio.Queue()
-    loop = _background_event_loop
+    bg_loop = _background_event_loop
     driver_started = threading.Event()
 
     async def blocked_driver():
@@ -907,20 +908,20 @@ def test_pair_attempt_ttl_expiry_wakes_blocked_consumer_before_cancel(
             # explicit terminal error must already be ahead of it.
             await queue.put(None)
 
-    driver_future = asyncio.run_coroutine_threadsafe(blocked_driver(), loop)
+    driver_future = asyncio.run_coroutine_threadsafe(blocked_driver(), bg_loop)
     assert driver_started.wait(timeout=1)
     attempt = bluetooth_setup._PairAttempt(
         queue=queue,
         created_at=1.0,
         driver_future=driver_future,
-        loop=loop,
+        loop=bg_loop,
     )
     bluetooth_setup._PAIR_STREAMS[mac] = attempt
 
     class _PairDispatcher:
-        _loop = loop
+        loop = bg_loop
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     received: list[dict] = []
     consumer_done = threading.Event()
 
@@ -955,7 +956,7 @@ def test_pair_driver_submission_failure_closes_unowned_coroutine(monkeypatch):
             yield {"stage": "unused"}
 
     class _PairDispatcher:
-        _loop = _InlineLoop()
+        loop = _InlineLoop()
         engine = _PairEngine()
 
     def reject(coro, _loop):
@@ -964,7 +965,7 @@ def test_pair_driver_submission_failure_closes_unowned_coroutine(monkeypatch):
         attempts[0].consumer_attached = True
         raise RuntimeError("loop stopped")
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     monkeypatch.setattr(bluetooth_setup.asyncio, "run_coroutine_threadsafe", reject)
 
     with pytest.raises(RuntimeError):
@@ -977,154 +978,6 @@ def test_pair_driver_submission_failure_closes_unowned_coroutine(monkeypatch):
         "message": "Pairing could not start.",
     }
     assert attempts[0].queue.get_nowait() is None
-
-
-def test_dispatcher_submission_failure_closes_unowned_coroutine(monkeypatch):
-    dispatcher = bluetooth_setup._AsyncDispatcher.__new__(
-        bluetooth_setup._AsyncDispatcher,
-    )
-    dispatcher._loop = _InlineLoop()
-
-    async def operation():
-        return None
-
-    coro = operation()
-    monkeypatch.setattr(
-        bluetooth_setup.asyncio,
-        "run_coroutine_threadsafe",
-        mock.Mock(side_effect=RuntimeError("loop stopped")),
-    )
-
-    with pytest.raises(RuntimeError):
-        dispatcher.run(coro)
-
-    assert inspect.getcoroutinestate(coro) == inspect.CORO_CLOSED
-
-
-def test_slow_bluez_boot_defers_the_engine_instead_of_failing_the_daemon(
-    monkeypatch, caplog,
-):
-    """A bounded connect must not turn a slow BlueZ boot into a permanent 502."""
-
-    class _HungBus:
-        async def connect(self):
-            await asyncio.Event().wait()
-
-        def disconnect(self) -> None:
-            pass
-
-    class _LiveBus:
-        async def connect(self):
-            return self
-
-    class _FakeObserver:
-        def __init__(self) -> None:
-            self.started = False
-
-        async def start(self) -> None:
-            self.started = True
-
-    buses = [_HungBus(), _LiveBus()]
-    monkeypatch.setattr(engine_module, "MessageBus", lambda *, bus_type: buses.pop(0))
-    monkeypatch.setattr(engine_module, "BUS_CONNECT_TIMEOUT_SEC", 0.01)
-
-    dispatcher = bluetooth_setup._AsyncDispatcher()
-    observer = _FakeObserver()
-    setattr(dispatcher.engine, "_observer", observer)
-    try:
-        with caplog.at_level(logging.WARNING, logger=bluetooth_setup.__name__):
-            dispatcher.start()
-
-        engine = dispatcher.engine
-        assert engine._bus is None
-        assert observer.started is False
-        assert event_fields(
-            caplog, "bluetooth.engine_start_deferred",
-        )["error_type"] == "TimeoutError"
-
-        dispatcher.run(engine._recover_bus_if_required())
-
-        assert isinstance(engine._bus, _LiveBus)
-        assert engine._bus_recovery_required is False
-        # The live device list comes back with the bus, not at the next
-        # daemon start.
-        assert observer.started is True
-    finally:
-        loop = dispatcher._loop
-        assert loop is not None
-        loop.call_soon_threadsafe(loop.stop)
-        dispatcher._thread.join(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
-
-
-@pytest.mark.parametrize(
-    "start_error, deferred",
-    [
-        (AuthError("EXTERNAL handshake rejected"), True),
-        (ConnectionRefusedError("system bus socket refused"), True),
-        (RuntimeError("dispatcher not started"), False),
-    ],
-    ids=["auth", "refused", "bug"],
-)
-def test_engine_bootstrap_defers_environment_failures_and_crashes_on_bugs(
-    monkeypatch, caplog, start_error, deferred,
-):
-    """Only an environment failure earns a degraded daemon."""
-
-    async def _failing_start() -> None:
-        raise start_error
-
-    dispatcher = bluetooth_setup._AsyncDispatcher()
-    monkeypatch.setattr(dispatcher._engine, "start", _failing_start)
-    try:
-        with caplog.at_level(logging.WARNING, logger=bluetooth_setup.__name__):
-            if deferred:
-                dispatcher.start()
-            else:
-                with pytest.raises(RuntimeError):
-                    dispatcher.start()
-
-        events = event_records(caplog, "bluetooth.engine_start_deferred")
-        assert bool(events) is deferred
-        if deferred:
-            assert event_fields(
-                caplog, "bluetooth.engine_start_deferred",
-            )["error_type"] == type(start_error).__name__
-    finally:
-        loop = dispatcher._loop
-        assert loop is not None
-        loop.call_soon_threadsafe(loop.stop)
-        dispatcher._thread.join(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
-
-
-def test_failed_dispatcher_start_keeps_one_dispatcher_and_one_loop(monkeypatch):
-    made: list[bluetooth_setup._AsyncDispatcher] = []
-    real_init = bluetooth_setup._AsyncDispatcher.__init__
-
-    def _counting_init(self) -> None:
-        real_init(self)
-        made.append(self)
-
-    async def _failing_start() -> None:
-        raise RuntimeError("bluez wedged")
-
-    monkeypatch.setattr(bluetooth_setup._AsyncDispatcher, "__init__", _counting_init)
-    monkeypatch.setattr(engine_module.BluetoothEngine, "start", lambda self: _failing_start())
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", None)
-    monkeypatch.setattr(bluetooth_setup, "_STARTING", None)
-    try:
-        for _ in range(3):
-            with pytest.raises(RuntimeError):
-                bluetooth_setup._dispatch()
-
-        assert len(made) == 1
-        assert sum(d._thread.is_alive() for d in made) == 1
-        assert bluetooth_setup.DISPATCH is None
-    finally:
-        for dispatcher in made:
-            loop = dispatcher._loop
-            assert loop is not None
-            loop.call_soon_threadsafe(loop.stop)
-            dispatcher._thread.join(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
 
 def test_pair_stream_allows_one_consumer_and_close_cleans_driver(monkeypatch):
@@ -1140,12 +993,12 @@ def test_pair_stream_allows_one_consumer_and_close_cleans_driver(monkeypatch):
     bluetooth_setup._PAIR_STREAMS[mac] = attempt
 
     class _PairDispatcher:
-        _loop = object()
+        loop = object()
 
     def submit(coro, _loop):
         return _ImmediateFuture(asyncio.run(coro))
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     monkeypatch.setattr(bluetooth_setup.asyncio, "run_coroutine_threadsafe", submit)
 
     first = bluetooth_setup._consume_pair_stream(mac)
@@ -1173,12 +1026,12 @@ def test_pair_sse_disconnect_closes_consumer_and_cancels_driver(monkeypatch):
     bluetooth_setup._PAIR_STREAMS[mac] = attempt
 
     class _PairDispatcher:
-        _loop = object()
+        loop = object()
 
     def submit(coro, _loop):
         return _ImmediateFuture(asyncio.run(coro))
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", _PairDispatcher())
+    monkeypatch.setattr(engine_loop, "DISPATCH", _PairDispatcher())
     monkeypatch.setattr(bluetooth_setup.asyncio, "run_coroutine_threadsafe", submit)
     handler = _make_request("/")
     handler._begin_sse = mock.Mock()
@@ -1249,7 +1102,7 @@ def test_post_pair_response_route_is_gone():
 def test_post_scan_start_drives_engine_with_valid_csrf(monkeypatch):
     token = "z" * 64
     fake = _FakeDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=True),
     )
@@ -1293,7 +1146,7 @@ def test_second_scan_request_after_owner_bus_release_never_returns_false_200(
 
     token = "b" * 64
     dispatcher = _FailClosedDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", dispatcher)
+    monkeypatch.setattr(engine_loop, "DISPATCH", dispatcher)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=True),
     )
@@ -1343,7 +1196,7 @@ def test_boolean_adapter_routes_reject_invalid_body_without_dispatch(
 ):
     token = "v" * 64
     fake = _FakeDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     h = _make_request(
         path,
         body=body,
@@ -1371,7 +1224,7 @@ def test_boolean_adapter_route_rejects_stream_oserror_without_dispatch(
 
     token = "o" * 64
     fake = _FakeDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     h = _make_request(
         "/power",
         body=b"x",
@@ -1413,7 +1266,7 @@ def test_address_routes_reject_invalid_body_without_dispatch(
     token = "m" * 64
     fake = _FakeDispatcher()
     pair_start = mock.Mock()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "_start_pair_stream", pair_start)
     h = _make_request(
         path,
@@ -1500,18 +1353,20 @@ def test_post_preamble_preserves_route_outcomes(monkeypatch, caplog, path, body,
         intent.side_effect = AssertionError("unexpected intent read")
     if condition in {"cleanup", "follower", "intent_off", "intent_error"}:
         availability.side_effect = AssertionError("unexpected availability probe")
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: condition == "follower")
     monkeypatch.setattr(bluetooth_setup, "_start_pair_stream", pair_start)
     monkeypatch.setattr(bluetooth_setup, "request_source_intent", request_intent)
     monkeypatch.setattr(bluetooth_setup, "source_intent_enabled", intent)
-    monkeypatch.setattr(bluetooth_setup, "probe_bluetooth_availability", availability)
+    monkeypatch.setattr(source_status, "probe_bluetooth_availability", availability)
     monkeypatch.setattr(bluetooth_setup, "set_discoverable", mock.AsyncMock())
     if condition == "action_error":
         failure = RuntimeError("action failed")
         request_intent.side_effect = pair_start.side_effect = failure
-        for name in ("_dispatch", "_start_device_mutation"):
-            monkeypatch.setattr(bluetooth_setup, name, mock.Mock(side_effect=failure))
+        monkeypatch.setattr(engine_loop, "dispatch", mock.Mock(side_effect=failure))
+        monkeypatch.setattr(
+            bluetooth_setup, "_start_device_mutation", mock.Mock(side_effect=failure),
+        )
         monkeypatch.setattr(
             bluetooth_setup, "_bluetooth_state_snapshot", lambda: ({"desired": True}, 200),
         )
@@ -1568,7 +1423,7 @@ def test_device_not_ready_is_a_structured_terminal_result(monkeypatch, action):
         return adapter_not_ready_result()
 
     setattr(fake.engine, action, not_ready)
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: False)
     monkeypatch.setattr(
         bluetooth_setup,
@@ -1606,8 +1461,8 @@ def test_power_route_delegates_exact_boolean_to_shared_source_intent(
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: False)
     # A power-intent write must not depend on BlueZ or the adapter dispatcher.
     monkeypatch.setattr(
-        bluetooth_setup,
-        "_dispatch",
+        engine_loop,
+        "dispatch",
         mock.Mock(side_effect=AssertionError("power route touched dispatcher")),
     )
     h = _make_request(
@@ -1672,7 +1527,7 @@ def test_power_route_reports_success_when_only_a_SIBLING_source_failed(
     )
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: False)
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(),
     )
@@ -1702,7 +1557,7 @@ def test_discoverable_route_passes_exact_boolean_to_async_adapter_setter(
     async def setter(on):
         calls.append(on)
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: False)
     monkeypatch.setattr(bluetooth_setup, "set_discoverable", setter)
     if value:
@@ -1751,7 +1606,7 @@ def test_get_state_exposes_desired_and_effective_source_state(
         }
 
     intent_reads = mock.Mock(return_value=desired)
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "adapter_state", read_adapter_state)
     monkeypatch.setattr(bluetooth_setup, "source_intent_enabled", intent_reads)
     monkeypatch.setattr(
@@ -1763,7 +1618,7 @@ def test_get_state_exposes_desired_and_effective_source_state(
         },
     )
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(
             any_soft_blocked=not desired,
@@ -1800,7 +1655,7 @@ def test_get_state_uses_one_batched_systemd_snapshot(monkeypatch):
             for unit in bluetooth_setup._STATE_UNITS
         },
     )
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "adapter_state", read_adapter_state)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=False),
@@ -1827,7 +1682,7 @@ def test_get_state_is_not_on_while_pairing_agent_is_inactive(monkeypatch):
             "discovering": False,
         }
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "adapter_state", read_adapter_state)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=True),
@@ -1871,7 +1726,7 @@ def test_failed_unit_probe_does_not_claim_pairing_is_blocked(monkeypatch):
             "discovering": False,
         }
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "adapter_state", read_adapter_state)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=True),
@@ -1899,7 +1754,7 @@ def test_get_state_preserves_desired_intent_when_adapter_read_fails(
     async def failing_adapter_state():
         raise RuntimeError("BlueZ unavailable")
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "adapter_state", failing_adapter_state)
     monkeypatch.setattr(
         bluetooth_setup,
@@ -1915,7 +1770,7 @@ def test_get_state_preserves_desired_intent_when_adapter_read_fails(
         },
     )
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(
             any_soft_blocked=not desired,
@@ -1956,7 +1811,7 @@ def test_state_reports_parked_without_rewriting_desired(monkeypatch, park_reason
             "discovering": False,
         }
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "adapter_state", read_adapter_state)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=True),
@@ -1976,8 +1831,14 @@ def test_state_reports_parked_without_rewriting_desired(monkeypatch, park_reason
     assert payload["parkReason"] == park_reason
 
 
-@pytest.mark.parametrize("desired", (False, True))
-def test_state_preserves_desired_while_adapter_is_unavailable(monkeypatch, desired):
+# Off with no adapter is judged like every source: unavailable blocks On only,
+# and an Off radio that is not RF-killed is still a degraded Off.
+@pytest.mark.parametrize(
+    ("desired", "effective"), ((False, "degraded"), (True, "unavailable")),
+)
+def test_state_preserves_desired_while_adapter_is_unavailable(
+    monkeypatch, desired, effective,
+):
     fake = _FakeDispatcher()
 
     async def read_adapter_state():
@@ -1988,13 +1849,13 @@ def test_state_preserves_desired_while_adapter_is_unavailable(monkeypatch, desir
             "discovering": False,
         }
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "adapter_state", read_adapter_state)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=desired),
     )
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(
             available=False,
@@ -2007,10 +1868,75 @@ def test_state_preserves_desired_while_adapter_is_unavailable(monkeypatch, desir
     assert status == int(http.HTTPStatus.OK)
     assert state["desired"] is desired
     assert state["available"] is False
-    assert state["effective"] == "unavailable"
+    assert state["effective"] == effective
     assert state["unavailableReason"] == (
         "No Bluetooth adapter was detected on this device."
     )
+
+
+_HARDWARE = {
+    "ready": {},
+    "rf_killed": {"any_soft_blocked": True, "all_soft_blocked": True},
+    "no_adapter": {"available": False, "radio_present": False},
+    "probe_error": {"error": "RF-kill probe failed: boom"},
+}
+
+
+@pytest.mark.parametrize("parked", (False, True))
+@pytest.mark.parametrize("units", ("all_active", "none_active", "unreadable"))
+@pytest.mark.parametrize("hardware", tuple(_HARDWARE))
+@pytest.mark.parametrize("powered", (True, False, None))
+@pytest.mark.parametrize("desired", (True, False))
+def test_bluetooth_page_and_sources_status_give_one_verdict(
+    monkeypatch, desired, powered, hardware, units, parked,
+):
+    """/bluetooth/state and the bluetooth row of /sources/state agree."""
+
+    def read_units(names, **_kwargs):
+        if units == "unreadable":
+            return None
+        state = "active" if units == "all_active" else "inactive"
+        return {name: {"load_state": "loaded", "active_state": state} for name in names}
+
+    async def adapter():
+        if powered is None:
+            raise RuntimeError("BlueZ unavailable")
+        return {"powered": powered, "discoverable": False, "discovering": False}
+
+    async def bt_state():
+        return powered, False
+
+    intents = {source: False for source in bluetooth_setup.Source}
+    intents[bluetooth_setup.Source.BLUETOOTH] = desired
+    allowed = (False, "bonded_follower") if parked else (True, None)
+    monkeypatch.setattr(
+        source_status, "probe_bluetooth_availability",
+        lambda _unit_probe: _availability(**_HARDWARE[hardware]),
+    )
+    monkeypatch.setattr(source_status, "local_sources_allowed", lambda: allowed)
+    monkeypatch.setattr(source_status, "read_source_intents", lambda: intents)
+    monkeypatch.setattr(source_status, "read_unit_states", read_units)
+    monkeypatch.setattr(source_status, "_bt_state", bt_state)
+    monkeypatch.setattr(source_status, "_usbsink_capability", lambda: (True, ""))
+    monkeypatch.setattr(source_status, "uac2_card_present", lambda: False)
+    monkeypatch.setattr(source_status, "read_fanin_status", lambda: {})
+    monkeypatch.setattr(bluetooth_setup, "read_unit_states", read_units)
+    monkeypatch.setattr(bluetooth_setup, "source_intent_enabled", lambda _s: desired)
+    monkeypatch.setattr(bluetooth_setup, "adapter_state", adapter)
+    monkeypatch.setattr(engine_loop, "DISPATCH", _FakeDispatcher())
+
+    row = source_status.read_source_status()["bluetooth"]
+    page, status = bluetooth_setup._bluetooth_state_snapshot()
+
+    def reasons(payload):
+        return set(payload.get("degradedReason", "").split("; ")) - {""}
+
+    assert status == int(http.HTTPStatus.OK)
+    assert (page["effective"], page["available"]) == (row["effective"], row["available"])
+    assert page.get("unavailableReason") == row.get("unavailableReason")
+    # Under `unavailable` each surface keeps its own degradedReason carrying rule.
+    if row["effective"] != "unavailable":
+        assert reasons(page) == reasons(row)
 
 
 def test_parked_state_takes_precedence_over_unavailable_hardware(monkeypatch):
@@ -2019,7 +1945,7 @@ def test_parked_state_takes_precedence_over_unavailable_hardware(monkeypatch):
     async def read_adapter_state():
         return {"powered": False, "discoverable": False, "discovering": False}
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "adapter_state", read_adapter_state)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=True),
@@ -2028,7 +1954,7 @@ def test_parked_state_takes_precedence_over_unavailable_hardware(monkeypatch):
         bluetooth_setup, "bonded_follower_park_reason", lambda: "bonded_follower",
     )
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(available=False, radio_present=False),
     )
@@ -2053,7 +1979,7 @@ def test_failed_power_apply_returns_durable_intent_readback(monkeypatch):
             "discovering": False,
         }
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "adapter_state", read_adapter_state)
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: False)
     monkeypatch.setattr(
@@ -2117,8 +2043,8 @@ def test_state_is_unavailable_when_intent_cannot_be_read(monkeypatch):
         mock.Mock(side_effect=RuntimeError("invalid intent file")),
     )
     monkeypatch.setattr(
-        bluetooth_setup,
-        "_dispatch",
+        engine_loop,
+        "dispatch",
         mock.Mock(side_effect=AssertionError("unavailable state touched BlueZ")),
     )
     h = _make_request("/state")
@@ -2134,7 +2060,7 @@ def test_state_is_unavailable_when_intent_cannot_be_read(monkeypatch):
 def test_post_connect_drives_engine(monkeypatch):
     token = "y" * 64
     fake = _FakeDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=True),
     )
@@ -2156,7 +2082,7 @@ def test_post_connect_drives_engine(monkeypatch):
 def test_post_connect_normalizes_mac_before_engine_call(monkeypatch):
     token = "n" * 64
     fake = _FakeDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=True),
     )
@@ -2179,7 +2105,7 @@ def test_post_connect_normalizes_mac_before_engine_call(monkeypatch):
 def test_post_forget_drives_engine(monkeypatch):
     token = "w" * 64
     fake = _FakeDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
 
     h = _make_request(
         "/forget",
@@ -2197,7 +2123,7 @@ def test_post_forget_drives_engine(monkeypatch):
 
 def test_post_bad_csrf_is_rejected(monkeypatch):
     fake = _FakeDispatcher()
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", fake)
+    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     # Header token differs from the cookie token -> double-submit fails.
     h = _make_request(
         "/connect",
@@ -2218,12 +2144,12 @@ def test_dispatcher_starts_on_first_dispatch_not_with_the_server(monkeypatch):
         def start(self) -> None:
             started.append(self)
 
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", None)
-    monkeypatch.setattr(bluetooth_setup, "_AsyncDispatcher", _CountingDispatcher)
+    monkeypatch.setattr(engine_loop, "DISPATCH", None)
+    monkeypatch.setattr(engine_loop, "AsyncDispatcher", _CountingDispatcher)
 
     bluetooth_setup.make_server(("127.0.0.1", 0)).server_close()
     assert started == []
 
-    first = bluetooth_setup._dispatch()
-    assert bluetooth_setup._dispatch() is first
+    first = engine_loop.dispatch()
+    assert engine_loop.dispatch() is first
     assert started == [first]

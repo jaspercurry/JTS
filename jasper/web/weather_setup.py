@@ -31,10 +31,9 @@ from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import WEATHER_ENV_PATH
 from ._common import (
     RESTART_CLAUSE,
+    WizardHandler,
     begin_request,
     csrf_field_html,
-    dispatch_get,
-    dispatch_post,
     form_guarded,
     send_html_response,
     send_rejected_form,
@@ -346,15 +345,10 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
     _GET_ROUTES = {"/": _get_index}
     _POST_ROUTES = {"/save": _post_save, "/clear": _post_clear}
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt, *args):  # noqa: D401
-            logger.info("%s - " + fmt, self.address_string(), *args)
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

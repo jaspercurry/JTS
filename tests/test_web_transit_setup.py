@@ -9,16 +9,19 @@ from jasper.control.service_restart import RestartResult
 
 import html
 import http
+import os
 import logging
 import stat
 import urllib.parse
+from unittest.mock import Mock
 
 import pytest
 
 from jasper.platform import atomic_io
 from jasper.tools.location_state import parse_home_location
 from jasper.web import transit_page, transit_setup
-from jasper.web._common import RESTART_CLAUSE, RestartOutcome
+from jasper.control.service_restart import RestartOutcome
+from jasper.web._common import RESTART_CLAUSE
 
 from ._web_test_helpers import assert_canonical_page, make_real_handler
 
@@ -373,6 +376,49 @@ def test_post_clear_removes_routes_secret_file(tmp_path, monkeypatch):
 
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
     assert not (tmp_path / "google_routes.env").exists()
+
+
+@pytest.mark.parametrize("route, fields", [
+    ("/clear", {}),
+    ("/save", {"travel_default_mode": "transit", "google_routes_clear_key": "1"}),
+])
+def test_a_routes_key_clear_whose_delete_fails_flashes_a_failure(
+    tmp_path, monkeypatch, route, fields,
+):
+    restarts: list[None] = []
+    monkeypatch.setattr(
+        transit_setup, "restart_voice_daemon",
+        lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
+    )
+    flash_error = Mock(wraps=transit_setup.flash_error)
+    monkeypatch.setattr(transit_setup, "flash_error", flash_error)
+    secret = tmp_path / "google_routes.env"
+    atomic_io.write_env_file(
+        str(secret), {"GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Kept_Key"},
+        mode=transit_setup.SECRET_ENV_MODE,
+    )
+
+    real_unlink = os.unlink
+
+    def unlink_fails(path, *a, **k):
+        if os.fspath(path) == str(secret):
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+
+    monkeypatch.setattr(os, "unlink", unlink_fails)
+    token = "z" * 64
+    body = urllib.parse.urlencode({"csrf_token": token, **fields}).encode()
+    h, _ = make_real_handler(
+        _handler_cls(tmp_path), route, body=body,
+        headers={"Cookie": "jts_csrf=" + token},
+    )
+    h.do_POST()
+
+    flash_error.assert_called_once()
+    assert h.status == int(http.HTTPStatus.SEE_OTHER)
+    assert h.header_values("Location") == ["./"]
+    assert restarts == []
+    assert secret.exists()
 
 
 # ---- Secret scrubbing on broad-except paths (DA-0035) ---------------------

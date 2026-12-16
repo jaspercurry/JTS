@@ -41,7 +41,7 @@ from jasper.output.i2s_hat import (
 from jasper.active_speaker.audition import AUDITION_LAYER_REAR_COMPARE, audition_summary
 from jasper.active_speaker.rear_compare import rear_compare_level
 from jasper.active_speaker.rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration, rear_is_silent
-from ._common import bonded_follower_active
+from ..control.service_restart import bonded_follower_active
 from jasper.platform.log_event import log_event
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
