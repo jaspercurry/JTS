@@ -240,7 +240,7 @@ echo "== previous boot operator breadcrumbs =="
 journalctl -b -1 --no-pager --output=short-iso 2>/dev/null \
     | grep -Ei 'sshd.*Accepted|sshd.*session opened|sshd.*session closed|sshd.*Received disconnect|sshd.*Disconnected|sudo\[[0-9]+\]:.*COMMAND=' \
     | grep -Evi 'sshd-session\[[0-9]+\]: Connection closed by 127\.0\.0\.1' \
-    | grep -Ei 'sshd|COMMAND=(/opt/jasper/\.venv/bin/python -|/usr/bin/python3? -|python3? -|(/usr/bin/)?systemd-run .*--unit=jts-diagnostic-|bash /home/pi/jts/deploy/install\.sh|/usr/bin/cat /var/lib/jasper/build\.txt)' \
+    | grep -Ei 'sshd|COMMAND=(/opt/jasper/\.venv/bin/python -|/usr/bin/python3? -|python3? -|(/usr/bin/)?systemd-run .*--unit=jts-diagnostic-|bash /[^ ]+/jts/deploy/install\.sh|/usr/bin/cat /var/lib/jasper/build\.txt)' \
     | sed -E 's#(COMMAND=(/usr/bin/)?systemd-run .*-- /usr/bin/bash -lc ).*#\1<diagnostic-command-redacted>#' \
     | tail -200
 true

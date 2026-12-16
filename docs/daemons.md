@@ -26,7 +26,7 @@ Class is the unit's restart class (see [Restart classes](#restart-classes)). Run
 | [`jasper-usbsink-volume.service`](../deploy/systemd/jasper-usbsink-volume.service) | Watches USB host volume | `jasper.cli.usbsink_volume_main` | see unit | root | `default` |
 | [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice.daemon_main` | `/run/jasper/voice.sock`; UDP 9876 mic in | jasper-voice | `default` |
 | [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards, System, Chat history, Bluetooth (‡) | `jasper.web` | 127.0.0.1: 8765, 8767-8769, 8772-8775, 8777-8779, 8783-8787 (socket) | jasper-web | `default` |
-| [`librespot.service`](../deploy/systemd/librespot.service) | Spotify Connect renderer | librespot (`/usr/bin/librespot`) | see unit | pi | `default` |
+| [`librespot.service`](../deploy/systemd/librespot.service) | Spotify Connect renderer | librespot (`/usr/bin/librespot`) | see unit | librespot | `default` |
 | [`nqptp.service`](../deploy/systemd/nqptp.service) | PTP clock for AirPlay 2 | nqptp (`/usr/local/bin/nqptp`) | see unit | root | `default` |
 | [`shairport-sync.service`](../deploy/systemd/shairport-sync.service) | AirPlay 2 renderer | shairport-sync (`/usr/local/bin/shairport-sync`) | see unit | shairport-sync | `default` |
 
