@@ -78,10 +78,10 @@ def restore_action(
     config file (sound_current.yml) PIPE-shaped — the feature that keeps a
     bonded save from un-bonding camilla — so a path that was solo when
     stashed can be pipe-shaped by unwind time (or a later bonded reconcile
-    can stash the wizard file itself). Restoring a pipe config after disband would point camilla
-    at a FIFO whose creator (snapserver) is stopped and whose directory
-    is reaped — a restart-flapping core audio unit. NEVER restore a
-    pipe-shaped stash; fall through to re-emit.
+    can stash the wizard file itself). Restoring a pipe config after
+    disband would point camilla at a FIFO whose creator (snapserver) is
+    stopped and whose directory is reaped — a restart-flapping core audio
+    unit. NEVER restore a pipe-shaped stash; fall through to re-emit.
 
     Returns one of:
       - ``"none"``     — nothing to restore (the common solo reconcile;
