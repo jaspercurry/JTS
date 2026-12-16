@@ -681,17 +681,24 @@ def test_a_malformed_json_body_never_reaches_a_route_body(
     assert req.status == int(http.HTTPStatus.BAD_REQUEST)
 
 
-# sound_setup is frozen with the tuning engine and keeps its own handler.
-_WIZARD_HANDLER_SPECS = [s for s in web_main.WIZARD_SPECS if s.label != "/sound"]
+# sound_setup is frozen with the tuning engine and keeps its own handler;
+# correction_setup runs as its own service, outside WIZARD_SPECS.
+_WIZARD_HANDLER_PAGES = [
+    *((s.label, s.make_server) for s in web_main.WIZARD_SPECS if s.label != "/sound"),
+    ("/correction", correction_setup.make_server),
+]
 
 
 @pytest.mark.parametrize(
-    "spec", _WIZARD_HANDLER_SPECS, ids=[s.label for s in _WIZARD_HANDLER_SPECS],
+    ("label", "make_server"), _WIZARD_HANDLER_PAGES,
+    ids=[label for label, _ in _WIZARD_HANDLER_PAGES],
 )
-def test_page_access_log_drops_the_query_under_the_page_logger(spec, caplog):
+def test_page_access_log_drops_the_query_under_the_page_logger(
+    label, make_server, caplog,
+):
     """An OAuth callback carries its single-use `?code=` on the request line,
     which the stdlib hands to `log_message` verbatim (non-negotiable 3)."""
-    server = spec.make_server(("127.0.0.1", 0))
+    server = make_server(("127.0.0.1", 0))
     server.server_close()
     handler_cls = server.RequestHandlerClass
     h = handler_cls.__new__(handler_cls)
