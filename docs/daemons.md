@@ -10,10 +10,8 @@ Class is the unit's restart class (see [Restart classes](#restart-classes)). Run
 |---|---|---|---|---|---|
 | [`bt-agent.service`](../deploy/systemd/bt-agent.service) | Bluetooth no-code pairing agent | `jasper.bluetooth.no_code_agent` | see unit | root | `default` |
 | [`jasper-aec-bridge.service`](../deploy/systemd/jasper-aec-bridge.service) | XVF mic beam to voice daemon (†) | `jasper.cli.aec_bridge` | none (sends UDP 9876) | root | `default`; own `StartLimitIntervalSec`, `StartLimitBurst` |
-| [`jasper-bluetooth-web.service`](../deploy/systemd/jasper-bluetooth-web.service) | Bluetooth control page | `jasper.web.bluetooth_setup` | 127.0.0.1:8769 (socket) | jasper-web | `default` |
 | [`jasper-camilla-crossover.service`](../deploy/systemd/jasper-camilla-crossover.service) | Second CamillaDSP, endpoint crossover | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1235 | root | `default`; own `RestartSec`, `StartLimitIntervalSec`, `StartLimitBurst` |
 | [`jasper-camilla.service`](../deploy/systemd/jasper-camilla.service) | Main CamillaDSP, always on | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1234 | root | `default`; own `RestartSec`, `StartLimitIntervalSec`, `StartLimitBurst` |
-| [`jasper-chat-web.service`](../deploy/systemd/jasper-chat-web.service) | Conversation history page | `jasper.web.chat_setup` | 127.0.0.1:8787 (socket) | jasper-web | `default` |
 | [`jasper-control.service`](../deploy/systemd/jasper-control.service) | HTTP control API and restart broker | `jasper.control.server` | 0.0.0.0:8780 (code default); `/run/jasper-control/restart.sock` | jasper-control | `default` |
 | [`jasper-correction-web.service`](../deploy/systemd/jasper-correction-web.service) | Room correction wizard | `jasper.web.correction_setup` | 127.0.0.1:8770 (socket) | jasper-web | `default` |
 | [`jasper-fanin.service`](../deploy/systemd/jasper-fanin.service) | Sums renderer lanes into one music stream | Rust `rust/jasper-fanin` | `/run/jasper-fanin/control.sock`, `/run/jasper-fanin/tts.sock` | root | `core` |
@@ -22,20 +20,18 @@ Class is the unit's restart class (see [Restart classes](#restart-classes)). Run
 | [`jasper-outputd.service`](../deploy/systemd/jasper-outputd.service) | Owns the final output device | Rust `rust/jasper-outputd` | `/run/jasper-outputd/control.sock` | root | `core` |
 | [`jasper-snapclient.service`](../deploy/systemd/jasper-snapclient.service) | Snapcast client for multi-room | Snapcast `snapclient` | none | root | `default`; own `RestartSec` |
 | [`jasper-snapserver.service`](../deploy/systemd/jasper-snapserver.service) | Snapcast server for multi-room | Snapcast `snapserver` | port 1704 stream, 1780 JSON-RPC (from code) | root | `default` |
-| [`jasper-system-web.service`](../deploy/systemd/jasper-system-web.service) | System dashboard | `jasper.web.system_setup` | 127.0.0.1:8772 (socket) | jasper-web | `default` |
 | [`jasper-usb-hcd-recover.service`](../deploy/systemd/jasper-usb-hcd-recover.service) | Rebinds a dead USB host controller | shell `deploy/bin/jasper-usb-hcd-recover` | see unit | root | `default` |
 | [`jasper-usbmic.service`](../deploy/systemd/jasper-usbmic.service) | Sends the mic to a USB host (†) | `jasper.usbsink.mic_relay` | see unit | jasper-usbmic | `default` |
 | [`jasper-usbnet-dhcp.service`](../deploy/systemd/jasper-usbnet-dhcp.service) | DHCP on the USB network | dnsmasq | see unit | root | `default` |
 | [`jasper-usbsink-volume.service`](../deploy/systemd/jasper-usbsink-volume.service) | Watches USB host volume | `jasper.cli.usbsink_volume_main` | see unit | root | `default` |
 | [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice.daemon_main` | `/run/jasper/voice.sock`; UDP 9876 mic in | jasper-voice | `default` |
-| [`jasper-web-streambox.service`](../deploy/systemd/jasper-web-streambox.service) | Setup wizards, streambox set (‡) | `jasper.web` | 127.0.0.1: 8765, 8767, 8768, 8773, 8775, 8777-8779, 8783-8786 (socket) | root | `default` |
-| [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards, full speaker (‡) | `jasper.web` | 127.0.0.1: 8765, 8767, 8768, 8773-8775, 8777-8779, 8783-8786 (socket) | jasper-web | `default` |
-| [`librespot.service`](../deploy/systemd/librespot.service) | Spotify Connect renderer | librespot (`/usr/bin/librespot`) | see unit | pi | `default` |
+| [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards, System, Chat history, Bluetooth (‡) | `jasper.web` | 127.0.0.1: 8765, 8767-8769, 8772-8775, 8777-8779, 8783-8787 (socket) | jasper-web | `default` |
+| [`librespot.service`](../deploy/systemd/librespot.service) | Spotify Connect renderer | librespot (`/usr/bin/librespot`) | see unit | librespot | `default` |
 | [`nqptp.service`](../deploy/systemd/nqptp.service) | PTP clock for AirPlay 2 | nqptp (`/usr/local/bin/nqptp`) | see unit | root | `default` |
 | [`shairport-sync.service`](../deploy/systemd/shairport-sync.service) | AirPlay 2 renderer | shairport-sync (`/usr/local/bin/shairport-sync`) | see unit | shairport-sync | `default` |
 
 † Parked on a streambox: jasper-voice, jasper-aec-bridge, jasper-usbmic (and the oneshots jasper-aec-init and jasper-aec-reconcile). See `park_streambox_brain_units` in [`systemd-units.sh`](../deploy/lib/install/systemd-units.sh).
-‡ A streambox runs jasper-web-streambox and its socket instead of jasper-web (no port 8774).
+‡ A streambox runs the same unit and socket; it serves no page on port 8774 (`/wake`).
 
 Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy/nginx-jasper.conf), [`nginx-jasper-streambox.conf`](../deploy/nginx-jasper-streambox.conf)) is the front door.
 
@@ -72,12 +68,8 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-wifi-scan-repair.service`](../deploy/systemd/jasper-wifi-scan-repair.service) | on demand | Repair Pi 5 Wi-Fi scan suppression |
 | [`jasper-wiim-remote-ce.service`](../deploy/systemd/jasper-wiim-remote-ce.service) | on demand | Reserve BLE time for the WiiM remote mic |
 | [`jasper-xvf-firmware-update.service`](../deploy/systemd/jasper-xvf-firmware-update.service) | on demand | Update XVF3800 mic firmware |
-| [`jasper-bluetooth-web.socket`](../deploy/systemd/jasper-bluetooth-web.socket) | connect to 127.0.0.1:8769 | Starts jasper-bluetooth-web |
-| [`jasper-chat-web.socket`](../deploy/systemd/jasper-chat-web.socket) | connect to 127.0.0.1:8787 | Starts jasper-chat-web |
 | [`jasper-correction-web.socket`](../deploy/systemd/jasper-correction-web.socket) | connect to 127.0.0.1:8770 | Starts jasper-correction-web |
-| [`jasper-system-web.socket`](../deploy/systemd/jasper-system-web.socket) | connect to 127.0.0.1:8772 | Starts jasper-system-web |
-| [`jasper-web-streambox.socket`](../deploy/systemd/jasper-web-streambox.socket) | connect to a wizard port (12 ports) | Starts jasper-web-streambox |
-| [`jasper-web.socket`](../deploy/systemd/jasper-web.socket) | connect to a wizard port (13 ports) | Starts jasper-web |
+| [`jasper-web.socket`](../deploy/systemd/jasper-web.socket) | connect to a wizard port (16 ports) | Starts jasper-web |
 
 Two slices hold memory limits for the audio and mic paths: [`jts-audio.slice`](../deploy/systemd/jts-audio.slice) and [`jts-mic.slice`](../deploy/systemd/jts-mic.slice).
 Drop-ins for third-party units live in `deploy/systemd/<unit>.d/`: `NetworkManager`, `bluealsa`, `bluealsa-aplay`, `bluetooth`, `nginx` and `ssh`.

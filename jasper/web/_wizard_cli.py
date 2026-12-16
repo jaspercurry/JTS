@@ -30,7 +30,6 @@ def run_wizard_cli(
     ] | None = None,
     detail: Callable[[argparse.Namespace], str] | None = None,
     configure: Callable[[], None] = configure_logging,
-    idle_threshold_sec: float = systemd.DEFAULT_IDLE_SHUTDOWN_SEC,
 ) -> int:
     """Run one wizard and release its listener and timer on exit.
 
@@ -51,7 +50,7 @@ def run_wizard_cli(
     # Built before the server so ``start`` can hand ``tracker.hold`` to the
     # handler: background work a request never awaits has to take the busy
     # counter, or the process idle-exits out from under it (issue #1854).
-    tracker = systemd.IdleShutdownTracker(idle_threshold_sec=idle_threshold_sec)
+    tracker = systemd.IdleShutdownTracker()
     kwargs = start(args, tracker) if start is not None else {}
 
     sockets = systemd.adopt_systemd_sockets()

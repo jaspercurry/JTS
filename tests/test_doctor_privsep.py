@@ -332,10 +332,7 @@ _EXPECTED_MANIFEST_UNITS = frozenset(
     {
         "jasper-control",
         "jasper-web",
-        "jasper-chat-web",
         "jasper-correction-web",
-        "jasper-bluetooth-web",
-        "jasper-system-web",
         "jasper-mux",
         "jasper-voice",
         "jasper-input",

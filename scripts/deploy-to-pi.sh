@@ -14,9 +14,8 @@
 #   PI_HOST=192.168.1.42 JASPER_HOSTNAME=jts.local bash scripts/deploy-to-pi.sh
 #   PI_USER=pi PI_HOST=jts.local bash scripts/deploy-to-pi.sh
 #
-# User boundary: PI_USER/custom remote homes are supported here for
-# deploy, but the public beginner path is still username `pi`; some
-# diagnostics/operator scripts outside deploy assume `pi` or `/home/pi`.
+# PI_USER is the SSH login; the checkout lands in its home (~/jts). The
+# beginner path uses username `pi`, but nothing on the speaker runs as it.
 #
 # Skip the install step (just rsync) with:
 #   SKIP_INSTALL=1 bash scripts/deploy-to-pi.sh
@@ -1092,7 +1091,7 @@ echo \"streambox probes failed: control=\$control root=\$root system=\$system so
         echo " answering at http://${HOSTNAME_FOR_INSTALL}/."             >&2
         echo " Diagnose on the Pi:"                                       >&2
         echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe"        >&2
-        echo "   systemctl status nginx jasper-control jasper-web.socket jasper-system-web.socket" >&2
+        echo "   systemctl status nginx jasper-control jasper-web.socket" >&2
         echo "   journalctl -u jasper-control -n 120 --no-pager"          >&2
         echo "─────────────────────────────────────────────────────────────" >&2
         exit 1

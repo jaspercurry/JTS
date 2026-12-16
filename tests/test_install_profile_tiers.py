@@ -251,7 +251,6 @@ _STREAMBOX_TIER_FNS = (
 #: outright falls out of the table, so both directions are red. Their union is
 #: asserted against the table itself, so the pins cannot drift from it either.
 _ON_EVERY_PROFILE = (
-    "build_user",
     "build_swap",
     "service_users",
     "park_build_units",
@@ -298,9 +297,6 @@ _FULL_ONLY_STEPS = ("audio_cues",)
 _REQUIRED_ORDER = (
     ("support_files", "renderers"),
     ("support_files", "systemd_units"),
-    # A host without the 'pi' build user stops at second zero rather than
-    # fifteen minutes into apt.
-    ("build_user", "deps"),
     # The shared-state heal resolves the `jasper` gid and the jasper-web uid,
     # and must land before the unit install restarts jasper-control and runs
     # the reconcilers, which read /var/lib/jasper as group `jasper`.
@@ -384,7 +380,7 @@ def test_every_row_is_well_formed_and_named_by_exactly_one_membership_pin():
     whose `profiles` token is mistyped runs on neither profile; a deleted row
     drops below the floor and out of the pin it was named by."""
     rows = _step_rows()
-    assert len(rows) >= 44, rows
+    assert len(rows) >= 43, rows
     assert {profiles for _, profiles, _, _ in rows} <= {"both", "full", "streambox"}
     assert all(size > 0 for _, _, _, size in rows), rows
 

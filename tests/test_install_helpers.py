@@ -1753,41 +1753,6 @@ def test_pip_toolchain_bootstrap_is_exact_pinned():
     assert 'install --upgrade pip wheel' not in text
 
 
-def _run_require_build_user(tmp_path: Path, getent_rc: int) -> subprocess.CompletedProcess[str]:
-    """Run require_build_user with a stub `getent` ahead of PATH so the
-    test controls whether the build user 'exists'."""
-    bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
-    stub = bindir / "getent"
-    stub.write_text(f"#!/usr/bin/env bash\nexit {getent_rc}\n", encoding="utf-8")
-    stub.chmod(0o755)
-    script = (
-        f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
-        f"export PATH={shlex.quote(str(bindir))}:$PATH && "
-        "require_build_user"
-    )
-    return run_bash(
-        ["-c", script],
-        timeout=5,
-    )
-
-
-def test_require_build_user_passes_when_user_exists(tmp_path):
-    result = _run_require_build_user(tmp_path, getent_rc=0)
-    assert result.returncode == 0, result.stderr
-
-
-def test_require_build_user_fails_fast_with_remediation(tmp_path):
-    """Missing 'pi' must fail with an actionable message — this runs
-    before any host mutation so a custom-user host stops at second zero
-    instead of 15 minutes in, mid-apt."""
-    result = _run_require_build_user(tmp_path, getent_rc=2)
-    assert result.returncode != 0
-    assert "build user 'pi' does not exist" in result.stderr
-    assert "adduser" in result.stderr
-    assert "before any packages or services were modified" in result.stderr
-
-
 @pytest.mark.parametrize("exported", [True, False])
 def test_install_stops_without_the_exported_requirements(tmp_path, exported):
     """A direct install.sh run with no uv.lock export from deploy-to-pi.sh
@@ -2257,7 +2222,7 @@ def test_low_memory_build_parks_runtime_units_before_python_and_rust_builds():
     )
     assert "park_low_memory_build_units" in systemd_units
     assert "jasper-control.service" in systemd_units
-    assert "jasper-system-web.service" in systemd_units
+    assert "jasper-web.service" in systemd_units
     assert "jasper-fanin.service" in systemd_units
 
 
@@ -2656,7 +2621,7 @@ def test_aborted_install_restores_units_from_both_park_phases(tmp_path):
         "jasper-fanin.service",
         "jasper-camilla.service",
         "jasper-control.service",
-        "jasper-system-web.service",
+        "jasper-web.service",
     ]
     run = _run_park_cycle(
         tmp_path,
@@ -2804,10 +2769,10 @@ def test_unpark_skips_a_unit_this_install_turned_off(tmp_path, verb, state):
         tmp_path,
         active=[
             "librespot.service",
-            "jasper-system-web.service",
+            "jasper-web.service",
             "jasper-control.service",
         ],
-        enablement={"jasper-system-web.service": "static"},
+        enablement={"jasper-web.service": "static"},
         scenario=f"systemctl {verb} librespot.service; mark_trap; exit 1",
     )
 
@@ -2816,7 +2781,7 @@ def test_unpark_skips_a_unit_this_install_turned_off(tmp_path, verb, state):
     assert "librespot.service" not in run.active
     assert f"state={state}" in run.syslog, run.syslog
     # `static` is not a deliberate-off state.
-    assert "jasper-system-web.service" in run.active
+    assert "jasper-web.service" in run.active
     assert "jasper-control.service" in run.active
 
 

@@ -174,7 +174,7 @@ def test_render_script_rejects_empty_env_value(tmp_path):
 
 
 def test_render_script_publishes_world_readable_asound(tmp_path):
-    """Non-root renderers (shairport-sync, librespot as `pi`) must be able to
+    """Non-root renderers (shairport-sync, librespot as `librespot`) must be able to
     read the published config to resolve its user-space PCM names.
     """
     template_path = tmp_path / "asound.template"

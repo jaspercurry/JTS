@@ -8,10 +8,10 @@
 # tarball at /tmp/jasper-bundle-<TS>.tar.gz, ready to scp off-device.
 #
 # Usage on the Pi:
-#   sudo bash /home/pi/jts/scripts/pi-bundle.sh
+#   sudo bash ~/jts/scripts/pi-bundle.sh
 #
 # Then from your laptop:
-#   scp pi@jts.local:/tmp/jasper-bundle-*.tar.gz ./logs/
+#   scp <PI_USER>@jts.local:/tmp/jasper-bundle-*.tar.gz ./logs/
 set -euo pipefail
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)

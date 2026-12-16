@@ -284,7 +284,7 @@ def upstream_control():
 
 @pytest.fixture
 def dashboard_server(upstream_control):
-    """Stand up jasper-system-web pointing at the fake control."""
+    """Stand up the /system/ server pointing at the fake control."""
     base, received, responses = upstream_control
     handler = system_setup._make_handler(control_base=base)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)

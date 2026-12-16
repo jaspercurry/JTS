@@ -165,34 +165,9 @@ require_root() {
     fi
 }
 
-# The user the Rust daemon builds run as. build_install_jasper_* helpers
-# chown their cargo cache dirs to this user
-# and `sudo -u` the builds — the appliance-standard account, NOT the
-# laptop-side PI_USER deploy transport setting (custom appliance users
-# are out of scope).
-BUILD_USER="pi"
-
-require_build_user() {
-    # Fail fast, BEFORE any host mutation: the Rust builds that chown to and
-    # `sudo -u` this user run only after apt and the renderer stack have
-    # already mutated the host.
-    if getent passwd "${BUILD_USER}" >/dev/null 2>&1; then
-        return 0
-    fi
-    cat >&2 <<EOF
-ERROR: required build user '${BUILD_USER}' does not exist on this host.
-
-install.sh builds the Rust audio daemons (jasper-fanin and jasper-outputd)
-as the appliance-standard '${BUILD_USER}' user. Custom appliance
-users are not supported (PI_USER only covers the deploy/onboarding
-transport). Create the user, then re-run the install:
-
-    sudo adduser --disabled-password --gecos "" ${BUILD_USER}
-
-Failing now, before any packages or services were modified.
-EOF
-    return 1
-}
+# The system user the Rust and C builds run as (created by
+# create_jasper_service_users; its home holds the cargo registry cache).
+BUILD_USER="jasper-build"
 
 install_run_bounded() {
     local seconds="$1" status=0
@@ -208,7 +183,6 @@ install_run_bounded() {
 # `profiles` is full, streambox or both. main() runs every matching row and
 # --dry-run renders every matching row, so the plan cannot drift from the run.
 INSTALL_STEPS=(
-    "build_user|both|require_build_user|require the 'pi' build user the Rust builds run as"
     "build_swap|both|setup_build_swap_if_needed|add temporary high-priority build swap on a low-RAM host"
     "service_users|both|create_jasper_service_users|create the jasper group and the non-root service users"
     "park_build_units|both|park_low_memory_build_units|park audio/runtime daemons before the Rust builds"
