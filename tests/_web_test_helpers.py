@@ -221,13 +221,13 @@ def assert_verify_uses_constant_time_compare(monkeypatch, tmp_path, module, file
     path = tmp_path / "secret"
     path.write_text(secret)
     monkeypatch.setattr(module, file_attr, str(path))
-    calls: list[tuple[str, str]] = []
+    calls: list[tuple[bytes, bytes]] = []
     real = hmac.compare_digest
     monkeypatch.setattr(
         hmac, "compare_digest", lambda a, b: calls.append((a, b)) or real(a, b)
     )
     assert module.verify("wrong") is False
-    assert calls == [("wrong", secret)]
+    assert calls == [(b"wrong", secret.encode())]
 
 
 _SOUND_JS_DIR = (

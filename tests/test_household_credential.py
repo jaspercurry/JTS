@@ -7,6 +7,8 @@ from __future__ import annotations
 import os
 import stat
 
+import pytest
+
 from jasper.multiroom import household_credential as hc
 from tests._web_test_helpers import assert_verify_uses_constant_time_compare
 
@@ -49,6 +51,27 @@ def test_verify_requires_exact_match_when_present(monkeypatch, tmp_path):
     assert hc.verify("wrong") is False
     assert hc.verify(None) is False
     assert hc.verify("") is False
+
+
+@pytest.mark.parametrize(
+    ("raw", "provided", "verdict", "paired"),
+    [
+        (b"s3cret\n", "w\u00e4ng", False, True),
+        (b"s3cret\n", "s3cret", True, True),
+        ("p\u00e4ss\n".encode(), "p\u00e4ss", True, True),
+        ("p\u00e4ss\n".encode(), "wrong", False, True),
+        (b"\xff\xfe\x80\n", "anything", True, False),  # undecodable = unreadable
+    ],
+)
+def test_verify_answers_for_non_ascii_and_undecodable(
+    monkeypatch, tmp_path, raw, provided, verdict, paired
+):
+    path = tmp_path / "household_secret"
+    path.write_bytes(raw)
+    monkeypatch.setattr(hc, "SECRET_FILE", str(path))
+    assert hc.verify(provided) is verdict
+    assert hc.is_paired() is paired
+    assert (hc.current() == "") is not paired
 
 
 def test_verify_uses_constant_time_compare(monkeypatch, tmp_path):
