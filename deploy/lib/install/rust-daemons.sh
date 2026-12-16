@@ -137,7 +137,7 @@ build_install_rust_daemon() {
     fi
 
     mkdir -p "$(dirname "${bin_dest}")"
-    install -m 0755 -o root -g root "${built_bin}" "${bin_dest}"
+    install_file_atomic -m 0755 -o root -g root "${built_bin}" "${bin_dest}"
     echo "  -> installed ${bin_dest} ($(du -h "${bin_dest}" | cut -f1))"
 }
 

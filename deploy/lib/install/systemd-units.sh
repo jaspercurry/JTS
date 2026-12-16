@@ -56,12 +56,33 @@ PYTHON
     read -r FANIN_COUPLING_PASS_BOUND_SEC SOURCE_INTENT_PASS_BOUND_SEC <<< "${bounds}"
 }
 
+# `install [options] SRC DST` that a power cut cannot leave empty or partial:
+# systemd reads a zero-length unit file as masked (#6462). The staged name
+# beside DST starts with a dot and ends in no unit, `.conf` or `.rules`
+# suffix, so systemd, udev, nginx, kmod, tmpfiles and the alsa-lib conf.d
+# hook skip a copy a killed run leaves; the next run overwrites it. Inside a
+# unit transaction DST is snapshotted first.
+install_file_atomic() {
+    local destination="${!#}"
+    local staged="${destination%/*}/.${destination##*/}.jts-new"
+    if [[ -n "${install_transaction_dir:-}" ]]; then
+        _snapshot_unit_install_destination "${destination}"
+    fi
+    if command install "${@:1:$#-1}" "${staged}" \
+            && sync -- "${staged}" \
+            && mv -f -- "${staged}" "${destination}"; then
+        return 0
+    fi
+    rm -f -- "${staged}"
+    return 1
+}
+
 # Rows use "<mode> <source relative to REPO_DIR> <destination>".
 _install_file_rows() {
     local row mode src dst
     for row in "$@"; do
         read -r mode src dst <<<"${row}"
-        install -m "${mode}" "${REPO_DIR}/${src}" "${dst}"
+        install_file_atomic -m "${mode}" "${REPO_DIR}/${src}" "${dst}"
     done
 }
 
@@ -119,7 +140,7 @@ install_local_audio_graph_unit_files() {
         "${SYSTEMD_DIR}"
     # The guards below are a coupled runtime set. Do not continue to overwrite
     # either consumer when its required library could not be staged.
-    if ! install -m 0644 \
+    if ! install_file_atomic -m 0644 \
             "${REPO_DIR}/deploy/lib/jasper-camilla-guard-common.sh" \
             /usr/local/lib/jasper/jasper-camilla-guard-common.sh; then
         echo "  ERROR: failed to install Camilla guard common library" >&2
@@ -169,19 +190,15 @@ _snapshot_unit_install_destination() {
 }
 
 _transactional_unit_install() {
-    # Directory creation is harmless to retain on rollback. Every file
-    # promotion is snapshotted exactly once before the ordinary atomic
-    # `install` replacement, including installs performed by nested helpers.
-    local arg destination
+    # Directory creation is harmless to retain on rollback.
+    local arg
     for arg in "$@"; do
         if [[ "${arg}" == "-d" ]]; then
             command install "$@"
             return
         fi
     done
-    destination="${!#}"
-    _snapshot_unit_install_destination "${destination}"
-    command install "$@"
+    install_file_atomic "$@"
 }
 
 _rollback_unit_install_transaction() {
@@ -1226,7 +1243,6 @@ reconcile_aec_state() {
     # enabled; the UI must record an explicit household choice first.
     jasper_env_file_seed_absent "${STATE_DIR}/usb_mic.env" 0644 0770 \
         JASPER_USB_MIC=disabled JASPER_USB_MIC_LEG=primary
-    # aec_mode.env has one BASH writer: ensure_mode_file in the run below.
     local aec_bridge_marker="/run/jasper-aec-reconcile/aec-bridge-ready"
     systemctl enable jasper-aec-reconcile.service
     if ! install_run_bounded 215 -- /usr/local/sbin/jasper-aec-reconcile --reason install; then

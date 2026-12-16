@@ -40,7 +40,7 @@ install_snd_aloop_options() {
     local installed=/etc/modprobe.d/snd-aloop.conf
     local changed=0 module_busy=0 sysfs="$1"
     cmp -s "${shipped}" "${installed}" || changed=1
-    install -m 0644 "${shipped}" "${installed}"
+    install_file_atomic -m 0644 "${shipped}" "${installed}"
     if [[ -d "${sysfs}" ]] && ! rmmod snd_aloop 2>/dev/null; then
         module_busy=1
     fi
@@ -56,7 +56,7 @@ install_snd_aloop_options() {
 
 install_alsa() {
     install -d -m 0755 /etc/modules-load.d /etc/alsa/conf.d /etc/modprobe.d
-    install -m 0644 \
+    install_file_atomic -m 0644 \
         "${REPO_DIR}/deploy/modules-load.d/snd-aloop.conf" \
         /etc/modules-load.d/snd-aloop.conf
     install_snd_aloop_options /sys/module/snd_aloop
@@ -76,7 +76,7 @@ install_alsa() {
     fi
     install -d -m 0755 "${ENV_DIR}"
     ensure_state_dir
-    install -m 0755 \
+    install_file_atomic -m 0755 \
         "${REPO_DIR}/deploy/bin/jasper-render-asound-conf" \
         /usr/local/sbin/jasper-render-asound-conf
     if [[ ! -e "${STATE_DIR}/audio_quality.env" ]]; then
@@ -86,7 +86,7 @@ install_alsa() {
     fi
     # 2775 root:jasper (setgid): jasper-control renders here; o+rx stays so non-root renderers can read the /etc/asound.conf symlink.
     install -d -m 2775 -o root -g jasper /var/lib/jasper-asound
-    install -m 0644 \
+    install_file_atomic -m 0644 \
         "${REPO_DIR}/deploy/alsa/asoundrc.jasper" \
         "${ENV_DIR}/asoundrc.jasper.source"
     jasper_asound_render_template \

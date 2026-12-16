@@ -287,8 +287,8 @@ class Reconcile:
     def direct(self) -> None:
         # No echo cancel: the alignment record already published says why (ADR-0450).
         self.log(f"event=aec_reconcile.direct_mic_selected reason=no_chip_aec mic={self.aec_mic}")
-        self.stop_aec()
         self.publish({"JASPER_MIC_DEVICE": self.aec_mic})
+        self.stop_aec()
         self.restart_voice()
 
     def activate_chip(self) -> None:
@@ -306,6 +306,21 @@ class Reconcile:
         self.alignment("checking")
         self.mark_absent("chip_aec_validating", "validating commissioned chip-AEC alignment")
         self.stop("jasper-voice.service", "jasper-aec-bridge.service")
+        try:
+            self.chip_lane()
+        except Exception:  # noqa: BLE001 - re-raised below
+            # Never end under the validating marker; start voice only once its
+            # env names the mic, not the unfed bridge socket (non-negotiable 6,
+            # ADR-0340).
+            _unlink(self.absent_marker)
+            voice = "stopped"
+            if self.values.get("JASPER_MIC_DEVICE") == self.aec_mic:
+                self.system("enable", "jasper-voice.service")
+                voice = "restarted" if self.restart("jasper-voice.service", no_block=True) else "restart_failed"
+            self.log(f"event=aec_reconcile.chip_lane_failed voice={voice} mic={self.values.get('JASPER_MIC_DEVICE', '')}")
+            raise
+
+    def chip_lane(self) -> None:
         self.write_legs("1")
         if not self.outputd_restart(strict=True):
             self.fault("reference_producer_down")

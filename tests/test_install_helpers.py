@@ -1123,6 +1123,172 @@ def test_mic_device_candidates_is_never_seeded_in_env_example():
 _SYSTEMD_UNITS_LIB = _INSTALL_LIB_DIR / "systemd-units.sh"
 
 
+def test_an_installed_file_is_old_or_new_after_a_kill_before_the_rename(tmp_path):
+    """systemd reads a zero-length unit as masked (#6462): a run killed after
+    the staged copy keeps the old bytes, the staged copy is a name systemd,
+    udev and nginx skip, and the next run replaces both."""
+    source = tmp_path / "new.service"
+    source.write_text("new generation\n", encoding="utf-8")
+    destination_dir = tmp_path / "systemd"
+    destination_dir.mkdir()
+    destination = destination_dir / "jasper-x.service"
+    destination.write_text("old generation\n", encoding="utf-8")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "mv").write_text('#!/usr/bin/env bash\nkill -KILL "$PPID"\n', encoding="utf-8")
+    (bindir / "mv").chmod(0o755)
+    write = (
+        f"source {shlex.quote(str(_SYSTEMD_UNITS_LIB))}; "
+        f"install_file_atomic -m 0640 {shlex.quote(str(source))} "
+        f"{shlex.quote(str(destination))}"
+    )
+
+    killed = run_bash(["-c", f"export PATH={shlex.quote(str(bindir))}:$PATH; {write}"], timeout=15)
+
+    assert killed.returncode != 0
+    assert destination.read_text(encoding="utf-8") == "old generation\n"
+    [leftover] = [p for p in destination_dir.iterdir() if p != destination]
+    assert leftover.name.startswith(".")
+    assert not leftover.name.endswith((".service", ".conf", ".rules"))
+
+    done = run_bash(["-c", write], timeout=15)
+
+    assert done.returncode == 0, done.stderr
+    assert destination.read_text(encoding="utf-8") == "new generation\n"
+    assert destination.stat().st_mode & 0o777 == 0o640
+    assert list(destination_dir.iterdir()) == [destination]
+
+
+_RUST_DAEMON_SITE = """
+FANIN_BIN="$ROOT/opt/jasper/bin/jasper-fanin"
+JASPER_RUST_LOW_MEMORY_BUILD=0
+chown() { :; }
+stage_rust_crate() { :; }
+run_contained_build() {
+    mkdir -p "$cache_dir/target/release"
+    printf 'new\\n' > "$cache_dir/target/release/$name"
+    chmod 0755 "$cache_dir/target/release/$name"
+}
+build_install_rust_daemon jasper-fanin "$ROOT/cache"
+"""
+_RING_IOPLUG_SITE = """
+chown() { :; }
+rsync() { :; }
+run_contained_build() { printf 'new\\n' > "$cache_dir/$JTS_RING_IOPLUG_SO"; }
+build_install_jts_ring_ioplug
+"""
+_RING_CONF_SITE = """
+systemd-tmpfiles() { :; }
+install_jts_ring_conf_assets
+"""
+_ALSA_SITE = """
+ENV_DIR="$ROOT/etc/jasper"
+STATE_DIR="$ROOT/var/lib/jasper"
+rmmod() { :; }
+modprobe() { :; }
+_set_reboot_required_reason() { :; }
+select_audio_hardware_roles() { :; }
+ensure_state_dir() { :; }
+jasper_env_file_set() { :; }
+jasper_asound_render_template() { :; }
+install_alsa
+"""
+
+
+_CAMILLA_SITE = """
+CAMILLA_DIR="$ROOT/opt/camilladsp"
+CAMILLA_CONF="$ROOT/etc/camilladsp"
+CAMILLA_VERSION=v0 CAMILLA_TARBALL=c.tar.gz CAMILLA_URL=unused CAMILLA_SHA256=0
+ensure_state_dir() { :; }
+curl() { : > "${@: -2:1}"; }
+sha256sum() { cat > /dev/null; }
+tar() { printf 'new\\n' > "${@: -2:1}/camilladsp"; }
+install_camilladsp
+"""
+_AUDIO_PATH_SITES = [
+    ("rust-daemons.sh", _RUST_DAEMON_SITE, "opt/jasper/bin/jasper-fanin", 0o755),
+    ("ring-platform.sh", _RING_IOPLUG_SITE, "plugins/libasound_module_pcm_jts_ring.so", 0o644),
+    ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/60-jts-ring.conf", 0o644),
+    ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/62-jts-ring-grouping.conf", 0o644),
+    ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/63-jts-ring-dac-content.conf", 0o644),
+    ("ring-platform.sh", _RING_CONF_SITE, "etc/tmpfiles.d/jts-ring.conf", 0o644),
+    ("alsa.sh", _ALSA_SITE, "etc/modules-load.d/snd-aloop.conf", 0o644),
+    ("alsa.sh", _ALSA_SITE, "etc/modprobe.d/snd-aloop.conf", 0o644),
+    ("alsa.sh", _ALSA_SITE, "usr/local/sbin/jasper-render-asound-conf", 0o755),
+    ("alsa.sh", _ALSA_SITE, "etc/jasper/asoundrc.jasper.source", 0o644),
+    ("dsp-runtime.sh", _CAMILLA_SITE, "opt/camilladsp/camilladsp", 0o755),
+]
+
+
+@pytest.mark.parametrize(
+    ("lib", "site", "destination", "mode"),
+    _AUDIO_PATH_SITES,
+    ids=[row[2] for row in _AUDIO_PATH_SITES],
+)
+def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
+    tmp_path, lib, site, destination, mode
+):
+    """The binaries, ring plugin and ALSA/kmod/tmpfiles files the audio path
+    starts from are promoted by flush and rename (#6462): a run that dies
+    before the rename leaves the old file whole, not executable and with no
+    staged copy; a good run leaves the mode that non-root renderers need."""
+    root = tmp_path / "root"
+    target = root / destination
+    for directory in (target.parent, root / "usr/local/sbin"):
+        directory.mkdir(parents=True, exist_ok=True)
+    target.write_text("old generation\n", encoding="utf-8")
+    target.chmod(0o600)
+    text = re.sub(
+        "/(etc|usr/local|var)/",
+        lambda m: f"{root}{m.group(0)}",
+        (_INSTALL_LIB_DIR / lib).read_text(encoding="utf-8"),
+    )
+    rooted_lib = tmp_path / lib
+    rooted_lib.write_text(text, encoding="utf-8")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fault = tmp_path / "fault"
+    stubs = {
+        "install": (
+            'args=(); while (( $# )); do\n'
+            '  case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac\n'
+            f'done; exec {shlex.quote(shutil.which("install") or "/usr/bin/install")} "${{args[@]}}"\n'
+        ),
+        "mv": (
+            f'if [[ -n "${{JTS_FAIL_RENAME:-}}" && "${{!#}}" == {shlex.quote(str(target))} ]]; then\n'
+            f'  : > {shlex.quote(str(fault))}; exit 1\nfi\n'
+            f'exec {shlex.quote(shutil.which("mv") or "/bin/mv")} "$@"\n'
+        ),
+    }
+    for name, body in stubs.items():
+        (bindir / name).write_text(f"#!/usr/bin/env bash\n{body}", encoding="utf-8")
+        (bindir / name).chmod(0o755)
+    script = (
+        f"set -euo pipefail\nexport PATH={shlex.quote(str(bindir))}:$PATH\n"
+        f"ROOT={shlex.quote(str(root))}\nREPO_DIR={shlex.quote(str(REPO_ROOT))}\n"
+        f"export JTS_RING_ALSA_PLUGIN_DIR=\"$ROOT/plugins\"\n"
+        f"export JTS_RING_IOPLUG_PROVENANCE=\"$ROOT/provenance\"\n"
+        f"SYSTEMD_DIR=\"$ROOT/systemd\"\nBUILD_USER=nobody\n"
+        f"source {shlex.quote(str(_SYSTEMD_UNITS_LIB))}\n"
+        f"source {shlex.quote(str(rooted_lib))}\n{site}"
+    )
+
+    failed = run_bash(["-c", f"export JTS_FAIL_RENAME=1\n{script}"], timeout=30)
+
+    assert failed.returncode != 0
+    assert fault.exists(), failed.stderr
+    assert target.read_text(encoding="utf-8") == "old generation\n"
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert not [p.name for p in target.parent.iterdir() if p.name.startswith(".")]
+
+    # Later steps of the same function may stop the run; only this
+    # destination is judged.
+    run_bash(["-c", script], timeout=30)
+
+    assert target.read_text(encoding="utf-8") != "old generation\n"
+    assert target.stat().st_mode & 0o777 == mode
+
+
 def test_outputd_readiness_restart_clears_prior_attempts_or_refuses(tmp_path):
     """The direct readiness restart starts with a fresh counter; if the reset
     fails, the installer does not spend another start attempt."""
