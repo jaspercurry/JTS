@@ -66,9 +66,9 @@ from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
+from ..control.service_restart import RestartOutcome, restart_systemd_units
 from ._common import (
     RESTART_CLAUSE,
-    RestartOutcome,
     SECRET_ENV_MODE,
     access_log_line,
     begin_request,
@@ -77,7 +77,6 @@ from ._common import (
     dispatch_post,
     flash_error,
     form_guarded,
-    restart_systemd_units,
     send_html_response,
     send_json_response,
     send_see_other,

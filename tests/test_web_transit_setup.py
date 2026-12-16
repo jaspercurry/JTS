@@ -20,7 +20,8 @@ import pytest
 from jasper.platform import atomic_io
 from jasper.tools.location_state import parse_home_location
 from jasper.web import transit_page, transit_setup
-from jasper.web._common import RESTART_CLAUSE, RestartOutcome
+from jasper.control.service_restart import RestartOutcome
+from jasper.web._common import RESTART_CLAUSE
 
 from ._web_test_helpers import assert_canonical_page, make_real_handler
 

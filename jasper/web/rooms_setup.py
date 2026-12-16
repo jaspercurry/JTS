@@ -44,13 +44,13 @@ from ..peering import config as peering_config
 from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import locked_transform_env_file
 from ..multiroom import peers as rooms_peers
+from ..control.service_restart import restart_systemd_units
 from ._common import (
     begin_request,
     dispatch_get,
     dispatch_post,
     local_web_host,
     read_json_body,
-    restart_systemd_units,
     send_html_response,
     send_json_response,
 )

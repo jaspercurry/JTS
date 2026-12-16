@@ -25,7 +25,8 @@ from jasper.platform import atomic_io, env_file
 from jasper.voice import catalog
 from jasper.voice import model_discovery
 from jasper.web import _common, voice_cost_page, voice_costs, voice_settings, voice_setup
-from jasper.web._common import RESTART_CLAUSE, RestartOutcome
+from jasper.control.service_restart import RestartOutcome
+from jasper.web._common import RESTART_CLAUSE
 
 
 # ---------- Save logic -----------------------------------------------------

@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 import pytest
 
 from jasper.web import home_assistant_setup as ha
-from jasper.web._common import RestartOutcome
+from jasper.control.service_restart import RestartOutcome
 from tests._log_events import leaked_lines
 from tests._web_test_helpers import assert_canonical_page, make_real_handler
 

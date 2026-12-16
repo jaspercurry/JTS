@@ -25,7 +25,7 @@ from jasper.tools.tool_state import (
     write_tool_state,
 )
 from jasper.web import tools_setup
-from jasper.web._common import RestartOutcome
+from jasper.control.service_restart import RestartOutcome
 from tests._log_events import event_records
 from tests.systemd_unit_helpers import seconds_for, value_for
 from tests._web_test_helpers import assert_canonical_page, make_real_handler

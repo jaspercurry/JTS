@@ -42,9 +42,9 @@ from ..net import mdns
 from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
+from ..control.service_restart import RestartOutcome
 from ._common import (
     RESTART_CLAUSE,
-    RestartOutcome,
     RouteTable,
     begin_request,
     csrf_field_html,

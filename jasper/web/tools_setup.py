@@ -50,8 +50,8 @@ from ..tools.tool_prompt_overrides import DEFAULT_PATH as PROMPT_OVERRIDES_FILE
 from ..tools.tool_prompt_overrides import read_prompt_overrides, write_prompt_overrides
 from ..tools.tool_catalog_view import DEFAULT_CATALOG_PATH, catalog_view
 from ..tools.tool_state import read_tool_state, write_tool_state
+from ..control.service_restart import RestartOutcome
 from ._common import (
-    RestartOutcome,
     RouteTable,
     begin_request,
     dispatch_get,

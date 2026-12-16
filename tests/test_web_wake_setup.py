@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from jasper.web import _common, chrome, wake_setup
-from jasper.web._common import RestartOutcome
+from jasper.control.service_restart import RestartOutcome
 
 
 def _bundled_entry():
