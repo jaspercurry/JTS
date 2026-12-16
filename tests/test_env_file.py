@@ -127,15 +127,19 @@ def test_delete_env_file_is_idempotent(tmp_path):
     assert not path.exists()
     env_file.delete_env_file(str(path))
     assert not path.exists()
+    env_file.delete_env_file("")
 
 
-def test_delete_env_file_raises_when_the_file_stays(tmp_path, monkeypatch):
+def test_delete_env_file_raises_when_the_file_stays(tmp_path, monkeypatch, caplog):
     path = tmp_path / "kept.env"
     atomic_io.write_env_file(str(path), {"A": "1"})
     monkeypatch.setattr(env_file.os, "unlink", _raise_permission_error)
     with pytest.raises(PermissionError):
         env_file.delete_env_file(str(path))
     assert path.exists()
+    [record] = caplog.records
+    assert record.jasper_event == "env_file.delete_failed"
+    assert path.name not in record.getMessage()
 
 
 def _raise_permission_error(*_args, **_kwargs):
