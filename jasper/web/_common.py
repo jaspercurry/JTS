@@ -84,10 +84,8 @@ from ..control.service_restart import (
 )
 from ..platform import control_client as control
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
-from ..local_sources.markers import local_sources_allowed
 from jasper.platform.log_event import log_event
 from ..grouping import config as grouping_config, effective_role
-from ..grouping.config import LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER
 from jasper.platform.secret_redaction import redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -158,28 +156,6 @@ def value_for_env(
 #     what narrows those secrets away from jasper-mux/-control/-input.
 # Files only one daemon reads keep the 0o600 default.
 SECRET_ENV_MODE = 0o640
-
-
-def bonded_follower_park_reason() -> str:
-    """Bounded presentation reason local sources (and Bluetooth) are parked,
-    or "" when not parked.
-
-    One of two values: ``"bonded_follower"`` (this speaker is an active
-    bonded follower — the pair-member case UI copy already names) or
-    ``"role_transition_in_progress"`` (any other reconciler-reported reason,
-    collapsed so callers never have to branch on — or leak to a client —
-    the reconciler's own internal `blocked_reason` vocabulary).
-
-    A presentation mapping over the reconciler-facing verdict
-    (:func:`jasper.local_sources.markers.local_sources_allowed`), which
-    honours a prior reconciler deny when the grouping config cannot be read.
-    """
-    allowed, reason = local_sources_allowed()
-    if allowed:
-        return ""
-    if reason == LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER:
-        return reason
-    return "role_transition_in_progress"
 
 
 def bonded_follower_leader_addr() -> str:

@@ -21,10 +21,12 @@ import pytest
 
 
 from jasper.local_sources import source_intent
+from jasper.local_sources.bluetooth_availability import BluetoothAvailability
 from jasper.platform.json_fields import sha256_text
 from jasper.local_sources import reconcile as source_reconcile
 from jasper.bluetooth.models import BluetoothActionResult, adapter_not_ready_result
 from jasper.bluetooth import engine_loop
+from jasper.local_sources import status as source_status
 from jasper.web import bluetooth_setup
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_until_sync
 from tests._log_events import event_records
@@ -48,8 +50,8 @@ def _availability(
     hard_blocked: bool = False,
     error: str = "",
     missing_units: tuple[str, ...] = (),
-) -> bluetooth_setup.BluetoothAvailability:
-    return bluetooth_setup.BluetoothAvailability(
+) -> BluetoothAvailability:
+    return BluetoothAvailability(
         available=available,
         radio_present=radio_present,
         any_soft_blocked=any_soft_blocked,
@@ -79,18 +81,18 @@ def _hardware_free_availability_and_pair_cleanup(monkeypatch):
     # Every requested unit loaded (installed) but not active by default --
     # the same fail-soft answer real systemctl gives in a container with no
     # systemd. probe_bluetooth_availability is separately stubbed below and
-    # ignores its unit_available callback, so only "active" (feeding
-    # _effective_bluetooth_state's per-unit dict) matters for most tests.
-    monkeypatch.setattr(
-        bluetooth_setup,
-        "read_unit_states",
-        lambda units, **_kwargs: {
+    # ignores its unit_available callback, so only "active" matters for most
+    # tests.
+    def installed_inactive(units, **_kwargs):
+        return {
             unit: {"load_state": "loaded", "active_state": "inactive"}
             for unit in units
-        },
-    )
+        }
+
+    monkeypatch.setattr(bluetooth_setup, "read_unit_states", installed_inactive)
+    monkeypatch.setattr(source_status, "read_unit_states", installed_inactive)
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(),
     )
@@ -1356,7 +1358,7 @@ def test_post_preamble_preserves_route_outcomes(monkeypatch, caplog, path, body,
     monkeypatch.setattr(bluetooth_setup, "_start_pair_stream", pair_start)
     monkeypatch.setattr(bluetooth_setup, "request_source_intent", request_intent)
     monkeypatch.setattr(bluetooth_setup, "source_intent_enabled", intent)
-    monkeypatch.setattr(bluetooth_setup, "probe_bluetooth_availability", availability)
+    monkeypatch.setattr(source_status, "probe_bluetooth_availability", availability)
     monkeypatch.setattr(bluetooth_setup, "set_discoverable", mock.AsyncMock())
     if condition == "action_error":
         failure = RuntimeError("action failed")
@@ -1525,7 +1527,7 @@ def test_power_route_reports_success_when_only_a_SIBLING_source_failed(
     )
     monkeypatch.setattr(bluetooth_setup, "bonded_follower_active", lambda: False)
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(),
     )
@@ -1616,7 +1618,7 @@ def test_get_state_exposes_desired_and_effective_source_state(
         },
     )
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(
             any_soft_blocked=not desired,
@@ -1768,7 +1770,7 @@ def test_get_state_preserves_desired_intent_when_adapter_read_fails(
         },
     )
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(
             any_soft_blocked=not desired,
@@ -1829,8 +1831,14 @@ def test_state_reports_parked_without_rewriting_desired(monkeypatch, park_reason
     assert payload["parkReason"] == park_reason
 
 
-@pytest.mark.parametrize("desired", (False, True))
-def test_state_preserves_desired_while_adapter_is_unavailable(monkeypatch, desired):
+# Off with no adapter is judged like every source: unavailable blocks On only,
+# and an Off radio that is not RF-killed is still a degraded Off.
+@pytest.mark.parametrize(
+    ("desired", "effective"), ((False, "degraded"), (True, "unavailable")),
+)
+def test_state_preserves_desired_while_adapter_is_unavailable(
+    monkeypatch, desired, effective,
+):
     fake = _FakeDispatcher()
 
     async def read_adapter_state():
@@ -1847,7 +1855,7 @@ def test_state_preserves_desired_while_adapter_is_unavailable(monkeypatch, desir
         bluetooth_setup, "source_intent_enabled", mock.Mock(return_value=desired),
     )
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(
             available=False,
@@ -1860,10 +1868,75 @@ def test_state_preserves_desired_while_adapter_is_unavailable(monkeypatch, desir
     assert status == int(http.HTTPStatus.OK)
     assert state["desired"] is desired
     assert state["available"] is False
-    assert state["effective"] == "unavailable"
+    assert state["effective"] == effective
     assert state["unavailableReason"] == (
         "No Bluetooth adapter was detected on this device."
     )
+
+
+_HARDWARE = {
+    "ready": {},
+    "rf_killed": {"any_soft_blocked": True, "all_soft_blocked": True},
+    "no_adapter": {"available": False, "radio_present": False},
+    "probe_error": {"error": "RF-kill probe failed: boom"},
+}
+
+
+@pytest.mark.parametrize("parked", (False, True))
+@pytest.mark.parametrize("units", ("all_active", "none_active", "unreadable"))
+@pytest.mark.parametrize("hardware", tuple(_HARDWARE))
+@pytest.mark.parametrize("powered", (True, False, None))
+@pytest.mark.parametrize("desired", (True, False))
+def test_bluetooth_page_and_sources_status_give_one_verdict(
+    monkeypatch, desired, powered, hardware, units, parked,
+):
+    """/bluetooth/state and the bluetooth row of /sources/state agree."""
+
+    def read_units(names, **_kwargs):
+        if units == "unreadable":
+            return None
+        state = "active" if units == "all_active" else "inactive"
+        return {name: {"load_state": "loaded", "active_state": state} for name in names}
+
+    async def adapter():
+        if powered is None:
+            raise RuntimeError("BlueZ unavailable")
+        return {"powered": powered, "discoverable": False, "discovering": False}
+
+    async def bt_state():
+        return powered, False
+
+    intents = {source: False for source in bluetooth_setup.Source}
+    intents[bluetooth_setup.Source.BLUETOOTH] = desired
+    allowed = (False, "bonded_follower") if parked else (True, None)
+    monkeypatch.setattr(
+        source_status, "probe_bluetooth_availability",
+        lambda _unit_probe: _availability(**_HARDWARE[hardware]),
+    )
+    monkeypatch.setattr(source_status, "local_sources_allowed", lambda: allowed)
+    monkeypatch.setattr(source_status, "read_source_intents", lambda: intents)
+    monkeypatch.setattr(source_status, "read_unit_states", read_units)
+    monkeypatch.setattr(source_status, "_bt_state", bt_state)
+    monkeypatch.setattr(source_status, "_usbsink_capability", lambda: (True, ""))
+    monkeypatch.setattr(source_status, "uac2_card_present", lambda: False)
+    monkeypatch.setattr(source_status, "read_fanin_status", lambda: {})
+    monkeypatch.setattr(bluetooth_setup, "read_unit_states", read_units)
+    monkeypatch.setattr(bluetooth_setup, "source_intent_enabled", lambda _s: desired)
+    monkeypatch.setattr(bluetooth_setup, "adapter_state", adapter)
+    monkeypatch.setattr(engine_loop, "DISPATCH", _FakeDispatcher())
+
+    row = source_status.read_source_status()["bluetooth"]
+    page, status = bluetooth_setup._bluetooth_state_snapshot()
+
+    def reasons(payload):
+        return set(payload.get("degradedReason", "").split("; ")) - {""}
+
+    assert status == int(http.HTTPStatus.OK)
+    assert (page["effective"], page["available"]) == (row["effective"], row["available"])
+    assert page.get("unavailableReason") == row.get("unavailableReason")
+    # Under `unavailable` each surface keeps its own degradedReason carrying rule.
+    if row["effective"] != "unavailable":
+        assert reasons(page) == reasons(row)
 
 
 def test_parked_state_takes_precedence_over_unavailable_hardware(monkeypatch):
@@ -1881,7 +1954,7 @@ def test_parked_state_takes_precedence_over_unavailable_hardware(monkeypatch):
         bluetooth_setup, "bonded_follower_park_reason", lambda: "bonded_follower",
     )
     monkeypatch.setattr(
-        bluetooth_setup,
+        source_status,
         "probe_bluetooth_availability",
         lambda _unit_probe: _availability(available=False, radio_present=False),
     )
