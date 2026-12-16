@@ -646,8 +646,8 @@ def _park(code: int, reason: str, detail: str) -> int:
     )
     if code == os.EX_NOINPUT:
         return code
-    from ..cues.park import play_park_cue  # lazy: config-fault cue stack is not needed by the steady-state bridge
-    from ..cues.registry import VOICE_ASSETS_MISSING_CUE_SLUG  # lazy: config-fault cue stack is not needed by the steady-state bridge
+    from ..voice.cues.park import play_park_cue  # lazy: config-fault cue stack is not needed by the steady-state bridge
+    from ..voice.cues.registry import VOICE_ASSETS_MISSING_CUE_SLUG  # lazy: config-fault cue stack is not needed by the steady-state bridge
 
     slug = VOICE_ASSETS_MISSING_CUE_SLUG
     result = play_park_cue(slug, logger=logger)

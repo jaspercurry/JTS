@@ -13,9 +13,9 @@ import pytest
 
 from jasper.cli.doctor import cues
 from jasper.cli.doctor._evidence import StatusRead, evidence
-from jasper.cues.factory import build_cue_tts_backend
-from jasper.cues.manager import AudioCueManager
-from jasper.cues.registry import CueDef
+from jasper.voice.cues.factory import build_cue_tts_backend
+from jasper.voice.cues.manager import AudioCueManager
+from jasper.voice.cues.registry import CueDef
 from jasper.platform.control_client import ControlError
 
 from .doctor_test_support import _fresh_cfg

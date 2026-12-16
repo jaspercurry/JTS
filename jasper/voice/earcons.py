@@ -168,7 +168,7 @@ _CHIME_DESCENDING = _Recipe(
 )
 
 # Promoted (not renamed — `_CHIME_ASCENDING` stays this module's own name)
-# for `jasper.cues.generator.ChimeTTSGenerator`, the only consumer outside
+# for `jasper.voice.cues.generator.ChimeTTSGenerator`, the only consumer outside
 # this module: a provider-free cue fallback needs a designed chime with no
 # committed asset and no cloud TTS call (issue #4814), and this is the same
 # ascending-fifth "listening chirp" wake earcon already tuned for the box.
@@ -337,7 +337,7 @@ def _bake(buf: list[float], *, wide: bool) -> bytes:
 
 def render_recipe(recipe: _Recipe, *, wide: bool = False) -> bytes:
     """Render one tone recipe to plain PCM. Public: the one seam a caller
-    outside this module (`jasper.cues.generator.ChimeTTSGenerator`, issue
+    outside this module (`jasper.voice.cues.generator.ChimeTTSGenerator`, issue
     #4814) can hand a recipe through, rather than reimplementing a
     sine+envelope synthesizer as a third concern."""
     buf = _render_layers(recipe.layers)

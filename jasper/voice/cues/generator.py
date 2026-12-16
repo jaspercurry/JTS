@@ -22,7 +22,7 @@ from io import BytesIO
 from typing import Callable, Collection, Protocol
 
 from jasper.platform.atomic_io import atomic_write_bytes
-from ..voice.earcons import LISTENING_CHIRP_RECIPE, render_recipe
+from ..earcons import LISTENING_CHIRP_RECIPE, render_recipe
 from .registry import CueDef
 
 logger = logging.getLogger(__name__)

@@ -9,8 +9,8 @@ import wave
 
 import pytest
 
-from jasper.cues import CUES
-from jasper.cues.generator import (
+from jasper.voice.cues.registry import CUES
+from jasper.voice.cues.generator import (
     TTSResult,
     WAV_CHANNELS,
     WAV_RATE,
@@ -22,7 +22,7 @@ from jasper.cues.generator import (
     render_template,
     write_cue,
 )
-from jasper.cues.registry import find
+from jasper.voice.cues.registry import find
 from tests.download_response_fixtures import FakeResponse
 
 
@@ -202,7 +202,7 @@ def test_dynamic_text_path_includes_text_in_hash(tmp_path):
     """Different text → different cache file. Critical because
     `Your timer for 30 seconds is up.` and `Your timer for 5 minutes
     is up.` must NOT collide on the same WAV."""
-    from jasper.cues.generator import dynamic_text_path
+    from jasper.voice.cues.generator import dynamic_text_path
     a = dynamic_text_path(str(tmp_path), "Your timer for 30 seconds is up.", "Aoede")
     b = dynamic_text_path(str(tmp_path), "Your timer for 5 minutes is up.", "Aoede")
     assert a != b
@@ -211,7 +211,7 @@ def test_dynamic_text_path_includes_text_in_hash(tmp_path):
 def test_dynamic_text_path_includes_voice_in_hash(tmp_path):
     """Different voice → different cache file, so swapping providers
     invalidates baked WAVs automatically."""
-    from jasper.cues.generator import dynamic_text_path
+    from jasper.voice.cues.generator import dynamic_text_path
     a = dynamic_text_path(str(tmp_path), "Test text.", "Aoede")
     b = dynamic_text_path(str(tmp_path), "Test text.", "marin")
     assert a != b
@@ -221,7 +221,7 @@ def test_write_dynamic_text_idempotent_when_cached(tmp_path):
     """Second call with same args does NOT re-synthesise — that's the
     whole point of caching. Catches regressions where the cache check
     falls through and burns a Gemini API call per fire."""
-    from jasper.cues.generator import write_dynamic_text
+    from jasper.voice.cues.generator import write_dynamic_text
     backend = _FakeBackend(samples_24k=240)
     path1 = write_dynamic_text(
         "hello world", "Aoede", str(tmp_path), backend,
@@ -241,7 +241,7 @@ def test_gemini_tts_default_model_is_3_1():
     """Sanity guard: we explicitly moved off 2.5-preview-tts because
     of FinishReason.OTHER instability. Don't let a regression silently
     pin us back to the old model."""
-    from jasper.cues.generator import (
+    from jasper.voice.cues.generator import (
         GEMINI_TTS_MODEL, GeminiTTSGenerator,
     )
     g = GeminiTTSGenerator(api_key="x", voice="Aoede")
@@ -253,7 +253,7 @@ def test_gemini_tts_retries_on_empty_content(monkeypatch):
     """Core fix: when `_attempt` raises `_RetryableTTSError` (the
     production failure mode, FinishReason.OTHER content=None), synthesise
     loops and tries again."""
-    from jasper.cues.generator import (
+    from jasper.voice.cues.generator import (
         GeminiTTSGenerator, TTSResult, _RetryableTTSError,
     )
     g = GeminiTTSGenerator(api_key="x", voice="Aoede")
@@ -268,7 +268,7 @@ def test_gemini_tts_retries_on_empty_content(monkeypatch):
     monkeypatch.setattr(g, "_attempt", fake_attempt)
     # Don't actually sleep between retries during tests.
     monkeypatch.setattr(
-        "jasper.cues.generator.time.sleep", lambda *_: None,
+        "jasper.voice.cues.generator.time.sleep", lambda *_: None,
     )
     result = g.synthesise("anything")
     assert calls["n"] == 4
@@ -279,7 +279,7 @@ def test_gemini_tts_raises_after_max_attempts(monkeypatch):
     """If every attempt comes back empty, we surface a clean error
     with the last status (so logs show what Gemini said) instead of
     a vague AttributeError."""
-    from jasper.cues.generator import (
+    from jasper.voice.cues.generator import (
         GeminiTTSGenerator,
         _RetryableTTSError,
     )
@@ -290,7 +290,7 @@ def test_gemini_tts_raises_after_max_attempts(monkeypatch):
 
     monkeypatch.setattr(g, "_attempt", fake_attempt)
     monkeypatch.setattr(
-        "jasper.cues.generator.time.sleep", lambda *_: None,
+        "jasper.voice.cues.generator.time.sleep", lambda *_: None,
     )
     with pytest.raises(RuntimeError, match="finish=OTHER"):
         g.synthesise("anything")
@@ -299,7 +299,7 @@ def test_gemini_tts_raises_after_max_attempts(monkeypatch):
 def test_openai_tts_construction_and_model():
     """Smoke: OpenAITTSGenerator constructs without doing any IO and
     pins the recommended model. Real synthesis is verified on-Pi."""
-    from jasper.cues.generator import (
+    from jasper.voice.cues.generator import (
         OPENAI_TTS_MODEL, OpenAITTSGenerator,
     )
     g = OpenAITTSGenerator(api_key="x", voice="marin")
@@ -308,7 +308,7 @@ def test_openai_tts_construction_and_model():
 
 def test_grok_tts_construction_and_model():
     """Smoke: GrokTTSGenerator constructs without doing any IO."""
-    from jasper.cues.generator import (
+    from jasper.voice.cues.generator import (
         GROK_TTS_MODEL, GrokTTSGenerator,
     )
     g = GrokTTSGenerator(api_key="x", voice="eve")
@@ -322,7 +322,7 @@ def test_grok_tts_5xx_retries_4xx_does_not(monkeypatch):
     import urllib.error
     import urllib.request
 
-    from jasper.cues.generator import GrokTTSGenerator
+    from jasper.voice.cues.generator import GrokTTSGenerator
 
     def http_error(code):
         return urllib.error.HTTPError(
@@ -331,7 +331,7 @@ def test_grok_tts_5xx_retries_4xx_does_not(monkeypatch):
         )
 
     monkeypatch.setattr(
-        "jasper.cues.generator.time.sleep", lambda *_: None,
+        "jasper.voice.cues.generator.time.sleep", lambda *_: None,
     )
 
     # --- 5xx: one failure, one retry that succeeds ---
@@ -368,7 +368,7 @@ def test_provider_tts_generators_reject_empty_credentials():
     """All three backends require api_key + voice up front so a
     misconfigured Pi fails loudly at startup rather than silently at
     first cue synthesis."""
-    from jasper.cues.generator import (
+    from jasper.voice.cues.generator import (
         GeminiTTSGenerator, GrokTTSGenerator, OpenAITTSGenerator,
     )
     for cls in (GeminiTTSGenerator, OpenAITTSGenerator, GrokTTSGenerator):
@@ -400,7 +400,7 @@ def test_cue_path_and_filename_thread_model_through():
 
 
 def test_dynamic_text_path_includes_model_in_hash(tmp_path):
-    from jasper.cues.generator import dynamic_text_path
+    from jasper.voice.cues.generator import dynamic_text_path
     a = dynamic_text_path(str(tmp_path), "Timer's up.", "Aoede", model="model-a")
     b = dynamic_text_path(str(tmp_path), "Timer's up.", "Aoede", model="model-b")
     assert a != b
@@ -409,7 +409,7 @@ def test_dynamic_text_path_includes_model_in_hash(tmp_path):
 def test_backend_model_reads_backend_else_legacy_default():
     """`backend_model` is the single derivation point for the cache-key
     model."""
-    from jasper.cues.generator import (
+    from jasper.voice.cues.generator import (
         GEMINI_TTS_MODEL,
         GeminiTTSGenerator,
         GrokTTSGenerator,
@@ -427,7 +427,7 @@ def test_write_cue_filename_keyed_on_backend_model(tmp_path):
     """write_cue must land the WAV at the model-keyed path — the same
     one the manager's expected_path computes — for a backend with a
     non-default model."""
-    from jasper.cues.generator import write_cue
+    from jasper.voice.cues.generator import write_cue
 
     class _ModelBackend:
         model = "custom-tts-9"
