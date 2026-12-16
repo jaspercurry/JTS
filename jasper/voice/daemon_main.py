@@ -39,7 +39,7 @@ from jasper.voice.conversation_history import (
 )
 from .cues.factory import build_cue_tts_backend
 from .cues.manager import AudioCueManager
-from .cues.park import play_park_cue
+from .cues.park import announce_park
 from .cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
     VOICE_NOT_SET_UP_CUE_SLUG,
@@ -161,19 +161,6 @@ def _require_usable_input(
         ",".join(declared_manual_devices) or "<none>",
         RuntimeError("no usable mic source: no wake leg, no manual mic"),
     )
-
-
-def _announce_park_at_boot(slug: str) -> str:
-    """Announce a configuration fault after the daemon loop has closed."""
-    result = play_park_cue(slug, logger=logger)
-    log_event(
-        logger,
-        "voice.park_cue",
-        slug=slug,
-        result=result,
-        level=logging.INFO if result == "ok" else logging.WARNING,
-    )
-    return result
 
 
 def _wake_detection_supported() -> bool:
@@ -1018,7 +1005,7 @@ async def run() -> None:
 
         startup_fire_and_forget: set[asyncio.Task] = set()
         # Scheduled HERE, above the mic open and the SpeechVAD construction
-        # below: configuration failures park with an audible cue, and `_announce_park_at_boot`
+        # below: configuration failures park with an audible cue, and `announce_park`
         # can only play a cue that already has a baked WAV. `regenerate`
         # needs the TTS backend only, and writes each WAV atomically, so a
         # park that overtakes it reads a whole file or none.
@@ -1146,7 +1133,7 @@ def main() -> None:
         log_event(logger, arm.event, level=arm.level, fields=fields)
         print(str(exc), file=sys.stderr)
         if arm.cue_slug is not None:
-            _announce_park_at_boot(arm.cue_slug)
+            announce_park(arm.cue_slug, event="voice.park_cue", logger=logger)
         sys.exit(arm.exit_code)
     except KeyboardInterrupt:
         sys.exit(0)

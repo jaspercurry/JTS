@@ -8,18 +8,22 @@
 runtime synthesis agree on the canonical file. ``play`` routes through the
 running voice chain (same ducking as a real cue); ``park`` writes straight to
 fan-in's TTS socket for use while jasper-voice is down and exits 0 only when
-the cue played.
+the cue played, or PARK_CUE_DEFERRED_EXIT when a measurement hold deferred it.
 """
 from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 
 from .factory import build_env_cue_manager
-from .park import play_park_cue
+from .park import PARK_CUE_DEFERRED, play_park_cue
 from .registry import find as find_cue
 from jasper.platform.logging_setup import configure_logging
+
+# deploy/bin/jasper-recover keeps the cue owed on this exit.
+PARK_CUE_DEFERRED_EXIT = os.EX_TEMPFAIL
 
 
 def _warn(message: str, *, err: str = "") -> None:
@@ -132,6 +136,8 @@ def _cmd_play(args) -> int:
 def _cmd_park(args) -> int:
     result = play_park_cue(args.slug, logger=logging.getLogger(__name__))
     print(f"park cue {args.slug}: {result}", file=sys.stderr)
+    if result == PARK_CUE_DEFERRED:
+        return PARK_CUE_DEFERRED_EXIT
     return 0 if result == "ok" else 1
 
 
