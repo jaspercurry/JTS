@@ -365,7 +365,7 @@ class BluetoothEngine:
         """Bound and serialize recovery after a fail-closed or deferred start.
 
         Every bus-using request runs this first, so it is also the only place a
-        deferred bootstrap (see `jasper.web.bluetooth_setup`) can get the
+        deferred bootstrap (see `jasper.bluetooth.engine_loop`) can get the
         observer's live device list back.
         """
 
