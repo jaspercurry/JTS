@@ -82,17 +82,6 @@ def _api_error(code: int, message: str) -> Exception:
     return exc
 
 
-async def _wait_until(predicate, timeout: float = 2.0):
-    """Poll `predicate()` until it returns True or `timeout` elapses.
-    Sleeps on each iteration so the event loop yields to other tasks."""
-    deadline = asyncio.get_event_loop().time() + timeout
-    while asyncio.get_event_loop().time() < deadline:
-        if predicate():
-            return
-        await asyncio.sleep(0.01)
-    raise AssertionError(f"predicate never became true within {timeout}s")
-
-
 # ---------------------------------------------------------------------------
 # Tests.
 # ---------------------------------------------------------------------------
@@ -231,7 +220,7 @@ async def test_confirmation_context_uses_manual_realtime_input_after_a_completed
         previous = await conn.acquire_turn()
         await previous.end_input()
         sess.feed(types.LiveServerMessage(server_content=types.LiveServerContent(turn_complete=True)))
-        await _wait_until(previous.server_turn_complete)
+        await wait_until(previous.server_turn_complete, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         await previous.release()
         sess.sent_realtime.clear()
 
@@ -274,7 +263,7 @@ async def test_session_resumption_handle_used_on_reconnect():
         sess = factory.sessions[0]
         # Server reports a resumption handle.
         sess.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle="hndl-abc")))
-        await _wait_until(lambda: conn._resumption_handle == "hndl-abc")
+        await wait_until(lambda: conn._resumption_handle == "hndl-abc", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
         # Simulate a 1006-style WebSocket close from the server.
         class _FakeWSClose(Exception):
@@ -284,8 +273,8 @@ async def test_session_resumption_handle_used_on_reconnect():
             rcvd = _Rcvd()
         sess.feed_error(_FakeWSClose())
         # Wait for reconnect to complete (state back to CONNECTED, second session opened).
-        await _wait_until(lambda: len(factory.sessions) >= 2, timeout=3.0)
-        await _wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=3.0)
+        await wait_until(lambda: len(factory.sessions) >= 2, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+        await wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         # Second config carries the cached handle.
         second_config = factory.configs[1]
         assert second_config.session_resumption.handle == "hndl-abc"
@@ -304,7 +293,7 @@ async def test_go_away_triggers_reconnect_and_marks_active_turn_lost():
         sess1 = factory.sessions[0]
         # Cache a handle so reconnect uses it.
         sess1.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle="hndl-go")))
-        await _wait_until(lambda: conn._resumption_handle == "hndl-go")
+        await wait_until(lambda: conn._resumption_handle == "hndl-go", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
         turn = await conn.acquire_turn()
 
@@ -321,9 +310,9 @@ async def test_go_away_triggers_reconnect_and_marks_active_turn_lost():
         sess1.feed_error(_FakeWSClose())
 
         # Reconnect happens.
-        await _wait_until(lambda: len(factory.sessions) >= 2, timeout=3.0)
+        await wait_until(lambda: len(factory.sessions) >= 2, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         # Active turn is marked lost.
-        await _wait_until(lambda: turn.turn_lost(), timeout=3.0)
+        await wait_until(lambda: turn.turn_lost(), timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert factory.configs[1].session_resumption.handle is None
     finally:
         await conn.stop()
@@ -356,9 +345,7 @@ async def test_idle_context_reset_drops_resumption_handle_and_reopens():
                     new_handle="hndl-late",
                 ),
             ))
-            await _wait_until(
-                lambda: conn._resumption_handle == "hndl-late", timeout=1.0,
-            )
+            await wait_until(lambda: conn._resumption_handle == "hndl-late", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         await teardown()
 
     conn._teardown_session = _teardown_after_a_late_handle
@@ -366,7 +353,7 @@ async def test_idle_context_reset_drops_resumption_handle_and_reopens():
         # First turn establishes a resumption handle.
         sess1 = factory.sessions[0]
         sess1.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle="hndl-stale")))
-        await _wait_until(lambda: conn._resumption_handle == "hndl-stale")
+        await wait_until(lambda: conn._resumption_handle == "hndl-stale", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         turn1 = await conn.acquire_turn()
         await _complete_turn(turn1, sess1)
         await turn1.release()
@@ -400,7 +387,7 @@ async def test_context_reset_disabled_when_threshold_is_zero():
     try:
         sess1 = factory.sessions[0]
         sess1.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle="hndl-stable")))
-        await _wait_until(lambda: conn._resumption_handle == "hndl-stable")
+        await wait_until(lambda: conn._resumption_handle == "hndl-stable", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         turn1 = await conn.acquire_turn()
         await _complete_turn(turn1, sess1)
         await turn1.release()
@@ -456,7 +443,7 @@ async def test_reconnect_409_drops_resumption_handle_and_retries_fresh(caplog):
     try:
         sess = factory.sessions[0]
         sess.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle="hndl-stale")))
-        await _wait_until(lambda: conn._resumption_handle == "hndl-stale")
+        await wait_until(lambda: conn._resumption_handle == "hndl-stale", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
         # Drop the WS. Queue ONE 409 for the first reconnect attempt;
         # the second attempt will succeed (no queued exception).
@@ -470,8 +457,8 @@ async def test_reconnect_409_drops_resumption_handle_and_retries_fresh(caplog):
 
         # Reconnect should succeed on the second attempt after the
         # 409-on-first-attempt forces a handle drop.
-        await _wait_until(lambda: len(factory.sessions) >= 2, timeout=3.0)
-        await _wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=3.0)
+        await wait_until(lambda: len(factory.sessions) >= 2, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+        await wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert conn._resumption_handle is None
         # Successful reconnect's config carries NO handle (reconnected
         # fresh, not with the stale handle).
@@ -502,8 +489,8 @@ async def test_reconnect_409_with_no_cached_handle_just_retries():
             rcvd = _Rcvd()
         sess.feed_error(_Drop())
 
-        await _wait_until(lambda: len(factory.sessions) >= 2, timeout=3.0)
-        await _wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=3.0)
+        await wait_until(lambda: len(factory.sessions) >= 2, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+        await wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert conn._resumption_handle is None
     finally:
         await conn.stop()
@@ -547,7 +534,7 @@ async def test_reconnect_1008_session_expired_drops_resumption_handle():
         # Cache a resumption handle that will be invalidated server-side
         # while we're still holding it.
         sess.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle="hndl-stale-1008")))
-        await _wait_until(lambda: conn._resumption_handle == "hndl-stale-1008")
+        await wait_until(lambda: conn._resumption_handle == "hndl-stale-1008", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
         # Drop the WS, queue ONE 1008 for the first reconnect attempt.
         factory.next_exceptions = [_make_ws_close_1008_session_expired()]
@@ -558,8 +545,8 @@ async def test_reconnect_1008_session_expired_drops_resumption_handle():
             rcvd = _Rcvd()
         sess.feed_error(_Drop())
 
-        await _wait_until(lambda: len(factory.sessions) >= 2, timeout=3.0)
-        await _wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=3.0)
+        await wait_until(lambda: len(factory.sessions) >= 2, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+        await wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert conn._resumption_handle is None
         assert factory.configs[1].session_resumption.handle is None
     finally:
@@ -581,7 +568,7 @@ async def test_reconnect_generic_exception_drops_resumption_handle():
     try:
         sess = factory.sessions[0]
         sess.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle="hndl-stale-generic")))
-        await _wait_until(lambda: conn._resumption_handle == "hndl-stale-generic")
+        await wait_until(lambda: conn._resumption_handle == "hndl-stale-generic", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
         factory.next_exceptions = [RuntimeError("unknown server-side error")]
         class _Drop(Exception):
@@ -591,8 +578,8 @@ async def test_reconnect_generic_exception_drops_resumption_handle():
             rcvd = _Rcvd()
         sess.feed_error(_Drop())
 
-        await _wait_until(lambda: len(factory.sessions) >= 2, timeout=3.0)
-        await _wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=3.0)
+        await wait_until(lambda: len(factory.sessions) >= 2, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+        await wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert conn._resumption_handle is None
         assert factory.configs[1].session_resumption.handle is None
     finally:
@@ -708,10 +695,7 @@ async def test_tool_round_metadata_captures_tool_name_without_args_or_payload():
         sess.feed(_Resp(tool_call=_ToolCall(function_calls=[
             _FC(name="get_weather", id="fc-1", args={"location": "Home"}),
         ])))
-        await _wait_until(
-            lambda: len(sess.sent_tool_responses) >= 1,
-            timeout=2.0,
-        )
+        await wait_until(lambda: len(sess.sent_tool_responses) >= 1, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
         capture = turn.capture()
         assert capture is not None
@@ -754,10 +738,8 @@ async def test_planned_rotation_rolls_the_session_without_backoff():
     )
     await conn.start(ToolRegistry(), "system")
     try:
-        await _wait_until(lambda: len(factory.sessions) >= 2, timeout=3.0)
-        await _wait_until(
-            lambda: conn._state is ConnectionState.CONNECTED, timeout=3.0,
-        )
+        await wait_until(lambda: len(factory.sessions) >= 2, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+        await wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         # The rotation's own attempt waited zero seconds — no 1 s
         # reconnect_delay(1) gap in front of the fresh session.
         assert delays and delays[0] == 0.0, delays
@@ -910,10 +892,10 @@ async def test_queued_input_cannot_cross_a_gemini_turn_boundary(send, boundary):
         await asyncio.sleep(0)
         if boundary == "release":
             releasing = asyncio.create_task(old.release())
-            await _wait_until(lambda: old._released)
+            await wait_until(lambda: old._released, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         else:
             old_session.feed_error(ConnectionError("disconnected"))
-            await _wait_until(lambda: len(factory.sessions) == 2 and conn._connected_event.is_set())
+            await wait_until(lambda: len(factory.sessions) == 2 and conn._connected_event.is_set(), timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         conn._send_lock.release()
         await sending
         if releasing is not None:
@@ -949,7 +931,7 @@ async def test_gemini_acquire_cannot_return_a_disconnected_turn():
     try:
         await asyncio.wait_for(entered.wait(), 1)
         old_session.feed_error(ConnectionError("disconnected"))
-        await _wait_until(lambda: old_session.closed)
+        await wait_until(lambda: old_session.closed, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         resume.set()
         with pytest.raises(RuntimeError):
             await acquiring
@@ -980,7 +962,7 @@ async def test_gemini_acquire_that_meets_a_reconnect_waits_it_out():
         old_session.feed_error(ConnectionError("disconnected"))
         await asyncio.wait_for(closing.wait(), 1)
         conn._turn_lock.release()
-        await _wait_until(conn._turn_lock.locked)
+        await wait_until(conn._turn_lock.locked, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert not conn._connected_event.is_set()
         finish_close.set()
         turn = await asyncio.wait_for(acquiring, 2)
@@ -1035,7 +1017,7 @@ async def test_closing_gemini_receive_cannot_request_another_reconnect():
     try:
         await asyncio.wait_for(entered.wait(), 1)
         request_planned_reopen(conn)
-        await _wait_until(lambda: conn._connected_event.is_set())
+        await wait_until(lambda: conn._connected_event.is_set(), timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert len(factory.sessions) == 2
         assert not conn._reconnect_event.is_set()
     finally:
@@ -1094,14 +1076,14 @@ async def test_input_transcript_owner_outlives_response_turn(tail_at, finished):
             output_transcription=types.Transcription(text="old answer", finished=True),
             turn_complete=True,
         )))
-        await _wait_until(old.server_turn_complete)
+        await wait_until(old.server_turn_complete, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
         async def tail():
             session.feed(types.LiveServerMessage(server_content=types.LiveServerContent(
                 input_transcription=types.Transcription(text="tail", finished=finished),
             )))
             session.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle="tail-read")))
-            await _wait_until(lambda: conn._resumption_handle == "tail-read")
+            await wait_until(lambda: conn._resumption_handle == "tail-read", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
         if tail_at == "before_release":
             await tail()
@@ -1125,7 +1107,7 @@ async def test_input_transcript_owner_outlives_response_turn(tail_at, finished):
             input_transcription=types.Transcription(text="new ", finished=True),
         )))
         session.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle="segment-read")))
-        await _wait_until(lambda: conn._resumption_handle == "segment-read")
+        await wait_until(lambda: conn._resumption_handle == "segment-read", timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         await fresh.send_audio(b"\x04\x00")
         await fresh.end_input()
         session.feed(types.LiveServerMessage(server_content=types.LiveServerContent(
@@ -1133,21 +1115,21 @@ async def test_input_transcript_owner_outlives_response_turn(tail_at, finished):
             output_transcription=types.Transcription(text="new answer", finished=True),
             turn_complete=True,
         )))
-        await _wait_until(fresh.server_turn_complete)
+        await wait_until(fresh.server_turn_complete, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         ambiguous = tail_at == "new_audio" or finished is None
         assert fresh.capture().user_text == (None if ambiguous else "new speech")
         assert fresh.capture().assistant_text == "new answer"
         assert len(factory.sessions) == 1
         await fresh.release()
         request_planned_reopen(conn)
-        await _wait_until(lambda: conn._connected_event.is_set() and len(factory.sessions) == 2)
+        await wait_until(lambda: conn._connected_event.is_set() and len(factory.sessions) == 2, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         recovered = await conn.acquire_turn()
         await recovered.send_audio(b"\x05\x00")
         factory.sessions[-1].feed(types.LiveServerMessage(server_content=types.LiveServerContent(
             input_transcription=types.Transcription(text="after reset", finished=True),
             turn_complete=True,
         )))
-        await _wait_until(recovered.server_turn_complete)
+        await wait_until(recovered.server_turn_complete, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert recovered.capture().user_text == "after reset"
     finally:
         await conn.stop()
@@ -1173,7 +1155,7 @@ async def test_gemini_usage_keeps_whole_response_snapshots(usage_on_completion, 
                 session.feed(types.LiveServerMessage(usage_metadata=partial))
                 marker = f"partial-{index}"
                 session.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle=marker)))
-                await _wait_until(lambda: conn._resumption_handle == marker)
+                await wait_until(lambda: conn._resumption_handle == marker, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
                 assert (turn.usage().input_tokens, turn.usage().output_tokens) == (prompt, output // 2)
                 final_usage = types.UsageMetadata(prompt_token_count=prompt, response_token_count=output)
             if not usage_on_completion:
@@ -1182,13 +1164,13 @@ async def test_gemini_usage_keeps_whole_response_snapshots(usage_on_completion, 
                 usage_metadata=final_usage if usage_on_completion else None,
                 server_content=types.LiveServerContent(turn_complete=True),
             ))
-            await _wait_until(turn.server_turn_complete)
+            await wait_until(turn.server_turn_complete, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
             session.feed(types.LiveServerMessage(usage_metadata=types.UsageMetadata(
                 prompt_token_count=99999, response_token_count=99999,
             )))
             marker = f"closed-{index}"
             session.feed(_Resp(session_resumption_update=_ResumptionUpdate(new_handle=marker)))
-            await _wait_until(lambda: conn._resumption_handle == marker)
+            await wait_until(lambda: conn._resumption_handle == marker, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
             usage = turn.usage()
             assert usage.breakdown is None
             assert (usage.input_tokens, usage.output_tokens) == (counts or (0, 0))
@@ -1205,7 +1187,7 @@ async def test_gemini_usage_keeps_whole_response_snapshots(usage_on_completion, 
         await asyncio.wait_for(turn.wait_for_interrupt(), DEFAULT_SIGNAL_TIMEOUT_S)
         if incomplete == "disconnect":
             session.feed_error(ConnectionError("offline test"))
-            await _wait_until(turn.turn_lost)
+            await wait_until(turn.turn_lost, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert not turn.server_turn_complete()
         assert (turn.usage().input_tokens, turn.usage().output_tokens) == (600, 70)
     finally:
@@ -1244,7 +1226,7 @@ async def test_only_progress_messages_advance_the_idle_anchor(response, advances
         turn._last_activity_at = stale
 
         sess.feed(response)
-        await _wait_until(lambda: sess.received >= 1, timeout=2.0)
+        await wait_until(lambda: sess.received >= 1, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         await asyncio.sleep(0.05)
 
         assert (turn.last_activity_at() > stale) is advances

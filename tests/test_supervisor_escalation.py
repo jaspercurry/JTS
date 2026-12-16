@@ -29,6 +29,7 @@ from jasper.voice._supervisor import (
     is_transient,
     outage_cue,
 )
+from tests._async_wait import wait_until
 from tests._log_events import event_fields, event_records
 from tests._provider_fakes import no_wait
 from tests.failure_detail_fixtures import Rejected
@@ -476,7 +477,7 @@ async def test_supervisor_speaks_once_then_recovers_silently() -> None:
     without a second cue and clears the /state failure detail."""
     from jasper.tools.registry import ToolRegistry
     from jasper.voice.gemini_session import GeminiLiveConnection
-    from tests.test_gemini_connection import _FakeConnect, _wait_until
+    from tests.test_gemini_connection import _FakeConnect
 
     factory = _FakeConnect()
     conn = GeminiLiveConnection(
@@ -507,7 +508,7 @@ async def test_supervisor_speaks_once_then_recovers_silently() -> None:
 
         factory.sessions[0].feed_error(_Drop())
 
-        await _wait_until(lambda: len(factory.sessions) >= 2, timeout=3.0)
+        await wait_until(lambda: len(factory.sessions) >= 2, timeout=3.0)
         await asyncio.sleep(0.05)
         assert cue_calls == [NEEDS_ATTENTION_CUE_SLUG]
         assert conn.last_failure_detail() is None

@@ -1028,7 +1028,7 @@ trap install_exit_cleanup EXIT
     unlinked = calls.index("rings unlinked")
     # Fence loaded, then the drain outlasts the pass's accepted restart, and
     # only then does the park stop fan-in.
-    assert raised < calls.index("pass done") < park < unlinked
+    assert raised < calls.index("pass done") < park < unlinked, calls
     window = calls[park:lifted]
     assert "coupling-auto refused" in window
     assert "coupling-auto admitted" not in window
