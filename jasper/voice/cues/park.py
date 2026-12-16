@@ -12,7 +12,7 @@ import time
 
 from jasper.measurement_window.hold import read_measurement_hold
 from jasper.platform.log_event import log_event
-from jasper.platform.systemd import notify_extend_timeout, notify_watchdog
+from jasper.platform.systemd import notify_extend_timeout
 from jasper.voice.tts_playout import TtsPlayout
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from .factory import build_env_cue_manager
@@ -27,8 +27,8 @@ PARK_CUE_DEFERRED = "deferred"
 
 
 def _measurement_hold_live() -> bool:
-    # Unreadable means jasper-control is down, and its hold dies with it, so
-    # the cue plays (non-negotiable 6). A read also lapses a dead owner's hold.
+    # An unreadable hold does not defer: a cue that never plays is silent
+    # deafness; the cost is a cue at the run's level. See ADR-0499.
     hold = read_measurement_hold(timeout=HOLD_READ_TIMEOUT_SEC)
     return bool(hold and hold.get("active"))
 
@@ -37,7 +37,7 @@ def play_park_cue(slug: str, *, logger: logging.Logger) -> str:
     """Play `slug` through the fan-in TTS socket. Never raises.
 
     Returns the result code the caller logs: ``ok``, ``deferred`` (a
-    measurement hold is live, so nothing was opened; see ADR-0305),
+    measurement hold is live, so nothing was opened; see ADR-0499),
     ``play_failed``, ``play_error``, ``timeout`` or ``interrupted``. The
     ``event=`` line stays with the caller so each park keeps its own
     package's event prefix.
@@ -94,7 +94,6 @@ def announce_park(slug: str, *, event: str, logger: logging.Logger) -> str:
             log_event(logger, event, slug=slug, result=result)
         while result == PARK_CUE_DEFERRED:
             notify_extend_timeout(3 * HOLD_POLL_SEC)
-            notify_watchdog()
             time.sleep(HOLD_POLL_SEC)
             result = play_park_cue(slug, logger=logger)
     except BaseException:  # noqa: BLE001

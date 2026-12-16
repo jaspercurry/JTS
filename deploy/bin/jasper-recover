@@ -213,7 +213,7 @@ owes_cue() {
 
 # Voice cannot play its own cue while it is down, so the cue goes straight to
 # fan-in's TTS socket (the normal output path). A cue that fails, or that a
-# live measurement hold defers (ADR-0305), stays owed for the next pass.
+# live measurement hold defers (ADR-0499), stays owed for the next pass.
 play_owed_cue() {
     local unit="$1" rc
     timeout "$CUE_TIMEOUT_SEC" jasper-cues park "$PARK_CUE_SLUG" >/dev/null 2>&1
