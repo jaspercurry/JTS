@@ -683,8 +683,7 @@ class CamillaController:
         self, *, best_effort: bool = False,
     ) -> str | None:
         """Currently-loaded YAML path, e.g. the branch base config or
-        `/var/lib/camilladsp/configs/correction_*.yml` after the
-        room-correction wizard applied a profile."""
+        `sound_current.yml` after a /sound save."""
         try:
             return str(await self._call(lambda c: c.config.file_path()))
         except CamillaUnavailable as e:
