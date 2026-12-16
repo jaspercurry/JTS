@@ -2,14 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A2DP-sink handler — Pi receives audio from a phone/tablet.
+"""A2DP-sink handler: the speaker receives audio from a phone or tablet.
 
-Matches anything advertising A2DP Sink (0x110b) or A2DP Source (0x110a)
-or HFP Hands-Free (0x111e) — basically any audio-class device. The Pi
-is set up as a BT speaker via `bluez-alsa` + `bluealsa-aplay`, which
-auto-routes any connected A2DP source's PCM into the JTS loopback
-(see deploy/install.sh bluealsa-aplay drop-in). So no explicit routing
-work is needed here.
+Matches A2DP Sink (0x110b), A2DP Source (0x110a) or HFP Hands-Free (0x111e).
+``bluealsa-aplay`` routes a connected source into jasper-fanin (its JTS
+drop-in), so the handler does no routing.
 """
 from __future__ import annotations
 

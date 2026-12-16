@@ -334,11 +334,7 @@ ssh_remote "sudo cat /var/lib/camilladsp/outputd-statefile.yml 2>/dev/null" \
     > "$OUT/camilladsp-statefile-${TS}.yml" 2>/dev/null || true
 ln -sf "camilladsp-statefile-${TS}.yml" "$OUT/camilladsp-statefile-latest.yml" 2>/dev/null || true
 
-# /etc/asound.conf since 2026-05-23 (PR #223) — moved from
-# /root/.asoundrc so non-root renderer users (shairport-sync, pi)
-# can resolve user-space PCM names. Fall back to /root/.asoundrc
-# if we're talking to a pre-PR-#223 Pi.
-ssh_remote "cat /etc/asound.conf 2>/dev/null || sudo cat /root/.asoundrc 2>/dev/null" \
+ssh_remote "cat /etc/asound.conf 2>/dev/null" \
     > "$OUT/asoundrc-${TS}.txt" 2>/dev/null || true
 ln -sf "asoundrc-${TS}.txt" "$OUT/asoundrc-latest.txt" 2>/dev/null || true
 

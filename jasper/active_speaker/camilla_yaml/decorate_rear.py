@@ -7,8 +7,8 @@ from __future__ import annotations
 import re
 from typing import Any, Collection, Mapping
 
-from jasper.audio_routes.camilla_emit import emit_gain_filter
-from jasper.platform.speaker_layout import CardioidCabinet, cardioid_cabinets, measurement_target_id
+from jasper.camilla.emit import emit_gain_filter
+from jasper.output.speaker_layout import CardioidCabinet, cardioid_cabinets, measurement_target_id
 
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from ..rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError, compile_rear_stages, read_rear_calibration

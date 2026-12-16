@@ -217,8 +217,6 @@ _RING_ENTRIES = 256
 
 
 def _outputd_status_payload() -> bytes:
-    """A STATUS body the size a chip-AEC box actually answers with."""
-
     ring = [
         {
             "frames_written": 1_073_741_824 + index * 341,
@@ -245,8 +243,6 @@ def _outputd_status_payload() -> bytes:
 
 
 async def _serve_once(path: str, payload: bytes):
-    """Split even a small response across separate event-loop turns."""
-
     async def handle(reader, writer):
         # A client that refuses an over-cap reply hangs up mid-send, so every
         # write here has to tolerate the peer going away — otherwise the
@@ -278,7 +274,7 @@ async def _serve_once(path: str, payload: bytes):
 async def test_status_consumers_reassemble_fragmented_json(
     short_sock_path, tmp_path, monkeypatch, consumer, payload_kind,
 ):
-    monkeypatch.setattr(grouping_supervisor, "OUTPUTD_CONTROL_SOCKET", short_sock_path)
+    monkeypatch.setattr(grouping_supervisor, "OUTPUTD_STATUS_SOCKET", short_sock_path)
     monkeypatch.setattr(mux, "FANIN_CONTROL_SOCKET", short_sock_path)
     calls = {
         "state": lambda: uds.local_status_json(short_sock_path),

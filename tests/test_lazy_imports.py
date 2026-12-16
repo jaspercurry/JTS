@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guards that the memory-diet lazy-imports stay lazy."""
 from __future__ import annotations
 
 import ast
@@ -56,7 +55,6 @@ _OPENWAKEWORD_SKIP_REASON = (
 
 
 def _run_probe(probe: str) -> dict[str, bool]:
-    """Run `probe` in a fresh subprocess; parse `key=true|false` lines."""
     out = subprocess.check_output(
         [sys.executable, "-c", probe],
         stderr=subprocess.STDOUT,
@@ -132,7 +130,6 @@ def _imports_openwakeword(node: ast.AST) -> bool:
 
 
 def _guard_call_lines(body: list[ast.stmt]) -> list[int]:
-    """Lines of bare `ensure_openwakeword_import_safe()` statements in `body`."""
     lines: list[int] = []
     for stmt in body:
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
@@ -152,7 +149,6 @@ def _guard_call_lines(body: list[ast.stmt]) -> list[int]:
 def _collect_openwakeword_sites(
     body: list[ast.stmt], out: list[tuple[int, bool]],
 ) -> None:
-    """Attribute every openwakeword import in `body` to this guard scope."""
     guard_lines = _guard_call_lines(body)
     first_guard = min(guard_lines) if guard_lines else None
 
@@ -218,7 +214,6 @@ def _sites_in(root: Path, paths: list[Path]) -> list[tuple[str, int, bool]]:
 
 
 def _openwakeword_import_sites(root: Path) -> list[tuple[str, int, bool]]:
-    """Every openwakeword import outside the named exclusions, with guard status."""
     return _sites_in(root, _scanned_python_files(root))
 
 
@@ -403,9 +398,9 @@ def test_every_openwakeword_import_site_is_guarded() -> None:
 
     unguarded = [f"{path}:{line}" for path, line, guarded in sites if not guarded]
     assert not unguarded, (
-        "openwakeword is imported without jasper.service_state.openwakeword_guard."
+        "openwakeword is imported without jasper.voice.openwakeword_guard."
         f"{_GUARD_FUNCTION}() running first at: {', '.join(unguarded)}. "
-        "That pulls scikit-learn into the process; jasper/service_state/openwakeword_guard.py "
+        "That pulls scikit-learn into the process; jasper/voice/openwakeword_guard.py "
         "has the measured cost. Call the guard as the statement immediately "
         "before the import."
     )
@@ -432,16 +427,16 @@ def test_run_probe_runs_against_the_checkout_under_test(
 
 
 def test_importing_wake_has_no_openwakeword_side_effect() -> None:
-    """jasper.service_state.wake must not touch sys.modules just by being imported."""
+    """jasper.voice.wake must not touch sys.modules just by being imported."""
     probe = (
         "import sys\n"
-        "import jasper.service_state.wake  # noqa: F401\n"
+        "import jasper.voice.wake  # noqa: F401\n"
         "touched = any(m.split('.')[0] == 'openwakeword' for m in sys.modules)\n"
         "print(f'openwakeword_touched={str(touched).lower()}')\n"
     )
     result = _run_probe(probe)
     assert result.get("openwakeword_touched") is False, (
-        "importing jasper.service_state.wake wrote an openwakeword entry into sys.modules. "
+        "importing jasper.voice.wake wrote an openwakeword entry into sys.modules. "
         "The guard belongs at each import site, not at a module top — a "
         "module-top side effect reads as dead code and silently protects "
         "unrelated modules by import order."
@@ -450,12 +445,12 @@ def test_importing_wake_has_no_openwakeword_side_effect() -> None:
 
 @_needs_openwakeword
 def test_vad_alone_does_not_load_sklearn() -> None:
-    """A process that imports ONLY jasper.service_state.vad must still dodge sklearn."""
+    """A process that imports ONLY jasper.voice.vad must still dodge sklearn."""
     probe = (
         "import sys\n"
-        "import jasper.service_state.vad\n"
+        "import jasper.voice.vad\n"
         "try:\n"
-        "    jasper.service_state.vad.SpeechVAD()\n"
+        "    jasper.voice.vad.SpeechVAD()\n"
         "except BaseException:\n"
         "    pass  # missing Silero assets are fine; the import already ran\n"
         "assert 'openwakeword' in sys.modules, 'probe never reached openwakeword'\n"
@@ -463,15 +458,15 @@ def test_vad_alone_does_not_load_sklearn() -> None:
     )
     result = _run_probe(probe)
     assert result.get("sklearn_loaded") is False, (
-        "constructing jasper.service_state.vad.SpeechVAD pulled scikit-learn into the "
-        "process. jasper/service_state/vad.py must call ensure_openwakeword_import_safe() "
+        "constructing jasper.voice.vad.SpeechVAD pulled scikit-learn into the "
+        "process. jasper/voice/vad.py must call ensure_openwakeword_import_safe() "
         "before its openwakeword import."
     )
 
 
 @_needs_openwakeword
 def test_doctor_wake_check_does_not_load_sklearn() -> None:
-    """jasper-doctor is its own process and never imports jasper.service_state.wake."""
+    """jasper-doctor is its own process and never imports jasper.voice.wake."""
     probe = (
         "import sys\n"
         "from types import SimpleNamespace\n"
@@ -556,18 +551,18 @@ def test_doctor_core_scope_imports_only_its_own_modules() -> None:
 def test_voice_daemon_import_does_not_load_heavy_optional_dependency(
     sys_modules_name: str, result_key: str,
 ) -> None:
-    """Importing jasper.voice_daemon must not eagerly load a heavy
+    """Importing jasper.voice.wake_loop must not eagerly load a heavy
     optional dependency."""
     probe = (
         "import sys\n"
-        "import jasper.voice_daemon  # noqa: F401\n"
+        "import jasper.voice.wake_loop  # noqa: F401\n"
         f"loaded = {sys_modules_name!r} in sys.modules\n"
         f"print('{result_key}=' + str(loaded).lower())\n"
     )
     result = _run_probe(probe)
     assert result.get(result_key) is False, (
         f"{sys_modules_name} was loaded into sys.modules just by importing "
-        "jasper.voice_daemon. Heavy optional dependencies must stay lazy, "
+        "jasper.voice.wake_loop. Heavy optional dependencies must stay lazy, "
         "inside the path that actually needs them."
     )
 
@@ -578,7 +573,7 @@ def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> No
         "import sys\n"
         "for name in ('httpx', 'rapidfuzz', 'sounddevice'):\n"
         "    sys.modules[name] = None\n"
-        "import jasper.voice_daemon  # noqa: F401\n"
+        "import jasper.voice.wake_loop  # noqa: F401\n"
         "print('voice_daemon_imported=true')\n"
     )
     result = _run_probe(probe)
@@ -606,14 +601,14 @@ def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> No
             ("dbus_next", "jasper.multiroom.reconcile"),
             id="grouping-supervisor",
         ),
-        pytest.param("jasper.cli.usb_mic", ("dbus_next",), id="jasper-usbmic"),
+        pytest.param("jasper.usbsink.mic_relay", ("dbus_next",), id="jasper-usbmic"),
         pytest.param("jasper.mux", ("dbus_next",), id="jasper-mux"),
         pytest.param(
             "jasper.cli.aec_bridge", ("dbus_next", "scipy", "sounddevice"),
             id="jasper-aec-bridge",
         ),
         pytest.param(
-            "jasper.voice_daemon",
+            "jasper.voice.wake_loop",
             (
                 "dbus_next",
                 "yaml",
@@ -736,8 +731,6 @@ def _update_dependency(node: ast.Call) -> str | None:
 
 
 class _ImportTimeDependencyStubVisitor(ast.NodeVisitor):
-    """Find supported dependency stubs on Python import-definition surfaces."""
-
     def __init__(self, mutating_helpers: set[str]) -> None:
         self._mutating_helpers = mutating_helpers
         self.lines: list[int] = []

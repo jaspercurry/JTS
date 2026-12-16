@@ -2,25 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Peering configuration — env-file loader.
+"""Peering configuration: the ``/var/lib/jasper/peering.env`` loader.
 
-Persisted at /var/lib/jasper/peering.env, mode 0644 (no secrets).
-Written by the /sound/pair/ Speakers page, sourced into jasper-control's
-environment via the systemd unit's `EnvironmentFile=` directive.
-
-Same precedence rule as wake_model.env and voice_provider.env:
-wizard-managed values override anything in /etc/jasper/jasper.env.
-
-Two modes only:
-  off  — default. Nothing peering-related runs: no Avahi advertise,
-         no multicast socket.
-  on   — Full peering. Advertise via Avahi and arbitrate wake
-         events. The user opts in via /sound/pair/.
-
-We deliberately don't expose an `auto` mode where peering would
-turn itself on if peers appear; one mode flip per setting, easy
-to reason about, no surprises when a guest's JTS-shaped device
-appears on the network.
+Mode 0644, no secrets. Wizard values override ``/etc/jasper/jasper.env``.
+Two modes, off (the default: no Avahi advert, no multicast socket) and on.
+There is no ``auto`` mode by design: a deliberate toggle, not autodetection
+(ADR-0127).
 """
 from __future__ import annotations
 
@@ -244,7 +231,7 @@ def load_config(
         src.update(overrides)
 
     mode = _parse_mode(src.get("JASPER_PEERING", "off"))
-    room = src.get("JASPER_PEER_ROOM", "").strip() or default_room()
+    room = default_room()
     primary = parse_bool_value(src.get("JASPER_PEER_PRIMARY")) is True
     arb_window_ms = _parse_int(
         src.get("JASPER_PEER_ARB_WINDOW_MS", ""),

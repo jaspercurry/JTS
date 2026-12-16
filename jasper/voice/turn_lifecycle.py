@@ -4,17 +4,8 @@
 
 """jasper-voice's turn: how one opens, what is open, and how it ends.
 
-Owns the in-flight turn — the provider turn object, the wake/session
-state, the usage session id, the background response tasks — and the
-whole teardown: cancel the background work, record the outcome to usage
-and wake telemetry, release the provider session off the closure path,
-journal a no-answer turn and cue it.
-
-`WakeLoop` builds one at construction time, writes the owned attributes
-directly when the loop causes the change, and reads them for
-`session_status`. The loop-side reads it needs are injected as
-late-bound callables so a test rebinding `WakeLoop._play_cue` still
-intercepts the teardown cue.
+Loop-side reads are injected as late-bound callables, so a test that rebinds
+``WakeLoop._play_cue`` still intercepts the teardown cue.
 """
 
 from __future__ import annotations
@@ -29,7 +20,7 @@ from typing import NoReturn
 
 from jasper.platform.log_event import log_event
 
-from jasper.service_state.usage import SpendCap, UsageStore
+from jasper.voice.usage import SpendCap, UsageStore
 from ._tasks import (
     await_cleanup_owned, cancel_tracked_tasks, capture_cleanup_error, run_cleanup_phases,
 )
@@ -55,7 +46,7 @@ from .turn_playback import (
 from .turn_timeline import TurnTimeline
 from .wake_telemetry import WakeTelemetry
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 NO_ANSWER_CUE_SUPPRESSED_REASONS = frozenset({
     "mic_muted",

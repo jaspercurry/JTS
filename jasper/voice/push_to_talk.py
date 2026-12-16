@@ -21,9 +21,9 @@ from typing import Any
 from jasper.accessories import status as accessory_status
 from jasper.platform.log_event import log_event
 
-from jasper.runtime.mic_capture import MicCapture
+from jasper.voice.mic_capture import MicCapture
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 # Head-room a push-to-talk turn must leave the model to start answering
 # after the button closes the user's input.

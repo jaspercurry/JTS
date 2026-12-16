@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-import jasper.audio_control.camilla as camilla_module
-from jasper.audio_control.camilla import (
+import jasper.camilla.client as camilla_module
+from jasper.camilla.client import (
     CAMILLA_ATTEMPT_BUDGET_S,
     CAMILLA_FAILURE_MEMORY_S,
     CAMILLA_OPERATION_TIMEOUT_S,
@@ -25,14 +25,14 @@ from jasper.audio_control.camilla import (
     crossover_controller,
     primary_controller,
 )
-from jasper.dsp_control.camilla_config_contract import VolumeLimitViolation
-from jasper.dsp_control.dsp_apply import (
+from jasper.camilla.config_contract import VolumeLimitViolation
+from jasper.camilla.apply import (
     CamillaConfigValidationResult,
     DspApplyError,
     ValidationStatus,
     apply_dsp_config,
 )
-from jasper.platform.volume_latch import duck_release_target_db
+from jasper.camilla.volume_latch import duck_release_target_db
 
 from ._async_wait import wait_signalled
 from ._log_events import event_field_maps, event_fields, event_records
@@ -435,7 +435,7 @@ async def test_all_graph_mutations_enter_the_lowest_admission_context(
         sources.append(source)
         yield
 
-    monkeypatch.setattr("jasper.dsp_control.dsp_apply.camilla_graph_mutation", admit)
+    monkeypatch.setattr("jasper.camilla.apply.camilla_graph_mutation", admit)
     candidate = tmp_path / "candidate.yml"
     candidate.write_text(CEILING_GRAPH, encoding="utf-8")
 
@@ -873,7 +873,7 @@ async def test_call_classifies_config_validation_error_as_config_rejected(monkey
     answering."""
     from camilladsp.exceptions import ConfigValidationError
 
-    from jasper.audio_control.camilla import CamillaConfigRejected
+    from jasper.camilla.client import CamillaConfigRejected
 
     controller = CamillaController("127.0.0.1", 1234)
     monkeypatch.setattr(controller, "_ensure", lambda _cancelled=None: object())
@@ -894,7 +894,7 @@ async def test_call_still_raises_bare_camilla_unavailable_for_other_errors(monke
     """The new classification is SPECIFIC to ConfigValidationError -- an
     unrelated failure (e.g. a genuinely unreachable daemon) still raises the
     bare CamillaUnavailable, not the config-rejected subclass."""
-    from jasper.audio_control.camilla import CamillaConfigRejected
+    from jasper.camilla.client import CamillaConfigRejected
 
     controller = CamillaController("127.0.0.1", 1234)
     monkeypatch.setattr(controller, "_ensure", lambda _cancelled=None: object())

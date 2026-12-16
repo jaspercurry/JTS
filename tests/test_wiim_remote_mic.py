@@ -34,7 +34,7 @@ from jasper.accessories.wiim_remote_mic import (
     _find_voice_characteristic,
     voice_characteristic_candidates,
 )
-from jasper.control import restart_broker
+from jasper.platform import restart_broker
 
 
 class _FakeDescriptor:
@@ -594,7 +594,7 @@ def test_close_segment_is_idempotent_and_does_not_repeat_a_hold(caplog):
 
 
 # ---------------------------------------------------------------------------
-# BLE connection-event reservation request (see jasper/cli/wiim_remote_ce.py).
+# BLE connection-event reservation request (see jasper/accessories/wiim_remote_ce.py).
 #
 # The adapter asks a root helper to reserve connection-event length on the
 # live link every time notifications start. Without it BlueZ's hardcoded
@@ -777,7 +777,6 @@ class _SubscriptionBus:
 
 
 async def _wait_until(predicate, *, what: str, timeout: float = 5.0) -> None:
-    """Bounded wait — never spin forever if the subscription wedges."""
     deadline = time.monotonic() + timeout
     while not predicate():
         assert time.monotonic() < deadline, f"timed out waiting for {what}"

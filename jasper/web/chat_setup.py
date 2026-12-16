@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from ..platform import systemd
-from jasper.runtime.conversation_history import ConversationStore, read_settings, write_settings
+from jasper.voice.conversation_history import ConversationStore, read_settings, write_settings
 from ._common import (
     begin_request,
     dispatch_get,

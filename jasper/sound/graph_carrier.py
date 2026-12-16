@@ -24,8 +24,8 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
-from jasper.audio_control.audio_runtime_plan import apply_capture_precedence
-from jasper.service_state.audio_runtime_settings import EmitSoundConfigKwargs
+from jasper.route.plan import apply_capture_precedence
+from jasper.route.settings import EmitSoundConfigKwargs
 from jasper.sound.camilla_yaml import (
     FLAT_GRAPH_WIDTH,
     FlatChannelPlan,
@@ -151,7 +151,7 @@ class _StereoHostCarrier:
         # (member_kwargs=None -> member_camilla_kwargs() disk read); the
         # bonded-leader bake passes its already-resolved cfg kwargs explicitly.
         if member_kwargs is None:
-            from jasper.multiroom.member_config import member_camilla_kwargs
+            from jasper.grouping.member_config import member_camilla_kwargs
 
             member_kwargs = member_camilla_kwargs()
         return member_kwargs
@@ -449,7 +449,7 @@ def _bonded_active_member() -> bool:
     Lazy import keeps grouping state out of the socket-activated wizard's base
     path; ``is_active_member`` is a pure read of the fresh grouping config.
     """
-    from jasper.multiroom.config import is_active_member, load_config
+    from jasper.grouping.config import is_active_member, load_config
 
     return is_active_member(load_config())
 

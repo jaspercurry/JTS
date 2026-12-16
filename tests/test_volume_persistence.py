@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.service_state.volume_persistence."""
 from __future__ import annotations
 
 import json
@@ -10,9 +9,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from jasper.audio_routes.volume_curve import db_to_percent, percent_to_db
-from jasper.platform.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
-from jasper.service_state.volume_persistence import (
+from jasper.volume.volume_curve import db_to_percent, percent_to_db
+from jasper.camilla.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
+from jasper.volume.volume_persistence import (
     VolumePersistence,
     VolumeRecord,
     regress_listening_level_if_stale,
@@ -23,10 +22,6 @@ from jasper.service_state.volume_persistence import (
 
 def _path(tmp_path, name="speaker_volume.json"):
     return str(tmp_path / name)
-
-
-def _utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
 
 
 # ---------- mapping --------------------------------------------------------

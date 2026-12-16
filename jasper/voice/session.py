@@ -19,10 +19,10 @@ from typing import (
 )
 
 from jasper.platform.log_event import log_event
-from ..tools import ToolRegistry
+from ..tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
-    from jasper.service_state.usage import BillableActivityMeter
+    from jasper.voice.usage import BillableActivityMeter
 
 
 class ConnectionState(Enum):

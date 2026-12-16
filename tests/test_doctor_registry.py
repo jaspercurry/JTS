@@ -55,7 +55,6 @@ def test_core_modules_are_exactly_the_modules_holding_core_checks():
     assert core, "the --core subset is empty"
     assert core == [c for c in registered_checks() if c.core]
     assert CORE_MODULES == {c.module for c in core}
-    assert "check_content_transport_coherence" in {c.func.__name__ for c in core}
 
 
 def test_row_ids_are_unique_and_needs_name_an_earlier_row():
@@ -66,22 +65,29 @@ def test_row_ids_are_unique_and_needs_name_an_earlier_row():
     assert len(ids) == len(set(ids))
     for i, check in enumerate(checks):
         assert set(check.needs) <= set(ids[:i]), check.id
+    # A cheap row needing a probe would run unguarded in the default run.
+    probes = {c.id for c in checks if c.probe}
+    assert not [c.id for c in checks if not c.probe and set(c.needs) & probes]
 
 
-def test_the_live_hearing_ceiling_check_runs_on_every_deploy():
-    """Non-negotiable #1's live half is only proved where `--core` runs: the
-    deploy gate."""
-    core_names = {c.func.__name__ for c in registered_checks(core_only=True)}
-    assert "check_camilla_live_volume_limit" in core_names
-    assert "check_camilla_volume_limit" in core_names
-
-
-def test_the_security_posture_checks_run_on_every_deploy():
-    """#4800: a misconfigured box should fail install loudly, not only the
-    full doctor — the household-secret gate is deploy-blocking, not
-    advisory-only."""
-    core_names = {c.func.__name__ for c in registered_checks(core_only=True)}
-    assert "check_household_secret_readable" in core_names
+def test_the_deploy_gate_runs_the_same_checks_and_their_probes():
+    """`--core` does not get cheaper (ADR-0488 decision 7): the hearing
+    ceiling, live and on disk (non-negotiable 1), the renderer device proof
+    (non-negotiable 5) and the household-secret gate run on every deploy."""
+    core = registered_checks(core_only=True)
+    assert {c.id for c in core} == {
+        "check_household_secret_readable", "check_renderer_device_resolvable",
+        "check_management_surface", "check_wizard_socket_start_limits",
+        "check_service_runtime_state", "check_accessory_bridges",
+        "check_voice_unit_running", "check_speaker_silence",
+        "check_outputd_failure_reconcile_park", "check_fanin_service",
+        "check_camilla_service", "check_camilla_live_volume_limit",
+        "check_camilla_volume_limit", "check_camilla_recover_park",
+        "check_camilla_topology_gate", "check_content_transport_coherence",
+        "check_outputd_service", "check_outputd_dac_render",
+        "check_required_units_active", "check_jasper_mux",
+    }
+    assert {c.id for c in core if c.probe} == {"check_renderer_device_resolvable"}
 
 
 def test_only_restricts_the_import_and_the_result(monkeypatch):
@@ -173,16 +179,70 @@ def test_a_core_check_may_not_take_the_config():
 
 
 @pytest.mark.parametrize("install_profile", ["full", "streambox"])
-def test_every_built_check_is_named_by_one_rule(install_profile):
+def test_every_built_check_is_named_by_one_rule(install_profile, monkeypatch):
     """`entry.label or _check_name(entry.func)` — on every profile and every
     calling convention. A check named one thing on a full box and another on a
     streambox makes two rows out of one check for anything reading the report."""
     from types import SimpleNamespace
 
+    monkeypatch.setattr(
+        _harness, "_module_verdict",
+        lambda _module: (_registry.GateVerdict("on"), frozenset()),
+    )
     built = _harness._build_doctor_checks(SimpleNamespace(), install_profile)
     assert [c.name for c in built] == [
         entry.label or _harness._check_name(entry.func)
         for entry in registered_checks()
+    ]
+
+
+@pytest.mark.parametrize("state", ["off", "unknown", "raise", "on"])
+def test_a_module_gate_shapes_the_built_rows(monkeypatch, state):
+    """ADR-0488 decision 8: off collapses the module to one skipped row plus its
+    ``runs_when_off`` checks; an unreadable state (or a raising gate) adds one
+    warn row and runs everything."""
+    from types import SimpleNamespace
+
+    ids = [e.id for e in registered_checks() if e.module == "grouping"]
+
+    def gate():
+        if state == "raise":
+            raise RuntimeError("boom")
+        return _registry.GateVerdict(state, "" if state == "on" else "x_off", {"gate": "g"})
+
+    monkeypatch.setitem(
+        _registry._MODULE_GATES, "grouping",
+        _registry.ModuleGate(gate, frozenset({ids[-1]})),
+    )
+    built = [
+        c for c in _harness._build_doctor_checks(SimpleNamespace(), "full")
+        if c.module == "grouping"
+    ]
+    head = ["check_grouping_module"]
+    assert [c.id for c in built] == {
+        "off": head + [ids[-1]], "unknown": head + ids, "raise": head + ids, "on": ids,
+    }[state]
+    if state != "on":
+        row = built[0].check()
+        assert (row.status, row.reason) == {
+            "off": ("skipped", "x_off"), "unknown": ("warn", "x_off"),
+            "raise": ("warn", "module_gate_failed"),
+        }[state]
+
+
+def test_the_streambox_profile_skip_wins_over_a_module_gate(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(
+        _registry._MODULE_GATES, "wake",
+        _registry.ModuleGate(lambda: _registry.GateVerdict("off", "x_off"), frozenset()),
+    )
+    built = [
+        c for c in _harness._build_doctor_checks(SimpleNamespace(), "streambox")
+        if c.module == "wake"
+    ]
+    assert [c.id for c in built] == [
+        e.id for e in registered_checks() if e.module == "wake"
     ]
 
 

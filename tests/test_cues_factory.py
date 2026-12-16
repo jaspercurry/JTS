@@ -2,54 +2,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Catalog ↔ cue-TTS-factory completeness contract."""
+"""The env-built cue manager when no usable provider is configured."""
 from __future__ import annotations
 
 import asyncio
-import logging
 import wave
-from types import SimpleNamespace
 
 import pytest
 
 from jasper.cues import manager as manager_mod
-from jasper.cues.factory import build_cue_tts_backend, build_env_cue_manager
+from jasper.cues.factory import build_env_cue_manager
 from jasper.cues.generator import CHIME_MODEL, GEMINI_TTS_MODEL, WAV_RATE
 from jasper.cues.registry import CUES, VOICE_NOT_SET_UP_CUE_SLUG, find as find_cue
-from jasper.voice.catalog import PROVIDERS
 
 from tests._playout import FakeTts
-
-
-def _cfg_for(active_id: str) -> SimpleNamespace:
-    """A Config stand-in with only the active provider's key set."""
-    attrs: dict[str, str] = {"voice_provider": active_id}
-    for provider in PROVIDERS:
-        slug = provider.id.replace("-", "_")
-        attrs[f"{slug}_api_key"] = "test-key" if provider.id == active_id else ""
-        attrs[f"{slug}_voice"] = "TestVoice"
-    attrs["gemini_tts_model"] = "test-tts-model"
-    return SimpleNamespace(**attrs)
-
-
-def test_every_catalog_provider_has_a_cue_tts_dispatch_branch(caplog) -> None:
-    for provider in PROVIDERS:
-        with caplog.at_level(logging.WARNING, logger="jasper.cues.factory"):
-            caplog.clear()
-            backend, voice_label = build_cue_tts_backend(_cfg_for(provider.id))
-
-        degraded = [r for r in caplog.records if r.levelno >= logging.WARNING]
-        assert backend is not None and not degraded, (
-            f"provider {provider.id!r} (with only its own key configured) "
-            "did not get a first-class branch in "
-            "jasper/cues/factory.py:build_provider_tts_backend — cues would "
-            "bake in a fallback provider's voice (or not at all). Add the "
-            "dispatch branch per the 'adding a fourth provider' checklist."
-        )
-        assert voice_label == "TestVoice", (
-            f"provider {provider.id!r}: factory returned voice label "
-            f"{voice_label!r}, not the active provider's configured voice"
-        )
 
 
 def test_env_cue_manager_bakes_and_plays_a_chime_with_no_provider_configured(

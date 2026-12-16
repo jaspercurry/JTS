@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.peering.rank."""
 from __future__ import annotations
 
 import pytest
@@ -23,7 +22,6 @@ def _r(
     primary: bool = False,
     can_serve: bool = True,
 ) -> WakeReport:
-    """Compact constructor with sensible defaults."""
     return WakeReport(
         peer_id=peer_id,
         score=score,

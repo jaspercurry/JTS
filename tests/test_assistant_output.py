@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""`AssistantOutput` driven directly, with no wake loop around it."""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -34,7 +32,7 @@ def _output(tts: FakeTts):
 
 
 async def test_mute_click_uses_matched_cue_path():
-    from jasper.runtime_config.assistant_loudness import AssistantLoudnessProfile
+    from jasper.voice.assistant_loudness import AssistantLoudnessProfile
 
     profile = AssistantLoudnessProfile(
         provider="jts",
@@ -66,7 +64,7 @@ async def test_mute_click_uses_matched_cue_path():
 
 
 async def test_listening_chirp_uses_matched_chirp_path():
-    from jasper.runtime_config.assistant_loudness import AssistantLoudnessProfile
+    from jasper.voice.assistant_loudness import AssistantLoudnessProfile
 
     profile = AssistantLoudnessProfile(
         provider="jts",

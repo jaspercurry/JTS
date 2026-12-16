@@ -17,14 +17,14 @@ import json
 import sys
 from typing import Any
 
-from jasper.runtime.output_topology_runtime import (
+from jasper.audio_hardware.output_topology_runtime import (
     RECONCILE_UNIT,
     read_before,
     reset_to_unconfigured,
     topology_summary,
 )
-from jasper.audio_routes.output_topology import OutputTopologyError
-from jasper.audio_routes.output_topology_store import new_topology_draft, topology_path
+from jasper.output.topology import OutputTopologyError
+from jasper.output.topology_store import new_topology_draft, topology_path
 
 
 def _describe(summary: dict[str, Any]) -> str:

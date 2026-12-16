@@ -10,10 +10,11 @@ import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 
-from jasper.runtime import google_routes
-from jasper.service_state import location_state
-from .. import transit
+from jasper.tools import google_routes
+from jasper.tools import location_state
 from ..transit import citibike
+from ..transit.base import Stop, TransitError, TransitProvider
+from ..transit.registry import covering
 from ..transit.bus import parse_bus_stops
 from jasper.platform.env_load import BASE_ENV_PATH, TRANSIT_ENV_PATH, parse_bool_value, GOOGLE_ROUTES_ENV_PATH
 from jasper.platform.secret_redaction import redact_secrets
@@ -146,7 +147,7 @@ def _home_section_html(home: location_state.SavedLocation | None) -> str:
 def _stop_picker_rows_html(
     *,
     radio_name: str,
-    stops: list[transit.Stop],
+    stops: list[Stop],
     active_id: str,
 ) -> str:
     rows: list[str] = []
@@ -169,7 +170,7 @@ def _stop_picker_rows_html(
 
 
 def _subway_card_html(
-    provider: transit.TransitProvider, state: dict[str, str], coords: Coords,
+    provider: TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
     stops = provider.find_stops_near(*coords, count=5)
     if not stops or stops[0].distance_mi > MAX_NEAREST_STOP_MILES:
@@ -229,7 +230,7 @@ def _subway_card_html(
 
 
 def _bus_card_html(
-    provider: transit.TransitProvider, state: dict[str, str], coords: Coords,
+    provider: TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
     key_source = _bus_key_source(state)
 
@@ -267,10 +268,10 @@ def _bus_card_html(
     # where the value lives.
     credentials = {"JASPER_MTA_BUSTIME_KEY": _value_for(state, "JASPER_MTA_BUSTIME_KEY")}
     error: str | None = None
-    stops: list[transit.Stop] = []
+    stops: list[Stop] = []
     try:
         stops = provider.find_stops_near(*coords, credentials=credentials, count=8)
-    except transit.TransitError as e:
+    except TransitError as e:
         error = str(e)
     except Exception as e:  # noqa: BLE001
         # An httpx error repr carries the full URL with ?key=<BusTime key>;
@@ -359,7 +360,7 @@ def _bus_card_html(
     # cluster, list each direction separately so the user can pick
     # one, the other, or both. Preserve outer ordering (closest-first)
     # by using a dict (insertion-ordered) keyed on name.
-    clusters: dict[str, list[transit.Stop]] = {}
+    clusters: dict[str, list[Stop]] = {}
     for s in stops:
         key = s.name or s.display_name
         clusters.setdefault(key, []).append(s)
@@ -472,7 +473,7 @@ def _bus_card_html(
 
 
 def _citibike_card_html(
-    provider: transit.TransitProvider, state: dict[str, str], coords: Coords,
+    provider: TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
     """Citi Bike picker card.
 
@@ -483,10 +484,10 @@ def _citibike_card_html(
     so the user can pick informed; the voice tool re-fetches at
     every query so the snapshot is informational only."""
     error: str | None = None
-    stops: list[transit.Stop] = []
+    stops: list[Stop] = []
     try:
         stops = provider.find_stops_near(*coords, count=10)
-    except transit.TransitError as e:
+    except TransitError as e:
         error = str(e)
     except Exception as e:  # noqa: BLE001
         # Citi Bike is keyless (no live secret), but mirror the bus path's
@@ -751,7 +752,7 @@ def index_html(
         )
 
     coords = (home.lat, home.lon)
-    providers_covering = transit.covering(*coords)
+    providers_covering = covering(*coords)
     if not providers_covering:
         save_form = f"""
 <form method="post" action="save" id="save-form">
@@ -781,7 +782,7 @@ def index_html(
     # has a dock-capacity readout — that branching
     # here is honest. New providers add a branch; the unknown-id
     # fallback below keeps the page rendering while the contributor
-    # wires up theirs. See jasper/transit/__init__.py for the full
+    # wires up theirs. See jasper/transit/registry.py for the full
     # contribution checklist.
     cards: list[str] = [_travel_routes_card_html(state, routes_state)]
     for p in providers_covering:

@@ -29,13 +29,10 @@ from jasper.active_speaker.runtime_contract import (
     classify_camilla_graph as _classify_camilla_graph,
 )
 from jasper.platform.biquad import PeqFilter
-from jasper.dsp_control.fanin_coupling import (
-    RING_CAPTURE_DEVICE,
-    RING_PLAYBACK_DEVICE,
-    capture_kwargs_for_coupling,
-)
+from jasper.fanin.coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
+from jasper.route.ring_wire import capture_kwargs_for_coupling
 from jasper.sound.camilla_yaml import BASE_CONFIG_PATH, emit_sound_config
-from jasper.fanin.coupling_reconcile import SPEAKER_PARKED_REFUSAL
+from jasper.route.coupling import SPEAKER_PARKED_REFUSAL
 from jasper.sound.graph_carrier import (
     CarrierCannotHostEq,
     ReemitResult,
@@ -51,8 +48,8 @@ from jasper.sound.runtime import materialise_saved_dsp_on_carrier
 from jasper.sound.settings import SoundSettings, save_sound_settings
 from tests.test_active_speaker_runtime_contract import _active_baseline_yaml, _flat_yaml
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo
-from jasper.audio_routes.output_topology_store import save_output_topology
-from jasper.audio_routes.output_topology_store import new_topology_draft
+from jasper.output.topology_store import save_output_topology
+from jasper.output.topology_store import new_topology_draft
 
 _STEREO_HOST_KINDS = {"base_flat", "sound_or_correction"}
 
@@ -87,25 +84,6 @@ def _real_active_applied_baseline(tmp_path):
     )
     applied["status"] = "applied"
     return topology, applied
-
-
-def _write_program_overlay_sources(
-    tmp_path,
-    *,
-    profile: SoundProfile,
-    settings: SoundSettings,
-):
-    preference_path = tmp_path / "sound-profile.json"
-    preference_path.write_text(
-        json.dumps(profile.to_dict()),
-        encoding="utf-8",
-    )
-    settings_path = tmp_path / "sound-settings.json"
-    settings_path.write_text(
-        json.dumps(settings.to_dict()),
-        encoding="utf-8",
-    )
-    return preference_path, settings_path
 
 
 def _program_bake_yaml() -> str:
@@ -415,7 +393,7 @@ def test_stereo_host_reemit_folds_mono_program_onto_the_declared_output(
 ):
     """Saving preference EQ must not un-fold a mono box's graph."""
     from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
+    from jasper.camilla.emit import MONO_SUM_GAIN_DB
     from tests.test_active_speaker_runtime_contract import _full_range_mono_on
 
     _persist_topology(_full_range_mono_on(assigned), tmp_path, monkeypatch)
@@ -473,7 +451,7 @@ def test_program_bake_carrier_hosts_eq_via_pipe_under_active_topology(
     out_path = config_dir / "sound_current.yml"
 
     with mock.patch(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         return_value={"playback_pipe_path": "/run/jasper-snapserver/snapfifo"},
     ):
         carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
@@ -503,7 +481,7 @@ def test_grouping_leader_pipe_config_does_not_resolve_to_program_bake(
 ):
     # Passive multiroom leaders also write generic JTS stereo YAML to SnapFIFO;
     # grouping files must not be reclassified or re-stamped as program bakes.
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.profile import SoundProfile
 
     _persist_topology(
@@ -537,7 +515,7 @@ def test_program_bake_carrier_requires_pipe_sink(tmp_path):
     with mock.patch(
         "jasper.sound.graph_carrier.emit_sound_config"
     ) as emit, mock.patch(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         return_value={"playback_pipe_path": None},
     ):
         carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
@@ -555,7 +533,7 @@ def test_eq_block_probe_sees_what_can_host_eq_alone_misses(tmp_path):
     path.write_text(_program_bake_yaml(), encoding="utf-8")
 
     with mock.patch(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         return_value={"playback_pipe_path": None},
     ):
         assert carrier_for_loaded_config(
@@ -576,7 +554,7 @@ def test_reemit_defaults_to_disk_read_member_kwargs(tmp_path):
     with mock.patch(
         "jasper.sound.graph_carrier.emit_sound_config", return_value="yaml"
     ) as emit, mock.patch(
-        "jasper.multiroom.member_config.member_camilla_kwargs",
+        "jasper.grouping.member_config.member_camilla_kwargs",
         return_value={"playback_pipe_path": None},
     ) as disk_read:
         carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
@@ -775,7 +753,7 @@ def test_base_flat_shm_ring_coupling_emits_ring_devices(tmp_path):
     # to the Ring A ioplug device and playback to the Ring B ioplug device.
     # No member kwargs — the SOLO shape member_camilla_kwargs() returns — so
     # the rate-adjust answer below is the one a solo box actually emits.
-    from jasper.dsp_control.camilla_config_contract import parse_camilla_devices_config
+    from jasper.camilla.config_contract import parse_camilla_devices_config
 
     carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
     cfg = carrier.reemit(
@@ -794,13 +772,13 @@ def test_base_flat_shm_ring_coupling_emits_ring_devices(tmp_path):
 @pytest.mark.parametrize("wire", ["S32_LE", "S16_LE"])
 def test_solo_reemit_carries_the_ring_geometry(tmp_path, wire):
     """The COMMISSIONED stereo box's devices block, end to end."""
-    from jasper.dsp_control.camilla_config_contract import parse_camilla_devices_config
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.camilla.config_contract import parse_camilla_devices_config
+    from jasper.fanin.coupling import (
         RING_CAMILLA_CHUNKSIZE,
         RING_CAMILLA_QUEUELIMIT,
         RING_CAMILLA_TARGET_LEVEL,
     )
-    from jasper.multiroom.member_config import member_camilla_kwargs
+    from jasper.grouping.member_config import member_camilla_kwargs
 
     carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
     cfg = carrier.reemit(
@@ -1042,7 +1020,7 @@ def test_materialise_saved_dsp_fails_closed_for_invalid_topology(
 
 def test_pipe_sink_reemit_is_never_width_matched(tmp_path, monkeypatch):
     """A bonded leader writes the SHARED stereo program to Snapcast's FIFO."""
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.profile import SoundProfile
 
     _persist_topology(_full_range_mono_topology(), tmp_path, monkeypatch)
@@ -1124,7 +1102,7 @@ async def test_eq_state_reads_only_the_selected_tune_without_writes(tmp_path, mo
         raw["fingerprint"] = "0" * 64
         selected.write_text(json.dumps(raw))
     before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
-    monkeypatch.setattr("jasper.audio_control.camilla.primary_controller", lambda: cam)
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: cam)
     with mock.patch.object(candidate_bank, "_iter_candidate_paths", side_effect=AssertionError("bank scan")), \
          mock.patch.object(candidate_bank, "publish_authored_candidate", side_effect=AssertionError("bank write")), \
          mock.patch.object(candidate_bank, "load_candidate_artifact", wraps=candidate_bank.load_candidate_artifact) as read, \
@@ -1232,7 +1210,7 @@ async def test_active_neutral_to_touched_edit_updates_in_place(tmp_path, monkeyp
 
 @pytest.mark.parametrize("failure", ["compile", "carrier_changed"])
 async def test_active_prepare_failure_in_the_lock_is_recorded(tmp_path, monkeypatch, active_sound_box, failure):
-    from jasper.dsp_control.dsp_apply import DspApplyError, last_dsp_apply_state
+    from jasper.camilla.apply import DspApplyError, last_dsp_apply_state
     from jasper.sound import graph_carrier
     from jasper.sound.runtime import load_profile_config
 
@@ -1279,7 +1257,7 @@ async def test_active_sound_save_records_the_live_protection(tmp_path, active_so
 @pytest.mark.parametrize("missing", ["source", "recomposition_snapshot"])
 async def test_partial_applied_record_refuses_sound_save(tmp_path, monkeypatch, active_sound_box, missing):
     from jasper.active_speaker import baseline_profile
-    from jasper.dsp_control.dsp_apply import DspApplyError
+    from jasper.camilla.apply import DspApplyError
 
     _, _, cam, config_dir = active_sound_box
     applied = baseline_profile.load_applied_baseline_profile_state()

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Iterable, Sequence
 
 # The rate every emitted biquad runs at. CamillaDSP's pipeline runs at it
-# (``camilla_config_contract.DEFAULT_SAMPLE_RATE`` aliases this), so a response
+# (``camilla.config_contract.DEFAULT_SAMPLE_RATE`` aliases this), so a response
 # evaluated here is the response the speaker realises.
 RESPONSE_SAMPLE_RATE_HZ = 48000
 RESPONSE_NYQUIST_HZ = 0.5 * RESPONSE_SAMPLE_RATE_HZ
@@ -86,7 +86,7 @@ SHELF_BIQUAD_TYPES = frozenset({"Lowshelf", "Highshelf"})
 SHELF_Q: float = 1.0 / math.sqrt(2.0)
 
 # Decimals used when spelling SHELF_Q into CamillaDSP YAML. The shared 4-decimal
-# ``camilla_emit.fmt`` is right for Hz / dB / ms but leaves 0.7071 -- a 1e-5
+# ``camilla.emit.fmt`` is right for Hz / dB / ms but leaves 0.7071 -- a 1e-5
 # relative Q error, worth ~5e-5 dB of realized-vs-modelled mismatch. Seven
 # decimals put the emitted filter within ~1.3e-7 dB of the model, i.e. inside
 # the PEQ parity suite's 1e-6 dB tolerance, so "emitted == modelled" can be
@@ -117,7 +117,7 @@ class FilterSpec:
 
 
 # The floor biquad_coeffs clamps q to, and the smallest Q
-# jasper.audio_routes.camilla_emit.fmt's "%.4f" spells faithfully into CamillaDSP's YAML
+# jasper.camilla.emit.fmt's "%.4f" spells faithfully into CamillaDSP's YAML
 # (below it the emitter writes "q: 0.0000", a document that fails at apply
 # time). Below this floor an evaluated chain is not the filter that was
 # asked for: the evaluator silently widens it and the emitter silently

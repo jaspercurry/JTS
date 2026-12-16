@@ -11,32 +11,33 @@
 //! and writing the DAC directly.
 
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
-use jasper_daemon::{watchdog_interval, ConfigClassError, DaemonHooks, NotifyState, EXIT_CONFIG};
+use jasper_daemon::{ConfigClassError, NotifyState, EXIT_CONFIG};
+use jasper_outputd::alsa_backend::composite::PairedCompositeSink;
 use jasper_outputd::alsa_backend::{
     prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters, NegotiatedPcm,
-    PairedCompositeSink,
 };
-use jasper_outputd::chip_ref::{spawn_chip_ref_writer, ChipRefDownsampler, ChipRefLink};
 use jasper_outputd::config::{
     BackendMode, Config, SinkMode, ASSISTANT_REFERENCE_PATH, DAC_CONTENT_RING_SLOTS,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
 use jasper_outputd::core::{OutputCore, PeriodReport};
 use jasper_outputd::dac_content::DacContentSource;
+use jasper_outputd::reference::ReferenceSideOutputs;
 use jasper_outputd::shm_ring_source::ShmRingSource;
 use jasper_outputd::state::{OutputdState, StateServer};
 use jasper_outputd::tts::{spawn_tts_server, tts_channels, TtsBridge};
-use jasper_outputd::types::{i16_bytes, narrow_period, ProgramSample, SampleFormat};
-use jasper_outputd::{CHANNELS, SAMPLE_RATE};
+use jasper_outputd::types::SampleFormat;
+use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::assistant_reference;
+use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
+use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use signal_hook::consts::signal::{SIGINT, SIGTERM};
 use signal_hook::flag;
 
@@ -49,21 +50,16 @@ enum ContentSource {
     ShmRing(ShmRingSource),
 }
 
-/// Outputd's voice for shared code that emits on its behalf. Every channel
-/// is stderr: this daemon installs no `log` implementation.
-const HOOKS: DaemonHooks = DaemonHooks {
-    event_prefix: "outputd",
-    info: |message| eprintln!("{message}"),
-    warn: |message| eprintln!("{message}"),
-    error: |message| eprintln!("{message}"),
-};
+/// Outputd's `event=` and helper-thread prefix for shared code.
+const EVENT_PREFIX: &str = "outputd";
 
 fn main() -> Result<()> {
+    jasper_daemon::init_logging(log::LevelFilter::Info);
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(e) => {
-            eprintln!("event=outputd.config_invalid detail={e:#}");
-            eprintln!(
+            log::error!("event=outputd.config_invalid detail={e:#}");
+            log::error!(
                 "Error: invalid JASPER_OUTPUTD_* configuration (exit {EXIT_CONFIG}; \
                  the unit does not restart on config errors — fix the env and \
                  `systemctl restart jasper-outputd`)"
@@ -77,7 +73,7 @@ fn main() -> Result<()> {
     flag::register(SIGINT, Arc::clone(&shutdown)).context("registering SIGINT handler")?;
 
     let state = Arc::new(OutputdState::new(&config));
-    state.latch_sched_policy(sched_policy_name());
+    state.latch_sched_policy(jasper_daemon::sched_policy_name());
 
     if let Some(socket_path) = &config.control_socket_path {
         spawn_state_server(
@@ -87,12 +83,20 @@ fn main() -> Result<()> {
         )?;
     }
 
-    jasper_daemon::lock_memory(HOOKS);
+    // Every period path records progress through `OutputdState::mark_period`.
+    // Spawned before `lock_memory` (see there).
+    state
+        .heartbeat()
+        .spawn()
+        .context("spawning outputd-heartbeat thread")?;
+    jasper_daemon::lock_memory(EVENT_PREFIX);
 
     let result = match config.backend {
         BackendMode::Fake => {
-            let mut core =
-                OutputCore::new_for_daemon(config.period_frames, config.assistant_loudness);
+            let mut core = OutputCore::new_for_daemon(
+                config.period_frames,
+                AssistantLoudnessConfig::default(),
+            );
             run_fake(&config, &mut core, &state, once, &shutdown)
         }
         BackendMode::Alsa => run_alsa(&config, &state, once, &shutdown),
@@ -105,7 +109,7 @@ fn main() -> Result<()> {
     // open/negotiation; neither can be repaired by restarting the daemon.
     if let Err(e) = &result {
         if let Some(exit_code) = runtime_error_exit_code(e) {
-            eprintln!("event=outputd.config_invalid_runtime detail={e:#}");
+            log::error!("event=outputd.config_invalid_runtime detail={e:#}");
             std::process::exit(exit_code);
         }
     }
@@ -142,10 +146,10 @@ fn main() -> Result<()> {
 /// by this same kind split, which is right: the incumbent may exit.
 fn classify_ring_attach_error(lane: &str, path: &str, e: io::Error) -> anyhow::Error {
     if jasper_ring::ring_open_error_is_config_class(&e) {
-        eprintln!("event=outputd.{lane}.config_error path={path} detail={e}");
+        log::error!("event=outputd.{lane}.config_error path={path} detail={e}");
         anyhow::Error::new(e).context(ConfigClassError)
     } else {
-        eprintln!(
+        log::warn!(
             "event=outputd.{lane}.attach_error path={path} kind={:?} detail={e}",
             e.kind()
         );
@@ -153,23 +157,12 @@ fn classify_ring_attach_error(lane: &str, path: &str, e: io::Error) -> anyhow::E
     }
 }
 
-/// Send a systemd notification without letting a failed ping mask the
-/// daemon's real error (`result` in `main`) or abort its run loop.
-/// jasper-fanin's `watchdog.rs::notify_stopping`/heartbeat `run()` use the
-/// same non-fatal match-and-log pattern for the same reason: a `NOTIFY_SOCKET`
-/// hiccup is not a reason to stop mixing or to lose a runtime error's exit
-/// classification. Returns whether the send succeeded so a watchdog ping is
-/// counted only on success — jasper-fanin's heartbeat `fetch_add`s
-/// `pings_sent` only in its `Ok` arm for the same reason: a climbing
-/// `pings_sent` must never mask a live `NOTIFY_SOCKET` failure until
-/// `WatchdogSec` kills the unit.
-fn notify_best_effort(state: NotifyState<'_>, event: &str) -> bool {
-    match jasper_daemon::notify(state) {
-        Ok(()) => true,
-        Err(e) => {
-            eprintln!("event={event} detail={e}");
-            false
-        }
+/// Send a systemd notification without letting a failed send mask the
+/// daemon's real error (`result` in `main`): a `NOTIFY_SOCKET` hiccup is not a
+/// reason to lose a runtime error's exit classification.
+fn notify_best_effort(state: NotifyState<'_>, event: &str) {
+    if let Err(e) = jasper_daemon::notify(state) {
+        log::warn!("event={event} detail={e}");
     }
 }
 
@@ -193,8 +186,6 @@ fn run_fake(
     shutdown: &Arc<AtomicBool>,
 ) -> Result<()> {
     let period = period_duration(config.period_frames);
-    let watchdog_interval = watchdog_interval();
-    let mut last_watchdog = Instant::now();
     notify_ready(config, state)?;
 
     while !shutdown.load(Ordering::Relaxed) {
@@ -207,12 +198,6 @@ fn run_fake(
         if once {
             log_once(report);
             return Ok(());
-        }
-        if last_watchdog.elapsed() >= watchdog_interval {
-            if notify_best_effort(NotifyState::Watchdog, "outputd.sd_notify_watchdog_failed") {
-                state.mark_watchdog_ping();
-            }
-            last_watchdog = Instant::now();
         }
         thread::sleep(period);
     }
@@ -353,7 +338,7 @@ fn observe_dac_delay(sink: &RuntimeAlsaSink, state: &OutputdState, warned: &mut 
         }
         Err(e) => {
             if !*warned {
-                eprintln!("event={} detail={e:#}", sink.dac_delay_unavailable_event());
+                log::warn!("event={} detail={e:#}", sink.dac_delay_unavailable_event());
                 *warned = true;
             }
             sink.dac_negotiated().buffer_frames as u64
@@ -407,7 +392,7 @@ fn run_alsa(
     // `mlockall`.
     let shm_ring = match config.shm_ring.as_ref() {
         Some(path) => {
-            eprintln!(
+            log::info!(
                 "event=outputd.shm_ring.enabled path={} slots={} slot_frames={} channels={} format={} sample_rate={}",
                 path,
                 jasper_ring::RING_SLOTS,
@@ -436,7 +421,7 @@ fn run_alsa(
     // An armed lane is the sole content source; starvation emits silence.
     let dac_content = match config.dac_content_ring.as_deref() {
         Some(path) => {
-            eprintln!(
+            log::info!(
                 "event=outputd.dac_content.enabled transport=ring path={} channel={}",
                 path,
                 config.dac_content_channel.as_str(),
@@ -483,15 +468,17 @@ fn run_alsa(
     // sender (held inside OutputCore) has a live receiver; dropped at shutdown.
     let mut _assistant_reference_writer: Option<thread::JoinHandle<()>> = None;
     let mut tts: Option<(OutputCore, TtsBridge)> = if let Some(path) = &config.tts_socket_path {
-        let (tx, rx, flush_tx, flush_rx, metrics, epoch) =
-            tts_channels(config.tts_max_pending_frames);
+        let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(MAX_PENDING_FRAMES);
         spawn_tts_server(PathBuf::from(path), tx, flush_tx, epoch, metrics.clone())?;
         state.set_tts(path.clone(), metrics.clone());
-        eprintln!(
+        log::info!(
             "event=outputd.tts.enabled socket={} budget_frames={} program_duck_db={}",
-            path, config.tts_max_pending_frames, config.tts_program_duck_db,
+            path,
+            MAX_PENDING_FRAMES,
+            config.tts_program_duck_db,
         );
-        let mut core = OutputCore::new_for_daemon(config.period_frames, config.assistant_loudness);
+        let mut core =
+            OutputCore::new_for_daemon(config.period_frames, AssistantLoudnessConfig::default());
         // Publish the assistant-loudness snapshot into the shared STATUS cell
         // each period (the same shape fan-in exposes under tts.assistant_loudness).
         core.set_loudness_sink(Arc::clone(&metrics.loudness));
@@ -499,18 +486,18 @@ fn run_alsa(
         // the persistence writer, mirroring fan-in. Best-effort — a writer
         // failure degrades to no learning and never blocks final output.
         let reference =
-            assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), HOOKS);
+            assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), EVENT_PREFIX);
         core.set_held_assistant_reference(reference);
         match assistant_reference::spawn_writer(
             PathBuf::from(ASSISTANT_REFERENCE_PATH),
             reference,
-            HOOKS,
+            EVENT_PREFIX,
         ) {
             Ok((reference_tx, handle)) => {
                 core.set_assistant_reference_sink(reference_tx);
                 _assistant_reference_writer = Some(handle);
             }
-            Err(e) => eprintln!(
+            Err(e) => log::warn!(
                 "event=outputd.assistant_reference.writer_unavailable path={ASSISTANT_REFERENCE_PATH} detail={e}"
             ),
         }
@@ -539,7 +526,7 @@ fn run_alsa(
             .context(sink.prime_context())?;
     }
     sink.start()?;
-    eprintln!(
+    log::info!(
         "event={} prime_periods={} buffer_frames={} period_frames={}",
         sink.primed_event(),
         prime_periods,
@@ -548,8 +535,6 @@ fn run_alsa(
     );
     notify_ready(config, state)?;
 
-    let watchdog_interval = watchdog_interval();
-    let mut last_watchdog = Instant::now();
     let mut dac_delay_warning_logged = false;
     let mut reference_sequence = 0u64;
 
@@ -586,13 +571,13 @@ fn run_alsa(
             }
         };
         match content_fill.observe(period_served) {
-            Some(ContentFillEdge::Deaf) => eprintln!(
+            Some(ContentFillEdge::Deaf) => log::warn!(
                 "event=outputd.content.deaf source={} threshold_periods={} \
                  action=emit_silence",
                 content_fill.source(),
                 content_fill.deaf_threshold_periods(),
             ),
-            Some(ContentFillEdge::Recovered { empty_periods }) => eprintln!(
+            Some(ContentFillEdge::Recovered { empty_periods }) => log::info!(
                 "event=outputd.content.recovered source={} empty_periods={}",
                 content_fill.source(),
                 empty_periods,
@@ -675,19 +660,13 @@ fn run_alsa(
             state.mark_period(state_counters(&sink), reference_sequence, clipped);
         }
         if once {
-            eprintln!(
+            log::info!(
                 "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
                 sink.counters().dac_frames_written,
                 reference_sequence,
                 period_clipped_samples,
             );
             return Ok(());
-        }
-        if last_watchdog.elapsed() >= watchdog_interval {
-            if notify_best_effort(NotifyState::Watchdog, "outputd.sd_notify_watchdog_failed") {
-                state.mark_watchdog_ping();
-            }
-            last_watchdog = Instant::now();
         }
     }
     Ok(())
@@ -821,7 +800,7 @@ fn apply_linear_gain(samples: &mut [ProgramSample], gain: f64) {
 
 fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
     jasper_daemon::notify(NotifyState::Ready).context("notifying systemd READY=1")?;
-    eprintln!(
+    log::info!(
         "event=outputd.ready backend={} sink_mode={} period_frames={} sched_policy={}",
         config.backend.as_str(),
         config.sink_mode.as_str(),
@@ -829,22 +808,6 @@ fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
         state.sched_policy(),
     );
     Ok(())
-}
-
-/// The scheduling policy the kernel actually gave this process. The unit asks
-/// for `CPUSchedulingPolicy=fifo`; whether it got it is only knowable here.
-fn sched_policy_name() -> String {
-    // SAFETY: a pure read of the calling process's own policy (pid 0 = self);
-    // no pointers, no state changed.
-    match unsafe { libc::sched_getscheduler(0) } {
-        libc::SCHED_FIFO => "fifo".to_string(),
-        libc::SCHED_RR => "rr".to_string(),
-        libc::SCHED_OTHER => "other".to_string(),
-        libc::SCHED_BATCH => "batch".to_string(),
-        libc::SCHED_IDLE => "idle".to_string(),
-        libc::SCHED_DEADLINE => "deadline".to_string(),
-        other => format!("unknown:{other}"),
-    }
 }
 
 fn fake_counters(frames_written: u64) -> IoCounters {
@@ -858,204 +821,12 @@ fn fake_counters(frames_written: u64) -> IoCounters {
     }
 }
 
-struct ReferenceSideOutputs {
-    udp_socket: Option<UdpSocket>,
-    udp_target: Option<SocketAddr>,
-    chip_ref: Option<ChipRefLink>,
-    state: Arc<OutputdState>,
-    /// The reference taps' S16 staging — narrowed ONCE per period from the
-    /// program spine and shared by BOTH consumers.
-    ///
-    /// Both taps are **S16 by contract** (D8): the :9891 datagrams are what
-    /// `jasper-aec-bridge` parses as `period_frames * 2ch * 2 bytes`, and the
-    /// chip-reference leg is pinned 16 kHz / 2ch / S16_LE exactly by
-    /// `validate_chip_ref_geometry`. One staging buffer, one narrow, so the UDP
-    /// datagram and the chip-ref downsampler cannot diverge into two different
-    /// quantizations of the same reference — inv-A is that the reference IS the
-    /// final DAC content, and two roundings of it would be two references.
-    ///
-    /// Pre-sized at `new` from the configured period, so the audio path never
-    /// allocates.
-    narrow_staging: Vec<i16>,
-}
-
-impl ReferenceSideOutputs {
-    fn new(config: &Config, shutdown: &Arc<AtomicBool>, state: Arc<OutputdState>) -> Self {
-        let udp_target = match config.reference_udp_target.as_deref() {
-            Some(raw) => match raw.parse::<SocketAddr>() {
-                Ok(target) => Some(target),
-                Err(e) => {
-                    state.mark_reference_udp_error();
-                    eprintln!(
-                        "event=outputd.reference_udp.unavailable action=continue_without_reference reason=invalid_target target={raw:?} detail={e}"
-                    );
-                    None
-                }
-            },
-            None => None,
-        };
-        let udp_socket = udp_target.and_then(|target| {
-            let opened = (|| -> Result<UdpSocket> {
-                let sock = UdpSocket::bind("127.0.0.1:0")
-                    .context("binding outputd reference UDP sender")?;
-                sock.set_nonblocking(true)
-                    .context("setting outputd reference UDP sender nonblocking")?;
-                Ok(sock)
-            })();
-            match opened {
-                Ok(sock) => {
-                    state.mark_reference_udp_active(true);
-                    Some(sock)
-                }
-                Err(e) => {
-                    state.mark_reference_udp_error();
-                    eprintln!(
-                        "event=outputd.reference_udp.unavailable action=continue_without_reference target={target} detail={e:#}"
-                    );
-                    None
-                }
-            }
-        });
-
-        let chip_downsampler = if config.chip_ref_pcm.is_some() {
-            // Config::from_env has already validated this exact divisibility
-            // invariant. Keep the side-output boundary non-fatal even if that
-            // contract changes in a future build.
-            match ChipRefDownsampler::new(config.sample_rate, config.chip_ref_sample_rate) {
-                Ok(downsampler) => Some(downsampler),
-                Err(e) => {
-                    state.mark_chip_ref_open_error();
-                    state.mark_chip_ref_terminal_failure();
-                    eprintln!(
-                        "event=outputd.chip_ref.unavailable action=continue_without_reference reason=downsampler_config detail={e:#}"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
-        let chip_ref = if let (Some(downsampler), Some(pcm_name)) =
-            (chip_downsampler, config.chip_ref_pcm.as_ref())
-        {
-            match spawn_chip_ref_writer(
-                pcm_name.clone(),
-                config,
-                downsampler,
-                Arc::clone(shutdown),
-                Arc::clone(&state),
-            ) {
-                Ok(link) => Some(link),
-                Err(e) => {
-                    state.mark_chip_ref_open_error();
-                    state.mark_chip_ref_terminal_failure();
-                    eprintln!(
-                        "event=outputd.chip_ref.unavailable action=continue_without_reference reason=worker_spawn_failed pcm={pcm_name} detail={e:#}"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
-        if let (Some(_), Some(target)) = (&udp_socket, udp_target) {
-            eprintln!("event=outputd.reference_udp.enabled target={target}");
-        }
-        if let Some(pcm) = &config.chip_ref_pcm {
-            eprintln!("event=outputd.chip_ref.desired pcm={pcm}");
-        }
-
-        // Only pay for the tap staging when a tap will actually consume it. Same
-        // reasoning as `run_alsa`'s `s16_lane_scratch`: outputd runs `mlockall`,
-        // so an unconditional allocation is resident forever even on a box with
-        // no AEC consumer and no chip-reference leg. `publish` returns before
-        // touching this when both taps are absent, so the empty vec is never
-        // resized either. Decided BEFORE the struct literal, which moves both.
-        let narrow_staging = if udp_socket.is_some() || chip_ref.is_some() {
-            vec![0i16; (config.period_frames as usize) * (CHANNELS as usize)]
-        } else {
-            Vec::new()
-        };
-
-        Self {
-            udp_socket,
-            udp_target,
-            chip_ref,
-            state,
-            narrow_staging,
-        }
-    }
-
-    /// Publish one program period to the reference taps, narrowing to their S16
-    /// contract exactly once.
-    ///
-    /// A conversion failure here must NOT reach the audio path: the taps are side
-    /// outputs, and "a missing AEC consumer degrades that consumer, never the
-    /// speaker" is the rule this whole struct is built around (see `run_alsa`'s
-    /// construction comment). So a staging-length mismatch logs and skips the
-    /// period rather than propagating — see the comment at that branch for why it
-    /// is unreachable and why it is kept anyway.
-    fn publish(&mut self, stereo_samples: &[ProgramSample], reference_sequence: u64) {
-        if self.udp_socket.is_none() && self.chip_ref.is_none() {
-            return;
-        }
-        if self.narrow_staging.len() != stereo_samples.len() {
-            // Steady state never resizes: `new` sized this for the configured
-            // period, and the reference is always stereo whatever the sink's
-            // width. A geometry that ever differs reallocates once, then stays.
-            self.narrow_staging.resize(stereo_samples.len(), 0);
-        }
-        // Unreachable by construction: the resize immediately above makes the two
-        // lengths equal, and that is the ONLY thing `narrow_period` rejects. Kept
-        // rather than `expect()`-ed because this runs on outputd's realtime
-        // playout thread — a panic there is a dead speaker, while a skipped
-        // reference period only degrades the AEC consumer.
-        //
-        // It does NOT mark a UDP error. A length mismatch is not a UDP fault: it
-        // would fail both taps identically, so pinning it to `reference_udp` would
-        // point an operator at the wrong leg (and at a socket that is working).
-        // The `event=` line is the whole observable, deliberately.
-        if let Err(e) = narrow_period(stereo_samples, &mut self.narrow_staging) {
-            eprintln!(
-                "event=outputd.reference.narrow_failed action=skip_reference_period \
-                 samples={} staging={} detail={e:#}",
-                stereo_samples.len(),
-                self.narrow_staging.len(),
-            );
-            return;
-        }
-        // ONE staging slice feeds BOTH taps below — see the field's doc.
-        if let (Some(sock), Some(target)) = (&self.udp_socket, self.udp_target) {
-            match sock.send_to(i16_bytes(&self.narrow_staging), target) {
-                Ok(_) => self.state.mark_reference_udp_active(true),
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    // Keep dropping — a blocking retry here would stall the
-                    // playout thread and starve the DAC. The counter is the
-                    // observable; a reader that trusts the tap's continuity
-                    // has to see it (#3509).
-                    self.state.mark_reference_udp_active(true);
-                    self.state.mark_reference_udp_dropped();
-                }
-                Err(e) => {
-                    self.state.mark_reference_udp_error();
-                    eprintln!("event=outputd.reference_udp.send_failed detail={e}");
-                }
-            }
-        }
-        if let Some(link) = &mut self.chip_ref {
-            if !link.publish(&self.narrow_staging, reference_sequence) {
-                self.chip_ref = None;
-            }
-        }
-    }
-}
-
 fn log_once(report: PeriodReport) {
-    eprintln!(
+    log::info!(
         "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
-        report.frames_written, report.reference_sequence, report.clipped_samples
+        report.frames_written,
+        report.reference_sequence,
+        report.clipped_samples
     );
 }
 
@@ -1064,10 +835,10 @@ fn spawn_state_server(
     state: Arc<OutputdState>,
     shutdown: Arc<AtomicBool>,
 ) -> Result<()> {
-    let server = StateServer::bind(path, state, HOOKS)?;
+    let server = StateServer::bind(path, state)?;
     jasper_daemon::spawn_helper("outputd-state".into(), move || {
         if let Err(e) = server.run(&shutdown) {
-            eprintln!("event=outputd.state_server.failed detail={e:#}");
+            log::error!("event=outputd.state_server.failed detail={e:#}");
         }
     })
     .context("spawning outputd state thread")?;
@@ -1081,10 +852,6 @@ fn period_duration(period_frames: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jasper_tts_protocol::flush::DEFAULT_MAX_PENDING_FRAMES;
-    // Only the test `Config` literal names this type; importing it at
-    // module scope would be an unused import in a non-test build.
-    use jasper_outputd::config::ContentBridgeMode;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -1128,7 +895,7 @@ mod tests {
         let _writer = TestRingWriter::create_or_attach(
             &path,
             Geometry {
-                rate: jasper_ring::RATE_HZ,
+                rate: jasper_pcm::SAMPLE_RATE,
                 channels: 2,
                 sample_format: SAMPLE_FORMAT_S16LE,
                 period_frames: 128,
@@ -1209,159 +976,9 @@ mod tests {
         }
     }
 
-    /// **The :9891 reference-datagram wire guard.**
-    ///
-    /// The :9891 reference datagram is what `jasper-aec-bridge` parses as one
-    /// stereo S16 period — `period_frames * 2 channels * 2 bytes`. A
-    /// type-adaptive byte helper handed the i32 program period would emit
-    /// silently DOUBLE-length datagrams, with `mark_reference_udp_active(true)` and
-    /// every counter still reporting success. The AEC consumer would
-    /// mis-frame every period and the only symptom would be echo
-    /// cancellation quietly getting worse.
-    ///
-    /// Two layers now stop that: `i16_bytes` is monomorphic so a spine slice does
-    /// not compile, and this test binds a real loopback socket and measures what
-    /// `publish` actually put on the wire.
-    #[test]
-    fn the_reference_datagram_is_exactly_one_s16_stereo_period() {
-        const PERIOD_FRAMES: u32 = 128;
-        let receiver = UdpSocket::bind("127.0.0.1:0").expect("bind reference receiver");
-        receiver
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let target = receiver.local_addr().unwrap();
-
-        let config = Config {
-            period_frames: PERIOD_FRAMES,
-            reference_udp_target: Some(target.to_string()),
-            // Keep this to the UDP tap alone: the chip-ref leg spawns a writer
-            // thread against a PCM that does not exist here.
-            chip_ref_pcm: None,
-            ..chip_ref_test_config()
-        };
-        let state = Arc::new(OutputdState::new(&config));
-        let shutdown = Arc::new(AtomicBool::new(false));
-        let mut refs = ReferenceSideOutputs::new(&config, &shutdown, Arc::clone(&state));
-
-        // A full-scale-ish program period at the SPINE's width.
-        let period: Vec<ProgramSample> = (0..(PERIOD_FRAMES as usize) * (CHANNELS as usize))
-            .map(|i| w((i as i16).wrapping_mul(211)))
-            .collect();
-        refs.publish(&period, 7);
-
-        let mut buf = vec![0u8; 64 * 1024];
-        let (len, _) = receiver.recv_from(&mut buf).expect("reference datagram");
-        let expected = (PERIOD_FRAMES as usize) * (CHANNELS as usize) * 2;
-        assert_eq!(
-            len, expected,
-            "the :9891 wire must stay one S16 stereo period: {len} bytes vs {expected}"
-        );
-        // Not merely the right LENGTH — the right SAMPLES. Decode the wire and
-        // compare against the period narrowed to S16, so a datagram that happened
-        // to be the correct size but carried the wrong bytes still fails.
-        let decoded: Vec<i16> = buf[..len]
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
-            .collect();
-        let mut want = vec![0i16; period.len()];
-        narrow_period(&period, &mut want).unwrap();
-        assert_eq!(decoded, want);
-        // And the spine period the caller handed in is untouched (inv-A: the
-        // published reference and the DAC content are the same audio).
-        let unchanged: Vec<ProgramSample> = (0..(PERIOD_FRAMES as usize) * (CHANNELS as usize))
-            .map(|i| w((i as i16).wrapping_mul(211)))
-            .collect();
-        assert_eq!(period, unchanged);
-    }
-
-    /// The chip-reference tap must consume the SAME S16 staging the UDP tap does,
-    /// not a second narrowing of the spine — two roundings of one period would be
-    /// two different references, and inv-A says there is one.
-    #[test]
-    fn both_reference_taps_consume_one_narrowing_of_the_same_period() {
-        const PERIOD_FRAMES: u32 = 128;
-        let receiver = UdpSocket::bind("127.0.0.1:0").expect("bind reference receiver");
-        receiver
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let config = Config {
-            period_frames: PERIOD_FRAMES,
-            reference_udp_target: Some(receiver.local_addr().unwrap().to_string()),
-            chip_ref_pcm: None,
-            ..chip_ref_test_config()
-        };
-        let state = Arc::new(OutputdState::new(&config));
-        let shutdown = Arc::new(AtomicBool::new(false));
-        let mut refs = ReferenceSideOutputs::new(&config, &shutdown, Arc::clone(&state));
-
-        // Values deliberately OFF the S16 grid — halfway between two S16 steps —
-        // so a second, differently-rounded narrowing would be visible.
-        let period: Vec<ProgramSample> = (0..(PERIOD_FRAMES as usize) * (CHANNELS as usize))
-            .map(|i| w(((i as i16) % 1000) * 17) + 32_768)
-            .collect();
-        refs.publish(&period, 1);
-
-        let mut buf = vec![0u8; 64 * 1024];
-        let (len, _) = receiver.recv_from(&mut buf).unwrap();
-        let decoded: Vec<i16> = buf[..len]
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
-            .collect();
-        // Feed the SAME staging through the chip downsampler and confirm its
-        // output is derivable from the wire bytes rather than from the spine.
-        let mut from_wire = Vec::new();
-        ChipRefDownsampler::new(48_000, 16_000)
-            .unwrap()
-            .process(&decoded, &mut from_wire);
-        let mut staging = vec![0i16; period.len()];
-        narrow_period(&period, &mut staging).unwrap();
-        let mut from_staging = Vec::new();
-        ChipRefDownsampler::new(48_000, 16_000)
-            .unwrap()
-            .process(&staging, &mut from_staging);
-        assert_eq!(
-            from_wire, from_staging,
-            "the two taps must see identical S16 samples"
-        );
-    }
-
-    fn chip_ref_test_config() -> Config {
-        Config {
-            backend: BackendMode::Alsa,
-            sink_mode: SinkMode::SingleAlsa,
-            content_channels: 2,
-            content_format: SampleFormat::S16Le,
-            dac_pcm: "outputd_dac".to_string(),
-            declared_dac_format: SampleFormat::S16Le,
-            dual_dac_a_pcm: None,
-            dual_dac_b_pcm: None,
-            dual_max_delay_delta_frames: 2,
-            sample_rate: 48_000,
-            period_frames: 128,
-            dac_buffer_frames: 256,
-            content_bridge_mode: ContentBridgeMode::ShmRing,
-            shm_ring: None,
-            chip_ref_pcm: Some("test-unavailable-chip-ref".to_string()),
-            chip_ref_sample_rate: 16_000,
-            chip_ref_period_frames: 320,
-            chip_ref_buffer_frames: 1280,
-            reference_udp_target: None,
-            control_socket_path: None,
-            dac_content_ring: None,
-            dac_content_channel: jasper_outputd::dac_content::ChannelPick::Stereo,
-            dac_content_trim_db: 0.0,
-            tts_socket_path: None,
-            tts_max_pending_frames: DEFAULT_MAX_PENDING_FRAMES,
-            tts_program_duck_db: -25.0,
-            assistant_loudness: Default::default(),
-            active_lane: false,
-            ring_active_endpoint: false,
-        }
-    }
-
     /// One S16 sample at the program spine's scale.
     fn w(sample: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(sample)
+        jasper_pcm::widen_i16_to_i32(sample)
     }
 
     /// A slice of S16 values at the spine's scale.

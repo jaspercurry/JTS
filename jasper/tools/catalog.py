@@ -2,37 +2,19 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build + write the /run/jasper/tools.json catalog the /assistant/tools/ wizard reads.
+"""Builds ``/run/jasper/tools.json``, the catalog the ``/assistant/tools/`` wizard reads.
 
-jasper-voice owns this file: it enumerates EVERY first-party tool (via
-gate-satisfying sentinel deps — the same pattern as
-tests/test_tool_manifest.py::_full_registry), knows the LIVE registry
-(configured + enabled) and the user's disabled-set, and computes each
-tool's status by set membership. The socket-activated /assistant/tools/ wizard only
-READS this JSON; it never imports jasper.tools (the transit lazy-import
-lesson — keep the wizard light).
-
-status:
-  "active"      backend configured AND user-enabled (in the live registry)
-  "off"         backend configured but user-DISABLED
-  "needs_setup" exists in the codebase but backend not configured
-
-Status subtlety: "configured" = name in the live registry OR in the
-disabled-set. A tool whose backend isn't configured can't be in the live
-registry; but a *disabled* tool also isn't in it. The disabled-set is
-what separates "configured-but-off" from "needs_setup": if the user
-explicitly disabled it, its backend must have been configurable, so
-"off". Edge case — a tool BOTH unconfigured AND in the disabled-set (user
-disabled it, then removed the backend config) renders "off"; re-enabling
-surfaces "needs_setup" on the next catalog write after a restart.
-Acceptable.
+jasper-voice owns the file; the wizard only reads it and never imports
+``jasper.tools.registry``, which keeps it light. "Configured" means in the live registry
+or in the disabled set. Known edge: a tool that is disabled and then loses its
+backend config shows "off" until a re-enable and restart.
 """
 from __future__ import annotations
 
 import json
 import logging
 import types
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable, cast
 
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.log_event import log_event
@@ -42,11 +24,19 @@ from .tool_catalog_view import (
     DEFAULT_CATALOG_PATH,
     build_pack_payloads,
 )
-from . import ToolRegistry
-from .bus import make_bus_tools
-from .citibike import make_citibike_tools
+from .registry import ToolRegistry
 from .packs import TOOL_PACKS, CapabilityPack, CatalogPack, ToolDeps, register_packs
-from .subway import make_subway_tools
+from .transit_pack import TRANSIT_TOOL_FACTORIES
+
+if TYPE_CHECKING:
+    from jasper.local_sources.renderer import RendererClient
+    from jasper.tools.google_creds import GoogleClients
+    from jasper.tools.home_assistant_client import HAClient
+    from jasper.tools.timers import TimerScheduler
+    from jasper.voice.wake_events import WakeEventStore
+    from jasper.tools.weather_client import WeatherClient
+    from jasper.volume.volume_coordinator import VolumeCoordinator
+    from .google_routes import GoogleRoutesClient
 
 logger = logging.getLogger(__name__)
 
@@ -94,25 +84,28 @@ def _sentinel_transit_tools() -> list[Any]:
     """The 3 shipped transit tools, built hardware-free with lazy stubs.
     Shared with tests/_tool_pack_contract.py::transit_tool_stubs so the
     two sentinel-registry builders can't drift apart."""
-    transit: list[Any] = []
-    transit += list(make_subway_tools(object()))
-    transit += list(make_bus_tools(types.SimpleNamespace(enabled=True)))
-    transit += list(make_citibike_tools(types.SimpleNamespace(enabled=True)))
-    return transit
+    stub = types.SimpleNamespace(enabled=True)
+    return [tool for factory in TRANSIT_TOOL_FACTORIES.values() for tool in factory(stub)]
 
 
 def _sentinel_tool_deps() -> ToolDeps:
     """Gate-satisfying sentinel deps for the complete shipped registry.
     Shared with tests/_tool_pack_contract.py::full_tool_deps so the two
-    sentinel-registry builders can't drift apart."""
+    sentinel-registry builders can't drift apart. The stubs stand in for the
+    real types: each factory captures its dep lazily (see ToolDeps)."""
     return ToolDeps(
-        volume_coordinator=None, renderer=None, router=None, weather=None,
+        volume_coordinator=cast("VolumeCoordinator", None),
+        renderer=cast("RendererClient", None), router=None,
+        weather=cast("WeatherClient", None),
         spotify_device_name="JTS", spotify_setup_url="",
         google_setup_url="http://sentinel.invalid/google",
-        transit_tools=_sentinel_transit_tools(), google_routes=object(),
-        ha=object(), timer_scheduler=object(),
-        google_clients=types.SimpleNamespace(list_account_names=lambda: ["seed"]),
-        wake_event_store=object(),
+        transit_tools=_sentinel_transit_tools(),
+        google_routes=cast("GoogleRoutesClient", object()),
+        ha=cast("HAClient", object()), timer_scheduler=cast("TimerScheduler", object()),
+        google_clients=cast(
+            "GoogleClients", types.SimpleNamespace(list_account_names=lambda: ["seed"]),
+        ),
+        wake_event_store=cast("WakeEventStore", object()),
     )
 
 

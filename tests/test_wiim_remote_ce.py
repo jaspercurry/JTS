@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the WiiM Remote 2 BLE connection-event reservation."""
 from __future__ import annotations
 
 import inspect
@@ -12,12 +11,12 @@ from pathlib import Path
 import pytest
 
 from jasper.accessories.constants import WIIM_REMOTE_2_NAME_RE
-from jasper.cli import wiim_remote_ce as ce
+from jasper.accessories import wiim_remote_ce as ce
 
 WIIM_BDADDR = "AA:BB:CC:DD:EE:01"
 OTHER_BDADDR = "11:22:33:44:55:66"
 
-_CE_MODULE = Path(__file__).resolve().parents[1] / "jasper/cli/wiim_remote_ce.py"
+_CE_MODULE = Path(__file__).resolve().parents[1] / "jasper/accessories/wiim_remote_ce.py"
 _CE_SOURCE = _CE_MODULE.read_text(encoding="utf-8")
 
 
@@ -75,7 +74,6 @@ def test_connection_event_length_stays_reserved():
 
 
 def _comment_block_above(assignment: str) -> str:
-    """The contiguous run of `#` comment lines directly above an assignment."""
     lines = _CE_SOURCE.splitlines()
     index = next(
         (i for i, line in enumerate(lines) if line.startswith(assignment)),
@@ -310,8 +308,6 @@ def test_interpret_event_ignores_noise(packet):
 
 
 class _FakeSocket:
-    """Minimal stand-in for the bound raw HCI socket."""
-
     def __init__(self, packets: list[bytes | type[TimeoutError]]) -> None:
         self._packets = list(packets)
         self.timeouts: list[float] = []

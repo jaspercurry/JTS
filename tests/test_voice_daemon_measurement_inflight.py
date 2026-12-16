@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""MEASURE_PAUSE's in-flight drain, and the output-episode ownership it trusts."""
 from __future__ import annotations
 
 import asyncio
@@ -19,18 +18,18 @@ import numpy as np
 import pytest
 
 from jasper.fanin import tts_client as client_mod
-import jasper.runtime.tts_playout as tts_mod
-import jasper.voice.measurement_hold as measurement_hold_mod
+import jasper.voice.tts_playout as tts_mod
+import jasper.measurement_window.voice_lease as measurement_hold_mod
 from jasper.cues import AudioCueManager
 from jasper.cues.registry import find
-from jasper.runtime.measurement_window import (
+from jasper.measurement_window.window import (
     MEASUREMENT_LEASE_REFRESH_SEC,
     VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
     _voice_uds_command,
 )
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.control_socket import serve
-from jasper.voice.measurement_hold import (
+from jasper.measurement_window.voice_lease import (
     MEASUREMENT_AUTOCLEAR_SEC,
     MEASUREMENT_INFLIGHT_DRAIN_SEC,
     MEASUREMENT_PAUSE_REPLY_MARGIN_SEC,
@@ -41,7 +40,7 @@ from jasper.voice.measurement_hold import (
 )
 from jasper.voice.output_gate import AssistantOutputGate
 from jasper.voice.turn_lifecycle import State
-from jasper.voice_daemon import FanInDucker, WakeLoop
+from jasper.voice.wake_loop import FanInDucker, WakeLoop
 
 from ._async_wait import settle, wait_signalled
 from ._cue_spy import SpyCues
@@ -64,8 +63,6 @@ class _Abort(BaseException):
 
 
 class _Hold:
-    """An awaitable step that announces it started, then waits for release."""
-
     def __init__(self, what: str) -> None:
         self.what = what
         self.started = asyncio.Event()
@@ -131,8 +128,6 @@ class _StuckGate:
 
 
 class _Content:
-    """Content-activity double counting what a turn's begin and cleanup call."""
-
     music_dbfs = None
 
     def __init__(self) -> None:
@@ -154,8 +149,6 @@ class _Content:
 
 
 class _Volume:
-    """Runs `on_measurement` for each guard change."""
-
     def __init__(self, on_measurement=None) -> None:
         self._on_measurement = on_measurement
 
@@ -198,8 +191,6 @@ class _Ducker:
 
 
 class _SpeakingCues(SpyCues):
-    """Spy whose dynamic text reaches the playout as cue PCM."""
-
     def __init__(self, tts: TtsPlayout) -> None:
         super().__init__()
         self._tts = tts
@@ -212,8 +203,6 @@ class _SpeakingCues(SpyCues):
 
 
 class _RemoteDuck:
-    """Fan-in's PROGRAM_DUCK verb on a worker thread, as the socket write runs."""
-
     def __init__(self, on_outcome: str, *, hold: bool = True) -> None:
         self._loop = asyncio.get_running_loop()
         self._on_outcome = on_outcome
@@ -285,7 +274,6 @@ def _count_failed_begin_cleanups(wl: WakeLoop, monkeypatch) -> list[None]:
 
 
 def _assert_turn_released(wl: WakeLoop, gate: _SpyGate) -> None:
-    """A failed or cancelled begin left nothing owned, released exactly once."""
     assert gate.end_calls == 1
     assert not gate.is_active
     assert wl._turns.output_episode is None
@@ -346,7 +334,7 @@ async def test_pause_reply_waits_inside_the_drain_for_the_inflight_episode(
     every #1786 entry point and the mic-frame gate) and the crash backstop
     are all armed BEFORE the drain, so nothing new can start and a crash
     mid-drain still self-heals."""
-    caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
+    caplog.set_level(logging.INFO, logger="jasper.voice")
     gate = _SpyGate()
     cues = SpyCues()
     wl = wake_loop_for_tests(output_gate=gate, cues=cues)
@@ -1407,7 +1395,7 @@ async def test_failed_begin_cleanup_runs_every_phase_after_phase_failure(
     wl._wake_legs.refractory_until = -1.0
     wl._turns.begin_inner = failed_inner
 
-    caplog.set_level(logging.WARNING, logger="jasper.voice_daemon")
+    caplog.set_level(logging.WARNING, logger="jasper.voice")
     with pytest.raises(RuntimeError) as caught:
         await wl._begin_turn(pre_roll=False)
 

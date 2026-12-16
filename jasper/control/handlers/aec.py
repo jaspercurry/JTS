@@ -12,17 +12,17 @@ import threading
 import time
 from typing import Any, cast
 
-from jasper.service_state import wake_models
+from jasper.voice import wake_models
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
     write_usb_mic_enabled,
     write_usb_mic_leg,
 )
 from .. import aec_endpoints
-from .. import restart_broker
+from jasper.platform import restart_broker
 from ._base import ControlHandlerMixin, logger
 
 
@@ -39,36 +39,14 @@ _maintenance_logger = logging.getLogger(aec_endpoints.__name__)
 _ONESHOT_KICK_TIMEOUT_SEC = 2.0
 
 
-def _reset_then_schedule(
+def _scheduled(
+    resp: dict[str, Any],
     unit: str,
-    verb: str,
     *,
-    reason: str,
     event_prefix: str,
-    reset: bool = True,
     extra_fields: dict[str, Any] | None = None,
 ) -> bool:
-    """Unloaded oneshots can reject reset-failed (#3237); only the start verdict
-    decides whether the action was queued. START_ONLY units forbid reset-failed
-    and have no crash budget to clear.
-    """
-    if reset:
-        resp = restart_broker.reset_then_manage(
-            unit,
-            verb=verb,
-            reason=reason,
-            no_block=True,
-            timeout=_ONESHOT_KICK_TIMEOUT_SEC,
-            reset_timeout=_ONESHOT_KICK_TIMEOUT_SEC,
-        )
-    else:
-        resp = restart_broker.manage_units(
-            unit,
-            verb=verb,
-            reason=reason,
-            no_block=True,
-            timeout=_ONESHOT_KICK_TIMEOUT_SEC,
-        )
+    """Whether the broker queued the kick; a rejected reset (#3237) does not count."""
     if not resp.get("ok"):
         log_event(
             _maintenance_logger,
@@ -96,12 +74,15 @@ def _schedule_usb_gadget_recompose() -> bool:
     in-process Timer, the durable intent's apply job survives jasper-control
     exiting after this request.
     """
-
-    return _reset_then_schedule(
+    resp = restart_broker.reset_then_manage(
         _USB_MIC_APPLY_UNIT,
-        "restart",
+        verb="restart",
         reason="usb_mic_recompose",
-        event_prefix="usb_mic.recompose",
+        timeout=_ONESHOT_KICK_TIMEOUT_SEC,
+        reset_timeout=_ONESHOT_KICK_TIMEOUT_SEC,
+    )
+    return _scheduled(
+        resp, _USB_MIC_APPLY_UNIT, event_prefix="usb_mic.recompose",
         extra_fields={"grace_ms": 350, "max_attempts": 4},
     )
 
@@ -115,17 +96,14 @@ def _start_aec_commission() -> bool:
 
     ``--no-block``: the run takes minutes and the browser only needs the job
     accepted — the /aec poll's ``commission.running`` probe tracks the rest.
-    No reset-failed leg: ``jasper-aec-commission.service`` is a START_ONLY
-    broker unit (no crash budget of its own to protect), and the broker
-    denies ``reset-failed`` against it anyway.
+    A START_ONLY broker unit: the broker denies ``reset-failed`` against it.
     """
-    return _reset_then_schedule(
-        aec_endpoints.AEC_COMMISSION_SERVICE,
-        "start",
-        reason="aec_commission_start",
-        event_prefix="aec_commission.start",
-        reset=False,
+    unit = aec_endpoints.AEC_COMMISSION_SERVICE
+    resp = restart_broker.manage_units(
+        unit, verb="start", reason="aec_commission_start",
+        timeout=_ONESHOT_KICK_TIMEOUT_SEC,
     )
+    return _scheduled(resp, unit, event_prefix="aec_commission.start")
 
 
 def _start_xvf_firmware_update() -> None:
@@ -257,8 +235,8 @@ class AecRoutes(ControlHandlerMixin):
         # Serialize the read/write/apply decision across ThreadingHTTPServer
         # workers. Same-value saves are true no-ops. A deliberate changed
         # value clears systemd's crash-loop counter before restart so rapid
-        # authenticated changes cannot spend StartLimitAction=reboot's
-        # recovery budget (the reconciler uses the same safety contract).
+        # authenticated changes cannot spend the restart burst (the
+        # reconciler uses the same safety contract).
         with _usb_mic_leg_apply_lock:
             persisted_matches = read_usb_mic_leg() == leg
             if persisted_matches:

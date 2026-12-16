@@ -2,12 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the runtime acoustic-condition estimator (classify_condition)."""
 from __future__ import annotations
 
 from jasper.voice.content_activity import ContentActivityTracker
-from jasper.playback_state.wake_conditions import CONDITIONS
-from jasper.playback_state.wake_condition_context import (
+from jasper.voice.wake_conditions import CONDITIONS
+from jasper.voice.wake_condition_context import (
     AMBIENT_FLOOR_DBFS,
     MUSIC_FLOOR_DBFS,
     classify_condition,

@@ -13,7 +13,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from jasper.runtime.conversation_history import (
+from jasper.voice.conversation_history import (
     ConversationSettings,
     ConversationStore,
     ConversationTurn,
@@ -22,7 +22,7 @@ from jasper.runtime.conversation_history import (
     read_settings as read_conversation_settings,
 )
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 
 def _conversation_ts_utc() -> str:

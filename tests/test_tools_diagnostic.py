@@ -6,7 +6,7 @@
 
 Covers the LLM-facing tool shape (factory gating, spoken-response
 strings, success/failure paths). The store-side semantics live in
-`jasper/service_state/wake_events.py::WakeEventStore.record_flag` and are covered
+`jasper/voice/wake_events.py::WakeEventStore.record_flag` and are covered
 in `tests/test_wake_events.py`."""
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import sqlite3
 import pytest
 
 from jasper.tools.diagnostic import make_diagnostic_tools
-from jasper.service_state.wake_events import WakeEventStore
+from jasper.voice.wake_events import WakeEventStore
 
 
 @pytest.fixture
@@ -114,7 +114,7 @@ async def test_flag_tool_triggers_flight_recorder_dump_on_success(
     """On a successful flag, the voice flight recorder is dumped to the
     journal so the DEBUG context the user just noticed is captured (Tier
     C). Best-effort — only on the success path."""
-    from jasper.runtime import flight_recorder
+    from jasper.platform import flight_recorder
     dumps: list[str] = []
     monkeypatch.setattr(
         flight_recorder, "dump",

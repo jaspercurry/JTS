@@ -19,11 +19,9 @@ StartLimitBurst=20
 
 [Service]
 # Type=notify — daemon sends READY=1 after binding so nginx's
-# proxy_pass doesn't see a half-up service. WATCHDOG=1 every ~15s
-# keeps systemd happy; a hang gets killed and re-spawned by the
-# next incoming request.
+# proxy_pass doesn't see a half-up service. No WatchdogSec=: no heartbeat
+# here proves the serve loops progress (ADR-0487 decision 5).
 Type=notify
-WatchdogSec=30s
 EnvironmentFile=/etc/jasper/jasper.env
 EnvironmentFile=-/var/lib/jasper/speaker_name.env
 # Optional file written by the Spotify setup wizard when the user
@@ -87,7 +85,7 @@ ExecStart=/opt/jasper/.venv/bin/python -m jasper.web
 # the .socket re-spawns us on next request. Restart=always would
 # defeat the whole memory-saving point.
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # jasper-web is the most network-exposed
 # surface (untrusted SSID / form / OAuth input), so de-rooting it is the highest-
@@ -138,7 +136,7 @@ SystemCallFilter=@system-service
 # lands group-writable (0660), not 0644. Mirrors jasper-voice/-mux/-control.
 UMask=0007
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon
 OOMScoreAdjust=200
 
 # Hardening — this process needs to read /etc/jasper/jasper.env,

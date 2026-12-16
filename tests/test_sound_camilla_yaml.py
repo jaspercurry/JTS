@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.audio_routes.output_topology_store import new_topology_draft
+from jasper.output.topology_store import new_topology_draft
 from jasper.platform.biquad import PeqFilter
 from jasper.sound.camilla_yaml import (
     emit_sound_config,
@@ -544,21 +544,22 @@ def test_solo_default_uses_alsa_capture_without_resampler():
 
 
 def test_the_flat_startup_graph_names_both_ring_devices_s32le(monkeypatch):
-    # RENAMED from ..._s16le: jasper.dsp_control.fanin_coupling.resolve_ring_wire()'s
+    # RENAMED from ..._s16le: jasper.route.ring_wire.resolve_ring_wire()'s
     # default flipped WIDE in PR #2601, and the cutover emitter has no way
     # to take an explicit wire — it always resolves through that function
-    # (unlike jasper.dsp_control.ring_conf.render_ring_conf_wire, which takes a RingWire
+    # (unlike jasper.fanin.ring_conf.render_ring_conf_wire, which takes a RingWire
     # parameter directly). The resolved wire is PINNED here via monkeypatch
     # rather than left to the ambient default: resolve_ring_wire() reads
     # /etc/jasper/jasper.env and /var/lib/jasper/fanin.env file-fresh, and a
     # real one of either on the host running the suite (a Pi, or a dev laptop
     # that ever ran the installer) would reach this test — the same hazard
     # tests/test_fanin_coupling_reconcile.py's setup fixture documents.
-    import jasper.dsp_control.fanin_coupling as fc
+    import jasper.fanin.coupling as fc
+    import jasper.route.ring_wire as ring_wire
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     monkeypatch.setattr(
-        fc,
+        ring_wire,
         "resolve_ring_wire",
         lambda topology=None: fc.RingWire(
             sample_format=fc.RING_WIRE_FORMAT_WIDE,
@@ -588,7 +589,7 @@ def test_the_flat_startup_graph_names_both_ring_devices_s32le(monkeypatch):
 
 
 def _mono_topology(output_index: int):
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
 
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
@@ -618,7 +619,7 @@ def _mono_topology(output_index: int):
 
 
 def _stereo_topology():
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
 
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
@@ -720,7 +721,7 @@ def _unconfigured_draft():
 
 def _composite_mono_topology():
     """A mono cabinet on a dual-Apple composite sink."""
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
 
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
@@ -778,7 +779,7 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
     import yaml as yaml_lib
 
     from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
+    from jasper.camilla.emit import MONO_SUM_GAIN_DB
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     doc = yaml_lib.safe_load(
@@ -835,7 +836,7 @@ def test_mono_fold_is_refused_when_it_would_leave_an_output_live():
 
 def test_composite_sink_is_never_index_muted():
     """A dual-Apple composite puts L on output 0 and R on output 2."""
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     composite = OutputTopology.from_mapping({
@@ -871,7 +872,7 @@ def test_composite_sink_is_never_index_muted():
 
 def test_out_of_width_assignment_is_never_index_muted():
     """A claim on output 5 proves the graph is not addressing outputs by index."""
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     far = OutputTopology.from_mapping({
@@ -949,7 +950,7 @@ def test_muted_outputs_leaves_the_CLAIMED_channel_byte_identical():
 def test_every_width_this_emitter_uses_is_one_the_ring_accepts():
     """Both halves of the graph are rings (ADR-0100), so the program's width is
     bounded as well as the output's."""
-    from jasper.platform.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
+    from jasper.fanin.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
     from jasper.sound.camilla_yaml import FLAT_GRAPH_WIDTH, FLAT_PROGRAM_WIDTH
 
     assert MIN_RING_CHANNELS <= FLAT_PROGRAM_WIDTH <= MAX_RING_CHANNELS
@@ -994,7 +995,7 @@ def test_a_wide_graph_carries_the_program_and_mutes_every_other_output(
 
     from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
     from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
+    from jasper.camilla.emit import MONO_SUM_GAIN_DB
     from jasper.sound.camilla_yaml import FLAT_PROGRAM_WIDTH
 
     width = 4
@@ -1146,7 +1147,7 @@ _WIDE_DAC = {
 def _wide_stereo_topology():
     """Stereo on outputs 0 and 1 of an 8-output DAC — a box whose graph can be
     rendered wider than the program without changing which outputs it claims."""
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
 
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
@@ -1169,7 +1170,7 @@ def _wide_stereo_topology():
 
 def _wide_mono_topology(output_index: int):
     """One full-range output at ``output_index`` of the same 8-output DAC."""
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
 
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,

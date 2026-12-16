@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     DEFAULT_FANIN_RING_SLOTS,
     RING_A_CHANNELS,
     RING_SLOT_FRAMES,
 )
-from jasper.platform.ring_header import (
+from jasper.fanin.ring_header import (
     RING_SAMPLE_FORMAT_NAMES,
     RING_SAMPLE_FORMAT_S16LE,
     RING_SAMPLE_FORMAT_S32LE,

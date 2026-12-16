@@ -18,7 +18,7 @@
 # so this script stays side-effect-free beyond ConfigFS writes.
 #
 # NAMING DEBT: the ConfigFS gadget dir name stays `jts-usb-audio` even
-# though the gadget is no longer audio-only — the doctor's low-latency
+# though the gadget is not audio-only — the doctor's low-latency
 # contract check reads that exact path, and renaming it would break the
 # byte-identical attribute contract. Accepted debt.
 #
@@ -87,10 +87,10 @@ write_if_present() {
 # ---- Function truth table (already computed by the shared fragment) --------
 #
 # network is on unless the kill switch is the exact literal `disabled`
-# (case-insensitive; any other value logs a warning and stays enabled —
-# mirrors JASPER_SHAIRPORT_SUPERVISOR). Audio is on only when canonical
-# /sources intent + role authorize it, the derived usbsink unit is enabled,
-# AND live fan-in STATUS proves the DIRECT consumer is armed.
+# (case-insensitive; any other value logs a warning and stays enabled).
+# Audio is on only when canonical /sources intent + role authorize it, the
+# derived usbsink unit is enabled, AND live fan-in STATUS proves the DIRECT
+# consumer is armed.
 #
 #   network  audio            functions
 #   -------  ---------------  ----------------------
@@ -165,8 +165,8 @@ echo 0x0200 > bcdUSB      # USB 2.0
 
 # Device strings (English / 0x409). Serial is the Pi's CPU serial so a host
 # pairing multiple JTS units doesn't see them as the same device — and it is
-# ALSO the seed for the deterministic NCM MACs below. Product string is now
-# just the speaker name (the gadget is no longer audio-only; the host-side
+# ALSO the seed for the deterministic NCM MACs below. Product string is
+# just the speaker name (the gadget is not audio-only; the host-side
 # audio label is owned by the name-patch, and the NIC label shouldn't say
 # "USB Audio"). HARDWARE-VERIFY: host audio device label unchanged.
 mkdir -p strings/0x409
@@ -232,13 +232,13 @@ if [[ "${WANT_AUDIO}" == "1" ]]; then
     # configfs unit for c_volume_*; see u_audio_volume_tlv "UAC volume
     # resolution is 1/256 dB"). We narrow it from the kernel's wide ~-128..0 dB
     # default to -50..0 dB so macOS tapers its slider POSITION over a range
-    # aligned with JTS's own volume curve (jasper.audio_routes.volume_curve.percent_to_db's
+    # aligned with JTS's own volume curve (jasper.volume.volume_curve.percent_to_db's
     # -50 dB floor). WHY: a wide default compresses the whole Mac slider into
     # the top few dB, so a low-mid slider read ~73% on JTS (issue #1698).
     # WHAT: min=-12800 (-50 dB = -50*256), max=0 (0 dB), res=256 (1 dB step).
     # Bind-time validity requires (max-min) % res == 0: 12800 % 256 == 0 (50
     # steps). These are the codification of the range contract; the SINGLE
-    # source of truth is jasper/usbsink/volume_bridge.py's
+    # source of truth is jasper/volume/volume_bridge.py's
     # USBSINK_VOLUME_DB_{MIN,MAX}/STEP_DB constants, and a contract test in
     # tests/test_usbsink_volume_bridge.py pins these literals to round(const*256)
     # so bash and Python can't drift. The read side (_raw_to_pct) normalizes

@@ -8,8 +8,8 @@ import pytest
 
 from jasper.control import audio_health_sampler, audio_signal_path
 from jasper.control.audio_health_sampler import AudioHealthSampler
-from jasper.audio_routes.output_hardware import OutputHardwareState
-from jasper.audio_routes.output_topology_store import OutputTopologySnapshot
+from jasper.output.classify import OutputHardwareState
+from jasper.output.topology_store import OutputTopologySnapshot
 
 from .audio_health_fixtures import (
     _FakeAirPlay,
@@ -188,6 +188,26 @@ def test_confirmed_output_failure_outranks_mux_observability_gap() -> None:
         issue["key"] == "monitor.mux_status_unavailable"
         and issue["status"] == "ongoing"
         for issue in health["issues"]
+    )
+
+
+def test_mux_socket_away_reports_mux_status_unavailable() -> None:
+    def _socket_away() -> dict[str, object]:
+        raise FileNotFoundError("mux socket")
+
+    sampler = AudioHealthSampler(
+        airplay_sampler=_FakeAirPlay([_airplay(selected="usbsink", ladder="l0_locked")]),
+        outputd_probe=lambda: None,
+        mux_probe=_socket_away,
+        route_probe=_route,
+        time_fn=lambda: 1000.0,
+    )
+
+    sampler._tick()
+
+    assert any(
+        issue["key"] == "monitor.mux_status_unavailable"
+        for issue in sampler.snapshot()["issues"]
     )
 
 

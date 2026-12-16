@@ -3,35 +3,21 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Mux activity truth, the live signal-path classifier, and its cause-naming
-overrides.
+detectors for the audio-health composer (read every fast tick).
 
-A leaf the audio-health composer reads every fast tick: whether mux's
-canonical per-source ``playing`` truth can even be trusted right now
-(:func:`resolve_active_source`, :func:`activity_truth_unknown`), and —
-given that verdict — the ordered precedence ladder that turns
-fan-in/outputd/ring observations into one ``signal_path`` shape
-(:func:`classify_signal_path`). The TTS-backlog derivation lives here too:
-it feeds only this classifier.
-
-The cause-naming detectors ``compose_audio_health`` layers onto that verdict
-also live here: a parked transport (:func:`parked_signal`,
-:func:`transport_park_signal`), a stopped CamillaDSP
-(:func:`stopped_dsp_signal`, :func:`camilla_stopped_verdict`), and hardware the
-reconciler has found but the household never declared
-(:func:`undeclared_hardware_signal`). The override SEQUENCE and its guard
-(``_yields_to_a_named_cause``) are the composer's own ladder logic and stay
-there — only the detectors moved.
+The override sequence and its guard stay in the composer; only the detectors
+live here.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
 
-from jasper.audio_routes.output_hardware import detected_hardware_adoption_precondition
-from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch
+from jasper.output.classify import detected_hardware_adoption_precondition
+from jasper.output.topology_observation import declared_hardware_mismatch
 from ..fanin.status import DIRECT_HEALTH_BROKEN
-from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
-from ..platform.status_socket import FANIN_STALE_MS, OUTPUTD_STALE_MS
+from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
+from ..platform.status_socket import outputd_backend, work_loop_progress
 from jasper.platform.service_units import CAMILLA_SERVICE, unit_not_running
 from ._health_fields import (
     DIAGNOSTICS_REMEDY,
@@ -66,31 +52,33 @@ PATH_UNREPORTED_DETAIL = (
 
 # The closed vocabulary of signal-path shape codes — every `code` any
 # signal-path producer emits (`classify_signal_path` and the overrides
-# `compose_audio_health` layers on it). A new shape registers itself HERE, which
+# `compose_audio_health` layers on it) — each mapped to its published `silent`
+# verdict: True = the speaker emits nothing, False = sound is playing, None =
+# not judged (ADR-0270 rule 3). A new shape registers itself HERE, which
 # is what makes `test_the_household_shapes_cover_every_signal_path_code` fail
 # until it is added to the household-register sweep as well.
-SIGNAL_PATH_CODES = frozenset({
-    "activity_unknown",
-    "camilla_not_installed",
-    "camilla_stopped",
-    "clean",
-    "input_absent",
-    "input_broken",
-    "input_stalled",
-    "output_absent",
-    "output_backend_inactive",
-    "output_deaf",
-    "output_ring_stalled",
-    "output_stalled",
-    "path_pressured",
-    "path_stalled",
-    "path_unreported",
-    "starting",
-    "transport_parked",
-    "transport_unservable",
-    "tts_queue_full",
-    "undeclared_hardware",
-})
+SIGNAL_PATH_CODES: dict[str, bool | None] = {
+    "activity_unknown": None,
+    "camilla_not_installed": True,
+    "camilla_stopped": True,
+    "clean": False,
+    "input_absent": True,
+    "input_broken": True,
+    "input_stalled": True,
+    "output_absent": True,
+    "output_backend_inactive": True,
+    "output_deaf": True,
+    "output_ring_stalled": True,
+    "output_stalled": True,
+    "path_pressured": False,
+    "path_stalled": True,
+    "path_unreported": None,
+    "starting": None,
+    "transport_parked": True,
+    "transport_unservable": True,
+    "tts_queue_full": False,
+    "undeclared_hardware": True,
+}
 
 # The one household-facing sentence for a box whose post-DSP transport is
 # broken: CamillaDSP and outputd are on different loopback lanes, so nothing
@@ -271,8 +259,7 @@ def classify_signal_path(
         }
 
     outputd_map = mapping(outputd)
-    backend = outputd_map.get("backend")
-    if backend is not None and backend != "alsa":
+    if outputd_backend(outputd_map).state == "other":
         return {
             "code": "output_backend_inactive",
             "status": "issue",
@@ -282,11 +269,7 @@ def classify_signal_path(
                 f"will play. {RESTART_REMEDY} {DIAGNOSTICS_REMEDY}"
             ),
         }
-    outputd_watchdog = mapping(outputd_map.get("watchdog"))
-    outputd_progress_age = as_int(
-        outputd_watchdog.get("last_progress_age_ms"),
-    )
-    if outputd_watchdog and outputd_progress_age > OUTPUTD_STALE_MS:
+    if work_loop_progress(outputd_map, "outputd").state == "stale":
         return {
             "code": "output_stalled",
             "status": "issue",
@@ -298,8 +281,7 @@ def classify_signal_path(
         }
 
     fanin = mapping(fanin_raw)
-    watchdog = mapping(fanin.get("watchdog"))
-    if as_int(watchdog.get("last_progress_age_ms")) > FANIN_STALE_MS:
+    if work_loop_progress(fanin, "fanin").state == "stale":
         return {
             "code": "path_stalled",
             "status": "issue",
@@ -454,8 +436,8 @@ def parked_signal(route: Mapping[str, Any]) -> dict[str, Any] | None:
     if label.strip():
         detail = (
             f"{label.strip()} cannot drive an active speaker layout, so nothing "
-            "can play. Choose a passive speaker layout at /sound/speaker/ (passive "
-            "sends full-range to every output; requires a built-in passive "
+            "can play. Choose \"Normal speaker\" at /sound/speaker/ (a normal "
+            "speaker gets full-range on every output; it needs its own "
             "crossover) or attach an active-capable DAC."
         )
     else:
@@ -563,19 +545,19 @@ def undeclared_hardware_signal(
     """Return the "ready hardware is waiting to be declared" signal, or None.
 
     ``output_hardware`` is the reconciler-published
-    :class:`~jasper.audio_routes.output_hardware.OutputHardwareState` (or ``None`` when
+    :class:`~jasper.output.classify.OutputHardwareState` (or ``None`` when
     unreadable); ``output_topology_snapshot`` is a
-    :class:`~jasper.audio_routes.output_topology_store.OutputTopologySnapshot` (or ``None``
+    :class:`~jasper.output.topology_store.OutputTopologySnapshot` (or ``None``
     before the sampler's first read) — the bare topology is not enough, see
     below.
 
     Two conjuncts (#2812 B1); neither is re-derived here, each calls its
     owner.
-    :func:`~jasper.audio_routes.output_hardware.detected_hardware_adoption_precondition`
+    :func:`~jasper.output.classify.detected_hardware_adoption_precondition`
     (INNER) says the detected hardware is usable at all — known profile, no
     blocking issue, at least one output — and says nothing about whether the
     household already declared it.
-    :func:`~jasper.dsp_control.output_topology_observation.declared_hardware_mismatch` (OUTER) says
+    :func:`~jasper.output.topology_observation.declared_hardware_mismatch` (OUTER) says
     the DECLARED topology does not already match what is attached; skipping it
     told an already-armed box hitting an ordinary outputd hiccup to "finish
     setup" for a setup that already happened.
@@ -620,8 +602,8 @@ def camilla_stopped_verdict(raw_state: Any) -> tuple[str, str] | None:
     `check_camilla_service`, which fails on the same fact.
 
     Reads :func:`jasper.platform.service_units.unit_not_running`, wider than a bare
-    `failed` check on purpose: a clean stop and a jasper-camilla-recover park
-    (#2163, ADR-0175) both count, because CamillaDSP — unlike jasper-outputd's
+    `failed` check on purpose: a clean stop and a park (#2163, ADR-0487)
+    both count, because CamillaDSP — unlike jasper-outputd's
     missing-DAC `ExecCondition` or jasper-voice's `voice-input-absent` marker —
     has no `Condition*`/`ExecCondition` of its own and runs `Restart=always`.
 

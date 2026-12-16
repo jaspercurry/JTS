@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.audio_hardware.config_txt import MANAGED_BLOCK_BEGIN, render_boot_config
-from jasper.audio_hardware.i2s_hat import configured_i2s_overlays
+from jasper.output.config_txt import MANAGED_BLOCK_BEGIN, render_boot_config
+from jasper.output.i2s_hat import configured_i2s_overlays
 
 
 def test_i2s_overlay_parser_ignores_comments_and_non_applicable_sections() -> None:
@@ -39,7 +39,6 @@ def test_studio_dac8x_overlay_is_recognized_as_a_registered_i2s_hat() -> None:
 
 
 def _has_adjacent_empty_all_sections(text: str) -> bool:
-    """True if two ``[all]`` headers appear with only blank lines between."""
     lines = text.splitlines()
     for index, line in enumerate(lines):
         if line.strip().lower() != "[all]":
@@ -81,40 +80,21 @@ def test_render_boot_config_never_drops_a_commented_all_header() -> None:
     assert "[all]  # keep me" in rendered
 
 
-def test_render_boot_config_migrates_legacy_role_and_is_idempotent() -> None:
-    legacy = """\
+def test_render_boot_config_replaces_an_unmanaged_role_line_and_is_idempotent() -> None:
+    unmanaged = """\
 arm_64bit=1
 
-# JTS install — required for the composite USB gadget (management network +
-# optional audio). Old installer prose.
 [all]
 dtoverlay=dwc2,dr_mode=peripheral
 """
 
-    rendered = render_boot_config(legacy, "host")
+    rendered = render_boot_config(unmanaged, "host")
 
     assert "arm_64bit=1" in rendered
     assert rendered.count("dtoverlay=dwc2,dr_mode=host") == 1
     assert "dtoverlay=dwc2,dr_mode=peripheral" not in rendered
     assert rendered.count(MANAGED_BLOCK_BEGIN) == 1
     assert render_boot_config(rendered, "host") == rendered
-
-
-def test_legacy_migration_never_consumes_intervening_hardware_directives() -> None:
-    legacy = """\
-# JTS install — required for the composite USB gadget (management network +
-# optional audio). Old installer prose.
-[all]
-dtparam=i2c_arm=on
-dtoverlay=hifiberry-dac8x
-dtoverlay=dwc2,dr_mode=peripheral
-"""
-
-    rendered = render_boot_config(legacy, "host")
-
-    assert "dtparam=i2c_arm=on" in rendered
-    assert "dtoverlay=hifiberry-dac8x" in rendered
-    assert rendered.count("dtoverlay=dwc2,dr_mode=host") == 1
 
 
 def test_bare_dwc2_is_migrated_but_unknown_parameters_fail_loudly() -> None:

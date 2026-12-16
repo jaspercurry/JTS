@@ -2,40 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Household shared secret for device-to-device control (the bond fan-out).
+"""Household shared secret for device-to-device control (the ``X-JTS-Household`` bearer).
 
-ONE secret per household, minted at the human pairing moment (the
-``/sound/pair/`` bond fan-out), distributed to each member over the trusted
-LAN, and presented on the cross-device grouping path as a STATIC bearer in
-the ``X-JTS-Household`` header. The read/write/verify mechanics live in
-:mod:`jasper.control._secret_file`; this module keeps its own path, env
-override and these choices:
-
-- **Minted at /bond, never at install/startup.** A lone speaker never needs a
-  household secret; absence simply means "not yet paired." :func:`ensure`
-  runs only when a human bonds speakers (``rooms_setup._save_bond``).
-- **:func:`adopt` (new): trust-on-first-use distribution.** A follower receiving
-  the bond fan-out persists the leader's secret so subsequent cross-device
-  calls verify against it. It refuses to OVERWRITE an existing secret.
-- **:func:`clear` (new): drop on unbond** so a speaker can later re-pair.
-
-Design invariants (from ``_secret_file``):
-
-- **Constant-time compare.** :func:`verify` uses :func:`hmac.compare_digest`,
-  never ``==`` — equality would leak the secret's length/prefix via timing.
-- **Secret never logged.** Nothing here logs the secret value; callers that
-  emit observability log only the *transition* (adopted / cleared), never the
-  bytes.
-- **Fail-SAFE (absent ⇒ accept).** :func:`verify` returns True when no secret is
-  stored. This is the OPPOSITE of a blanket fail-closed, and deliberate: the
-  secret is DISTRIBUTED over the very ``/grouping/set`` route it gates, so an
-  unpaired follower fail-closing would 403 the request that installs it
-  (bootstrap deadlock) and a follower that lost its secret could never be
-  re-bonded (bricked self-heal). The narrow, stated exposure of the absent
-  window is documented on :func:`verify`.
-- **Fresh read per call.** :data:`SECRET_FILE` is read on every call —
-  jasper-control is not restarted on a bond/unbond, so a cached value would go
-  stale after a re-bond.
+Minted only when a human bonds speakers, never at install. ``adopt`` never
+overwrites a stored secret. Never log the value; compare in constant time.
+Absent secret accepts: the secret travels over the route it gates, so failing
+closed would block the first bond and any re-bond. Read fresh per call:
+jasper-control is not restarted on bond. See ADR-0451.
 """
 from __future__ import annotations
 

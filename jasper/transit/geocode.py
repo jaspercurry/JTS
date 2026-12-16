@@ -2,33 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Address → lat/lon via OpenStreetMap services.
+"""Address to lat/lon via OpenStreetMap: Nominatim first, Photon on failure.
 
-Nominatim is the primary; Photon (also OSM-backed, Komoot-hosted) is
-the fallback for transient Nominatim outages. Both are free, keyless,
-and don't require sign-up — important for an open-source project that
-doesn't want users registering for a Google Maps key just to configure
-transit.
-
-Usage-policy compliance:
-
-- **Nominatim** — max 1 req/sec, single thread, descriptive User-Agent
-  required, NO auto-complete. Policy:
-  https://operations.osmfoundation.org/policies/nominatim/. Our use
-  fits: explicit Submit-button form, one geocode per setup session,
-  rate-limited at the module level.
-- **Photon** — "please be fair" with no published cap; we hit it only
-  when Nominatim returns no match or errors.
-
-Privacy: addresses are sent to OSM/Komoot servers during a geocode
-call but never persisted. Only the resulting coordinates land on disk
-(rounded to 3 decimals ~ 110 m by callers). The wizard discloses this
-inline next to the address field.
-
-Threading: the rate limiter is process-wide via a lock. The result
-cache is in-memory only, lifecycle-bound to the wizard process which
-idle-exits after 10 min (see jasper/platform/systemd.py) — so memory
-pressure is naturally capped.
+Both are keyless, so no user registers for a maps key. Nominatim policy: at
+most 1 request per second, one thread, a descriptive User-Agent, no
+autocomplete (https://operations.osmfoundation.org/policies/nominatim/); the
+rate limit is process-wide. Addresses go to OSM or Komoot servers but are
+never persisted; only the coordinates are stored.
 """
 from __future__ import annotations
 

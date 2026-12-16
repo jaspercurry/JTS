@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""AEC status reads and profile-intent writes. HTTP cases live in test_control_server_aec."""
 from __future__ import annotations
 
 import json
@@ -13,8 +12,8 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io
-from jasper.service_state import wake_models
-from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV
+from jasper.voice import wake_models
+from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV, BRIDGE_STATS_STALE_SEC
 from jasper.chip_aec.health import (
     ACTION_RECOMMISSION, ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth,
 )
@@ -220,7 +219,7 @@ def test_read_wake_threshold_uses_saved_base_before_shell(wake_model_file, monke
 def test_read_wake_threshold_default_matches_daemon_config(wake_model_file, monkeypatch):
     """The control-plane unconfigured fallback MUST equal the daemon's
     compiled-in default."""
-    from jasper.config import Config
+    from jasper.voice.config import Config
 
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     # Config.from_env() requires a provider + key to construct; supply
@@ -377,7 +376,7 @@ def test_usb_mic_source_selection_distinguishes_requested_from_applied_source(
 
     stats = tmp_path / "aec_bridge_stats.json"
     stats.write_text(json.dumps({
-        "updated_epoch_sec": 100.0,
+        "reference_input": {"snapshot_monotonic_ms": 100_000},
         "active_capture_plan": {"usb_mic_source": runtime_source},
     }))
     choices = [
@@ -409,7 +408,7 @@ def test_usb_mic_source_selection_distinguishes_requested_from_applied_source(
     status = aec_endpoints._usb_mic_source_selection(
         {},
         bridge_active=True,
-        now=101.0,
+        now_monotonic_sec=101.0,
     )
 
     assert status == {
@@ -422,10 +421,10 @@ def test_usb_mic_source_selection_distinguishes_requested_from_applied_source(
 @pytest.mark.parametrize(
     ("stats_payload", "bridge_active", "now"),
     [
-        ({"updated_epoch_sec": 100.0}, True, 101.0),
+        ({"reference_input": {"snapshot_monotonic_ms": 100_000}}, True, 101.0),
         (
             {
-                "updated_epoch_sec": 100.0,
+                "reference_input": {"snapshot_monotonic_ms": 100_000},
                 "active_capture_plan": {
                     "usb_mic_source": {
                         "selection": "primary",
@@ -435,12 +434,12 @@ def test_usb_mic_source_selection_distinguishes_requested_from_applied_source(
                 },
             },
             True,
-            104.0,
+            100.0 + BRIDGE_STATS_STALE_SEC + 1,
         ),
         ([], True, 101.0),
         (
             {
-                "updated_epoch_sec": 100.0,
+                "reference_input": {"snapshot_monotonic_ms": 100_000},
                 "active_capture_plan": {
                     "usb_mic_source": {
                         "selection": "primary",
@@ -474,7 +473,7 @@ def test_usb_mic_source_selection_never_invents_applied_state(
     status = aec_endpoints._usb_mic_source_selection(
         {},
         bridge_active=bridge_active,
-        now=now,
+        now_monotonic_sec=now,
     )
 
     assert status["requested"] == "primary"

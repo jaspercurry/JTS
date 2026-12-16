@@ -2,19 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read-only state snapshot for jasper-doctor's boot-loop guard checks.
+"""Read-only snapshot of the boot-loop guard's marker for jasper-doctor.
 
-The boot-loop guard (`deploy/bin/jasper-bootloop-guard`) is a
-`Type=oneshot` unit that runs once at boot — no resident daemon to ask
-for state. It writes a marker JSON to `/run/jasper-bootloop-guard/
-state.json` on every run (`tripped: false` on a healthy boot,
-`tripped: true` after it has written the runtime drop-ins that disarm
-StartLimitAction=reboot). This module reads that marker fresh on every
-call so the doctor row reflects the truth of the current boot, including
-a guard that never ran (fresh install, unit failed).
-
-Always returns a dict, never raises, with a top-level `ran`
-discriminator.
+The guard is a oneshot, so its marker file is the only state. It is read
+fresh on every call so the row reflects this boot, including a guard that
+never ran. Always returns a dict with a top-level ``ran`` key; never raises.
 """
 from __future__ import annotations
 

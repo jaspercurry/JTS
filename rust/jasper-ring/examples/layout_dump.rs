@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Regenerate `rust/jasper-ring/layout.json`, the ring ABI the C ioplug and
-//! `jasper.platform.ring_header` are pinned against:
+//! `jasper.fanin.ring_header` are pinned against:
 //!
 //! ```text
 //! cd rust && cargo run -q -p jasper-ring --example layout_dump \

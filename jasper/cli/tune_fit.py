@@ -40,7 +40,7 @@ from jasper.active_speaker.crossover_v2.corner_rank import (
 from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
 from jasper.active_speaker.crossover_v2.summed_alignment import played_delay, reference_from_graph
 from jasper.active_speaker.design_draft import design_draft_view
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 from jasper.active_speaker.crossover_v2._prescription_common import PRESCRIPTION_MALFORMED, BriefRefused, advise
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex, take_curve
@@ -92,8 +92,8 @@ from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
 from jasper.audio_measurement.timing_verification import timing_needs_hint
-from jasper.audio_routes.output_topology_store import load_output_topology
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.output.topology_store import load_output_topology
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 
 from ._refusal import (

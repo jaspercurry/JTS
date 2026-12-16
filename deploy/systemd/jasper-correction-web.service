@@ -9,7 +9,6 @@ StartLimitBurst=20
 
 [Service]
 Type=notify
-WatchdogSec=30s
 EnvironmentFile=/etc/jasper/jasper.env
 # Room correction pulls in NumPy/SciPy for sweep design,
 # deconvolution, PEQ generation, and calibration-curve handling.
@@ -20,7 +19,7 @@ EnvironmentFile=/etc/jasper/jasper.env
 # entirely — they only load when someone opens a measurement page.
 ExecStart=/opt/jasper/.venv/bin/jasper-correction-web --host 127.0.0.1 --port 8770
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # Runs as the SHARED wizard identity rather than a dedicated user, because
 # two of its privileged surfaces are keyed on `jasper-web` specifically and
@@ -40,7 +39,7 @@ User=jasper-web
 Group=jasper
 SupplementaryGroups=audio jts-ring
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py. The correction-lane aplay children
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon. The correction-lane aplay children
 # inherit this +200, and that is the intended victim ordering: a measurement
 # pass dies before the daemons that keep music playing.
 OOMScoreAdjust=200

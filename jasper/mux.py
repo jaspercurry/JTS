@@ -2,77 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-mux — renderer source-arbiter.
+"""jasper-mux: the renderer source arbiter; the latest source to start wins.
 
-Native producer notifications wake one host-owned reconciler, which re-reads
-source state and applies one source-neutral latest-start-wins policy. A
-fixed 1 Hz patrol invokes that exact same reconciler as a lost-alert safety net.
-Alerts are therefore hints, never routing commands: stale and duplicate alerts
-are harmless, and the patrol cannot disagree with a separate alert policy
-because none exists. A patrol re-probes the two subprocess-backed sources only
-every EVENT_BACKED_PROBE_SEC (see that constant); an alert naming one of them
-still probes it on the spot.
-
-Renderer support:
-  Spotify (librespot):
-    detect: read /run/librespot/state.env (written by
-            --onevent hook on every player event)
-    pause:  Two-tier escalation. Tier 1 is Spotify Web API via
-            spotipy — librespot 0.8.0 has no local control HTTP.
-            We iterate household accounts and issue
-            PUT /me/player/pause to any account that has the configured
-            speaker device in its list. Tier 2 is
-            `systemctl try-restart librespot.service` if Tier 1 fails:
-            renderers each own a private fan-in lane, so an
-            un-pauseable librespot keeps streaming and is summed
-            alongside the new winner. try-restart releases that lane
-            only while the source is still active, so a concurrently
-            disabled or role-parked source is not resurrected.
-  AirPlay (shairport-sync):
-    detect: MPRIS PlaybackStatus == "Playing" AND non-empty MPRIS
-            Metadata xesam:title (source_state.airplay_playing) — the
-            metadata corroboration stops mux flapping on macOS's ~30 s
-            AirPlay keepalive cycles, which report Playing with no
-            audio actually reaching the speakers.
-    preempt: native DropSession method, falling back to MPRIS Stop on
-            older/unavailable native interfaces. DropSession tears down
-            the receiver-owned AirPlay session instead of relying on the
-            sender to honor a remote transport request, avoiding a hidden
-            AirPlay session while another renderer owns the fan-in gate.
-  Bluetooth (bluez-alsa):
-    detect: an A2DP-sink `org.bluez.MediaTransport1` on the system bus
-            (best-effort — a connected phone counts whether or not it
-            is streaming)
-    pause:  BlueZ AVRCP MediaPlayer1 Pause when the source phone/player
-            exposes a player object. If no AVRCP player exists, log and
-            degrade to phone-side pause.
-  USB sink (jasper-usbsink):
-    detect: fan-in DIRECT-captures the gadget, so USB liveness comes
-            from fan-in DIRECT-lane telemetry. See _usbsink_streaming.
-            Liveness is purely "is the host streaming frames to us" —
-            there is no audio-LEVEL gate. A faint sound is still a
-            sound; if USB is the only source, we play it.
-    pause:  MUTE the fan-in usbsink lane at its mix stage. When all
-            other sources go idle, we release the preempt (unmute) so
-            an already-streaming host can resume. A new USB start clears
-            the mute before USB takes the selected lane.
-
-Automatic source policy:
-  Every source is an equal candidate, including USB: a confirmed
-  inactive→active transition becomes the winner, so Auto has one explainable
-  rule — the latest source to start wins. Losing sources get their
-  source-specific preemption (AirPlay DropSession, Spotify/BT pause, USB lane
-  mute). Alert arrival order never chooses the winner; alerts only accelerate
-  the authoritative re-read.
-
-  A process-local activation sequence records every confirmed start, including
-  starts observed while a manual pin owns the gate, and chooses the most
-  recently started still-active source when the winner stops or the user
-  returns to Auto. Starts first seen in one snapshot tie-break on
-  MUSIC_SOURCES registry order because their real-world order is unknowable.
-  A persistent manual pin overrides Auto; /sources remains the lifecycle
-  surface for disabling a source entirely.
-
+Alerts are hints; one reconciler, also run by a 1 Hz patrol, decides. librespot
+0.8.0 has no local control API, so pause goes through the Spotify Web API, then
+try-restart: an un-paused lane is summed with the winner. AirPlay counts as
+playing only with an xesam:title, since macOS keepalives report Playing with no
+audio. USB has no audio-level gate. See ADR-0150 and ADR-0279.
 """
 from __future__ import annotations
 
@@ -85,17 +21,18 @@ import os
 import signal
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, cast
 
 from jasper.platform.log_event import log_event
 
-from jasper.playback_state import librespot_state, mux_mode_persistence
-from jasper.playback_state.airplay_session import AirplaySessionCleanup
+from jasper.local_sources import librespot_state
+from jasper.local_sources import mux_mode_persistence
+from jasper.local_sources.airplay_session import AirplaySessionCleanup
 from .bluetooth.avrcp import bluetooth_avrcp_call
-from jasper.audio_control.camilla import primary_controller
-from .control import restart_broker
+from jasper.camilla.client import primary_controller
+from jasper.platform import restart_broker
 from .identity.speaker_name import runtime_name as speaker_runtime_name
-from jasper.playback_state.music_sources import (
+from jasper.local_sources.music_sources import (
     MUSIC_SOURCE_VALUES,
     MUSIC_SOURCES,
     SOURCE_TO_FANIN_LABEL,
@@ -104,26 +41,26 @@ from jasper.playback_state.music_sources import (
     volume_mode,
 )
 from .platform import wire
-from .platform.status_socket import (
-    FANIN_STATUS_SOCKET,
-    MUX_CONTROL_SOCKET_PATH,
-)
+from .platform.status_socket import FANIN_STATUS_SOCKET, MUX_CONTROL_SOCKET_PATH
 from .platform.uds import fanin_command, local_status_json
-from jasper.audio_control.renderer import RendererClient
+from jasper.local_sources.renderer import RendererClient
 from jasper.platform.service_units import LIBRESPOT_SERVICE
-from jasper.service_state.source_events import start_source_event_tasks
+from jasper.local_sources.source_events import start_source_event_tasks
 from jasper.fanin.status import fanin_usbsink_input
-from jasper.playback_state.source_state import (
+from jasper.local_sources.source_state import (
     airplay_playing_observed as airplay_playing,
     bluetooth_playing_observed as bluetooth_playing,
     spotify_playing_observed as spotify_playing,
     usbsink_direct_streaming,
 )
-from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
-from jasper.service_state.spotify_router import Router, build_router_or_none
-from jasper.audio_control.volume_coordinator import build_volume_coordinator
-from jasper.audio_control.volume_observers import VolumeObserver
+from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
+from jasper.local_sources.spotify_router import Router, build_router_or_none
+from jasper.volume.volume_coordinator import build_volume_coordinator
+from jasper.volume.volume_observers import VolumeObserver
 from jasper.platform.logging_setup import configure_logging
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +74,7 @@ FANIN_CONTROL_SOCKET = os.environ.get(
 USBSINK_FANIN_LABEL = SOURCE_TO_FANIN_LABEL[Source.USBSINK]
 FANIN_TEST_LABELS = frozenset({"correction"})
 # A diagnostic owner must renew before this monotonic deadline;
-# correction renews every measurement_window.MEASUREMENT_GATE_REFRESH_SEC. A web
+# correction renews every measurement_window.window.MEASUREMENT_GATE_REFRESH_SEC. A web
 # worker crash therefore self-recovers instead of pinning household music off.
 FANIN_TEST_LEASE_SEC = 60.0
 
@@ -162,7 +99,7 @@ def event_backed_probes() -> dict[Source, Callable[[], Any]]:
 
     AirPlay forks busctl for the MPRIS properties; Bluetooth reads BlueZ
     `MediaTransport1` over dbus_next. Both sources also have a signal adapter
-    in jasper.service_state.source_events, so for them the patrol probe is a lost-signal
+    in jasper.local_sources.source_events, so for them the patrol probe is a lost-signal
     repair rather than the detection path. Resolved per call so the probes
     stay patchable by name.
     """
@@ -278,7 +215,7 @@ class Mux:
             log_event(
                 logger,
                 "source.manual_restored",
-                **{
+                fields={
                     "source": self._manual_source.value,
                     "from": mode_state_path,
                 },
@@ -556,14 +493,15 @@ class Mux:
         state; do not issue a second STATUS probe.
         """
         status = await self._fanin_status_best_effort()
-        muted = (fanin_usbsink_input(status) or {}).get("muted")
+        lane = fanin_usbsink_input(status)
+        muted = lane.get("muted") if lane else None
         self._usbsink_fanin_muted = muted if isinstance(muted, bool) else None
         return usbsink_direct_streaming(status)
 
-    async def _fanin_status_best_effort(self) -> dict[str, Any] | None:
-        return await local_status_json(
+    async def _fanin_status_best_effort(self) -> FaninStatus | None:
+        return cast("FaninStatus | None", await local_status_json(
             FANIN_CONTROL_SOCKET, timeout=1.0, max_bytes=65_536,
-        )
+        ))
 
     async def _tick(
         self, *, defer_probes: frozenset[Source] = frozenset(),
@@ -1195,7 +1133,7 @@ class Mux:
         log_event(
             logger,
             "source.handoff_start",
-            **{
+            fields={
                 "id": handoff_id,
                 "from": prev_source.value,
                 "to": source.value,
@@ -1236,7 +1174,7 @@ class Mux:
             log_event(
                 logger,
                 "source.handoff",
-                **{
+                fields={
                     "id": handoff_id,
                     "from": prev_source.value,
                     "to": source.value,
@@ -1254,7 +1192,7 @@ class Mux:
             log_event(
                 logger,
                 "source.handoff_finalize_failed",
-                **{
+                fields={
                     "id": handoff_id,
                     "from": prev_source.value,
                     "to": source.value,
@@ -1488,7 +1426,7 @@ class Mux:
             command = raw.decode("utf-8", "replace").strip()
             verb = _CONTROL_VERBS.get(command.split(None, 1)[0] if command.strip() else "")
             args = None if verb is None else _control_args(command, verb.arity)
-            if args is not None:
+            if verb is not None and args is not None:
                 payload = await getattr(self, verb.method)(*args)
             elif verb is not None and verb.bad_arity is not None:
                 payload = {"error": verb.bad_arity}

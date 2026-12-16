@@ -16,7 +16,7 @@ from http.cookiejar import CookieJar
 
 import pytest
 
-import jasper.service_state.location_state as ls
+import jasper.tools.location_state as ls
 from jasper.platform import env_file
 from jasper.transit import geocode as geocode_mod
 from jasper.web import _common, weather_setup

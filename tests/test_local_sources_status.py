@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.bluetooth.availability import BluetoothAvailability
-from jasper.local_sources import local_source_lifecycle, status
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.bluetooth_availability import BluetoothAvailability
+from jasper.local_sources import status
+from jasper.local_sources.registry import local_source_lifecycle
+from jasper.local_sources.music_sources import Source
 
 AIRPLAY_UNIT = local_source_lifecycle(Source.AIRPLAY).intent_unit
 SPOTIFY_UNIT = local_source_lifecycle(Source.SPOTIFY).intent_unit
@@ -29,8 +30,6 @@ DEFAULT_INTENTS = {
 
 @pytest.fixture
 def stub_backends(monkeypatch):
-    """Stub every probe ``status.py`` owns so state reads are deterministic."""
-
     def _stub(
         *,
         active=(),

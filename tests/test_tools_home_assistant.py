@@ -26,19 +26,14 @@ from dataclasses import dataclass
 
 import pytest
 
-from jasper.service_state.home_assistant import (
+from jasper.tools.home_assistant_client import (
     DEFAULT_READ_TIMEOUT_SEC,
     HAResponse,
     OUTCOME_NETWORK,
     OUTCOME_OK,
 )
-from jasper.tools import (
-    DEFAULT_TOOL_TIMEOUT_SEC,
-    ToolRegistry,
-    UntrustedContentMonitor,
-    build_tool,
-    dispatch_tool,
-)
+from jasper.tools.registry import DEFAULT_TOOL_TIMEOUT_SEC, ToolRegistry, build_tool, dispatch_tool
+from jasper.tools.untrusted import UntrustedContentMonitor
 from jasper.tools.home_assistant import classify_consequential, make_home_assistant_tools
 from tests._log_events import event_fields, event_records, leaked_lines
 
@@ -90,7 +85,6 @@ def _network_error_response() -> HAResponse:
 
 
 def _ha_tool(fake, **kw):
-    """The home_assistant tool (the relay + gate) — index 0."""
     return make_home_assistant_tools(fake, **kw)[0]
 
 

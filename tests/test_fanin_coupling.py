@@ -8,18 +8,18 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     DEFAULT_FANIN_RING_PATH,
     DEFAULT_FANIN_RING_SLOTS,
     RING_CAPTURE_DEVICE,
     RING_PLAYBACK_DEVICE,
     RING_WIRE_FORMAT_WIDE,
-    capture_kwargs_for_coupling,
     resolve_ring_path,
     resolve_ring_slots,
     ring_capacity_frames,
 )
-from jasper.dsp_control.camilla_config_contract import parse_camilla_devices_config
+from jasper.route.ring_wire import capture_kwargs_for_coupling
+from jasper.camilla.config_contract import parse_camilla_devices_config
 from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import SoundProfile
 
@@ -48,7 +48,7 @@ def test_content_lane_format_is_one_definition_for_both_ends_of_the_hop():
     JASPER_OUTPUTD_CONTENT_FORMAT cannot disagree.
     See ADR-0100.
     """
-    from jasper.dsp_control.fanin_coupling import content_lane_format_for_coupling
+    from jasper.route.ring_wire import content_lane_format_for_coupling
 
     assert content_lane_format_for_coupling() == RING_WIRE_FORMAT_WIDE
     # The answer is the kwargs' own value, not a second literal: it tracks
@@ -113,9 +113,9 @@ def test_ring_kwargs_emit_ring_capture_device_s32le():
 
 def test_capture_kwargs_are_the_ring():
     """THE PIN for ADR-0100's capture seam: the answer is UNCONDITIONAL."""
-    from jasper.dsp_control import fanin_coupling
+    from jasper.route import ring_wire
 
-    assert fanin_coupling.capture_kwargs_for_coupling() == {
+    assert ring_wire.capture_kwargs_for_coupling() == {
         "capture_device": RING_CAPTURE_DEVICE,
         "capture_format": RING_WIRE_FORMAT_WIDE,
         "playback_device": RING_PLAYBACK_DEVICE,
@@ -128,7 +128,7 @@ def test_capture_kwargs_are_the_ring():
 
 def test_outputd_bridge_is_ring_truth_table_matches_the_daemon():
     """The absence answer, pinned against the daemon it has to agree with."""
-    from jasper.dsp_control.fanin_coupling import outputd_bridge_is_ring
+    from jasper.fanin.coupling import outputd_bridge_is_ring
 
     # Undeclared, in all three shapes a caller can hand over.
     for undeclared in (None, "", "   "):
@@ -161,7 +161,7 @@ def test_outputd_bridge_is_ring_truth_table_matches_the_daemon():
 )
 def test_the_central_ring_predicate_reads_both_keys(env, expected):
     """The bridge key alone stopped answering this once the marker SELECTED."""
-    from jasper.dsp_control.fanin_coupling import outputd_content_is_central_ring
+    from jasper.fanin.coupling import outputd_content_is_central_ring
 
     assert outputd_content_is_central_ring(env) is expected
 
@@ -178,7 +178,7 @@ def test_the_central_ring_predicate_reads_both_keys(env, expected):
 )
 def test_served_and_contradicted_split_every_marker_armed_box(bridge, served):
     """OUTPUTD'S ACCEPTANCE, MIRRORED KEY FOR KEY."""
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         dac_content_marker_contradicted,
         dac_content_ring_served,
     )
@@ -197,8 +197,8 @@ def test_served_and_contradicted_split_every_marker_armed_box(bridge, served):
 
 def test_the_marker_predicate_reads_the_key_the_ring_module_owns():
     """One key, one owner: the reader and the writer's constant must agree."""
-    from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
-    from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
+    from jasper.fanin.coupling import dac_content_lane_marker_armed
+    from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 
     assert DAC_CONTENT_LANE_ENV == "JASPER_OUTPUTD_DAC_CONTENT_LANE"
     assert dac_content_lane_marker_armed({DAC_CONTENT_LANE_ENV: "1"}) is True
@@ -210,7 +210,7 @@ def test_outputd_bridge_ring_aliases_match_the_rust_accept_set():
     from pathlib import Path
     import re
 
-    from jasper.dsp_control.fanin_coupling import _OUTPUTD_RING_BRIDGE_SPELLINGS
+    from jasper.fanin.coupling import _OUTPUTD_RING_BRIDGE_SPELLINGS
 
     config_rs = (
         Path(__file__).resolve().parents[1]
@@ -230,7 +230,7 @@ def test_outputd_bridge_ring_aliases_match_the_rust_accept_set():
 
 
 def test_resolve_outputd_ring_path_fail_safe():
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         DEFAULT_OUTPUTD_RING_PATH,
         resolve_outputd_ring_path,
     )
@@ -245,11 +245,8 @@ def test_resolve_outputd_ring_path_fail_safe():
 
 
 def test_resolve_ring_wire_answers_the_shipped_geometry_with_no_topology():
-    from jasper.dsp_control.fanin_coupling import (
-        RING_A_CHANNELS,
-        RING_SLOT_FRAMES,
-        resolve_ring_wire,
-    )
+    from jasper.fanin.coupling import RING_A_CHANNELS, RING_SLOT_FRAMES
+    from jasper.route.ring_wire import resolve_ring_wire
 
     wire = resolve_ring_wire()
     assert wire.sample_format == RING_WIRE_FORMAT_WIDE
@@ -260,7 +257,8 @@ def test_resolve_ring_wire_answers_the_shipped_geometry_with_no_topology():
 
 def test_resolve_ring_wire_is_the_same_wide_wire_on_every_topology():
     """Only channel geometry varies with topology; the program format is fixed."""
-    from jasper.dsp_control.fanin_coupling import RING_A_CHANNELS, resolve_ring_wire
+    from jasper.fanin.coupling import RING_A_CHANNELS
+    from jasper.route.ring_wire import resolve_ring_wire
     from tests.active_speaker_fixtures import (
         _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology, _topology,
     )
@@ -284,7 +282,8 @@ def test_resolve_ring_wire_is_the_same_wide_wire_on_every_topology():
 def test_resolve_ring_wire_reads_ring_b_channels_from_the_topology(monkeypatch):
     """The Ring B channel axis is genuinely wired to the topology resolver."""
     import jasper.active_speaker.output_contract as oc
-    from jasper.dsp_control.fanin_coupling import RING_A_CHANNELS, resolve_ring_wire
+    from jasper.fanin.coupling import RING_A_CHANNELS
+    from jasper.route.ring_wire import resolve_ring_wire
     from tests.active_speaker_fixtures import _full_range_stereo
 
     topology = _full_range_stereo()
@@ -302,7 +301,8 @@ def test_resolve_ring_wire_falls_back_to_the_shipped_width_for_no_ring_topology(
     # the conf.d on that box declares, which is the shipped stereo geometry.
     # Refusing to ARM is the preflights' job, not the resolver's.
     import jasper.active_speaker.output_contract as oc
-    from jasper.dsp_control.fanin_coupling import RING_A_CHANNELS, resolve_ring_wire
+    from jasper.fanin.coupling import RING_A_CHANNELS
+    from jasper.route.ring_wire import resolve_ring_wire
     from tests.active_speaker_fixtures import _full_range_stereo
 
     monkeypatch.setattr(oc, "ring_channels_for_topology", lambda _t: None)
@@ -314,7 +314,7 @@ def test_ring_wire_formats_are_exactly_the_two_the_ioplug_accepts():
     """The Python vocabulary must be the C parser's, token for token."""
     from pathlib import Path
 
-    from jasper.platform.ring_header import RING_SAMPLE_FORMAT_NAMES
+    from jasper.fanin.ring_header import RING_SAMPLE_FORMAT_NAMES
 
     c_src = (
         Path(__file__).resolve().parents[1]
@@ -329,10 +329,11 @@ def test_ring_wire_formats_are_exactly_the_two_the_ioplug_accepts():
 def test_capture_kwargs_take_their_format_from_the_resolver(monkeypatch):
     # The emitted config's width is the resolver's answer, not a constant the
     # emitter re-derives. Patch the resolver; both ring ends must follow.
-    import jasper.dsp_control.fanin_coupling as fc
+    import jasper.fanin.coupling as fc
+    import jasper.route.ring_wire as ring_wire
 
     monkeypatch.setattr(
-        fc,
+        ring_wire,
         "resolve_ring_wire",
         lambda topology=None: fc.RingWire(
             sample_format="S32_LE",
@@ -341,7 +342,7 @@ def test_capture_kwargs_take_their_format_from_the_resolver(monkeypatch):
             period_frames=fc.RING_SLOT_FRAMES,
         ),
     )
-    kwargs = fc.capture_kwargs_for_coupling()
+    kwargs = ring_wire.capture_kwargs_for_coupling()
     assert kwargs["capture_format"] == "S32_LE"
     assert kwargs["playback_format"] == "S32_LE"
-    assert fc.content_lane_format_for_coupling() == "S32_LE"
+    assert ring_wire.content_lane_format_for_coupling() == "S32_LE"

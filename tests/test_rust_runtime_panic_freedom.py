@@ -19,9 +19,8 @@ RUNTIME_CRATES = (
     "jasper-daemon",
     "jasper-tts-protocol",
     "jasper-ring",
+    "jasper-pcm",
     "jasper-resampler",
-    "jasper-clock",
-    "jasper-host-clock",
     "jasper-env",
 )
 

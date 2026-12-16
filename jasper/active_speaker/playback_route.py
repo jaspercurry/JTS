@@ -10,10 +10,10 @@ import os
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from jasper.audio_hardware.dac import by_id as _dac_by_id
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.output.dac import by_id as _dac_by_id
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.platform.json_fields import issue as _issue
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputTopology,
     SpeakerGroup,
 )
@@ -184,7 +184,7 @@ class ActiveLaneCapabilityGap:
 @dataclass(frozen=True)
 class UnrecognizedDacProfile:
     """A saved layout needs the active outputd lane, but ``device_id`` has no registered
-    :class:`~jasper.audio_hardware.dac.DacProfile` to read that capability off. Distinct
+    :class:`~jasper.output.dac.DacProfile` to read that capability off. Distinct
     from :class:`ActiveLaneCapabilityGap`: a gap is proof the DAC cannot drive the
     layout, this is absence of proof either way.
     """

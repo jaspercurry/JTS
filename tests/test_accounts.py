@@ -14,15 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state.accounts import (
+from jasper.local_sources.spotify_accounts import (
     Account,
     Registry,
     SPOTIFY_CACHE_FILE_MODE,
     build_cache_handler,
     default_cache_path_for,
-    maybe_migrate_legacy,
-    valid_account_name,
 )
+from jasper.platform.account_registry import valid_account_name
 
 
 def _tmp_registry(tmp_path: Path) -> str:
@@ -32,7 +31,7 @@ def _tmp_registry(tmp_path: Path) -> str:
 
 
 def _install_fake_spotipy_cache_handler(monkeypatch):
-    from jasper.service_state import accounts as accounts_mod
+    from jasper.local_sources import spotify_accounts as accounts_mod
 
     class FakeCacheFileHandler:
         def __init__(self, cache_path=None, *args, **kwargs):
@@ -140,45 +139,6 @@ def test_default_cache_path_blocks_traversal():
     assert "/etc/passwd" not in p
     assert p.startswith("/var/lib/jasper-intsecrets/spotify/caches/")
     assert p.endswith(".json")
-
-
-def test_legacy_migration_wraps_existing_cache(tmp_path):
-    legacy_fd, legacy = tempfile.mkstemp(suffix=".cache")
-    os.close(legacy_fd)
-    Path(legacy).write_text('{"access_token": "xyz"}')
-    reg_path = _tmp_registry(tmp_path)
-    new_cache_dir = tempfile.mkdtemp()
-    try:
-        from jasper.service_state import accounts as accounts_mod
-        original_dir = accounts_mod.DEFAULT_CACHE_DIR
-        accounts_mod.DEFAULT_CACHE_DIR = new_cache_dir
-        try:
-            r = Registry(path=reg_path)
-            assert maybe_migrate_legacy(r, legacy_cache=legacy) is True
-            assert len(r.accounts) == 1
-            assert r.accounts[0].name == "default"
-            assert r.default_name == "default"
-            assert Path(r.accounts[0].cache_path).read_text() == '{"access_token": "xyz"}'
-            assert maybe_migrate_legacy(r, legacy_cache=legacy) is False
-        finally:
-            accounts_mod.DEFAULT_CACHE_DIR = original_dir
-    finally:
-        for f in (legacy, reg_path, reg_path + ".tmp"):
-            if os.path.exists(f):
-                os.unlink(f)
-        import shutil
-        shutil.rmtree(new_cache_dir, ignore_errors=True)
-
-
-def test_legacy_migration_skipped_when_no_legacy_cache(tmp_path):
-    reg_path = _tmp_registry(tmp_path)
-    try:
-        r = Registry(path=reg_path)
-        assert maybe_migrate_legacy(r, legacy_cache="/nonexistent") is False
-        assert r.accounts == []
-    finally:
-        if os.path.exists(reg_path):
-            os.unlink(reg_path)
 
 
 # ----- per-account playlist config (the web-UI map) -----

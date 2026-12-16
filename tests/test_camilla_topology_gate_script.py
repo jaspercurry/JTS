@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from jasper.control import camilla_topology_gate_state as gate_state
-from jasper.audio_routes.output_topology_store import (
+from jasper.camilla import topology_gate_state as gate_state
+from jasper.output.topology_store import (
     STATEFILE_TOPOLOGY_STAMP_SUFFIX,
     STATEFILE_UNPROVED_STAMP_SUFFIX,
 )

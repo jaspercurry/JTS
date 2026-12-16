@@ -4,7 +4,7 @@ After=jasper-fanin.service jasper-camilla.service jasper-outputd.service jasper-
 # Wants= (not Requires=) so a camilla restart blip doesn't cascade-stop
 # the voice daemon. The daemon is hardened to keep wake-word + cue
 # playback working through a 2 s camilla outage (camilla calls go
-# through best_effort=True paths in jasper/audio_control/camilla.py). After= still
+# through best_effort=True paths in jasper/camilla/client.py). After= still
 # orders us behind camilla on cold boot.
 # jasper-aec-bridge is a soft dependency ONLY on the reconciler-managed
 # `udp:9876` local-mic path, where it is the UDP producer: if it was
@@ -26,17 +26,13 @@ After=jasper-fanin.service jasper-camilla.service jasper-outputd.service jasper-
 # avahi-daemon. Paid because Config.from_env freezes cfg.hostname at start.
 Wants=network-online.target jasper-fanin.service jasper-camilla.service jasper-outputd.service jasper-accessory-reconcile.service jasper-identity-reconcile.service
 
-# Caps the crash-restart spiral: 20 failures in 5 min puts the unit in
-# `failed` state — visible to `systemctl status` and `jasper-doctor` —
-# instead of an invisible Restart=on-failure loop.
+# A spent burst ends in `failed`; the box does not reboot. The hook plays
+# the park cue once per park, and jasper-recover's timer starts the unit
+# again every 3 minutes. See ADR-0487.
 StartLimitBurst=20
-StartLimitIntervalSec=300
-
-# Escalates to a clean system reboot if the restart spiral exceeds the
-# burst limit above — sustained sickness beyond what transient hardware
-# blips can produce. `reboot` (not `reboot-force`): a 1 GB Pi needs the
-# clean shutdown for zram dirty pages to sync. See ADR-0146.
-StartLimitAction=reboot
+StartLimitIntervalSec=600
+StartLimitAction=none
+OnFailure=jasper-recover@%n.service
 
 # Voice-input presence gate.
 # jasper-aec-reconcile is the single writer of this PERSISTENT NEGATIVE
@@ -49,17 +45,17 @@ StartLimitAction=reboot
 # it FAILS OPEN — a fresh box, or one where the reconciler never ran,
 # starts voice exactly as before. When the marker IS present, PID 1 skips
 # the start cleanly (ActiveState=inactive, NOT counted as a start, NOT
-# subject to Restart=, NEVER escalates to StartLimitAction=reboot above) —
+# subject to Restart=, never `failed`) —
 # the same clean-skip the output owner relies on (jasper-outputd.service
 # ExecCondition). This is what stops a no-mic box from crash-looping into
-# a reboot; on plug-in, udev → jasper-aec-reconcile removes the marker and
+# `failed` and the park cue; on plug-in, udev → jasper-aec-reconcile removes the marker and
 # restart_voice brings us up. Marker path is duplicated as a literal in
-# deploy/bin/jasper-aec-reconcile and jasper/voice/input_presence.py; the
+# deploy/bin/jasper-aec-reconcile and jasper/mics/input_presence.py; the
 # agreement is pinned by tests/test_voice_input_gate.py.
 ConditionPathExists=!/var/lib/jasper/voice-input-absent
 
 [Service]
-# Tier 1+2 of the resilience ladder. `Type=notify` makes the daemon
+# `Type=notify` makes the daemon
 # emit `READY=1` (via jasper/platform/systemd.py) before
 # systemd considers it active. `WatchdogSec=30s` requires the
 # daemon to pat the watchdog every < 30 s; the heartbeat thread
@@ -119,7 +115,7 @@ EnvironmentFile=-/var/lib/jasper-secrets/google_routes.env
 # to point at /var/lib/jasper/wake/jarvis_v2.onnx. Sourced AFTER
 # /etc/jasper/jasper.env so wizard-written values win. Optional via
 # the leading `-` — daemon falls back to bundled "hey_jarvis" when
-# the file is missing. See jasper/service_state/wake_models.py for the registry.
+# the file is missing. See jasper/voice/wake_models.py for the registry.
 EnvironmentFile=-/var/lib/jasper/wake_model.env
 # Home location (weather default and travel-time origin) + units written by
 # the wizard at http://jts.local/assistant/weather/. Sourced AFTER /etc/jasper/jasper.env so
@@ -169,7 +165,7 @@ EnvironmentFile=-/var/lib/jasper/accessory-mics.env
 # correction, and protection path as renderer audio. The socket endpoint
 # is the runtime owner.
 Environment="JASPER_TTS_OUTPUTD_SOCKET=/run/jasper-fanin/tts.sock"
-# Grouping-derived TTS playout route (Increment 5 PR-2): the reconciler's
+# Grouping-derived TTS playout route: the reconciler's
 # route matrix either points JASPER_TTS_OUTPUTD_SOCKET at outputd's socket
 # for passive non-sub members, omits it so the inline fanin default above
 # applies, and/or parks voice with JASPER_GROUPING_VOICE_PARK. Reconciler-owned,
@@ -188,8 +184,8 @@ WorkingDirectory=/opt/jasper
 # does is a crash. See ADR-0238.
 Restart=on-failure
 # Two exit codes mean "intentionally idle, not a crash" — park the unit
-# cleanly (treated as success, no auto-restart) so neither can consume the
-# StartLimitAction=reboot budget above:
+# cleanly (treated as success: no auto-restart, no OnFailure= hook, no cue
+# from it, and the recover sweep skips an inactive unit):
 #   78 (EX_CONFIG)  — the daemon cannot start on its configuration: an unset
 #                     or invalid JASPER_VOICE_PROVIDER, any other rejected
 #                     JASPER_* value, or a wake/VAD asset that will not load.
@@ -202,10 +198,6 @@ Restart=on-failure
 #                     mics. jasper-aec-reconcile (udev) restarts us on plug-in.
 SuccessExitStatus=66 78
 RestartPreventExitStatus=66 78
-# 5 s backoff (was 2 s). Audio-device transients (dongle enumerate
-# blip, ALSA card reorder) typically settle within a few seconds; a
-# longer backoff means fewer wasted restart cycles before the device
-# stabilises, and pairs with StartLimitBurst above to cap the spiral.
 RestartSec=5
 # jasper-voice runs as a dedicated non-root
 # service user in the shared `jasper` group so it can reach the cross-daemon

@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 from jasper.web import correction_crossover_v2_evidence as v2evidence
-from jasper.runtime import measurement_window as coordinator
-from jasper.runtime.measurement_window import MeasurementWindowError
+from jasper.measurement_window import window as coordinator
+from jasper.measurement_window.window import MeasurementWindowError
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -33,7 +33,7 @@ from jasper.active_speaker.session_volume_plan import (
     SessionVolumePlan,
     live_measurement_session,
 )
-from jasper.audio_resources.volume_owner import VolumeOwner, install_volume_owner, volume_owner
+from jasper.camilla.volume_owner import VolumeOwner, install_volume_owner, volume_owner
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.crossover_v2_fixtures import HOUSEHOLD_DB, FakeCam, _preset
 from tests._async_wait import wait_signalled

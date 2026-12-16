@@ -5,7 +5,7 @@
 import pytest
 
 from jasper.chip_aec.health import ACTION_RECOMMISSION, AlignmentHealth
-from jasper.runtime_config.audio_profile_state import (
+from jasper.aec.audio_profile_state import (
     MicProbe,
     RuntimeAecEnv,
     build_audio_profile_status,

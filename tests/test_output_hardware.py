@@ -8,21 +8,21 @@ import dataclasses
 
 import pytest
 
-import jasper.audio_routes.output_hardware as output_hardware
-from jasper.audio_routes.output_hardware import (
+import jasper.output.classify as output_hardware
+from jasper.output.classify import (
     active_dac_profile_id,
     load_state,
     published_dac_id,
     write_state,
 )
 
-from jasper.audio_hardware import dac
-from jasper.audio_hardware.dac import (
+from jasper.output import dac
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
 )
-from jasper.audio_hardware.usb_port_role import UsbPortRoleState
-from jasper.audio_routes.output_hardware import (
+from jasper.output.usb_port_role import UsbPortRoleState
+from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,

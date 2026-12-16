@@ -13,8 +13,8 @@ from .active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_LABEL,
     register_passive_only_dac,
 )
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import save_output_topology
 from .audio_health_fixtures import _RETIRED_ACTIVE_LANE, _compose
 
 
@@ -22,7 +22,7 @@ def _plan_for(outputd_env: dict[str, str] | None = None):
     """A plan stub carrying the transport faces the real ``AudioRuntimePlan`` has."""
     from types import SimpleNamespace
 
-    from jasper.audio_control.transport_coherence import transport_topology_for_coupling
+    from jasper.route.transport_coherence import transport_topology_for_coupling
 
     return SimpleNamespace(
         transport_topology=transport_topology_for_coupling(
@@ -36,13 +36,13 @@ def _plan_for(outputd_env: dict[str, str] | None = None):
 
 def _armed_active_outputd_env(**overrides: str) -> dict[str, str]:
     """``outputd.env`` for a box armed on the ACTIVE ring — the jts3 shape."""
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
         OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
         OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR,
         OUTPUTD_RING_PATH_ENV_VAR,
-        resolve_ring_wire,
     )
+    from jasper.route.ring_wire import resolve_ring_wire
 
     env = {
         OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1",
@@ -55,7 +55,7 @@ def _armed_active_outputd_env(**overrides: str) -> dict[str, str]:
 
 
 def _armed_active_camilla_devices() -> dict[str, str]:
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_CAPTURE_DEVICE,
     )
@@ -68,7 +68,7 @@ def _armed_active_camilla_devices() -> dict[str, str]:
 
 def _armed_active_transport_read(monkeypatch, tmp_path, capture_device=None, **env_overrides):
     """Run ``_read_transport_state`` against the armed-ACTIVE-ring premise."""
-    from jasper.audio_control import audio_runtime_plan
+    from jasper.route import observe as route_observe
 
     outputd_env = _armed_active_outputd_env(**env_overrides)
     devices = _armed_active_camilla_devices()
@@ -83,8 +83,8 @@ def _armed_active_transport_read(monkeypatch, tmp_path, capture_device=None, **e
     # `grouping-outputd.env`); the grouping layer is absent on this box.
     monkeypatch.setattr("jasper.platform.env_load.OUTPUTD_ENV_PATH", str(env_file))
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices=devices
         ),
     )
@@ -99,7 +99,7 @@ def test_armed_active_ring_reports_only_broken_capture_routes(
     monkeypatch, tmp_path, capture_device, parked,
 ) -> None:
     """#2376: an armed roleful box must not be reported as parked."""
-    from jasper.dsp_control.fanin_coupling import TRANSPORT_SHM_RING_ACTIVE
+    from jasper.fanin.coupling import TRANSPORT_SHM_RING_ACTIVE
 
     plan = _plan_for(_armed_active_outputd_env())
     assert plan.transport_topology.name == TRANSPORT_SHM_RING_ACTIVE
@@ -176,7 +176,7 @@ def test_parked_graph_keeps_the_speaker_reported_as_parked(
     tmp_path,
 ) -> None:
     """#2135's parked graph must not read as ready through #2130's surface."""
-    from jasper.audio_control import audio_runtime_plan
+    from jasper.route import observe as route_observe
     from jasper.active_speaker.graph_selector import build_parked_muted_graph
 
     register_passive_only_dac(monkeypatch)
@@ -194,7 +194,7 @@ def test_parked_graph_keeps_the_speaker_reported_as_parked(
     # that is the shape this branch must handle.
     monkeypatch.setattr("jasper.platform.paths.DEFAULT_CAMILLA_STATEFILE", statefile)
     monkeypatch.setattr("jasper.platform.paths.DEFAULT_CAMILLA2_STATEFILE", statefile)
-    evidence = audio_runtime_plan.output_endpoint_evidence_from_statefiles(
+    evidence = route_observe.output_endpoint_evidence_from_statefiles(
         statefile, statefile
     )
     assert evidence.parked is True
@@ -288,11 +288,11 @@ def test_corrupt_layout_is_not_relabelled_as_unconfigured_silence(
 
 def test_a_degraded_transport_read_cannot_poison_later_reads(monkeypatch) -> None:
     """The no-contradictions transport state must be fresh per read."""
-    from jasper.audio_control import audio_runtime_plan
+    from jasper.route import observe as route_observe
 
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(devices=None),
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(devices=None),
     )
     plan = _plan_for()
 
@@ -305,7 +305,7 @@ def test_a_degraded_transport_read_cannot_poison_later_reads(monkeypatch) -> Non
 
 def test_transport_state_is_clean_when_the_ring_pair_is_undeclared(monkeypatch) -> None:
     """The converged box declares NOTHING, and `/state` must call it clean."""
-    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
 
     register_passive_only_dac(monkeypatch)
     state = audio_route_claim._transport_state(

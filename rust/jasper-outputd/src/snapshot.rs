@@ -361,13 +361,11 @@ impl OutputdState {
 
     pub(super) fn watchdog_json(&self, buf: &mut String, uptime_ms: u64) {
         buf.push_str(r#""watchdog":{"#);
-        let last_progress_ms = self.last_progress_ms.load(Ordering::Relaxed);
-        let age_ms = uptime_ms.saturating_sub(last_progress_ms);
-        push_kv_u64(
-            buf,
-            "pings_sent",
-            self.watchdog_pings_sent.load(Ordering::Relaxed),
-        );
+        let heartbeat = &self.heartbeat;
+        let age_ms = uptime_ms.saturating_sub(heartbeat.last_progress_ms());
+        push_kv_u64(buf, "pings_sent", heartbeat.pings_sent());
+        buf.push(',');
+        push_kv_u64(buf, "pings_skipped", heartbeat.pings_skipped());
         buf.push(',');
         push_kv_u64(buf, "last_progress_age_ms", age_ms);
         buf.push('}');
@@ -797,7 +795,7 @@ impl OutputdState {
         push_kv_u64(
             buf,
             "speaker_reference_channels",
-            crate::types::CHANNELS as u64,
+            jasper_pcm::CHANNELS as u64,
         );
         buf.push(',');
         push_kv_str_opt(buf, "chip_ref_pcm", self.chip_ref_pcm.as_deref());

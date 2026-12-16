@@ -888,8 +888,8 @@ mod tests {
                 None,
                 TEST_DEVICE,
                 "usbsink",
-                DEFAULT_PERIOD_FRAMES,
-                DEFAULT_SAMPLE_RATE,
+                PERIOD_FRAMES,
+                SAMPLE_RATE,
                 None,
             )
         }

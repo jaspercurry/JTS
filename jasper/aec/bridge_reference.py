@@ -4,14 +4,8 @@
 
 """The AEC bridge's far-end reference transport.
 
-outputd's final speaker monitor arrives here as 48 kHz stereo UDP and leaves
-as the 16 kHz mono frames the bridge's RMS window reports as `ref`.
-Conversion, the queue publish, and the clip accounting all sit behind this
-one surface.
-
-The process-wide `BridgeStats` this transport counts into arrives as an
-argument, the way the telemetry emitters take theirs, and the shutdown
-signal and endpoint arrive from the caller that owns them.
+outputd's final speaker monitor arrives as 48 kHz stereo UDP and leaves as
+16 kHz mono frames that the bridge's RMS window reports as ``ref``.
 """
 from __future__ import annotations
 
@@ -23,7 +17,7 @@ import time
 
 import numpy as np
 
-from jasper.playback_state.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
+from jasper.aec.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
 from jasper.aec.bridge_capture import FRAME_SAMPLES, SAMPLE_RATE
 from jasper.aec.bridge_telemetry import (
     DropLogDebouncer,
@@ -157,7 +151,7 @@ def enqueue_reference_frames(
         else drop_log.flush(now)
     )
     if report is not None:
-        # stacklevel=2: see jasper/runtime/flight_recorder.py — the auto-dump key is
+        # stacklevel=2: see jasper/platform/flight_recorder.py — the auto-dump key is
         # the record's file:line, so the caller's must survive.
         logger.warning(drop_message, *report, stacklevel=2)
 

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.transit.bus.BusClient — mocked HTTP, no network."""
 from __future__ import annotations
 
 from datetime import datetime, timezone

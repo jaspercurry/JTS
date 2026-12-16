@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-language / cross-process wire-contract guards."""
 from __future__ import annotations
 
 import ast
@@ -11,13 +10,16 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import get_args, get_origin, get_type_hints, is_typeddict
 
 import pytest
 
 from jasper import mux as mux_module
-from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+from jasper.volume.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
-from jasper.cli.aec_init import RECENT_WRITES_KEY, _reference_writes
+from jasper.platform.status_types import FaninStatus, OutputdStatus
+from jasper.aec.chip_init import RECENT_WRITES_KEY, _reference_writes
+from jasper.mics import xvf3800
 from jasper.mux import _CONTROL_VERBS
 
 from ._status_contract import contract_at, contract_key_names
@@ -27,6 +29,7 @@ REPO = Path(__file__).resolve().parents[1]
 FANIN_STATE_RS = REPO / "rust" / "jasper-fanin" / "src" / "state.rs"
 FANIN_CONFIG_RS = REPO / "rust" / "jasper-fanin" / "src" / "config.rs"
 FANIN_MAIN_RS = REPO / "rust" / "jasper-fanin" / "src" / "main.rs"
+OUTPUTD_CONFIG_RS = REPO / "rust" / "jasper-outputd" / "src" / "config.rs"
 
 
 # ---------------------------------------------------------------------------
@@ -53,18 +56,38 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
     # Per-lane reads through `fanin_usbsink_input` / the validation route's
     # lane lookup.
     "jasper/mux.py": {"muted"},
-    "jasper/playback_state/source_state.py": {"source", "direct", "streaming", "rms_dbfs"},
-    "jasper/audio_routes/audio_validation_route.py": {
-        "inputs", "source", "resampler", "locked", "target_fill_frames",
+    "jasper/local_sources/source_state.py": {"source", "direct", "streaming", "rms_dbfs"},
+    "jasper/audio_validation/route.py": {
+        "source", "resampler", "locked", "target_fill_frames",
         "direct", "health", "device", "period_frames", "buffer_frames",
     },
     # check_fanin_service
     "jasper/cli/doctor/audio_runtime_fanin.py": {
-        "output", "pcm", "frames_written", "xrun_count",
+        "output", "frames_written", "xrun_count",
         "inputs", "label", "input_buffer_frames",
-        "watchdog", "last_progress_age_ms",
     },
+    # work_loop_progress, shared by every fan-in reader
+    "jasper/platform/status_socket.py": {"watchdog", "last_progress_age_ms"},
 }
+
+
+def _typed_blocks(shape: type, path: tuple[str, ...] = ()):
+    """Each TypedDict of a STATUS shape with its key path; lists are walked through."""
+    yield path, shape
+    for key, hint in get_type_hints(shape).items():
+        while get_origin(hint) is list:
+            (hint,) = get_args(hint)
+        if is_typeddict(hint):
+            yield from _typed_blocks(hint, (*path, key))
+
+
+@pytest.mark.parametrize("daemon, shape", [("fanin", FaninStatus), ("outputd", OutputdStatus)])
+def test_status_types_carry_the_contract_keys(daemon, shape):
+    for path, block in _typed_blocks(shape):
+        contract = contract_at(daemon, path)
+        while isinstance(contract, list):
+            (contract,) = contract
+        assert block.__required_keys__ | block.__optional_keys__ == set(contract), path
 
 
 def test_fanin_status_keys_match_python_consumers():
@@ -115,7 +138,6 @@ def _dotted_name(node: ast.AST) -> str | None:
 
 
 def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, ...] | None:
-    """The `(root, key, key, ...)` an expression reads, or None."""
     if isinstance(node, ast.Name):
         return env.get(node.id, (node.id,))
     if isinstance(node, ast.Attribute):
@@ -136,6 +158,15 @@ def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, 
         name = _dotted_name(node.func)
         if name in _TRANSPARENT_CALLS and node.args:
             return _resolve_read(node.args[0], env)
+        # fanin_view's `_block(parent, "key")` is `parent["key"]`.
+        if (
+            name == "_block"
+            and len(node.args) == 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+        ):
+            base = _resolve_read(node.args[0], env)
+            return base + (node.args[1].value,) if base else None
         if (
             isinstance(node.func, ast.Attribute)
             and node.func.attr in {"get", "pop"}
@@ -159,7 +190,6 @@ def _record_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
 
 
 def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
-    """Collect every resolvable read, tracking `name = <read>` aliases."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         inner = dict(env)
         args = node.args
@@ -202,27 +232,29 @@ def _python_status_paths(consumer: str, roots: dict[str, str]) -> dict[str, set[
     _walk_reads(tree, {}, reads)
     found: dict[str, set[tuple[str, ...]]] = {}
     for read in reads:
-        daemon = roots.get(read[0])
-        if daemon and len(read) > 1:
-            found.setdefault(daemon, set()).add(read[1:])
+        target = roots.get(read[0])
+        if target and len(read) > 1:
+            daemon, *prefix = target.split(".")
+            found.setdefault(daemon, set()).add((*prefix, *read[1:]))
     return found
 
 
 #: consumer file (or ``file::function`` where the root name is reused) -> where
 #: a STATUS payload ENTERS it -> the daemon that sent it. A root is a parameter/local name, or a zero-argument producer call
-#: (`evidence.outputd_status()`), whose value is the whole payload.
+#: (`evidence.outputd_status()`), whose value is the whole payload. A target
+#: ``daemon.path`` marks a root that is one element at that path.
 STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
-    # `outputd` here is the raw payload of `_read_local_status(OUTPUTD_SOCKET)`.
+    # `outputd` here is the raw payload of `read_outputd_status()`.
     # Its fan-in half is NOT a root: `current["fanin"]` is the AirPlay
     # sampler's normalized model, not what jasper-fanin emitted.
     "jasper/control/audio_health.py": {"outputd": "outputd"},
-    "jasper/audio_control/audio_validation_probes.py": {
+    "jasper/audio_validation/probes.py": {
         "outputd_status": "outputd",
     },
-    "jasper/audio_control/audio_validation_readiness.py": {
+    "jasper/audio_validation/readiness.py": {
         "outputd_status": "outputd",
     },
-    "jasper/audio_control/audio_validation_hardware_checks.py": {
+    "jasper/audio_validation/hardware_checks.py": {
         "outputd_status": "outputd",
     },
     "jasper/cli/doctor/audio_runtime_fanin.py": {"evidence.fanin_status": "fanin"},
@@ -238,11 +270,15 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # `fanin.status`'s projections, which is where the `inputs` nesting is
     # spelled and pinned.
     "jasper/fanin/status.py": {"fanin_status": "fanin"},
+    "jasper/control/fanin_view.py": {"status": "fanin"},
+    "jasper/control/fanin_view.py::_input_observation": {"entry": "fanin.inputs"},
     # doctor/grouping.py only FORWARDS `evidence.outputd_status().payload`;
     # the keys are read here, under the parameter it forwards into.
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
     "jasper/control/grouping_supervisor.py": {"status": "outputd"},
-    "jasper/cli/aec_init.py": {"status": "outputd"},
+    "jasper/aec/chip_init.py": {"status": "outputd"},
+    "jasper/platform/status_socket.py::work_loop_progress": {"status": "fanin"},
+    "jasper/platform/status_socket.py::outputd_backend": {"status": "outputd"},
     "jasper/control/state_aggregate.py::outputd_section": {"status": "outputd"},
 }
 
@@ -253,7 +289,7 @@ STATUS_PATH_EXCEPTIONS: dict[tuple[str, str], str] = {
     # outputd emits `dac.pcm` but never `dac.card`; `_dac_details` falls
     # through to JASPER_AUDIO_DAC_CARD, so the read is dead rather than
     # broken. REMOVAL CONDITION: goes when the dead read goes.
-    ("jasper/audio_control/audio_validation_probes.py", "dac.card"): "always-None read; env fallback owns the value",
+    ("jasper/audio_validation/probes.py", "dac.card"): "always-None read; env fallback owns the value",
 }
 
 
@@ -329,6 +365,20 @@ def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
     assert capacity == RING_CAPACITY
 
 
+@pytest.mark.parametrize("rust_name, python_value", [
+    ("CHIP_REF_SAMPLE_RATE", xvf3800.CHIP_AEC_REFERENCE_SAMPLE_RATE_HZ),
+    ("CHIP_REF_PERIOD_FRAMES", xvf3800.CHIP_AEC_REFERENCE_PERIOD_FRAMES),
+    ("CHIP_REF_BUFFER_FRAMES", xvf3800.CHIP_AEC_REFERENCE_BUFFER_FRAMES),
+])
+def test_outputd_chip_ref_geometry_matches_the_xvf_profile(rust_name, python_value):
+    """outputd opens the chip reference at the geometry aec-init expects."""
+    match = re.search(
+        rf"pub const {rust_name}: u32 = ([0-9_]+);", OUTPUTD_CONFIG_RS.read_text(),
+    )
+    assert match is not None, rust_name
+    assert int(match.group(1).replace("_", "")) == python_value
+
+
 
 #: The head of fan-in's one-line control dispatch, and the catch-all arm that
 #: closes it. Extraction is bounded to that block — same idiom as
@@ -346,7 +396,6 @@ _FANIN_VERB_RE = re.compile(
 
 
 def _fanin_dispatch_verbs() -> set[str]:
-    """The verb vocabulary fan-in's control dispatch actually handles."""
     source = FANIN_STATE_RS.read_text()
     assert _FANIN_DISPATCH_ANCHOR in source, (
         f"could not locate the control dispatch match in {FANIN_STATE_RS} — if it "
@@ -406,7 +455,6 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     """
     from jasper import mux
     from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
-    from jasper.control import grouping_supervisor
     from jasper.fanin import status as fanin_status
     from jasper.peering.config import PEERING_UDS_PATH
     from jasper.platform import status_socket, uds
@@ -429,7 +477,6 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     } == {fanin_sock}
     assert {
         status_socket.OUTPUTD_STATUS_SOCKET,
-        grouping_supervisor.OUTPUTD_CONTROL_SOCKET,
         audio_runtime_outputd.OUTPUTD_STATUS_SOCKET,
     } == {outputd_sock}
     assert {
@@ -524,9 +571,14 @@ _STATE_KEY_SETS: dict[tuple[str, ...], set[str]] = {
     },
     ("fanin",): set(_FAKE_FANIN_STATUS),
     ("outputd",): set(_FAKE_OUTPUTD_STATUS),
-    # The three supervisors that live only in this process's memory. Every
-    # other resilience fact is read from its own module (ADR-0270).
-    ("resilience",): {"shairport", "grouping_supervisor", "system_supervisor"},
+    ("resilience",): {
+        "shairport", "grouping_supervisor", "system_supervisor",
+        "open_parks", "counts", "last_boot",
+    },
+    ("resilience", "counts"): {"parked", "retried", "recovered"},
+    ("resilience", "last_boot"): {
+        "cause", "detail", "at", "boot_id", "firmware_reset_status",
+    },
 }
 
 
@@ -569,7 +621,7 @@ async def test_state_payload_key_set_is_pinned(path, monkeypatch, tmp_path):
 
 async def test_state_carries_its_schema_version(monkeypatch, tmp_path):
     payload = await _state_payload(monkeypatch, tmp_path)
-    assert payload["schema_version"] == 6
+    assert payload["schema_version"] == 7
 
 
 async def test_state_opens_no_secret_compartment(monkeypatch, tmp_path):
@@ -624,7 +676,6 @@ def _system_status_js_text() -> str:
 
 
 def _payload_key_names(payload: object) -> set[str]:
-    """Every key name a JSON-shaped payload carries, at any nesting depth."""
     names: set[str] = set()
     if isinstance(payload, dict):
         for name, child in payload.items():
@@ -679,6 +730,7 @@ DASHBOARD_METRICS_CURRENT_KEYS = {
     "mem_total_mb", "temp_c", "throttled_now", "throttled_history",
     "fan_present", "fan_rpm", "fan_pwm", "disk_used_pct", "disk_total_gb",
     "uptime_sec", "net_rx_bytes", "net_tx_bytes", "per_core_cpu_pct",
+    "mem_tone", "mem_psi_tone", "disk_tone",
 }
 
 

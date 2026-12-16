@@ -160,8 +160,8 @@ Live Pi state without modifying anything:
 
 | Tool | What it gives you |
 |---|---|
-| `sudo /opt/jasper/.venv/bin/jasper-doctor` | Codified BRINGUP smoke tests — first command to run when something's broken. Also re-checks output-hardware observed-vs-active state and presence/hashes for staged runtime model files |
-| `curl -s http://jts.local/system/diagnostics.json \| jq` | Dashboard doctor snapshot: the last root-fidelity `jasper-doctor --json` result, refreshed in the background so the page never blocks |
+| `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` | Codified BRINGUP smoke tests — first command to run when something's broken. Also re-checks output-hardware observed-vs-active state and presence/hashes for staged runtime model files |
+| `curl -s http://jts.local/system/diagnostics.json \| jq` | Dashboard doctor snapshot: the last root-fidelity `jasper-doctor --probe --json` result, refreshed in the background so the page never blocks |
 | `curl -s http://jts.local:8780/state \| jq` | The daemon's own in-process posture — voice, audio (incl. `output_hardware`), fanin/outputd/source_selection, resilience supervisors, cues, measurement, debug (ADR-0270). A health fact lives in `/system/diagnostics.json` or a doctor row instead |
 | [`scripts/fetch-pi-logs.sh`](../scripts/fetch-pi-logs.sh) | Journals + previous-boot OOM/watchdog/reboot forensics + boot timelines + configs + ALSA state into `./logs/`, redacting env-style secrets before write. Read the `*-latest.*` symlinks and `log-noise-summary-latest.txt` |
 | [`scripts/pi-run-diagnostic.sh`](../scripts/pi-run-diagnostic.sh) | Safe lane for ad-hoc Pi-side diagnostics: wraps a command in `systemd-run` with `MemoryHigh`/`MemoryMax`/`MemorySwapMax=0`/`RuntimeMaxSec` and a positive `OOMScoreAdjust`. Laptop-side — it SSHes to `$PI_HOST` |
@@ -236,7 +236,7 @@ production's WakeLoop: template cross-correlation locates each utterance, then
 peak score / RMS / category (`detected` / `near_miss` / `weak_signal` /
 `silent_miss`) is reported per utterance.
 
-- **Thresholds 0.5 / 0.3 / 0.1** match production (`jasper/service_state/wake.py` default 0.5)
+- **Thresholds 0.5 / 0.3 / 0.1** match production (`jasper/voice/wake.py` default 0.5)
   and the wake-events DB near-miss floor (0.10). Do not invent new tiers.
 - It imports `jasper` on the scoring path (openWakeWord import guard), so run it
   under `/opt/jasper/.venv/bin/python` on a speaker or the repo venv on a
@@ -250,7 +250,7 @@ peak score / RMS / category (`detected` / `near_miss` / `weak_signal` /
 
 ## Wake-event telemetry (production)
 
-Production capture is [`jasper/service_state/wake_events.py`](../jasper/service_state/wake_events.py) —
+Production capture is [`jasper/voice/wake_events.py`](../jasper/voice/wake_events.py) —
 SQLite at `/var/lib/jasper/wake-events/wake-events.sqlite3` plus per-event WAVs
 (4 s pre + 2 s post wake fire, AEC ON and AEC OFF legs).
 

@@ -6,14 +6,13 @@
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from jasper.aec.bridge_telemetry import BRIDGE_STATS_SCHEMA_VERSION
+from jasper.aec.bridge_telemetry import BRIDGE_STATS_SCHEMA_VERSION, BRIDGE_STATS_STALE_SEC
 from jasper.chip_aec import health as chip_aec_health
-from jasper.runtime_config.audio_profile_state import MicProbe, RuntimeAecEnv
+from jasper.aec.audio_profile_state import MicProbe, RuntimeAecEnv
 from jasper.cli.doctor import _evidence, aec
 
 from .doctor_test_support import _stub_unit_active_states
@@ -275,11 +274,6 @@ def test_check_aec_output_health_skips_when_bridge_not_running(monkeypatch):
 
     assert result.status == "skipped"
     assert result.reason == aec.REASON_BRIDGE_OUTPUT_BRIDGE_NOT_RUNNING
-
-
-def _fake_journalctl_failure() -> SimpleNamespace:
-    """A failed ``journalctl`` invocation: non-zero exit, no stdout."""
-    return SimpleNamespace(returncode=1, stdout="", stderr="journalctl: failed")
 
 
 def _no_subprocess(*_args, **_kwargs):
@@ -732,12 +726,10 @@ def test_check_reference_freshness_and_content(
 @pytest.mark.parametrize(
     ("snapshot_age_sec", "reason"),
     [
-        # Under the 30s writer-freshness limit: the snapshot itself is
-        # trusted, so this is a genuinely stale RECEIVER, not a malformed
-        # writer.
-        (29.0, "REASON_REF_RECEIVER_STALE"),
-        # Past the limit: the snapshot itself can no longer be trusted.
-        (31.0, "REASON_REF_STATS_WRITER_STALE"),
+        # Inside the writer-freshness limit the snapshot is trusted, so this
+        # is a stale RECEIVER, not a stale writer.
+        (BRIDGE_STATS_STALE_SEC - 0.5, "REASON_REF_RECEIVER_STALE"),
+        (BRIDGE_STATS_STALE_SEC + 0.5, "REASON_REF_STATS_WRITER_STALE"),
     ],
     ids=["receiver-stale", "writer-stale"],
 )
@@ -752,7 +744,7 @@ def test_check_declared_schema_never_ages_from_fail_into_a_skip(
         tmp_path,
         stats=_reference_input_stats(
             snapshot_age_sec=snapshot_age_sec,
-            last_frame_age_ms=100,
+            last_frame_age_ms=1_000,
         ),
     )
 
@@ -998,7 +990,7 @@ def test_aec_bridge_down_separates_a_withheld_verdict_from_a_dead_bridge(
     monkeypatch.setattr(
         xvf3800,
         "capture_channels",
-        lambda: xvf3800.RECOMMENDED_FIRMWARE.capture_channels,
+        lambda: xvf3800.VARIANT_6CH.capture_channels,
     )
 
     withheld = aec.check_aec_bridge_running()

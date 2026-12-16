@@ -4,12 +4,9 @@
 
 """Start verdicts for local music sources, published as marker files.
 
-One source's verdict is household intent plus current grouping role (plus, for
-USB, the physical data-role capability); the shared verdict is role only, for
-infrastructure with no single source intent.  The source coordinator
-(:mod:`jasper.local_sources.reconcile`) is the single writer; every gated unit consumes
-one marker as ``ConditionPathExists=``, so an absent marker — or an absent
-directory before the first pass — blocks the start.  See ADR-0221.
+The source coordinator is the single writer. Every gated unit consumes one
+marker as ``ConditionPathExists=``, so an absent marker, or an absent
+directory before the first pass, blocks the start (ADR-0221).
 """
 
 from __future__ import annotations
@@ -18,14 +15,14 @@ import logging
 from pathlib import Path
 
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import Source
-from ..multiroom.config import load_config
-from ..multiroom.effective_role import (
+from jasper.local_sources.music_sources import Source
+from ..grouping.config import load_config
+from ..grouping.effective_role import (
     effective_local_sources_park_reason,
     read_effective_role_status,
 )
-from jasper.audio_routes.output_hardware import current_usb_data_role
-from jasper.audio_routes.source_intent import source_intent_enabled
+from jasper.output.classify import current_usb_data_role
+from jasper.local_sources.source_intent import source_intent_enabled
 from .registry import local_source_lifecycles
 
 logger = logging.getLogger(__name__)

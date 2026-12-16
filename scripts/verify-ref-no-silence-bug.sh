@@ -4,9 +4,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Verify that the AEC bridge's reference signal is no longer being
-# poisoned by alternating-silence frames (the bug we fixed via
-# "carry last_ref_bytes forward instead of falling back to silence").
+# Verify that the AEC bridge's reference signal is not poisoned by
+# alternating-silence frames (the bridge carries last_ref_bytes forward
+# instead of falling back to silence).
 #
 # Workflow:
 #   1. Play any music on JTS via AirPlay/Spotify/BT and let it run.

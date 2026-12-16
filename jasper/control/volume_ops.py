@@ -10,19 +10,19 @@ import os
 import threading
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
-from jasper.playback_state import librespot_state
-from jasper.audio_control.camilla import CamillaController
-from jasper.audio_control.renderer import RendererClient
-from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
-from jasper.audio_resources.volume_owner import volume_owner
-from jasper.service_state.volume_persistence import (
+from jasper.local_sources import librespot_state
+from jasper.camilla.client import CamillaController
+from jasper.local_sources.renderer import RendererClient
+from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
+from jasper.camilla.volume_owner import volume_owner
+from jasper.volume.volume_persistence import (
     VolumePersistence,
     configured_path as volume_state_path,
 )
-from jasper.audio_control.volume_state import VolumeState
+from jasper.volume.volume_state import VolumeState
 
 if TYPE_CHECKING:
-    from jasper.service_state.spotify_router import Router
+    from jasper.local_sources.spotify_router import Router
 
 # Every `# lazy: import cost` below defers for one reason: jasper-control is
 # resident, so the coordinator/actuator graph (~16 modules, ~1.5 MB) must stay
@@ -52,7 +52,7 @@ async def spotify_router_or_none() -> "Router | None":
     volume_push_sources.push_spotify_volume treats as "skip Spotify"."""
     global _spotify_router
     try:
-        from jasper.service_state.spotify_router import build_router_or_none  # lazy: import cost, see module header
+        from jasper.local_sources.spotify_router import build_router_or_none  # lazy: import cost, see module header
 
         with _spotify_router_lock:
             if _spotify_router is None:
@@ -80,7 +80,7 @@ async def with_coordinator(
     Per-request like `dispatch_transport`, so this stdlib HTTP server never
     holds a long-lived asyncio loop. `op` is an async callable taking the live
     coordinator and returning the request's result."""
-    from jasper.audio_control.volume_coordinator import build_volume_coordinator  # lazy: import cost, see module header
+    from jasper.volume.volume_coordinator import build_volume_coordinator  # lazy: import cost, see module header
 
     coord = build_volume_coordinator(
         camilla=CamillaController(host=camilla_host, port=camilla_port),
@@ -104,7 +104,7 @@ async def dispatch_transport(
 ) -> dict:
     """Dispatch one transport action against clients built in this loop.
     `action` is "toggle", "next" or "previous"."""
-    from jasper.audio_control.renderer import RendererClient  # lazy: test patch boundary (tests/test_control_server_volume.py)
+    from jasper.local_sources.renderer import RendererClient  # lazy: test patch boundary (tests/test_control_server_volume.py)
     from ..tools.transport import make_transport_dispatcher  # lazy: import cost (rapidfuzz), see module header; test patch boundary (tests/test_control_server_volume.py)
 
     renderer = RendererClient(

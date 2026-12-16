@@ -9,8 +9,9 @@ import os
 
 from jasper.cli import doctor
 from jasper.cli.doctor import _evidence
-from jasper.config import Config
-from jasper.audio_routes.output_hardware import OutputCardFact, OutputHardwareState, write_state
+from jasper.control.audio_signal_path import SIGNAL_PATH_CODES
+from jasper.voice.config import Config
+from jasper.output.classify import OutputCardFact, OutputHardwareState, write_state
 
 
 def _make_unit_states_fake(
@@ -68,6 +69,25 @@ def _bootloop_marker(monkeypatch, tmp_path, payload: str | None) -> None:
     monkeypatch.setenv("JASPER_BOOTLOOP_MARKER_FILE", str(p))
     if payload is not None:
         p.write_text(payload, encoding="utf-8")
+
+
+def _seed_signal_path(code: str | None, *, warmup: bool = False) -> None:
+    """Seed jasper-control's /system/snapshot with one signal-path code, or
+    with the transport error that means the daemon is unreachable."""
+    payload = (
+        None if code is None
+        else {"audio_health": {
+            "signal_path": {
+                "code": code, "headline": "headline", "status": "issue",
+                "silent": SIGNAL_PATH_CODES.get(code),
+            },
+            "technical": {"sampler": {"warmup_active": warmup}},
+        }}
+    )
+    _evidence.evidence.seed(
+        "control_system_snapshot",
+        _evidence.StatusRead(payload, None if payload else OSError("refused")),
+    )
 
 
 def _registered_check_names() -> set[str]:
@@ -131,7 +151,7 @@ def _write_identity_env(
 
 
 def _grouping_cfg(**overrides):
-    from jasper.multiroom.config import (
+    from jasper.grouping.config import (
         DEFAULT_BUFFER_MS,
         DEFAULT_CODEC,
         GroupingConfig,

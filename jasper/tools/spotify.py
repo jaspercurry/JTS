@@ -6,15 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Literal
+from typing import Any, Literal
 
 from rapidfuzz import fuzz
 
-from . import tool
-from jasper.playback_state.music_sources import SOURCE_TO_ACTIVE_KEY, Source
-from jasper.audio_control.renderer import airplay_now_playing
-from jasper.service_state.spotify_router import airplay_client_name
-from jasper.service_state.spotify_routing import resolve_target, stop_renderers
+from .registry import tool
+from jasper.local_sources.music_sources import SOURCE_TO_ACTIVE_KEY, Source
+from jasper.local_sources.renderer import airplay_now_playing
+from jasper.local_sources.spotify_router import airplay_client_name
+from jasper.local_sources.spotify_routing import resolve_target, stop_renderers
 
 logger = logging.getLogger(__name__)
 
@@ -279,8 +279,8 @@ async def _resolve_playlist(
     # account's configured-via-web-UI playlists merged with their
     # Spotify library. Configured wins ties (stable sort).
     # Fall back to Spotify-owned catalog search (Discover Weekly,
-    # Release Radar, Daily Mix N) — but per the 2026 API, that
-    # endpoint no longer returns the real Spotify-owned versions
+    # Release Radar, Daily Mix N) — but that endpoint does not
+    # return the real Spotify-owned versions
     # for newly-issued credentials, so the configured map is the
     # only reliable path for those. Kept for the rare account that
     # still has access.
@@ -467,7 +467,7 @@ async def ensure_clients(router) -> bool:
 
 async def _resolve_for_play(
     router, renderer, librespot_name: str,
-) -> "tuple[object, str | None, list[str], str, dict[str, str]] | None":
+) -> "tuple[Any, str | None, list[str], str, dict[str, str]] | None":
     """Pick the active account and decide where to start_playback.
     Returns (sp, device_id, stop_renderers, account_name,
     configured_playlists) or None if no account / device combination

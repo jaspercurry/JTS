@@ -31,8 +31,8 @@ from .refusal_copy import (
     CrossoverV2Refused,
     driver_sensitivity_undeclared_message,
 )
-from jasper.audio_routes.output_topology import topology_is_subless_passive_mains
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.topology import topology_is_subless_passive_mains
+from jasper.output.speaker_layout import measurement_target_id
 from jasper.active_speaker._common import BASELINE_TOPOLOGY_CHANGED
 from jasper.active_speaker.design_inputs import declared_by_target
 from jasper.active_speaker.playback_route import resolve_active_playback_device
@@ -211,7 +211,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         resolve_driver_excitation_ceilings,
         resolve_driver_measurement_band_hz,
     )
-    from jasper.audio_routes.output_topology_store import load_output_topology  # lazy: test_correction_crossover_v2_conductor_context pins the store lookup
+    from jasper.output.topology_store import load_output_topology  # lazy: test_correction_crossover_v2_conductor_context pins the store lookup
 
     topology = topology if topology is not None else load_output_topology()
     # A subless passive main has no active crossover, so the gates below — all

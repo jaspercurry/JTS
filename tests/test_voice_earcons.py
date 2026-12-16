@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synthesis contract for the interaction earcons."""
 from __future__ import annotations
 
 import logging
@@ -153,7 +152,7 @@ def test_synthetic_audio_profile_fallback_log_is_structured(
 
     monkeypatch.setattr(earcons, "measure_pcm_24k_mono", fail_measurement)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         profile = synthetic_audio_profile(
             model="synthetic-mute-click",
             voice="mute",

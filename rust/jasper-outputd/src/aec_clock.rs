@@ -48,7 +48,7 @@
 //! rather than a single long-baseline delta so a one-off implausible sample
 //! does not dominate, while still being simple and allocation-free.
 //!
-//! ## Why this is least-squares, not the shared [`jasper_clock::Dll`]
+//! ## Why this is least-squares, not the shared `jasper_resampler::dll::Dll`
 //!
 //! The Inc-3 convergence put the *content-bridge rate controller* — a genuine
 //! control loop — onto the shared DLL. This estimator stays least-squares on
@@ -218,7 +218,7 @@ impl SroEstimator {
         // the slope below uses mean-centered values, so ppm precision stays
         // safe even at multi-billion cumulative frame counts.
         let sample = Sample {
-            dac_seconds: dac_consumed / f64::from(crate::types::SAMPLE_RATE),
+            dac_seconds: dac_consumed / f64::from(jasper_pcm::SAMPLE_RATE),
             chip_ref_seconds: chip_ref_consumed / f64::from(chip_ref_rate),
         };
         self.ring[self.next] = sample;

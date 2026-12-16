@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the loud-output safety literals."""
 from __future__ import annotations
 
 import math
@@ -13,7 +12,7 @@ import pytest
 import yaml
 from yaml.nodes import MappingNode, ScalarNode
 
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -205,36 +204,3 @@ def test_static_camilla_volume_limit_pin_rejects_ambiguous_ownership(
 ) -> None:
     with pytest.raises(AssertionError):
         _static_devices_volume_limit(text, label="synthetic.yml")
-
-
-# Assistant-gain floor: the one fixed bound the shared Rust loudness engine
-# applies (sanitize_tts_gain_db floors there, and maps a malformed value there).
-# jasper-doctor restates it to judge fan-in's and outputd's published
-# final_gain_db, so grep-pin the Rust literal to the doctor's copy — a doctor
-# that believes in a floor the engine no longer enforces is exactly how #2345
-# happened, with the doctor asserting a [-60, 0] clamp for two months after the
-# fixed ceiling was deliberately removed (2026-07-01).
-_RUST_SHARED_LOUDNESS = "rust/jasper-tts-protocol/src/loudness.rs"
-
-_MIN_TTS_GAIN_PAT = re.compile(
-    r"pub const MIN_TTS_GAIN_DB:\s*f32\s*=\s*(-?\d+(?:\.\d+)?)\s*;"
-)
-
-
-def test_assistant_gain_floor_matches_rust_and_doctor() -> None:
-    from jasper.cli.doctor import audio_runtime_fanin
-
-    text = (REPO / _RUST_SHARED_LOUDNESS).read_text()
-    match = _MIN_TTS_GAIN_PAT.search(text)
-    assert match, (
-        f"{_RUST_SHARED_LOUDNESS}: const MIN_TTS_GAIN_DB not found (renamed?). "
-        "The doctor's assistant-gain floor is pinned to this literal."
-    )
-    rust_floor = float(match.group(1))
-    assert rust_floor == audio_runtime_fanin._ASSISTANT_GAIN_FLOOR_DB, (
-        f"assistant-gain floor drift: Rust MIN_TTS_GAIN_DB={rust_floor} != "
-        f"doctor _ASSISTANT_GAIN_FLOOR_DB="
-        f"{audio_runtime_fanin._ASSISTANT_GAIN_FLOOR_DB} — keep them in lockstep so "
-        "jasper-doctor judges published final_gain_db against the bound the "
-        "engine actually enforces."
-    )

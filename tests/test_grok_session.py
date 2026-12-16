@@ -2,13 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""xAI endpoint, wire format and time-billed pricing for the Grok adapter."""
 from __future__ import annotations
 
 import logging
 
-from jasper.tools import ToolRegistry
-from jasper.service_state.usage import (
+from jasper.tools.registry import ToolRegistry
+from jasper.voice.usage import (
     BillableActivityMeter,
     UsageStore,
     load_pricing_overrides,

@@ -98,7 +98,7 @@ logic and receives host dependencies. Its ordered build returns decorated
 callables or explicit `Tool` objects; gate/build/registration failures are
 isolated per pack. Extend the pack registry, not daemon/provider branches.
 
-[ToolDefinition and ToolExecutor](../jasper/tools/__init__.py) separate
+[ToolDefinition and ToolExecutor](../jasper/tools/registry.py) separate
 provider-neutral schema, prompt, visibility, timeout, labels, and risk metadata
 from execution. `@tool` builds that same pair with a `PythonExecutor`.
 `dispatch_tool` owns timeout, logging/redaction, result/error shaping, and
@@ -192,7 +192,7 @@ source of truth for the selector (moved here from AGENTS.md):
 
 | If the new thing is… | Pattern | Owns + parses config |
 |---|---|---|
-| read widely by the core / hot path, stable, small | **Central typed `Config`** | [`jasper/config.py`](../jasper/config.py) — one `from_env` parse point. Never per-plugin config here: N plugins would mean N core edits. |
+| read widely by the core / hot path, stable, small | **Central typed `Config`** | [`jasper/voice/config.py`](../jasper/voice/config.py) — one `from_env` parse point. Never per-plugin config here: N plugins would mean N core edits. |
 | one more of an open-ended set of self-similar plugins | **Self-contained module + registry** (the transit pattern) | the plugin declares its own `env_keys` and parses them itself in `build_client(env)`; the registry iterates with zero per-plugin knowledge in the daemon. |
 | a hardware variant selected at runtime (presence is dynamic) | **Pure-data registry + reconciler** (the wake-model / AEC / DAC pattern) | a pure-data registry *describes* variants; a reconciler is the *single writer* of the resolved env, re-running on boot/hotplug; daemons read, never choose. |
 

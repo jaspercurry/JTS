@@ -5,28 +5,18 @@
 """Measurement daemon behind the /sound/ measurement pages.
 
 It serves the active-crossover commissioning walk and the read-only
-measurements browser.
+measurements browser. A background asyncio loop in a daemon thread bridges the
+sync stdlib HTTP handlers to the async measurement methods; browsers poll the
+status/envelope routes rather than holding a stream.
 
-Architecture:
-  - stdlib `ThreadingHTTPServer` — same pattern as voice_setup,
-    spotify_setup, bluetooth_setup. No FastAPI / ASGI dependency.
-  - Background asyncio loop in a daemon thread bridges the sync HTTP
-    handlers to the async measurement methods.
-  - Browsers poll the status/envelope routes rather than holding a
-    stream — simpler than SSE in stdlib and bounded for state
-    transitions that take seconds.
+This file owns the route tables and the request handler. Route bodies live in
+`correction_handlers`, the capture / microphone state in `correction_capture`,
+and the loop bridge, CamillaController factory, body readers and request
+exceptions in `correction_runtime`.
 
-Module layout: this file owns the `_GET_ROUTES` / `_POST_ROUTES` tables
-and the request handler that dispatches them. The route bodies live in
-`correction_handlers`, the capture / microphone state both of them act
-on lives in `correction_capture`, and the loop bridge, CamillaController
-factory, body readers and request exceptions all three use live in
-`correction_runtime`.
-
-Why a separate service from jasper-web (Spotify + voice settings): the
-measurement routes eventually import numpy/scipy while handling
-captures. Keeping this socket-activated service separate from
-lightweight setup pages keeps the idle management UI cheap on a 1 GB Pi.
+A separate service from jasper-web because the measurement routes import
+numpy/scipy while handling captures; keeping it apart keeps the idle
+management UI cheap on a 1 GB Pi.
 """
 from __future__ import annotations
 
@@ -46,11 +36,11 @@ from urllib.parse import parse_qs, urlparse
 from jasper.active_speaker import session_volume_plan as volume_plan
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_GRAPH_RESTORE_FAILED
 from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT
-from jasper.audio_control.camilla import CamillaUnavailable
-from jasper.audio_control.volume_process import install_env_canonical_target_provider
+from jasper.camilla.client import CamillaUnavailable
+from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.control.measurement_hold import read_measurement_hold
-from jasper.runtime.measurement_window import MEASUREMENT_GATE_OWNER
+from jasper.measurement_window.hold import read_measurement_hold
+from jasper.measurement_window.window import MEASUREMENT_GATE_OWNER
 
 from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging
@@ -542,7 +532,7 @@ async def _restore_protected_neutral_program_graph() -> None:
     from jasper.active_speaker.crossover_v2.composition import confirm_graph_is_live
     from jasper.active_speaker.crossover_v2.session_graph import temporary_graph_anchor
     from jasper.active_speaker.staging import DEFAULT_CAMILLA_CONFIG_DIR
-    from jasper.dsp_control.dsp_apply import dsp_writer_lock
+    from jasper.camilla.apply import dsp_writer_lock
 
     cam = correction_runtime.camilla_controller()
     async with dsp_writer_lock(

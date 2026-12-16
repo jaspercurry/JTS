@@ -16,7 +16,7 @@ from unittest import mock
 
 import pytest
 
-from jasper.playback_state.install_profile import (
+from jasper.identity.install_profile import (
     PROFILE_CAPABILITIES,
     VALID_INSTALL_PROFILES,
     Capability,
@@ -115,7 +115,7 @@ def test_capability_map_ignores_the_persisted_marker(monkeypatch, tmp_path):
     marker = tmp_path / "install_profile"
     marker.write_text("streambox\n", encoding="utf-8")
     monkeypatch.setattr(
-        "jasper.playback_state.install_profile.INSTALL_PROFILE_FILE", marker,
+        "jasper.identity.install_profile.INSTALL_PROFILE_FILE", marker,
     )
 
     assert system_capabilities_for_profile("full") == baseline

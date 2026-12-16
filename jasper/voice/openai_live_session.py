@@ -16,7 +16,7 @@ import json
 import logging
 import time
 from collections import Counter
-from typing import Any, AsyncIterator, Callable
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
 
 from jasper.platform.backoff import reconnect_delay
 from jasper.platform.log_event import log_event
@@ -25,6 +25,10 @@ from ._supervisor import http_status, is_transient
 from ._tasks import await_cleanup_owned
 from .openai_session import log_server_error
 from .session import AudioOutChunk, ConnectionState, TurnCapture, TurnUsage
+
+if TYPE_CHECKING:
+    from jasper.voice.config import Config
+    from .input_policy import EffectiveSpeechInputPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -487,6 +491,15 @@ class OpenAILiveTurn(BaseLiveTurn):
 class OpenAILiveConnection(BaseLiveConnection):
     PROVIDER_NAME = "openai_live"
     _logger = logger
+
+    @classmethod
+    def from_config(
+        cls, cfg: Config, speech_policy: EffectiveSpeechInputPolicy,
+    ) -> OpenAILiveConnection:
+        return cls(
+            api_key=cfg.openai_live_api_key, model=cfg.openai_live_model,
+            voice=cfg.openai_live_voice, backend_model=cfg.openai_live_backend_model,
+        )
 
     def __init__(self, *, api_key, model="gpt-live-1", voice="marin", backend_model="gpt-5.4-mini", connect=None):
         super().__init__(model=model, voice=voice)

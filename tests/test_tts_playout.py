@@ -18,14 +18,14 @@ import numpy as np
 import pytest
 
 from jasper.fanin import tts_client as client_mod
-import jasper.runtime.tts_playout as tts_mod
-from jasper.runtime_config.assistant_loudness import (
+import jasper.voice.tts_playout as tts_mod
+from jasper.voice.assistant_loudness import (
     UPSAMPLE_2X_CONTEXT,
     AssistantLoudnessProfile,
     LoudnessMeasurement,
     upsample_2x,
 )
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 
 from ._async_wait import wait_signalled
 from ._log_events import event_fields

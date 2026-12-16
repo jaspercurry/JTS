@@ -40,7 +40,7 @@ from jasper.active_speaker.environment import (
 from jasper.active_speaker.commission_wiring import resolve_capture_preset
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
-from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB, mono_sum_sources
+from jasper.camilla.emit import MONO_SUM_GAIN_DB, mono_sum_sources
 from jasper.active_speaker.output_contract import (
     CONTRACT_ACTIVE_MONO_2WAY,
     CONTRACT_ACTIVE_MONO_3WAY,
@@ -51,7 +51,7 @@ from jasper.active_speaker.output_contract import (
     CONTRACT_SUBWOOFER_PRESENT,
     classify_output_contract,
 )
-from jasper.dsp_control.outputd_active_lane import OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS
+from jasper.route.outputd_lane import OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS
 from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block, flat_program_graph_blocked_reason
 from jasper.active_speaker.graph_types import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
@@ -92,8 +92,8 @@ from tests.active_speaker_fixtures import (
     _topology, _full_range_stereo, _full_range_mono,
     _active_topology, _subwoofer_topology, _dual_apple_stereo,
 )
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import (
     read_topology_fingerprint_stamp,
     statefile_topology_stamp_path,
     topology_fingerprint_stamp,
@@ -1688,7 +1688,7 @@ def test_stereo_flat_graph_verdict_is_untouched_by_the_fold_proof() -> None:
 
 def test_bonded_leader_pipe_config_on_a_mono_box_stays_exempt() -> None:
     """Bonding must not trip the fold demand."""
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
 
     text = emit_sound_config(
@@ -3942,8 +3942,8 @@ def test_parked_write_refuses_a_config_camilladsp_rejects(
     monkeypatch,
 ) -> None:
     """An unloadable parked graph degrades back to BLOCKED, never to a crash loop."""
-    from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
-    import jasper.dsp_control.dsp_apply as dsp_apply_mod
+    from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
+    import jasper.camilla.apply as dsp_apply_mod
 
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"
@@ -4222,7 +4222,7 @@ def test_parked_materialise_is_a_noop_when_the_bytes_already_match(
     monkeypatch,
 ) -> None:
     """n2: no new inode and no `camilladsp --check` subprocess in steady state."""
-    import jasper.dsp_control.dsp_apply as dsp_apply_mod
+    import jasper.camilla.apply as dsp_apply_mod
 
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"
@@ -4898,7 +4898,7 @@ def test_parked_config_format_stays_pinned_after_the_default_rebinds(
     ``DEFAULT_PLAYBACK_FORMAT``, even if the latter is rebound."""
     import jasper.active_speaker.camilla_yaml as camilla_yaml
 
-    monkeypatch.setattr("jasper.dsp_control.fanin_coupling.DEFAULT_PLAYBACK_FORMAT", "S32_LE")
+    monkeypatch.setattr("jasper.fanin.coupling.DEFAULT_PLAYBACK_FORMAT", "S32_LE")
     yaml = camilla_yaml.emit_active_speaker_parked_config(output_count=2)
     playback_block = yaml.split("playback:", 1)[1]
     assert "format: S16_LE" in playback_block  # DEFAULT_PIPE_SINK_FORMAT, untouched

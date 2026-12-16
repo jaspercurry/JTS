@@ -33,7 +33,7 @@ from jasper.platform.biquad import (
     PeqFilter,
     biquad_coeffs,
 )
-from jasper.audio_routes.camilla_stereo_prefix import build_stereo_prefix, emit_filter_spec
+from jasper.camilla.stereo_prefix import build_stereo_prefix, emit_filter_spec
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -174,7 +174,7 @@ def test_the_room_charge_emits_without_numpy():
     code = (
         "import sys\n"
         "sys.modules['numpy'] = None\n"
-        "from jasper.audio_routes.camilla_stereo_prefix import build_stereo_prefix\n"
+        "from jasper.camilla.stereo_prefix import build_stereo_prefix\n"
         "from jasper.platform.biquad import PeqFilter\n"
         "text, *_ = build_stereo_prefix([], [PeqFilter(90.0, 4.0, 3.0)])\n"
         "raise SystemExit(0 if '  room_headroom:' in text else 1)\n"

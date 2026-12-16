@@ -24,10 +24,10 @@ class _RecordingTracker:
     def __init__(
         self,
         idle_threshold_sec: float = _systemd.DEFAULT_IDLE_SHUTDOWN_SEC,
-        watchdog_period_sec: float = _systemd.DEFAULT_WATCHDOG_NOTIFY_SEC,
+        poll_sec: float = _systemd.DEFAULT_IDLE_POLL_SEC,
     ) -> None:
         self.idle_threshold_sec = idle_threshold_sec
-        self.watchdog_period_sec = watchdog_period_sec
+        self.poll_sec = poll_sec
         self.started = False
         self.stopped = False
 
@@ -64,7 +64,7 @@ def wizard_harness_fixture(monkeypatch):
     monkeypatch.setattr(
         correction_setup, "_recover_crossover_state", lambda: None
     )
-    from jasper.audio_control import volume_process
+    from jasper.volume import volume_process
 
     monkeypatch.setattr(
         volume_process,

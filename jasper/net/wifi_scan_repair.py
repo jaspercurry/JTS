@@ -4,15 +4,10 @@
 
 """Bounded repair for Pi 5 brcmfmac Wi-Fi scan suppression.
 
-The Pi 5's brcmfmac firmware can leave BRCMF_SCAN_STATUS_SUPPRESS set
-after a DHCP or coexistence event. When that happens, scan requests
-return EAGAIN and NetworkManager usually shows only the current SSID.
-
-The least disruptive repair we found in live testing is to send
-NL80211_CMD_CRIT_PROTOCOL_STOP. That nudges the kernel/driver path
-that normally clears scan suppression after a critical protocol window
-without intentionally disconnecting Wi-Fi. This module keeps that
-single primitive isolated, observable, and rate-limited.
+The firmware can leave ``BRCMF_SCAN_STATUS_SUPPRESS`` set after a DHCP or
+coexistence event: scans return EAGAIN and NetworkManager shows only the
+current SSID. ``NL80211_CMD_CRIT_PROTOCOL_STOP`` clears it without dropping
+Wi-Fi (found in live testing); the primitive is rate-limited.
 """
 from __future__ import annotations
 
@@ -395,9 +390,9 @@ def get_genl_family(sock: socket.socket, family_name: str) -> tuple[int, int]:
         if len(payload) < 4:
             continue
         _cmd, _version, _reserved = struct.unpack_from("BBH", payload, 0)
-        attrs = parse_attrs(payload[4:])
-        family_id = struct.unpack_from("H", attrs[CTRL_ATTR_FAMILY_ID][0], 0)[0]
-        family_version = attrs.get(CTRL_ATTR_VERSION, [b"\0"])[0][0]
+        reply_attrs = parse_attrs(payload[4:])
+        family_id = struct.unpack_from("H", reply_attrs[CTRL_ATTR_FAMILY_ID][0], 0)[0]
+        family_version = reply_attrs.get(CTRL_ATTR_VERSION, [b"\0"])[0][0]
         return family_id, family_version
     raise RuntimeError(f"no generic-netlink response for {family_name!r}")
 
@@ -446,7 +441,7 @@ def send_crit_proto_stop(iface: str, *, dry_run: bool = False) -> dict[str, Any]
     if dry_run:
         return result
 
-    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_GENERIC) as sock:
+    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_GENERIC) as sock:  # type: ignore[attr-defined]  # Linux-only in typeshed
         sock.settimeout(NETLINK_TIMEOUT_S)
         sock.bind((0, 0))
         family_id, family_version = get_genl_family(sock, "nl80211")

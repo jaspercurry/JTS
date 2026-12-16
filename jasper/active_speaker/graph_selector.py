@@ -18,8 +18,8 @@ from jasper.platform import paths
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.json_fields import issue as _issue
 from jasper.platform.log_event import log_event
-from jasper.audio_routes.output_topology import OutputTopology, OutputTopologyError
-from jasper.audio_routes.output_topology_store import load_output_topology_strict, stamp_statefile_topology
+from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.output.topology_store import load_output_topology_strict, stamp_statefile_topology
 
 from .camilla_yaml import PARKED_CONFIG_NAME
 from .environment import read_camilla_statefile_config_path
@@ -703,7 +703,7 @@ def _materialise_parked_muted_config(
 
     import tempfile
 
-    from jasper.dsp_control.dsp_apply import validate_camilla_config  # lazy: test_active_speaker_runtime_contract patches dsp_apply.validate_camilla_config
+    from jasper.camilla.apply import validate_camilla_config  # lazy: test_active_speaker_runtime_contract patches dsp_apply.validate_camilla_config
 
     topology = topology or load_output_topology_strict()
     text, graph = build_parked_muted_graph(topology, config_path=config_path)

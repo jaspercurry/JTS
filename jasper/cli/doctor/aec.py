@@ -8,9 +8,9 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import NamedTuple, TypeGuard
-from jasper.service_state.aec_ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
-from jasper.runtime_config.audio_profile_state import (
+from typing import TYPE_CHECKING, NamedTuple, TypeGuard
+from jasper.aec.ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
+from jasper.aec.audio_profile_state import (
     MicProbe,
     PROFILE_DIRECT_MIC,
     RuntimeAecEnv,
@@ -19,9 +19,9 @@ from jasper.runtime_config.audio_profile_state import (
     probe_xvf_mic,
     runtime_env_from_mapping,
 )
-from jasper.runtime.audio_validation import CHIP_AEC_PROFILE
-from jasper.audio_control.audio_validation_probes import current_artifact_filter_kwargs as _audio_validation_filter_kwargs
-from jasper.audio_resources.audio_validation_artifacts import latest_artifact_summary as _audio_validation_summary
+from jasper.audio_validation.live import CHIP_AEC_PROFILE
+from jasper.audio_validation.probes import current_artifact_filter_kwargs as _audio_validation_filter_kwargs
+from jasper.audio_validation.artifacts import latest_artifact_summary as _audio_validation_summary
 from ...chip_aec.health import STATUS_READY
 from jasper.platform.env_load import (
     env_file_path,
@@ -36,8 +36,10 @@ from ...aec.bridge_config import (
 )
 from ...aec.bridge_telemetry import (
     BRIDGE_STATS_SCHEMA_VERSION,
+    BRIDGE_STATS_STALE_SEC,
     RMS_LOG_INTERVAL_SEC,
     RMS_WINDOW_HISTORY,
+    bridge_stats_freshness,
     read_bridge_stats,
 )
 from ._evidence import evidence
@@ -47,6 +49,9 @@ from ._shared import (
     parked_follower_result,
     run,
 )
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 REASON_AUDIO_PROFILE_OK = "audio_profile_ok"
 REASON_AUDIO_PROFILE_NEEDS_ATTENTION = "audio_profile_needs_attention"
@@ -333,7 +338,11 @@ def check_audio_validation_readiness() -> CheckResult:
         system_env=_doctor_env_file(),
     )
     return _assess_audio_validation_summary(
-        _audio_validation_summary(**validation_filters),
+        _audio_validation_summary(
+            requested_profile=validation_filters["requested_profile"],
+            mic_id=validation_filters["mic_id"],
+            dac_id=validation_filters["dac_id"],
+        ),
         requested_profile=requested_profile,
     )
 
@@ -404,7 +413,7 @@ def check_aec_bridge_running() -> CheckResult:
             reason=REASON_BRIDGE_WRONG_FIRMWARE,
         )
 
-    # An unproven alignment no longer stops the bridge: the chip arms on the
+    # An unproven alignment does not stop the bridge: the chip arms on the
     # default delay and discloses (ADR-0450). So a bridge that is down here is
     # a bridge that failed OR one the reconciler never admitted.
     # The ready marker separates the two (ADR-0224): PID 1 refuses to even
@@ -529,10 +538,6 @@ _AEC_REF_SILENT_THRESHOLD = 50
 # is not diluted by older history.
 _AEC_RMS_WINDOW_SPAN_SEC = RMS_WINDOW_HISTORY * RMS_LOG_INTERVAL_SEC
 
-# The bridge rewrites its stats snapshot every 0.5 s. A snapshot older than
-# this belongs to a stopped/wedged writer.
-_BRIDGE_STATS_FRESH_SEC = 30.0
-
 # A bridge younger than this has not necessarily bound its receiver yet.
 _AEC_REFERENCE_INPUT_STARTUP_GRACE_SEC = 10.0
 # outputd publishes a 20 ms reference frame continuously, so a gap this long
@@ -541,7 +546,7 @@ _AEC_REFERENCE_INPUT_STALE_SEC = 5.0
 
 
 def _outputd_reference_localization(
-    status: dict[str, object] | None,
+    status: OutputdStatus | None,
     *,
     expected_endpoint: str,
     error: str | None = None,
@@ -584,7 +589,7 @@ def _assess_aec_reference_input_from_stats(
     now_monotonic: float,
     *,
     expected_endpoint: str,
-    outputd_status: dict[str, object] | None = None,
+    outputd_status: OutputdStatus | None = None,
     outputd_status_error: str | None = None,
 ) -> tuple[CheckResult, bool]:
     """Assess current bridge-side reference receiver progress.
@@ -683,10 +688,11 @@ def _assess_aec_reference_input_from_stats(
             "reference_input.process_age_ms exceeds the same-boot monotonic snapshot",
             REASON_REF_CONTRACT_PROCESS_AGE_EXCEEDS_SNAPSHOT,
         )
-    if snapshot_age_sec > _BRIDGE_STATS_FRESH_SEC:
+    freshness = bridge_stats_freshness(stats, current_monotonic_sec)
+    if freshness.state == "stale":
         return fail_contract(
             f"stats writer has not advanced for {snapshot_age_sec:.2f}s "
-            f"(limit {_BRIDGE_STATS_FRESH_SEC:g}s)",
+            f"(limit {BRIDGE_STATS_STALE_SEC:g}s)",
             REASON_REF_STATS_WRITER_STALE,
         )
 
@@ -782,7 +788,7 @@ def _assess_aec_bridge_output(
     music_chain_active: bool | None = None,
     *,
     trusted_reference_identity: tuple[str, str | None],
-    outputd_status: dict | None = None,
+    outputd_status: OutputdStatus | None = None,
 ) -> CheckResult:
     """Pure-function assessment of the RMS windows the bridge published.
     Split out from `check_aec_bridge_output_health` so every verdict is
@@ -1029,14 +1035,14 @@ def _valid_udp_endpoint(value: object) -> bool:
     return bool(separator and host and 0 < port <= 65535)
 
 
-def _read_outputd_status_for_aec_reference() -> dict | None:
+def _read_outputd_status_for_aec_reference() -> OutputdStatus | None:
     """The per-run cached outputd STATUS read (ADR-0233 rule 4) — fail-soft."""
     return evidence.outputd_status().payload
 
 
 def _aec_reference_failure_remediation(
     *,
-    outputd_status: dict | None,
+    outputd_status: OutputdStatus | None,
     trusted_reference_identity: tuple[str, str | None],
 ) -> tuple[str, str]:
     """Return (advice text, reason) for the silent-reference FAIL row.
@@ -1133,7 +1139,7 @@ def check_xvf_firmware_6ch() -> CheckResult:
                        f"chip AEC. {_dfu_flash_remedy()}",
                        reason=REASON_XVF_FIRMWARE_WRONG_CHANNELS)
 
-@doctor_check(exclusive_group="audio-probe")
+@doctor_check(exclusive_group="audio-probe", probe=True)
 def check_xvf_mixer_state() -> CheckResult:
     """The XVF chip exposes each capture channel as a kernel ALSA
     mixer slot. When the chip is flashed from 2-ch to 6-ch firmware

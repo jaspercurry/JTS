@@ -2,21 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Log a steady-state fault on its TRANSITION, not on every poll.
-
-A machine fault that persists -- a lock no account can open, a record that will
-not parse -- is one incident, not one per read. A reader polled every second or
-two would otherwise turn a single condition into hundreds of identical ERROR
-lines, burying the transition that actually happened. This is the mechanism
-behind ADR-0196; ``output_topology`` grew the first copy and this is the shared
-one it and the crossover level-run poller now both consume, rather than a third
-hand-rolled variant.
+"""Log a steady-state fault on its TRANSITION, not on every poll (ADR-0196).
 
 The gate logs when the ``(key, signature)`` first appears and again only once a
-reminder window has lapsed, so a fault that is still true hours later is
-re-stated once rather than never. It is thread-safe (the correction web server
-is a ``ThreadingHTTPServer``) and bounded (an adversarial spread of keys evicts
-the stalest, never the current one).
+reminder window has lapsed. It is thread-safe (the correction web server is a
+``ThreadingHTTPServer``) and bounded (an adversarial spread of keys evicts the
+stalest, never the current one).
 """
 from __future__ import annotations
 

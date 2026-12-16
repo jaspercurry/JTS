@@ -26,8 +26,8 @@ from tests.active_speaker_fixtures import (
 
 from jasper.active_speaker import runtime_convergence
 from jasper.active_speaker.graph_selector import parked_safe_graph_decision
-from jasper.audio_routes.output_topology import OutputTopology
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology import OutputTopology
+from jasper.output.topology_store import (
     read_topology_fingerprint_stamp,
     statefile_topology_stamp_path,
     statefile_unproved_stamp_path,
@@ -74,7 +74,7 @@ class _Controller:
 @pytest.fixture(autouse=True)
 def _successful_outputd_stop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         lambda *_units, **_kwargs: {"ok": True},
     )
 
@@ -99,7 +99,7 @@ def test_commit_failure_keeps_proved_parked_graph_inside_transaction(
         raise ValueError("commit failed")
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         stop_outputd,
     )
 
@@ -129,7 +129,7 @@ def test_outputd_stop_failure_prevents_park_and_commit(
         return topology
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         lambda *_units, **_kwargs: {"ok": False, "error": "stop failed"},
     )
 
@@ -218,7 +218,7 @@ def test_post_publication_fsync_failure_does_not_restore_old_graph(
 def test_graph_writer_cannot_enter_between_park_and_commit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jasper.dsp_control.dsp_apply import camilla_graph_mutation
+    from jasper.camilla.apply import camilla_graph_mutation
 
     topology = _topology([])
     lock_path = tmp_path / "graph.lock"

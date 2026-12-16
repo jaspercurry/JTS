@@ -378,7 +378,7 @@ def test_the_handoff_url_survives_an_unset_hostname(monkeypatch):
 def test_the_handoff_page_is_the_one_the_household_actually_opens():
     from jasper.web.nav import entry
 
-    assert entry(CROSSOVER_PAGE_PATH).label == "Active speaker"
+    assert entry(CROSSOVER_PAGE_PATH).label == "Measurement"
 
 
 @pytest.mark.parametrize("path", [CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH])

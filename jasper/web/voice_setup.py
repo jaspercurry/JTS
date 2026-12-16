@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from jasper.control.service_restart import restart_voice_daemon
-from jasper.runtime_config.assistant_loudness import (
+from jasper.voice.assistant_loudness import (
     DEFAULT_PROFILE_PATH as DEFAULT_LOUDNESS_PROFILE_PATH,
     ensure_seed_profile,
 )
@@ -43,7 +43,7 @@ from jasper.voice.model_discovery import (
     load_cache,
     refresh_provider_cache,
 )
-from jasper.service_state.usage import (
+from jasper.voice.usage import (
     DEFAULT_PRICING_FILE,
     default_pricing_as_of,
     load_pricing_overrides,
@@ -574,8 +574,8 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         handler: BaseHTTPRequestHandler, form: dict[str, str],
     ) -> None:
         models, as_of, err = apply_pricing_paste(form.get("payload") or "")
-        if err is not None:
-            send_see_other(handler, _costs_location(form), flash=err)
+        if models is None:
+            send_see_other(handler, _costs_location(form), flash=err or "")
             return
         # MERGE into existing overrides (like the per-provider editor):
         # pasted models overlay, models the paste omitted are preserved.

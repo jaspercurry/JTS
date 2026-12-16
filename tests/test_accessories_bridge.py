@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Accessory bridge controls, reader lifetime and restart isolation."""
 from __future__ import annotations
 
 import asyncio
@@ -43,8 +42,6 @@ WINDOW_SEC = WINDOW_MS / 1000.0
 
 
 def _recording_poster(calls: List[str]):
-    """A poster that records every request's path into `calls`."""
-
     async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
         calls.append(path)
         return ControlResponse(200, b"")
@@ -53,7 +50,6 @@ def _recording_poster(calls: List[str]):
 
 
 def _make_counter(post) -> tuple[_TapCounter, List[str]]:
-    """Return a counter wired to `post`."""
     action = TapAction(
         on_single=KeyAction("POST", "/transport/toggle", {}),
         on_double=KeyAction("POST", "/transport/next", {}),
@@ -1238,8 +1234,6 @@ async def _stop(task: asyncio.Task) -> None:
 
 
 class _FakeInputDevice:
-    """The WiiM Remote 2's evdev node, as `_maybe_start` probes it."""
-
     def __init__(self, path):
         self.info = types.SimpleNamespace(bustype=3, vendor=0x2717, product=0x32B9)
         self.name = "WiiM Remote 2"

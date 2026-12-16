@@ -18,12 +18,12 @@ import pytest
 
 from jasper.cli.doctor import audio
 from jasper.cli.doctor._evidence import evidence
-from jasper.audio_control.mic_presence import MIC_ABSENT_NO_LOCAL_OR_ACCESSORY, MicPresence
-from jasper.audio_hardware.dac import (
+from jasper.voice.mic_presence import MIC_ABSENT_NO_LOCAL_OR_ACCESSORY, MicPresence
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
@@ -34,9 +34,9 @@ from jasper.audio_routes.output_hardware import (
 from ._sounddevice_stub import stub_sounddevice
 from .active_speaker_fixtures import mono_output_topology
 from .doctor_test_support import _fresh_cfg, record_active_dac
-from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology_observation import declared_hardware_mismatch
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import save_output_topology
 
 
 def _lsusb_only(stdout: str):
@@ -519,8 +519,6 @@ def test_check_arecord_l_does_not_match_wrong_card():
             "card 7: LoopbackAEC [Loopback], device 1: Loopback PCM\n",
             "ok", "",
         ),
-        # The shorthand points at a card/device that is gone: the most common
-        # cause is the bridge having moved to UDP with JASPER_MIC_DEVICE stale.
         (
             "card 0: dongle [USB Audio], device 0: USB Audio\n",
             "fail", audio.REASON_MIC_CARD_ABSENT,
@@ -695,7 +693,7 @@ def test_check_dac_usb_sync_mode_verdicts(monkeypatch, state, status, reason):
 #
 # A confirmed-absent microphone must yield exactly one yellow `microphone`
 # headline and zero red failures: the downstream `mic ALSA card` and
-# `mic capture` checks defer to jasper.audio_control.mic_presence instead of independently
+# `mic capture` checks defer to jasper.voice.mic_presence instead of independently
 # re-probing ALSA and contradicting it. The reader itself is covered
 # hardware-free in tests/test_mic_presence.py.
 
@@ -833,12 +831,12 @@ def test_recorded_silence_stays_a_failure_even_with_an_accessory(
             return types.SimpleNamespace(max=lambda: 0)
 
     stub_sounddevice(monkeypatch, _FakeSd)
-    # `check_mic_capture` imports `jasper.runtime.mic_capture` unconditionally before the
+    # `check_mic_capture` imports `jasper.voice.mic_capture` unconditionally before the
     # code this test targets; that import chain needs real `numpy.lib`. Force
     # it to happen now, before the stub below replaces `sys.modules["numpy"]`
     # — otherwise this test only passes when an earlier test in the file
     # happened to import it first.
-    import jasper.runtime.mic_capture  # noqa: F401
+    import jasper.voice.mic_capture  # noqa: F401
 
     monkeypatch.setitem(sys.modules, "numpy", _FakeNp)
     result = audio.check_mic_capture(_CFG)
@@ -890,9 +888,9 @@ def _drive_capture_open_failure_site(monkeypatch: pytest.MonkeyPatch):
     stub_sounddevice(monkeypatch, _FakeSd)
     # See the matching comment in
     # test_recorded_silence_stays_a_failure_even_with_an_accessory: prime the
-    # real `jasper.runtime.mic_capture` import (needs `numpy.lib`) before the stub below
+    # real `jasper.voice.mic_capture` import (needs `numpy.lib`) before the stub below
     # replaces `sys.modules["numpy"]`, so this test doesn't depend on test order.
-    import jasper.runtime.mic_capture  # noqa: F401
+    import jasper.voice.mic_capture  # noqa: F401
 
     monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace())
     return audio.check_mic_capture(_CFG)

@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from jasper.platform.env_load import parse_env_file
-from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from ._common import csrf_meta_html
 
 

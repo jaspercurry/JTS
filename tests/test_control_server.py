@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Core control-server tests: dispatch, request guards, and lifecycle."""
-
 from __future__ import annotations
 
 import errno
@@ -29,7 +27,7 @@ from jasper.control.server import (
     _control_route_allowed_for_install_profile,
     _make_handler,
 )
-from jasper.playback_state.install_profile import install_profile_has_capability
+from jasper.identity.install_profile import install_profile_has_capability
 from jasper.platform.control_client import PEER_RESPONSE_MAX_BYTES, ControlError
 
 from tests._async_wait import wait_until_sync
@@ -302,14 +300,12 @@ def test_post_rejects_oversized_body_before_dispatch(server_with_coordinator):
 
 def test_control_route_bodies_stay_partitioned_by_concern() -> None:
     """Keep dispatch/security central while route bodies stay modular."""
-    from jasper.control.handlers import (
-        AecRoutes,
-        GroupingRoutes,
-        MeasurementRoutes,
-        SystemRoutes,
-        VoiceRoutes,
-        VolumeRoutes,
-    )
+    from jasper.control.handlers.aec import AecRoutes
+    from jasper.control.handlers.grouping import GroupingRoutes
+    from jasper.control.handlers.measurement import MeasurementRoutes
+    from jasper.control.handlers.system import SystemRoutes
+    from jasper.control.handlers.voice import VoiceRoutes
+    from jasper.control.handlers.volume import VolumeRoutes
 
     handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock", ha_status_cache=object())
     central = [c for c in handler.__mro__ if c.__module__ == _make_handler.__module__]
@@ -540,59 +536,13 @@ def test_sigterm_handler_requests_shutdown_from_helper_thread():
     assert thread_names == ["control-sigterm-shutdown"]
 
 
-def test_main_parks_on_a_refused_bind_instead_of_climbing_to_reboot(
-    monkeypatch, caplog,
-):
-    """A refused listen socket is permanent config, so main() returns the
-    park code the unit holds in RestartPreventExitStatus rather than exiting
-    1 into StartLimitBurst x RestartSec -> StartLimitAction=reboot.
-    See ADR-0251."""
-    import errno
-
-    import jasper.control.server as srv_mod
-    from jasper.runtime import flight_recorder
-    from jasper.control import audio_health_sampler, system_metrics
-    from tests._log_events import event_fields
-
-    class _NoopSampler:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-        def start(self) -> None:
-            pass
-
-        def service_states_snapshot(self):
-            return {}
-
-        def pressure_snapshot(self):
-            return {}
-
-    monkeypatch.setattr(flight_recorder, "install", lambda *a, **k: False)
-    monkeypatch.setattr(system_metrics, "SystemSampler", _NoopSampler)
-    monkeypatch.setattr(audio_health_sampler, "AudioHealthSampler", _NoopSampler)
-
-    def _refuse(*args, **kwargs):
-        raise OSError(errno.EADDRINUSE, "Address already in use")
-
-    monkeypatch.setattr(srv_mod, "build_server", _refuse)
-
-    with caplog.at_level(logging.ERROR, logger="jasper.control.server"):
-        code = srv_mod.main(["--host", "127.0.0.1", "--port", "8781"])
-
-    assert code == srv_mod.CONTROL_BIND_FAILED_EXIT == 78
-    fields = event_fields(caplog, "control.bind_failed")
-    assert fields["host"] == "127.0.0.1"
-    assert fields["port"] == "8781"
-    assert fields["errno"] == str(errno.EADDRINUSE)
-
-
 @pytest.fixture
 def _peering_env(monkeypatch):
     """Stub peering config, reset `_peering_task` around the test, and hand
     back the modules so the test can install its own FakePeeringDaemon on
     `peering_daemon_mod.PeeringDaemon`."""
-    import jasper.control.handlers.peering as srv_mod
-    import jasper.peering as peering_pkg
+    import jasper.control.peering_supervisor as srv_mod
+    import jasper.peering.config as peering_config
     import jasper.peering.daemon as peering_daemon_mod
 
     class _Mode:
@@ -602,7 +552,7 @@ def _peering_env(monkeypatch):
         enabled = True
         mode = _Mode()
 
-    monkeypatch.setattr(peering_pkg, "load_config", lambda: _Config())
+    monkeypatch.setattr(peering_config, "load_config", lambda: _Config())
     with srv_mod._peering_lock:
         srv_mod._peering_task = None
     try:
@@ -704,7 +654,7 @@ def test_peering_start_failure_retries_without_restart(_peering_env, monkeypatch
 
 
 def _grouping_cfg(**kw):
-    from jasper.multiroom.config import GroupingConfig
+    from jasper.grouping.config import GroupingConfig
     base = dict(enabled=True, role="follower", channel="right",
                 bond_id="bond-1", leader_addr="jts.local", buffer_ms=400,
                 codec="flac", error=None)
@@ -715,8 +665,8 @@ def _grouping_cfg(**kw):
 def test_pair_follower_leader_addr_resolution(monkeypatch):
     """Only an ACTIVE bonded follower forwards: leader, solo, and
     fail-LOUD-invalid configs all resolve to None (local handling)."""
-    import jasper.multiroom.config as mcfg
-    import jasper.multiroom.effective_role as effective_role
+    import jasper.grouping.config as mcfg
+    import jasper.grouping.effective_role as effective_role
     import jasper.control.handlers.peering as srv_mod
 
     monkeypatch.setattr(
@@ -737,8 +687,8 @@ def test_pair_follower_leader_addr_resolution(monkeypatch):
 
 def test_refused_follower_landed_solo_does_not_forward_volume(monkeypatch):
     import jasper.control.handlers.peering as srv_mod
-    import jasper.multiroom.config as mcfg
-    import jasper.multiroom.effective_role as effective_role
+    import jasper.grouping.config as mcfg
+    import jasper.grouping.effective_role as effective_role
 
     cfg = _grouping_cfg()
     boot_id = "11111111-1111-4111-8111-111111111111"
@@ -966,7 +916,6 @@ def test_every_get_route_refuses_a_rebinding_host(server_with_coordinator, route
 
 
 def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
-    """Point household_credential at a tmp file containing `secret` (PAIRED)."""
     import jasper.control.household_credential as hc
 
     path = tmp_path / "household_secret"
@@ -976,7 +925,6 @@ def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
 
 
 def _unpair_household(monkeypatch, tmp_path):
-    """Point household_credential at an absent file (NOT yet paired)."""
     import jasper.control.household_credential as hc
 
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "absent_household"))

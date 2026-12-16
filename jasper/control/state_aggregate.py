@@ -13,21 +13,22 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Mapping
-from typing import Any, Callable, Sequence, TypeVar
+from dataclasses import asdict
+from typing import TYPE_CHECKING, Any, Callable, Sequence, TypeVar
 
-from jasper.playback_state import librespot_state
+from jasper.local_sources import librespot_state
 from ..accessories import status as accessory_status
 from ..active_speaker.audition import audition_summary
-from jasper.dsp_control.dsp_apply import last_dsp_apply_state
+from jasper.camilla.apply import last_dsp_apply_state
 from jasper.platform.json_fields import as_mapping
-from jasper.playback_state.music_sources import MUSIC_SOURCE_VALUES, Source
+from jasper.local_sources.music_sources import MUSIC_SOURCE_VALUES, Source
 from ..fanin.status import (
     FANIN_INPUT_SOURCE_DIRECT,
     fanin_usbsink_input,
 )
-from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
-from jasper.audio_control.renderer import PROBE_ORDER
-from jasper.playback_state.source_state import usbsink_direct_audible
+from jasper.output.classify import load_state as load_output_hardware_state
+from jasper.local_sources.renderer import PROBE_ORDER
+from jasper.local_sources.source_state import spotify_playing, usbsink_direct_audible
 from ..active_speaker.setup_status import read_active_speaker_setup_status
 from jasper.platform.log_event import log_event
 from ..sound.camilla_yaml import BASE_CONFIG_PATH
@@ -35,22 +36,24 @@ from ..sound.profile import build_sound_filters, estimate_headroom_db, load_prof
 from ..sound.settings import load_sound_settings, output_trim_db
 from ..identity.speaker_name import read_state as _read_speaker_name_state
 from ..platform import wire
-from ..platform.status_socket import (
-    FANIN_STATUS_SOCKET,
-    OUTPUTD_STATUS_SOCKET,
-)
-from jasper.audio_routes.volume_diagnostics import build_volume_policy_snapshot
-from jasper.service_state.volume_persistence import VolumePersistence, configured_path as volume_state_path
-from jasper.audio_control.volume_state import VolumeState
+from ..platform.status_socket import FANIN_STATUS_SOCKET, OUTPUTD_STATUS_SOCKET
+from jasper.volume.volume_diagnostics import build_volume_policy_snapshot
+from jasper.volume.volume_persistence import VolumePersistence, configured_path as volume_state_path
+from jasper.volume.volume_state import VolumeState
 from . import (
     debug_control,
     grouping_supervisor,
     ha_status_cache,
-    measurement_hold,
+    reboot_record,
     shairport_supervisor,
     system_supervisor,
 )
+from jasper.measurement_window import hold as measurement_hold
+from ..platform import park_record
 from ..platform.uds import local_status_json, mux_socket_command, voice_socket_command
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninStatus
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -64,7 +67,7 @@ _CAMILLA_PROBE_TIMEOUT_SEC = 2.0
 
 # Bump when the key sets pinned in tests/test_wire_contracts.py change shape,
 # so a consumer can branch on the number instead of probing for keys.
-STATE_SCHEMA_VERSION = 6
+STATE_SCHEMA_VERSION = 7
 
 # One deadline for the whole payload: the daemon fan-out and every section
 # read spend from it. NOT a latency control — the normal path finishes well
@@ -135,9 +138,9 @@ _VOICE_STATUS_WITHHELD_KEYS = frozenset({
 })
 
 
-def _usbsink_renderer_playing(fanin_status: dict[str, Any] | None) -> bool:
+def _usbsink_renderer_playing(fanin_status: FaninStatus | None) -> bool:
     """Whether the USB-sink DIRECT lane is audible: the level predicate, not
-    mux's streaming edge (see :func:`jasper.playback_state.source_state.usbsink_streaming`).
+    mux's streaming edge (see :func:`jasper.local_sources.source_state.usbsink_streaming`).
     False when fan-in exposes no DIRECT lane.
     """
 
@@ -201,7 +204,7 @@ def _sound_runtime_status(
     except (TypeError, ValueError):
         filter_count = 0
     desired_has_filters = bool(sound_profile.get("enabled")) and filter_count > 0
-    runtime = {
+    runtime: dict[str, Any] = {
         "active_config_path": active_config_path,
         "last_apply_config_path": last_apply_path,
         "matches_last_apply": None,
@@ -238,7 +241,7 @@ def _sound_runtime_status(
     return runtime
 
 
-def outputd_section(status: dict | None) -> dict | None:
+def outputd_section(status: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     """jasper-outputd's STATUS body as every operator surface publishes it.
 
     The chip-reference writer's per-write ring is dropped (~25 KB of every
@@ -256,7 +259,7 @@ def outputd_section(status: dict | None) -> dict | None:
 async def outputd_status(
     *,
     local_status_json: Callable[..., Any] = local_status_json,
-) -> dict | None:
+) -> Mapping[str, Any] | None:
     """Probe jasper-outputd's STATUS endpoint.
 
     Missing socket is fail-soft here so /state remains available while
@@ -334,11 +337,6 @@ def _read_sound_profile() -> dict[str, Any]:
     }
 
 
-def _spotify_playing() -> bool:
-    blob = librespot_state.read(librespot_state.configured_path())
-    return bool(blob.get("playing", False))
-
-
 def _mux_bluetooth_playing(mux_status: dict | None) -> bool:
     """Mux's held BlueZ observation, from the STATUS already in hand, so no
     BlueZ probe runs per request (see ADR-0233 rule 2)."""
@@ -358,9 +356,9 @@ def _active_source(
     A voice session leads. Then the audio-health sampler's verdict, so it and
     ``audio_health.overall.active_source`` cannot name different sources in
     one response; it models music lanes only and answers None for "cannot
-    confirm". Then :func:`jasper.audio_control.renderer.audible_source`'s rule: mux's
+    confirm". Then :func:`jasper.local_sources.renderer.audible_source`'s rule: mux's
     answer when it names a source or idle, else the first source in
-    :data:`jasper.audio_control.renderer.PROBE_ORDER` that ``playing`` reports.
+    :data:`jasper.local_sources.renderer.PROBE_ORDER` that ``playing`` reports.
     """
     overall = as_mapping(as_mapping(audio_health).get("overall"))
     # The sampler keeps the last lane verbatim once its own sample goes stale
@@ -410,7 +408,7 @@ def _round_levels(levels: Sequence[float] | None) -> list[float | None] | None:
 
 
 async def _camilla_status(*, host: str, port: int) -> dict[str, Any]:
-    from jasper.audio_control.camilla import CamillaController  # lazy: test patch boundary (tests/test_control_server_system.py)
+    from jasper.camilla.client import CamillaController  # lazy: test patch boundary (tests/test_control_server_system.py)
 
     status: dict[str, Any] = {
         "main_volume_db": None,
@@ -545,8 +543,7 @@ async def get_state(
         )
     except asyncio.TimeoutError:
         # A probe blew past its own ceiling. Fail loud (the handler turns this
-        # into a 502) rather than hang a bounded worker forever; the cheap
-        # /healthz probe stays answerable so this can't manufacture a reboot.
+        # into a 502) rather than hang a bounded worker forever.
         log_event(
             logger,
             "state.aggregate_timeout",
@@ -597,7 +594,7 @@ async def get_state(
         mux_status=mux,
         playing={
             Source.AIRPLAY: airplay_playing,
-            Source.SPOTIFY: _spotify_playing(),
+            Source.SPOTIFY: await spotify_playing(librespot_state.configured_path()),
             Source.BLUETOOTH: _mux_bluetooth_playing(mux),
             Source.USBSINK: _usbsink_renderer_playing(fanin),
         },
@@ -611,9 +608,10 @@ async def get_state(
         mux_status=mux,
     )
 
-    from jasper.audio_control.mic_presence import read_mic_presence  # lazy: import cost, jasper.voice.* stays off control startup
+    from jasper.voice.mic_presence import read_mic_presence  # lazy: import cost, jasper.voice.* stays off control startup
 
     mic_presence = read_mic_presence()
+    counts = park_record.recovery_counts()
     return {
         "schema_version": STATE_SCHEMA_VERSION,
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
@@ -643,7 +641,7 @@ async def get_state(
             "reachable": voice is not None,
             # Disambiguates reachable:false: true means the AEC reconciler
             # parked voice for a missing microphone ("intentionally idle, no
-            # mic", NOT "crashed"). jasper.audio_control.mic_presence owns the rich record;
+            # mic", NOT "crashed"). jasper.voice.mic_presence owns the rich record;
             # a consumer that wants it reads that module (ADR-0270).
             "parked_no_mic": mic_presence.parked,
         },
@@ -666,19 +664,19 @@ async def get_state(
         # Final-output owner; jasper-doctor owns the actionable failure.
         "outputd": outputd,
         "source_selection": mux,
-        # The three supervisors this process runs, and nothing else: every
-        # other resilience fact has a module of its own that jasper-doctor
-        # reads directly (ADR-0270).
+        # The three supervisors this process runs, plus the open parks, the
+        # recovery counts and the cause of the last boot (ADR-0487 decision 9).
         "resilience": {
+            "open_parks": [asdict(park) for park in park_record.open_parks()],
+            "counts": None if counts is None else asdict(counts),
+            "last_boot": asdict(reboot_record.read_last_boot()),
             "shairport": shairport_supervisor.snapshot(),
             # Bonded-member runtime liveness: dac_content starvation watch
-            # + snapcast binding read-repair. Off via
-            # JASPER_GROUPING_SUPERVISOR=disabled.
+            # + snapcast binding read-repair. Not running when solo.
             "grouping_supervisor": grouping_supervisor.snapshot(),
-            # Userspace-liveness supervisor: probes sshd / our own HTTP /
-            # /proc/loadavg every 30 s and clean-reboots after 3 consecutive
-            # failures (rate-limited 1/24h). Off via
-            # JASPER_SYSTEM_SUPERVISOR=disabled.
+            # Userspace-liveness supervisor: probes sshd and /proc/loadavg
+            # every 30 s and clean-reboots after 3 consecutive failures
+            # (rate-limited 1/24h).
             "system_supervisor": system_supervisor.snapshot(),
         },
         # Which subsystems are at DEBUG + the shared auto-expiry countdown.

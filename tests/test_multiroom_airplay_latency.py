@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bonded-leader AirPlay latency-fit observability (the "Stage D" gap)."""
 from __future__ import annotations
 
 import subprocess
@@ -10,7 +9,7 @@ import subprocess
 import pytest
 
 from jasper.multiroom import airplay_latency as al
-from jasper.multiroom.config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from tests.shairport_template_helpers import SHAIRPORT_TEMPLATE, template_value
 
 def _cfg(**over) -> GroupingConfig:
@@ -370,7 +369,7 @@ def test_cached_notified_frames_caches_none_so_a_wedged_journalctl_is_not_hammer
 def test_offset_write_gate_matches_observability_gate(cfg):
     """The reconciler ARMS the bonded offset (airplay_grouping_env != {}) under
     exactly the condition the observability reports as `applicable`."""
-    from jasper.multiroom.config import is_active_leader
+    from jasper.grouping.config import is_active_leader
     from jasper.multiroom.grouping_env import airplay_grouping_env
 
     armed = bool(airplay_grouping_env(cfg))

@@ -16,10 +16,11 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from jasper.service_state import google_creds as gc
-from jasper.service_state.google_creds import GoogleAccount, GoogleClients, GoogleRegistry
-from jasper.tools import UntrustedContentMonitor, build_tool
-from jasper.tools import _FENCE_CLOSE, _FENCE_TAG  # fence markers for adversarial asserts
+from jasper.tools import google_creds as gc
+from jasper.tools.google_creds import GoogleAccount, GoogleClients, GoogleRegistry
+from jasper.tools.registry import build_tool
+from jasper.tools.untrusted import UntrustedContentMonitor
+from jasper.tools.untrusted import _FENCE_CLOSE, _FENCE_TAG  # fence markers for adversarial asserts
 from jasper.tools.calendar import make_calendar_tools
 from tests._google_client_fakes import FakeExecutable as _FakeExecutable
 from tests._google_client_fakes import make_google_clients
@@ -62,13 +63,6 @@ def _make_clients(monkeypatch, *, accounts=("jasper", "brittany"), service=None)
     return make_google_clients(
         monkeypatch, accounts=accounts, service=service,
     ), {}
-
-
-def _tool_by_name(tools, name):
-    for fn in tools:
-        if getattr(fn, "__jasper_tool_name__", fn.__name__) == name:
-            return fn
-    raise AssertionError(f"tool {name!r} not in {[fn.__name__ for fn in tools]}")
 
 
 # --- factory: gates -----------------------------------------------
@@ -226,7 +220,7 @@ async def test_today_summary_returns_events_with_clock_times(monkeypatch):
     assert out["account"] == "jasper"
     assert out["count"] == 2
     # summary / location are attacker-controllable → fenced; assert content
-    # is present inside the envelope (see jasper.tools.fence_untrusted).
+    # is present inside the envelope (see jasper.tools.untrusted.fence_untrusted).
     assert "Standup" in out["events"][0]["summary"]
     assert "AM" in out["events"][0]["start"] or "PM" in out["events"][0]["start"]
     assert "Room 4" in out["events"][1]["location"]

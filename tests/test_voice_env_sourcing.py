@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-voice must source every wizard env file whose keys its Config reads."""
 from __future__ import annotations
 
 import re
@@ -14,7 +13,7 @@ VOICE_UNIT = UNIT_DIR / "jasper-voice.service"
 
 # Wizard env files jasper-voice deliberately does NOT source: its
 # ``Config.from_env()`` reads none of their keys (verified by grepping each
-# file's JASPER_* key prefixes against jasper/config.py — all 0 hits). Each is
+# file's JASPER_* key prefixes against jasper/voice/config.py — all 0 hits). Each is
 # consumed by another daemon, or resolved into /etc/jasper/jasper.env by a
 # reconciler (which voice DOES source). The value names who actually reads the
 # file — keep it accurate, and the staleness test below keeps you honest.
@@ -34,7 +33,6 @@ VOICE_DOES_NOT_READ: dict[str, str] = {
 
 
 def _sourced_state_env_files(unit_text: str) -> set[str]:
-    """The ``/var/lib/jasper/*.env`` paths a unit sources via EnvironmentFile=."""
     out: set[str] = set()
     for line in unit_text.splitlines():
         m = re.match(r"^EnvironmentFile=-?(.+)$", line.strip())

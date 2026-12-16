@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /assistant/chat/ conversation-history dashboard server."""
 from __future__ import annotations
 
 import json
@@ -18,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.runtime.conversation_history import (
+from jasper.voice.conversation_history import (
     CAPTURE_ENABLED_ENV,
     ConversationStore,
     ConversationTurn,

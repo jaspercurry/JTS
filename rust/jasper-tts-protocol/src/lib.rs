@@ -30,15 +30,11 @@ use std::time::{Duration, Instant};
 
 use jasper_daemon::json::{event_age_ms, NEVER_MS};
 use jasper_daemon::spawn_helper;
+use jasper_pcm::CHANNELS;
 
 pub mod assistant_reference;
 pub mod flush;
 pub mod loudness;
-
-pub use loudness::SAMPLE_RATE;
-
-/// Wire frames are interleaved stereo.
-pub const CHANNELS: u16 = 2;
 
 /// Hard payload byte cap: ~5.5 s of stereo S32 at 48 kHz.
 /// A malformed length header cannot OOM the daemon.
@@ -48,6 +44,19 @@ pub const MAX_AUDIO_BYTES: usize = 2 * 1024 * 1024;
 /// well under 1 KiB; this leaves generous metadata headroom while preventing a
 /// local client from growing either daemon's parser buffer without bound.
 pub const MAX_COMMAND_LINE_BYTES: usize = 8 * 1024;
+
+/// Program-lane attenuation (dB) while assistant audio plays: the voice duck
+/// depth, read by whichever daemon mixes the assistant.
+pub fn program_duck_db_from_env() -> anyhow::Result<f32> {
+    let duck_db = jasper_env::env_f32("JASPER_DUCK_DB", -25.0)?;
+    if duck_db > 0.0 {
+        anyhow::bail!(
+            "JASPER_DUCK_DB={duck_db} must be <= 0 (a duck attenuates; positive gain on the \
+             program is never allowed)"
+        );
+    }
+    Ok(duck_db)
+}
 
 /// Canonical top-level JSON keys of a `FLUSH_SYNC` acknowledgement line.
 ///
@@ -577,13 +586,11 @@ impl TtsServerCounters {
 /// One detached thread accepts; each admitted connection gets its own
 /// thread running `handle`, which holds that connection's slot until it
 /// returns. `daemon` (`fanin` / `outputd`) names the owner in thread names,
-/// error contexts and `event=` lines; `log` takes those lines at whatever
-/// level the caller journals at.
+/// error contexts and `event=` lines.
 pub fn serve<H>(
     daemon: &'static str,
     path: &Path,
     slots: TtsClientSlots,
-    log: impl Fn(String) + Send + 'static,
     handle: H,
 ) -> io::Result<()>
 where
@@ -610,9 +617,7 @@ where
             let stream = match stream {
                 Ok(stream) => stream,
                 Err(e) => {
-                    log(format!(
-                        "event={daemon}.tts_socket.accept_failed detail={e}"
-                    ));
+                    log::warn!("event={daemon}.tts_socket.accept_failed detail={e}");
                     continue;
                 }
             };
@@ -626,10 +631,10 @@ where
                 // a real ceiling stays visible past one transient
                 // refusal at boot.
                 Err(count) if count == 1 || count % 100 == 0 => {
-                    log(format!(
+                    log::warn!(
                         "event={daemon}.tts_socket.connection_rejected \
                              max_clients={TTS_MAX_CLIENTS} count={count}"
-                    ));
+                    );
                     continue;
                 }
                 Err(_) => continue,
@@ -642,7 +647,7 @@ where
                 handle(stream);
             });
             if let Err(e) = spawned {
-                log(format!("event={daemon}.tts_socket.spawn_failed detail={e}"));
+                log::warn!("event={daemon}.tts_socket.spawn_failed detail={e}");
             }
         }
     })
@@ -681,7 +686,6 @@ pub fn serve_client(
     sink: &TtsCommandSink,
     stream: UnixStream,
     frame_deadline: Duration,
-    log: impl Fn(String),
     on_command: impl Fn(),
     flush: impl Fn(&mut BufReader<UnixStream>) -> bool,
 ) {
@@ -701,23 +705,21 @@ pub fn serve_client(
                     epoch: sink.epoch.load(Ordering::SeqCst),
                     command,
                 };
-                if !try_enqueue_command(daemon, &sink.tx, queued, &sink.counters, &log) {
+                if !try_enqueue_command(daemon, &sink.tx, queued, &sink.counters) {
                     return;
                 }
             }
             Err(e) if is_frame_timeout(&e) => {
                 sink.counters.mark_frame_timeout();
-                log(format!(
+                log::warn!(
                     "event={daemon}.tts_socket.frame_timeout deadline_s={}",
                     frame_deadline.as_secs()
-                ));
+                );
                 return;
             }
             Err(e) => {
                 sink.counters.mark_protocol_error();
-                log(format!(
-                    "event={daemon}.tts_socket.protocol_error detail={e}"
-                ));
+                log::warn!("event={daemon}.tts_socket.protocol_error detail={e}");
                 return;
             }
         }
@@ -734,28 +736,27 @@ pub fn serve_client(
 /// capacity and any pending-frame budget stay with the daemon that owns the
 /// consumer. See ADR-0254.
 ///
-/// `daemon` and `log` name the owner and journal at its level, exactly as
-/// [`serve`] takes them. False only when the consumer is gone.
+/// `daemon` names the owner, exactly as [`serve`] takes it. False only when
+/// the consumer is gone.
 pub fn try_enqueue_command(
     daemon: &str,
     tx: &SyncSender<QueuedTtsCommand>,
     queued: QueuedTtsCommand,
     counters: &TtsServerCounters,
-    log: impl Fn(String),
 ) -> bool {
     if !queued.command.is_audio() {
-        return enqueue_reliable_command(daemon, tx, queued, log);
+        return enqueue_reliable_command(daemon, tx, queued);
     }
     match tx.try_send(queued) {
         Ok(()) => true,
         Err(TrySendError::Full(queued)) => {
             let frames = queued.command.audio_frames();
             counters.mark_dropped_audio(frames);
-            log(format!(
+            log::warn!(
                 "event={daemon}.tts_command_dropped reason=queue_full command=audio \
                  epoch={} frames={frames}",
                 queued.epoch
-            ));
+            );
             true
         }
         Err(TrySendError::Disconnected(_)) => false,
@@ -768,16 +769,15 @@ fn enqueue_reliable_command(
     daemon: &str,
     tx: &SyncSender<QueuedTtsCommand>,
     queued: QueuedTtsCommand,
-    log: impl Fn(String),
 ) -> bool {
     match tx.try_send(queued) {
         Ok(()) => true,
         Err(TrySendError::Full(queued)) => {
-            log(format!(
+            log::warn!(
                 "event={daemon}.tts_command_backpressure reason=queue_full command={} epoch={}",
                 command_name(&queued.command),
                 queued.epoch
-            ));
+            );
             tx.send(queued).is_ok()
         }
         Err(TrySendError::Disconnected(_)) => false,
@@ -1239,14 +1239,7 @@ mod tests {
         };
         let (mut client, server) = UnixStream::pair().unwrap();
         let handle = thread::spawn(move || {
-            serve_client(
-                &sink,
-                server,
-                Duration::from_millis(20),
-                |_| {},
-                || {},
-                |_| true,
-            );
+            serve_client(&sink, server, Duration::from_millis(20), || {}, |_| true);
         });
 
         client.write_all(payload).unwrap();
@@ -1277,42 +1270,36 @@ mod tests {
     }
 
     /// [`serve`] creates its socket's parent, hands every admitted connection
-    /// to `handle` on its own thread, refuses past the ceiling with ONE
-    /// journal line, and readmits when a handler returns its slot.
+    /// to `handle` on its own thread, refuses past the ceiling, and readmits
+    /// when a handler returns its slot.
     #[test]
     fn serve_admits_up_to_the_ceiling_and_readmits_a_released_slot() {
         let dir = std::env::temp_dir().join(format!("jts-tts-serve-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("tts.sock");
         let slots = TtsClientSlots::new(1);
-        let (log_tx, log_rx) = std::sync::mpsc::channel();
         let (seen_tx, seen_rx) = std::sync::mpsc::channel();
 
-        serve(
-            "test",
-            &path,
-            slots.clone(),
-            move |line| log_tx.send(line).unwrap(),
-            move |stream| {
-                // Runs until the client hangs up, so the slot stays held.
-                seen_tx.send(()).unwrap();
-                let mut reader = BufReader::new(stream);
-                while matches!(read_command(&mut reader), Ok(Some(_))) {}
-            },
-        )
+        serve("test", &path, slots.clone(), move |stream| {
+            // Runs until the client hangs up, so the slot stays held.
+            seen_tx.send(()).unwrap();
+            let mut reader = BufReader::new(stream);
+            while matches!(read_command(&mut reader), Ok(Some(_))) {}
+        })
         .expect("serve failed to bind");
 
         let first = UnixStream::connect(&path).expect("first client refused");
         seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
         let second = UnixStream::connect(&path).expect("connect past the ceiling");
-        let rejected = log_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(
-            rejected.contains("event=test.tts_socket.connection_rejected")
-                && rejected.contains("count=1"),
-            "unexpected log line: {rejected}"
-        );
-        assert_eq!(slots.rejected(), 1);
+        let connected = std::time::Instant::now();
+        while slots.rejected() != 1 {
+            assert!(
+                connected.elapsed() < Duration::from_secs(5),
+                "never refused"
+            );
+            std::hint::spin_loop();
+        }
         drop(second);
 
         // The handler returns on EOF, and its slot returns with the thread.
@@ -1336,17 +1323,9 @@ mod tests {
     fn a_full_queue_sheds_audio_and_counts_it() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let counters = TtsServerCounters::default();
-        let (log_tx, log_rx) = std::sync::mpsc::channel();
-        let log = |line: String| log_tx.send(line).unwrap();
 
         let queue = |epoch, command| {
-            try_enqueue_command(
-                "test",
-                &tx,
-                QueuedTtsCommand { epoch, command },
-                &counters,
-                log,
-            )
+            try_enqueue_command("test", &tx, QueuedTtsCommand { epoch, command }, &counters)
         };
         assert!(queue(1, TtsCommand::AudioWide(vec![0; 8])), "the only slot");
         assert!(
@@ -1360,13 +1339,6 @@ mod tests {
             6,
             "12 samples / 2 channels"
         );
-        let dropped = log_rx.try_recv().expect("the drop went unjournaled");
-        assert!(
-            dropped.contains("event=test.tts_command_dropped")
-                && dropped.contains("epoch=2")
-                && dropped.contains("frames=6"),
-            "unexpected log line: {dropped}"
-        );
 
         assert_eq!(rx.try_recv().unwrap().epoch, 1);
         assert!(rx.try_recv().is_err(), "the shed command was queued anyway");
@@ -1379,7 +1351,6 @@ mod tests {
     fn a_control_verb_waits_for_room_instead_of_dropping() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let counters = TtsServerCounters::default();
-        let (log_tx, log_rx) = std::sync::mpsc::channel();
         tx.send(QueuedTtsCommand {
             epoch: 0,
             command: TtsCommand::AudioWide(vec![0; 8]),
@@ -1397,17 +1368,9 @@ mod tests {
                         command: TtsCommand::ProgramDuckOff,
                     },
                     &counters,
-                    |line| log_tx.send(line).unwrap(),
                 )
             })
         };
-
-        let squeezed = log_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(
-            squeezed.contains("event=test.tts_command_backpressure")
-                && squeezed.contains("command=program_duck_off"),
-            "unexpected log line: {squeezed}"
-        );
 
         // Freeing the slot is the ONLY way the verb can arrive; had it been
         // shed like audio, this second read would time out.

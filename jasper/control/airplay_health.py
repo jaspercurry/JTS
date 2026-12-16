@@ -2,19 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Lightweight AirPlay health sampler for the /system dashboard.
+"""Lightweight AirPlay health sampler for the ``/system`` dashboard, inside
+jasper-control.
 
-The sampler runs inside jasper-control, next to SystemSampler, but is
-kept in its own module because the domain is audio-path observability
-rather than generic host metrics.
-
-Design constraints:
-  - Keep the hot loop cheap. Fan-in STATUS is a local UDS read with a
-    short timeout; journal and DBus/Camilla probes run less often.
-  - Keep history in memory. /system wants a recent operator view, not
-    a long-term metrics database.
-  - Fail soft. Observability must never break /system/snapshot or the
-    audio path.
+The hot loop stays cheap (fan-in STATUS is a short-timeout local read; journal
+and DBus probes run less often), history is in memory only, and every failure
+is soft: observability must never break ``/system/snapshot`` or audio.
 """
 from __future__ import annotations
 
@@ -22,7 +15,6 @@ import asyncio
 import copy
 import logging
 import math
-import os
 import re
 import threading
 import time
@@ -31,7 +23,7 @@ from collections.abc import Callable
 from statistics import median
 from typing import Any
 
-from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
+from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.control._health_fields import (
     as_int,
     as_int_or_none,
@@ -44,7 +36,8 @@ from jasper.control.camilla_health import CamillaHealth
 from jasper.control.fanin_view import FaninView
 from jasper.platform.json_fields import as_float
 from jasper.platform.service_units import SHAIRPORT_SYNC_SERVICE, JournalctlUnavailable, run_journalctl_json
-from jasper.playback_state.source_state import airplay_playing
+from jasper.platform.status_socket import work_loop_progress
+from jasper.local_sources.source_state import airplay_playing
 
 logger = logging.getLogger(__name__)
 
@@ -86,21 +79,15 @@ MAINTENANCE_SUPPRESS_UNTIL_PATH = "/run/jasper-airplay-health-suppress-until"
 # absorption.
 MIN_AIRPLAY_INPUT_BUFFER_FRAMES = 4096
 
-# AirPlay drop attribution (network vs internal:receiver — see
-# jasper.control.audio_attribution.input_attribution, which owns the verdict
-# thresholds). The session baseline is the median rx_bytes_per_sec of the
-# last LINK_BASELINE_SAMPLES ticks where AirPlay was selected and the ring
-# lane was actually receiving frames.
+# The link baseline is the median rx_bytes_per_sec of the last
+# LINK_BASELINE_SAMPLES ticks where AirPlay was selected and its lane was
+# receiving frames.
 LINK_BASELINE_SAMPLES = 12
 LINK_HEALTHY_FRAMES_PER_SEC = 1000.0
 
 PROC_NET_WIRELESS_PATH = "/proc/net/wireless"
 PROC_NET_SNMP_PATH = "/proc/net/snmp"
 SYS_CLASS_NET_RX_BYTES_TMPL = "/sys/class/net/{iface}/statistics/rx_bytes"
-try:
-    _CLK_TCK = os.sysconf("SC_CLK_TCK") or 100
-except (ValueError, OSError, AttributeError):
-    _CLK_TCK = 100
 
 SHAIRPORT_UNIT = SHAIRPORT_SYNC_SERVICE.removesuffix(".service")
 
@@ -250,7 +237,7 @@ def _read_snmp_line_fields(text: str, prefix: str) -> dict[str, str]:
 
 
 def _read_link_counters() -> dict[str, Any]:
-    """Pure /proc + /sys reads for AirPlay drop attribution. No subprocess,
+    """Pure /proc + /sys reads for the AirPlay link block. No subprocess,
     no privilege (ADR-0226). Every field is None when its source file is
     missing or unparseable — never 0, which would read as "no traffic"
     rather than "couldn't tell".
@@ -269,63 +256,6 @@ def _read_link_counters() -> dict[str, Any]:
         "udp_in_datagrams": as_int_or_none(udp_fields.get("InDatagrams")),
         "udp_rcvbuf_errors": as_int_or_none(udp_fields.get("RcvbufErrors")),
         "tcp_in_segs": as_int_or_none(tcp_fields.get("InSegs")),
-    }
-
-
-def _read_pid_stat_counters(pid: int) -> tuple[int, int] | None:
-    """(majflt, utime+stime ticks) from /proc/<pid>/stat, or None.
-
-    Field offsets per proc(5): majflt is field 12, utime field 14, stime
-    field 15; comm (field 2) may itself contain ")", so split after the
-    LAST ")" rather than by fixed position.
-    """
-    text = read_text_file(f"/proc/{pid}/stat")
-    if text is None:
-        return None
-    close = text.rfind(")")
-    if close == -1:
-        return None
-    fields = text[close + 1:].split()
-    if len(fields) < 13:
-        return None
-    try:
-        majflt = int(fields[9])
-        utime = int(fields[11])
-        stime = int(fields[12])
-    except ValueError:
-        return None
-    return majflt, utime + stime
-
-
-def _read_pid_state(pid: int) -> str | None:
-    text = read_text_file(f"/proc/{pid}/status")
-    if text is None:
-        return None
-    for line in text.splitlines():
-        if line.startswith("State:"):
-            parts = line.split()
-            if len(parts) >= 2:
-                return parts[1]
-    return None
-
-
-def _read_pid_comm(pid: int) -> str | None:
-    return read_text_file(f"/proc/{pid}/comm")
-
-
-def _read_receiver_stat(pid: int) -> dict[str, Any]:
-    """Pure /proc/<pid> reads: the receiver-process half of AirPlay drop
-    attribution. `pid` is the ring's writer_pid — the ioplug inside
-    shairport-sync. Includes `comm` so the caller can refuse a stale,
-    recycled pid rather than trust an unrelated process's counters.
-    """
-    stat = _read_pid_stat_counters(pid)
-    return {
-        "pid": pid,
-        "comm": _read_pid_comm(pid),
-        "state": _read_pid_state(pid),
-        "majflt": stat[0] if stat is not None else None,
-        "cpu_ticks": stat[1] if stat is not None else None,
     }
 
 
@@ -351,7 +281,6 @@ class AirPlayHealthSampler:
         ) = None,
         mpris_probe: Callable[[], dict[str, Any] | None] | None = None,
         link_probe: Callable[[], dict[str, Any]] | None = None,
-        receiver_probe: Callable[[int], dict[str, Any]] | None = None,
         camilla_host: str = "127.0.0.1",
         camilla_port: int = DEFAULT_CAMILLA_PORT,
         maintenance_suppress_path: str | None = MAINTENANCE_SUPPRESS_UNTIL_PATH,
@@ -370,7 +299,6 @@ class AirPlayHealthSampler:
         self._journal_reader = journal_reader or self._read_journal_lines
         self._mpris_probe = mpris_probe or self._read_airplay_mpris
         self._link_probe = link_probe or _read_link_counters
-        self._receiver_probe = receiver_probe or _read_receiver_stat
         self._maintenance_suppress_path = maintenance_suppress_path
         self._time = time_fn
         # Warmup / connect-grace suppression (see DEFAULT_*_SEC above).
@@ -399,12 +327,8 @@ class AirPlayHealthSampler:
         self._shairport_journal_since = self._time()
         self._last_mpris_sample_at = 0.0
         self._last_link_counts: dict[str, Any] | None = None
-        self._last_receiver_counts: dict[str, Any] | None = None
-        # Per-session healthy-tick baseline (reset on lane detach, an
-        # epoch_resets bump, or the active source leaving AirPlay — see
-        # LINK_BASELINE_SAMPLES above).
+        # Reset when the selected source leaves AirPlay.
         self._link_baseline: deque[float] = deque(maxlen=LINK_BASELINE_SAMPLES)
-        self._link_baseline_epoch: int | None = None
         self._maintenance_suppressed = False
         self._maintenance_suppressed_until: float | None = None
 
@@ -551,9 +475,8 @@ class AirPlayHealthSampler:
         return self.airplay_streaming() is True
 
     def _sample_link(self, now: float) -> None:
-        """Attribution-only signals: wireless link rate + the shairport
-        receiver's own /proc counters. Pure reads, no subprocess (ADR-0226);
-        fails soft to an all-None block on any probe error.
+        """Wireless link rates. Pure reads, no subprocess (ADR-0226); fails
+        soft to an all-None block on any probe error.
         """
         try:
             counters = self._link_probe()
@@ -592,36 +515,12 @@ class AirPlayHealthSampler:
 
         fanin = self._fanin.current or {}
         selected = fanin.get("selected_input")
-        inputs = fanin.get("inputs") if isinstance(fanin.get("inputs"), dict) else {}
-        airplay_input = (
-            inputs.get("airplay") if isinstance(inputs.get("airplay"), dict) else {}
-        )
-        ring = (
-            airplay_input.get("ring")
-            if isinstance(airplay_input.get("ring"), dict) else {}
-        )
-        writer_pid = ring.get("writer_pid")
-        receiver = (
-            self._sample_receiver(now, writer_pid)
-            if isinstance(writer_pid, int) and writer_pid > 0 else None
-        )
-
-        # Baseline bookkeeping — reset on lane detach, an epoch_resets bump
-        # (writer restart), or the active source leaving AirPlay. See
-        # LINK_BASELINE_SAMPLES above.
-        attached = ring.get("attached")
-        epoch_resets = ring.get("epoch_resets")
-        if selected != "airplay" or attached is False:
+        inputs = fanin.get("inputs")
+        inputs = inputs if isinstance(inputs, dict) else {}
+        airplay_input = inputs.get("airplay")
+        airplay_input = airplay_input if isinstance(airplay_input, dict) else {}
+        if selected != "airplay":
             self._link_baseline.clear()
-            self._link_baseline_epoch = None
-        elif (
-            isinstance(epoch_resets, int)
-            and self._link_baseline_epoch is not None
-            and epoch_resets != self._link_baseline_epoch
-        ):
-            self._link_baseline.clear()
-        if isinstance(epoch_resets, int):
-            self._link_baseline_epoch = epoch_resets
 
         frames_per_sec = as_float(airplay_input.get("frames_per_sec"))
         if (
@@ -647,57 +546,9 @@ class AirPlayHealthSampler:
             "tcp_in_segs_per_sec": (
                 round(tcp_in_rate, 1) if tcp_in_rate is not None else None
             ),
-            "receiver": receiver,
         }
         with self._lock:
             self._current_link = current_link
-
-    def _sample_receiver(self, now: float, pid: int) -> dict[str, Any] | None:
-        """Delta shairport-sync's own /proc/<pid> counters into per-second
-        rates. `pid` is the ring's writer_pid — the ioplug inside
-        shairport-sync. Returns None when /proc/<pid>/comm doesn't say
-        "shairport": the writer_pid is stale once the process is
-        SIGKILLed, and a recycled pid's counters must never be
-        misattributed to the receiver.
-        """
-        try:
-            stat = self._receiver_probe(pid)
-        except Exception:  # noqa: BLE001
-            logger.debug("receiver probe failed", exc_info=True)
-            stat = None
-        if not isinstance(stat, dict):
-            stat = {}
-        comm = stat.get("comm")
-        if not isinstance(comm, str) or "shairport" not in comm:
-            self._last_receiver_counts = None
-            return None
-        majflt = stat.get("majflt")
-        cpu_ticks = stat.get("cpu_ticks")
-        prev = self._last_receiver_counts
-        majflt_rate: float | None = None
-        cpu_ms_rate: float | None = None
-        if prev is not None and prev.get("pid") == pid:
-            # Both-or-neither: a rate is only meaningful when BOTH counters
-            # produced a valid monotonic delta this tick.
-            majflt_delta = nonneg_delta(majflt, prev.get("majflt"))
-            cpu_ticks_delta = nonneg_delta(cpu_ticks, prev.get("cpu_ticks"))
-            if majflt_delta is not None and cpu_ticks_delta is not None:
-                dt = max(0.001, now - float(prev.get("ts", now)))
-                majflt_rate = majflt_delta / dt
-                cpu_ms_rate = cpu_ticks_delta * 1000.0 / _CLK_TCK / dt
-        self._last_receiver_counts = {
-            "ts": now, "pid": pid, "majflt": majflt, "cpu_ticks": cpu_ticks,
-        }
-        return {
-            "pid": pid,
-            "state": stat.get("state"),
-            "majflt_per_sec": (
-                round(majflt_rate, 2) if majflt_rate is not None else None
-            ),
-            "cpu_ms_per_sec": (
-                round(cpu_ms_rate, 1) if cpu_ms_rate is not None else None
-            ),
-        }
 
     def _sample_mpris(self, now: float) -> None:
         try:
@@ -817,11 +668,8 @@ class AirPlayHealthSampler:
         if as_int(fanin.get("input_buffer_frames")) < MIN_AIRPLAY_INPUT_BUFFER_FRAMES:
             return "issue", "fan-in input buffer below 4096 frames"
 
-        watchdog = fanin.get("watchdog", {})
-        if isinstance(watchdog, dict):
-            progress_age = as_int(watchdog.get("last_progress_age_ms"))
-            if progress_age > 5000:
-                return "issue", "fan-in watchdog stale"
+        if work_loop_progress(fanin, "fanin").state == "stale":
+            return "issue", "fan-in watchdog stale"
 
         if (
             summary_5m["shairport_packet_drops"] > 0
@@ -899,7 +747,7 @@ class AirPlayHealthSampler:
         by_unit_id = {f"{unit}.service": unit for unit in units}
         entries: list[tuple[str, str]] = []
         for record in rows:
-            unit = by_unit_id.get(record.get("_SYSTEMD_UNIT"))
+            unit = by_unit_id.get(record.get("_SYSTEMD_UNIT", ""))
             message = record.get("MESSAGE")
             # journald renders a non-UTF-8 MESSAGE as a list of byte values;
             # no classifier pattern can match one.

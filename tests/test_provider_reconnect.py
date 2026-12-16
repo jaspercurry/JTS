@@ -14,7 +14,7 @@ from jasper.platform.backoff import (
     RECONNECT_MAX_BACKOFF_SEC,
     TERMINAL_POLL_INTERVAL_SEC,
 )
-from jasper.tools import ToolRegistry
+from jasper.tools.registry import ToolRegistry
 from jasper.voice._supervisor import (
     CANT_CONNECT_CUE_SLUG,
     NEEDS_ATTENTION_CUE_SLUG,

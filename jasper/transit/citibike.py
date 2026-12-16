@@ -2,29 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Citi Bike (NYC + Jersey City + Hoboken) GBFS client.
+"""Citi Bike (NYC, Jersey City, Hoboken) GBFS client: two keyless CDN feeds.
 
-Two public-CDN feeds, no API key (https://gbfs.citibikenyc.com/gbfs/gbfs.json):
-
-  * station_information.json  — id/name/lat/lon/capacity. 1 h TTL.
-  * station_status.json       — bikes/ebikes/docks/last_reported. 30 s TTL.
-
-A module-private TTL cache fronts both feeds. On a fresh-fetch failure
-with any cached entry present (even past its TTL) we serve the cached
-copy and the caller can disclose staleness via
-`StationStatus.last_reported_age_seconds`. A transient GBFS outage
-therefore degrades the answer rather than silencing it.
-
-This module is the GBFS data layer; the wizard provider at
-`jasper.transit.providers.citibike` imports `fetch_feed` to power
-"nearest station" lookups, and the voice tool constructs a
-`CitiBikeClient` from the wizard-written env vars for live queries.
-
-Everything here is sync. The voice tool wraps `CitiBikeClient.get_status`
-in `asyncio.to_thread` so the realtime LLM session never blocks —
-matches the subway pattern in `jasper.transit.subway` rather than bus's
-parallel-fan-out AsyncClient (we only hit two feeds, both cached,
-so async would be unnecessary complexity).
+Cache TTLs: station information 1 h, station status 30 s. On a fetch failure
+any cached copy, even past its TTL, is served, and the caller discloses the
+staleness: an outage degrades the answer rather than silencing it. Sync on
+purpose; the voice tool wraps calls in ``asyncio.to_thread``.
 """
 from __future__ import annotations
 
@@ -102,7 +85,7 @@ def _http_get_json(url: str, client: httpx.Client | None) -> dict:
     is injected; closes it before returning. Test injection follows
     the same shape as `nyc_bus._NycBus._client`."""
     owns = client is None
-    if owns:
+    if client is None:
         import httpx  # lazy — see import comment at top of module
         client = httpx.Client(timeout=HTTP_TIMEOUT)
     try:

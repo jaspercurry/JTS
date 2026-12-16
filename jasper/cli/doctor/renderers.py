@@ -14,12 +14,12 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Optional
-from jasper.playback_state.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
+from jasper.local_sources.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
 from ...bluetooth.rfkill import read_bluetooth_rfkill_state
-from ...config import Config
-from jasper.playback_state.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
-from jasper.playback_state.music_sources import MUSIC_SOURCES, Source
-from jasper.audio_routes.source_intent import source_intent_enabled
+from ...voice.config import Config
+from jasper.local_sources.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
+from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
+from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.service_units import LIBRESPOT_SERVICE
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -276,7 +276,7 @@ def check_librespot_binary() -> CheckResult:
         )
     return CheckResult(label, "ok", f"{bin_path} present")
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_shairport_sync_ap2() -> CheckResult:
     """Verify shairport-sync is installed with AirPlay 2 support. The Debian
     Trixie apt package is AP1-only; the installer's source build emits a
@@ -320,7 +320,7 @@ def _airplay_advert_resolved(avahi_browse_stdout: str, own_host: str) -> bool:
             return True
     return False
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_airplay_advert_resolves() -> CheckResult:
     """Verify avahi actually resolves this speaker's own `_airplay._tcp`
     advert, not just its PTR record.
@@ -375,7 +375,7 @@ def check_airplay_advert_resolves() -> CheckResult:
         reason=REASON_AIRPLAY_ADVERT_NOT_RESOLVED,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_bluetooth_radio() -> CheckResult:
     """With Bluetooth on, the radio is unblocked and BlueZ is powered; with it
     off, the radio and the Bluetooth units are off too. The bluealsa units'
@@ -397,7 +397,7 @@ def check_bluetooth_radio() -> CheckResult:
         return radio_failure
     return CheckResult(label, "ok", "unblocked and powered")
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_bluetooth_pairing_policy() -> CheckResult:
     """Verify the JTS no-code pairing agent is installed and idle-closed."""
     parked = parked_follower_result("Bluetooth pairing policy")
@@ -492,19 +492,14 @@ def check_bluetooth_pairing_policy() -> CheckResult:
 
 @doctor_check(label="Spotify auth", needs_cfg=True)
 def check_spotify_cache(cfg: Config) -> CheckResult:
-    """Verify Spotify is authenticated. Prefers the multi-account
-    registry (per-household-member accounts, the modern path) over the
-    legacy single-account cache. Reports OK if either has a usable
-    refresh token. The earlier "cache missing" warning was a false
-    positive on installs using only the multi-account setup."""
+    """Verify a registered Spotify account has a token cache."""
     if not cfg.spotify_enabled:
         return CheckResult(
             "Spotify auth", "skipped", "not configured",
             reason=REASON_SPOTIFY_NOT_CONFIGURED,
         )
-    # Modern path: per-account registry at spotify_accounts_path.
     try:
-        from jasper.service_state.accounts import Registry
+        from jasper.local_sources.spotify_accounts import Registry
         registry = Registry.load(cfg.spotify_accounts_path)
     except Exception:  # noqa: BLE001
         registry = None
@@ -528,20 +523,14 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
             f"caches/. Visit {cfg.spotify_setup_url} to re-link.",
             reason=REASON_SPOTIFY_CACHE_MISSING,
         )
-    # Fall back to legacy single-account cache for installs that
-    # haven't migrated to the multi-account registry.
-    p = Path(cfg.spotify_cache_path)
-    if not p.exists():
-        return CheckResult(
-            "Spotify auth", "ok",
-            f"no accounts registered ({cfg.spotify_accounts_path}) and "
-            f"no legacy cache at {p}. Visit {cfg.spotify_setup_url} to "
-            f"link an account.",
-            reason=REASON_SPOTIFY_CACHE_MISSING,
-        )
-    return CheckResult("Spotify auth", "ok", f"legacy cache at {p}")
+    return CheckResult(
+        "Spotify auth", "ok",
+        f"no accounts registered ({cfg.spotify_accounts_path}). "
+        f"Visit {cfg.spotify_setup_url} to link an account.",
+        reason=REASON_SPOTIFY_CACHE_MISSING,
+    )
 
-@doctor_check(label="Spotify Connect device", needs_cfg=True)
+@doctor_check(label="Spotify Connect device", needs_cfg=True, probe=True)
 def check_spotify_connect_device(cfg: Config) -> CheckResult:
     """Verify the on-Pi librespot endpoint is visible to at least one
     configured Spotify account, with a broadcast name matching the
@@ -582,8 +571,8 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
 
     # Build clients and probe each account's sp.devices() for a match.
     try:
-        from jasper.service_state.accounts import Registry
-        from jasper.service_state.spotify_router import build_clients
+        from jasper.local_sources.spotify_accounts import Registry
+        from jasper.local_sources.spotify_router import build_clients
         accounts = Registry.load(cfg.spotify_accounts_path)
         result = build_clients(
             accounts,
@@ -1103,7 +1092,7 @@ def _probe_line(probe: RendererProbe) -> str:
     return f"{line}{sep}{probe.detail}"
 
 
-@doctor_check(exclusive_group="audio-probe", core=True)
+@doctor_check(exclusive_group="audio-probe", core=True, probe=True)
 def check_renderer_device_resolvable() -> CheckResult:
     """Verify each music renderer can actually open the ALSA device it is
     configured to write to, AS its runtime systemd User=.

@@ -5,7 +5,7 @@
 """Active-follower CamillaDSP apply/restore arm (distributed-active Slice 3)."""
 from __future__ import annotations
 
-from jasper.audio_routes.output_topology import OutputTopologyError
+from jasper.output.topology import OutputTopologyError
 import asyncio
 import logging
 from pathlib import Path
@@ -26,10 +26,10 @@ import jasper.active_speaker.crossover_preview as crossover_preview_mod
 import jasper.active_speaker.design_draft as design_draft_mod
 from jasper.active_speaker.graph import bass_extension
 from jasper.active_speaker import graph_selector, graph_types
-import jasper.dsp_control.dsp_apply as dsp_apply_mod
-import jasper.audio_routes.output_topology_store as output_topology_mod
+import jasper.camilla.apply as dsp_apply_mod
+import jasper.output.topology_store as output_topology_mod
 from jasper.multiroom import follower_config as fc
-from jasper.multiroom.config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 
 # Reuse the commissioning-evidence fixtures from the baseline-profile tests so
 # the follower arm is exercised against the SAME evidence shape the solo apply
@@ -46,9 +46,9 @@ from jasper.active_speaker.crossover_preview import build_crossover_preview
 # this file).
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.camilla_yaml import active_emit_devices
-from jasper.dsp_control.camilla_config_contract import DEFAULT_CHUNKSIZE
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
-from jasper.multiroom.grouping_ring import (
+from jasper.camilla.config_contract import DEFAULT_CHUNKSIZE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.route.grouping_ring import (
     GROUPING_RING_FORMAT,
     GROUPING_RING_PCM,
     GROUPING_RING_PERIOD_FRAMES,
@@ -729,7 +729,7 @@ def test_restore_noop_when_solo_box(monkeypatch, tmp_path) -> None:
 #
 # THE RING BRANCH IS THE ONLY PRODUCTION ONE. `resolve_output_layout` returns
 # RING_ACTIVE_PLAYBACK_DEVICE unconditionally for any profile with an active
-# outputd lane (jasper/audio_routes/output_topology.py — "the ACTIVE ring, unconditionally
+# outputd lane (jasper/output/topology.py — "the ACTIVE ring, unconditionally
 # … OUTPUTD_LEGAL_ENDPOINT_DEVICES is one member"), so a bonded active endpoint
 # plays into the active ring whatever its coupling says. The DAC branch is
 # reached only by the explicit lab/CI override (the `playback_device` argument

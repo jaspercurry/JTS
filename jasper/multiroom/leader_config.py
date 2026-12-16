@@ -2,39 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bonded-leader CamillaDSP regeneration + solo restore — the grouping
-reconciler's config-apply arm (Increment 5).
+"""Bonded-leader CamillaDSP apply and solo restore for the grouping reconciler.
 
-On bond form, the LEADER's one CamillaDSP must switch from the solo Ring B
-sink to the snapserver pipe (the shared-stream producer); on disband it
-must switch back. This module owns both moves, reusing the
-SAME machinery as the wizards so the three apply paths cannot drift:
-
-  - the saved sound profile + settings (``load_profile`` /
-    ``load_sound_settings`` / ``output_trim_db``) — the persisted truth,
-    no wizard involvement;
-  - room-PEQ preservation from the ACTIVE config
-    (``extract_room_peqs_from_config``), with the same custom-config
-    refusal as ``/sound`` (a hand-rolled config is never silently
-    rewritten);
-  - the ONE member policy (``member_camilla_kwargs``) for the
-    pipe/rate_adjust transforms;
-  - the shared validated apply engine (``apply_dsp_config``) and the
-    glitch-free ``set_config_file_path`` swap.
-
-UNWIND LADDER (restore_solo_config): the prior solo config path is
-stashed at bond-apply time (persistent — a bond survives reboots, so
-``/run`` would lose it); restore prefers the stash, falls back to
-re-emitting a solo config from the saved profile when the stash is
-missing or its file is gone, and is a NO-OP when there is nothing to
-restore (the common solo reconcile must not churn CamillaDSP). The
-stash is cleared only after a successful restore, so a failed attempt
-(CamillaDSP down) retries on the next reconcile.
-
-All entry points are fail-LOUD (they raise; the reconciler catches,
-logs ``event=multiroom.reconcile.camilla_*``, and continues managing
-units — the doctor's ``leader pipe`` check + grouping runtime health
-surface the unapplied state).
+The solo config path is stashed persistently at bond time, because a bond
+survives reboots. Restore with nothing to restore is a no-op, so a solo
+reconcile never churns CamillaDSP; the stash is cleared only after a restore
+succeeds. A hand-rolled CamillaDSP config is never rewritten. Entry points
+raise; the reconciler logs ``camilla_failed`` and keeps managing units.
 """
 from __future__ import annotations
 
@@ -42,17 +16,17 @@ import asyncio
 import logging
 from pathlib import Path
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     devices_playback_is_pipe,
     read_camilla_devices_config,
 )
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.platform.log_event import log_event
-from .config import GroupingConfig
-from .member_config import member_camilla_kwargs
+from jasper.grouping.config import GroupingConfig
+from jasper.grouping.member_config import member_camilla_kwargs
 from .role_stash import RoleStash
-from .snapfifo import SNAPFIFO
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.grouping.snapfifo import SNAPFIFO
+from jasper.output.topology_store import load_output_topology_strict
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +112,7 @@ async def apply_bonded_leader_config(
     /sound), the member policy supplying the pipe sink, and the validated
     ``apply_dsp_config`` engine driving CamillaDSP's glitch-free config swap.
     """
-    from jasper.dsp_control.dsp_apply import apply_dsp_config
+    from jasper.camilla.apply import apply_dsp_config
     from jasper.sound.camilla_yaml import BASE_CONFIG_PATH
     from jasper.sound.graph_carrier import carrier_for_loaded_config
     from jasper.sound.profile import load_profile
@@ -207,7 +181,7 @@ async def restore_solo_config(*, camilla_factory=_camilla) -> str | None:
     Returns the applied path, or None when there was nothing to do.
     Raises on a failed apply (stash kept — the next reconcile retries).
     """
-    from jasper.dsp_control.dsp_apply import apply_dsp_config
+    from jasper.camilla.apply import apply_dsp_config
     from jasper.sound.camilla_yaml import (
         FLAT_GRAPH_WIDTH,
         FlatChannelPlan,
@@ -232,7 +206,7 @@ async def restore_solo_config(*, camilla_factory=_camilla) -> str | None:
     if action == "none":
         return None
 
-    if action == "stash":
+    if action == "stash" and stash:
         candidate = stash
         prepare = None
     else:  # re_emit — stash missing or its file is gone

@@ -8,12 +8,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from . import tool
+from .registry import tool
 from jasper.platform.log_event import log_event
 from ..platform.control_client import AsyncControlClient, ControlError
 
 if TYPE_CHECKING:
-    from jasper.audio_control.volume_coordinator import VolumeCoordinator
+    from jasper.volume.volume_coordinator import VolumeCoordinator
 
 
 logger = logging.getLogger(__name__)
@@ -32,8 +32,8 @@ def _get_control_client() -> AsyncControlClient:
 def _pair_follower_active() -> bool:
     """Read the follower role fresh; bonded content bypasses its local DSP.
     The control API forwards volume writes to the audible leader."""
-    from ..multiroom.config import load_config  # lazy: import cost, multiroom stays out of jasper-voice until a volume tool runs; test patch boundary (tests/test_tools_audio.py)
-    from ..multiroom.effective_role import effective_follower_leader_addr  # lazy: import cost, multiroom stays out of jasper-voice until a volume tool runs
+    from ..grouping.config import load_config  # lazy: import cost, grouping stays out of jasper-voice until a volume tool runs; test patch boundary (tests/test_tools_audio.py)
+    from ..grouping.effective_role import effective_follower_leader_addr  # lazy: import cost, grouping stays out of jasper-voice until a volume tool runs
 
     return effective_follower_leader_addr(load_config()) is not None
 

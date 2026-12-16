@@ -10,8 +10,13 @@ The adapter retains the configured model; it does not track xAI's latest alias.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 from .openai_session import OpenAIRealtimeConnection
+
+if TYPE_CHECKING:
+    from jasper.voice.config import Config
+    from .input_policy import EffectiveSpeechInputPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +30,19 @@ GROK_WEBSOCKET_BASE_URL = "wss://api.x.ai/v1"
 
 class GrokRealtimeConnection(OpenAIRealtimeConnection):
     PROVIDER_NAME = "grok"
+
+    @classmethod
+    def from_config(
+        cls, cfg: Config, speech_policy: EffectiveSpeechInputPolicy,
+    ) -> GrokRealtimeConnection:
+        return cls(
+            api_key=cfg.grok_api_key,
+            model=cfg.grok_model,
+            voice=cfg.grok_voice,
+            context_reset_sec=float(cfg.grok_context_reset_sec),
+            session_max_sec=float(cfg.grok_session_max_sec),
+            proactive_buffer_sec=float(cfg.grok_proactive_buffer_sec),
+        )
 
     def __init__(
         self,

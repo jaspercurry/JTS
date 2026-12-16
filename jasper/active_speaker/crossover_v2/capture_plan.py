@@ -19,7 +19,7 @@ from typing import Sequence
 
 from jasper.audio_measurement.measurement_geometry import METERS_PER_INCH
 from jasper.playback_state.capture_protocol import CapturePlan, CapturePlanEntry, MAX_CAPTURE_PLAN_ATTEMPTS
-from jasper.platform.speaker_layout import measurement_target_name
+from jasper.output.speaker_layout import measurement_target_name
 from jasper.active_speaker.session_volume_plan import (
     DEFAULT_WALL_CLOCK_CEILING_S,
     MAX_WALL_CLOCK_CEILING_S,

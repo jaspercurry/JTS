@@ -60,6 +60,8 @@ JASPER_RETIRED_FILES=(
     "/etc/camillagui"
     "/var/lib/camillagui"
     "/var/log/camillagui.log"
+    "/etc/systemd/system/jasper-camilla-recover.service"
+    "/usr/local/sbin/jasper-camilla-recover"
     "/etc/systemd/system/jasper-system-web.service"
     "/etc/systemd/system/jasper-system-web.socket"
     "/etc/systemd/system/sockets.target.wants/jasper-system-web.socket"
@@ -88,6 +90,7 @@ JASPER_RETIRED_UNITS=(
     "camillagui.socket"
     "camillagui-proxy.service"
     "camillagui.service"
+    "jasper-camilla-recover.service"
     # Folded into jasper-web; each socket must release its port before
     # install_systemd_units restarts jasper-web.socket.
     "jasper-system-web.socket"

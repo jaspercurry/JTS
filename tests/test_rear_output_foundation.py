@@ -26,9 +26,9 @@ from jasper.active_speaker.output_contract import (
 )
 from jasper.active_speaker.safe_playback import playback_target_signature
 from jasper.bass_extension.dynamic_graph import validated_base_graph
-from jasper.platform.speaker_layout import cardioid_cabinets
+from jasper.output.speaker_layout import cardioid_cabinets
 from jasper.active_speaker.preset_binding import _bind_preset_to_topology, compile_preset_from_crossover_preview
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputTopology, OutputTopologyError,
     topology_config_fingerprint,
 )

@@ -26,7 +26,7 @@ from typing import Any, Callable
 
 from jasper.active_speaker.restore_wait import attempt_graph_restore, resilient_restore
 from jasper.platform.atomic_io import atomic_write_json
-from jasper.audio_control.camilla import CamillaUnavailable
+from jasper.camilla.client import CamillaUnavailable
 from jasper.platform.log_event import log_event
 from jasper.sound.live_edit import dump_graph_yaml, load_graph_yaml, plan_live_edit_for
 from jasper.active_speaker.rear_calibration import rear_output_gains
@@ -271,7 +271,7 @@ async def start_audition(
         applied_profile_displacement,
         load_applied_baseline_profile_state,
     )
-    from jasper.dsp_control.dsp_apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
+    from jasper.camilla.apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
 
     _refuse_if_graph_is_claimed()
     applied = load_applied_baseline_profile_state()
@@ -372,7 +372,7 @@ async def stop_audition(
     worst possible reading of a corrupt byte.
     """
 
-    from jasper.dsp_control.dsp_apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
+    from jasper.camilla.apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
 
     if not audition_state_path(state_path).exists():
         return {"status": "not_auditioning", "layer": AUDITION_LAYER_FULL}

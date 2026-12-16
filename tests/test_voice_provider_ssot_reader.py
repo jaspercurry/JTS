@@ -90,7 +90,7 @@ def test_only_startup_config_reads_provider_from_process_environment() -> None:
         reads = _direct_process_env_reads(path)
         if reads:
             readers[str(path.relative_to(ROOT))] = reads
-    assert set(readers) == {"jasper/config.py"}
-    config_reads = readers["jasper/config.py"]
+    assert set(readers) == {"jasper/voice/config.py"}
+    config_reads = readers["jasper/voice/config.py"]
     assert len(config_reads) == 1
     assert config_reads[0][0] == "Config.from_env"

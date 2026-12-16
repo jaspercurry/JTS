@@ -11,10 +11,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from jasper import transit
-from jasper.tools import ToolRegistry
+from jasper.tools.registry import ToolRegistry
+from jasper.tools import transit_pack
 from jasper.tools.packs import TOOL_PACKS, register_packs
-from jasper.transit import base
+from jasper.transit import base, registry
 from jasper.transit.providers import nyc_bus, nyc_subway
 
 
@@ -22,21 +22,21 @@ from jasper.transit.providers import nyc_bus, nyc_subway
 
 
 def test_registry_includes_both_nyc_providers():
-    ids = [p.id for p in transit.REGISTRY]
+    ids = [p.id for p in registry.REGISTRY]
     assert "nyc_subway" in ids
     assert "nyc_bus" in ids
 
 
 def test_by_id_returns_provider_or_none():
-    assert transit.by_id("nyc_subway") is transit.REGISTRY[0]
-    assert transit.by_id("nope") is None
+    assert registry.by_id("nyc_subway") is registry.REGISTRY[0]
+    assert registry.by_id("nope") is None
 
 
 def test_covering_filters_by_bbox():
     # Midtown Manhattan
-    assert "nyc_subway" in [p.id for p in transit.covering(40.76, -73.99)]
+    assert "nyc_subway" in [p.id for p in registry.covering(40.76, -73.99)]
     # London
-    assert transit.covering(51.5, -0.1) == ()
+    assert registry.covering(51.5, -0.1) == ()
 
 
 def test_nyc_providers_share_one_city_coverage_box():
@@ -44,7 +44,7 @@ def test_nyc_providers_share_one_city_coverage_box():
 
 
 def test_all_env_keys_dedupes_and_preserves_order():
-    keys = transit.all_env_keys()
+    keys = registry.all_env_keys()
     # No duplicates across providers, even though both touch NYC.
     assert len(keys) == len(set(keys))
     # Subway keys come first because subway is first in REGISTRY.
@@ -136,7 +136,7 @@ def test_nyc_bus_provider_metadata():
 
 
 def test_nyc_bus_find_stops_requires_key():
-    with pytest.raises(transit.TransitError, match="API key"):
+    with pytest.raises(base.TransitError, match="API key"):
         nyc_bus.PROVIDER.find_stops_near(40.76, -73.99, credentials={})
 
 
@@ -221,7 +221,7 @@ def test_nyc_bus_find_stops_handles_http_error():
         return httpx.Response(503)
 
     provider = _bus_with_handler(handler)
-    with pytest.raises(transit.TransitError, match="BusTime"):
+    with pytest.raises(base.TransitError, match="BusTime"):
         provider.find_stops_near(
             40.76, -73.99, credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
         )
@@ -425,6 +425,12 @@ def test_enumerate_live_routes_skips_visits_with_blank_line_names():
 # ---- Runtime: active_transit + the tool-pack switch (ADR-0459) -------------
 
 
+def test_every_registered_provider_has_a_tool_factory():
+    assert set(transit_pack.TRANSIT_TOOL_FACTORIES) == {
+        p.id for p in registry.REGISTRY
+    }
+
+
 @pytest.mark.parametrize(("env", "disabled_packs", "registered"), [
     ({"JASPER_SUBWAY_STATION_ID": "127"}, frozenset(), True),
     ({}, frozenset(), False),
@@ -433,24 +439,27 @@ def test_enumerate_live_routes_skips_visits_with_blank_line_names():
 def test_transit_tools_follow_provider_config_and_tool_pack(
     env, disabled_packs, registered,
 ):
-    active = transit.active_transit(env)
+    active = transit_pack.active_transit(env)
     assert active.configured is bool(env)
     reg = ToolRegistry()
-    transit_pack = next(p for p in TOOL_PACKS if p.name == "transit")
+    pack = next(p for p in TOOL_PACKS if p.name == "transit")
     register_packs(
         reg, SimpleNamespace(transit_tools=active.tools),
         disabled=frozenset(), disabled_packs=disabled_packs,
-        packs=[transit_pack],
+        packs=[pack],
     )
     assert ("get_subway_arrivals" in reg.tools) is registered
 
 
 def test_active_transit_isolates_a_failing_provider(monkeypatch):
     # The daemon builds transit before its main try/except: a provider whose
-    # build_client or make_tools raises must degrade to "no tools for that
-    # provider", not crash the daemon.
+    # build_client or its tool factory raises must degrade to "no tools for
+    # that provider", not crash the daemon.
     def _good_tool():
         return None
+
+    def _tools_boom(client):
+        raise ImportError("tool factory kaboom")
 
     class _Good:
         id = "good"
@@ -458,17 +467,11 @@ def test_active_transit_isolates_a_failing_provider(monkeypatch):
         def build_client(self, env):
             return object()
 
-        def make_tools(self, client):
-            return [_good_tool]
-
     class _BuildBoom:
         id = "build_boom"
 
         def build_client(self, env):
             raise RuntimeError("build kaboom")
-
-        def make_tools(self, client):
-            return [_good_tool]
 
     class _ToolsBoom:
         id = "tools_boom"
@@ -476,15 +479,19 @@ def test_active_transit_isolates_a_failing_provider(monkeypatch):
         def build_client(self, env):
             return object()
 
-        def make_tools(self, client):
-            raise ImportError("lazy import kaboom")
-
-    monkeypatch.setattr(transit, "REGISTRY", (_BuildBoom(), _ToolsBoom(), _Good()))
-    result = transit.active_transit({})
+    monkeypatch.setattr(
+        transit_pack, "REGISTRY", (_BuildBoom(), _ToolsBoom(), _Good()),
+    )
+    monkeypatch.setattr(transit_pack, "TRANSIT_TOOL_FACTORIES", {
+        "good": lambda client: [_good_tool],
+        "build_boom": lambda client: [_good_tool],
+        "tools_boom": _tools_boom,
+    })
+    result = transit_pack.active_transit({})
     assert result.tools == [_good_tool]
     assert result.configured is True
-    # _ToolsBoom built a client before make_tools raised; it is still owned
-    # for cleanup.
+    # _ToolsBoom built a client before its tool factory raised; it is still
+    # owned for cleanup.
     assert result.provider_ids == ("tools_boom", "good")
     assert len(result.clients) == 2
 
@@ -503,7 +510,7 @@ def test_active_transit_aclose_is_duck_typed_and_failure_safe():
         async def aclose(self):
             raise RuntimeError("boom")
 
-    result = transit.ActiveTransit(
+    result = transit_pack.ActiveTransit(
         tools=[], configured=False,
         clients=[_Pooled(), _PerCall(), _Broken()], provider_ids=(),
     )
