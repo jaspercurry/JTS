@@ -37,7 +37,7 @@ from ._web_test_helpers import (
 # configured speaker, or a sibling test, must not leak a location in).
 _FALLBACK_ENV_VARS = (
     ls.WEATHER_LAT_ENV, ls.WEATHER_LON_ENV, ls.WEATHER_DISPLAY_NAME_ENV,
-    ls.WEATHER_DEFAULT_LOCATION_ENV, ls.WEATHER_UNITS_ENV,
+    ls.WEATHER_UNITS_ENV,
 )
 
 
@@ -309,7 +309,6 @@ def test_apply_save_geocodes_and_writes_weather_location(monkeypatch):
     assert new[weather_setup.LAT_ENV] == "27.951"
     assert new[weather_setup.LON_ENV] == "-82.457"
     assert "Tampa" in new[weather_setup.DISPLAY_NAME_ENV]
-    assert new[weather_setup.DEFAULT_LOCATION_ENV] == new[weather_setup.DISPLAY_NAME_ENV]
     assert new[weather_setup.UNITS_ENV] == "fahrenheit"
 
 

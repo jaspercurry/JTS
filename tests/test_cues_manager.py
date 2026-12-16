@@ -12,8 +12,9 @@ import wave
 
 import pytest
 
-from jasper.cues import AudioCueManager, CUES
-from jasper.cues.generator import (
+from jasper.voice.cues.manager import AudioCueManager
+from jasper.voice.cues.registry import CUES
+from jasper.voice.cues.generator import (
     GEMINI_TTS_MODEL,
     TTSResult,
     WAV_CHANNELS,
@@ -22,8 +23,8 @@ from jasper.cues.generator import (
     cue_filename,
     dynamic_text_path,
 )
-from jasper.cues import manager as manager_mod
-from jasper.cues.registry import (
+from jasper.voice.cues import manager as manager_mod
+from jasper.voice.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
     VOICE_NOT_SET_UP_CUE_SLUG,
     CueDef,
@@ -611,7 +612,7 @@ def test_regenerate_after_model_change_writes_new_file_and_prunes(tmp_path):
     default bump) must invalidate baked WAVs exactly like a hostname or
     voice change: next regenerate writes a new hash and prunes the old
     one."""
-    from jasper.cues.generator import cue_path
+    from jasper.voice.cues.generator import cue_path
 
     cue = find("spend_cap_reached")
     mgr_old = AudioCueManager(
@@ -638,7 +639,7 @@ def test_model_change_invalidates_for_each_provider_backend(tmp_path):
     """Per-backend check against the real generator classes (no
     network at construction): for each of Gemini/OpenAI/Grok, a manager
     built with model A does not consider model B's bake cached."""
-    from jasper.cues.generator import (
+    from jasper.voice.cues.generator import (
         GeminiTTSGenerator,
         GrokTTSGenerator,
         OpenAITTSGenerator,

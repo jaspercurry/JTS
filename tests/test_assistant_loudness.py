@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import jasper.voice.assistant_loudness as assistant_loudness
-import jasper.cues.generator as cue_generator
+import jasper.voice.cues.generator as cue_generator
 from jasper.voice.assistant_loudness import (
     AssistantSourceMeter,
     CALIBRATION_TEXT,
@@ -199,7 +199,7 @@ def test_ensure_seed_profile_passes_bounded_retry_options(tmp_path, monkeypatch)
 
 
 def test_active_seed_backend_reuses_cue_provider_dispatch(monkeypatch):
-    from jasper.cues import factory
+    from jasper.voice.cues import factory
 
     sentinel = object()
     observed = {}

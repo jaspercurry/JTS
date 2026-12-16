@@ -20,7 +20,7 @@ import pytest
 
 from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.audio_buffer import InputFrame
-from jasper.cues.manager import AudioCueManager
+from jasper.voice.cues.manager import AudioCueManager
 from jasper.mics.mute_persistence import read_mic_muted, write_mic_muted
 from jasper.tools.timers import Timer, TimerScheduler, TimerStore
 from jasper.voice import daemon_main

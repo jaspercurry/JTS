@@ -21,7 +21,7 @@ from jasper.voice.audio_buffer import AudioBuffer
 from jasper.voice.mic_capture import InputDeviceUnavailable, MicCapture
 from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.wake_events import WakeEventStore
-from ..cues import AudioCueManager
+from .cues.manager import AudioCueManager
 from jasper.voice.vad import SpeechVAD
 from .config import Config
 from jasper.voice.conversation_history import ConversationStore
