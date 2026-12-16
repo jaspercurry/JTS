@@ -7,7 +7,7 @@
 Discovery browses the ALWAYS-ON `_jasper-control._tcp` mDNS service (advertised
 by deploy/avahi/jasper-control.service), NOT the wake-peering-gated
 `_jasper-peer._udp`, which only exists when JASPER_PEERING=on.
-:mod:`jasper.web.rooms_peers` owns that browse and every cross-speaker control
+:mod:`jasper.multiroom.peers` owns that browse and every cross-speaker control
 call this module fans out.
 
 Room is NOT edited here: the speaker-identity home (/speaker/) owns name and
@@ -36,14 +36,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from ..identity import reader as identity
-from ..control import household_credential
+from ..multiroom import household_credential
 from ..multiroom.airplay_latency import with_airplay_latency_fit
 from ..grouping.config import TRIM_DB_MIN, TRIM_DB_MAX
 from ..multiroom.state import read_grouping_state
 from ..peering import config as peering_config
 from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import locked_transform_env_file
-from . import rooms_peers
+from ..multiroom import peers as rooms_peers
 from ._common import (
     begin_request,
     dispatch_get,

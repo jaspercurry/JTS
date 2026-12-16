@@ -20,7 +20,7 @@ import time
 import uuid
 
 from ..identity import reader as identity
-from ..control import household_credential
+from . import household_credential
 from ..platform.control_client import (
     CONTROL_PORT,
     PEER_RESPONSE_MAX_BYTES,

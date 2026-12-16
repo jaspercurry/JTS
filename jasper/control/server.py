@@ -50,7 +50,7 @@ from jasper.identity.install_profile import (
     install_profile_has_capability,
     read_install_profile,
 )
-from . import household_credential
+from ..multiroom import household_credential
 from . import reboot_record
 from jasper.platform import restart_broker
 from . import state_aggregate as _state_aggregate

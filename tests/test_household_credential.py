@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import stat
 
-from jasper.control import household_credential as hc
+from jasper.multiroom import household_credential as hc
 from tests._web_test_helpers import assert_verify_uses_constant_time_compare
 
 
