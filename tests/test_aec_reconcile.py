@@ -714,6 +714,58 @@ def test_a_chip_fault_with_the_mic_present_degrades_to_the_direct_mic(
     assert disabled and max(disabled) < lines.index(VOICE_RESTART_CMD)
 
 
+def _publish_fails_on(key: str, value: str) -> str:
+    return (
+        "runtime = importlib.import_module('jasper.aec.reconcile.runtime')\n"
+        "real = runtime.Reconcile.publish\n"
+        "def publish(self, updates):\n"
+        f"    if updates.get({key!r}) == {value!r}:\n"
+        "        raise OSError('env write failed')\n"
+        "    real(self, updates)\n"
+        "runtime.Reconcile.publish = publish\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("setup", "voice_mic"),
+    [
+        (_publish_fails_on("JASPER_AEC_CHIP_AEC_ENABLED", "0"), "Array"),
+        # The env file still names the bridge's socket, which nothing feeds:
+        # a started voice would be deaf, so it stays down and the doctor fails it.
+        (_publish_fails_on("JASPER_AEC_CHIP_AEC_ENABLED", "1"), None),
+        (_publish_fails_on("JASPER_MIC_DEVICE", "Array"), None),
+    ],
+    ids=["fallback_legs", "chip_legs", "env_unwritable"],
+)
+def test_a_failed_chip_lane_never_leaves_voice_parked_as_validating(
+    tmp_path: Path, setup: str, voice_mic: str | None,
+) -> None:
+    env_file = _stage(tmp_path, "Array", channels=6)
+    launcher = _package_launcher(tmp_path / "fallback-fails", setup)
+
+    result = _run_reconcile(
+        tmp_path,
+        "--reason",
+        "test",
+        extra_env={
+            "JASPER_MIC_PROFILE_PYTHON": str(launcher),
+            "JASPER_SYSTEMCTL": str(
+                _systemctl_failing(tmp_path, "jasper-aec-bridge.service")
+            ),
+        },
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert [d.get("status") for d in stderr_events(
+        result.stderr, "aec_reconcile.pass"
+    ) if "status" in d] == ["failed"]
+    assert not _marker(tmp_path).exists()
+    lines = _systemctl_log(tmp_path).splitlines()
+    assert (VOICE_RESTART_CMD in lines) is (voice_mic is not None)
+    published = parse_env_file(str(env_file))["JASPER_MIC_DEVICE"]
+    assert published == (voice_mic or "udp:9876")
+
+
 def test_a_killed_init_faults_rather_than_reading_back_the_previous_pass(
     tmp_path: Path,
 ) -> None:
