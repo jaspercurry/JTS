@@ -284,7 +284,7 @@ class Reconcile:
             self.alignment(disposition)
             self.log(f"event=aec_reconcile.chip_aec_fault disposition={disposition} mic={self.aec_mic}")
             self.direct()
-        except Exception:
+        except Exception:  # noqa: BLE001 - re-raised below
             # activate_chip stopped voice under the validating marker. Never end
             # there; start voice only once its env names the mic, not the
             # unfed bridge socket (non-negotiable 6, ADR-0340).
