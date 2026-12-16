@@ -61,10 +61,7 @@ def test_choices_use_registry_and_engine_counts(monkeypatch):
 ], ids=["no arm", "arm", "a person walks it"])
 def test_an_arm_plan_reads_its_arm_and_asks_before_it_starts(monkeypatch, selected, arm, code, asks, reads):
     """The plan answer reads the arm the way the CLI does, for an arm plan only, and
-    once for the page's repeated asks. With no arm the row refuses with the
-    registry's action and names this program's layouts that need no arm; with one,
-    its start first asks that the arm's path is clear and posts no word of its own;
-    a plan a person walks starts at once."""
+    once for the page's repeated asks."""
     from tests.test_correction_crossover_v2_endpoints import _inline_context  # lazy: the endpoint suite is heavy
 
     context = _inline_context()
@@ -222,3 +219,18 @@ def test_page_figures_are_rounded_for_reading():
     figures = r"-?\d+(?:\.\d+)?"
     assert re.findall(figures, lines["saved"] + lines["verification"]) == ["-186.04", "10.62", "0.43"]
     assert re.findall(figures, round_lines({"level_raise_dbfs": -21.345678})[0]) == ["-21.3"]
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_a_graph_restore_failure_is_the_daemons_and_leads_once_no_run_is_live(active, monkeypatch):
+    """Tagged by the status that injects it; with an ended round in the slot it still leads, with its own
+    action and no round nudge."""
+    from jasper.web import correction_capture, correction_crossover_backend, correction_runtime
+
+    monkeypatch.setattr(correction_runtime, "graph_restore_failed", True)
+    monkeypatch.setattr(correction_capture, "live_run_id", lambda: None)
+    monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {
+        "active": active, "setup": {"active": True, "status": "ready"}, "crossover_v2": {}})
+    env, _ = flow.handle_envelope(capture={"status": "complete", "run": {"status": "complete"}})
+    assert (env["next_action"] or {}).get("id") == "restart_session"
+    assert env["nudges"] == []

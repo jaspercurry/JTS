@@ -2,19 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Calendar voice tools — read-only views of a household member's
-Google Calendar.
+"""Calendar voice tools: read-only views of a household member's Google Calendar.
 
-Backed by `jasper.service_state.google_creds.GoogleClients`; each tool resolves the
-model's `account` arg ("" → default registered account, or a named
-member like "brittany"), refreshes that account's OAuth token, builds
-a `calendar` v3 service, and returns a flat dict the model can read
-aloud.
-
-Errors are returned as structured `{ok: false, error: ...}` dicts so
-the model speaks the reason verbatim — no silent failures. Rules in
-jasper.voice.prompt.SYSTEM_INSTRUCTION tell the model when to ask for
-disambiguation vs. just speak the result.
+Errors return ``{ok: false, error}`` dicts so the model speaks the reason.
 """
 from __future__ import annotations
 
@@ -22,11 +12,12 @@ import asyncio
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
-from . import fence_untrusted, tool
+from .registry import tool
+from .untrusted import fence_untrusted
 from .google_errors import api_error, no_account_error, no_credentials_error
 
 if TYPE_CHECKING:
-    from jasper.service_state.google_creds import GoogleClients
+    from jasper.tools.google_creds import GoogleClients
 
 
 # Cap on items per response. Voice output is slow (~3 words/second) and

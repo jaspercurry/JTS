@@ -3,9 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for the jasper-doctor audio domain.
-
-Every assertion pins ``status`` and ``reason`` — never ``detail`` prose
-(ADR-0233 rule 3). ``audio.REASON_*`` is the closed vocabulary.
+See ADR-0233.
 """
 
 import shutil
@@ -20,10 +18,12 @@ import pytest
 
 from jasper.cli.doctor import audio
 from jasper.cli.doctor._evidence import evidence
-from jasper.audio_control.mic_presence import MIC_ABSENT_NO_LOCAL_OR_ACCESSORY, MicPresence
-from jasper.audio_routes.output_hardware import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+from jasper.voice.mic_presence import MIC_ABSENT_NO_LOCAL_OR_ACCESSORY, MicPresence
+from jasper.output.dac import (
+    APPLE_USB_C_DONGLE_ID,
+    DUAL_APPLE_USB_C_DAC_4CH_ID,
+)
+from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
@@ -34,9 +34,9 @@ from jasper.audio_routes.output_hardware import (
 from ._sounddevice_stub import stub_sounddevice
 from .active_speaker_fixtures import mono_output_topology
 from .doctor_test_support import _fresh_cfg, record_active_dac
-from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology_observation import declared_hardware_mismatch
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import save_output_topology
 
 
 def _lsusb_only(stdout: str):
@@ -155,7 +155,7 @@ def test_apple_dongle_check_ok_for_a_partial_record_naming_its_card(monkeypatch)
 
 def test_dual_apple_dongle_check_requires_two_audio_cards(monkeypatch):
     state = OutputHardwareState(
-        profile_id=DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+        profile_id=DUAL_APPLE_USB_C_DAC_4CH_ID,
         profile_label="Dual Apple USB-C DAC 4-channel pair",
         status="partial",
         physical_output_count=4,
@@ -163,7 +163,7 @@ def test_dual_apple_dongle_check_requires_two_audio_cards(monkeypatch):
         child_devices=(
             OutputCardFact(
                 card_id="A",
-                device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+                device_id=APPLE_USB_C_DONGLE_ID,
             ),
         ),
     )
@@ -198,22 +198,22 @@ def _dual_apple_topology():
             "name": "Dual Apple active pair",
             "status": "draft",
             "hardware": {
-                "device_id": DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+                "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
                 "device_label": "Dual Apple USB-C DAC 4-channel pair",
                 "physical_output_count": 4,
                 "child_devices": [
                     {
                         "child_id": "left_dac",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
-                        "serial": "DWH53530FHL2FN3AC",
+                        "serial": "DWH00000000000001",
                         "physical_output_indexes": [0, 1],
                     },
                     {
                         "child_id": "right_dac",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
-                        "serial": "DWH53530FLL2FN3A3",
+                        "serial": "DWH00000000000002",
                         "physical_output_indexes": [2, 3],
                     },
                 ],
@@ -267,7 +267,7 @@ def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
 
     state = OutputHardwareState(
-        profile_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter",
         status="ready",
         physical_output_count=2,
@@ -277,8 +277,8 @@ def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
         child_devices=(
             OutputCardFact(
                 card_id="A",
-                device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
-                serial="DWH53530FHL2FN3AC",
+                device_id=APPLE_USB_C_DONGLE_ID,
+                serial="DWH00000000000001",
             ),
         ),
     )
@@ -311,7 +311,7 @@ def test_active_speaker_hardware_match_checks_dual_apple_child_serials(
             [
                 OutputCardFact(
                     card_id="A",
-                    device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+                    device_id=APPLE_USB_C_DONGLE_ID,
                     serial="WRONGLEFTSERIAL",
                     usb_path="usb1/1-2",
                     busnum="1",
@@ -320,7 +320,7 @@ def test_active_speaker_hardware_match_checks_dual_apple_child_serials(
                 ),
                 OutputCardFact(
                     card_id="A_1",
-                    device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+                    device_id=APPLE_USB_C_DONGLE_ID,
                     serial="WRONGRIGHTSERIAL",
                     usb_path="usb1/1-1",
                     busnum="1",
@@ -429,7 +429,7 @@ def test_output_hardware_stray_apple_dongle_ok_cases(case):
             _I2S_STATE, status="partial", profile_id="unknown", apple_dac_count=3
         ),
         "active_apple_profile": replace(
-            _I2S_STATE, profile_id=APPLE_USB_C_DONGLE_DEVICE_ID, apple_dac_count=1
+            _I2S_STATE, profile_id=APPLE_USB_C_DONGLE_ID, apple_dac_count=1
         ),
     }
     evidence.seed("output_hardware_state", states[case])
@@ -519,8 +519,6 @@ def test_check_arecord_l_does_not_match_wrong_card():
             "card 7: LoopbackAEC [Loopback], device 1: Loopback PCM\n",
             "ok", "",
         ),
-        # The shorthand points at a card/device that is gone: the most common
-        # cause is the bridge having moved to UDP with JASPER_MIC_DEVICE stale.
         (
             "card 0: dongle [USB Audio], device 0: USB Audio\n",
             "fail", audio.REASON_MIC_CARD_ABSENT,
@@ -597,7 +595,7 @@ def test_check_mic_capture_fails_hard_when_daemon_inactive(monkeypatch):
 def _sync_mode_state(*syncs):
     """An OutputHardwareState with one Apple playback child per sync tag."""
     return OutputHardwareState(
-        profile_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter",
         status="ready",
         physical_output_count=2,
@@ -605,7 +603,7 @@ def _sync_mode_state(*syncs):
         child_devices=tuple(
             OutputCardFact(
                 card_id=f"A{i or ''}",
-                device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+                device_id=APPLE_USB_C_DONGLE_ID,
                 endpoint_sync=tag,
                 has_playback=True,
             )
@@ -695,7 +693,7 @@ def test_check_dac_usb_sync_mode_verdicts(monkeypatch, state, status, reason):
 #
 # A confirmed-absent microphone must yield exactly one yellow `microphone`
 # headline and zero red failures: the downstream `mic ALSA card` and
-# `mic capture` checks defer to jasper.audio_control.mic_presence instead of independently
+# `mic capture` checks defer to jasper.voice.mic_presence instead of independently
 # re-probing ALSA and contradicting it. The reader itself is covered
 # hardware-free in tests/test_mic_presence.py.
 
@@ -833,12 +831,12 @@ def test_recorded_silence_stays_a_failure_even_with_an_accessory(
             return types.SimpleNamespace(max=lambda: 0)
 
     stub_sounddevice(monkeypatch, _FakeSd)
-    # `check_mic_capture` imports `jasper.runtime.mic_capture` unconditionally before the
+    # `check_mic_capture` imports `jasper.voice.mic_capture` unconditionally before the
     # code this test targets; that import chain needs real `numpy.lib`. Force
     # it to happen now, before the stub below replaces `sys.modules["numpy"]`
     # — otherwise this test only passes when an earlier test in the file
     # happened to import it first.
-    import jasper.runtime.mic_capture  # noqa: F401
+    import jasper.voice.mic_capture  # noqa: F401
 
     monkeypatch.setitem(sys.modules, "numpy", _FakeNp)
     result = audio.check_mic_capture(_CFG)
@@ -890,9 +888,9 @@ def _drive_capture_open_failure_site(monkeypatch: pytest.MonkeyPatch):
     stub_sounddevice(monkeypatch, _FakeSd)
     # See the matching comment in
     # test_recorded_silence_stays_a_failure_even_with_an_accessory: prime the
-    # real `jasper.runtime.mic_capture` import (needs `numpy.lib`) before the stub below
+    # real `jasper.voice.mic_capture` import (needs `numpy.lib`) before the stub below
     # replaces `sys.modules["numpy"]`, so this test doesn't depend on test order.
-    import jasper.runtime.mic_capture  # noqa: F401
+    import jasper.voice.mic_capture  # noqa: F401
 
     monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace())
     return audio.check_mic_capture(_CFG)

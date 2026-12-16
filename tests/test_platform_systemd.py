@@ -77,22 +77,6 @@ def test_adopt_returns_sockets_for_matching_pid(
         listener.close()
 
 
-def test_make_http_server_from_int_port() -> None:
-    """Legacy bind path: int port creates a server on 127.0.0.1."""
-
-    class _H(BaseHTTPRequestHandler):
-        def log_message(self, *a, **kw) -> None:
-            pass
-
-    srv = _systemd.make_http_server(0, _H)  # port 0 = ephemeral
-    try:
-        host, port = srv.server_address
-        assert host == "127.0.0.1"
-        assert port > 0
-    finally:
-        srv.server_close()
-
-
 def test_make_http_server_from_tuple() -> None:
     """Explicit (host, port) tuple respected — for non-loopback binds."""
 
@@ -172,7 +156,7 @@ def test_idle_tracker_bump_resets_timer() -> None:
     """bump() resets last-request time; with short threshold + bumps,
     process never exits."""
     tracker = _systemd.IdleShutdownTracker(
-        idle_threshold_sec=10.0, watchdog_period_sec=0.05,
+        idle_threshold_sec=10.0, poll_sec=0.05,
     )
     tracker.start()
     try:
@@ -253,18 +237,7 @@ def test_long_inflight_request_cannot_trigger_idle_exit() -> None:
 
 
 def test_hold_defers_the_idle_exit_while_background_work_runs() -> None:
-    """A hold keeps the process alive across work that serves no request.
-
-    The 2026-07-29 JTS3 incident (issue #1854): correction-web's browser capture
-    measurement session runs on background workers and its mid-session traffic
-    is all OUTBOUND to the capture, so the tracker saw zero inbound requests for
-    600 s and `os._exit(0)`'d 5 s after the verify capture arrived. The hold is
-    what makes "idle" mean abandoned again.
-
-    Also pins the one-busy-counter design: a hold takes the SAME
-    ``_active_requests`` an in-flight request takes, so ``_idle_status`` has
-    exactly one input to consult and cannot disagree with itself.
-    """
+    """A hold keeps the process alive across work that serves no request."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     with tracker.hold("measurement-session"):
@@ -278,11 +251,7 @@ def test_hold_defers_the_idle_exit_while_background_work_runs() -> None:
 
 
 def test_releasing_a_hold_re_arms_the_ordinary_idle_exit() -> None:
-    """Release restores normal expiry AND begins a fresh idle interval.
-
-    The fresh interval is the same courtesy a finished request gets: a session
-    that just ended is not retroactively idle for however long it ran.
-    """
+    """Release restores normal expiry AND begins a fresh idle interval."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     with tracker.hold("measurement-session"):
         with tracker._lock:
@@ -304,12 +273,7 @@ def test_releasing_a_hold_re_arms_the_ordinary_idle_exit() -> None:
 
 
 def test_hold_is_released_when_the_body_raises() -> None:
-    """A failing session must not leave the wizard immortal.
-
-    Every terminal path of the correction runner is an exception path (user
-    stop, capture timeout, begin-refused, the catch-all cleanup arm), so a hold
-    that only released on success would leak on the common cases.
-    """
+    """A failing session must not leave the wizard immortal."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     with pytest.raises(RuntimeError, match="capture died"):
@@ -325,13 +289,7 @@ def test_hold_is_released_when_the_body_raises() -> None:
 
 
 def test_concurrent_holds_expire_only_after_the_last_release() -> None:
-    """Holds nest: two overlapping background lifetimes.
-
-    Labelled for the v2 session and its auto-apply worker when written; that
-    worker is gone with auto-apply (two-stage PR-T3), so read the labels as a
-    representative PAIR of overlapping holds rather than as a live pairing —
-    what the tracker must get right (nesting, not double-releasing) is
-    unchanged and is what this exercises."""
+    """Holds nest: two overlapping background lifetimes."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     with tracker.hold("session"):
@@ -358,11 +316,6 @@ def test_concurrent_holds_expire_only_after_the_last_release() -> None:
 def test_a_hold_may_be_taken_on_one_thread_and_released_on_another() -> None:
     """The gap-free pattern for a worker thread: acquire BEFORE ``start()``,
     release in the worker's own ``finally``.
-
-    ``build_v2_run_and_consume``'s auto-apply worker depended on this before
-    PR-T3 deleted it, and #1860's level-ramp holds depend on it now — a thread
-    scheduled but not yet started, while the session runner drops its own hold,
-    is exactly the window that would let the process exit mid-apply.
     """
     import contextlib
 
@@ -394,19 +347,7 @@ def test_a_hold_may_be_taken_on_one_thread_and_released_on_another() -> None:
 
 
 def test_the_leak_bound_keeps_its_margin_over_the_longest_legitimate_hold() -> None:
-    """Contract: HOLD_LEAK_WARN_AFTER_SEC >= 2x the longest session a wizard sizes for.
-
-    ``_systemd`` is shared by seven wizards and deliberately does NOT import
-    the correction session model at runtime, so its bound is a literal derived
-    by hand from ``session_volume_plan.MAX_WALL_CLOCK_CEILING_S`` — the hard cap
-    on ``crossover_v2.capture_plan.wall_clock_ceiling_s``. A test may import
-    freely, so the relationship is pinned here instead of drifting silently.
-
-    If this fails, the ceiling grew and the margin eroded. RAISE THE BOUND
-    deliberately — do not relax the assertion. A leak alarm that fires on a
-    legitimate commission is worse than no alarm at all, which is the whole
-    reason the bound is 2x rather than snug (see the constant's own comment).
-    """
+    """Contract: HOLD_LEAK_WARN_AFTER_SEC >= 2x the longest session a wizard sizes for."""
     from jasper.active_speaker import session_volume_plan
 
     assert _systemd.HOLD_LEAK_WARN_AFTER_SEC >= (
@@ -418,12 +359,7 @@ def test_the_leak_bound_keeps_its_margin_over_the_longest_legitimate_hold() -> N
 
 
 def test_no_hold_holds_nothing_and_matches_the_real_seam() -> None:
-    """The explicit opt-out: same signature as ``hold``, no effect on the exit.
-
-    Call sites choose between the two, so they must be interchangeable — and
-    ``no_hold`` must genuinely not defer anything, or an opt-out would quietly
-    become the immortality bug it exists to avoid.
-    """
+    """The explicit opt-out: same signature as ``hold``, no effect on the exit."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     with tracker._lock:
         tracker._last_request = time.monotonic() - 600
@@ -444,15 +380,7 @@ def test_no_hold_holds_nothing_and_matches_the_real_seam() -> None:
 def test_two_holds_under_one_label_survive_until_the_last_release(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Sessions can overlap under one label, so the label is refcounted.
-
-    Production-reachable: ``_run_capture``'s runner frees the capture slot
-    (`_set_capture_slot({"status": "complete"})`) BEFORE its ``finally``
-    releases the hold, so the next session's POST can claim the slot and take a
-    second hold under the same ``capture:<kind>`` label while the first is still
-    unwinding. If release popped the label outright, the deferred-exit line
-    would report `holds: none` while a hold was demonstrably outstanding.
-    """
+    """Sessions can overlap under one label, so the label is refcounted."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     log = logging.getLogger("jasper.platform.systemd")
 
@@ -480,16 +408,7 @@ def test_two_holds_under_one_label_survive_until_the_last_release(
 def test_a_long_busy_stretch_escalates_the_deferred_line_to_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A hold outstanding past the leak bound is a WARNING, not routine INFO.
-
-    Pre-#1854 the 600 s `os._exit(0)` accidentally reaped a WEDGED background
-    worker. It no longer does — a wedged CamillaDSP apply now pins the hold, so
-    the process never idle-exits. Nothing here reaps it (see the constant's
-    comment); what
-    changes is that the state stops looking like routine progress in the
-    journal. The bound is sized so no legitimate session reaches it — a line
-    that cried wolf on every Full-tier commission would be worse than none.
-    """
+    """A hold outstanding past the leak bound is a WARNING, not routine INFO."""
     log = logging.getLogger("jasper.platform.systemd")
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     monkeypatch.setattr(_systemd, "HOLD_LEAK_WARN_AFTER_SEC", 30.0)
@@ -538,13 +457,7 @@ def test_a_long_busy_stretch_escalates_the_deferred_line_to_warning(
 
 
 def test_busy_stretch_spans_requests_and_holds_without_a_gap() -> None:
-    """One stretch, one epoch: overlapping tokens never restart the clock.
-
-    The escalation asks "has this process been unable to go idle for too long",
-    which is a property of the busy counter, not of any single label — so a
-    request handing off to a hold (exactly what starting a capture session does)
-    must not look like a fresh stretch.
-    """
+    """One stretch, one epoch: overlapping tokens never restart the clock."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     tracker.request_started()
@@ -563,23 +476,20 @@ def test_busy_stretch_spans_requests_and_holds_without_a_gap() -> None:
 def test_deferred_idle_exit_is_logged_and_rate_limited(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A held-open idle exit is visible, but costs at most one line per window.
-
-    A leaked hold silently forfeits the ~10-30 MB Pss the idle exit returns on
-    a 1 GB Pi, so it must be reported; the poll runs every ~15 s, so it must be
-    rate-limited or a legitimate 20-minute session would spam the journal.
-    """
+    """A held-open idle exit is visible, but costs at most one line per window."""
     tracker = _systemd.IdleShutdownTracker(
-        idle_threshold_sec=0.0, watchdog_period_sec=0.001,
+        idle_threshold_sec=0.0, poll_sec=0.001,
     )
     polls: list[int] = []
+    idle_status = tracker._idle_status
 
-    def _tick() -> None:
+    def _tick() -> tuple[bool, float, int]:
         polls.append(1)
         if len(polls) >= 3:
             tracker.stop()
+        return idle_status()
 
-    monkeypatch.setattr(_systemd, "notify_watchdog", _tick)
+    monkeypatch.setattr(tracker, "_idle_status", _tick)
     monkeypatch.setattr(
         _systemd.os,
         "_exit",
@@ -616,11 +526,8 @@ def test_idle_exit_notifies_stopping_then_exits(
     class _Exit(Exception):
         pass
 
-    events: list[str] = []
-    monkeypatch.setattr(_systemd, "notify_watchdog", lambda: None)
-    monkeypatch.setattr(
-        _systemd, "notify_stopping", lambda: events.append("stopping")
-    )
+    sent: list[str] = []
+    monkeypatch.setattr(_systemd, "_notify", sent.append)
     monkeypatch.setattr(
         _systemd.os,
         "_exit",
@@ -629,11 +536,12 @@ def test_idle_exit_notifies_stopping_then_exits(
 
     tracker = _systemd.IdleShutdownTracker(
         idle_threshold_sec=0.0,
-        watchdog_period_sec=0.001,
+        poll_sec=0.001,
     )
     with pytest.raises(_Exit):
         tracker._run()
-    assert events == ["stopping"]
+    # No WATCHDOG=1: the web units have no WatchdogSec= (ADR-0487 decision 5).
+    assert sent == ["STOPPING=1"]
 
 
 def test_notify_with_no_socket_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -648,12 +556,7 @@ def test_notify_with_no_socket_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_notify_writes_datagram_to_socket() -> None:
     """When NOTIFY_SOCKET points to a unix datagram socket, messages
-    actually land there. Receiver socket must be created first.
-
-    AF_UNIX path is bounded to ~104 chars on macOS / 108 on Linux, so
-    pytest's tmp_path (which lives deep under /private/var/folders/...)
-    can blow that out. Use the abstract namespace where available
-    (Linux), else a short /tmp filename. Skip if neither works."""
+    actually land there. Receiver socket must be created first."""
     import tempfile
     import uuid
 
@@ -700,12 +603,7 @@ def _listener() -> socket.socket:
 
 
 def test_drain_ends_a_connection_on_an_unserved_port() -> None:
-    """A connect to a drained listener ends at once and leaves no backlog.
-
-    Both halves matter: the client seeing EOF is what lets nginx answer 502
-    instead of waiting out proxy_read_timeout, and the empty backlog is what
-    stops systemd re-triggering the unit the moment it idle-exits.
-    """
+    """A connect to a drained listener ends at once and leaves no backlog."""
     listener = _listener()
     port = listener.getsockname()[1]
     try:
@@ -740,20 +638,20 @@ def test_drain_is_a_noop_without_unserved_listeners() -> None:
 def test_main_drains_exactly_the_ports_no_granted_wizard_claimed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """main() hands the drain every inherited fd its granted specs skipped.
-
-    Pins the selection, not the mechanism: with inherited sockets covering
-    both a granted and an ungranted wizard, only the ungranted one is drained.
-    """
+    """main() hands the drain every inherited fd its granted specs skipped."""
     import dataclasses
 
-    from jasper.audio_control import volume_process
+    from jasper.volume import volume_process
     from jasper.web import __main__ as web_main
 
     served, unserved = _listener(), _listener()
     drained: list[list[socket.socket]] = []
+    # getsockname() is how main() maps an fd to a wizard, so point the spec at
+    # the fake listener's real port.
     granted = dataclasses.replace(
-        web_main.WIZARD_SPECS[0], make_server=lambda target: _FakeServer(),
+        web_main.WIZARD_SPECS[0],
+        port=served.getsockname()[1],
+        make_server=lambda target: _FakeServer(),
     )
 
     monkeypatch.setattr(
@@ -776,9 +674,6 @@ def test_main_drains_exactly_the_ports_no_granted_wizard_claimed(
     monkeypatch.setattr(
         web_main._systemd.IdleShutdownTracker, "start", lambda self: None,
     )
-    # getsockname() is how main() maps an fd to a wizard, so point the spec at
-    # the fake listener's real port through the env override it already honours.
-    monkeypatch.setenv(granted.env_var, str(served.getsockname()[1]))
 
     try:
         assert web_main.main() == 0

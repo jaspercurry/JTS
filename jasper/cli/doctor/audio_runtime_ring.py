@@ -17,12 +17,12 @@ import subprocess
 import time
 from typing import Any
 
-from jasper.audio_control import ring_assets
-from jasper.dsp_control import ring_conf
-from jasper.platform import ring_header
-from ...audio_hardware.dac import latency_floor_for
-from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
-from jasper.audio_routes.output_hardware import active_dac_profile_id
+from jasper.route import ring_assets
+from jasper.fanin import ring_conf
+from jasper.fanin import ring_header
+from ...output.dac import latency_floor_for
+from jasper.fanin.coupling import RING_SLOT_FRAMES
+from jasper.output.classify import active_dac_profile_id
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, PROBE_FRAMES, run
@@ -76,7 +76,6 @@ REASON_RING_READER_STALLED = "ring_reader_stalled"
 REASON_RING_READER_NO_LIVE_RING = "ring_reader_no_live_ring"
 REASON_RING_READER_STALL_DROPS = "ring_reader_stall_drops"
 
-REASON_RING_GEOMETRY_MODULES_UNAVAILABLE = "ring_geometry_modules_unavailable"
 REASON_RING_SLOTS_ENV_INVALID = "ring_slots_env_invalid"
 REASON_RING_CONF_SLOTS_INDETERMINATE = "ring_conf_slots_indeterminate"
 REASON_RING_SLOTS_ENV_CONF_MISMATCH = "ring_slots_env_conf_mismatch"
@@ -84,7 +83,6 @@ REASON_RING_HEADER_ABSENT = "ring_header_absent"
 REASON_RING_HEADER_CONF_MISMATCH = "ring_header_conf_mismatch"
 
 REASON_RING_FLOOR_NO_ACTIVE_DAC = "ring_floor_no_active_dac"
-REASON_RING_FLOOR_NOT_RENDERABLE = "ring_floor_not_renderable"
 REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE = "ring_floor_conf_period_indeterminate"
 REASON_RING_FLOOR_UNRENDERED = "ring_floor_unrendered"
 REASON_RING_FLOOR_RENDERED = "ring_floor_rendered"
@@ -117,7 +115,7 @@ def _jts_ring_probe_wire(pcm: str) -> tuple[int, str] | None:
     block, or a torn declaration — nothing safe to ask ALSA for).
 
     From the conf.d block itself, NOT from
-    :func:`~jasper.dsp_control.fanin_coupling.resolve_ring_wire`: the ioplug advertises
+    :func:`~jasper.route.ring_wire.resolve_ring_wire`: the ioplug advertises
     exactly what the file on disk declares as its hw_params constraint, and conf
     rendering and ring coupling are independently gated, so a box can carry a
     per-box-rendered conf.d while sitting coupling-inert (or the reverse). An
@@ -230,7 +228,7 @@ def _crossed_transport_pair(label: str, reason: str, stranded: str) -> CheckResu
     held for the whole pass, so a held lock is the pass itself saying it is
     between rungs.
     """
-    from jasper.fanin.coupling_reconcile import reconcile_in_progress
+    from jasper.route.coupling import reconcile_in_progress
 
     remedy = (
         "Converge the pair: sudo /opt/jasper/.venv/bin/"
@@ -283,9 +281,9 @@ def check_content_transport_coherence() -> CheckResult:
     legitimately reads crossed; :func:`_crossed_transport_pair` tells that
     window from a wedge by the reconcile entry lock.
     """
-    from jasper.audio_control.audio_runtime_plan import output_endpoint_evidence_from_statefiles
+    from jasper.route.observe import output_endpoint_evidence_from_statefiles
     from jasper.platform.paths import crossover_statefile
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
         OUTPUTD_RING_PATH_ENV_VAR,
         RING_ACTIVE_PLAYBACK_DEVICE,
@@ -403,12 +401,12 @@ def check_content_transport_coherence() -> CheckResult:
     )
 
 
-@doctor_check(exclusive_group="audio-probe")
+@doctor_check(exclusive_group="audio-probe", probe=True)
 def check_ring_platform_assets() -> CheckResult:
     """Verify the jts_ring transport platform assets are present.
 
     Three assets: the compiled ioplug .so, the conf.d PCM definitions
-    (jasper.dsp_control.ring_conf.RING_CONF_PCMS), and the /dev/shm/jts-ring directory.
+    (jasper.fanin.ring_conf.RING_CONF_PCMS), and the /dev/shm/jts-ring directory.
     Since ADR-0100 they are load-bearing on every box.
 
     Statuses:
@@ -486,7 +484,7 @@ def check_ring_platform_assets() -> CheckResult:
 def _resolved_ring_wire():
     """The ring wire an arm would render, or None when evidence is unavailable."""
     try:
-        from jasper.dsp_control.fanin_coupling import resolve_ring_wire
+        from jasper.route.ring_wire import resolve_ring_wire
 
         wire = resolve_ring_wire(evidence.saved_topology_for_wire())
     except (ImportError, OSError):
@@ -769,7 +767,7 @@ def check_ring_reader_stall() -> CheckResult:
     is STALE. Not ``read_seq``-flat — the writer advances ``read_seq`` on the
     absent reader's behalf at demotion, so a ``read_seq`` clause goes false
     exactly when the drops begin. See
-    :class:`jasper.platform.ring_header.RingStallVerdict`.
+    :class:`jasper.fanin.ring_header.RingStallVerdict`.
 
     Judges every ring below and reports per-ring so an operator knows which
     daemon to look at. ``present=False`` keeps absent/idle rings silent, which
@@ -798,8 +796,8 @@ def check_ring_reader_stall() -> CheckResult:
         daemon to check. WARN not FAIL: the ring self-recovers the instant the
         reader resumes, and the household's remedy is the same either way.
     """
-    from jasper.multiroom.grouping_ring import GROUPING_RING_FILE
-    from jasper.audio_control.ring_assets import (
+    from jasper.route.grouping_ring import GROUPING_RING_FILE
+    from jasper.route.ring_assets import (
         RING_A_PROGRAM_FILE,
         RING_ACTIVE_CONTENT_FILE,
         RING_B_CONTENT_FILE,
@@ -898,16 +896,8 @@ def check_ring_geometry_coherence() -> CheckResult:
     start creates it coherently.
     """
     label = "ring geometry"
-    try:
-        from jasper.fanin.ring_readiness import resolve_effective_fanin_ring_slots
-        from jasper.dsp_control.fanin_coupling import RING_SLOTS_ENV_VAR
-    except ImportError as e:  # pragma: no cover - always importable in prod
-        return CheckResult(
-            label,
-            "skipped",
-            f"ring modules unavailable: {e}",
-            reason=REASON_RING_GEOMETRY_MODULES_UNAVAILABLE,
-        )
+    from jasper.route.ring_readiness import resolve_effective_fanin_ring_slots
+    from jasper.fanin.coupling import RING_SLOTS_ENV_VAR
 
     # Axis 1: fan-in's resolved env slot count (fail-loud on a bad value).
     # Off the per-run memo instead of re-opening fanin.env (ADR-0233 rule 4).
@@ -987,48 +977,23 @@ def check_ring_geometry_coherence() -> CheckResult:
 
 @doctor_check()
 def check_ring_conf_floor_render() -> CheckResult:
-    """Verify the ring conf.d slot period matches the active DAC's declared floor.
+    """Verify a floor-rendered ring conf.d declares the ring slot as its period.
 
-    The ring slot IS one outputd DAC period, so a box whose DAC declares a
-    :class:`~jasper.audio_hardware.dac.LatencyFloor` has its conf.d
-    ``period_frames`` RENDERED from that floor by
-    ``jasper-audio-hardware-reconcile``. The floor is read from the DAC registry
-    (``latency_floor_for``), the period from the conf.d file itself.
+    ``jasper-audio-hardware-reconcile`` renders the conf.d wire only for a DAC
+    that declares a :class:`~jasper.output.dac.LatencyFloor`; the period
+    it converges to is ``RING_SLOT_FRAMES``, which is also outputd's period.
 
     Statuses:
       skipped — no registered DAC active in the reconciler's record, so
-              there is no declared floor to read.
-      ok    — a declared floor that is not ``RING_SLOT_FRAMES`` (a product
-              boundary, not drift — see below); or the conf.d already
-              declares the floor's period.
-      warn  — a renderable floor the conf.d has NOT been rendered to, or an
-              indeterminate conf.d period. Never fail: an unrendered conf.d
-              is inert until something arms shm_ring against it.
+              there is no declared floor and nothing is rendered.
+      ok    — the conf.d declares ``RING_SLOT_FRAMES``.
+      warn  — the conf.d period is not the slot, or indeterminate. Never fail:
+              an unrendered conf.d is inert until something arms shm_ring.
 
-    An ``ok`` that leaves shm_ring's floor-optimal period unreached SAYS WHY
-    (issue #2294).
-
-    WHAT THOSE BRANCHES MAY AND MAY NOT CLAIM. They read the DECLARED floor,
-    which is not outputd's RESOLVED period: the two diverge through
-    ``JASPER_OUTPUTD_PERIOD_FRAMES`` in ``/etc/jasper/jasper.env``, which
-    outranks the reconciler's floor-derived value, so an unrendered box CAN ring.
-    They may therefore say what is not RENDERED and name both routes to a ring;
-    they must not say the ring is unavailable. Nothing preflights the
-    conf.d/resolved-period divergence — it surfaces as outputd's hard ioplug
-    ``open()`` error at attach.
-
-    THE FLOOR IS NOT THE ONLY REASON. A ROLEFUL (active-crossover) box rings on
-    the ACTIVE ring, which the unattended pass arms only for a box already
-    carrying a proven graph (``ring_roleful_unattended_ready``). So on such a box
-    a green period line means "the conf.d is ready", NOT "this box will ring",
-    and every OK branch carries the rolefulness sentence. The WARN branches do
-    not: each is a concrete render failure with one remedy.
-
-    The product boundary: Ring A's slot size is fan-in's COMPILE-TIME
-    ``RING_SLOT_FRAMES`` (``rust/jasper-ring/src/layout.rs``, no env override),
-    so only a floor that EQUALS it is renderable. A DAC declaring any other floor
-    never gets a rendered conf.d, and its outputd period/buffer geometry still
-    applies through ``outputd.env``. Known limit, issue #2147, so ok not warn.
+    A ROLEFUL (active-crossover) box rings on the ACTIVE ring, which the
+    unattended pass arms only for a box already carrying a proven graph
+    (``ring_roleful_unattended_ready``), so the OK branch carries the
+    rolefulness sentence there.
     """
     label = "ring conf floor"
     dac_id = active_dac_profile_id()
@@ -1060,49 +1025,31 @@ def check_ring_conf_floor_render() -> CheckResult:
         if requires_roleful_graph()
         else ""
     )
-    if floor.outputd_period_frames != RING_SLOT_FRAMES:
-        return CheckResult(
-            label,
-            "ok",
-            f"{dac_id} declares outputd period "
-            f"{floor.outputd_period_frames} != the fixed ring transport slot "
-            f"{RING_SLOT_FRAMES}, so its conf.d is deliberately not rendered "
-            "until issue #2147 makes the ring slot floor-derived. shm_ring "
-            f"needs outputd's RESOLVED period to be {RING_SLOT_FRAMES}, which "
-            "on this DAC only an operator JASPER_OUTPUTD_PERIOD_FRAMES in "
-            "/etc/jasper/jasper.env can produce; absent that override, this "
-            "DAC's own floor still governs outputd's period/buffer geometry."
-            + roleful_note,
-            reason=REASON_RING_FLOOR_NOT_RENDERABLE,
-        )
     conf_period = ring_conf.ring_conf_period_frames(_JTS_RING_CONF_D)
     if conf_period is None:
         return CheckResult(
             label,
             "warn",
-            f"{dac_id} declares outputd_period_frames="
-            f"{floor.outputd_period_frames} but {_JTS_RING_CONF_D} has no single "
+            f"{_JTS_RING_CONF_D} has no single "
             "period_frames (absent or torn); the ring slot geometry is "
             "indeterminate — redeploy (bash scripts/deploy-to-pi.sh) to "
             "reinstall it.",
             reason=REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE,
         )
-    if conf_period != floor.outputd_period_frames:
+    if conf_period != RING_SLOT_FRAMES:
         return CheckResult(
             label,
             "warn",
-            f"{_JTS_RING_CONF_D} pins period_frames={conf_period} but {dac_id} "
-            f"declares a latency floor of {floor.outputd_period_frames}; the ring "
-            "slot is one outputd DAC period, so shm_ring cannot arm against this "
+            f"{_JTS_RING_CONF_D} pins period_frames={conf_period}, not the ring "
+            f"slot {RING_SLOT_FRAMES}, so shm_ring cannot arm against this "
             "conf.d. Run: sudo systemctl start "
-            "jasper-audio-hardware-reconcile.service (it renders the conf.d from "
-            "the declared floor).",
+            "jasper-audio-hardware-reconcile.service (it renders the conf.d).",
             reason=REASON_RING_FLOOR_UNRENDERED,
         )
     return CheckResult(
         label,
         "ok",
-        f"period_frames={conf_period} matches {dac_id}'s declared latency floor"
+        f"period_frames={conf_period} is the ring slot ({dac_id})"
         + roleful_note,
         reason=REASON_RING_FLOOR_RENDERED,
     )

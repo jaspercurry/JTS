@@ -13,9 +13,9 @@ from typing import Any, AsyncIterator, Callable, Mapping, cast
 
 from jasper.platform.log_event import log_event
 from jasper.audio_measurement.wired_capture import WiredSplMonitor
-from jasper.dsp_control.dsp_apply import dsp_writer_lock
-from jasper.audio_resources.volume_owner import volume_owner
-from jasper.voice.input_presence import voice_parked_no_mic
+from jasper.camilla.apply import dsp_writer_lock
+from jasper.camilla.volume_owner import volume_owner
+from jasper.mics.input_presence import voice_parked_no_mic
 
 from ..candidate_bank import CandidateBankRefusal, find_banked_candidate
 from ..design_draft import load_design_draft
@@ -84,7 +84,7 @@ async def isolation_hold(
     volume_state_path: str | Path | None = None,
     wall_clock_ceiling_s: float | None = None, plan: Any = None,
 ) -> AsyncIterator[IsolationHold]:
-    from jasper.runtime.measurement_window import measurement_window  # lazy: coordinator boundary
+    from jasper.measurement_window.window import measurement_window  # lazy: coordinator boundary
     from ..session_volume_plan import (  # lazy: live plan binding
         DEFAULT_SESSION_VOLUME_STATE_PATH, SessionVolumePlan, live_measurement_session,
     )
@@ -103,7 +103,7 @@ async def isolation_hold(
     # write like any other.
     # Where jasper-voice runs, a voice pause the window cannot hold, at entry or on
     # renewal, ends the run into the restore below (#5925, comment 5921678274).
-    async with measurement_window(require_voice_pause=not voice_parked_no_mic()):
+    async with measurement_window(skip_voice_pause=voice_parked_no_mic()):
         await plan.enforce_ceiling(volume_door)
         body_error: BaseException | None = None
         try:
@@ -154,14 +154,13 @@ async def level_window(
         body_error = raised
         raise
     finally:
-        # ``plan.open`` is INSIDE this guard: it persists its durable
-        # ``active`` intent before the first volume mutation, so a
-        # cancellation landing in that gap would otherwise leave a record no
-        # later process drains, and every operator door would read a live
-        # measurement for the whole wall-clock ceiling. A ``finally`` on a
-        # flag rather than an ``except``, because a ``CancelledError`` is not
-        # an ``Exception``. SHIELDED: a cancel inside the give-back would
-        # strand the fader at measurement level with nothing latched.
+        # ``plan.open`` is INSIDE this guard: it persists its durable ``active``
+        # intent before the first volume mutation, so a cancellation in that gap
+        # would leave a record no later process drains, and every operator door
+        # would read a live measurement for the whole wall-clock ceiling. A
+        # ``finally`` on a flag, not an ``except``, because ``CancelledError``
+        # is not an ``Exception``. SHIELDED: a cancel inside the give-back would
+        # strand the fader at measurement level.
         try:
             result = await resilient_restore(_give_back(
                 claim, plan, hold.volume_door,
@@ -250,18 +249,19 @@ def bind_measurement_graph(
     from ..candidate_parts import candidate_from_design_draft  # lazy: candidate parts imports baseline compilation
 
     def emit_scoped(scope: str, candidate_id: str, branch_channels: Mapping[str, int],
-                    cleared_layers: tuple[str, ...] = ()) -> str:
+                    cleared_layers: tuple[str, ...] = (), side: str = "") -> str:
         selected = None
         if scope in CANDIDATE_SCOPES:
             selected = (reference if reference is not None and candidate_id == reference.fingerprint else
                         candidate if candidate is not None else find_banked_candidate(candidate_id).candidate)
-        # A take plays nothing into an output its graph keeps muted for good (#6113).
+        # A take plays nothing into an output its graph keeps muted for good.
         return park_muted_outputs(compile_tuning_graph(
             profile,
             scope=cast(TuningGraphScope, scope),
             candidate=selected,
             branch_channels=branch_channels,
             cleared_layers=cleared_layers,
+            side=side,
         ))
 
     try:

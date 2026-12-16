@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared test doubles for jasper.audio_control.volume_coordinator's tests.
-
-Every double sits at a public boundary, so a test reads the same when the
-coordinator's internals move: a CamillaDSP fake whose settings stand in for
-each way the real controller answers, a renderer backend fake, the recorder
-patched onto ``volume_push_sources``' two push functions, jasper-control's
-measurement hold, the coordinator builders, and the minimal pycamilladsp client
-that runs a REAL ``CamillaController``. Consumed by name by the volume tests.
-"""
+"""Shared test doubles for jasper.volume.volume_coordinator's tests."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -18,12 +10,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.audio_control import volume_push_sources as vps_mod
-from jasper.audio_control.camilla import CamillaController, CamillaUnavailable
-from jasper.control import measurement_hold
-from jasper.playback_state.music_sources import Source
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.volume import volume_push_sources as vps_mod
+from jasper.camilla.client import CamillaController, CamillaUnavailable
+from jasper.measurement_window import hold as measurement_hold
+from jasper.local_sources.music_sources import Source
+from jasper.volume.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_persistence import VolumePersistence
 
 _REAL_PUSHES = (vps_mod.push_spotify_volume, vps_mod.push_bluetooth_volume)
 
@@ -102,8 +94,7 @@ class _FakeCamilla:
 
 
 class _FakeBackend:
-    """Renderer answers; an exception as ``active`` is a probe that raises.
-    Mux reports no handoff, so every observer transition applies."""
+    """Renderer answers; an exception as ``active`` is a probe that raises."""
 
     def __init__(
         self,
@@ -123,16 +114,9 @@ class _FakeBackend:
     async def selected_source(self) -> str | None:
         return self._selected
 
-    async def last_handoff(self) -> dict | None:
-        return None
-
 
 class _Pushes:
-    """Every source push, answered through ``volume_push_sources``' own names.
-
-    ``ok`` is each source's answer; ``hook`` is awaited inside each push after
-    it is recorded, so a test can hold a slow cloud or AVRCP write open.
-    """
+    """Every source push, answered through ``volume_push_sources``' own names."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[Source, int]] = []
@@ -203,11 +187,7 @@ def _build(
     mark_user_change: bool = False,
     **kwargs,
 ):
-    """Coordinator over a fresh on-disk record; returns (coord, cam, store).
-
-    ``level`` seeds both the persisted level and the coordinator's view of it,
-    which is what a coordinator that has already served a set looks like.
-    """
+    """Coordinator over a fresh on-disk record; returns (coord, cam, store)."""
     persistence = VolumePersistence(str(tmp_path / "speaker_volume.json"))
     cam = _FakeCamilla(db=db)
     coord = VolumeCoordinator(

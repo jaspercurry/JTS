@@ -2,30 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.active_speaker.flat_spec (flat-linearization plan, S2).
-
-Cross-check style follows tests/test_active_speaker_linearization_envelope.py:
-numeric expectations are derived either from a literal, hand-computed pinned
-constant (for the single case the task explicitly calls "pinned to exact
-values") or from `_hand_power_mean_db` / `_signed_max_deviation` /
-`_rms_deviation` -- independent re-implementations of the module's formulas
-written fresh in this file, never by calling flat_spec's own private
-helpers. The point of the independent re-implementation is to catch a
-regression to the "linear-dB-mean-vs-power-mean trap" this repo has shipped
-at least three times before, not to re-derive the module under test.
-
-Two vocabulary points the assertions lean on throughout:
-
-* `max_deviation_db` is **signed** -- the deviation at the largest-absolute
-  bin, with its sign kept, plus `max_deviation_hz` naming that bin.
-* A band with zero non-excluded bins is **unevaluable** (`evaluable=False`,
-  `within_target=None`, `None` metrics), not an exception and not a pass. Only the
-  reference band still raises, because without a reference level nothing
-  anywhere is computable.
-"""
+"""Tests for jasper.active_speaker.flat_spec (flat-linearization plan, S2)."""
 from __future__ import annotations
 
-import inspect
 import json
 import math
 
@@ -38,10 +17,8 @@ from jasper.active_speaker.flat_spec import (
     REFERENCE_BAND_HZ,
     SPEC_BANDS,
     BandResult,
-    ConvergenceResidual,
     FlatSpecReport,
     evaluate_flat_spec,
-    spec_convergence_residual,
 )
 from jasper.audio_measurement import gating
 from jasper.audio_measurement.spatial_combine import merged_true_intervals
@@ -94,9 +71,6 @@ def _hand_power_mean_db(values_db: list[float]) -> float:
 def _signed_max_deviation(values_db: list[float], reference_db: float) -> float:
     """The **signed** deviation at the largest-absolute bin -- the module's
     ``max_deviation_db`` contract, re-derived here in plain Python.
-
-    Signed rather than absolute because "2.4 dB too loud" and "2.4 dB too
-    quiet" call for opposite corrections; a bare magnitude hides which.
     """
     return max((v - reference_db for v in values_db), key=abs)
 
@@ -130,12 +104,7 @@ def test_reference_two_bin_power_mean_is_pinned_not_linear_average():
     """Two bins at 0 dB and 10 dB, both inside REFERENCE_BAND_HZ, plus one
     filler bin in each of the other two SPEC_BANDS bands so
     evaluate_flat_spec doesn't raise on THEIR zero-bin guard (this test
-    only cares about the reference computation). The correct power-mean
-    reference is 10*log10((10**(0/10) + 10**(10/10)) / 2) = 10*log10(5.5)
-    -- pinned below to an exact literal, NOT the naive linear-dB average
-    of (0 + 10) / 2 = 5.0 dB. This is the exact linear-vs-power-mean trap
-    called out in the module docstring; a regression to linear averaging
-    must fail this assertion loudly.
+    only cares about the reference computation).
     """
     freqs_hz = np.array([1000.0, 1500.0, 4000.0, 10000.0])  # 1000/1500 -> reference band
     spec_smoothed_db = np.array([0.0, 10.0, 0.0, 0.0])
@@ -260,13 +229,6 @@ def test_max_deviation_keeps_the_sign_of_a_dip():
 def test_dip_confined_to_band2_fails_only_that_band():
     """A -3.5 dB dip in the 2-8 kHz band (band2), against that band's
     +/-2.0 dB tolerance -- an unambiguous fail for band2 alone.
-
-    REFERENCE_BAND_HZ is now band1 (250-2000 Hz) alone, so a dip confined to
-    band2 never touches the reference-band bins at all: band1/band3 pass
-    from their own untouched 0 dB bins, with no reference-level shift in
-    play (unlike the pre-#1857-anchor days, when band2 was itself inside
-    the pooled reference and a dip there would shrink its own apparent
-    deviation slightly).
     """
     db = _flat_db(0.0)
     db[6] = -3.5  # 5000 Hz, inside band2 (2000-8000 Hz)
@@ -431,9 +393,6 @@ def test_to_dict_round_trip_stability_keys_and_types():
         # clamps above, but it clamps nothing -- it marks bands.
         "entanglement_floor_hz",
         "entanglement_floor_source",
-        # The frame the bands' gate fields are stated in. Stamped by a reader
-        # holding the round's captures, never by this module.
-        "gate_sweep_frame",
     }
     assert type(d["reference_db"]) is float
     assert type(d["overall_within_target"]) is bool
@@ -454,9 +413,6 @@ def test_to_dict_round_trip_stability_keys_and_types():
     # No entanglement floor supplied.
     assert d["entanglement_floor_hz"] is None
     assert d["entanglement_floor_source"] == gating.ENTANGLEMENT_SOURCE_UNKNOWN
-    # No sweep has read this report, so it carries no frame and no band
-    # carries a gate number -- pinned below beside the band keys.
-    assert d["gate_sweep_frame"] is None
 
     assert isinstance(d["bands"], list)
     assert len(d["bands"]) == len(SPEC_BANDS)
@@ -487,26 +443,7 @@ def test_to_dict_round_trip_stability_keys_and_types():
             # #3495: where inside this band the ROOM, not the window choice,
             # bounds what a gate can separate. Disclosure beside the grade.
             "room_entangled_below_hz",
-            # The gate ladder's read at THIS band's own worst bin -- room or
-            # speaker. Stamped afterwards by a reader holding the round's
-            # captures, so this module always emits them as None.
-            "gate_sensitivity_db",
-            "sigma_growth_ratio",
-            "n_valid_rungs",
-            "gate_sensitivity_note",
-            "gate_sensitivity_detail",
-            # #3564: the ladder's own room/speaker verdict at that same bin,
-            # beside the numbers it was read from.
-            "gate_window_verdict",
-            "gate_window_verdict_reasons",
         }
-        assert band_dict["gate_sensitivity_db"] is None
-        assert band_dict["sigma_growth_ratio"] is None
-        assert band_dict["n_valid_rungs"] is None
-        assert band_dict["gate_sensitivity_note"] is None
-        assert band_dict["gate_sensitivity_detail"] is None
-        assert band_dict["gate_window_verdict"] is None
-        assert band_dict["gate_window_verdict_reasons"] is None
         for key in (
             "f_lo_hz",
             "f_hi_hz",
@@ -546,103 +483,6 @@ def test_to_dict_round_trip_stability_keys_and_types():
     # happens to subclass float so it would NOT be caught here, which is
     # exactly why the `type(...) is float` checks above exist too).
     json.dumps(d)
-
-
-def test_from_dict_round_trips_and_field_count_is_pinned():
-    """The inverse of `to_dict`: `from_dict(report.to_dict()) == report`.
-
-    A caller that persists these reports (issue #2769's round-grading views
-    among them) needs one owner for this round trip rather than a private
-    per-caller rehydration -- the trap that motivated `from_dict` existing at
-    all was two independent copies of this exact logic already living in the
-    repo, each one more chance to drift from `to_dict`'s actual shape.
-
-    Two tripwires, not one: the field COUNT of each dataclass is pinned, so
-    a field added to `BandResult` or `FlatSpecReport` without a matching
-    `to_dict`/`from_dict` update fails this test immediately by count alone;
-    and every field is given a NON-DEFAULT value before the round trip, so a
-    field silently dropped by `to_dict` (and therefore invisible to
-    `from_dict`) produces a report that differs from the original rather
-    than one that happens to match by coincidence of a shared default.
-    """
-    import dataclasses
-
-    assert len(dataclasses.fields(BandResult)) == 24
-    assert len(dataclasses.fields(FlatSpecReport)) == 13
-
-    band = BandResult(
-        f_lo_hz=100.0, f_hi_hz=200.0, tolerance_db=1.5,
-        max_deviation_db=-2.0, max_deviation_hz=150.0, rms_deviation_db=1.0,
-        n_bins=10, n_excluded=1, evaluable=True, within_target=False,
-        level_deviation_db=0.5, max_ripple_db=-1.5, max_ripple_hz=160.0,
-        graded_lo_hz=110.0, graded_hi_hz=190.0, max_at_graded_edge=True,
-        room_entangled_below_hz=150.0,
-        gate_sensitivity_db=-1.25, sigma_growth_ratio=2.4, n_valid_rungs=5,
-        gate_sensitivity_note="short_rung_sigma_is_zero",
-        gate_sensitivity_detail={"reason": "round_no_captures", "round_dir": "/r"},
-        gate_window_verdict="moved",
-        gate_window_verdict_reasons=("sigma_growth", "depth_delta"),
-    )
-    report = FlatSpecReport(
-        reference_db=-20.0, bands=(band,), overall_within_target=False,
-        excluded_intervals=((300.0, 310.0),), best_effort_above_hz=16000.0,
-        smoothing_fraction=6, trusted_floor_hz=142.86,
-        reference_band_hz=(250.0, 8000.0),
-        trusted_ceiling_hz=15000.0,
-        graded_band_hz=(142.86, 15000.0),
-        entanglement_floor_hz=1000.0,
-        entanglement_floor_source=gating.ENTANGLEMENT_SOURCE_DECLARED,
-        gate_sweep_frame={"rungs_ms": [3.0, 20.0], "n_fft": 65536},
-    )
-    assert FlatSpecReport.from_dict(report.to_dict()) == report
-
-    # A report predating the #1857/#2551 optional fields (all five `None` on
-    # BandResult, `trusted_floor_hz=None`, default `reference_band_hz`)
-    # rehydrates to the dataclass's own defaults, not a fabricated value.
-    bare_band = BandResult(
-        f_lo_hz=100.0, f_hi_hz=200.0, tolerance_db=1.5,
-        max_deviation_db=-2.0, max_deviation_hz=150.0, rms_deviation_db=1.0,
-        n_bins=10, n_excluded=1, evaluable=True, within_target=False,
-    )
-    bare_report = FlatSpecReport(
-        reference_db=-20.0, bands=(bare_band,), overall_within_target=False,
-        excluded_intervals=(), best_effort_above_hz=16000.0, smoothing_fraction=3,
-    )
-    assert FlatSpecReport.from_dict(bare_report.to_dict()) == bare_report
-
-
-def test_from_dict_raises_on_a_document_missing_an_original_vintage_field():
-    """The mutation this guards against: an earlier version of ``from_dict``
-    read every field with ``.get()``, so a document missing an
-    original-vintage (#1741) field silently rehydrated a plausible-looking
-    default instead of raising -- ``excluded_intervals`` defaulted to ``()``
-    (reads as "nothing was excluded" when the truth is "the field was
-    lost"), and ``BandResult.within_target`` defaulted to ``None`` (reads as
-    "unevaluable" when the truth is the same). Both must now raise
-    ``KeyError``, not rehydrate.
-    """
-    band = BandResult(
-        f_lo_hz=100.0, f_hi_hz=200.0, tolerance_db=1.5,
-        max_deviation_db=-2.0, max_deviation_hz=150.0, rms_deviation_db=1.0,
-        n_bins=10, n_excluded=1, evaluable=True, within_target=False,
-    )
-    report = FlatSpecReport(
-        reference_db=-20.0, bands=(band,), overall_within_target=False,
-        excluded_intervals=((300.0, 310.0),), best_effort_above_hz=16000.0,
-        smoothing_fraction=3,
-    )
-    raw = report.to_dict()
-    assert "excluded_intervals" in raw  # sanity: the field really is there to remove
-
-    corrupted = dict(raw)
-    del corrupted["excluded_intervals"]
-    with pytest.raises(KeyError, match="excluded_intervals"):
-        FlatSpecReport.from_dict(corrupted)
-
-    band_raw = dict(raw["bands"][0])
-    del band_raw["within_target"]
-    with pytest.raises(KeyError, match="within_target"):
-        BandResult.from_dict(band_raw)
 
 
 # --------------------------------------------------------------------------- #
@@ -688,18 +528,7 @@ def test_band_with_no_frequency_coverage_is_unevaluable_not_fatal():
 
 
 def test_fully_excluded_band_is_unevaluable_and_never_silently_passes():
-    """S8 -- the honesty screen must not be able to *hide* a band.
-
-    Every bin in 8-16 kHz is interference-flagged. Two failure modes are
-    both unacceptable and both excluded here: raising (one band losing its
-    evidence would destroy the whole report, including the two bands that
-    measured fine), and quietly reporting the band as passed (the screen
-    would then be a way to make any band disappear from pass/fail).
-
-    The band is reported as unevaluable with ``None`` metrics, the other two
-    bands are untouched, and ``overall_within_target`` is False -- an unmeasured
-    band is never a clean one.
-    """
+    """S8 -- the honesty screen must not be able to *hide* a band."""
     exclusion_mask = np.zeros(_FREQS_HZ.shape, dtype=bool)
     exclusion_mask[8:12] = True  # every band3 bin
     db = _flat_db(0.0)
@@ -740,15 +569,6 @@ def test_fully_excluded_band_is_unevaluable_and_never_silently_passes():
 def test_the_most_bands_that_can_be_unevaluable_at_once_is_two():
     """The degenerate end of the same rule, and the structural reason the
     reference band is the one case that still raises.
-
-    ``REFERENCE_BAND_HZ`` is now exactly band1 (250-2000 Hz), so a mask that
-    empties band1 always empties the reference band too -- and with no
-    reference level there is nothing to compute a deviation against
-    anywhere, so that raises before a report is ever produced. Band2 and
-    band3 carry no such protection and can both go empty at once, which is
-    therefore the worst case that still survives as a report: the one band
-    that kept a bin (band1, which is also the reference) still reports, and
-    the overall verdict is False.
     """
     exclusion_mask = np.zeros(_FREQS_HZ.shape, dtype=bool)
     exclusion_mask[:12] = True  # every bin in all three spec bands
@@ -769,11 +589,7 @@ def test_the_most_bands_that_can_be_unevaluable_at_once_is_two():
 
 
 def test_non_ascending_freqs_raise_value_error():
-    """S3 -- required, not assumed. The merged exclusion intervals treat
-    index adjacency as frequency adjacency, which is only true on a sorted
-    axis; a descending or duplicated axis is a caller bug worth hearing
-    about, not a plausible-looking report.
-    """
+    """S3 -- required, not assumed."""
     descending = _FREQS_HZ[::-1].copy()
     with pytest.raises(ValueError, match="strictly increasing"):
         evaluate_flat_spec(descending, _flat_db(0.0))
@@ -790,14 +606,7 @@ def test_non_ascending_freqs_raise_value_error():
 
 
 def test_smoothing_fraction_is_recorded_verbatim_as_caller_attestation():
-    """S4 -- provenance the arrays cannot carry.
-
-    The plan evaluates pass/fail at 1/3-octave, but a bare magnitude array
-    has no evidence of how it was smoothed and this module deliberately does
-    not smooth. The value is therefore recorded exactly as handed over and
-    changes nothing about the evaluation -- which is the point, and is what
-    these assertions pin.
-    """
+    """S4 -- provenance the arrays cannot carry."""
     db = _flat_db(0.0)
     default = evaluate_flat_spec(_FREQS_HZ, db)
     assert default.smoothing_fraction == 3
@@ -866,11 +675,7 @@ _CLAMPED_REF_IDX = list(range(2, 4))
 
 def test_the_trusted_floor_raises_every_bands_lower_edge():
     """#2551 item 1. A band is graded from ``max(f_lo, trusted_floor_hz)``,
-    and the metrics come from that span and no other.
-
-    The two sub-floor bins carry a 20 dB spike here, so a grader that ignored
-    the floor could not possibly produce the same numbers as one that
-    honoured it — the assertion is not vacuous on a flat curve."""
+    and the metrics come from that span and no other."""
     db = _flat_db(0.0)
     db[0] = 20.0   # 300 Hz — below the floor
     db[1] = 20.0   # 600 Hz — below the floor
@@ -905,11 +710,7 @@ def test_the_trusted_floor_raises_every_bands_lower_edge():
 def test_the_trusted_floor_raises_the_reference_bands_lower_edge_too():
     """#2551 item 2. The reference is a power mean, so leaving sub-floor bins
     in the frame while removing them from every band would let untrustworthy
-    energy re-centre the zero each surviving deviation is stated against.
-
-    The clamp therefore MOVES the reference — asserted against a hand mean
-    over the surviving bins, and against the unclamped mean being different —
-    and the report publishes the span it was pooled over."""
+    energy re-centre the zero each surviving deviation is stated against."""
     db = _flat_db(0.0)
     db[0] = 20.0
     db[1] = 20.0
@@ -930,17 +731,7 @@ def test_the_trusted_floor_raises_the_reference_bands_lower_edge_too():
 
 
 def test_a_band_wholly_outside_the_trusted_range_is_unevaluable_never_failed():
-    """#2551 item 1's honesty half. No evidence is not a failure.
-
-    ``graded_lo_hz >= graded_hi_hz`` is the tell that separates this from
-    "the axis never reached this band" — that case reports the nominal edge.
-
-    Read through the CEILING rather than the floor, because the floor can no
-    longer reach this state: the reference band is ``SPEC_BANDS[0]`` exactly,
-    so a floor high enough to swallow the low band swallows the frame with
-    it and the evaluator raises instead of reporting (pinned by
-    ``test_a_floor_at_or_above_the_reference_band_top_raises``). The claim is
-    about a clamp swallowing a band, not about which clamp did it."""
+    """#2551 item 1's honesty half. No evidence is not a failure."""
     report = evaluate_flat_spec(
         _FREQS_HZ, _flat_db(0.0), trusted_ceiling_hz=8000.0,
     )
@@ -967,10 +758,7 @@ def test_a_band_wholly_outside_the_trusted_range_is_unevaluable_never_failed():
 
 
 def test_a_band_failing_above_the_trusted_floor_still_fails():
-    """The clamp must not become a way to stop failing. A band entirely above
-    the floor and genuinely out of tolerance keeps ``within_target=False``;
-    ``evaluable=False`` is reserved for absent evidence and is never borrowed
-    to soften a verdict."""
+    """The clamp must not become a way to stop failing."""
     db = _flat_db(0.0)
     for i in _BAND3_IDX:
         db[i] = -6.0  # 8-16 kHz, far above any floor asserted here
@@ -986,10 +774,7 @@ def test_a_band_failing_above_the_trusted_floor_still_fails():
 def test_no_floor_or_an_unusable_floor_clamps_nothing():
     """``None`` is "no floor was measured", and a non-finite one is the same
     statement arriving badly — both grade exactly as the pre-#2551 evaluator
-    did rather than silently clamping at zero or at NaN.
-
-    The NaN case is why the guard is a finiteness check and not a bare
-    ``max()``: ``max(250.0, nan)`` returns whichever argument came first."""
+    did rather than silently clamping at zero or at NaN."""
     db = _flat_db(0.0)
     db[0] = 20.0
     baseline = json.dumps(evaluate_flat_spec(_FREQS_HZ, db).to_dict(), sort_keys=True)
@@ -1001,13 +786,7 @@ def test_no_floor_or_an_unusable_floor_clamps_nothing():
 
 
 def test_a_floor_at_or_above_the_reference_band_top_raises():
-    """The documented raise, at the documented boundary. With no reference
-    level there is nothing to state a deviation against anywhere, so the
-    honest answer is "this capture cannot be graded" rather than a report of
-    three unevaluable bands with a fabricated frame.
-
-    The wiring layer's own fail-soft turns this into an unavailable cloud
-    block; it is not a crash path."""
+    """The documented raise, at the documented boundary."""
     with pytest.raises(
         ValueError, match=r"reference band 2000\.0-2000\.0 Hz has zero non-excluded"
     ):
@@ -1016,15 +795,7 @@ def test_a_floor_at_or_above_the_reference_band_top_raises():
 
 @pytest.mark.parametrize("ceiling_hz", [20000.0, 12000.0])
 def test_the_top_scored_band_and_best_effort_both_end_at_the_ceiling(ceiling_hz):
-    """The session's trusted ceiling IS where grading stops.
-
-    ``SPEC_BANDS[-1]``'s upper edge and the best-effort boundary are one
-    number, so they move together — up on a microphone trusted past the
-    nominal 16 kHz and down on one trusted below it. Two ceilings, one above
-    the nominal edge and one below, because a clamp that only ever narrowed
-    would leave the whole 16-20 kHz gap ungraded on the tier that motivated
-    this.
-    """
+    """The session's trusted ceiling IS where grading stops."""
     report = evaluate_flat_spec(
         _FREQS_HZ, _flat_db(0.0), trusted_ceiling_hz=ceiling_hz,
     )
@@ -1066,12 +837,6 @@ def test_no_ceiling_grades_the_nominal_table_exactly_as_before():
 def test_the_reference_cannot_be_moved_by_a_band_above_it():
     """The low-mid anchor's whole point: an elevation confined to 2-8 kHz is
     charged to 2-8 kHz and to nothing else.
-
-    Under the pre-ruling 250 Hz-8 kHz frame this same curve lifted the
-    reference and split the elevation three ways — the elevated band read
-    HALF its real size while two untouched bands read a deficit that was not
-    there. Asserted as attribution (which band carries the number), not as
-    prose about the frame.
     """
     hot = _flat_db(0.0)
     for index in _BAND2_IDX:
@@ -1091,138 +856,6 @@ def test_the_reference_cannot_be_moved_by_a_band_above_it():
     )
     # ...and the elevation does not push an untouched band out of tolerance.
     assert [b.within_target for b in hot_report.bands] == [True, True, True]
-
-
-# --------------------------------------------------------------------------- #
-# spec_convergence_residual -- the S3 convergence guard (PR-6a)
-# --------------------------------------------------------------------------- #
-
-
-def _hand_pooled_rms(
-    spec_smoothed_db: np.ndarray, reference_db: float, indices: list[int]
-) -> float:
-    """Independent re-derivation of the pooled residual: RMS deviation over
-    the named bins, computed straight from the curve rather than from the
-    report's per-band figures the module reassembles."""
-    diffs = [float(spec_smoothed_db[i]) - reference_db for i in indices]
-    return math.sqrt(sum(d * d for d in diffs) / len(diffs))
-
-
-def test_convergence_residual_flat_curve_is_zero():
-    report = evaluate_flat_spec(_FREQS_HZ, _flat_db(-30.0))
-    residual = spec_convergence_residual(report)
-    assert isinstance(residual, ConvergenceResidual)
-    assert residual.evaluable is True
-    assert residual.rms_db == pytest.approx(0.0, abs=1e-12)
-    # Every spec-band bin counted, none excluded; the best-effort bins above
-    # 16 kHz are never in scope.
-    assert residual.n_bins == len(_BAND1_IDX + _BAND2_IDX + _BAND3_IDX) == 12
-    assert residual.n_excluded == 0
-
-
-def test_convergence_residual_matches_a_hand_computed_pooled_rms():
-    """The pooled figure equals the RMS over the union of the spec bands'
-    non-excluded bins, recomputed here from the curve. This is what pins the
-    ``sqrt(sum(n_b * rms_b**2) / sum(n_b))`` reassembly as exact rather than
-    approximately right."""
-    db = _flat_db(-30.0)
-    db[_BAND1_IDX[1]] += 2.0
-    db[_BAND2_IDX[2]] -= 3.0
-    db[_BAND3_IDX[0]] += 4.5
-    db[13] += 30.0  # best-effort region, must not move the answer
-
-    report = evaluate_flat_spec(_FREQS_HZ, db)
-    residual = spec_convergence_residual(report)
-    expected = _hand_pooled_rms(
-        db, report.reference_db, _BAND1_IDX + _BAND2_IDX + _BAND3_IDX
-    )
-    assert residual.rms_db == pytest.approx(expected, rel=1e-12)
-    assert residual.n_bins == 12
-
-
-def test_convergence_residual_honors_the_exclusion_mask():
-    """A masked bin is not merely down-weighted, it is absent -- so an
-    arbitrarily deep excluded dip cannot move the number, and the dropped
-    bins are reported."""
-    db = _flat_db(-30.0)
-    mask = np.zeros(_FREQS_HZ.shape, dtype=bool)
-    mask[_BAND3_IDX[1]] = True
-
-    clean = spec_convergence_residual(evaluate_flat_spec(_FREQS_HZ, db, mask))
-
-    db[_BAND3_IDX[1]] = -60.0
-    dipped = spec_convergence_residual(evaluate_flat_spec(_FREQS_HZ, db, mask))
-
-    assert dipped.rms_db == pytest.approx(clean.rms_db, rel=1e-12)
-    assert dipped.rms_db == pytest.approx(0.0, abs=1e-12)
-    assert dipped.n_bins == 11
-    assert dipped.n_excluded == 1
-
-
-def test_convergence_residual_counts_excluded_bins_of_an_unevaluable_band():
-    """A band the mask emptied contributes nothing to the RMS but its bins
-    still show up in ``n_excluded`` -- the whole point of carrying the
-    counts."""
-    db = _flat_db(-30.0)
-    mask = np.zeros(_FREQS_HZ.shape, dtype=bool)
-    mask[_BAND3_IDX] = True
-
-    report = evaluate_flat_spec(_FREQS_HZ, db, mask)
-    assert report.bands[2].evaluable is False
-
-    residual = spec_convergence_residual(report)
-    assert residual.evaluable is True
-    assert residual.n_bins == 8
-    assert residual.n_excluded == 4
-
-
-def test_convergence_residual_with_no_evaluable_band_is_none_not_zero():
-    """"Unevaluable is a first-class outcome" applies here too: no bins
-    means no residual, never a residual of 0.0 for a spectrum nothing was
-    measured in.
-
-    The report is built by hand because ``evaluate_flat_spec`` **cannot**
-    produce this state: :data:`REFERENCE_BAND_HZ` is exactly
-    ``SPEC_BANDS[0] union SPEC_BANDS[1]``, so a call that did not raise on
-    an empty reference band left at least one counted bin behind. The guard
-    exists for a report that arrives from somewhere else -- hand-built here,
-    rehydrated from persistence in the plan's PR-6b -- where a
-    ZeroDivisionError would be the alternative.
-    """
-    empty_band = BandResult(
-        f_lo_hz=250.0, f_hi_hz=2000.0, tolerance_db=1.5,
-        max_deviation_db=None, max_deviation_hz=None, rms_deviation_db=None,
-        n_bins=7, n_excluded=7, evaluable=False, within_target=None,
-    )
-    report = FlatSpecReport(
-        reference_db=-30.0,
-        bands=(empty_band,),
-        overall_within_target=False,
-        excluded_intervals=(),
-        best_effort_above_hz=BEST_EFFORT_ABOVE_HZ,
-        smoothing_fraction=3,
-    )
-    residual = spec_convergence_residual(report)
-    assert residual.rms_db is None
-    assert residual.evaluable is False
-    assert residual.n_bins == 0
-    assert residual.n_excluded == 7
-    assert residual.to_dict() == {
-        "rms_db": None, "n_bins": 0, "n_excluded": 7, "evaluable": False,
-    }
-
-
-def test_convergence_residual_ignores_the_best_effort_region():
-    """Bins at or above :data:`BEST_EFFORT_ABOVE_HZ` are never specced, so a
-    top octave the speaker cannot reach must not be able to stall the loop.
-    """
-    quiet_top = _flat_db(-30.0)
-    loud_top = quiet_top.copy()
-    loud_top[12:] += 25.0  # 16 k / 18 k / 20 k -- all best-effort
-
-    assert spec_convergence_residual(
-        evaluate_flat_spec(_FREQS_HZ, loud_top)
-    ) == spec_convergence_residual(evaluate_flat_spec(_FREQS_HZ, quiet_top))
 
 
 # --------------------------------------------------------------------------- #
@@ -1248,15 +881,6 @@ def _rising_into_the_floor_db() -> np.ndarray:
     """A curve whose LF rise keeps climbing below the trusted floor, so the
     worst GRADED bin is the lowest graded bin and the true extremum is not
     graded at all.
-
-    280/329 Hz are sized so that, self-referenced against band1 alone (the
-    band this rise lives in, and -- since #1857's anchor ruling -- also
-    REFERENCE_BAND_HZ itself), 280 Hz remains the single worst-deviation bin
-    of the whole (untruncated) band even after its own bump pulls the
-    band's power-mean level up. That property is exercised by
-    ``test_an_untruncated_bands_lowest_bin_is_not_an_edge_extremum``; the
-    floor-truncated tests below never see these two bins at all, so this
-    choice does not affect them.
     """
     db = np.zeros_like(_EDGE_FREQS_HZ)
     db[0] = 10.3  # 280 Hz -- ungraded
@@ -1269,9 +893,7 @@ def _rising_into_the_floor_db() -> np.ndarray:
 def test_an_extremum_on_the_graded_edge_is_disclosed():
     """#2599 rule 3. The reported maximum is a maximum over the GRADED bins,
     so when it lands on the LOWEST of them it is a lower bound on the band's
-    real worst deviation -- and the report now says which case it is. Note
-    what is NOT claimed: the flag tests two conjuncts and no slope, so it
-    licenses "it may well be worse below", never "it is still rising"."""
+    real worst deviation -- and the report now says which case it is."""
     report = evaluate_flat_spec(
         _EDGE_FREQS_HZ, _rising_into_the_floor_db(),
         trusted_floor_hz=_ROUND3_FLOOR_HZ,
@@ -1326,13 +948,7 @@ def test_an_untruncated_bands_lowest_bin_is_not_an_edge_extremum():
 
 def test_an_unevaluable_band_states_no_edge_verdict():
     """No bins, no extremum, so no claim about where one sat -- `None`, never
-    a fabricated `False`, exactly like every other metric on the band.
-
-    Emptied by the ceiling rather than the floor, for the reason
-    ``test_a_band_wholly_outside_the_trusted_range_is_unevaluable_never_failed``
-    states: a floor that empties a band now empties the frame with it and
-    raises. ``max_at_graded_edge`` is a FLOOR-truncation disclosure either
-    way, and an unevaluable band makes no claim about it."""
+    a fabricated `False`, exactly like every other metric on the band."""
     report = evaluate_flat_spec(
         _EDGE_FREQS_HZ, _rising_into_the_floor_db(), trusted_ceiling_hz=8000.0,
     )
@@ -1358,11 +974,11 @@ def test_an_unevaluable_band_states_no_edge_verdict():
         (1000.0, gating.ENTANGLEMENT_SOURCE_DECLARED, (1000.0, None, None)),
         # Exactly a shared band edge: band 1 is wholly entangled, band 2 wholly
         # clear of it -- the same inclusive-lower rule membership uses.
-        (2000.0, gating.ENTANGLEMENT_SOURCE_MEASURED, (2000.0, None, None)),
+        (2000.0, gating.ENTANGLEMENT_SOURCE_DECLARED, (2000.0, None, None)),
         # Above the whole graded span: every band is marked to its own top.
         (
             30000.0,
-            gating.ENTANGLEMENT_SOURCE_MEASURED,
+            gating.ENTANGLEMENT_SOURCE_DECLARED,
             (2000.0, 8000.0, BEST_EFFORT_ABOVE_HZ),
         ),
     ],
@@ -1433,134 +1049,3 @@ def test_evaluate_flat_spec_refuses_a_provenance_it_cannot_publish(floor_hz, sou
         )
 
 
-def test_a_pre_3495_document_rehydrates_as_unknown_and_unmarked():
-    """The keys are new, so every banked report predates them. Their absence
-    must read as UNKNOWN -- ``None`` floor, ``unknown`` source, no band marked
-    -- and never as a report that was evaluated and found clear of the room.
-    """
-    report = evaluate_flat_spec(
-        _FREQS_HZ,
-        _flat_db(),
-        entanglement_floor_hz=1000.0,
-        entanglement_floor_source=gating.ENTANGLEMENT_SOURCE_MEASURED,
-    )
-    raw = report.to_dict()
-    del raw["entanglement_floor_hz"]
-    del raw["entanglement_floor_source"]
-    for band in raw["bands"]:
-        del band["room_entangled_below_hz"]
-
-    older = FlatSpecReport.from_dict(raw)
-    assert older.entanglement_floor_hz is None
-    assert older.entanglement_floor_source == gating.ENTANGLEMENT_SOURCE_UNKNOWN
-    assert all(band.room_entangled_below_hz is None for band in older.bands)
-    assert older.overall_within_target == report.overall_within_target
-
-
-def test_a_pre_gate_sweep_document_rehydrates_as_never_swept():
-    """A banked report predating the gate fields must read as NOT MEASURED --
-    no numbers, no verdict and no note -- never as a round whose worst bins
-    were swept and found window-invariant.
-    """
-    report = evaluate_flat_spec(_FREQS_HZ, _flat_db())
-    raw = report.to_dict()
-    del raw["gate_sweep_frame"]
-    for band in raw["bands"]:
-        for key in (
-            "gate_sensitivity_db",
-            "sigma_growth_ratio",
-            "n_valid_rungs",
-            "gate_sensitivity_note",
-            "gate_window_verdict",
-            "gate_window_verdict_reasons",
-        ):
-            del band[key]
-
-    older = FlatSpecReport.from_dict(raw)
-    assert older.gate_sweep_frame is None
-    assert all(band.gate_sensitivity_db is None for band in older.bands)
-    assert all(band.sigma_growth_ratio is None for band in older.bands)
-    assert all(band.n_valid_rungs is None for band in older.bands)
-    assert all(band.gate_sensitivity_note is None for band in older.bands)
-    assert all(band.gate_window_verdict is None for band in older.bands)
-    assert all(band.gate_window_verdict_reasons is None for band in older.bands)
-    assert older.overall_within_target == report.overall_within_target
-
-
-@pytest.mark.parametrize("stored", [7.0, "a frame", ["rungs_ms"], True])
-def test_a_gate_sweep_frame_that_is_not_a_mapping_rehydrates_as_absent(stored):
-    """A frame no reader can index is the same evidence as no frame at all,
-    and must not rehydrate as one that looks present.
-    """
-    raw = evaluate_flat_spec(_FREQS_HZ, _flat_db()).to_dict()
-    raw["gate_sweep_frame"] = stored
-    assert FlatSpecReport.from_dict(raw).gate_sweep_frame is None
-
-
-@pytest.mark.parametrize(
-    ("floor_hz", "source"),
-    [
-        (None, gating.ENTANGLEMENT_SOURCE_DECLARED),
-        # A word outside the vocabulary leaves the source unknown; the number
-        # beside it must not survive that.
-        (1000.0, "surveyed"),
-    ],
-)
-def test_a_document_whose_floor_and_source_disagree_rehydrates_as_unknown(
-    floor_hz, source
-):
-    """This seam takes the LENIENT door, and what comes out survives the
-    strict one.
-
-    ``evaluate_flat_spec`` refuses a known floor with no provenance and a
-    provenance with no floor. A document carrying one is corrupt in exactly
-    that way, and rehydrating it verbatim would build a report that raises the
-    moment anything re-grades in its frame. Which pairs are refusable is
-    pinned on ``gating.EntanglementFloor``, not here.
-    """
-    raw = evaluate_flat_spec(
-        _FREQS_HZ,
-        _flat_db(),
-        entanglement_floor_hz=1000.0,
-        entanglement_floor_source=gating.ENTANGLEMENT_SOURCE_MEASURED,
-    ).to_dict()
-    raw["entanglement_floor_hz"] = floor_hz
-    raw["entanglement_floor_source"] = source
-
-    rehydrated = FlatSpecReport.from_dict(raw)
-
-    assert rehydrated.entanglement_floor_hz is None
-    assert rehydrated.entanglement_floor_source == gating.ENTANGLEMENT_SOURCE_UNKNOWN
-    # It survives the seam it was coerced for.
-    evaluate_flat_spec(_FREQS_HZ, _flat_db(), **rehydrated.frame_kwargs)
-
-
-def test_a_reports_frame_is_the_evaluators_own_clamp_and_floor_keywords():
-    """``frame_kwargs`` is splatted at every re-grade site, so its keys are a
-    contract with ``evaluate_flat_spec``'s signature rather than a convenience.
-
-    Asserted on the key SET, not on values: what a re-grade must not be able to
-    do is state three of the four and quietly take a default for the fourth.
-    """
-    report = evaluate_flat_spec(
-        _FREQS_HZ,
-        _flat_db(),
-        trusted_floor_hz=200.0,
-        trusted_ceiling_hz=16000.0,
-        entanglement_floor_hz=1000.0,
-        entanglement_floor_source=gating.ENTANGLEMENT_SOURCE_DECLARED,
-    )
-
-    assert set(report.frame_kwargs) == {
-        "trusted_floor_hz",
-        "trusted_ceiling_hz",
-        "entanglement_floor_hz",
-        "entanglement_floor_source",
-    }
-    assert set(report.frame_kwargs) <= set(
-        inspect.signature(evaluate_flat_spec).parameters
-    )
-    # A re-grade in this frame reports the same frame back.
-    assert evaluate_flat_spec(
-        _FREQS_HZ, _flat_db(), **report.frame_kwargs
-    ).frame_kwargs == report.frame_kwargs

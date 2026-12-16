@@ -211,9 +211,8 @@ def pyproject_requirement_urls(path: Path) -> set[str]:
 
 def registry_urls() -> set[str]:
     sys.path.insert(0, str(ROOT))
-    from jasper.aec_engines.dtln_models import REGISTRY as DTLN_REGISTRY
-    from jasper.service_state.wake_models import REGISTRY as WAKE_REGISTRY
-    from jasper.service_state.wake_models import OPENWAKEWORD_ASSETS
+    from jasper.voice.wake_models import REGISTRY as WAKE_REGISTRY
+    from jasper.voice.wake_models import OPENWAKEWORD_ASSETS
 
     urls: set[str] = set()
     for entry in WAKE_REGISTRY:
@@ -223,9 +222,6 @@ def registry_urls() -> set[str]:
             urls.add(entry.download_url)
     for asset in OPENWAKEWORD_ASSETS:
         urls.add(asset.download_url)
-    for entry in DTLN_REGISTRY:
-        urls.add(entry.stage1_url)
-        urls.add(entry.stage2_url)
     return urls
 
 
@@ -244,13 +240,7 @@ def discovered_fetch_urls(root: Path = ROOT) -> dict[str, set[str]]:
             str(path.relative_to(root)): shell_fetch_urls(path)
             for path in installer_paths(root)
         },
-        "jasper_aec3/enhanced-aec-source.env": shell_fetch_urls(
-            root / "jasper_aec3" / "enhanced-aec-source.env"
-        ),
         "pyproject.toml": pyproject_requirement_urls(root / "pyproject.toml"),
-        "jasper_aec3/pyproject.toml": pyproject_requirement_urls(
-            root / "jasper_aec3" / "pyproject.toml"
-        ),
         "model registries": registry_urls(),
     }
 
@@ -288,12 +278,6 @@ def validate_source_consistency(
     errors: list[str] = []
     artifacts = artifacts_by_id(data)
     install_vars = shell_assignments(root / "deploy" / "install.sh")
-    enhanced_aec_vars = shell_assignments(
-        root / "jasper_aec3" / "enhanced-aec-source.env"
-    )
-    install_text = "\n".join(
-        path.read_text(encoding="utf-8") for path in installer_paths(root)
-    )
 
     install_expectations = {
         "CAMILLA_SHA256": ("camilladsp", "sha256"),
@@ -320,36 +304,6 @@ def validate_source_consistency(
             errors.append(f"deploy/provenance.toml: missing artifact {artifact_id}")
             continue
         _expect(errors, artifact, field, values[-1], f"deploy/install.sh {var_name}")
-
-    enhanced_aec_expectations = {
-        "WEBRTC_AEC3_ARCHIVE_URL": ("webrtc-audio-processing-v2", "url"),
-        "WEBRTC_AEC3_COMMIT": ("webrtc-audio-processing-v2", "commit"),
-        "WEBRTC_AEC3_SHA256": ("webrtc-audio-processing-v2", "sha256"),
-        "WEBRTC_AEC3_VERSION": ("webrtc-audio-processing-v2", "ref"),
-    }
-    source_name = "jasper_aec3/enhanced-aec-source.env"
-    for var_name, (artifact_id, field) in enhanced_aec_expectations.items():
-        values = enhanced_aec_vars.get(var_name, [])
-        if not values:
-            errors.append(f"{source_name}: missing {var_name}")
-            continue
-        artifact = artifacts.get(artifact_id)
-        if artifact is None:
-            errors.append(f"deploy/provenance.toml: missing artifact {artifact_id}")
-            continue
-        _expect(errors, artifact, field, values[-1], f"{source_name} {var_name}")
-
-    for artifact_id in ("camillagui-aarch64",):
-        artifact = artifacts.get(artifact_id)
-        if artifact is None:
-            errors.append(f"deploy/provenance.toml: missing artifact {artifact_id}")
-            continue
-        sha = str(artifact.get("sha256", ""))
-        if sha not in install_text:
-            errors.append(
-                f"{artifact_id}: sha256 {sha!r} is not present in deploy/install.sh "
-                "or deploy/lib/install/"
-            )
 
     _validate_pycamilladsp(data, root, errors)
     _validate_model_registries(data, root, errors)
@@ -385,9 +339,8 @@ def _validate_model_registries(
     errors: list[str],
 ) -> None:
     sys.path.insert(0, str(root))
-    from jasper.aec_engines.dtln_models import REGISTRY as DTLN_REGISTRY
-    from jasper.service_state.wake_models import REGISTRY as WAKE_REGISTRY
-    from jasper.service_state.wake_models import OPENWAKEWORD_ASSETS
+    from jasper.voice.wake_models import REGISTRY as WAKE_REGISTRY
+    from jasper.voice.wake_models import OPENWAKEWORD_ASSETS
 
     artifacts = iter_artifacts(data)
     for entry in WAKE_REGISTRY:
@@ -423,20 +376,6 @@ def _validate_model_registries(
             asset.download_sha256,
             f"jasper.wake_models OPENWAKEWORD_ASSETS {asset.filename}",
         )
-
-    for entry in DTLN_REGISTRY:
-        for path, url, expected_sha in entry.files():
-            artifact = _find_artifact(artifacts, "download_url", url)
-            if artifact is None:
-                errors.append(f"DTLN model {path.name}: {url} missing artifact")
-                continue
-            _expect(
-                errors,
-                artifact,
-                "sha256",
-                expected_sha,
-                f"jasper.aec_engines.dtln_models {path.name}",
-            )
 
 
 def _find_surface(data: dict[str, Any], surface_id: str) -> dict[str, Any] | None:

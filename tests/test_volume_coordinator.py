@@ -2,12 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.audio_control.volume_coordinator.
-
-The coordinator is the product's only writer in front of
-``CamillaController.set_volume_db``, so the mute, unmute-ordering, guard and
-duck-arbitration pins here sit on AGENTS.md non-negotiable 1.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -34,35 +28,36 @@ from tests.volume_coordinator_fixtures import (
     pushes as pushes,
 )
 
-from jasper.device_probe import bluealsa_probe
-from jasper.audio_control import camilla, renderer, volume_process
-from jasper.service_state import spotify_router as spotify_router_mod
-from jasper.audio_control import volume_push_sources as vps_mod
-from jasper.service_state.accounts import Account
+from jasper.bluetooth import bluealsa_probe
+from jasper.camilla import client as camilla
+from jasper.volume import volume_process
+from jasper.local_sources import spotify_router as spotify_router_mod
+from jasper.volume import volume_push_sources as vps_mod
+from jasper.local_sources.spotify_accounts import Account
 from jasper.control.volume_ops import with_coordinator
 from jasper.platform.control_client import ControlError
-from jasper.service_state.spotify_router import AccountClient, Router
-from jasper.playback_state.music_sources import Source
-from jasper.voice import measurement_hold as voice_measurement
-from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.audio_control.volume_echo import ECHO_WINDOW_SEC
-from jasper.audio_control.volume_scales import (
+from jasper.local_sources.spotify_router import AccountClient, Router
+from jasper.local_sources.music_sources import Source
+from jasper.measurement_window import voice_lease as voice_measurement
+from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
+from jasper.volume.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_echo import ECHO_WINDOW_SEC
+from jasper.volume.volume_scales import (
     BT_VOLUME_MAX,
     bt_volume_to_listening_level,
     listening_level_to_bt_volume,
     listening_level_to_spotify_percent,
     spotify_percent_to_listening_level,
 )
-from jasper.audio_resources.volume_owner import (
+from jasper.camilla.volume_owner import (
     ClaimKind,
     VolumeClaimRefused,
     VolumeOwner,
     volume_owner,
 )
-from jasper.service_state.volume_persistence import FIRST_BOOT_DEFAULT_PCT, VolumePersistence
-from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_control.volume_state import VolumeState
+from jasper.volume.volume_persistence import FIRST_BOOT_DEFAULT_PCT, VolumePersistence
+from jasper.volume.volume_curve import percent_to_db
+from jasper.volume.volume_state import VolumeState
 from jasper.web import sound_profile_apply
 
 
@@ -286,10 +281,7 @@ async def test_set_volume_bluetooth_active_routes_to_bt(tmp_path, pushes):
 async def test_airplay_outranks_every_other_active_renderer(
     tmp_path, pushes, active, level,
 ):
-    """Several renderers can report active during a mux transition window.
-    When mux cannot answer, the raw probes' order is airplay > spotify >
-    bluetooth > usbsink: a phone-controlled AirPlay session is not silently
-    overridden by a Mac plugged into the USB port."""
+    """Several renderers can report active during a mux transition window."""
     coord, cam, _ = _coord(tmp_path, active=active)
 
     await coord.set_listening_level(level)
@@ -515,8 +507,7 @@ async def test_observe_outside_echo_window_becomes_canonical(
 async def test_observe_spotify_clears_degraded_guard(tmp_path, seeded_level):
     """A source-side Spotify slider move proves the source volume surface is
     carrying user intent — including when it lands on the level JTS already
-    remembers. Clear any degraded-safe Camilla guard so the path returns to
-    normal push-mode loudness."""
+    remembers."""
     coord, cam, persistence = _coord(
         tmp_path, active={"spotactive": True}, db=-25.0, level=seeded_level,
     )
@@ -619,10 +610,10 @@ async def test_observe_revalidates_active_source_at_mutation_boundary(tmp_path):
 
 async def test_initialize_first_boot_uses_default(tmp_path):
     coord, cam, persistence = _coord(tmp_path, active={})
-    target, reason = await coord.initialize(first_boot_default_pct=42)
-    assert target == 42
+    target, reason = await coord.initialize()
+    assert target == FIRST_BOOT_DEFAULT_PCT
     assert "first-boot" in reason
-    _assert_persisted(persistence, level=42)
+    _assert_persisted(persistence, level=FIRST_BOOT_DEFAULT_PCT)
 
 
 async def test_initialize_does_not_bump_last_used_at(tmp_path):
@@ -639,11 +630,7 @@ async def test_initialize_does_not_bump_last_used_at(tmp_path):
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }))
 
-    await coord.initialize(
-        stale_after_sec=60.0,
-        safe_low_pct=20, safe_high_pct=70,
-        first_boot_default_pct=50,
-    )
+    await coord.initialize()
 
     rec = persistence.load()
     assert rec is not None
@@ -769,13 +756,7 @@ async def test_observe_airplay_moves_the_camilla_master(tmp_path):
 async def test_observe_airplay_while_muted_turns_on_initial(
     tmp_path, initial, expect_accepted,
 ):
-    """`observation_initial` is the whole session-start guard (ADR-0206).
-
-    A plain observation is the user reaching for the volume, so it clears the
-    mute. The one observation shairport pushes when a sender connects is
-    marked initial, and that one must leave a latched mute alone — otherwise
-    connecting a Mac unmutes a speaker the owner silenced.
-    """
+    """`observation_initial` is the whole session-start guard (ADR-0206)."""
     coord, _, _ = _real_coord(tmp_path, active={"aplactive": True}, level=70)
     await coord.set_muted(True)
     assert coord.get_volume_state().pre_mute_level is not None
@@ -828,13 +809,7 @@ async def test_get_camilla_target_db_preserves_degraded_push_guard(tmp_path):
 
 
 async def test_set_camilla_fast_spin_regression(tmp_path):
-    """Fast remote spin batching 3 detents (+12% / +6 dB) with no session.
-
-    The old dB-comparison heuristic read that as an `inferred_duck`, deferred,
-    and persisted listening_level while main_volume stayed put — so every
-    later twist read the inflated level and deferred again, trapping the user
-    with a knob that did nothing until they spun all the way down.
-    """
+    """Fast remote spin batching 3 detents (+12% / +6 dB) with no session."""
     coord, cam, _ = _real_coord(
         tmp_path,
         active={},
@@ -858,13 +833,7 @@ async def test_set_camilla_fast_spin_regression(tmp_path):
 
 
 async def test_a_measurement_claim_outranks_a_household_volume_set(tmp_path):
-    """The household write is a CLAIM now, and it can be outranked.
-
-    A crossover-v2 session holds the fader at the level its excitation-safety
-    ledger admitted each program against. A volume twist landing inside that
-    session must not move the speaker out from under the stimulus — and must
-    not be thrown away either: it is what the fader lands on at release.
-    """
+    """The household write is a CLAIM now, and it can be outranked."""
     coord, cam, _ = _real_coord(
         tmp_path, active={}, db=percent_to_db(40), level=40,
     )
@@ -898,16 +867,7 @@ async def test_a_measurement_claim_outranks_a_household_volume_set(tmp_path):
     ],
 )
 async def test_the_level_doors_refuse_every_write_while_measuring(tmp_path, door):
-    """The voice tools reach these IN-PROCESS, never through jasper-control.
-
-    ``jasper.tools.audio`` calls them on this coordinator whenever the box is
-    not a bonded follower, so the HTTP measurement hold never sees the request.
-    Direction cannot be the test: the measurement drives camilla's main_volume
-    directly and never writes the persistence file, so the persisted level
-    these doors would compare against says nothing about where the fader sits,
-    and a "quieter" can be a large step UP on the stimulus. The refusal type is
-    what ``tools.dispatch_tool`` turns into the model-visible error payload.
-    """
+    """The voice tools reach these IN-PROCESS, never through jasper-control."""
     coord, cam, persistence = _real_coord(tmp_path, active={}, level=60)
     await coord.note_measurement_active(True)
 
@@ -980,14 +940,7 @@ async def test_mute_still_lands_while_measuring(tmp_path, door):
 async def test_a_stranded_measurement_flag_lapses_at_the_autoclear(
     tmp_path, monkeypatch, caplog,
 ):
-    """The voice rollback path can drop note_measurement_active(False).
-
-    Past its aggregate deadline the resume coroutine is closed unawaited and
-    the safety task is already cancelled, so nothing is left to lower the flag.
-    Without the lapse this refuses every level write for the life of the
-    process, invisibly to /state. The bound is per WINDOW, not per process: a
-    later window that strands its own flag lapses, and says so, again.
-    """
+    """The voice rollback path can drop note_measurement_active(False)."""
     now = [0.0]
     monkeypatch.setattr(voice_measurement, "measurement_monotonic", lambda: now[0])
     coord, cam, _ = _real_coord(
@@ -1052,14 +1005,7 @@ async def test_get_camilla_target_db_uses_effective_temporary_mute(tmp_path):
 
 
 async def test_get_camilla_target_db_refreshes_from_disk(tmp_path):
-    """Cross-process staleness guard for the duck-restore path.
-
-    The control daemon writes listening_level to disk on every twist;
-    voice-daemon's in-memory `_level` only auto-refreshes on its own
-    set/adjust/mute/transition calls. Without the refresh, the duck release
-    at the end of a wake writes camilla to the stale dB — observed as a 56 dB
-    jump at duck-off after a remote spin landed between voice operations.
-    """
+    """Cross-process staleness guard for the duck-restore path."""
     coord, _, persistence = _coord(
         tmp_path, active={"aplactive": True}, level=38,
     )
@@ -1073,9 +1019,12 @@ async def test_env_target_and_registered_provider_read_current_persisted_intent(
     tmp_path, monkeypatch,
 ):
     persistence = VolumePersistence(str(tmp_path / "speaker_volume.json"))
-    monkeypatch.setattr(volume_process, "volume_state_path", lambda: persistence.path)
+    monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", persistence.path)
     monkeypatch.setattr(camilla, "primary_controller", lambda: _FakeCamilla())
-    monkeypatch.setattr(renderer, "RendererClient", lambda **_: _FakeBackend(active={"aplactive": True}))
+    monkeypatch.setattr(
+        "jasper.volume.volume_coordinator.RendererClient",
+        lambda **_: _FakeBackend(active={"aplactive": True}),
+    )
     volume_process.install_env_canonical_target_provider()
     for level in (35, 71):
         persistence.save_listening_level(level)
@@ -1095,14 +1044,17 @@ async def test_short_lived_coordinators_take_the_registered_owner(
     monkeypatch.setattr(
         camilla, "primary_controller", lambda: _FakeCamilla(db=percent_to_db(50)),
     )
-    monkeypatch.setattr(renderer, "RendererClient", lambda **_: _FakeBackend())
+    monkeypatch.setattr(
+        "jasper.volume.volume_coordinator.RendererClient",
+        lambda **_: _FakeBackend(),
+    )
     built: list[VolumeCoordinator] = []
 
     def recording(**kwargs) -> VolumeCoordinator:
         built.append(VolumeCoordinator(**kwargs))
         return built[-1]
 
-    monkeypatch.setattr("jasper.audio_control.volume_coordinator.VolumeCoordinator", recording)
+    monkeypatch.setattr("jasper.volume.volume_coordinator.VolumeCoordinator", recording)
 
     async def no_op(_coord) -> None:
         return None
@@ -1321,7 +1273,7 @@ async def test_observe_usbsink_clamps_out_of_range(tmp_path):
 #
 # volume_push_sources._bluez_alsa_active_transport_path runs in
 # jasper-control on every BT volume set from the remote/web. It must reuse
-# jasper.device_probe.bluealsa_probe so a D-Bus permission denial backs off process-wide
+# jasper.bluetooth.bluealsa_probe so a D-Bus permission denial backs off process-wide
 # instead of hammering the system bus once per volume set. These tests fail
 # if the helper reverts to its own raw `bluealsa-cli list-pcms` subprocess.
 
@@ -1394,8 +1346,7 @@ async def test_duck_release_never_lands_above_a_volume_change_made_inside_it(
 ):
     """A user volume change inside the bracket is what rules out a bare
     relative release: giving back 40 dB on top of the level the coordinator
-    just wrote lands tens of dB above what the user asked for. The canonical
-    ceiling is the half that prevents it.
+    just wrote lands tens of dB above what the user asked for.
     """
     monkeypatch.setattr(camilla, "MAIN_VOLUME_RAMP_SETTLE_S", 0.0)
     coord, cam, client = _owned_coord(tmp_path, db=percent_to_db(70))

@@ -35,20 +35,19 @@ from jasper.audio_measurement.room_boundary import (
     CEILING_SOURCES,
     ROOM_BOUNDARY_MAX_HZ,
     ROOM_BOUNDARY_MIN_HZ,
-    ROOM_FLOOR_HZ,
-)
-from jasper.audio_measurement.room_limits import (
-    ROOM_MAX_FILTER_BOOST_DB,
-    ROOM_MAX_FILTERS_PER_SIDE,
-    ROOM_MAX_TOTAL_BOOST_DB,
-    ROOM_PEQ_Q_MAX,
-    ROOM_PEQ_Q_MIN,
 )
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
-from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.platform.biquad import PeqFilter, total_positive_boost_db
-from jasper.platform.json_fields import finite_float, issue, require_sha256_hex
+from jasper.platform.biquad import (
+    EVALUABLE_HZ_MAX,
+    EVALUABLE_HZ_MIN,
+    EVALUABLE_Q_MAX,
+    EVALUABLE_Q_MIN,
+    PeqFilter,
+    total_positive_boost_db,
+)
+from jasper.platform.json_fields import finite_float, require_sha256_hex
 
 from .camilla_names import driver_delay_name as _driver_delay_name
 from .camilla_yaml import (
@@ -57,8 +56,7 @@ from .camilla_yaml import (
     role_polarity,
     emit_active_speaker_baseline_config,
 )
-from .crossover_v2.contracts import LINEARIZATION_OUTCOME_SINGLE_BRANCH, POLARITY_INVERT, POLARITY_KEEP
-from .crossover_v2.room_prescription import ROOM_MEDIAN_FIELD
+from .crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from .graph_safety import unprotected_tweeter_outputs, view_from_yaml_dict
 from .measurement_programs import PROGRAM_DOCUMENT_ORDER
 from .profile import (
@@ -69,32 +67,14 @@ from .profile import (
     required_driver_roles,
     declared_role_delays,
 )
-from .rear_calibration import (
-    MIN_CHAIN_GAIN_DB,
-    RearCalibrationError,
-    read_rear_calibration,
-)
-from .linearization_fit import linearization_filters_by_role
+from .rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration
 
 SCHEMA_VERSION = 1
 CANDIDATE_KIND = "jts_measured_crossover_candidate_v2"
 
 _POLARITY_VALUES = frozenset({POLARITY_KEEP, POLARITY_INVERT})
 
-# The exact set the retired planner stamped onto this field; "" means
-# linearization was never evaluated this attempt.
-_LINEARIZATION_OUTCOME_VALUES = frozenset({
-    "",
-    "fitted",
-    LINEARIZATION_OUTCOME_SINGLE_BRANCH,
-    "trim_rejected",
-    "ineligible_mic_tier",
-    "ineligible_repeats",
-    "fit_failed",
-})
-
-
-# Shared by the unknown-field check, from_mapping persisted-core filter, and optional-field coverage test.
+# The optional fields: to_dict writes each one, empty or not, and from_mapping requires each one.
 _OPTIONAL_FIELD_TYPES = {field.name: field.type for row in PROGRAM_DOCUMENT_ORDER for field in row.candidate_fields}
 
 _ROOM_CORRECTION_KEYS = frozenset({
@@ -105,9 +85,28 @@ _ROOM_CORRECTION_KEYS = frozenset({
     "boost_db_total",
     "level_cost_db",
 })
+ROOM_MEDIAN_FIELD = "room_median_sha256"
 _ROOM_BASIS_KEYS = frozenset({"round_id", ROOM_MEDIAN_FIELD, "admitted_boosts_hz"})
 _ROOM_FILTER_KEYS = frozenset({"freq", "q", "gain"})
 _ROOM_INVALID = "room_correction_invalid"
+#: A rear section on a speaker where not every side is a cardioid cabinet (ADR-0481).
+REAR_TOPOLOGY_UNSUPPORTED = "rear_calibration_topology_unsupported"
+
+
+def linearization_filters_by_role(
+    linearization_mapping: Mapping[str, Any],
+) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    for role, fit in (linearization_mapping or {}).items():
+        if not isinstance(fit, Mapping):
+            continue
+        filters = fit.get("filters")
+        if not isinstance(filters, Sequence) or isinstance(filters, (str, bytes)):
+            continue
+        out[str(role)] = [
+            dict(entry) for entry in filters if isinstance(entry, Mapping)
+        ]
+    return out
 
 
 class MeasuredCrossoverCandidateError(ValueError):
@@ -142,82 +141,35 @@ def _region_for_role(preset: ActiveSpeakerPreset, role: str) -> CrossoverRegion:
 def _validated_rear_calibration(
     raw: Mapping[str, Any], preset: ActiveSpeakerPreset
 ) -> dict[str, Any]:
-    """This cabinet's electrical cardioid document, or a typed refusal.
+    """The speaker's rear calibration document (ADR-0480), or a typed refusal.
 
-    Runtime v1 (ADR-0318): one mono cabinet, electrical settings, two summed
-    rear branches. An acoustic-target or FIR document still validates as a
-    handoff — it just cannot be the section a runtime graph is compiled from.
+    One document drives every side's cabinet (ADR-0481). A document in any other
+    shape refuses as ``rear_calibration_invalid``.
     """
-    if _rear_stage_channels(preset) is None:
+    if not _rear_stage_channels(preset):
         _refuse(
-            "rear_calibration_topology_unsupported",
-            "rear calibration needs a mono cabinet of one front woofer, "
+            REAR_TOPOLOGY_UNSUPPORTED,
+            "rear calibration needs every side to be a cabinet of one front woofer, "
             "one rear woofer and one tweeter",
         )
     try:
-        document = read_rear_calibration(raw, sample_rate=DEFAULT_SAMPLE_RATE)
+        return read_rear_calibration(raw, sample_rate=DEFAULT_SAMPLE_RATE)
     except RearCalibrationError as exc:
-        _refuse("rear_calibration_invalid", str(exc))
-    if document["case"] != "electrical_dsp":
-        _refuse(
-            "rear_calibration_case_unsupported",
-            "a runtime rear calibration carries electrical settings, not acoustic targets",
-        )
-    if document["rear"]["mode"] != "branches":
-        _refuse(
-            "rear_calibration_mode_unsupported",
-            "a runtime rear calibration carries two summed rear branches, not a FIR",
-        )
-    return document
-
-
-#: The cabinet's woofers are both silent — a tuning the owner should see, not a
-#: refusal: a document may legitimately park the rear while the front is fitted.
-REAR_CALIBRATION_TWEETER_ONLY = "rear_calibration_cabinet_tweeter_only"
-
-
-def _chain_is_silent(chain: Mapping[str, Any]) -> bool:
-    return bool(chain["muted"]) or float(chain["gain_db"]) <= MIN_CHAIN_GAIN_DB
-
-
-def rear_is_silent(document: Mapping[str, Any]) -> bool:
-    """Whether a runtime rear calibration plays no rear woofer: muted, or both its branches silent."""
-    return bool(document["rear_muted"]) or all(
-        _chain_is_silent(document["rear"][branch]) for branch in ("bass", "cancellation")
-    )
-
-
-def _rear_calibration_disclosure(document: Mapping[str, Any]) -> dict[str, str] | None:
-    """A warning when the document leaves only the tweeter audible."""
-    if not rear_is_silent(document) or not _chain_is_silent(document["front"]):
-        return None
-    return issue(
-        "warning",
-        REAR_CALIBRATION_TWEETER_ONLY,
-        "this rear calibration silences both woofers; only the tweeter plays",
-    )
+        _refuse(REAR_CALIBRATION_INVALID, str(exc))
 
 
 def _validated_room_correction(
     raw: Mapping[str, Any], *, layout_sides: tuple[str, ...]
 ) -> Mapping[str, Any]:
-    """The room PEQ set ``raw`` claims, refused whole if it breaks a room limit.
+    """The room PEQ set ``raw`` claims, refused whole if its shape is wrong.
 
     Empty is the ordinary case. The room prescription door composes the set and
-    checks it against the measured median; this is the independent second check
-    at the persistence boundary, using only the limits and the layout.
+    reports its taste thresholds against the measured median; this checks only
+    shape and the record's own sums at the persistence boundary (`See ADR-0461`).
     """
 
     if not raw:
         return {}
-    if len(layout_sides) > 1:
-        _refuse(
-            _ROOM_INVALID,
-            "the emitter takes one room PEQ list, so a room set on a "
-            f"{len(layout_sides)}-sided layout would emit only "
-            f"{layout_sides[0]!r}; remove this bound when per-side room "
-            "emission lands (ADR-0258)",
-        )
     if set(raw) != _ROOM_CORRECTION_KEYS:
         _refuse(
             _ROOM_INVALID,
@@ -250,17 +202,9 @@ def _validated_room_correction(
         require_sha256_hex(basis[ROOM_MEDIAN_FIELD], field=f"basis.{ROOM_MEDIAN_FIELD}")
     except ValueError as exc:
         _refuse(_ROOM_INVALID, str(exc))
-    if not isinstance(basis["admitted_boosts_hz"], list):
-        _refuse(_ROOM_INVALID, "basis.admitted_boosts_hz must be a list")
-    admitted: list[float] = []
-    for value in basis["admitted_boosts_hz"]:
-        number = finite_float(value)
-        if number is None:
-            _refuse(
-                _ROOM_INVALID,
-                "basis.admitted_boosts_hz must be finite numbers",
-            )
-        admitted.append(number)
+    admitted = basis["admitted_boosts_hz"]
+    if not isinstance(admitted, list) or any(finite_float(value) is None for value in admitted):
+        _refuse(_ROOM_INVALID, "basis.admitted_boosts_hz must be a list of finite numbers")
     sides = raw["sides"]
     if not isinstance(sides, Mapping) or set(sides) != set(layout_sides):
         _refuse(
@@ -270,12 +214,8 @@ def _validated_room_correction(
     side_boosts: list[float] = []
     for side in layout_sides:
         filters = sides[side]
-        if not isinstance(filters, list) or len(filters) > ROOM_MAX_FILTERS_PER_SIDE:
-            _refuse(
-                _ROOM_INVALID,
-                f"side {side!r} must be a list of at most "
-                f"{ROOM_MAX_FILTERS_PER_SIDE} filters",
-            )
+        if not isinstance(filters, list):
+            _refuse(_ROOM_INVALID, f"side {side!r} must be a list of filters")
         peqs: list[PeqFilter] = []
         for entry in filters:
             if not isinstance(entry, Mapping) or set(entry) != _ROOM_FILTER_KEYS:
@@ -292,40 +232,24 @@ def _validated_room_correction(
                     _ROOM_INVALID,
                     f"side {side!r} filter values must be finite numbers",
                 )
-            if not ROOM_FLOOR_HZ <= freq <= ceiling_hz:
+            # The emitter writes room PEQs unchecked; this is their realisable range.
+            if not (EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX and EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX):
                 _refuse(
                     _ROOM_INVALID,
-                    f"side {side!r} filter freq must be within "
-                    f"{ROOM_FLOOR_HZ}..{ceiling_hz} Hz",
-                )
-            if not ROOM_PEQ_Q_MIN <= q <= ROOM_PEQ_Q_MAX:
-                _refuse(
-                    _ROOM_INVALID,
-                    f"side {side!r} filter q must be within "
-                    f"{ROOM_PEQ_Q_MIN}..{ROOM_PEQ_Q_MAX}",
+                    f"side {side!r} filter must sit within {EVALUABLE_HZ_MIN:g}..{EVALUABLE_HZ_MAX:g} Hz "
+                    f"at Q {EVALUABLE_Q_MIN:g}..{EVALUABLE_Q_MAX:g}",
                 )
             peqs.append(PeqFilter(freq=freq, q=q, gain=gain))
-            if gain <= 0.0:
-                continue
-            if gain > ROOM_MAX_FILTER_BOOST_DB:
-                _refuse(
-                    _ROOM_INVALID,
-                    f"side {side!r} boost must not exceed "
-                    f"{ROOM_MAX_FILTER_BOOST_DB} dB",
-                )
-            if not any(math.isclose(freq, value) for value in admitted):
-                _refuse(
-                    _ROOM_INVALID,
-                    f"side {side!r} boost at {freq} Hz is not an admitted boost",
-                )
-        boost = total_positive_boost_db(peqs)
-        if boost > ROOM_MAX_TOTAL_BOOST_DB:
-            _refuse(
-                _ROOM_INVALID,
-                f"side {side!r} total boost must not exceed "
-                f"{ROOM_MAX_TOTAL_BOOST_DB} dB",
-            )
-        side_boosts.append(boost)
+        side_boosts.append(total_positive_boost_db(peqs))
+    # One list plays on every side, so the record must say so. See ADR-0467.
+    unequal = [side for side in layout_sides if sides[side] != sides[layout_sides[0]]]
+    if unequal:
+        _refuse(
+            _ROOM_INVALID,
+            f"sides {sorted(layout_sides)} must carry the same filters in the same "
+            f"order: one room list plays on every side, and {unequal} differ "
+            f"from {layout_sides[0]!r}",
+        )
     boost_db_total = finite_float(raw["boost_db_total"])
     if boost_db_total is None or not math.isclose(
         boost_db_total, max(side_boosts), abs_tol=1e-9
@@ -414,14 +338,7 @@ class MeasuredCrossoverCandidate:
     (``filters`` only: ``candidate_parts.compose_candidate`` keeps nothing
     else), so every reader must treat a fit-quality key as OPTIONAL rather than
     a shape guarantee. Only the compact fit result is persisted, never the
-    underlying ``EnvelopeCurve``. ``linearization_outcome`` is the WHY behind
-    the FITTED half only.
-
-    ``trim_decision`` is WHICH trim pair ``role_attenuations_db`` came from,
-    never those dB: ``{"strategy", "committed_side", "anchor_drift_db"}``. It
-    exists because ``linearization_outcome`` cannot tell an anchored commit
-    from a resolved one. Empty where no pair was committed, and where a trim
-    pin displaced the one that was.
+    underlying ``EnvelopeCurve``.
 
     ``exclusion_evidence`` is ``{"trusted_floor_hz"}``: the floor below which
     the speaker sections' gated woofer evidence is not trusted, so where the
@@ -438,20 +355,16 @@ class MeasuredCrossoverCandidate:
     "level_cost_db"}``, where ``basis`` is the round and ``room.json`` median-section
     digest the set was prescribed from. The room prescription door is its only
     writer; :func:`_validated_room_correction` re-checks it here against the
-    room layer's limits. Per-side sets are DATA today — the emitter takes one
-    list (:func:`candidate_room_peqs`) and per-side emission arrives later.
+    room layer's limits.
 
-    ``rear_calibration`` is this cabinet's ``jts_rear_calibration`` electrical
-    document (ADR-0318). Present, the baseline emitter compiles it into the
-    cardioid stage and the rear woofer plays; absent, the rear output stays
-    terminally muted. ``_validated_rear_calibration`` re-checks it here against
-    the runtime's v1 scope.
+    ``rear_calibration`` is the speaker's one ``jts_rear_calibration`` document
+    (ADR-0480, ADR-0481). Present, the baseline emitter compiles it into the
+    cardioid stage of every side and the rear woofers play; absent, the rear
+    outputs stay terminally muted. ``_validated_rear_calibration`` re-checks it here.
 
     Every optional field above is frozen through the same exact-JSON-data walk,
     participates in the fingerprint when non-empty, and is omitted from the
-    fingerprinted core when empty so a candidate from before the field existed
-    keeps its fingerprint. ``from_mapping`` accepts the key's outright absence
-    the same way.
+    fingerprinted core when empty.
     """
 
     program_id: str
@@ -460,17 +373,12 @@ class MeasuredCrossoverCandidate:
     role_attenuations_db: Mapping[str, float]
     alignment: MeasuredCrossoverAlignment = _NO_ALIGNMENT
     linearization: Mapping[str, Any] = field(default_factory=dict)
-    linearization_outcome: str = ""
-    trim_decision: Mapping[str, Any] = field(default_factory=dict)
     exclusion_evidence: Mapping[str, Any] = field(default_factory=dict)
     blend_correction: Sequence[Mapping[str, Any]] = ()
     room_correction: Mapping[str, Any] = field(default_factory=dict)
     bass_extension: Mapping[str, Any] = field(default_factory=dict)
     rear_calibration: Mapping[str, Any] = field(default_factory=dict)
     fingerprint: str = field(init=False, repr=False)
-    _persisted_core: DspPredecessor | None = field(
-        default=None, init=False, repr=False, compare=False,
-    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.program_id, str) or not self.program_id.strip():
@@ -558,7 +466,6 @@ class MeasuredCrossoverCandidate:
                 self.rear_calibration, self.source_preset,
             )
             object.__setattr__(self, "rear_calibration", document)
-            self._disclose(_rear_calibration_disclosure(document))
         # A list, not a mapping, so the shape check differs from its neighbours
         # above; the exact-JSON-data walk and the freeze are the same.
         # Cuts-only is enforced at the emitter boundary
@@ -578,40 +485,13 @@ class MeasuredCrossoverCandidate:
                 f"blend_correction must be exact JSON data: {exc}",
             )
         object.__setattr__(self, "blend_correction", frozen_blend)
-        if self.linearization_outcome not in _LINEARIZATION_OUTCOME_VALUES:
-            _refuse(
-                "linearization_outcome_invalid",
-                "linearization_outcome must be one of "
-                f"{sorted(_LINEARIZATION_OUTCOME_VALUES)}",
-            )
         try:
             fingerprint = json_fingerprint(self._core())
         except EvidenceIdentityError as exc:
             _refuse("candidate_invalid", str(exc))
         object.__setattr__(self, "fingerprint", fingerprint)
 
-    def _disclose(self, note: dict[str, str] | None) -> None:
-        """Append one warning to ``analysis["issues"]``, idempotently.
-
-        Reopening a written candidate must not re-append it, or the fingerprint
-        would move on every round trip and read as tampering.
-        """
-        if note is None:
-            return
-        existing = list(self.analysis.get("issues") or [])
-        if any(
-            isinstance(item, Mapping) and item.get("code") == note["code"]
-            for item in existing
-        ):
-            return
-        object.__setattr__(self, "analysis", DspPredecessor(
-            {"analysis": {**self.analysis, "issues": [*existing, note]}}
-        ).state["analysis"])
-
     def _core(self) -> dict[str, Any]:
-        """Stored identity survives preset schema changes; new identities use today's schema."""
-        if self._persisted_core is not None:
-            return self._persisted_core.state
         core: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "kind": CANDIDATE_KIND,
@@ -623,10 +503,6 @@ class MeasuredCrossoverCandidate:
         }
         if self.linearization:
             core["linearization"] = dict(self.linearization)
-        if self.linearization_outcome:
-            core["linearization_outcome"] = self.linearization_outcome
-        if self.trim_decision:
-            core["trim_decision"] = dict(self.trim_decision)
         if self.exclusion_evidence:
             core["exclusion_evidence"] = dict(self.exclusion_evidence)
         if self.blend_correction:
@@ -655,10 +531,8 @@ class MeasuredCrossoverCandidate:
     def from_mapping(cls, raw: Any) -> "MeasuredCrossoverCandidate":
         """Strictly reopen one persisted candidate without re-deriving evidence.
 
-        A ``candidate.json`` written before an install can be reopened after it,
-        so each key in ``_OPTIONAL_FIELD_TYPES`` may be absent and means
-        exactly what its explicit empty value means. Every other field stays
-        strictly required.
+        Every field ``to_dict`` writes is required; the reopened candidate must
+        reproduce the persisted fingerprint.
         """
 
         required = {
@@ -670,10 +544,9 @@ class MeasuredCrossoverCandidate:
             "role_attenuations_db",
             "alignment",
             "fingerprint",
+            *_OPTIONAL_FIELD_TYPES,
         }
-        if not isinstance(raw, Mapping) or (
-            set(raw) - set(_OPTIONAL_FIELD_TYPES) != required
-        ):
+        if not isinstance(raw, Mapping) or set(raw) != required:
             _refuse(
                 "candidate_malformed",
                 "measured crossover candidate has unknown or missing fields",
@@ -693,102 +566,40 @@ class MeasuredCrossoverCandidate:
             "polarity",
         }:
             _refuse("alignment_malformed", "candidate alignment is malformed")
-        attenuations_raw = raw["role_attenuations_db"]
-        if not isinstance(attenuations_raw, Mapping):
+        if not isinstance(raw["role_attenuations_db"], Mapping):
             _refuse(
                 "role_attenuations_malformed", "candidate attenuations are malformed"
             )
-        # Absent -> {} (era tolerance); present -> validated as usual.
-        linearization_raw = raw.get("linearization", {})
-        if not isinstance(linearization_raw, Mapping):
-            _refuse(
-                "linearization_malformed", "candidate linearization is malformed"
-            )
-        # Absent -> "" (era tolerance); present -> validated by __post_init__.
-        linearization_outcome_raw = raw.get("linearization_outcome", "")
-        if not isinstance(linearization_outcome_raw, str):
-            _refuse(
-                "linearization_outcome_malformed",
-                "candidate linearization_outcome is malformed",
-            )
-        # Absent -> {} (era tolerance); present -> validated by __post_init__.
-        trim_decision_raw = raw.get("trim_decision", {})
-        if not isinstance(trim_decision_raw, Mapping):
-            _refuse("trim_decision_malformed", "candidate trim_decision is malformed")
-        # Absent -> {} (era tolerance); present -> validated by __post_init__.
-        exclusion_evidence_raw = raw.get("exclusion_evidence", {})
-        if not isinstance(exclusion_evidence_raw, Mapping):
-            _refuse(
-                "exclusion_evidence_malformed",
-                "candidate exclusion_evidence is malformed",
-            )
-        # Absent -> [] (era tolerance); present -> validated by __post_init__,
-        # and re-validated for cuts-only at the emitter boundary.
-        blend_correction_raw = raw.get("blend_correction", [])
-        if (
-            not isinstance(blend_correction_raw, Sequence)
-            or isinstance(blend_correction_raw, (str, bytes, Mapping))
-        ):
-            _refuse(
-                "blend_correction_malformed",
-                "candidate blend_correction is malformed",
-            )
-        # Absent -> {} (era tolerance); present -> validated by __post_init__.
-        room_correction_raw = raw.get("room_correction", {})
-        if not isinstance(room_correction_raw, Mapping):
-            _refuse(
-                "room_correction_malformed", "candidate room_correction is malformed"
-            )
-        bass_extension_raw = raw.get("bass_extension", {})
-        if not isinstance(bass_extension_raw, Mapping):
-            _refuse(
-                "bass_extension_malformed", "candidate bass_extension is malformed"
-            )
-        rear_calibration_raw = raw.get("rear_calibration", {})
-        if not isinstance(rear_calibration_raw, Mapping):
-            _refuse(
-                "rear_calibration_malformed", "candidate rear_calibration is malformed"
-            )
+        for name, kind in _OPTIONAL_FIELD_TYPES.items():
+            value = raw[name]
+            if kind is list:
+                if not isinstance(value, Sequence) or isinstance(value, (str, bytes, Mapping)):
+                    _refuse(f"{name}_malformed", f"candidate {name} is malformed")
+            elif not isinstance(value, Mapping):
+                _refuse(f"{name}_malformed", f"candidate {name} is malformed")
         try:
             candidate = cls(
                 program_id=str(raw["program_id"]),
                 analysis=raw["analysis"],
                 source_preset=ActiveSpeakerPreset.from_mapping(raw["source_preset"]),
-                role_attenuations_db=dict(attenuations_raw),
+                role_attenuations_db=dict(raw["role_attenuations_db"]),
                 alignment=MeasuredCrossoverAlignment(
                     delay_us=alignment_raw["delay_us"],
                     delay_role=alignment_raw["delay_role"],
                     polarity=alignment_raw["polarity"],
                 ),
-                linearization=dict(linearization_raw),
-                linearization_outcome=linearization_outcome_raw,
-                trim_decision=dict(trim_decision_raw),
-                exclusion_evidence=dict(exclusion_evidence_raw),
-                blend_correction=list(blend_correction_raw),
-                room_correction=dict(room_correction_raw),
-                bass_extension=dict(bass_extension_raw),
-                rear_calibration=dict(rear_calibration_raw),
+                **{name: kind(raw[name]) for name, kind in _OPTIONAL_FIELD_TYPES.items()},
             )
         except (TypeError, ActiveSpeakerConfigError) as exc:
             raise MeasuredCrossoverCandidateError(
                 "candidate_malformed", str(exc)
             ) from exc
-        core = {
-            key: value for key, value in raw.items()
-            if key != "fingerprint" and (key not in _OPTIONAL_FIELD_TYPES or value)
-        }
-        try:
-            fingerprint = json_fingerprint(core)
-        except EvidenceIdentityError as exc:
-            _refuse("candidate_invalid", str(exc))
-        if fingerprint != raw["fingerprint"]:
+        if candidate.fingerprint != raw["fingerprint"]:
             _refuse(
                 "candidate_tampered",
                 "persisted measured crossover candidate does not match its "
                 "declared result",
             )
-        object.__setattr__(candidate, "_persisted_core", DspPredecessor(core))
-        object.__setattr__(candidate, "fingerprint", fingerprint)
         return candidate
 
 
@@ -796,7 +607,10 @@ def room_peqs_from_correction(
     room_correction: Mapping[str, Any],
     preset: ActiveSpeakerPreset,
 ) -> tuple[PeqFilter, ...]:
-    """Decode an accepted room correction into the emitter's mono PEQ list."""
+    """Decode an accepted room correction into the emitter's one PEQ list.
+
+    Every side carries the same list (ADR-0467), so the first side's is it.
+    """
 
     if not room_correction:
         return ()
@@ -818,11 +632,7 @@ def room_peqs_from_correction(
 def candidate_room_peqs(
     candidate: MeasuredCrossoverCandidate,
 ) -> tuple[PeqFilter, ...]:
-    """The room PEQs of the layout's one declared side; ``()`` when absent.
-
-    The emitter takes one list, which is why ``_validated_room_correction``
-    refuses a room set on a multi-sided layout at all (ADR-0258).
-    """
+    """The room PEQs that play on every side; ``()`` when absent (ADR-0467)."""
 
     return room_peqs_from_correction(
         candidate.room_correction,

@@ -2,39 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guard: .env.example literals must equal the jasper/config.py defaults.
-
-install.sh seeds /etc/jasper/jasper.env from .env.example on a fresh
-install and never re-syncs it; jasper.env is the FIRST EnvironmentFile
-systemd loads for the daemons, so any literal in .env.example permanently
-overrides the matching `Config` default on every existing Pi. A code
-default that diverges from .env.example therefore ships a lie: production
-runs the (frozen) .env.example value while code + docs claim the code one.
-
-Scope: the JASPER_* (and SPOTIFY_*) tunables that have BOTH a line in
-.env.example AND a real default in `Config.from_env`. EXCLUDED, because they
-legitimately have no safe code default (an empty / template value the
-operator or a wizard must fill in): API keys, the hostname, weather
-coordinates / location, transit station ids, and the provider selection
-(which isn't in .env.example at all). Daemon-owned knobs read elsewhere
-(JASPER_OUTPUTD_*, JASPER_CONTROL_*, ...) are out of scope here — they have
-no `Config` field to compare against. The seeded `JASPER_AEC_*` rows are the
-exception: they have a machine-readable counterpart in `AEC3_LAB_KNOBS`, and
-get the same guard against it at the bottom of this file.
-
-Defaults are read by constructing `Config.from_env()` under a cleaned
-environment (no JASPER_* / *_API_KEY set) rather than regex-parsing
-jasper/config.py, so the comparison tracks the value the daemon actually
-resolves at startup.
-"""
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
 
-from jasper.audio_routes.aec_sweep import AEC3_LAB_KNOBS, _normalize_knob_value
-from jasper.config import Config
+from jasper.voice.config import Config
 
 _ENV_EXAMPLE = Path(__file__).resolve().parent.parent / ".env.example"
 
@@ -45,11 +19,6 @@ _TRUTHY = {"1", "true", "yes", "on", "enabled"}
 
 
 def _parse_env_example() -> dict[str, str]:
-    """Parse KEY=VALUE lines out of .env.example, ignoring comments/blanks.
-
-    Mirrors the parser in tests/test_config.py so both guards read the
-    template the same way.
-    """
     values: dict[str, str] = {}
     for raw in _ENV_EXAMPLE.read_text().splitlines():
         line = raw.strip()
@@ -111,7 +80,6 @@ _CASES: tuple[tuple[str, str, str], ...] = (
     # Misc paths / feature defaults with a real shipped value.
     ("JASPER_WEATHER_UNITS", "weather_units", "str"),
     ("JASPER_VOICE_CONTROL_SOCKET", "voice_control_socket", "str"),
-    ("SPOTIFY_CACHE_PATH", "spotify_cache_path", "str"),
 )
 
 # Env vars that, if present in the real test environment, would perturb a
@@ -124,8 +92,6 @@ _CLEARED = tuple(env for env, _attr, _kind in _CASES) + (
     "GEMINI_API_KEY",
     "OPENAI_API_KEY",
     "XAI_API_KEY",
-    "JASPER_TRANSIT_LAT",
-    "JASPER_TRANSIT_LON",
 )
 
 
@@ -189,24 +155,3 @@ def test_env_example_literal_matches_config_default(
         f"the two intentionally — do not just edit this test."
     )
 
-
-def test_env_example_aec3_rows_match_lab_pack_defaults() -> None:
-    """The seeded JASPER_AEC_* rows must equal the AEC3 lab pack's own
-    defaults. install.sh freezes .env.example into jasper.env, so a diverging
-    row would permanently pin an engine value that `AEC3_LAB_KNOBS` — and the
-    fallback `jasper/aec/bridge_engines.py` resolves when the var is unset —
-    both claim is something else."""
-    example = _parse_env_example()
-    seeded = {k: v for k, v in example.items() if k in AEC3_LAB_KNOBS}
-    assert seeded, "no AEC3 lab-pack rows found in .env.example"
-    mismatched = {
-        key: (literal, AEC3_LAB_KNOBS[key].default)
-        for key, literal in seeded.items()
-        if _normalize_knob_value(key, literal)
-        != _normalize_knob_value(key, AEC3_LAB_KNOBS[key].default)
-    }
-    assert not mismatched, (
-        "seeded .env.example rows diverge from AEC3_LAB_KNOBS defaults "
-        f"(env literal, pack default): {mismatched}. Reconcile the two "
-        "intentionally — do not just edit this test."
-    )

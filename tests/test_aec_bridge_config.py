@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from jasper.aec import bridge_config
 from jasper.aec.bridge_config import (
     BridgeConfig,
     MicDeviceUnavailable,
@@ -34,18 +33,6 @@ def test_validate_mic_device_raises_before_bridge_starts(monkeypatch):
     sd_mod.query_devices.assert_called_once_with("Array", "input")
 
 
-def test_raw_port_overridable_via_env(monkeypatch):
-    """Operators can move the raw stream off the default 9877
-    (e.g. for two-bridge testing) without touching the AEC port."""
-    monkeypatch.setenv("JASPER_AEC_UDP_PORT_RAW", "19877")
-
-    config = BridgeConfig.from_env()
-
-    assert config.out_port_raw == 19877
-    assert config.out_port == 9876
-    assert bridge_config.leg_default_port("off") == 9877
-
-
 def test_usb_mic_leg_config_defaults_and_parses_env(monkeypatch):
     monkeypatch.delenv("JASPER_USB_MIC_LEG", raising=False)
     assert BridgeConfig.from_env().usb_mic_leg == "primary"
@@ -53,49 +40,37 @@ def test_usb_mic_leg_config_defaults_and_parses_env(monkeypatch):
     monkeypatch.setenv("JASPER_USB_MIC_LEG", "raw0")
     assert BridgeConfig.from_env().usb_mic_leg == "raw0"
 
+    # The primary chip leg is the beam plan's first leg.
+    monkeypatch.setenv("JASPER_XVF_CHIP_BEAM_PLAN", "xvf_square_fixed_150_210")
+    assert BridgeConfig.from_env().chip_aec_primary_leg == "chip_aec_150"
 
-def test_usb_mic_source_resolves_primary_stale_and_software_modes() -> None:
+
+def test_usb_mic_source_resolves_primary_stale_and_raw_modes() -> None:
     from jasper.mics import xvf3800
 
     plan = xvf3800.SQUARE_FIXED_150_210_PLAN
-    assert resolve_usb_mic_source(
-        "primary",
-        plan=plan,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
-    ) == {
+    chip_primary = {
         "selection": "primary",
         "mode": "chip_aec",
         "leg": "chip_aec_150",
         "fallback_active": False,
     }
     assert resolve_usb_mic_source(
-        "stale_plan_leg",
-        plan=plan,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
-    ) == {
-        "selection": "primary",
-        "mode": "chip_aec",
-        "leg": "chip_aec_150",
-        "fallback_active": False,
-    }
+        "primary", plan=plan, chip_aec_primary_leg="chip_aec_150",
+    ) == chip_primary
     assert resolve_usb_mic_source(
-        "chip_aec_210",
-        plan=plan,
-        production_chip_aec_enabled=False,
-        chip_aec_primary_leg="chip_aec_150",
+        "stale_plan_leg", plan=plan, chip_aec_primary_leg="chip_aec_150",
+    ) == chip_primary
+    assert resolve_usb_mic_source(
+        "chip_aec_210", plan=plan, chip_aec_primary_leg="chip_aec_150",
     ) == {
         "selection": "chip_aec_210",
-        "mode": "software_aec3",
-        "leg": "clean",
-        "fallback_active": True,
+        "mode": "chip_aec",
+        "leg": "chip_aec_210",
+        "fallback_active": False,
     }
     assert resolve_usb_mic_source(
-        "raw0",
-        plan=plan,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
+        "raw0", plan=plan, chip_aec_primary_leg="chip_aec_150",
     ) == {
         "selection": "raw0",
         "mode": "raw",
@@ -103,46 +78,6 @@ def test_usb_mic_source_resolves_primary_stale_and_software_modes() -> None:
         "fallback_active": False,
     }
     assert resolve_usb_mic_source(
-        "raw0",
-        plan=None,
-        production_chip_aec_enabled=False,
-        chip_aec_primary_leg="chip_aec_150",
-    ) == {
-        "selection": "primary",
-        "mode": "software_aec3",
-        "leg": "clean",
-        "fallback_active": False,
-    }
+        "raw0", plan=None, chip_aec_primary_leg="chip_aec_150",
+    ) == chip_primary
 
-
-@pytest.mark.parametrize(
-    ("configured", "expected"),
-    [("low", "low"), ("0.04", "0.04"), ("", "")],
-)
-def test_capture_latency_parses_from_env(monkeypatch, configured, expected):
-    monkeypatch.setenv("JASPER_AEC_CAPTURE_LATENCY", configured)
-
-    config = BridgeConfig.from_env()
-
-    assert config.capture_latency == expected
-
-
-@pytest.mark.parametrize(
-    "configured", ["fast", "0", "-0.1", "0.251", "nan", "inf"]
-)
-def test_capture_latency_invalid_values_fall_back_to_default(monkeypatch, configured):
-    monkeypatch.setenv("JASPER_AEC_CAPTURE_LATENCY", configured)
-    event = MagicMock()
-    monkeypatch.setattr(bridge_config, "log_event", event)
-    test_logger = MagicMock()
-
-    config = BridgeConfig.from_env(logger_=test_logger)
-
-    assert config.capture_latency == ""
-    event.assert_called_once_with(
-        test_logger,
-        "aec.capture_latency_invalid",
-        value=configured,
-        fallback="default",
-        level=bridge_config.logging.WARNING,
-    )

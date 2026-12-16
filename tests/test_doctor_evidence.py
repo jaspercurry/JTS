@@ -67,14 +67,8 @@ def test_grouping_config_is_read_once_per_registry_run(
     checks consumes the household's grouping config, it is read AT MOST ONCE
     per run — the whole point of routing every consumer through
     ``evidence.grouping_config()`` instead of calling the reader directly.
-
-    ``build_audio_runtime_plan_from_system`` is faked out: it re-reads the
-    same grouping.env for an unrelated fact (the audio-runtime route mode)
-    via its own un-memoized call in ``audio_runtime_camilla.py`` — a real
-    gap, but a different file's fix, so it is isolated here rather than
-    inflating this guard's count.
     """
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     from jasper.cli import doctor
     from jasper.cli.doctor import _cli, _harness
 
@@ -87,7 +81,7 @@ def test_grouping_config_is_read_once_per_registry_run(
 
     monkeypatch.setattr(mr_config, "load_config", counting_load_config)
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.build_audio_runtime_plan_from_system",
+        "jasper.route.plan.build_audio_runtime_plan_from_system",
         lambda *a, **k: None,
     )
     monkeypatch.setattr(_harness, "read_install_profile", lambda: install_profile)
@@ -204,9 +198,7 @@ def test_a_reply_carrying_no_record_for_the_unit_is_unknown_not_not_found(
     monkeypatch,
 ):
     """A name systemd answers about at all comes back with its own
-    ``not-found`` record. A reply with no record under the asked name (an
-    alias whose canonical Id differs, a body that did not parse) is UNKNOWN —
-    fabricating ``not-found`` there fails a running unit as "not installed"."""
+    ``not-found`` record."""
     monkeypatch.setattr(
         _evidence, "read_unit_states", lambda units, *, timeout: {"other.service": {}},
     )
@@ -242,11 +234,7 @@ def test_system_metrics_current_gates_on_sampler_freshness(
     monkeypatch, make_metrics, expect_current,
 ):
     """``check_supply_voltage`` must not trust a wedged or still-warming-up
-    sampler's last throttled bits forever (ADR-0226). ``now`` is a fixed
-    instant the test owns, not the wall clock: both the sample timestamp
-    and the read's fetch time must derive from it, or a fetch that lands a
-    perceptible instant after collection built the payload flips a "fresh"
-    case stale."""
+    sampler's last throttled bits forever (ADR-0226)."""
     import jasper.platform.control_client as control
 
     now = 1_700_000_000.0
@@ -322,6 +310,23 @@ def test_read_unit_property_is_none_without_systemctl(monkeypatch):
 
     monkeypatch.setattr(service_units.subprocess, "run", raises)
     assert service_units.read_unit_property("MainPID", ["unit-a"]) is None
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("RuntimeWatchdogUSec=1min\nWatchdogLastPingTimestampMonotonic=5\n",
+         {"RuntimeWatchdogUSec": "1min", "WatchdogLastPingTimestampMonotonic": "5"}),
+        ("RuntimeWatchdogUSec=\nWatchdogLastPingTimestampMonotonic=0\n",
+         {"WatchdogLastPingTimestampMonotonic": "0"}),
+        ("", None),
+    ],
+)
+def test_read_manager_properties(monkeypatch, stdout, expected):
+    _patch_systemctl(monkeypatch, stdout)
+    assert service_units.read_manager_properties(
+        "RuntimeWatchdogUSec", "WatchdogLastPingTimestampMonotonic",
+    ) == expected
 
 
 def test_status_read_retries_once_when_the_socket_refuses(monkeypatch):

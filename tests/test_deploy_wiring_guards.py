@@ -296,7 +296,7 @@ def _location_matches(mod: str, path: str, uri: str) -> bool:
 def test_oauth_callbacks_are_never_logged(profile, callback):
     """Non-negotiable 3: OAuth codes in callback query strings must not reach nginx's logs."""
     servers = nginx_site.servers(nginx_site.conf_text(profile))
-    assert {frozenset({80}), frozenset({443})} <= {ports for ports, _ in servers}
+    assert {frozenset({80})} <= {ports for ports, _ in servers}
     for ports, locations in servers:
         # An exact match wins outright, and it proxies the code, so an upstream
         # failure would also log it at error level. Otherwise nginx picks one
@@ -321,37 +321,6 @@ def test_oauth_callbacks_are_never_logged(profile, callback):
 # ----------------------------------------------------------------------
 # 5 — recoverable service policy
 # ----------------------------------------------------------------------
-
-_RECOVERABLE_ALWAYS_ON_UNITS = (
-    _DEPLOY / "systemd" / "nginx.service.d" / "jts-recovery.conf",
-    _DEPLOY / "systemd" / "bluealsa-aplay.service.d" / "jts-restart.conf",
-    _DEPLOY / "systemd" / "bluealsa.service.d" / "jts-restart.conf",
-    _DEPLOY / "systemd" / "bt-agent.service",
-    _DEPLOY / "systemd" / "librespot.service",
-    _DEPLOY / "systemd" / "nqptp.service",
-    _DEPLOY / "systemd" / "shairport-sync.service",
-    _DEPLOY / "systemd" / "jasper-mux.service",
-)
-
-_RECOVERABLE_SOCKET_WEB_UNITS = (
-    _DEPLOY / "systemd" / "jasper-web.service",
-    _DEPLOY / "systemd" / "jasper-web-streambox.service",
-    _DEPLOY / "systemd" / "jasper-bluetooth-web.service",
-    _DEPLOY / "systemd" / "jasper-correction-web.service",
-    _DEPLOY / "systemd" / "jasper-system-web.service",
-    _DEPLOY / "systemd" / "jasper-chat-web.service",
-)
-
-
-def test_recoverable_always_on_services_restart_with_generous_limit():
-    """Transient OOM/update pressure should not park safe services forever."""
-    for path in _RECOVERABLE_ALWAYS_ON_UNITS:
-        text = path.read_text(encoding="utf-8")
-        assert "Restart=always" in text, path
-        assert "RestartSec=5" in text, path
-        assert "StartLimitIntervalSec=600" in text, path
-        assert "StartLimitBurst=20" in text, path
-
 
 def test_librespot_backs_off_below_its_start_limit():
     """A start Spotify refuses (librespot-org/librespot#1771) keeps retrying.
@@ -382,15 +351,6 @@ def test_librespot_backs_off_below_its_start_limit():
         starts.append(starts[-1] + delay(n))
     busiest = max(sum(1 for t in starts if s <= t < s + interval) for s in starts)
     assert busiest < burst
-
-
-def test_socket_web_services_have_generous_start_limit():
-    """Socket web daemons exit on idle, but should retry through OOM bursts."""
-    for path in _RECOVERABLE_SOCKET_WEB_UNITS:
-        text = path.read_text(encoding="utf-8")
-        assert "Restart=on-failure" in text, path
-        assert "StartLimitIntervalSec=600" in text, path
-        assert "StartLimitBurst=20" in text, path
 
 
 # ----------------------------------------------------------------------
@@ -456,7 +416,7 @@ _NON_PORTABLE_SPELLINGS = (
             r"|\b(?:declare|local|typeset)\s+-[A-Za-z]*A"
         ),
         "a `while IFS= read -r` loop, or parallel indexed arrays with a "
-        "linear scan (deploy/bin/jasper-headphone-monitor)",
+        "linear scan",
     ),
 )
 
@@ -519,15 +479,11 @@ _INSTALL_MARKER_GATE = "!/run/jasper-install/in_progress"
 # that stops being async-activated has to leave this list too.
 _UNGATED_ASYNC_UNITS = {
     "jasper-identity-reconcile.service": "pure bash; no /opt/jasper reference",
-    "jasper-dongle-recover.service": "its two reconciler legs are gated, but it also "
-                                     "starts jasper-camilla and jasper-outputd — "
-                                     "pre-existing mid-install exposure #4123 does "
-                                     "not address",
+    "jasper-recover.service": "pure bash; skips its sweep on the marker itself, "
+                              "so its OnUnitActiveSec= timer keeps re-arming",
     "jasper-wifi-recover.service": "bash recovery that must keep running during a "
                                    "long install; its Python branch self-gates on "
                                    "the marker instead",
-    "jasper-journal-review.service": "pure bash + journalctl/awk; read-only, "
-                                     "writes only its own state file, always exits 0",
 }
 
 

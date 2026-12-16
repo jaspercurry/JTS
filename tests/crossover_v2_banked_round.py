@@ -3,35 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """One banked round, as the FLOW banks it — the shared real-shape fixture.
-
-A fixture library that IS a fixture library: a shared builder living in a
-collected test module makes that module undeletable. This one is imported by
-the round-views and forward-model suites.
-
-**The two shapes are DISJOINT, and that is the finding they exist to hold.**
-``jasper.web.correction_crossover_v2``'s own words: *"stage 2 opens a new
-bundle under a new capture session id"*. So one ``bank-crossover-round.sh`` run
-banks ONE stage, and:
-
-* :func:`bank_measure_round` — stage 1. CHECK, the design-axis MEASURE take
-  carrying both per-driver solos, the lateral walk pose(s), and the ENTRY BASELINE.
-* :func:`bank_verify_round` — stage 2. The VERIFY take. No per-driver solos: a
-  verify stage walks none.
-* :func:`bank_seat_round` — the ``seat/cube`` walk (ADR-0260): one
-  ungated summed take per pose of the shipped program's own resolved walk, so
-  a reader of categorized poses gets seven takes that differ only in where the
-  microphone was. No solos and no VERIFY curve — a seat walk measures neither.
-
-No round carries both a prediction basis and a measured VERIFY sum, which is
-issue #3482's root fact; no round carries both an entry baseline and a graded
-spec, which is #3478's.
-
-**The cloud group is deliberately absent from BOTH.** No current run writes
-one, so the readers that need a ``cloud_verify.json`` keep the payload builder
-that already lives with them.
-
-Measure and verify fixtures carry no WAVs. Seat fixtures retain captures for
-the room analyzer; room statistics tests supply documents at its output.
+See ADR-0260.
 """
 
 from __future__ import annotations
@@ -50,6 +22,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from jasper.audio_measurement.bundles import record_artifact
+from jasper.platform.atomic_io import atomic_write_json
 from jasper.audio_measurement.calibration import store_calibration
 from jasper.audio_measurement.wired_capture import WiredMicDevice, WiredRecording, mint_wired_answer
 from jasper.active_speaker.capture_provenance import CaptureProvenance, CaptureProvenanceRecorder
@@ -89,6 +62,11 @@ from jasper.active_speaker.crossover_v2.journey import (
 from jasper.active_speaker.crossover_v2.record_store import (
     BankedRecordStore,
 )
+from jasper.active_speaker.crossover_v2.round_inputs import (
+    PACKET_FILENAME, ROUND_PACKET_SCHEMA, default_out, read_run_manifest, round_inputs, with_records,
+)
+from jasper.active_speaker.round_catalog import round_calls
+from jasper.active_speaker.round_packet import banked_evidence
 
 from tests.active_speaker_fixtures import mono_output_topology
 
@@ -107,6 +85,7 @@ __all__ = [
     "bank_measure_round",
     "bank_seat_round",
     "bank_verify_round",
+    "store_banked_evidence",
 ]
 
 
@@ -148,11 +127,7 @@ def _lr4(freqs_hz: np.ndarray, *, highpass: bool) -> np.ndarray:
 
 
 def _pose_curves(mode: str) -> tuple[spatial.LateralPoseCurve, ...]:
-    """This shape's solos as the curve value both banked shapes carry.
-
-    A 1-way main walks ONE routed solo and declares no corner, so its branch is
-    unity across the band rather than half of an LR4 pair.
-    """
+    """This shape's solos as the curve value both banked shapes carry."""
     branches = (
         (("full_range", np.ones_like(SOLO_GRID_HZ, dtype=complex)),)
         if mode == MODE_WAY1 else (
@@ -176,12 +151,7 @@ def _solo_curves(mode: str) -> list[dict[str, Any]]:
 def _tilted(
     curves: tuple[spatial.LateralPoseCurve, ...], db_per_octave: float,
 ) -> tuple[spatial.LateralPoseCurve, ...]:
-    """The same solos through a per-octave tilt — one LADDER rung's shape.
-
-    A tilt rather than a gain: two candidates that differ only in level are
-    indistinguishable to any reader that normalises level away, so a fixture
-    built from those would pass a comparison that computed nothing.
-    """
+    """The same solos through a per-octave tilt — one LADDER rung's shape."""
     if not db_per_octave:
         return curves
     return tuple(
@@ -200,13 +170,7 @@ def _tilted(
 def _open_round(
     root: Path, name: str, mode: str, round_id: str,
 ) -> tuple[Path, BankedRecordStore, str]:
-    """``<round-dir>/bundle/<round_id>/`` with a real evidence store on it.
-
-    The directory layout is ``bank-crossover-round.sh``'s: the whole session
-    bundle untarred under ``bundle/``, with the flow state written beside it
-    by the callers below. ``round_id`` is the bundle's session id, the name
-    ``round_bank.bank_round`` files the round under.
-    """
+    """``<round-dir>/bundle/<round_id>/`` with a real evidence store on it."""
     round_dir = Path(root) / name
     with mock.patch.object(bundles, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=round_id))):
         info = open_bundle(
@@ -233,9 +197,13 @@ def _bank(store: BankedRecordStore, *records: Mapping[str, Any]) -> None:
     asyncio.run(_run())
 
 
-def _state() -> dict[str, Any]:
-    """The flow state ``bank-crossover-round.sh`` drops beside the bundle."""
-    return {"session_id": _CAPTURE_SESSION_ID}
+def store_banked_evidence(round_dir: Path) -> None:
+    """Store a fixture round's evidence in its ``packet.json``, keeping what the
+    file already holds, as ``round_packet.write_round_packet`` names it."""
+    stored = banked_evidence(round_inputs(round_dir))
+    path = round_dir / PACKET_FILENAME
+    packet = json.loads(path.read_text()) if path.is_file() else {}
+    atomic_write_json(path, {"schema": ROUND_PACKET_SCHEMA, "round_id": round_dir.name, **packet, **stored})
 
 
 # --------------------------------------------------------------------------- #
@@ -247,16 +215,7 @@ def _state() -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class LateralPose:
-    """One accepted pose in the lateral walk.
-
-    Carries NO trim, delay, polarity or fit, structurally: re-solving any of
-    them per pose is forbidden, and there is no field here to write one to.
-
-    ``pose_id`` is the canonical key for a POSE on every surface.
-    ``position_id`` / ``position_index`` answer a different question — which
-    slot of a walk — and joining takes on ``position_id`` mixes poses into the
-    seat table.
-    """
+    """One accepted pose in the lateral walk."""
 
     pose_id: str
     index: int
@@ -289,34 +248,13 @@ def pose_kind_fields(
 
 
 def take_id_for(position_id: str, attempt: int) -> str:
-    """One take's id, as every builder that mints one spells it.
-
-    A geometry retake reuses the position id, so the position id alone does not
-    identify a take. Zero-padded so a lexical sort of the bundle is also a
-    chronological one.
-    """
+    """One take's id, as every builder that mints one spells it."""
     return f"{position_id}_a{int(attempt):02d}"
 
 
 @dataclass(frozen=True)
 class TakeClaim:
-    """What the SESSION claimed around one take, on every record it banks.
-
-    Carried at the builders so a flow-banked take and an engine-banked take are
-    one record shape. Every field defaults empty because an unstated field is an
-    honest fact about the capture, never a refusal to bank it.
-
-    ``level_db`` is the PROVEN fader level and ``stimulus_dbfs`` is the level
-    the stimulus played at — two quantities on purpose, since a take's level
-    moves the stimulus and never the claim. ``level_db`` is optional here where
-    an engine-banked record's is not: the flow's retention sites hold no volume
-    claim, so ``None`` says exactly that rather than inviting an invented
-    number. ``stimulus_dbfs`` is ``None`` when the take asked for no level.
-
-    ``wav_path`` is the record → capture pointer, bundle-relative, and is NOT
-    derivable from ``take_id`` (``bundles.capture_artifact_relpath`` appends a
-    ``uuid4`` hex).
-    """
+    """What the SESSION claimed around one take, on every record it banks."""
 
     measure_kind: str = ""
     baseline_record_id: str = ""
@@ -343,17 +281,7 @@ def _take_identity(
     graph_fingerprint: str = "",
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """The identity block every retained take carries, whatever kind it is.
-
-    The common core; each builder adds its own role-tagged extension rather than
-    sharing one shape with half its columns null. Deliberately NOT emitted here:
-    the id key itself — a cloud position calls it ``position_id`` and a pose
-    calls it ``pose_id``, which are two questions.
-
-    ``wav_sha256`` is the capture's content digest: the VERIFIER for a replay,
-    never the index. Recorded whether or not any store retained the bytes.
-    ``claim.wav_path`` is its pointer sibling.
-    """
+    """The identity block every retained take carries, whatever kind it is."""
     return {
         "phase": phase,
         "index": index,
@@ -392,11 +320,6 @@ def cloud_position_record(
     session_id: str,
     gate_window_ms: float | None,
     gate_floor_source: str | None,
-    gate_disclosure: str | None,
-    gate_moved_rms_db: float | None,
-    gate_reflection_delay_ms: float | None,
-    gate_entanglement_floor_hz: float | None,
-    gate_entanglement_floor_source: str,
     validity_floor_hz: float | None,
     gating_applied: bool,
     summed_ripple_db: float | None,
@@ -406,43 +329,7 @@ def cloud_position_record(
     curves: Sequence[Mapping[str, Any]] = (),
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """One retained cloud position, as a banked record.
-
-    ``take_id`` is minted here so the session's evidence and the bundle's
-    sidecar path name the same take.
-
-    ``gate_floor_source`` records WHY the gate window is what it is (#1966);
-    ``gating_applied`` alone cannot distinguish a window that stops at a found
-    reflection from one capped at the search bound. ``gate_disclosure`` is the
-    same fact as a sentence.
-
-    ``gate_moved_rms_db`` and ``gate_reflection_delay_ms`` are the two numbers
-    that sentence narrates, from the same
-    :mod:`~jasper.audio_measurement.gate_disclosure` record, so digits and
-    prose share a derivation. Both are ``None`` on an ungateable capture, and
-    the delay is ``None`` — never 0.0 — on a window capped at the search
-    ceiling. The delay is RELATIVE to the direct arrival, not the gating block's
-    absolute ``first_reflection_ms``.
-
-    ``gate_entanglement_floor_hz`` is the ROOM's floor at THIS seat and
-    ``gate_entanglement_floor_source`` says which of
-    :data:`~jasper.audio_measurement.gating.ENTANGLEMENT_SOURCES` timed it —
-    never one without the other (#3502). Banked per SEAT because it is derived
-    at the seat's own ``mark_distance_m``. ``unknown`` with a null floor is
-    ordinary on a rig whose first bounce lands while the direct sound is still
-    decaying.
-
-    ``geometry`` is WHERE the microphone was, as fields rather than English:
-    ``position_deg`` (``None`` where no bearing was commanded),
-    ``position_axis``, ``vertical_deg`` and ``mark_distance_m``, stamped from
-    the pose the operator was given, with ``prompt`` beside them as the human
-    instruction rather than the source of truth. See
-    :class:`~jasper.active_speaker.crossover_v2.spatial.PositionGeometry` for
-    the frame.
-
-    ``curves`` is WHAT WAS MEASURED, in
-    :func:`~jasper.active_speaker.crossover_v2.spatial.pose_curve_record`'s shape.
-    """
+    """One retained cloud position, as a banked record."""
     return {
         "position_id": position_id,
         **_take_identity(
@@ -461,11 +348,6 @@ def cloud_position_record(
         "captured_at": captured_at,
         "gate_window_ms": gate_window_ms,
         "gate_floor_source": gate_floor_source,
-        "gate_disclosure": gate_disclosure,
-        "gate_moved_rms_db": gate_moved_rms_db,
-        "gate_reflection_delay_ms": gate_reflection_delay_ms,
-        "gate_entanglement_floor_hz": gate_entanglement_floor_hz,
-        "gate_entanglement_floor_source": gate_entanglement_floor_source,
         "validity_floor_hz": validity_floor_hz,
         "summed_ripple_db": summed_ripple_db,
         "glitch_detected": glitch_detected,
@@ -523,28 +405,7 @@ def phase_capture_record(
     curves: Sequence[Mapping[str, Any]] = (),
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """One banked take for a phase that prompts no spot: CHECK, MEASURE, VERIFY.
-
-    These play from wherever the microphone already is, so a take records the
-    CAPTURE: its digest, the identity that finds it again, and ``curves``.
-
-    The curves are the only part of the analysis this record keeps: a round's
-    verdicts are rewritten inside the round, but the complex responses they were
-    drawn from land in no file unless they land here. CHECK banks an empty list
-    because it computes no transfer function; an empty list is "no curve banked"
-    and never "this capture was clean".
-
-    The take id follows the entry baseline's convention — the position id is
-    minted from phase and index, so it IS the take id once :func:`take_id_for`
-    qualifies it by attempt.
-
-    The pose is
-    :data:`~jasper.active_speaker.crossover_v2.contracts.DESIGN_AXIS_DEG` on
-    the horizontal axis, which is the reading ``session.TuningSession._bearings``
-    gives a spec naming no position, so one pose is one record on both sides.
-    ``prompt`` is ``""`` because no instruction was issued, a different fact
-    from an unknown one.
-    """
+    """One banked take for a phase that prompts no spot: CHECK, MEASURE, VERIFY."""
     identity = _take_identity(
         position_id=f"{phase}_{index:02d}",
         phase=phase, index=index, attempt=attempt,
@@ -587,12 +448,6 @@ def timing_take_record(
     minus the group, plus WHAT was played (``stimulus_id``), WHERE from
     (``reference_mark``), and WHICH graph it went through
     (``graph_fingerprint``).
-
-    The pose is
-    :data:`~jasper.active_speaker.crossover_v2.contracts.DESIGN_AXIS_DEG` on
-    the horizontal axis, as for every capture with no prompted move.
-    ``reference_mark`` says where that axis was measured from; ``prompt`` is
-    ``""`` because no instruction was issued.
     """
     identity = _take_identity(
         position_id=f"{PHASE_TIMING}_{index:02d}",
@@ -635,22 +490,7 @@ def bank_measure_round(
     mode: str = MODE_TWO_WAY,
     candidates: Sequence[str] = (),
 ) -> Path:
-    """One STAGE-1 round directory, as the flow banks it.
-
-    CHECK, the design-axis MEASURE take carrying both per-driver solos, the
-    lateral walk pose(s), and the timing take — plus the round receipt and
-    the flow state. No cloud group and therefore no graded ``spec``: it is the
-    shape the forward model's own worked example points at.
-
-    ``mode`` picks the SHAPE: :data:`MODE_TWO_WAY` walks both solos,
-    :data:`MODE_WAY1` the one a subless passive main has.
-
-    ``candidates`` makes the walk a LADDER: one lateral pose per named
-    candidate at the SAME bearing, each a rung further tilted, which is the
-    shape the candidate cycle banks — one pose held while the graph swaps
-    under it. Empty walks the single unattributed pose a round with no ladder
-    banks.
-    """
+    """One STAGE-1 round directory, as the flow banks it."""
     round_dir, store, session_id = _open_round(root, name, mode, "r1")
     stamp = {
         "run_id": session_id,
@@ -697,9 +537,6 @@ def bank_measure_round(
     )
     # Every take of a speaker round states its purpose, as the executor stamps it.
     _bank(store, *({**take, "measurement_purpose": measurement_programs.PURPOSE_SPEAKER} for take in takes))
-    (round_dir / "state.json").write_text(
-        json.dumps(_state())
-    )
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
 
@@ -710,14 +547,7 @@ def bank_verify_round(
     name: str = "r2-verify",
     measured_db: np.ndarray | None = None,
 ) -> Path:
-    """One STAGE-2 round directory, as the flow banks it.
-
-    The VERIFY take, plus a flow state carrying the VERIFY capture's own
-    measured curve. It banks NO per-driver solos, so it can supply a
-    forward-model comparison's measured half and never its prediction basis.
-
-    ``measured_db`` defaults to a flat -30 dB curve on :data:`VERIFY_GRID_HZ`.
-    """
+    """One STAGE-2 round directory, as the flow banks it."""
     round_dir, store, session_id = _open_round(root, name, MODE_TWO_WAY, "r2")
     measured = (
         np.full(VERIFY_GRID_HZ.shape, -30.0)
@@ -745,7 +575,6 @@ def bank_verify_round(
             **stamp,
         ),
     )
-    (round_dir / "state.json").write_text(json.dumps(_state()))
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
 
@@ -760,8 +589,7 @@ def _seat_capture(
     signal = np.concatenate((np.zeros(800), signal, np.zeros(5000)))
     wav, _ = encode_wav_s32((signal * (2**31 - 1)).astype(np.int32), sample_rate_hz=program.sample_rate_hz)
     artifact = store.evidence.publish_raw_artifact(f"seat-{index}.wav", wav)
-    record_artifact(store.evidence.bundle_dir, artifact.relative_path, kind="jts_measurement_capture",
-                    sensitivity="raw_audio", recomputable=False, generated_by=__name__)
+    record_artifact(store.evidence.bundle_dir, artifact.relative_path, kind="jts_measurement_capture")
     return {"wav_path": artifact.relative_path, "wav_sha256": artifact.sha256,
             "program": program.to_dict(), "measurement_status": "captured",
             "graph_scope": "candidate", "candidate_id": "fixture-speaker"}
@@ -773,15 +601,7 @@ def bank_seat_round(
     name: str = "r3-seat",
     magnitudes_db: Sequence[np.ndarray] | None = None,
 ) -> Path:
-    """One SEAT round directory: the ``seat/cube`` walk, as the flow banks it.
-
-    One lateral take per pose of the shipped program's OWN resolved walk, each
-    ungated (a seat take keeps its reflections) and stated from the head
-    rather than the mark, plus the round receipt and the flow state.
-
-    ``magnitudes_db`` defaults to seven flat -30 dB curves on
-    :data:`SEAT_GRID_HZ`, in the program's own pose order.
-    """
+    """One SEAT round directory: the ``seat/cube`` walk, as the flow banks it."""
     round_dir, store, session_id = _open_round(root, name, MODE_TWO_WAY, "r3")
     stops = angle_capture.resolve_request(
         angle_capture.request_for_preset(measurement_programs.run_preset("room", "seat_cube"))
@@ -822,9 +642,6 @@ def bank_seat_round(
             for stop, magnitude in zip(stops, magnitudes)
         ),
     )
-    (round_dir / "state.json").write_text(
-        json.dumps(_state())
-    )
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
 
@@ -844,16 +661,13 @@ def _reopen(round_dir: Path) -> BankedRecordStore:
 def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, analysis_error=None, pose=None,
                        analysis_fields=None, recording=None, request=None, planned=None):
     """One take through the engine and the capture host: ``planned``, one of
-    ``request``'s captures, or else a candidate take at the stop ``pose`` names.
-    ``recording`` is int32
-    samples the host analyses for real at the stop's own lateral pose, as a walk
-    plays it; without one the take records 32 zeros under a stand-in analysis,
-    which reads no bass or distortion evidence from them."""
+    ``request``'s captures, or else a candidate take at the stop ``pose`` names."""
     program = program or build_verify_program(2500, sweep_s=1.5, gain_db=-30, leading_pilot_gains_db=(-24, -14))
     raw_record = raw_record or {}
     calibration_root = root / "calibration"
     calibration = store_calibration(text="20 -1\n1000 1\n20000 0\n", provider="minidsp",
-        model="minidsp_umik2", label="miniDSP UMIK-2", source="fixture", root=calibration_root)
+        model="minidsp_umik2", label="miniDSP UMIK-2", source="fixture", root=calibration_root,
+        sign_convention="correction")
     with monkeypatch.context() as patch:
         patch.setenv("JASPER_CORRECTION_CALIBRATION_DIR", str(calibration_root))
         if recording is None:
@@ -885,7 +699,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
                                   model_key="minidsp_umik2", model_label="miniDSP UMIK-2"),
             setup={"calibration": {"mode": "stored", "calibration_id": calibration.calibration_id,
                                     "model": calibration.model}}), program=program.to_dict())
-        answer = place_wired_answer(store.bundle_dir, answer, phase=program.phase, group=program.phase)
+        answer = place_wired_answer(store.bundle_dir, answer, group=program.phase)
         provenance = CaptureProvenanceRecorder()
 
         def take_answer():
@@ -919,3 +733,12 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
             _, record_id = manifest.pending_records[0]
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())
         return asyncio.run(bank())
+
+
+def located_calls(round_dir: Path, *, set_id: str | None = None) -> list[dict[str, Any]]:
+    """Each call :func:`round_calls` fills on a round, with ``out``: where its artifact lies
+    beside the round, or ``None`` for a call that writes none."""
+    inputs = round_inputs(round_dir)
+    manifest = with_records(inputs.session_dir, read_run_manifest(inputs), disclose=True)
+    return [{**call, "out": default_out(inputs, round_dir, call["artifact"]) if call["artifact"] else None}
+            for call in round_calls(round_dir, manifest, set_id=set_id)]

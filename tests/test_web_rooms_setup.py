@@ -2,24 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /sound/pair/ wizard — the multi-room directory.
-
-/sound/pair/ renders client-side: GET / is a static canonical shell, and every
-discovered (untrusted) field travels over GET /rooms.json as JSON for the ES
-module to build with DOM/text APIs. So the shell interpolates no discovered
-data, and /rooms.json keeps a hostile peer name a JSON string value.
-
-Also pinned here: the write routes (/peering, /bond, /unbond, /swap, /trim)
-and the cross-speaker control calls behind them (the SSRF guard, the household
-credential, credential redaction). CSRF-before-body and 404-before-CSRF for
-every route live in tests/test_web_wizard_conventions.py, and the socket
-ListenStream per wizard port in tests/test_web_main_imports.py.
-"""
+"""Tests for the /sound/pair/ wizard — the multi-room directory."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
 
-import ast
 import json
 import logging
 import shutil
@@ -31,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.control import household_credential
+from jasper.multiroom import household_credential
 from jasper.net.mdns import DiscoveredService
 from jasper.platform.control_client import (
     PEER_DETAIL_MAX_CHARS,
@@ -40,62 +27,14 @@ from jasper.platform.control_client import (
     ControlResponse,
     ControlResponseTooLarge,
 )
-from jasper.web import _common, rooms_peers, rooms_setup
+from jasper.multiroom import peers as rooms_peers
+from jasper.web import _common, rooms_setup
 
 from ._log_events import event_field_maps
 from ._web_test_helpers import assert_canonical_page, make_real_handler
 
 _REPO = Path(__file__).resolve().parent.parent
 _ROOMS_LOGGER = "jasper.web.rooms_setup"
-
-_ROOMS_SHARED_PUBLIC = {
-    "rooms_peers": {
-        "self_addresses",
-        "discover_speakers_cached",
-        "lan_target",
-        "request_control_token",
-        "post_grouping_to_member",
-    },
-    "rooms_setup": {"resolve_bond_peer"},
-}
-_ROOMS_MODULES = {"rooms_peers": rooms_peers, "rooms_setup": rooms_setup}
-
-
-def test_package_shared_rooms_boundary_is_public_and_lazily_imported():
-    for module_name, public in _ROOMS_SHARED_PUBLIC.items():
-        tree = ast.parse(
-            (_REPO / "jasper" / "web" / f"{module_name}.py").read_text(encoding="utf-8")
-        )
-        definitions = {
-            node.name for node in tree.body if isinstance(node, ast.FunctionDef)
-        }
-        old_private = {f"_{name}" for name in public}
-        assert public <= definitions, module_name
-        assert not (old_private & definitions), module_name
-        for private_name in old_private:
-            assert not hasattr(_ROOMS_MODULES[module_name], private_name)
-
-    for filename in ("pair_flow.py", "sync_flow.py"):
-        tree = ast.parse(
-            (_REPO / "jasper" / "web" / filename).read_text(encoding="utf-8")
-        )
-        module_level = {
-            alias.name
-            for node in tree.body
-            if isinstance(node, ast.ImportFrom) and node.module in _ROOMS_SHARED_PUBLIC
-            for alias in node.names
-        }
-        assert module_level == set(), f"{filename} must preserve lazy rooms imports"
-        imported = {
-            (node.module, alias.name)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom) and node.module in _ROOMS_SHARED_PUBLIC
-            for alias in node.names
-        }
-        assert imported
-        for module_name, name in imported:
-            assert name in _ROOMS_SHARED_PUBLIC[module_name], (filename, name)
-
 
 # A solo speaker's grouping state, as jasper.multiroom.state.read_grouping_state
 # returns it.
@@ -136,14 +75,7 @@ _PAIR = [
 
 
 class _Lan:
-    """This speaker and its household LAN, as the rooms routes reach them.
-
-    Every attribute is read at request time, so a test sets what it needs
-    first: `grouping` is this speaker's grouping state, `speakers` the mDNS
-    directory, `peer_groupings` each peer's GET /grouping answer,
-    `readiness` a member's join verdict (default ready), and `replies` each
-    /grouping/set answer by address (a list answers one call per entry).
-    """
+    """This speaker and its household LAN, as the rooms routes reach them."""
 
     def __init__(self) -> None:
         self.identity = _identity()
@@ -170,8 +102,8 @@ class _Lan:
     def read_readiness(self, addr, known=None, **_kwargs):
         return self.readiness.get(addr, ({"allowed": True, "detail": "ready"}, None))
 
-    def post(self, addr, body, known=None, *, token=None, household=None):
-        self.posts.append((addr, body, token, household))
+    def post(self, addr, body, known=None, *, household=None):
+        self.posts.append((addr, body, household))
         reply = self.replies.get(addr, (True, "HTTP 200"))
         return reply.pop(0) if isinstance(reply, list) else reply
 
@@ -411,14 +343,14 @@ def test_rooms_json_carries_the_live_pair_balance(lan, recorded):
     [
         pytest.param(
             "jts.local", {"192.168.1.74"},
-            [{"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.92"}],
+            [{"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.50"}],
             ["JTS3"],
             id="substring-must-not-exclude",
         ),
         pytest.param(
             "jts.local", {"192.168.1.74"},
             [{"name": "JTS", "hostname": "jts", "room": "", "address": "127.0.1.1"},
-             {"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.92"}],
+             {"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.50"}],
             ["JTS3"],
             id="exact-hostname-excludes-despite-address-miss",
         ),
@@ -484,24 +416,24 @@ def test_unknown_get_route_404s(lan):
 @pytest.mark.parametrize(
     ("seeded", "request_body", "written"),
     [
-        ("JASPER_PEERING=off\nJASPER_PEER_ROOM=kitchen\n"
+        ("JASPER_PEERING=off\nJASPER_PEER_BREAK_THRESHOLD=0.9\n"
          "JASPER_PEER_ARB_WINDOW_MS=250\n",
          {"enabled": True, "primary": True},
          {"JASPER_PEERING": "on", "JASPER_PEER_PRIMARY": "1",
-          "JASPER_PEER_ROOM": "kitchen", "JASPER_PEER_ARB_WINDOW_MS": "250"}),
-        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_ROOM=den\n",
+          "JASPER_PEER_BREAK_THRESHOLD": "0.9", "JASPER_PEER_ARB_WINDOW_MS": "250"}),
+        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_BREAK_THRESHOLD=0.9\n",
          {"enabled": True, "primary": False},
-         {"JASPER_PEERING": "on", "JASPER_PEER_ROOM": "den"}),
-        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_ROOM=den\n",
+         {"JASPER_PEERING": "on", "JASPER_PEER_BREAK_THRESHOLD": "0.9"}),
+        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_BREAK_THRESHOLD=0.9\n",
          {"enabled": False, "primary": False},
-         {"JASPER_PEERING": "off", "JASPER_PEER_ROOM": "den"}),
+         {"JASPER_PEERING": "off", "JASPER_PEER_BREAK_THRESHOLD": "0.9"}),
     ],
     ids=["enable-primary", "drop-primary", "disable"],
 )
 def test_post_peering_rewrites_only_the_wake_response_keys(
     lan, restarts, tmp_path, seeded, request_body, written,
 ):
-    """The legacy JASPER_PEER_ROOM fallback and operator tuning knobs survive,
+    """Operator tuning knobs survive,
     both daemons restart to pick the mode up, and /rooms.json reads the new
     state back fresh."""
     env = tmp_path / "peering.env"
@@ -624,10 +556,7 @@ def test_post_bond_route_matches_regardless_of_slash_or_query(monkeypatch, path)
     ],
 )
 def test_a_new_bond_configures_every_member(lan, request_body, members):
-    """One minted bond id and a fresh 0 dB trim on every member. Followers
-    get the leader's stable .local handle (DHCP-proof), the leader's roster
-    names every follower while peer_addr stays its left/right sibling, and a
-    follower's stale roster is cleared. The household credential is minted."""
+    """One minted bond id and a fresh 0 dB trim on every member."""
     lan.speakers = [{"address": "192.168.1.9", "name": "Right Box"}]
     assert household_credential.is_paired() is False
 
@@ -656,18 +585,6 @@ def test_re_posting_an_existing_bond_keeps_its_balance(lan):
 
     assert handler.status == 200
     assert all(not {"trim_db", "left_delay_ms", "right_delay_ms"}.intersection(body) for body in lan.posted().values())
-
-
-@pytest.mark.parametrize("token", ["browser-token", None])
-def test_bond_relays_the_browser_control_token_to_every_member(lan, token):
-    """The fan-out runs server-side, so the member's control-token gate only
-    sees what the leader relays."""
-    handler = _post(
-        "/bond", {"members": _PAIR}, headers={"X-JTS-Token": token} if token else None,
-    )
-
-    assert handler.status == 200
-    assert [sent for _addr, _body, sent, _household in lan.posts] == [token, token]
 
 
 @pytest.mark.parametrize(
@@ -741,9 +658,7 @@ def test_a_speaker_outside_a_bond_has_nothing_to_dissolve_swap_or_balance(
 
 def test_unbond_disables_self_and_every_same_bond_peer_it_can_read(lan, caplog):
     """A peer in another bond is left alone and an unreadable one is counted,
-    which explains a "dissolved, but a speaker stayed grouped" report. The
-    household secret is read once before the fan-out, so each member's clear
-    cannot race a peer out of the credential its own disable needs."""
+    which explains a "dissolved, but a speaker stayed grouped" report."""
     secret = household_credential.ensure()
     lan.grouping = _leader()
     lan.speakers = [{"address": a} for a in ("192.168.1.9", "192.168.1.20", "192.168.1.30")]
@@ -776,14 +691,9 @@ def test_unbond_disables_self_and_every_same_bond_peer_it_can_read(lan, caplog):
     ("grouping", "peer_groupings", "disabled"),
     [
         pytest.param(
-            _leader(peer_addr="192.168.1.9", peer_name="JTS3"),
-            {"192.168.1.9": {"enabled": True, "bond_id": "bond-1"},
-             "192.168.1.162": {"enabled": True, "bond_id": "bond-1"}},
-            ["", "192.168.1.9"],
-            id="recorded-sibling-not-the-foreign-claimer",
-        ),
-        pytest.param(
-            _leader(peer_addr="192.168.1.9", peer_name="JTS3"),
+            _leader(peer_addr="192.168.1.9", peer_name="JTS3", roster=[
+                {"addr": "192.168.1.9", "name": "JTS3", "channel": "right"},
+            ]),
             {"192.168.1.9": None},
             ["", "192.168.1.9"],
             id="offline-sibling-still-gets-its-disable",
@@ -1189,18 +1099,16 @@ def test_member_post_never_reports_a_redirect_as_applied(monkeypatch, status):
 
 
 @pytest.mark.parametrize(
-    ("paired", "household", "token", "sent"),
+    ("paired", "household", "sent"),
     [
-        (True, None, "browser-tok",
-         {"x-jts-household": "<on disk>", "x-jts-token": "browser-tok"}),
-        (False, None, None, {}),
-        (True, "pre-read-secret", None, {"x-jts-household": "pre-read-secret"}),
+        (True, None, {"x-jts-household": "<on disk>"}),
+        (False, None, {}),
+        (True, "pre-read-secret", {"x-jts-household": "pre-read-secret"}),
     ],
-    ids=["read-from-disk-beside-the-relayed-token", "unpaired-sends-none",
-         "explicit-household-wins"],
+    ids=["read-from-disk", "unpaired-sends-none", "explicit-household-wins"],
 )
 def test_member_post_presents_the_household_credential(
-    monkeypatch, paired, household, token, sent,
+    monkeypatch, paired, household, sent,
 ):
     """X-JTS-Household is the device-to-device credential each member
     verifies (control-plane-auth §6); a lone speaker has none to present."""
@@ -1208,7 +1116,7 @@ def test_member_post_presents_the_household_credential(
     calls = _stub_control_post(monkeypatch, ControlResponse(200, b""))
 
     ok, _detail = rooms_peers.post_grouping_to_member(
-        "192.168.1.9", {"x": 1}, known=set(), token=token, household=household,
+        "192.168.1.9", {"x": 1}, known=set(), household=household,
     )
 
     assert ok is True
@@ -1220,9 +1128,7 @@ def test_member_post_presents_the_household_credential(
 
 def test_member_post_fails_soft_and_redacts_a_transport_failure(monkeypatch):
     """A refused connection, a malformed reply and a body over the client's
-    cap all arrive as ControlError. The fan-out must get (False, detail)
-    rather than an exception, and the detail must not carry the credential
-    the failed request presented."""
+    cap all arrive as ControlError."""
     household = "house-secret"
     _stub_control_post(
         monkeypatch,
@@ -1238,20 +1144,17 @@ def test_member_post_fails_soft_and_redacts_a_transport_failure(monkeypatch):
 
 
 def test_member_post_redacts_echoed_credentials_from_http_error(monkeypatch):
-    token = "browser-secret"
     household = "house-secret"
     _stub_control_post(
         monkeypatch,
-        ControlResponse(403, f"denied {token} {household}".encode()),
+        ControlResponse(403, f"denied {household}".encode()),
     )
 
     ok, detail = rooms_peers.post_grouping_to_member(
-        "192.168.1.9", {}, known=set(), token=token, household=household,
+        "192.168.1.9", {}, known=set(), household=household,
     )
     assert ok is False
-    assert detail == "HTTP 403: denied <redacted> <redacted>"
-    assert token not in detail
-    assert household not in detail
+    assert detail == "HTTP 403: denied <redacted>"
 
 
 def test_member_post_redacts_before_capping_the_http_error_body(monkeypatch):
@@ -1304,7 +1207,7 @@ def test_fan_out_grouping_computes_self_addresses_once_not_per_member(monkeypatc
     monkeypatch.setattr(rooms_peers, "self_addresses", counting_self_addresses)
     monkeypatch.setattr(
         rooms_peers, "post_grouping_to_member",
-        lambda addr, body, known=None, *, token=None, household=None: (True, "HTTP 200"),
+        lambda addr, body, known=None, *, household=None: (True, "HTTP 200"),
     )
 
     out = rooms_peers.fan_out_grouping([(f"192.168.1.{i}", {}) for i in (10, 11, 12)])
@@ -1470,7 +1373,7 @@ def test_the_rooms_wizard_is_registered_once_on_its_port():
     from jasper.web import __main__ as web_main  # lazy: imports every wizard
 
     (spec,) = [s for s in web_main.WIZARD_SPECS if s.label == "/rooms"]
-    assert (spec.env_var, spec.default_port) == ("JASPER_ROOMS_WEB_PORT", 8785)
+    assert spec.port == 8785
     assert spec.make_server is rooms_setup.make_server
 
 
@@ -1495,7 +1398,7 @@ _NODE = shutil.which("node")
         # fallback; un-exporting it threw on every bonded poll.
         "dom_test.mjs",
         # No bond-card anchor leaves the household's origin (#1842, #2632).
-        "rooms_bond_card_link_test.mjs",
+        "rooms_bond_card_dissolve_test.mjs",
         "rooms_grouping_view_test.mjs",
         # The slider's live saves, queued commits, failed-write rollback and
         # poll reconciliation.

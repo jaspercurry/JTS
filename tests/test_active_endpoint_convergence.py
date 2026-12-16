@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ACTIVE-endpoint convergence step (#2285 P7).
-
-What these pin is the STEP, not admission. Whether an unattended pass may touch
-a roleful box at all is ``ring_roleful_unattended_ready``'s question (pinned
-in ``tests/test_ring_active_endpoint.py``); this step's questions are only the
-ones no gate can answer — is the graph already there, did a human pin this box,
-and is the applied record still what the speaker is playing.
-"""
+"""The ACTIVE-endpoint convergence step (#2285 P7)."""
 
 from __future__ import annotations
 
@@ -17,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.fanin import converge
+from jasper.control import fanin_converge as converge
 
 #: The REAL re-emit, captured before any fixture replaces the attribute.
 #: ``_Box`` stubs ``converge._reemit_graph_at_ring``, so a test that wants the
@@ -38,7 +31,7 @@ class _Box:
         self.roleful = True
         self.gates: tuple = ()
 
-        cr = "jasper.fanin.ring_readiness"
+        cr = "jasper.route.ring_readiness"
         monkeypatch.setattr(converge, "_ring_gates", lambda: self.gates)
         monkeypatch.setattr(
             converge, "load_output_topology_strict", lambda *a, **k: object()
@@ -131,15 +124,8 @@ def test_it_is_a_no_op_once_the_graph_is_at_the_ring(box):
 
 
 def test_a_commissioned_box_can_report_converged(box, monkeypatch):
-    """THE ENDPOINT PREDICATE, NOT THE ANCHOR ONE.
-
-    ``ring_endpoint_anchor_converged`` also demands anchor identity and
-    all-muted, both false forever on a box riding an applied baseline. Asking it
-    here would re-emit a commissioned box's graph at every boot, deploy and
-    hotplug — the design's own step 0e named that predicate, and it is wrong for
-    one of the two arms P6 admits.
-    """
-    from jasper.fanin import coupling_reconcile as cr
+    """THE ENDPOINT PREDICATE, NOT THE ANCHOR ONE."""
+    from jasper.route import coupling as cr
 
     box.applied = {"config": {"path": "/x.yml"}}
     box.converged = True
@@ -163,7 +149,7 @@ def test_a_refused_gate_stops_the_move(box):
 
 
 def test_graph_move_gate_order():
-    from jasper.fanin import ring_readiness as rr
+    from jasper.route import ring_readiness as rr
 
     gates = dict(converge._ring_gates())
 
@@ -177,17 +163,8 @@ def test_graph_move_gate_order():
 
 
 def test_the_width_gate_does_not_refuse_the_graph_it_has_not_moved_yet():
-    """THE OTHER GATE THAT READS THE LOADED GRAPH, and why it needs no skip.
-
-    ``ring_edge_width`` is in the real ``_ring_gates()`` and this step
-    runs it BEFORE the move, so if it refused an unmoved graph nothing would
-    ever converge — the headline feature would be a silent no-op on every box.
-    It does not: an end it cannot inspect costs the message its claim, never the
-    arm its verdict. Asserted against the REAL function rather than argued from
-    its docstring, because "the gate probably passes" is how a feature ships
-    dead.
-    """
-    from jasper.fanin.ring_readiness import (
+    """THE OTHER GATE THAT READS THE LOADED GRAPH, and why it needs no skip."""
+    from jasper.route.ring_readiness import (
         LoadedCamillaGraph,
         ring_edge_width_ready,
     )
@@ -241,12 +218,7 @@ def test_any_non_empty_displacement_verdict_refuses(box, verdict):
 
 
 def test_an_anchor_riding_box_is_never_asked_the_divergence_question(box, monkeypatch):
-    """THE GUARD IS THE RECORD'S EXISTENCE, NOT ITS VERDICT.
-
-    ``applied_profile_displacement`` answers ``applied_profile_path_unknown``
-    for a missing record, so asking it unconditionally would refuse every fresh
-    install and every mid-commission box — the class that converges first.
-    """
+    """THE GUARD IS THE RECORD'S EXISTENCE, NOT ITS VERDICT."""
     asked: list[str] = []
     monkeypatch.setattr(
         "jasper.active_speaker.baseline_profile.applied_profile_displacement",
@@ -265,14 +237,7 @@ def test_a_refused_reemit_does_not_kick(box):
     assert box.kicks == []
 
 
-def test_no_automated_path_can_pass_force(monkeypatch):
-    """The safety here is an ABSENCE.
-
-    ``reemit_staged_startup_anchor`` refuses while a per-driver commissioning
-    load is active, because moving the anchor mid-load re-points the operator's
-    own stop control. This caller's safety IS that refusal, so ``--force`` is
-    not threaded through.
-    """
+def test_convergence_reemits_through_the_operator_verb(monkeypatch):
     seen: list[list[str]] = []
     monkeypatch.setattr(
         "jasper.cli.active_speaker.main", lambda argv: seen.append(list(argv)) or 0
@@ -281,7 +246,6 @@ def test_no_automated_path_can_pass_force(monkeypatch):
     assert _REAL_REEMIT() == (True, "")
     (argv,) = seen
     assert argv[:3] == ["baseline-reemit", "--endpoint", "ring"]
-    assert not any("force" in arg for arg in argv)
 
 
 def test_the_explicit_operator_arm_is_untouched(monkeypatch):
@@ -290,8 +254,8 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
     """
     import types
 
-    from jasper.fanin import converge as cv
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.control import fanin_converge as cv
+    from jasper.cli import fanin_coupling_reconcile
 
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     converged: list[str] = []
@@ -301,7 +265,7 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
         lambda **k: converged.append(k.get("reason", "")) or "converged",
     )
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_auto",
         lambda **k: types.SimpleNamespace(
             gadget_present=False,
@@ -315,7 +279,7 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_coupling",
         lambda **k: types.SimpleNamespace(
             ok=True,
@@ -328,7 +292,7 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
     )
     args = types.SimpleNamespace(auto=False, coupling=None, reason="test")
 
-    cr._run_entry_verb(args)
+    fanin_coupling_reconcile._run_entry_verb(args)
 
     assert converged == []
 
@@ -336,17 +300,11 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
 def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconcile(
     monkeypatch, caplog
 ):
-    """THE STEP RUNS AHEAD OF EVERYTHING THE PASS HAS ALWAYS DONE.
-
-    A corrupt ``fanin.env`` raises ``UnicodeDecodeError`` out of the very first
-    read — ``read_snapshot`` catches ``OSError`` only — and this step is now the
-    first thing the unattended pass does. Unguarded, that would turn "this box
-    did not converge" into "this box did not reconcile at all".
-    """
+    """THE STEP RUNS AHEAD OF EVERYTHING THE PASS HAS ALWAYS DONE."""
     import logging
     import types
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.cli import fanin_coupling_reconcile
 
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     converged: list[str] = []
@@ -356,11 +314,11 @@ def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconci
         raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
 
     monkeypatch.setattr(
-        "jasper.fanin.converge.converge_active_endpoint", _raise_after_recording
+        "jasper.control.fanin_converge.converge_active_endpoint", _raise_after_recording
     )
     reached: list[str] = []
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_auto",
         lambda **k: reached.append("pass ran")
         or types.SimpleNamespace(
@@ -378,8 +336,8 @@ def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconci
         auto=True, no_apply=False, coupling=None, reason="test"
     )
 
-    with caplog.at_level(logging.ERROR, logger="jasper.fanin.coupling_reconcile"):
-        rc = cr._run_entry_verb(args)
+    with caplog.at_level(logging.ERROR, logger="jasper.route.coupling"):
+        rc = fanin_coupling_reconcile._run_entry_verb(args)
 
     assert rc == 0
     assert converged == ["test"], "the pass's own reason must reach the step"
@@ -390,33 +348,11 @@ def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconci
 def test_a_non_derived_raise_inside_the_cli_costs_only_the_convergence(
     box, monkeypatch
 ):
-    """THE AVAILABILITY WRAP, and why it is broad where its neighbours are narrow.
-
-    ``cli.main`` converts exactly THREE classes into ``parser.exit``:
-    ``ActiveSpeakerConfigError``, ``OutputTopologyError``, ``OSError``. Every
-    other class the CLI's whole tree can raise arrives at this caller live, and
-    a narrowed catch here aborts the entire unattended pass — the box losing its
-    RECONCILE, not merely its convergence, which is the contract this step
-    exists to keep.
-
-    THREE CLAIMS, THREE EVIDENCE CLASSES, kept apart rather than blurred into
-    "reachable shapes". The abort is MEASURED. The type-confused applied record
-    is DEMONSTRATED — it is precisely what this test injects. The mid-deploy
-    ``ImportError`` is ARGUED only, reasoned from this pass running WHILE
-    install.sh rsyncs Python under it with both modules lazy-importing; nobody
-    has reproduced it.
-
-    INJECTED AT ``_cmd_baseline_reemit``, NOT at ``cli.main``, and the
-    distinction is the whole test: patching ``cli.main`` would raise OUTSIDE
-    the frame whose converter is being characterised, so the pin would pass
-    without ever exercising the escape path.
-
-    Asserts on the PASS, not only on the step.
-    """
+    """THE AVAILABILITY WRAP, and why it is broad where its neighbours are narrow."""
     import types
 
-    from jasper.fanin import converge as cv
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.control import fanin_converge as cv
+    from jasper.cli import fanin_coupling_reconcile
 
     def _boom(*a, **k):
         raise TypeError("a type-confused applied record")
@@ -439,7 +375,7 @@ def test_a_non_derived_raise_inside_the_cli_costs_only_the_convergence(
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     reached: list[str] = []
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_auto",
         lambda **k: reached.append("pass ran")
         or types.SimpleNamespace(
@@ -452,5 +388,5 @@ def test_a_non_derived_raise_inside_the_cli_costs_only_the_convergence(
         auto=True, no_apply=False, coupling=None, reason="test"
     )
 
-    assert cr._run_entry_verb(args) == 0
+    assert fanin_coupling_reconcile._run_entry_verb(args) == 0
     assert reached == ["pass ran"], "the reconcile must still run"

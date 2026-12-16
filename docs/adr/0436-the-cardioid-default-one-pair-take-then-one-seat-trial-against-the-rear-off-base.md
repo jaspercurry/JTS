@@ -10,7 +10,7 @@
   [ADR-0420](0420-a-round-goes-stale-only-when-a-layer-under-it-changes.md) and
   [ADR-0425](0425-the-rear-seed-is-computed-from-the-declared-geometry.md), and restates the
   premise of [ADR-0413](0413-one-resolver-the-door-resolves-every-run-request.md) §3, each quoted
-  below. Rewrites the rear bullet of [the measurement-loop doctrine](../measurement-loop-doctrine.md)
+  below. Rewrites the rear bullet of the measurement-loop doctrine (`docs/measurement-loop-doctrine.md`, deleted from HEAD; see 4eb31a356)
   §1a.
 
 ## Context

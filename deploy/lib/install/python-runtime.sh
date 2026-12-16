@@ -77,36 +77,10 @@ PY
     return 1
 }
 
-# Delete this function and both its calls once every box's JASPER_INSTALL_AT in /var/lib/jasper/build.txt is past the release that retired the ESP32 accessory stack.
-retire_esp32_accessory_python_packages() {
-    # Editable installs add/update requirements but pip does not prune
-    # dependencies that disappear from pyproject.toml. Remove the retired
-    # firmware/onboarding stack and the transitive packages that vanished
-    # from uv.lock, including an operator-installed PlatformIO in JTS's own
-    # venv. This never touches ~/.platformio or any system Python.
-    local -a retired_packages=(
-        platformio
-        esptool
-        pyserial
-        bitarray
-        bitstring
-        click
-        intelhex
-        markdown-it-py
-        mdurl
-        reedsolo
-        rich
-        rich-click
-        tibs
-    )
-    "${INSTALL_DIR:?}/.venv/bin/pip" uninstall -y \
-        "${retired_packages[@]}" >/dev/null 2>&1
-}
-
 # Renames each staged top-level entry into place, one at a time. See ADR-0252.
 publish_staged_install_tree() {
-    # The glob never matches a dotfile, so .deps.txt — and any dot-name the
-    # checkout ships at its top level — stays behind in the staging tree.
+    # The glob never matches a dotfile, so any dot-name the checkout ships at
+    # its top level stays behind in the staging tree.
     local staging="${INSTALL_DIR}/.staging" staged name
     for staged in "${staging}"/*; do
         [[ -e "${staged}" ]] || continue
@@ -126,6 +100,21 @@ publish_staged_install_tree() {
 stage_install_tree() {
     remove_staged_install_tree
     install -d -m 0755 "${INSTALL_DIR}/.staging"
+}
+
+# Copies the checkout's runtime sources, plus any paths given, into the staging
+# tree. --prune-empty-dirs: a package the checkout deleted can leave a
+# directory there that holds only excluded __pycache__; it must not ship as an
+# empty (namespace-importable) package.
+copy_install_sources() {
+    rsync -a --prune-empty-dirs --link-dest="${INSTALL_DIR}" \
+        --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
+        --exclude='tests' --exclude='deploy' \
+        --exclude='build' --exclude='*.egg-info' \
+        "${REPO_DIR}/jasper" \
+        "${REPO_DIR}/pyproject.toml" \
+        "$@" \
+        "${INSTALL_DIR}/.staging/"
 }
 
 # The EXIT trap calls this through _call_if_defined, which disarms errexit: the
@@ -153,24 +142,25 @@ remove_staged_install_tree() {
     rm -rf -- "${staging}"
 }
 
+# scripts/deploy-to-pi.sh exports this from uv.lock with a sha256 for every
+# package. There is no open-range fallback.
+python_requirements_file() {
+    printf '%s\n' "${REPO_DIR}/deploy/.requirements-$1.txt"
+}
+
+require_python_requirements() {
+    local requirements
+    requirements="$(python_requirements_file "$1")"
+    [[ -f "${requirements}" ]] && return 0
+    echo "install.sh: ${requirements} is missing. Deploy with scripts/deploy-to-pi.sh, which exports it from uv.lock." >&2
+    return 1
+}
+
 # See ADR-0252. This IS the dependency install — the editable install after
 # the publish takes --no-deps.
 install_staged_dependencies() {
-    local extra="$1" staging="${INSTALL_DIR}/.staging"
-    shift
-    "${INSTALL_DIR}/.venv/bin/python" - "${staging}/pyproject.toml" \
-        "${extra}" >"${staging}/.deps.txt" <<'PY' &&
-import sys
-import tomllib
-
-with open(sys.argv[1], "rb") as handle:
-    project = tomllib.load(handle)["project"]
-optional = project.get("optional-dependencies", {})
-if not optional.get(sys.argv[2]):
-    raise SystemExit(f"manifest declares no {sys.argv[2]} extra")
-print("\n".join(project.get("dependencies", []) + optional[sys.argv[2]]))
-PY
-    "${INSTALL_DIR}/.venv/bin/pip" install "$@" -r "${staging}/.deps.txt"
+    "${INSTALL_DIR}/.venv/bin/pip" install --require-hashes --no-deps \
+        -r "$(python_requirements_file "$1")"
 }
 
 install_jasper() {
@@ -183,7 +173,7 @@ install_jasper() {
 
     # The build manifest is intentionally NOT written here. It is the verified-install success
     # marker and is stamped as the FINAL mutation in main() (write_build_manifest), so a
-    # failure anywhere downstream — the WebRTC/Rust builds, unit install, nginx config —
+    # failure anywhere downstream — the Rust builds, unit install, nginx config —
     # leaves the prior good manifest rather than a SHA the box isn't cleanly running. (See
     # ADR-0172.)
 
@@ -203,150 +193,31 @@ install_jasper() {
     # reassert_intsecrets_compartment_perms, re-narrows its ownership/modes.
     ensure_intsecrets_dir
 
-    # Stop optional work before mutating the live source/venv. Its compiler
-    # children remain in the oneshot cgroup, so a cgroup-wide KILL drains the
-    # whole tree without making a core deploy wait for nonessential work. The
-    # final manifest PathChanged event retries the still-durable intent.
-    local enhanced_aec_state
-    enhanced_aec_state="$(
-        systemctl is-active jasper-enhanced-aec-install.service 2>/dev/null \
-            || true
-    )"
-    case "${enhanced_aec_state}" in
-        active|activating|reloading|deactivating)
-            echo "  pausing optional enhanced-AEC work for core deploy"
-            systemctl kill --kill-whom=all --signal=KILL \
-                jasper-enhanced-aec-install.service 2>/dev/null || true
-            systemctl stop --no-block jasper-enhanced-aec-install.service \
-                >/dev/null 2>&1 || true
-            ;;
-    esac
-
-    # Serialize the remaining short source/package mutation with enhanced-AEC
-    # snapshot/activation. The optional build itself never holds this lock.
-    # This lock authorizes root package mutation, so its parent is deliberately
-    # outside group-writable /var/lib/jasper. Creating/healing the root-only
-    # parent before shell redirection prevents a jasper-group process from
-    # substituting a symlink or holding the deploy lock.
-    install -d -m 0755 -o root -g root /var/lib/jasper-enhanced-aec
-    local enhanced_aec_lock_fd
-    exec {enhanced_aec_lock_fd}>"/var/lib/jasper-enhanced-aec/.install.lock"
-    chmod 0600 /var/lib/jasper-enhanced-aec/.install.lock
-    if ! flock -n "${enhanced_aec_lock_fd}"; then
-        echo "  waiting for enhanced-AEC activation to finish stopping"
-    fi
-    if ! flock -w 2 "${enhanced_aec_lock_fd}"; then
-        echo "  ERROR: unmanaged root process still holds the enhanced-AEC package mutation lock" >&2
-        return 1
-    fi
-
-    local staging="${INSTALL_DIR}/.staging" extra=full
+    local extra=full
     stage_install_tree
-    rsync -a --link-dest="${INSTALL_DIR}" \
-        --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
-        --exclude='tests' --exclude='deploy' \
-        --exclude='build' --exclude='*.egg-info' \
-        "${REPO_DIR}/jasper" "${REPO_DIR}/jasper_aec3" \
-        "${REPO_DIR}/pyproject.toml" \
-        "${staging}/"
-
-    # ADR-0204: install the operator docs without the development corpus.
-    install -d -m 0755 "${staging}/docs"
-    install -m 0644 \
-        "${REPO_DIR}/docs/tuning-playbook.md" \
-        "${REPO_DIR}/docs/tuning-methodology.md" \
-        "${REPO_DIR}/docs/tuning-operator-runbook.md" \
-        "${REPO_DIR}/docs/measurement-loop-doctrine.md" \
-        "${staging}/docs/"
+    copy_install_sources
 
     if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
         python3 -m venv "${INSTALL_DIR}/.venv"
     fi
-    # Pin the installer toolchain exactly. The previous unpinned
-    # `--upgrade pip wheel` made every deploy pull whatever PyPI had
-    # newest that morning — silent behavior drift (resolver changes,
-    # build-isolation changes) on the highest-blast-radius script in
-    # the repo. Bump these deliberately, with a deploy to verify.
-    #
-    # The application dependency tree (pyproject.toml) is open-ranged
-    # for several packages (openai>=, scipy>=, onnxruntime>=, ...).
-    # When the repo carries a Pi-generated constraints file (arm64 +
-    # Python 3.13 resolve different wheels than a laptop, so the lock
-    # must be produced on-platform — see
-    # scripts/generate-pi-constraints.sh), the unpinned installs below
-    # pass it via `-c` so every deploy replays the reviewed resolve.
-    # No file → empty args → installs behave exactly as before.
+    # Pin the installer toolchain exactly; bump deliberately, with a deploy
+    # to verify.
     "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
-    retire_esp32_accessory_python_packages
 
-    local -a pip_constraints=()
-    local constraints_file
-    constraints_file="$(jasper_pip_constraints_file)"
-    if [[ -n "${constraints_file}" ]]; then
-        echo "  applying Pi-generated pip constraints: ${constraints_file}"
-        pip_constraints=(-c "${constraints_file}")
-    fi
-
-    # openwakeword 0.6.0 hard-requires tflite-runtime on Linux, but
-    # tflite-runtime has no Python 3.13 wheel (and PiOS Trixie ships
-    # python3.13 only — no python3.12 in apt). We use ONNX models
-    # exclusively (onnxruntime is already in pyproject.toml), so
-    # tflite-runtime is never imported at runtime. Pre-install
-    # openwakeword without its declared deps, then install its non-tflite
-    # runtime deps explicitly.
+    # openwakeword 0.6.0 hard-requires tflite-runtime on Linux, which has no
+    # Python 3.13 wheel; only its ONNX models are used. It stays out of
+    # uv.lock, so it installs here without deps; the lock's
+    # openwakeword-onnx group carries the deps it does use.
     "${INSTALL_DIR}/.venv/bin/pip" install --no-deps openwakeword==0.6.0
-    "${INSTALL_DIR}/.venv/bin/pip" install ${pip_constraints[@]+"${pip_constraints[@]}"} \
-        requests tqdm 'scipy>=1.3,<2' 'scikit-learn>=1,<2'
 
-    install_staged_dependencies "${extra}" ${pip_constraints[@]+"${pip_constraints[@]}"}
+    install_staged_dependencies "${extra}"
     publish_staged_install_tree
-    "${INSTALL_DIR}/.venv/bin/pip" install ${pip_constraints[@]+"${pip_constraints[@]}"} --no-deps \
-        -e "${INSTALL_DIR}[${extra}]"
-
-    # jasper_aec3 — pybind11 bindings for WebRTC AEC3. Two engines:
-    #   - _aec3      → links against Debian Trixie's apt-installed
-    #                  libwebrtc-audio-processing-1 (v1.3-3). Legacy
-    #                  fallback engine.
-    #   - _aec3_v2   → optional enhanced engine installed later by
-    #                  jasper-enhanced-aec-install. A normal deploy never
-    #                  downloads or compiles it.
-    # See docs/research/2026-05-22-aec3-tuning.md for the BEST_A
-    # canonical config + per-knob rationale.
-    if [[ -d "${INSTALL_DIR}/jasper_aec3" ]]; then
-        local marker="${INSTALL_DIR}/.cache/jasper_aec3.installed.fingerprint"
-        local fingerprint
-        fingerprint="$(jasper_aec3_source_fingerprint)"
-
-        local needs_rebuild=1
-        if [[ -f "${marker}" ]] \
-           && [[ "$(cat "${marker}")" == "${fingerprint}" ]] \
-           && jasper_aec3_import_probe; then
-            echo "==> jasper_aec3 source + env unchanged, skipping rebuild"
-            echo "    (delete ${marker} to force)"
-            needs_rebuild=0
-        fi
-
-        if [[ "${needs_rebuild}" == "1" ]]; then
-            # Build only mandatory v1. The optional root job builds a v2-only
-            # wheel in staging and atomically installs its one extension, so a
-            # failed enhancement can never uninstall or damage this fallback.
-            run_contained_build "jasper-aec3" -- \
-                env "JASPER_AEC3_BUILD_MODE=v1-only" \
-                "${INSTALL_DIR}/.venv/bin/pip" install --force-reinstall --no-deps \
-                "${INSTALL_DIR}/jasper_aec3"
-            mkdir -p "$(dirname "${marker}")"
-            echo "${fingerprint}" > "${marker}"
-        fi
-    fi
-
-    flock -u "${enhanced_aec_lock_fd}"
-    exec {enhanced_aec_lock_fd}>&-
+    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${extra}]"
 
     # Stage runtime model assets through jasper.cli.model_downloads so the
     # exists/hash/download/failure-count logic stays unit-testable.
     stage_openwakeword_assets
     stage_wake_models
-    stage_dtln_models
     seed_default_wake_model_env
 
     if [[ ! -f "${ENV_DIR}/jasper.env" ]]; then
@@ -355,7 +226,7 @@ install_jasper() {
         # firmware enumerates as "L16K6Ch"; both are substrings of the
         # PortAudio device names sounddevice opens.
         # JASPER_MIC_DEVICE format is a PortAudio device name/substring,
-        # NOT an ALSA pcm string — see jasper/config.py for the rationale.
+        # NOT an ALSA pcm string — see jasper/voice/config.py for the rationale.
         local mic_card
         mic_card=$(detect_card arecord 'xvf3800|respeaker.*(array|flex)|L16K6Ch' 'Array')
         echo "  ReSpeaker mic: ${mic_card}"
@@ -394,50 +265,6 @@ install_jasper() {
     render_voice_provider_ids_manifest
 }
 
-jasper_aec3_import_probe() {
-    "${INSTALL_DIR}/.venv/bin/python" - <<'PY' 2>/dev/null
-import importlib
-
-import jasper_aec3
-
-importlib.import_module("jasper_aec3._aec3")
-PY
-}
-
-jasper_aec3_source_fingerprint() {
-    # Content, ABI, and vendored-source identity fingerprint for the compiled
-    # jasper_aec3 extensions. The old cache used mtimes after rsync, so every
-    # deploy could force a pybind rebuild on 1 GB Pis even when AEC3 source
-    # bytes were unchanged. Keep setup.py out of this key: build-policy edits
-    # such as lower optimization flags should not invalidate an already
-    # importable runtime binary.
-    (
-        if [[ -d "${INSTALL_DIR}/jasper_aec3" ]]; then
-            find "${INSTALL_DIR}/jasper_aec3" -type f \
-                \( -path '*/jasper_aec3/*.py' \
-                   -o -path '*/src/*.cpp' \
-                   -o -path '*/src/*.h' \
-                   -o -name 'pyproject.toml' \) \
-                -print 2>/dev/null \
-                | LC_ALL=C sort \
-                | while IFS= read -r path; do
-                    sha256sum "${path}"
-                done || true
-        fi
-        "${INSTALL_DIR}/.venv/bin/python" - <<'PY'
-import sys
-import sysconfig
-
-print(f"python={sys.version_info.major}.{sys.version_info.minor}")
-print(f"ext_suffix={sysconfig.get_config_var('EXT_SUFFIX') or ''}")
-PY
-        pkg-config --modversion webrtc-audio-processing-1 2>/dev/null \
-            | sed 's/^/webrtc1=/' || true
-        sha256sum "${INSTALL_DIR}/jasper_aec3/enhanced-aec-source.env" \
-            2>/dev/null || true
-    ) | sha256sum | awk '{print "content-v1:" $1}'
-}
-
 install_streambox_jasper() {
     install -d -m 0755 "${INSTALL_DIR}"
     ensure_state_dir
@@ -447,35 +274,17 @@ install_streambox_jasper() {
     # Build manifest is written as the FINAL mutation in main(), not here —
     # see install_jasper's note and write_build_manifest for why (ADR-0172).
 
-    local staging="${INSTALL_DIR}/.staging" extra=streambox
+    local extra=streambox
     stage_install_tree
-    rsync -a --link-dest="${INSTALL_DIR}" \
-        --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
-        --exclude='tests' --exclude='deploy' \
-        --exclude='build' --exclude='*.egg-info' \
-        "${REPO_DIR}/jasper" \
-        "${REPO_DIR}/pyproject.toml" \
-        "${REPO_DIR}/README.md" \
-        "${REPO_DIR}/docs" \
-        "${staging}/"
+    copy_install_sources "${REPO_DIR}/README.md" "${REPO_DIR}/docs"
 
     if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
         python3 -m venv "${INSTALL_DIR}/.venv"
     fi
     "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
-    retire_esp32_accessory_python_packages
-
-    local -a pip_constraints=()
-    local constraints_file
-    constraints_file="$(jasper_pip_constraints_file)"
-    if [[ -n "${constraints_file}" ]]; then
-        echo "  applying Pi-generated pip constraints: ${constraints_file}"
-        pip_constraints=(-c "${constraints_file}")
-    fi
-    install_staged_dependencies "${extra}" ${pip_constraints[@]+"${pip_constraints[@]}"}
+    install_staged_dependencies "${extra}"
     publish_staged_install_tree
-    "${INSTALL_DIR}/.venv/bin/pip" install ${pip_constraints[@]+"${pip_constraints[@]}"} --no-deps \
-        -e "${INSTALL_DIR}[${extra}]"
+    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${extra}]"
 
     local hostname_value="${JASPER_HOSTNAME:-$(hostname).local}"
     if [[ ! -f "${ENV_DIR}/jasper.env" ]]; then

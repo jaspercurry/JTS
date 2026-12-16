@@ -16,8 +16,8 @@
 //!
 //! This is the protocol-compatible twin of `rust/jasper-fanin/src/tts.rs`
 //! (whose own header states the match is intentional "so Python can keep
-//! one playout implementation"): newline-framed text commands (GAIN /
-//! VOLUME_CONTEXT / PREPARE_ASSISTANT / SEGMENT_START / AUDIO32 n + raw S32_LE bytes /
+//! one playout implementation"): newline-framed text commands
+//! (VOLUME_CONTEXT / PREPARE_ASSISTANT / SEGMENT_START / AUDIO32 n + raw S32_LE bytes /
 //! SEGMENT_END / PROGRAM_DUCK_* / CONTENT_METER_* / FLUSH_SYNC /
 //! CLOSE) with a one-line JSON ack for FLUSH_SYNC. `jasper-voice`'s
 //! `tts_playout.py` speaks it unchanged — the reconciler only flips the
@@ -52,7 +52,8 @@ use anyhow::Result;
 use crate::core::OutputCore;
 use crate::ledger::{PlayoutEvent, SegmentId};
 use crate::mixer::gain_db_to_linear;
-use crate::types::{SegmentKind, SAMPLE_RATE};
+use crate::types::SegmentKind;
+use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
 use jasper_tts_protocol::loudness::TtsLoudnessSnapshot;
 use jasper_tts_protocol::{
@@ -71,12 +72,40 @@ pub struct TtsMetrics {
     pub flush_requests: Arc<AtomicU64>,
     pub flushed_frames: Arc<AtomicU64>,
     pub max_pending_frames: u64,
-    /// The shared assistant-loudness snapshot for STATUS. `OutputCore`
-    /// (audio loop) publishes into it each period via `try_lock`; the state
-    /// server reads it. Mutex over a small Copy-ish struct, matching the
-    /// `sro_estimator` state pattern — the audio loop never
-    /// blocks on it.
-    loudness: Arc<Mutex<TtsLoudnessSnapshot>>,
+    pub loudness: Arc<LoudnessCell>,
+}
+
+/// The assistant-loudness snapshot STATUS reads. `OutputCore` publishes into it
+/// once per period on the real-time loop and the state server reads it; both
+/// sides `try_lock`, so neither ever waits on the other.
+#[derive(Default)]
+pub struct LoudnessCell {
+    snapshot: Mutex<TtsLoudnessSnapshot>,
+    publish_skips: AtomicU64,
+}
+
+impl LoudnessCell {
+    /// A skipped publish leaves STATUS one period stale; the next one refreshes it.
+    pub fn publish(&self, snapshot: TtsLoudnessSnapshot) {
+        match self.snapshot.try_lock() {
+            Ok(mut slot) => *slot = snapshot,
+            Err(_) => {
+                self.publish_skips.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// On the rare contention, a default snapshot; the next read refreshes it.
+    pub fn read(&self) -> TtsLoudnessSnapshot {
+        self.snapshot
+            .try_lock()
+            .map(|snapshot| snapshot.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn publish_skips(&self) -> u64 {
+        self.publish_skips.load(Ordering::Relaxed)
+    }
 }
 
 impl TtsMetrics {
@@ -88,25 +117,8 @@ impl TtsMetrics {
             flush_requests: Arc::new(AtomicU64::new(0)),
             flushed_frames: Arc::new(AtomicU64::new(0)),
             max_pending_frames,
-            loudness: Arc::new(Mutex::new(TtsLoudnessSnapshot::default())),
+            loudness: Arc::default(),
         }
-    }
-
-    /// A clone of the shared snapshot cell, handed to `OutputCore` so the audio
-    /// loop can publish loudness state without the state server or the socket
-    /// threads in the path.
-    pub fn loudness_cell(&self) -> Arc<Mutex<TtsLoudnessSnapshot>> {
-        Arc::clone(&self.loudness)
-    }
-
-    /// Read the current snapshot for STATUS. `try_lock` so a state read never
-    /// blocks on the once-per-period publish; on the rare contention, fall back
-    /// to a default (the next read refreshes it).
-    pub fn loudness_snapshot(&self) -> TtsLoudnessSnapshot {
-        self.loudness
-            .try_lock()
-            .map(|snapshot| snapshot.clone())
-            .unwrap_or_default()
     }
 }
 
@@ -139,14 +151,10 @@ pub fn spawn_tts_server(
         epoch,
         counters: metrics.counters.clone(),
     };
-    jasper_tts_protocol::serve(
-        "outputd",
-        &path,
-        slots,
-        |line| eprintln!("{line}"),
-        move |stream| handle_tts_client(stream, &sink, &flush_tx, &metrics, TTS_FRAME_DEADLINE),
-    )?;
-    eprintln!("event=outputd.tts_socket.listening path={}", path.display());
+    jasper_tts_protocol::serve("outputd", &path, slots, move |stream| {
+        handle_tts_client(stream, &sink, &flush_tx, &metrics, TTS_FRAME_DEADLINE)
+    })?;
+    log::info!("event=outputd.tts_socket.listening path={}", path.display());
     Ok(())
 }
 
@@ -161,7 +169,6 @@ fn handle_tts_client(
         sink,
         stream,
         frame_deadline,
-        |line| eprintln!("{line}"),
         || {
             metrics.requests.fetch_add(1, Ordering::Relaxed);
         },
@@ -276,7 +283,7 @@ impl TtsBridge {
             self.metrics
                 .flushed_frames
                 .fetch_add(flushed, Ordering::Relaxed);
-            eprintln!(
+            log::info!(
                 "event=outputd.tts_flush epoch={} pending_frames={} segments={} flushed_frames={}",
                 flush.epoch,
                 pending_before,
@@ -318,10 +325,6 @@ impl TtsBridge {
             }
             let incoming = queued.command.audio_frames();
             match queued.command {
-                // Retained as an accepted legacy wire command. Per-segment
-                // loudness context is now the sole gain authority, so there is
-                // deliberately no mutable fallback-gain state to update.
-                TtsCommand::GainDb(_) => {}
                 TtsCommand::PrepareAssistant {
                     provider,
                     model,
@@ -331,7 +334,7 @@ impl TtsBridge {
                 } => {
                     let context_ready = match volume_context {
                         Some(context) if core.update_volume_context(context) => {
-                            eprintln!(
+                            log::info!(
                                 "event=outputd.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={} source=prepare",
                                 context.canonical_db,
                                 context.downstream_db,
@@ -342,14 +345,14 @@ impl TtsBridge {
                             true
                         }
                         Some(context) => {
-                            eprintln!(
+                            log::warn!(
                                 "event=outputd.volume_context_rejected reason=stale_or_invalid incoming_stamp_boot_ns={} action=fail_closed",
                                 context.stamp_boot_ns,
                             );
                             false
                         }
                         None => {
-                            eprintln!(
+                            log::warn!(
                                 "event=outputd.volume_context_unavailable reason=prepare_without_context action=fail_closed"
                             );
                             false
@@ -370,7 +373,7 @@ impl TtsBridge {
                     // shared with fan-in; a rejected update is logged, not
                     // applied.
                     if core.update_volume_context(context) {
-                        eprintln!(
+                        log::info!(
                             "event=outputd.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={}",
                             context.canonical_db,
                             context.downstream_db,
@@ -379,7 +382,7 @@ impl TtsBridge {
                             context.stamp_boot_ns,
                         );
                     } else {
-                        eprintln!(
+                        log::warn!(
                             "event=outputd.volume_context_rejected reason=stale_or_invalid incoming_stamp_boot_ns={}",
                             context.stamp_boot_ns,
                         );
@@ -404,7 +407,7 @@ impl TtsBridge {
                         > self.metrics.max_pending_frames
                     {
                         self.metrics.counters.mark_dropped_audio(incoming);
-                        eprintln!(
+                        log::warn!(
                             "event=outputd.tts_command_dropped reason=pending_budget_exceeded command=audio epoch={} frames={} pending_frames={} budget_frames={}",
                             queued.epoch,
                             incoming,
@@ -416,7 +419,7 @@ impl TtsBridge {
                     let id = match self.open_segment {
                         Some(id) => id,
                         None => {
-                            // Legacy GAIN+AUDIO32 path (cues): open an
+                            // AUDIO32 with no open segment: open an
                             // implicit Assistant segment until the next
                             // boundary (SEGMENT_START / flush).
                             let id = core.start_assistant_segment(None, SegmentKind::Assistant);
@@ -442,12 +445,12 @@ impl TtsBridge {
 
 #[cfg(test)]
 mod tests {
-    use crate::types::ProgramSample;
-    use jasper_tts_protocol::flush::DEFAULT_MAX_PENDING_FRAMES;
+    use jasper_pcm::ProgramSample;
+    use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
     use std::sync::mpsc;
 
     fn w(sample: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(sample)
+        jasper_pcm::widen_i16_to_i32(sample)
     }
 
     use super::*;
@@ -458,8 +461,7 @@ mod tests {
         SyncSender<QueuedTtsCommand>,
         SyncSender<QueuedFlush>,
     ) {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) =
-            tts_channels(DEFAULT_MAX_PENDING_FRAMES);
+        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(MAX_PENDING_FRAMES);
         let bridge = TtsBridge::new(rx, flush_rx, metrics, -12.0);
         let core = OutputCore::new(4);
         (bridge, core, tx, flush_tx)
@@ -569,9 +571,8 @@ mod tests {
     }
 
     #[test]
-    fn bridge_implicit_segment_for_legacy_gain_audio_cues() {
+    fn bridge_opens_an_implicit_segment_for_bare_audio() {
         let (mut bridge, mut core, tx, _ftx) = bridge_with_core();
-        send(&tx, 0, TtsCommand::GainDb(-9.0));
         send(&tx, 0, TtsCommand::AudioWide(vec![w(2000); 8]));
         bridge.drain(&mut core);
         assert!(core.pending_assistant_frames() > 0);

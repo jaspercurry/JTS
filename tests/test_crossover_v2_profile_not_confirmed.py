@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.audio_routes import output_topology_store as output_topology_mod
+from jasper.output import topology_store as output_topology_mod
 from jasper.active_speaker.crossover_v2 import refusal_copy
 from jasper.active_speaker.program_failure import classify_program_failure
 from jasper.web import correction_crossover_v2_evidence as v2evidence
@@ -84,12 +84,7 @@ def _assert_household_copy(code: str, field: str, text: str) -> None:
 def test_every_reason_renders_household_copy_never_a_bare_code():
     """``crossover_v2_flow``'s §5.10 header states the contract in prose —
     "never a bare code reaches the household; the envelope renders each through
-    its template copy" — and nothing asserted it. Pin it for the WHOLE registry,
-    not just the code this issue was filed about.
-
-    EVERY copy-carrying field is checked independently: a mutation that turned
-    the message or ``next_action.label``, the copy-carrying field this issue
-    added, into a slug must fail this test."""
+    its template copy" — and nothing asserted it."""
 
     assert REASON_REGISTRY, "the registry must not be empty"
     for code, spec in REASON_REGISTRY.items():
@@ -235,12 +230,7 @@ def test_classifier_preserves_typed_conditioning_slug():
 
 
 def test_the_two_conditioning_branches_name_two_different_levers():
-    """#1820 again: a refusal must not send the household to a dead control.
-
-    ``abs(P) < floor`` does not involve ``C``, so "change the crossover
-    frequency" cannot clear it; ``abs(C/P) > cap`` is the branch Fc moves.
-    Same slug either way, so the journal stays correlatable.
-    """
+    """#1820 again: a refusal must not send the household to a dead control."""
     from jasper.audio_measurement.program_analysis import ConfiguredPathConditioningError
     from jasper.audio_measurement.program_analysis.model import (
         ILL_CONDITIONED_PROTECTION_DEEMBEDDING,
@@ -300,19 +290,7 @@ def _profile(topology, *, saved_at: str = "2026-07-28T12:00:00Z"):
 
 @pytest.fixture()
 def session_open(monkeypatch, tmp_path):
-    """Drive the REAL session-open path with real driver-safety evaluation.
-
-    Only the seams this test is not about are stubbed: the crossover-preview
-    ensure (global disk state) and the evidence-store bundle I/O. The safety
-    profile, its evaluation, the topology, and the ceiling/volume derivations
-    are all real, so the gate under test is the production one.
-
-    ``calls`` records the two side effects that must NOT happen on a refused
-    pre-flight — the evidence-store bundle open (the first durable write after
-    the gate) and ``_mint_wired_session`` (the wired-mic session that opens the
-    measurement). That seam is wired to raise if it is ever reached, so "no
-    session minted" is pinned by construction, not by absence of an assertion.
-    """
+    """Drive the REAL session-open path with real driver-safety evaluation."""
     from jasper.active_speaker import preflight_live
     from tests.test_preflight import ready_facts
     monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "v2_state.json")
@@ -394,7 +372,7 @@ def test_a_freshly_edited_and_saved_profile_still_mints_a_session(session_open, 
     env.install(profile)
 
     prepared = v2host.prepare_v2_session(
-        _inline_body(), status=env.status, run_async=None, camilla_factory=None
+        _inline_body(), status=env.status, camilla_factory=None
     )
     assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION
     assert env.calls["evidence_store"] != []
@@ -419,7 +397,7 @@ def test_missing_measurement_inputs_refuse_before_capture(session_open, missing)
     profile = compute_driver_safety_profile(env.topology, manual, None)
     env.install(profile)
     with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
-        v2host.prepare_v2_session(_inline_body(), status=env.status, run_async=None, camilla_factory=None)
+        v2host.prepare_v2_session(_inline_body(), status=env.status, camilla_factory=None)
     assert refused.value.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
     assert env.calls["evidence_store"] == []
     assert env.calls["open_capture"] == []

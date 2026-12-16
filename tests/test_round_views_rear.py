@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The rear comparison a finished ``rear`` round carries in its packet.
-
-A summed round's curves are synthesized from a direct sound plus one rigid
-image source at the declared wall; a pair round's are two ideal woofers one
-delay apart. These pins prove arithmetic and plumbing only — no figure here is
-evidence about a real cabinet.
-"""
+"""The rear comparison a finished ``rear`` round carries in its packet."""
 
 from __future__ import annotations
 
@@ -67,12 +61,13 @@ from tests.crossover_v2_banked_round import (
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 from tests.test_active_speaker_audition import _applied_profile
-from tests.active_speaker_fixtures import _active_topology, rear_seed_document
+from tests.active_speaker_fixtures import _active_topology, rear_recipe_document
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
 
 #: The declared cabinet, and the wall bounce it predicts (ADR-0317): a rigid
 #: image source one excess path length away nulls at ``c / 4d``.
-_CABINET = {"cabinet_back_wall_m": 0.2032, "cabinet_depth_m": 0.3, "toe_in_degrees": 0}
+_CABINET = {"cabinet_back_wall_m": 0.2032, "cabinet_depth_m": 0.3, "cabinet_width_m": 0.2, "cabinet_height_m": 0.35,
+            "toe_in_degrees": 0}
 _WALL_M = _CABINET["cabinet_back_wall_m"] + _CABINET["cabinet_depth_m"]
 _DIP_HZ = DEFAULT_SOUND_SPEED_M_S / (4.0 * _WALL_M)
 
@@ -106,7 +101,7 @@ def _combo(kind: str, freq_hz: float) -> dict:
 
 
 def _rear_document(*, muted: bool = False, bass_lowpass_hz: float = _BASS_LOWPASS_HZ) -> dict:
-    document = rear_seed_document()
+    document = rear_recipe_document()
     document["rear_muted"] = muted
     document["rear"]["bass"]["filters"] = [_combo("LinkwitzRileyLowpass", bass_lowpass_hz)]
     document["rear"]["cancellation"]["filters"] = [
@@ -217,22 +212,8 @@ def rear_round(tmp_path: Path, *, candidates=(BASE_CANDIDATE, _MUTED, _VARIANT),
                probe: bool = False) -> Path:
     """One banked ``rear`` round, ``name`` in the one rear store: every
     candidate at every pose, on-axis repeated, each playing its ``curves``
-    over ``band_hz`` (the seat round's by default). A candidate's ``None``
-    curve banks none, as the banker did before ADR-0383; ``failed`` banks a
-    failed analysis instead at named bearings, as the banker does since.
-    ``superseded`` banks every take's program as schema 2 did, before #5991
-    renamed its ``program_id``.
-
-    ``missing`` drops a candidate's take at named bearings, which is how a
-    reference take goes missing where other candidates measured. ``retake``
-    adds one on-axis retake, that many dB off, that the manifest deselects;
-    ``unlisted`` leaves a candidate's takes at named bearings out of its
-    manifest set. ``on_axis_kind`` banks every azimuth-0 take as a non-bearing
-    pose, for the on-axis-reference guard (review, PR #5362). ``behind`` adds
-    one take behind the cabinet per candidate it names: its ungated curve,
-    and the ``(seconds, dB)`` arrivals its kept impulse holds, which only the
-    windowed read sees (``None`` keeps no impulse). ``probe`` banks the run's
-    probe of the first take first, in a set of its own.
+    over ``band_hz`` (the seat round's by default).
+    See ADR-0383.
     """
     root = bank_seat_round(tmp_path / "rear", name=name)
     source, store = _round_source(root)
@@ -307,9 +288,7 @@ def _kept_impulse(root: Path, take_id: str, arrivals: Sequence[tuple[float, floa
 
 def _pair_curves(band_hz: Sequence[float] = SEAT_BAND_HZ, *, noise_below_hz: float | None = None) -> list[dict]:
     """The three segments a pair take banks, in the product's own curve shape:
-    each woofer alone and their exact sum, so the trust number reads zero.
-    ``noise_below_hz`` puts the woofers in phase, with an inverted rear below it,
-    as the rumble in jts3's 22–45 Hz bands read (#5404 item 3)."""
+    each woofer alone and their exact sum, so the trust number reads zero."""
     gain = 10.0 ** (_PAIR_LEVEL_GAP_DB / 20.0)
     front = np.ones_like(SEAT_GRID_HZ, dtype=np.complex128)
     sign = -1.0 if noise_below_hz is None else np.where(SEAT_GRID_HZ < noise_below_hz, -1.0, 1.0)
@@ -369,22 +348,6 @@ def pair_round(tmp_path: Path, *, repeats: int = 2, missing: Sequence[int] = (),
                snr_db: Callable[[float], float] | None = lambda lo_hz: 40.0) -> Path:
     """One banked ``rear/pair`` round: its parent at every pose,
     each take banking both woofers alone, their sum and the branch diagnostic.
-
-    Every take carries the shape the runner really banks — a two-channel
-    ``candidate_branches`` program, which the summed analyzer refuses outright.
-    The manifest carries the THREE role-scoped sets, each row pointing at its
-    take's record, which banks every role's curve. ``missing`` drops the solo
-    segments at named bearings; ``diagnostic`` false banks takes that analyzed
-    no branches, the shape jts3 produced before #5361; ``swept_hz`` narrows the
-    curves' own band so the band figures run out of bands to read.
-    ``off_axis_gap_ms`` gives every off-axis bearing its own measured gap,
-    distinct from on-axis, so a document-level pooling figure can be told apart
-    from a single shared gap. ``behind_gap_ms`` additionally banks one pose
-    behind the cabinet (kind ``behind``, 0.1 m) with its own gap — the
-    ``rear/pair_behind`` shape (#5362) — to pin that a document-level figure
-    pools bearing positions only (review, PR #5362). ``noise_below_hz`` shapes
-    the woofers as :func:`_pair_curves` does, and ``snr_db`` banks each take's
-    band SNR by band floor, ``None`` none.
     """
     root = bank_seat_round(tmp_path / "pair")
     source, store = _round_source(root)
@@ -604,7 +567,7 @@ def test_a_rear_round_packets_one_comparison_for_the_whole_batch(tmp_path, banke
     assert (muted["changed"], muted["change_family"]) == (["rear_muted"], "mute")
     assert variant["change_family"] == "band_edge"
     assert variant["changed"] == ["rear.bass.filters.0.parameters.freq"]
-    # A rear section's program charge is judge --preview's to report (#5909).
+    # A rear section's program charge is check --preview's to report (#5909).
     assert [set(row) for row in entry["candidates"]] == [{
         "candidate_id", "set_id", "role", "changed", "change_family", "section_reason",
         "level_db", "repeats", "positions", "across_positions", "rear_score"}] * len(entry["candidates"])
@@ -631,7 +594,7 @@ def test_a_rear_round_packets_one_comparison_for_the_whole_batch(tmp_path, banke
 
 def test_the_front_guard_shows_a_narrow_dip_the_band_mean_hid(tmp_path, banked_candidates):
     """A 1.2 dB dip at 500 Hz in front, as the cancellation branch's delay dug on jts3 (#5404
-    item 4): the 350–700 Hz band mean reads it inside the playbook's 0.4 dB; its third octave does not."""
+    item 4): the 350–700 Hz band mean reads it inside 0.4 dB; its third octave does not."""
     dip = 1.2 * np.exp(-0.5 * (np.log2(SEAT_GRID_HZ / 500.0) / 0.1) ** 2)
     curves = {**_CURVES, BASE_CANDIDATE: (np.asarray(_CURVES[BASE_CANDIDATE]) - dip).tolist()}
     entry, = packet_of(rear_round(tmp_path, curves=curves))[0]["rear"]
@@ -681,8 +644,7 @@ def test_the_rear_score_reads_its_upper_bands_behind_through_the_window(
 ):
     """Behind the box the room refills the incumbent's null in the ungated curve, while its direct
     sound is 12 dB down: the bands from 160 Hz read that through the 10 ms window only (#5404 item 2).
-    A behind take whose impulse is missing or does not read back gaps its own score, and the rear
-    view still writes (ADR-0101)."""
+    See ADR-0101."""
     flat = np.full(SEAT_GRID_HZ.shape, -30.0)
     root = rear_round(tmp_path, curves=dict.fromkeys(_SECTIONS, flat.tolist()), behind={
         _MUTED: (flat, [(_FRONT_ARRIVAL_S, 0.0), *_ROOM_ARRIVALS]),
@@ -813,12 +775,7 @@ def test_a_rear_round_discloses_its_reference_against_the_previous_reference(
     tmp_path, banked_candidates, monkeypatch, earlier,
 ):
     """ADR-0391: at each position, the reference against the newest earlier
-    banked round's reference there, on the whole ``rear_level`` ladder. Both
-    sides are built as the rear view builds its own reference, from the takes
-    its round kept: a deselected retake is on neither side, and a take its set
-    does not list leaves that position unscored. A position without an earlier
-    reference names its reason, an earlier reference this build cannot read
-    names its round, and the rear view writes either way."""
+    banked round's reference there, on the whole ``rear_level`` ladder."""
     # The real reader, so an earlier round's takes refuse or are passed over as they are on a speaker.
     monkeypatch.setattr(room_selection, "analyzed_measurements", measurement_analysis.analyzed_measurements)
     at = {deg: doc_pose_key({"position_deg": deg, "vertical_deg": 0, "mark_distance_m": 1.0, "pose_kind": "bearing"})
@@ -917,10 +874,8 @@ def test_a_set_that_plays_no_rear_stage_is_the_rear_off_reference(
     tmp_path, banked_candidates, applied, candidates, reference,
 ):
     """A set whose rear section is empty plays its rear output muted, as a muted section does: on
-    a first build the base, and a candidate composed with "rear_calibration": null. A rear-off
-    candidate is the reference before the base, and the other candidates' late energy and front
-    guard read against it (ADR-0436). A base that plays a rear stage, with no rear-off candidate,
-    stays the incumbent reference (above)."""
+    a first build the base, and a candidate composed with "rear_calibration": null.
+    See ADR-0436."""
     root = rear_round(tmp_path, candidates=candidates, repeats=1, curves={**_CURVES, _CLEARED: _CURVES[_MUTED]})
     _round_environment(root, applied=applied)
 
@@ -1018,9 +973,7 @@ def test_rear_polarity_reads_only_the_bands_where_each_woofer_clears_the_noise(
     tmp_path, banked_candidates, noise_below_hz, snr_db, state, bands_hz, reason,
 ):
     """Two woofers in phase whose 22–45 Hz bands are rumble that reads inverted (#5404 item 3):
-    the rumble decides only where each woofer alone clears the noise. A woofer's SNR is the sum's
-    banked SNR plus its level over the sum's, so an inverted pair, whose sum cancels at 20-50 Hz,
-    still reads its lowest bands."""
+    the rumble decides only where each woofer alone clears the noise."""
     entry, = packet_of(pair_round(tmp_path, noise_below_hz=noise_below_hz, snr_db=snr_db))[0]["rear"]
 
     for row in entry["pair"]["positions"].values():
@@ -1044,9 +997,7 @@ def test_a_behind_positions_gap_never_pools_into_the_gradient_residual(
 ):
     """A mic behind the cabinet (0.1 m) measures a different physical gap than
     one in front (1 m): the document-level gradient residual's pooled median
-    must read the front bearing positions alone (review, PR #5362). The two
-    front positions get DIFFERENT gaps so a leaked behind gap would visibly
-    shift the pooled median rather than hide behind a tied pair."""
+    must read the front bearing positions alone (review, PR #5362)."""
     front_only = pair_round(tmp_path / "front", repeats=1, missing=(20,),
                             off_axis_gap_ms=1.6)
     with_behind = pair_round(tmp_path / "with_behind", repeats=1, missing=(20,),
@@ -1094,9 +1045,8 @@ def test_a_pair_take_that_banked_no_curve_refuses_by_field(tmp_path, banked_cand
 def test_a_pair_round_never_asks_the_summed_analyzer(tmp_path, banked_candidates, monkeypatch):
     """A branch take's program is two-channel and ``candidate_branches``-scoped,
     which the summed analyzer refuses outright — so the pair path must not ask
-    it. Read with the REAL analyzer restored, which is what the round hits on
-    the box, over takes that bank their role curves, as every take does
-    (ADR-0383)."""
+    it.
+    See ADR-0383."""
     monkeypatch.setattr(room_selection, "analyzed_measurements",
                         measurement_analysis.analyzed_measurements)
     root = pair_round(tmp_path)
@@ -1144,7 +1094,7 @@ def test_a_pair_round_that_analyzed_no_branches_says_that_and_not_a_missing_incu
     (_rear_document(), (20.0, 21.0), None, "rear_document", REASON_COVERAGE_SHORT),
     (_rear_document(), (20.0, 100.0), None, "rear_document", REASON_COVERAGE_SHORT),
     # The computed seed's band, 114-260 Hz, is narrower than the gap reader's 200 Hz minimum.
-    (rear_seed_document(), SEAT_BAND_HZ, list(ARRIVAL_GAP_BAND_HZ), "default", ""),
+    (rear_recipe_document(), SEAT_BAND_HZ, list(ARRIVAL_GAP_BAND_HZ), "default", ""),
 ])
 def test_pair_arrival_gap_uses_the_applied_band_or_default_and_refuses_short_coverage(
     tmp_path, banked_candidates, applied, swept_hz, expected_band, source, reason,

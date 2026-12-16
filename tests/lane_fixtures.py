@@ -4,10 +4,6 @@
 
 """Shared pieces for driving scripts/test-fast in a scratch repo and
 recording what it selects, rather than letting it actually run pytest.
-
-Used by test_build_and_ci_contracts.py and test_test_lane_tool_resolution.py
-so the argv-recording stand-in, its env wiring, and the scratch-repo harness
-that drives a lane run live in exactly one place.
 """
 
 from __future__ import annotations
@@ -42,14 +38,7 @@ def write_recording_pytest(path: Path) -> Path:
 
 
 def lane_env(pytest_path: Path, calls_path: Path) -> dict[str, str]:
-    """Env for a scripts/test-fast run using the recording pytest above.
-
-    RUFF points at the real `true` binary rather than a hand-rolled stand-in
-    script -- one fewer file to write per caller, and it always exists.
-    TEST_BASE is a ref that can never resolve, so the lane's own base_ref
-    diff is a no-op and only the scratch repo's working-tree/untracked state
-    (which callers control directly) decides what counts as "changed".
-    """
+    """Env for a scripts/test-fast run using the recording pytest above."""
 
     return {
         **os.environ,
@@ -91,14 +80,7 @@ def fast_lane_selected_tests(
     routed_tests: tuple[str, ...],
     test_contents: dict[str, str] | None = None,
 ) -> set[str]:
-    """Runs scripts/test-fast in a scratch repo with `changed_path` edited.
-
-    `routed_tests` (and `changed_path` itself) are created under the repo
-    first -- empty, or with `test_contents[relative]` -- so their content can
-    name whatever the caller wants selected. Returns the flat set of every
-    argument ever passed to the recording pytest stand-in, across every
-    phase of the lane.
-    """
+    """Runs scripts/test-fast in a scratch repo with `changed_path` edited."""
 
     repo = scratch_lane_repo(tmp_path)
     for relative in (changed_path, *routed_tests):

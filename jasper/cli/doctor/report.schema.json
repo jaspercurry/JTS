@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "jasper-doctor report (`jasper-doctor --json`, /run/jasper-control/doctor-result.json)",
+  "type": "object",
+  "required": ["header", "fails", "warns", "speaker_silent", "generated_at_epoch", "results"],
+  "additionalProperties": false,
+  "properties": {
+    "header": {
+      "type": "object",
+      "required": ["sha", "boot_at_epoch", "units", "verdict", "probes_not_run"],
+      "additionalProperties": false,
+      "properties": {
+        "sha": {"type": ["string", "null"]},
+        "boot_at_epoch": {"type": ["number", "null"]},
+        "units": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["active_since_epoch", "n_restarts"],
+            "additionalProperties": false,
+            "properties": {
+              "active_since_epoch": {"type": ["number", "null"]},
+              "n_restarts": {"type": "integer"}
+            }
+          }
+        },
+        "verdict": {"type": "string"},
+        "probes_not_run": {"type": "integer"}
+      }
+    },
+    "error": {"type": "string"},
+    "fails": {"type": "integer"},
+    "warns": {"type": "integer"},
+    "speaker_silent": {"type": "boolean"},
+    "generated_at_epoch": {"type": "number"},
+    "duration_sec": {"type": "number"},
+    "results": {"type": "array", "items": {"$ref": "#/$defs/row"}}
+  },
+  "$defs": {
+    "row": {
+      "type": "object",
+      "required": [
+        "id", "module", "name", "status", "detail", "reason",
+        "speaker_silent", "evidence", "remedy", "unit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "module": {"type": "string"},
+        "name": {"type": "string"},
+        "status": {"enum": ["ok", "warn", "fail", "skipped"]},
+        "detail": {"type": "string"},
+        "reason": {"type": "string"},
+        "speaker_silent": {"type": "boolean"},
+        "evidence": {
+          "type": "object",
+          "additionalProperties": {"type": ["string", "number", "boolean", "null"]}
+        },
+        "remedy": {"type": "string"},
+        "unit": {"type": ["string", "null"]},
+        "applied_identity": {"type": "object"}
+      }
+    }
+  }
+}

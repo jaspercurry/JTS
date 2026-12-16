@@ -3,17 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Guard the jasper-doctor registry's ordering and output contracts.
-
-Ordering (ADR-0233 rule 4): a check registers from the module of the subsystem
-it observes, and `MODULE_ROSTER` alone decides display position, so the run
-sequence must follow the roster, the roster must name exactly the modules that
-register checks, a module the roster does not name must be rejected at
-registration, and async / exclusive-lane metadata must be explicit.
-
-Output (ADR-0233 rule 3): a status outside the closed set is rejected, every
-warn/fail row carries a machine-stable `reason` drawn from its module's
-REASON_* constants, and the rows the harness itself produces (crash, timeout,
-profile skip, config error) share one shape and carry a harness reason.
+See ADR-0233.
 """
 from __future__ import annotations
 
@@ -65,26 +55,39 @@ def test_core_modules_are_exactly_the_modules_holding_core_checks():
     assert core, "the --core subset is empty"
     assert core == [c for c in registered_checks() if c.core]
     assert CORE_MODULES == {c.module for c in core}
-    assert "check_content_transport_coherence" in {c.func.__name__ for c in core}
 
 
-def test_the_live_hearing_ceiling_check_runs_on_every_deploy():
-    """Non-negotiable #1's live half is only proved where `--core` runs: the
-    deploy gate. `CORE_MODULES` already holds `audio_runtime_camilla` for
-    another check, so dropping this one's `core=True` would leave the whole
-    suite green while the deploy stopped reading the running graph back."""
-    core_names = {c.func.__name__ for c in registered_checks(core_only=True)}
-    assert "check_camilla_live_volume_limit" in core_names
-    assert "check_camilla_volume_limit" in core_names
+def test_row_ids_are_unique_and_needs_name_an_earlier_row():
+    """A row id is its check's function name; a `needs=` that names no
+    earlier row is never waited on, so it is a typo. See ADR-0488."""
+    checks = registered_checks()
+    ids = [c.id for c in checks]
+    assert len(ids) == len(set(ids))
+    for i, check in enumerate(checks):
+        assert set(check.needs) <= set(ids[:i]), check.id
+    # A cheap row needing a probe would run unguarded in the default run.
+    probes = {c.id for c in checks if c.probe}
+    assert not [c.id for c in checks if not c.probe and set(c.needs) & probes]
 
 
-def test_the_security_posture_checks_run_on_every_deploy():
-    """#4800: a misconfigured box should fail install loudly, not only the
-    full doctor — the household-secret gate and the CamillaGUI loopback bind
-    are both deploy-blocking, not advisory-only."""
-    core_names = {c.func.__name__ for c in registered_checks(core_only=True)}
-    assert "check_household_secret_readable" in core_names
-    assert "check_camillagui_loopback" in core_names
+def test_the_deploy_gate_runs_the_same_checks_and_their_probes():
+    """`--core` does not get cheaper (ADR-0488 decision 7): the hearing
+    ceiling, live and on disk (non-negotiable 1), the renderer device proof
+    (non-negotiable 5) and the household-secret gate run on every deploy."""
+    core = registered_checks(core_only=True)
+    assert {c.id for c in core} == {
+        "check_household_secret_readable", "check_renderer_device_resolvable",
+        "check_management_surface", "check_wizard_socket_start_limits",
+        "check_service_runtime_state", "check_accessory_bridges",
+        "check_voice_unit_running", "check_speaker_silence",
+        "check_outputd_failure_reconcile_park", "check_fanin_service",
+        "check_camilla_service", "check_camilla_live_volume_limit",
+        "check_camilla_volume_limit", "check_camilla_recover_park",
+        "check_camilla_topology_gate", "check_content_transport_coherence",
+        "check_outputd_service", "check_outputd_dac_render",
+        "check_required_units_active", "check_jasper_mux",
+    }
+    assert {c.id for c in core if c.probe} == {"check_renderer_device_resolvable"}
 
 
 def test_only_restricts_the_import_and_the_result(monkeypatch):
@@ -176,16 +179,70 @@ def test_a_core_check_may_not_take_the_config():
 
 
 @pytest.mark.parametrize("install_profile", ["full", "streambox"])
-def test_every_built_check_is_named_by_one_rule(install_profile):
+def test_every_built_check_is_named_by_one_rule(install_profile, monkeypatch):
     """`entry.label or _check_name(entry.func)` — on every profile and every
     calling convention. A check named one thing on a full box and another on a
     streambox makes two rows out of one check for anything reading the report."""
     from types import SimpleNamespace
 
+    monkeypatch.setattr(
+        _harness, "_module_verdict",
+        lambda _module: (_registry.GateVerdict("on"), frozenset()),
+    )
     built = _harness._build_doctor_checks(SimpleNamespace(), install_profile)
     assert [c.name for c in built] == [
         entry.label or _harness._check_name(entry.func)
         for entry in registered_checks()
+    ]
+
+
+@pytest.mark.parametrize("state", ["off", "unknown", "raise", "on"])
+def test_a_module_gate_shapes_the_built_rows(monkeypatch, state):
+    """ADR-0488 decision 8: off collapses the module to one skipped row plus its
+    ``runs_when_off`` checks; an unreadable state (or a raising gate) adds one
+    warn row and runs everything."""
+    from types import SimpleNamespace
+
+    ids = [e.id for e in registered_checks() if e.module == "grouping"]
+
+    def gate():
+        if state == "raise":
+            raise RuntimeError("boom")
+        return _registry.GateVerdict(state, "" if state == "on" else "x_off", {"gate": "g"})
+
+    monkeypatch.setitem(
+        _registry._MODULE_GATES, "grouping",
+        _registry.ModuleGate(gate, frozenset({ids[-1]})),
+    )
+    built = [
+        c for c in _harness._build_doctor_checks(SimpleNamespace(), "full")
+        if c.module == "grouping"
+    ]
+    head = ["check_grouping_module"]
+    assert [c.id for c in built] == {
+        "off": head + [ids[-1]], "unknown": head + ids, "raise": head + ids, "on": ids,
+    }[state]
+    if state != "on":
+        row = built[0].check()
+        assert (row.status, row.reason) == {
+            "off": ("skipped", "x_off"), "unknown": ("warn", "x_off"),
+            "raise": ("warn", "module_gate_failed"),
+        }[state]
+
+
+def test_the_streambox_profile_skip_wins_over_a_module_gate(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(
+        _registry._MODULE_GATES, "wake",
+        _registry.ModuleGate(lambda: _registry.GateVerdict("off", "x_off"), frozenset()),
+    )
+    built = [
+        c for c in _harness._build_doctor_checks(SimpleNamespace(), "streambox")
+        if c.module == "wake"
+    ]
+    assert [c.id for c in built] == [
+        e.id for e in registered_checks() if e.module == "wake"
     ]
 
 
@@ -207,10 +264,7 @@ def _module_tree(module_name: str) -> ast.Module:
 
 def _doctor_check_modules() -> list[str]:
     """Every doctor module that CONSTRUCTS a CheckResult — the subjects of the
-    reason contract.
-
-    Derived from the source, not from the registry, so a module that builds
-    rows outside a registered check is still bound by the contract."""
+    reason contract."""
     names = []
     for path in sorted(_DOCTOR_PKG_DIR.glob("*.py")):
         if path.stem in _NON_DOMAIN_MODULES:
@@ -257,10 +311,7 @@ def _is_symbolic(node: ast.expr | None) -> bool:
 @functools.cache
 def _reason_names_imported_elsewhere() -> frozenset[str]:
     """REASON_* names one doctor module imports from another.
-
-    A code homed with its reader (ADR-0233 rule 1) is legitimately unused in
-    the module that declares it, so the unused-constant check has to see the
-    consumers."""
+    See ADR-0233."""
     names: set[str] = set()
     for path in sorted(_DOCTOR_PKG_DIR.glob("*.py")):
         tree = _module_tree(f"jasper.cli.doctor.{path.stem}")
@@ -351,8 +402,7 @@ def _declared_reason_codes(tree: ast.Module) -> dict[str, str]:
 def test_a_reason_code_is_declared_in_exactly_one_module():
     """One code, one home. A code two domain modules each declare is a
     vocabulary that has already forked: the next edit changes one copy, and
-    a consumer branching on the code sees two meanings behind one string.
-    The shared ones belong in `_shared.py`, which the domain modules import."""
+    a consumer branching on the code sees two meanings behind one string."""
     homes: dict[str, list[str]] = collections.defaultdict(list)
     for module_name in _doctor_check_modules():
         for code, const in _declared_reason_codes(_module_tree(module_name)).items():
@@ -402,9 +452,7 @@ def test_a_check_that_overruns_its_timeout_becomes_a_reasoned_fail():
 
 def test_harness_rows_carry_a_harness_reason():
     """Crash, timeout, profile-skip and the config-error payload are rows no
-    check produced. `check_row` is the one row builder, so the shape needs no
-    pinning here; what does need pinning is that each carries a reason of its
-    own rather than an empty string."""
+    check produced."""
     rows = [
         _harness._crashed_check_result("boom", RuntimeError("synthetic")),
         _timed_out_row(),
@@ -429,3 +477,43 @@ def test_harness_rows_carry_a_harness_reason():
 def test_a_status_outside_the_contract_is_rejected():
     with pytest.raises(ValueError):
         CheckResult("x", "unknown")
+
+
+def test_a_module_that_cannot_import_costs_only_its_own_rows(
+    monkeypatch, capsys,
+):
+    """One unimportable module becomes one failing row; the other modules
+    still run, and the --core verdict line the deploy reads says fail."""
+    def ok(name):
+        def check():
+            return CheckResult(name, "ok")
+        return check
+
+    monkeypatch.setattr(_registry, "_REGISTRY", [
+        _registry.RegisteredCheck("renderers", ok("renderers row"), core=True),
+        _registry.RegisteredCheck("privsep", ok("privsep row"), core=True),
+        _registry.RegisteredCheck("web", ok("web row"), core=True),
+    ])
+
+    def import_module(name, package=None):
+        if name == ".privsep":
+            raise ModuleNotFoundError("gone", name="jasper.aec.gone")
+
+    monkeypatch.setattr(_registry.importlib, "import_module", import_module)
+    monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
+
+    from types import SimpleNamespace
+
+    results = asyncio.run(_harness.run_async(SimpleNamespace(), core_only=True))
+
+    assert [(r.name, r.status, r.reason) for r in results] == [
+        ("renderers row", "ok", ""),
+        ("privsep module", "fail", _shared.REASON_MODULE_IMPORT_FAILED),
+        ("web row", "ok", ""),
+    ]
+    assert _cli.render(results, core=True) == 1
+    verdict = next(
+        line for line in capsys.readouterr().out.splitlines()
+        if line.startswith("event=deploy.health ")
+    )
+    assert "status=fail" in verdict.split()

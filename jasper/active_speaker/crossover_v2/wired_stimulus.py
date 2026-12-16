@@ -18,18 +18,15 @@ from jasper.audio_measurement.admission.playback import (
     WavPlaybackCancelledBeforeSpawn,
 )
 from jasper.platform.log_event import log_event
-from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
-from jasper.platform.route_health import (
+from jasper.measurement_window.window import MEASUREMENT_FANIN_LABEL
+from jasper.fanin.route_health import (
     ROUTE_SURFACES, TAKE_FAULT_COUNTER_PATHS, TAKE_FAULT_COUNTER_SUFFIXES, known_counter_deltas, lane_indexes,
     numeric_deltas,
 )
 from jasper.platform.json_fields import utc_now_iso
 from .playback_transaction import PlaybackInterrupted
 
-from jasper.active_speaker.bundles import (
-    CAPTURE_KIND_SEQUENTIAL, capture_artifact_relpath, register_capture,
-)
-from jasper.audio_measurement.bundles import read_artifact_manifest
+from jasper.active_speaker.bundles import capture_artifact_relpath, register_capture
 from jasper.active_speaker.profile import ramp_bound_db_spl
 from jasper.audio_measurement.program import ExcitationProgram, is_level_probe, take_stimulus_id
 from jasper.audio_measurement.wired_capture import (
@@ -56,7 +53,7 @@ def _capture_stopped(
 
 
 def place_wired_answer(
-    bundle_dir: Path, answer: WiredCaptureAnswer, *, phase: str, group: str,
+    bundle_dir: Path, answer: WiredCaptureAnswer, *, group: str,
 ) -> WiredCaptureAnswer:
     """Place and register raw bytes once; later analysis uses this exact path."""
     if answer.wav_path:
@@ -65,43 +62,33 @@ def place_wired_answer(
     path = bundle_dir / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(answer.wav)
-    entry = register_capture(
-        bundle_dir, relative_path=relative,
-        kind=CAPTURE_KIND_SEQUENTIAL if phase in ("check", "measure", "lateral") else "summed",
-        payload={"speaker_group_id": group, "phase": phase, "measurement_status": "captured"},
-    )
+    entry = register_capture(bundle_dir, relative_path=relative)
     if entry is None:
         raise StimulusCaptureError("the raw capture could not be registered")
-    digest = next(
-        row["sha256"] for row in read_artifact_manifest(bundle_dir)["artifacts"]
-        if row["path"] == relative
-    )
-    return replace(answer, wav_path=relative, wav_sha256=digest)
+    return replace(answer, wav_path=relative, wav_sha256=entry["sha256"])
 
 
 @dataclass(frozen=True)
 class WiredStimulusCapture:
     device: WiredMicDevice
     bundle_dir: Path
+    spl_monitor: WiredSplMonitor
     recorder_factory: Callable[[int, float], Any] | None = None
     setup_reference: Callable[[], Mapping[str, Any] | None] | None = None
-    spl_monitor: WiredSplMonitor | None = None
-    #: The playback route's STATUS, read before and after each take (#5684).
+    #: The playback route's STATUS, read before and after each take.
     read_route_health: Callable[[], Mapping[str, Any]] | None = None
     _pending: list[WiredCaptureAnswer] = field(default_factory=list)
 
     async def around(self, play: Callable[[], Awaitable[None]], *, program: Any) -> str:
         self._pending.clear()
-        if self.spl_monitor is not None:
-            self.spl_monitor.reset()
+        self.spl_monitor.reset()
         rate = int(program.sample_rate_hz)
         budget = float(program.total_samples) / rate + WIRED_PRE_PLAY_ALLOWANCE_S + WIRED_POST_ROLL_S
         recorder = (
             self.recorder_factory(rate, budget) if self.recorder_factory
             else make_wired_recorder(self.device, sample_rate_hz=rate, max_capture_s=budget)
         )
-        if self.spl_monitor is not None:
-            recorder.spl_monitor = self.spl_monitor
+        recorder.spl_monitor = self.spl_monitor
         # Read before the recorder rolls: a slow STATUS read must not spend its capture budget.
         before = await self._route_health()
         started = asyncio.create_task(asyncio.to_thread(recorder.start))
@@ -121,19 +108,16 @@ class WiredStimulusCapture:
                 raise
             except WiredSplCeilingExceeded as exc:
                 raise _capture_stopped(exc, PlaybackObservation(emission="not_started")) from exc
-            except (WiredCaptureError, OSError, ValueError) as exc:
-                if self.spl_monitor is not None and isinstance(exc, WiredCaptureError):
-                    raise _capture_stopped(exc, PlaybackObservation(emission="not_started")) from exc
+            except WiredCaptureError as exc:
+                raise _capture_stopped(exc, PlaybackObservation(emission="not_started")) from exc
+            except (OSError, ValueError) as exc:
                 raise StimulusCaptureError("the measurement recorder never rolled") from exc
             stopped_at_db_spl = None
-            if self.spl_monitor is None:
-                await play()
-            else:
-                # A level probe ends at the ramp bound under its stop, and the take records it (ADR-0365).
-                bound = (ramp_bound_db_spl(self.spl_monitor.ceiling_db_spl)
-                         if isinstance(program, ExcitationProgram) and is_level_probe(program) else None)
-                if await self.guarded_play(play, recorder, stop_at_db_spl=bound):
-                    stopped_at_db_spl = bound
+            # A level probe ends at the ramp bound under its stop, and the take records it (ADR-0365).
+            bound = (ramp_bound_db_spl(self.spl_monitor.ceiling_db_spl)
+                     if isinstance(program, ExcitationProgram) and is_level_probe(program) else None)
+            if await self.guarded_play(play, recorder, stop_at_db_spl=bound):
+                stopped_at_db_spl = bound
             played = True
         finally:
             if not played:
@@ -144,9 +128,9 @@ class WiredStimulusCapture:
                 path = _playback_path(before, await self._route_health())
                 answer = await asyncio.to_thread(self._mint_and_place, recording, str(program.phase), path,
                                                  stopped_at_db_spl)
-            except (WiredCaptureError, OSError, ValueError) as exc:
-                if self.spl_monitor is not None and isinstance(exc, WiredCaptureError):
-                    raise _capture_stopped(exc, PlaybackObservation(emission="completed")) from exc
+            except WiredCaptureError as exc:
+                raise _capture_stopped(exc, PlaybackObservation(emission="completed")) from exc
+            except (OSError, ValueError) as exc:
                 raise StimulusCaptureError("the capture could not be placed") from exc
             if isinstance(program, ExcitationProgram):
                 answer = replace(answer, program=program.to_dict())
@@ -235,21 +219,18 @@ class WiredStimulusCapture:
             recording, device=self.device,
             setup=self.setup_reference() if self.setup_reference else None,
         )
-        integrity: dict[str, Any] = {}
-        if self.spl_monitor is not None:
-            integrity["spl"] = {
-                "weighting": "Z",
-                "max_window_db_spl": round(self.spl_monitor.max_window_db_spl, 2),
-                "loudest_half_second_db_spl": round(self.spl_monitor.loudest_half_second_db_spl, 2),
-                "ceiling_db_spl": self.spl_monitor.ceiling_db_spl,
-                "sens_factor_db": self.spl_monitor.sensitivity.sens_factor_db,
-                **({"stopped_at_db_spl": stopped_at_db_spl} if stopped_at_db_spl is not None else {}),
-            }
+        integrity: dict[str, Any] = {"spl": {
+            "weighting": "Z",
+            "max_window_db_spl": round(self.spl_monitor.max_window_db_spl, 2),
+            "loudest_half_second_db_spl": round(self.spl_monitor.loudest_half_second_db_spl, 2),
+            "ceiling_db_spl": self.spl_monitor.ceiling_db_spl,
+            "sens_factor_db": self.spl_monitor.sensitivity.sens_factor_db,
+            **({"stopped_at_db_spl": stopped_at_db_spl} if stopped_at_db_spl is not None else {}),
+        }}
         if playback_path is not None:
             integrity["playback_path"] = playback_path
-        if integrity:
-            answer = replace(answer, capture_integrity={**(answer.capture_integrity or {}), **integrity})
-        return place_wired_answer(self.bundle_dir, answer, phase=phase, group=phase)
+        answer = replace(answer, capture_integrity={**(answer.capture_integrity or {}), **integrity})
+        return place_wired_answer(self.bundle_dir, answer, group=phase)
 
     def take_answer(self) -> WiredCaptureAnswer | None:
         return self._pending.pop() if self._pending else None

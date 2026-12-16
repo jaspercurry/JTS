@@ -18,14 +18,14 @@ import math
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Literal
 
-from jasper.dsp_control.camilla_config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
+from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
 from jasper.platform.log_event import log_event
 from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET
 from jasper.platform.uds import daemon_command
 
 from jasper.platform.env_load import GROUPING_ENV_FILE
-from . import config
-from .config import (
+from jasper.grouping import config
+from jasper.grouping.config import (
     GroupingConfig,
     TRIM_DB_MAX,
     TRIM_DB_MIN,
@@ -97,11 +97,11 @@ def camilla_patch_for_trim(trim_db: float) -> dict[str, Any]:
 
 def _active_endpoint_camilla(cfg: GroupingConfig):
     if cfg.role == "leader":
-        from jasper.audio_control.camilla import crossover_controller
+        from jasper.camilla.client import crossover_controller
 
         return crossover_controller()
 
-    from jasper.audio_control.camilla import primary_controller
+    from jasper.camilla.client import primary_controller
 
     return primary_controller()
 

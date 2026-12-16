@@ -14,15 +14,12 @@
 //!
 //! - `config` — `JASPER_FANIN_*` parsing and the compile-time defaults.
 //! - `mixer` — the read/sum/publish work loop, its lanes, and their recovery.
-//! - `lane_resampler`, `host_clock` — the USB lane's rate reconciliation.
+//! - `lane_resampler`, `usb_clock` — the USB lane's rate reconciliation.
 //! - `tts`, `playout` — the assistant/cue mix-in and its playout ledger.
-//! - `impulse_tap`, `source_notify`, `state` — latency diagnostics, mux
-//!   wakeups, and the UDS STATUS endpoint `/state` aggregates.
-//! - `watchdog` — progress-sentinel heartbeat (sd_notify pattern).
+//! - `source_notify`, `state` — mux wakeups and the UDS STATUS endpoint
+//!   `/state` aggregates.
 
 mod config;
-mod host_clock;
-mod impulse_tap;
 mod lane_resampler;
 mod log_writer;
 mod mixer;
@@ -31,33 +28,30 @@ mod playout;
 mod source_notify;
 mod state;
 mod tts;
-mod watchdog;
+mod usb_clock;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use jasper_daemon::DaemonHooks;
+use jasper_daemon::{Heartbeat, NotifyState};
 use jasper_tts_protocol::assistant_reference;
+use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
+use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use log::{error, info, warn};
 
-use crate::config::{Config, INPUT_LANES};
-use crate::mixer::Mixer;
-use crate::state::{sched_policy_name, StateServer, StateServerConfig};
-use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
-use crate::watchdog::Heartbeat;
-
-pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG, HELPER_STACK_BYTES};
-
-/// Fan-in's voice for shared code that emits on its behalf.
-const HOOKS: DaemonHooks = DaemonHooks {
-    event_prefix: "fanin",
-    writer_stack_bytes: HELPER_STACK_BYTES,
-    info: |message| info!("{message}"),
-    warn: |message| warn!("{message}"),
-    error: |message| error!("{message}"),
+use crate::config::{
+    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, TTS_CUE_DUCK_DB, TTS_SOCKET_PATH,
 };
+use crate::mixer::Mixer;
+use crate::state::{StateServer, StateServerConfig};
+use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
+
+pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
+
+/// Fan-in's `event=` and helper-thread prefix for shared code.
+pub(crate) const EVENT_PREFIX: &str = "fanin";
 
 /// [`EXIT_CONFIG`] when `error` carries the [`ConfigClassError`] marker
 /// ANYWHERE in its context chain, `None` otherwise. anyhow walks the whole
@@ -106,16 +100,14 @@ fn main() -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    // env_logger reads JASPER_FANIN_LOG_LEVEL (or RUST_LOG as a fallback
-    // for cargo-run dev) and defaults to "info" so structured event=
-    // lines land in journald at priority info. Timestamps to seconds —
-    // journald owns precise timestamps; we just need ordering hints
-    // for `cargo run` dev sessions.
-    env_logger::Builder::from_env(
-        env_logger::Env::default().filter_or("JASPER_FANIN_LOG_LEVEL", "info"),
-    )
-    .format_timestamp_secs()
-    .init();
+    // JASPER_FANIN_LOG_LEVEL=debug surfaces the direct lane's per-retry open
+    // failures; anything unparsable keeps the default `info`.
+    jasper_daemon::init_logging(
+        std::env::var("JASPER_FANIN_LOG_LEVEL")
+            .ok()
+            .and_then(|raw| raw.trim().parse().ok())
+            .unwrap_or(log::LevelFilter::Info),
+    );
 
     info!("event=fanin.boot version={}", env!("CARGO_PKG_VERSION"));
 
@@ -128,12 +120,8 @@ fn run() -> Result<()> {
         config.input_buffer_frames,
     );
 
-    // Heartbeat. The work loop calls `bump_progress()` after every
-    // successful unit of work. A background thread pings
-    // sd_notify WATCHDOG=1 every 10 s only if the sentinel is fresh.
-    // This catches the failure mode that matters most — a deadlocked
-    // work loop. READY=1 is sent later, after ALSA PCMs and the STATUS
-    // endpoint are initialized.
+    // The mixer loop bumps the heartbeat once per period. READY=1 is sent
+    // later, after the ring and the STATUS endpoint are up.
     //
     // ORDER MATTERS: spawn this BEFORE mlockall. Thread creation
     // mmaps a stack; with MCL_FUTURE active, that mmap is locked,
@@ -142,8 +130,10 @@ fn run() -> Result<()> {
     // production, but local dev / cargo run / unit tests run under
     // the default ulimit (64 KB on most distros) and fail without
     // this ordering. Caught by the chunk 3 smoke test.
-    let heartbeat = Arc::new(Heartbeat::new());
-    heartbeat.spawn();
+    let heartbeat = Arc::new(Heartbeat::new(EVENT_PREFIX));
+    heartbeat
+        .spawn()
+        .context("spawning fanin-heartbeat thread")?;
 
     // Shutdown signal — caught from SIGTERM (systemd stop) and SIGINT
     // (Ctrl-C during `cargo run`). The work loop checks this every
@@ -151,59 +141,47 @@ fn run() -> Result<()> {
     let shutdown = Arc::new(AtomicBool::new(false));
     install_signal_handlers(&shutdown)?;
 
-    let (tts_input, tts_metrics, assistant_reference_writer) =
-        if let Some(socket_path) = &config.tts_socket_path {
-            let assistant_reference = assistant_reference::load(
-                std::path::Path::new(&config.assistant_reference_path),
-                HOOKS,
-            );
-            let (assistant_reference_tx, assistant_reference_writer) =
-                match assistant_reference::spawn_writer(
-                    PathBuf::from(&config.assistant_reference_path),
-                    assistant_reference,
-                    HOOKS,
-                ) {
-                    Ok((tx, handle)) => (Some(tx), Some(handle)),
-                    Err(error) => {
-                        warn!(
-                            "event=fanin.assistant_reference.writer_unavailable path={} detail={}",
-                            config.assistant_reference_path, error
-                        );
-                        (None, None)
-                    }
-                };
-            let (tts_tx, tts_rx, tts_flush_tx, tts_flush_rx, metrics, epoch) =
-                tts_channels(config.tts_max_pending_frames);
-            spawn_tts_server(
-                PathBuf::from(socket_path),
-                tts_tx,
-                tts_flush_tx,
-                epoch,
-                metrics.clone(),
-            )?;
-            (
-                Some(TtsInput {
-                    rx: tts_rx,
-                    flush_rx: tts_flush_rx,
-                    metrics: metrics.clone(),
-                    max_pending_frames: config.tts_max_pending_frames,
-                    program_duck_db: config.tts_program_duck_db,
-                    cue_duck_db: config.tts_cue_duck_db,
-                    assistant_loudness: config.assistant_loudness,
-                    assistant_reference,
-                    assistant_reference_tx,
-                    // `Mixer::new` overrides this with the real
-                    // `fanin-ring-log` sender (issue #4787) — main.rs never
-                    // sees that channel, which does not exist until then.
-                    log_tx: None,
-                }),
-                Some(metrics),
-                assistant_reference_writer,
-            )
-        } else {
-            info!("event=fanin.tts_socket.disabled");
-            (None, None, None)
+    let assistant_reference =
+        assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), EVENT_PREFIX);
+    let (assistant_reference_tx, assistant_reference_writer) =
+        match assistant_reference::spawn_writer(
+            PathBuf::from(ASSISTANT_REFERENCE_PATH),
+            assistant_reference,
+            EVENT_PREFIX,
+        ) {
+            Ok((tx, handle)) => (Some(tx), Some(handle)),
+            Err(error) => {
+                warn!(
+                    "event=fanin.assistant_reference.writer_unavailable path={} detail={}",
+                    ASSISTANT_REFERENCE_PATH, error
+                );
+                (None, None)
+            }
         };
+    let (tts_tx, tts_rx, tts_flush_tx, tts_flush_rx, tts_metrics, epoch) =
+        tts_channels(MAX_PENDING_FRAMES);
+    spawn_tts_server(
+        PathBuf::from(TTS_SOCKET_PATH),
+        tts_tx,
+        tts_flush_tx,
+        epoch,
+        tts_metrics.clone(),
+    )?;
+    let tts_input = TtsInput {
+        rx: tts_rx,
+        flush_rx: tts_flush_rx,
+        metrics: tts_metrics.clone(),
+        max_pending_frames: MAX_PENDING_FRAMES,
+        program_duck_db: config.tts_program_duck_db,
+        cue_duck_db: TTS_CUE_DUCK_DB,
+        assistant_loudness: AssistantLoudnessConfig::default(),
+        assistant_reference,
+        assistant_reference_tx,
+        // `Mixer::new` overrides this with the real
+        // `fanin-ring-log` sender (issue #4787) — main.rs never
+        // sees that channel, which does not exist until then.
+        log_tx: None,
+    };
 
     let mut mixer = Mixer::new(&config, tts_input).context("opening ALSA PCMs")?;
     info!(
@@ -213,26 +191,6 @@ fn run() -> Result<()> {
     );
     let source_notify_signals = mixer.source_notify_signals();
 
-    // Impulse-tap writer thread (C4) — the SINGLE JSONL writer for the USB
-    // DIRECT ingress tap. Default-disarmed, so this thread idles at a 100 ms
-    // wakeup until a TAP_ARM verb arrives. Spawned regardless of the direct
-    // flag (the tap simply never fires when direct is off); it costs one idle
-    // thread and no resident work when disarmed.
-    let tap_state = mixer.direct_tap_state();
-    let tap_config = mixer.direct_tap_config();
-    let tap_receiver = mixer
-        .take_direct_tap_receiver()
-        // PANIC-AUDITED: startup-only, taken once right after Mixer::new and before READY=1
-        .expect("tap receiver taken exactly once");
-    let tap_shutdown = Arc::clone(&shutdown);
-    let tap_writer = std::thread::Builder::new()
-        .name("fanin-tap-writer".into())
-        .stack_size(HELPER_STACK_BYTES)
-        .spawn(move || {
-            crate::impulse_tap::run_tap_writer(tap_receiver, tap_state, tap_config, tap_shutdown);
-        })
-        .context("spawning fanin-tap-writer thread")?;
-
     // USB source-flow wake adapter. It samples the direct lane's existing
     // frame counter on a non-audio helper thread and sends edge-only hints to
     // mux. Mux owns policy and patrol recovery; fan-in never selects a source.
@@ -241,20 +199,17 @@ fn run() -> Result<()> {
         .map(|signals| {
             let mux_socket = PathBuf::from("/run/jasper-mux/control.sock");
             let notify_shutdown = Arc::clone(&shutdown);
-            std::thread::Builder::new()
-                .name("fanin-source-notify".into())
-                .stack_size(HELPER_STACK_BYTES)
-                .spawn(move || {
-                    crate::source_notify::run(signals, &mux_socket, notify_shutdown);
-                })
-                .context("spawning fanin-source-notify thread")
+            jasper_daemon::spawn_helper("fanin-source-notify".into(), move || {
+                crate::source_notify::run(signals, &mux_socket, notify_shutdown);
+            })
+            .context("spawning fanin-source-notify thread")
         })
         .transpose()?;
 
     // Combo-mode host-slaved USB clock (C5). DEFAULT-OFF. When
     // JASPER_FANIN_HOST_CLOCK=enabled AND USB DIRECT is armed, a dedicated
     // `fanin-host-clock` thread steers the gadget's Capture Pitch ctl toward the
-    // DAC clock (the shared jasper_host_clock ladder). The direct-off gate is
+    // DAC clock (the `usb_clock` ladder). The direct-off gate is
     // resolved HERE so a `enabled`+direct-off box logs one noop line and never
     // opens the ctl (the process that owns direct gadget capture also owns its
     // pitch control).
@@ -284,9 +239,8 @@ fn run() -> Result<()> {
             u64::from(config.input_resampler_target_frames)
                 + u64::from(config.input_resampler_warmup_cushion_frames)
         });
-    let host_clock_config =
-        crate::host_clock::build_config(host_clock_enabled_effective, config.host_clock_probe_ppm);
-    let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::host_clock::initial_fragment(
+    let host_clock_config = crate::usb_clock::build_config(host_clock_enabled_effective);
+    let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::usb_clock::initial_fragment(
         host_clock_config,
     )));
     // Spawn the servo thread ONLY when armed AND the mixer exposes the direct
@@ -299,29 +253,27 @@ fn run() -> Result<()> {
             // The ctl card the servo thread opens — computed here (cheap string
             // op) and moved in, because the `AlsaPitchCtl` handle is `!Send` and
             // must be constructed inside the thread.
-            let ctl_card = crate::host_clock::ctl_card_for_device(&config.usb_direct_device);
+            let ctl_card =
+                crate::usb_clock::servo::ctl_card_from_capture(&config.usb_direct_device);
             let hc_fragment = Arc::clone(&host_clock_fragment);
             let hc_shutdown = Arc::clone(&shutdown);
             info!(
                 "event=fanin.host_clock.armed probe_ppm={} correction_probe_secs={} setpoint_frames={}",
-                config.host_clock_probe_ppm,
-                jasper_host_clock::CORRECTION_PROBE_STEP_SECS,
+                crate::usb_clock::PROBE_PPM,
+                crate::usb_clock::servo::CORRECTION_PROBE_STEP_SECS,
                 host_clock_setpoint,
             );
             Some(
-                std::thread::Builder::new()
-                    .name("fanin-host-clock".into())
-                    .stack_size(HELPER_STACK_BYTES)
-                    .spawn(move || {
-                        crate::host_clock::run_host_clock_thread(
-                            host_clock_config,
-                            signals,
-                            ctl_card,
-                            hc_fragment,
-                            hc_shutdown,
-                        );
-                    })
-                    .context("spawning fanin-host-clock thread")?,
+                jasper_daemon::spawn_helper("fanin-host-clock".into(), move || {
+                    crate::usb_clock::run_host_clock_thread(
+                        host_clock_config,
+                        signals,
+                        ctl_card,
+                        hc_fragment,
+                        hc_shutdown,
+                    );
+                })
+                .context("spawning fanin-host-clock thread")?,
             )
         }
         (true, None) => {
@@ -331,10 +283,10 @@ fn run() -> Result<()> {
             // rendering, or `/state.fanin.host_clock.enabled` would read `true`
             // forever while nothing runs (review N4). Build a disabled config
             // with the same knobs so only `enabled` flips.
-            let disabled = crate::host_clock::build_config(false, config.host_clock_probe_ppm);
+            let disabled = crate::usb_clock::build_config(false);
             *host_clock_fragment
                 .lock()
-                .unwrap_or_else(|p| p.into_inner()) = crate::host_clock::initial_fragment(disabled);
+                .unwrap_or_else(|p| p.into_inner()) = crate::usb_clock::initial_fragment(disabled);
             None
         }
         (false, _) => None,
@@ -361,11 +313,8 @@ fn run() -> Result<()> {
     // The unit asks for SCHED_FIFO process-wide (CPUSchedulingPolicy=fifo) and
     // the work loop runs on this thread; a box that lost RT scheduling says so
     // in STATUS instead of only in its xrun rate.
-    let sched_policy = unsafe { libc::sched_getscheduler(0) };
-    info!(
-        "event=fanin.sched_policy policy={}",
-        sched_policy_name(sched_policy)
-    );
+    let sched_policy = jasper_daemon::sched_policy_name();
+    info!("event=fanin.sched_policy policy={sched_policy}");
     let state_server = StateServer::new(
         &mixer,
         Arc::clone(&heartbeat),
@@ -374,7 +323,7 @@ fn run() -> Result<()> {
             sample_rate: config.sample_rate,
             period_frames: config.period_frames,
             input_buffer_frames: config.input_buffer_frames,
-            tts_metrics,
+            tts_metrics: Some(tts_metrics),
             host_clock_fragment: Arc::clone(&host_clock_fragment),
             sched_policy,
         },
@@ -385,19 +334,21 @@ fn run() -> Result<()> {
     )
     .context("spawning output clock watcher")?;
     let state_server_shutdown = Arc::clone(&shutdown);
-    let state_thread = std::thread::Builder::new()
-        .name("fanin-state-server".into())
-        .stack_size(HELPER_STACK_BYTES)
-        .spawn(move || {
-            if let Err(e) = state_server.run(&state_server_shutdown) {
-                error!("event=fanin.state_server.failed detail={:#}", e);
-            }
-        })
-        .context("spawning state-server thread")?;
+    let state_thread = jasper_daemon::spawn_helper("fanin-state-server".into(), move || {
+        if let Err(e) = state_server.run(&state_server_shutdown) {
+            error!("event=fanin.state_server.failed detail={:#}", e);
+        }
+    })
+    .context("spawning state-server thread")?;
 
-    heartbeat.notify_ready();
+    // READY=1 only once the ring and the STATUS endpoint are up: earlier lets
+    // dependent units race a daemon that cannot yet mix.
+    match jasper_daemon::notify(NotifyState::Ready) {
+        Ok(()) => info!("event=fanin.sd_notify_ready_sent"),
+        Err(e) => warn!("event=fanin.sd_notify_ready_failed detail={}", e),
+    }
 
-    jasper_daemon::lock_memory(HOOKS);
+    jasper_daemon::lock_memory(EVENT_PREFIX);
 
     // Run the work loop. Returns Ok on graceful shutdown; Err on
     // structural failure (which systemd's Restart=on-failure handles
@@ -409,12 +360,11 @@ fn run() -> Result<()> {
     shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
 
     // Take the ring-stall-log writer's handle before dropping the mixer: it
-    // lives on the `Mixer` (like the tap channel), and once taken the mixer
-    // is free to drop.
+    // lives on the `Mixer`, and once taken the mixer is free to drop.
     let ring_stall_log_writer = mixer.take_ring_stall_log_writer();
-    // Drop the mixer (and its tap and ring-stall-log senders) so both writer
-    // threads' recv loops terminate. Then join the helper threads with a
-    // best-effort timeout — if either hangs, systemd's TimeoutStopSec=5s will
+    // Drop the mixer (and its ring-stall-log sender) so the writer thread's
+    // recv loop terminates. Then join the helper threads with a
+    // best-effort timeout — if one hangs, systemd's TimeoutStopSec=5s will
     // SIGKILL us anyway.
     drop(mixer);
     if let Some(handle) = assistant_reference_writer {
@@ -422,7 +372,6 @@ fn run() -> Result<()> {
     }
     let _ = state_thread.join();
     let _ = output_clock_thread.join();
-    let _ = tap_writer.join();
     if let Some(handle) = ring_stall_log_writer {
         let _ = handle.join();
     }
@@ -448,7 +397,9 @@ fn run() -> Result<()> {
             error!("event=fanin.shutdown reason=error detail={:#}", e);
         }
     }
-    heartbeat.notify_stopping();
+    if let Err(e) = jasper_daemon::notify(NotifyState::Stopping) {
+        warn!("event=fanin.sd_notify_stopping_failed detail={}", e);
+    }
     result
 }
 

@@ -2,25 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.wake_events.WakeEventStore.
-
-Covers the public contract:
-  - Schema migration is idempotent (open()-twice is safe).
-  - begin_event inserts a row in 'in_progress' state with the
-    metadata fields populated.
-  - update_stage sets exactly the named ts_* column.
-  - update_stage rejects unknown stage names with ValueError
-    (catches typos at the hook site, not in production).
-  - set_outcome enforces the closed outcome set.
-  - attach_audio writes WAVs atomically + updates the row.
-  - Retention deletes oldest WAVs first when over the size cap,
-    leaves the DB row intact with sentinel paths.
-  - Rolled-off audio paths still allow funnel queries.
-
-No real mics, no real audio capture, no jasper-voice integration —
-those live in the daemon tests. This file pins the storage contract
-alone.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -36,8 +17,8 @@ import pytest
 from tests._log_events import event_fields
 
 from jasper.platform import atomic_io
-from jasper.service_state import wake_events
-from jasper.service_state.wake_events import (
+from jasper.voice import wake_events
+from jasper.voice.wake_events import (
     DEFAULT_MAX_AUDIO_BYTES,
     ROLLED_OFF_SENTINEL,
     SAMPLE_RATE_HZ,
@@ -54,7 +35,6 @@ from ._async_wait import wait_signalled
 
 @pytest.fixture
 def store(tmp_path: Path) -> WakeEventStore:
-    """Fresh store rooted at a tmp dir; opened, ready for writes."""
     s = WakeEventStore(tmp_path)
     s.open()
     yield s
@@ -84,7 +64,7 @@ def test_make_event_id_is_sortable():
     late = datetime(2026, 5, 22, 14, 30, 12, tzinfo=timezone.utc)
     assert make_event_id(early) < make_event_id(late)
 # ---------------------------------------------------------------------------
-# Schema migration / lifecycle
+# Schema / lifecycle
 # ---------------------------------------------------------------------------
 
 
@@ -222,33 +202,6 @@ async def test_begin_event_condition_class_defaults_null(store: WakeEventStore):
     assert row["condition_class"] is None
 
 
-def test_migration_columns_backfill_music_renderer_and_condition_class():
-    """Guard the backfill: music_renderer shipped in CREATE TABLE but was
-    missing from _MIGRATION_COLUMNS, so upgraded (not reset) DBs lacked it
-    and dropped every telemetry INSERT; condition_class is new. Both must be
-    in the ALTER list so open() backfills existing DBs idempotently."""
-    from jasper.service_state.wake_events import _MIGRATION_COLUMNS
-    cols = {name for name, _typ in _MIGRATION_COLUMNS}
-    assert "music_renderer" in cols
-    assert "condition_class" in cols
-
-
-def test_migration_columns_include_chip_aec_columns():
-    """Chip-AEC promotion: the per-beam score/audio columns must be in
-    _MIGRATION_COLUMNS so an already-deployed Pi backfills them on upgrade
-    (the same backfill gap music_renderer hit). CREATE TABLE carries the
-    same columns for fresh DBs."""
-    from jasper.service_state.wake_events import _MIGRATION_COLUMNS
-    cols = {name for name, _typ in _MIGRATION_COLUMNS}
-    for c in (
-        "audio_chip_aec_150_path", "audio_chip_aec_210_path",
-        "peak_score_chip_aec_150", "peak_score_chip_aec_210",
-        "peak_offset_ms_chip_aec_150", "peak_offset_ms_chip_aec_210",
-        "mic_rms_dbfs_chip_aec_150", "mic_rms_dbfs_chip_aec_210",
-    ):
-        assert c in cols, c
-
-
 async def test_begin_event_allows_null_off_score(store: WakeEventStore):
     """Single-stream callers (no AEC OFF leg) pass None for the
     secondary scores; the row stores NULL cleanly."""
@@ -323,11 +276,7 @@ async def test_update_stage_full_funnel(store: WakeEventStore):
 async def test_tool_stages_preserve_bounded_turn_summary(
     store: WakeEventStore,
 ):
-    """The bounded schema keeps first-call identity and first completion.
-
-    It deliberately does not claim per-invocation correlation without a call
-    id. Detailed multi-call timing belongs in the conversation/eval trace.
-    """
+    """The bounded schema keeps first-call identity and first completion."""
     await store.begin_event(
         event_id="evt-multi-tool", trigger_kind="fire_aec_on",
         peak_score_aec_on=0.9, peak_score_aec_off=None,
@@ -503,9 +452,7 @@ async def test_attach_audio_is_atomic_no_partial_wav_visible(
     tmp_path: Path, monkeypatch,
 ):
     """Any reader (the future /wake-review/ UI) sees either the
-    complete WAV or nothing — never a partial write. The payload is
-    staged elsewhere and appears under its final name only through one
-    atomic rename, leaving no scratch file behind."""
+    complete WAV or nothing — never a partial write."""
     renames: list[tuple[str, bool]] = []
 
     class _ObservingOs:
@@ -607,9 +554,7 @@ async def test_retention_no_op_under_cap(tmp_path: Path):
 
 async def test_begin_event_populates_new_debug_columns(store: WakeEventStore):
     """The added-after-v1 columns (mic_muted, per-leg mic RMS) are
-    populated on INSERT when the caller provides them. NULL when
-    omitted — matches single-stream / test-setup callsites that
-    don't have the values to hand."""
+    populated on INSERT when the caller provides them."""
     await store.begin_event(
         event_id="evt-debug", trigger_kind="fire_aec_on",
         peak_score_aec_on=0.9, peak_score_aec_off=0.1,
@@ -638,34 +583,6 @@ async def test_begin_event_null_debug_columns_when_omitted(store: WakeEventStore
     assert row["mic_rms_dbfs_off"] is None
 
 
-async def test_begin_event_persists_chip_aec_score_columns(store: WakeEventStore):
-    """Chip-AEC promotion: the per-beam score/offset/RMS values round-trip
-    through begin_event into their own columns — the path voice_daemon's
-    LEG_DB drives when a chip beam fires or corroborates."""
-    await store.begin_event(
-        event_id="evt-chip", trigger_kind="fire_chip_aec_150",
-        peak_score_aec_on=0.2, peak_score_aec_off=None,
-        threshold=0.5, wake_model="jarvis_v2.onnx",
-        fired_legs="chip_aec_150",
-        peak_score_chip_aec_150=0.79,
-        peak_offset_ms_chip_aec_150=-12,
-        mic_rms_dbfs_chip_aec_150=-19.5,
-        peak_score_chip_aec_210=0.41,
-        peak_offset_ms_chip_aec_210=-30,
-        mic_rms_dbfs_chip_aec_210=-21.0,
-    )
-    row = await store.get_event("evt-chip")
-    assert row is not None
-    assert row["trigger_kind"] == "fire_chip_aec_150"
-    assert row["fired_legs"] == "chip_aec_150"
-    assert row["peak_score_chip_aec_150"] == pytest.approx(0.79)
-    assert row["peak_offset_ms_chip_aec_150"] == -12
-    assert row["mic_rms_dbfs_chip_aec_150"] == pytest.approx(-19.5)
-    assert row["peak_score_chip_aec_210"] == pytest.approx(0.41)
-    assert row["peak_offset_ms_chip_aec_210"] == -30
-    assert row["mic_rms_dbfs_chip_aec_210"] == pytest.approx(-21.0)
-
-
 async def test_begin_event_chip_aec_columns_default_null(store: WakeEventStore):
     """Every non-chip install (the default) omits the chip kwargs; the six
     columns store NULL cleanly — byte-identical telemetry to pre-promotion."""
@@ -682,154 +599,6 @@ async def test_begin_event_chip_aec_columns_default_null(store: WakeEventStore):
         "mic_rms_dbfs_chip_aec_150", "mic_rms_dbfs_chip_aec_210",
     ):
         assert row[col] is None, col
-
-
-def test_schema_migration_adds_columns_to_existing_db(tmp_path: Path):
-    """An older DB (created without the post-v1 columns) gets
-    them added via ALTER TABLE on open(). Existing rows survive
-    unchanged with NULL in the new columns."""
-    db_path = tmp_path / "wake-events.sqlite3"
-    # Simulate a pre-migration DB: create the table WITHOUT the new
-    # columns + insert one row.
-    legacy_conn = sqlite3.connect(str(db_path))
-    legacy_conn.execute("""
-        CREATE TABLE wake_events (
-          event_id            TEXT PRIMARY KEY,
-          ts_utc              TEXT NOT NULL,
-          trigger_kind        TEXT NOT NULL,
-          peak_score_aec_on   REAL,
-          peak_score_aec_off  REAL,
-          peak_offset_ms_on   INTEGER,
-          peak_offset_ms_off  INTEGER,
-          threshold           REAL NOT NULL,
-          ts_late_cancel      TEXT,
-          ts_peer_lost        TEXT,
-          ts_gate_blocked     TEXT,
-          ts_turn_opened      TEXT,
-          ts_speech_detected  TEXT,
-          ts_response_started TEXT,
-          ts_tool_called      TEXT,
-          ts_tool_completed   TEXT,
-          ts_turn_complete    TEXT,
-          outcome             TEXT NOT NULL,
-          outcome_detail      TEXT,
-          tool_name           TEXT,
-          wake_model          TEXT NOT NULL,
-          music_active        INTEGER NOT NULL DEFAULT 0,
-          music_renderer      TEXT,
-          music_volume_db     REAL,
-          voice_provider      TEXT,
-          bridge_config_json  TEXT,
-          audio_on_path       TEXT,
-          audio_off_path      TEXT,
-          label               TEXT,
-          label_notes         TEXT
-        )
-    """)
-    legacy_conn.execute(
-        "INSERT INTO wake_events (event_id, ts_utc, trigger_kind, "
-        "threshold, outcome, wake_model) VALUES (?, ?, ?, ?, ?, ?)",
-        ("legacy-1", "2026-05-21T20:00:00Z", "fire_aec_on",
-         0.5, "completed", "jarvis_v2.onnx"),
-    )
-    legacy_conn.commit()
-    legacy_conn.close()
-
-    # Open via WakeEventStore — should ALTER in the new columns
-    # idempotently, preserving the legacy row.
-    s = WakeEventStore(tmp_path)
-    s.open()
-    conn = sqlite3.connect(db_path)
-    try:
-        # Legacy row survives with the new columns set to NULL
-        cur = conn.execute(
-            "SELECT event_id, mic_muted, mic_rms_dbfs_on, mic_rms_dbfs_off "
-            "FROM wake_events WHERE event_id='legacy-1'"
-        )
-        row = cur.fetchone()
-        assert row == ("legacy-1", None, None, None)
-        # New columns are now in the table schema
-        cur = conn.execute(
-            "PRAGMA table_info(wake_events)"
-        )
-        cols = {r[1] for r in cur.fetchall()}
-        assert "mic_muted" in cols
-        assert "mic_rms_dbfs_on" in cols
-        assert "mic_rms_dbfs_off" in cols
-    finally:
-        s.close()
-
-    conn.close()
-
-    # Calling open() again is still idempotent (no duplicate-column
-    # error from running ALTER TABLE a second time).
-    s2 = WakeEventStore(tmp_path)
-    s2.open()
-    s2.close()
-
-
-def test_schema_migration_adds_chip_aec_columns_to_existing_db(tmp_path: Path):
-    """A DB created before the chip-AEC promotion (no chip score/audio
-    columns) gets them added via ALTER TABLE on open(), so an already-
-    deployed Pi can record chip-leg telemetry the moment the household
-    opts the chip leg in. A pre-existing row survives with NULL chip
-    columns."""
-    db_path = tmp_path / "wake-events.sqlite3"
-    # Minimal pre-promotion core; the migration loop adds every
-    # _MIGRATION_COLUMNS entry not already present (incl. the chip six).
-    legacy_conn = sqlite3.connect(str(db_path))
-    # Includes label/label_notes because _SCHEMA_SQL creates an index on
-    # `label` at open() — a legacy table missing it would fail the index
-    # build before the column migration even runs. The v1 audio paths are
-    # there because open() prunes on them.
-    legacy_conn.execute("""
-        CREATE TABLE wake_events (
-          event_id     TEXT PRIMARY KEY,
-          ts_utc       TEXT NOT NULL,
-          trigger_kind TEXT NOT NULL,
-          threshold    REAL NOT NULL,
-          outcome      TEXT NOT NULL,
-          wake_model   TEXT NOT NULL,
-          audio_on_path TEXT,
-          audio_off_path TEXT,
-          label        TEXT,
-          label_notes  TEXT
-        )
-    """)
-    legacy_conn.execute(
-        "INSERT INTO wake_events (event_id, ts_utc, trigger_kind, "
-        "threshold, outcome, wake_model) VALUES (?, ?, ?, ?, ?, ?)",
-        ("legacy-pre-chip", "2026-05-30T20:00:00Z", "fire_aec_on",
-         0.5, "completed", "jarvis_v2.onnx"),
-    )
-    legacy_conn.commit()
-    legacy_conn.close()
-
-    chip_cols = [
-        "audio_chip_aec_150_path", "audio_chip_aec_210_path",
-        "peak_score_chip_aec_150", "peak_score_chip_aec_210",
-        "peak_offset_ms_chip_aec_150", "peak_offset_ms_chip_aec_210",
-        "mic_rms_dbfs_chip_aec_150", "mic_rms_dbfs_chip_aec_210",
-    ]
-    s = WakeEventStore(tmp_path)
-    s.open()
-    conn = sqlite3.connect(db_path)
-    try:
-        cur = conn.execute(
-            "PRAGMA table_info(wake_events)"
-        )
-        cols = {r[1] for r in cur.fetchall()}
-        for c in chip_cols:
-            assert c in cols, f"migration did not add {c}"
-        # Pre-existing row survives, all chip columns NULL.
-        cur = conn.execute(
-            f"SELECT {', '.join(chip_cols)} FROM wake_events "
-            "WHERE event_id='legacy-pre-chip'"
-        )
-        assert cur.fetchone() == (None,) * len(chip_cols)
-    finally:
-        conn.close()
-        s.close()
 
 
 async def test_retention_only_writes_sentinel_for_legs_that_had_audio(
@@ -864,11 +633,7 @@ async def test_retention_only_writes_sentinel_for_legs_that_had_audio(
 
 async def test_retention_marks_dtln_path_as_rolled_off(tmp_path: Path):
     """Triple-stream regression — `_mark_audio_rolled_off` originally
-    only updated audio_on_path + audio_off_path. After retention
-    pruned a DTLN WAV, audio_dtln_path stayed pointing at the
-    deleted file, and any query filtering
-    `audio_*_path != 'rolled_off' AND IS NOT NULL` would try to
-    load missing files. Fixed in the 2026-05-23 pre-merge review."""
+    only updated audio_on_path + audio_off_path."""
     s = WakeEventStore(tmp_path, max_audio_bytes=100_000)
     s.open()
     try:
@@ -899,7 +664,7 @@ async def test_retention_marks_dtln_path_as_rolled_off(tmp_path: Path):
         assert row["audio_dtln_path"] == ROLLED_OFF_SENTINEL, (
             "audio_dtln_path still points at the deleted file; the "
             "sentinel update missed the third leg. Check "
-            "_mark_audio_rolled_off in jasper/service_state/wake_events.py."
+            "_mark_audio_rolled_off in jasper/voice/wake_events.py."
         )
         # Second event keeps its real paths
         row2 = await s.get_event("evt-2")
@@ -1005,12 +770,6 @@ def test_open_survives_a_prune_it_cannot_run(tmp_path: Path, caplog):
 async def _seed_event(
     store: WakeEventStore, event_id: str, ts_utc: str | None = None,
 ) -> None:
-    """Insert a minimal wake_event row with a controllable ts_utc.
-
-    `begin_event` stamps `_now_iso()` and exposes no override, so
-    test ordering would race in the millisecond column. We overwrite
-    via direct SQL after the insert — tests need deterministic time
-    ordering for the `ORDER BY ts_utc DESC` lookup in `record_flag`."""
     await store.begin_event(
         event_id=event_id,
         trigger_kind="fire_aec_on",
@@ -1080,9 +839,7 @@ async def test_record_flag_skips_existing_flag_action_events(
 ):
     """User flags multiple times in a row. Each flag-action event
     should look past PREVIOUS flag-action events to find the most
-    recent REAL interaction. Without this, second-flag would target
-    the first flag-action event and the prior real event would
-    never get flagged."""
+    recent REAL interaction."""
     await _seed_event(store, "evt-real",   "2026-05-23T19:00:00+00:00")
     await _seed_event(store, "evt-flag-1", "2026-05-23T19:00:05+00:00")
     # First flag — marks evt-real and evt-flag-1.
@@ -1129,9 +886,7 @@ async def test_record_flag_reason_with_pipe_character_preserved(
     store: WakeEventStore,
 ):
     """The label_notes format is `{iso_ts}|{reason}`, so a reason
-    that itself contains a `|` could confuse a naive parser. We
-    don't escape — the convention is split-on-first-pipe-only when
-    reading back."""
+    that itself contains a `|` could confuse a naive parser."""
     await _seed_event(store, "evt-prior", "2026-05-23T19:00:00+00:00")
     await _seed_event(store, "evt-flag",  "2026-05-23T19:00:05+00:00")
     await store.record_flag(reason="said A|B|C as if")

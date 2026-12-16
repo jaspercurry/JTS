@@ -2,20 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the WiiM Remote 2 BLE connection-event reservation.
-
-The measured promise this pins (jts4, identical interval 11.25 ms, latency 0,
-mic packets over a fixed window):
-
-    CE 0x0008/0x000c ->  794 / 805 packets  (~100 % of realtime)
-    CE 0x0000/0x0000 ->  196 / 190 packets  (~24 %)
-
-Between-condition ratio 4.1x; within-condition spread 1.4 % / 3.2 %;
-``bad_packets=0`` throughout, so this is delivery, not decode. If someone
-reverts the CE fields to the BlueZ default of zero, the remote's microphone
-goes back to a quarter of realtime — so the constants and the exact encoded
-bytes are asserted here rather than left to prose.
-"""
 from __future__ import annotations
 
 import inspect
@@ -25,12 +11,12 @@ from pathlib import Path
 import pytest
 
 from jasper.accessories.constants import WIIM_REMOTE_2_NAME_RE
-from jasper.cli import wiim_remote_ce as ce
+from jasper.accessories import wiim_remote_ce as ce
 
 WIIM_BDADDR = "AA:BB:CC:DD:EE:01"
 OTHER_BDADDR = "11:22:33:44:55:66"
 
-_CE_MODULE = Path(__file__).resolve().parents[1] / "jasper/cli/wiim_remote_ce.py"
+_CE_MODULE = Path(__file__).resolve().parents[1] / "jasper/accessories/wiim_remote_ce.py"
 _CE_SOURCE = _CE_MODULE.read_text(encoding="utf-8")
 
 
@@ -88,7 +74,6 @@ def test_connection_event_length_stays_reserved():
 
 
 def _comment_block_above(assignment: str) -> str:
-    """The contiguous run of `#` comment lines directly above an assignment."""
     lines = _CE_SOURCE.splitlines()
     index = next(
         (i for i, line in enumerate(lines) if line.startswith(assignment)),
@@ -104,39 +89,7 @@ def _comment_block_above(assignment: str) -> str:
 
 
 def test_supervision_timeout_pending_measurement_marker_is_a_tripwire():
-    """The supervision timeout is the one forced parameter we have NOT verified.
-
-    HCI has no read path for a live connection's parameters, so this helper
-    forces 6000 ms without knowing what the link negotiated. Linux's default
-    outgoing LE supervision timeout is 420 ms; if that is what this link uses,
-    we are making link-loss detection ~14x slower and delaying reconnect by the
-    same window, because BlueZ holds the connection object until the timeout
-    expires.
-
-    Be precise about what the hardware run did and did not show: the 990
-    packets prove 6000 ms does not harm *throughput while connected*. They say
-    nothing about link-loss latency, which is the only thing this value
-    actually changes. The "remote absent" case exercises a link that never
-    existed, not one dying mid-stream. The closing probe is to power the remote
-    off mid-hold and time `Connected -> false`.
-
-    A second residual rides the same measurement: the reservation is requested
-    unconditionally, so Pi 4/5 — which never had the CE starvation bug — also
-    get this forced timeout for no corresponding benefit. Gating by hardware
-    was considered and declined: it adds a detection path whose failure mode is
-    silent (mis-detect a Zero and the mic is starved again), and it narrows the
-    blast radius of a risk the measurement removes outright. Landing the
-    measurement retires both residuals at once.
-
-    It ships anyway — blast radius is one optional accessory, the error
-    direction is conservative, and it is one constant to reverse — but on the
-    explicit condition that the open question cannot rot into stale prose.
-
-    So the marker and the value are pinned together. Landing the btmon
-    measurement means changing the constant AND deleting the marker AND
-    updating this test — one deliberate edit, not three chances to forget.
-    Precedent: f3433f44c, "make the fixed-Fc checkpoint tripwire actually trip".
-    """
+    """The supervision timeout is the one forced parameter we have NOT verified."""
     block = _comment_block_above("SUPERVISION_TIMEOUT = ")
     assert "PENDING HARDWARE MEASUREMENT" in block, (
         "the PENDING HARDWARE MEASUREMENT marker was removed from the comment "
@@ -355,8 +308,6 @@ def test_interpret_event_ignores_noise(packet):
 
 
 class _FakeSocket:
-    """Minimal stand-in for the bound raw HCI socket."""
-
     def __init__(self, packets: list[bytes | type[TimeoutError]]) -> None:
         self._packets = list(packets)
         self.timeouts: list[float] = []
@@ -434,14 +385,7 @@ def test_confirm_target_requires_handle_address_and_le_link_to_all_agree():
 
 
 def test_apply_reservation_sends_nothing_when_the_handle_changed_owner(monkeypatch):
-    """The TOCTOU guard, at the only place it can be enforced.
-
-    Handles are recycled. If the remote drops between enumeration and send and
-    another LE device inherits handle 0x0040, we would retune a stranger's
-    link — and nothing downstream would catch it, because LE Connection Update
-    Complete reports a handle and no address, so the journal would log success
-    against the WiiM's BD_ADDR.
-    """
+    """The TOCTOU guard, at the only place it can be enforced."""
     sock = _FakeSocket([_update_complete(0x00, 0x0040)])
     monkeypatch.setattr(ce, "_hci_socket", lambda: sock)
     # By send time the handle belongs to somebody else.
@@ -470,9 +414,7 @@ def test_apply_reservation_sends_when_the_handle_still_agrees(monkeypatch):
 
 def test_run_applies_nothing_when_the_handle_is_recycled_mid_flight(monkeypatch):
     """End to end: enumeration sees the WiiM at 0x0040, but by send time that
-    handle is another device. Nothing is written, and the unit still exits 0 —
-    a lost race is self-healing (the adapter re-requests on reconnect), so it
-    must not park in `failed`."""
+    handle is another device."""
     sock = _FakeSocket([_update_complete(0x00, 0x0040)])
     reads = iter([[_conn()], [_conn(bdaddr=OTHER_BDADDR)]])
     monkeypatch.setattr(ce, "_hci_socket", lambda: sock)
@@ -511,14 +453,7 @@ def test_run_reads_bluez_before_enumerating_connections(monkeypatch):
 
 
 def test_apply_reservation_reports_a_failed_confirm_enumeration_honestly(monkeypatch):
-    """The confirm-time ioctl is not the send path.
-
-    `bluetooth.service` restarting between the two enumerations is enough to
-    make it raise ENODEV. Letting that OSError escape to run() got it labelled
-    `hci_send_failed` with exit 1 — a lie, since nothing was sent, and one
-    that contradicts run()'s own exit-code contract. The identical ENODEV on
-    the FIRST enumeration has always exited 0 as `conn_list_failed`.
-    """
+    """The confirm-time ioctl is not the send path."""
     sock = _FakeSocket([_update_complete(0x00, 0x0040)])
     monkeypatch.setattr(ce, "_hci_socket", lambda: sock)
 

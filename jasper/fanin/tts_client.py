@@ -19,7 +19,7 @@ from jasper.platform import wire
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
-    from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+    from jasper.volume.assistant_volume import EffectiveVolumeContext
 
 logger = logging.getLogger("jasper.tts_playout")
 
@@ -346,10 +346,6 @@ class TtsStream:
         except OSError:
             self._poison(reason=None, poison_reason="send_error")
             raise
-
-    def set_gain_db(self, db: float) -> None:
-        with self._bounded_lock():
-            self._send_line(wire.tts_gain(db))
 
     def program_duck(self, on: bool) -> None:
         with self._bounded_lock():

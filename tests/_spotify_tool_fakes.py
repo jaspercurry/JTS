@@ -88,17 +88,7 @@ class FakeRouter:
 
 
 class FakeSpotify:
-    """Spotify stand-in.
-
-    `search_results`, when a dict, maps `type` ("artist"/"track"/"album"/
-    "playlist") to a single-item top-level result, e.g.
-        {"artist": ("spotify:artist:abc", "Sufjan Stevens")}
-    `library` is a list of (uri, name) tuples returned by
-    current_user_playlists.
-
-    For backwards compatibility, `search_results` also accepts a raw
-    Spotify-shaped dict (`{"artists": {"items": [...]}}`) returned for
-    every call regardless of type."""
+    """Spotify stand-in."""
 
     def __init__(
         self,
@@ -152,14 +142,7 @@ class FakeSpotify:
         }
 
     def artist_albums(self, artist_id, include_groups=None, limit=20):
-        """Return a page of releases preconfigured via `with_releases`.
-
-        Mirrors the real Spotify endpoint's hard cap of 10 per page —
-        passing limit > 10 RAISES, matching the live API's HTTP 400
-        "Invalid limit" response. This is the regression pin for the
-        2026-05-22 bug where the tool passed limit=50 (spotipy's
-        signature accepted it, but the live API rejected it).
-        """
+        """Return a page of releases preconfigured via `with_releases`."""
         if limit is None or limit > 10:
             raise ValueError(
                 f"FakeSpotify: limit={limit!r} exceeds Spotify's documented "
@@ -188,15 +171,7 @@ class FakeSpotify:
         return {"items": page, "next": next_url}
 
     def with_releases(self, releases: list) -> "FakeSpotify":
-        """Configure the items returned by artist_albums.
-
-        Each entry is a dict in Spotify's shape — minimally:
-            {"uri": "spotify:album:abc",
-             "name": "X",
-             "album_type": "single",        # 'album' | 'single'
-             "release_date": "2026-05-20",
-             "release_date_precision": "day"}
-        """
+        """Configure the items returned by artist_albums."""
         self._releases = releases
         return self
 

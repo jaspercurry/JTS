@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jasper.audio_measurement.analysis import MIN_SHOULDER_SAMPLES
 from jasper.active_speaker.crossover_v2.delay_landscape import (
     REFUSAL_FC_OUTSIDE_OVERLAP,
     REFUSAL_SHOULDER_RUN_UP,
@@ -17,23 +18,16 @@ from jasper.active_speaker.crossover_v2.delay_landscape import (
     compute_landscape,
     predicted_null_depth_db,
 )
-from jasper.active_speaker.delay_sweep import (
-    ROBUST_NULL_DEPTH_DB,
-    sweep_spec,
-)
+from jasper.active_speaker.delay_sweep import sweep_spec
+
+#: A null deep enough to read an offset from, dB re the shoulder mean.
+_DEEP_NULL_DB = 20.0
 
 FC_HZ = 1800.0
 
 
 def _lr4(freqs, *, highpass: bool, fc_hz: float = FC_HZ):
-    """A Linkwitz-Riley 4th-order branch — Butterworth 2nd order, squared.
-
-    The shape the reverse-null test assumes: an LR4 pair sums FLAT in phase and
-    CANCELS at Fc when one branch is inverted, and away from Fc each branch owns
-    its own shoulder. Two unshaped flat branches would cancel at every frequency
-    equally, which is a null with no shoulders to measure it against — not what
-    a crossover does.
-    """
+    """A Linkwitz-Riley 4th-order branch — Butterworth 2nd order, squared."""
     s = 1j * (np.asarray(freqs, dtype=float) / fc_hz)
     butter2 = (s**2 if highpass else 1.0) / (s**2 + math.sqrt(2.0) * s + 1.0)
     return butter2**2
@@ -43,11 +37,7 @@ def _curve(
     role: str, *, arrival_us: float, freqs=None, gain_db: float = 0.0,
     fc_hz: float = FC_HZ,
 ):
-    """One banked curve for a crossover branch arriving at `arrival_us`.
-
-    Serialized exactly as `spatial.pose_curve_record` does, so the reader under
-    test reconstructs it the way it reconstructs a real bank.
-    """
+    """One banked curve for a crossover branch arriving at `arrival_us`."""
     freqs = np.linspace(200.0, 12000.0, 512) if freqs is None else np.asarray(freqs)
     shape = _lr4(freqs, highpass=(role == "tweeter"), fc_hz=fc_hz)
     tf = (
@@ -95,7 +85,7 @@ def test_the_computed_optimum_cancels_the_offset_in_the_curves(offset_us):
     landscape = _landscape(offset_us)
     assert landscape.best_coordinate_us == pytest.approx(offset_us)
     # Two identical branches, one inverted and perfectly timed, cancel hard.
-    assert landscape.best_predicted_null_depth_db > ROBUST_NULL_DEPTH_DB
+    assert landscape.best_predicted_null_depth_db > _DEEP_NULL_DB
 
 
 def test_the_landscape_covers_the_whole_fine_grid_not_the_audible_budget():
@@ -148,7 +138,7 @@ def test_a_level_mismatch_between_branches_still_locates_the_optimum():
         inverted_role="tweeter",
     )
     assert landscape.best_coordinate_us == pytest.approx(100.0)
-    assert landscape.best_predicted_null_depth_db < ROBUST_NULL_DEPTH_DB
+    assert landscape.best_predicted_null_depth_db < _DEEP_NULL_DB
 
 
 @pytest.mark.parametrize(
@@ -175,11 +165,7 @@ def _banded(
     role: str, band, *, fc_hz: float, grid_points: int = 1024,
     arrival_us: float = 0.0,
 ):
-    """One curve banked on a wide shared grid but DECLARING a narrower sweep.
-
-    The shape a real bank has: `lateral_pose_curve` resamples every curve onto
-    one evidence grid and keeps the band it actually swept in `band_hz`.
-    """
+    """One curve banked on a wide shared grid but DECLARING a narrower sweep."""
 
     curve = _curve(
         role,
@@ -223,11 +209,7 @@ JTS3_BANDS = ((150.0, 4000.0), (1600.0, 20000.0))
 def test_shoulders_clamp_into_the_measured_overlap_instead_of_refusing(
     bands, fc_hz, grid_points, refusal, used_hz, clamped,
 ):
-    """The canonical span is a preference; the overlap is the evidence.
-
-    Where the two meet, the shoulders are the canonical span clamped into the
-    overlap and the clamp is DISCLOSED. Refused is only what no span can read.
-    """
+    """The canonical span is a preference; the overlap is the evidence."""
 
     lower = _banded("woofer", bands[0], fc_hz=fc_hz, grid_points=grid_points,
                     arrival_us=100.0)
@@ -242,9 +224,12 @@ def test_shoulders_clamp_into_the_measured_overlap_instead_of_refusing(
             compute_landscape(lower, upper, spec=spec, inverted_role="tweeter")
         assert refused.value.refusal_reason == refusal
         # The numbers an operator needs travel as fields, not as prose.
-        assert refused.value.detail["crossover_fc_hz"] == fc_hz
-        assert refused.value.detail["overlap_lo_hz"] == max(bands[0][0], bands[1][0])
-        assert refused.value.detail["overlap_hi_hz"] == min(bands[0][1], bands[1][1])
+        overlap = [max(bands[0][0], bands[1][0]), min(bands[0][1], bands[1][1])]
+        detail = refused.value.detail
+        assert {key: detail[key] for key in ("value", "limit", "unit")} == (
+            {"value": fc_hz, "limit": overlap, "unit": "Hz"} if refusal == REFUSAL_FC_OUTSIDE_OVERLAP
+            else {"value": min(detail["samples_below_fc"], detail["samples_above_fc"]),
+                  "limit": MIN_SHOULDER_SAMPLES, "unit": "points"})
         return
 
     landscape = compute_landscape(lower, upper, spec=spec, inverted_role="tweeter")
@@ -279,13 +264,7 @@ def test_the_landscape_serializes_every_coordinate_it_scored():
 def _constant_phase_curve(
     role: str, *, phase_deg: float, freqs=None
 ) -> dict[str, Any]:
-    """A flat-magnitude curve at ONE constant phase, in the banked shape.
-
-    Unphysical by construction (a real driver's phase turns with frequency),
-    and deliberately so: it is what pins a KNOWN dphi(f) exactly, where the
-    file's own ``_curve`` helper's LR4 shape carries frequency-dependent
-    phase from the crossover filter itself and could not.
-    """
+    """A flat-magnitude curve at ONE constant phase, in the banked shape."""
     grid = np.linspace(200.0, 12000.0, 512) if freqs is None else np.asarray(freqs)
     return {
         "role": role,
@@ -365,10 +344,6 @@ def test_the_grid_a_curve_was_banked_on_does_not_change_the_answer():
     """The two drivers sweep their own bands, so the sum is taken after a
     resample — and a real capture carries the whole flight time to the
     microphone (~3 ms at 1 m), so its phasor turns once every ~330 Hz.
-
-    On a realistic null — one floored by a level mismatch rather than a perfect
-    analytic cancellation — neither the coordinate nor the depth may depend on
-    how densely the curve happened to be sampled.
     """
     flight_us = 2900.0
     coarse = np.linspace(200.0, 12000.0, 97)   # ~122 Hz apart: a third of a turn
@@ -405,10 +380,7 @@ def test_a_curve_passed_as_the_wrong_branch_is_refused():
 
 def test_the_shared_band_comes_from_each_curve_s_declared_sweep_not_its_grid():
     """Real banks resample every curve onto ONE evidence grid and keep the band
-    actually swept in ``band_hz``. Read from the grid, the overlap would be the
-    same for both drivers, the shoulders would read as canonical however narrow
-    the real sweep was, and the sum would include bins neither driver was swept
-    over."""
+    actually swept in ``band_hz``."""
     grid = np.linspace(200.0, 12000.0, 512)
     woofer = _curve("woofer", arrival_us=100.0, freqs=grid)
     tweeter = _curve("tweeter", arrival_us=0.0, freqs=grid)

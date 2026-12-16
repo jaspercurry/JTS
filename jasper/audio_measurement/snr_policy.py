@@ -29,10 +29,10 @@ from jasper.audio_measurement.band_ladders import (
     SNR_BANDS_HZ as SNR_BANDS_HZ, CROSSOVER_SNR_BANDS_HZ as CROSSOVER_SNR_BANDS_HZ, band_ladder_name,
 )
 from jasper.audio_measurement.quality import dbfs
-from jasper.audio_measurement.quality_model import ROOM, QualityModel
+from jasper.audio_measurement.quality_model import DRIVER, QualityModel
 from jasper.platform.json_fields import as_float
 
-DBFS_FLOOR = ROOM.dbfs_floor
+DBFS_FLOOR = DRIVER.dbfs_floor
 
 # Decision-class vocabulary for band_snr_verdicts.
 DECISION_CLASS_MAGNITUDE = "magnitude"
@@ -181,16 +181,14 @@ def magnitude_band_levels(
 
 
 def unwrap_noise_report(
-    report: Sequence[Mapping[str, Any]] | Mapping[str, Any] | None,
+    report: Mapping[str, Any],
 ) -> tuple[str, Sequence[Mapping[str, Any]] | None]:
-    """Normalize legacy bare-band and domain-tagged ambient reports."""
+    """The domain tag and band rows of a domain-tagged ambient report."""
 
-    if isinstance(report, Mapping):
-        rows = report.get("bands")
-        return str(report.get("domain") or "raw"), (
-            rows if isinstance(rows, (list, tuple)) else None
-        )
-    return "raw", report
+    rows = report.get("bands")
+    return str(report.get("domain") or "raw"), (
+        rows if isinstance(rows, (list, tuple)) else None
+    )
 
 
 def _band_overlaps(band_hz: Any, lo_hz: float, hi_hz: float) -> bool:

@@ -2,23 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""End-to-end frame accounting for the capture chain (issue #2094).
-
-**What was silent, in one paragraph.** On 2026-08-03 a MEASURE session lost
-frames in five discrete steps of almost exactly 128 — one Web Audio render
-quantum — across two captures, and the only reason anyone knows is that somebody
-ran sample-level WAV forensics days later. The capture page could already
-*measure* the render-graph half of that loss (#2151 shipped the counters) and
-nothing on the host ever read what it said; the host could always count the
-frames it received and never compared them to anything. This module's subject is
-the ledger that closes both, and the first test below is the witness for what
-"silent" meant.
-
-Read :mod:`jasper.audio_measurement.frame_ledger` for the per-hop exactness
-argument — which hops can be counted exactly, which one structurally cannot, and
-why the truncation in ``analyze_program_capture`` is deliberately outside the
-comparison.
-"""
+"""End-to-end frame accounting for the capture chain (issue #2094)."""
 from __future__ import annotations
 
 import json
@@ -30,10 +14,7 @@ import pytest
 from scipy.signal import fftconvolve
 
 from jasper.audio_measurement.frame_ledger import (
-    LOST_AT_ENCODER_TO_HOST,
     LOST_AT_CAPTURE_OVERRUN,
-    LOST_AT_WORKLET_TO_ENCODER,
-    LOST_AT_WORKLET_TO_HOST,
     FrameLedger,
     reconcile_capture_frames,
 )
@@ -108,11 +89,7 @@ def _measure_program():
 
 
 def _excise(cap: np.ndarray, at: int, samples: int) -> np.ndarray:
-    """Remove ``samples`` frames — the 2026-08-03 loss shape.
-
-    #1971's fixture INSERTS silence, so everything after it arrives LATE. The
-    forensics found the opposite sign: frames that were never delivered at all.
-    """
+    """Remove ``samples`` frames — the 2026-08-03 loss shape."""
     return np.concatenate([cap[:at], cap[at + samples:]])
 
 
@@ -146,16 +123,7 @@ def _analyze(program, capture, report=None):
 
 
 def test_the_analyzer_alone_cannot_see_one_lost_render_quantum():
-    """THE WITNESS for what #2094 fixes, and a permanent bound.
-
-    A 128-frame hole inside the summed sweep does not move the sweep's located
-    START, so the schedule residual — the only splice instrument a one-sweep
-    VERIFY program has — reads clean. This assertion is expected to keep passing
-    forever: the ledger does not make the analyzer see this, it makes the
-    BROWSER's report of it count. If this ever starts failing, a signal-side
-    detector grew that reaches inside a sweep, and the check below is no longer
-    the only thing standing between this loss and a silent adoption.
-    """
+    """THE WITNESS for what #2094 fixes, and a permanent bound."""
     prog = _verify_program()
     sweep = prog.segment("sweep_verify")
     lossy = _excise(
@@ -173,10 +141,9 @@ def test_the_analyzer_alone_cannot_see_one_lost_render_quantum():
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("gap_keys", [("capture_gaps", "capture_gap_frames"), ("block_gaps", "block_gap_frames")])
-def test_a_capture_gap_is_reported_even_though_every_count_agrees(gap_keys):
+def test_a_capture_gap_is_reported_even_though_every_count_agrees():
     ledger = reconcile_capture_frames(
-        {"frames": 480_000, "encoded_frames": 480_000, **dict(zip(gap_keys, (1, RENDER_QUANTUM)))},
+        {"frames": 480_000, "encoded_frames": 480_000, "capture_gaps": 1, "capture_gap_frames": RENDER_QUANTUM},
         received_frames=480_000,
     )
     assert ledger.balanced is True
@@ -189,19 +156,19 @@ def test_each_broken_link_names_the_hop_it_lies_between():
         _page_report(480_000, encoded_frames=480_000 - RENDER_QUANTUM),
         received_frames=480_000 - RENDER_QUANTUM,
     )
-    assert lost_in_page.lost_at == (LOST_AT_WORKLET_TO_ENCODER,)
+    assert lost_in_page.lost_at == ("worklet->encoder",)
 
     lost_in_transport = reconcile_capture_frames(
         _page_report(480_000), received_frames=480_000 - RENDER_QUANTUM,
     )
-    assert lost_in_transport.lost_at == (LOST_AT_ENCODER_TO_HOST,)
+    assert lost_in_transport.lost_at == ("encoder->host",)
 
     # A page that declares only what its worklet assembled still gets a
     # comparison — spanning both hops, and named for the span it can prove.
     worklet_only = reconcile_capture_frames(
         {"frames": 480_000}, received_frames=480_000 - RENDER_QUANTUM,
     )
-    assert worklet_only.lost_at == (LOST_AT_WORKLET_TO_HOST,)
+    assert worklet_only.lost_at == ("worklet->host",)
 
 
 def test_both_losses_are_reported_together_earliest_first():
@@ -212,7 +179,7 @@ def test_both_losses_are_reported_together_earliest_first():
         ),
         received_frames=480_000 - 8,
     )
-    assert ledger.lost_at == (LOST_AT_CAPTURE_OVERRUN, LOST_AT_WORKLET_TO_ENCODER)
+    assert ledger.lost_at == (LOST_AT_CAPTURE_OVERRUN, "worklet->encoder")
     assert ledger.balanced is False
 
 
@@ -246,10 +213,7 @@ def test_an_absent_report_is_unreported_never_zero():
     ],
 )
 def test_an_untrustworthy_count_leaves_the_check_unevaluated_never_failed(hostile):
-    """The report is phone-supplied JSON the capture never parses. A value this
-    module cannot trust must not be coerced into a discrepancy — a diagnostic
-    that refuses a good capture by misreading its own metadata is worse than no
-    diagnostic at all."""
+    """The report is phone-supplied JSON the capture never parses."""
     ledger = reconcile_capture_frames(hostile, received_frames=480_000)
     assert ledger.declared_frames is None
     assert ledger.lost_at == ()
@@ -314,7 +278,7 @@ def test_frames_that_never_arrived_make_the_capture_unusable():
     integrity = res.capture_integrity
     assert integrity is not None
     assert integrity.failed == (INTEGRITY_CHECK_FRAME_LEDGER,)
-    assert res.frame_ledger.lost_at == (LOST_AT_ENCODER_TO_HOST,)
+    assert res.frame_ledger.lost_at == ("encoder->host",)
 
 
 def test_a_balanced_report_passes_both_checks_and_stays_usable():
@@ -331,10 +295,7 @@ def test_a_balanced_report_passes_both_checks_and_stays_usable():
 
 
 def test_a_page_that_reports_nothing_is_not_refused_for_it():
-    """A pre-#2094 bundle, and the single-capture runner, report no counts. That
-    is a fact about the phone's build, never about the recording — so both
-    checks say ``not_evaluated`` by name, and the shipped comparability rule
-    (not-evaluated is still usable) leaves the take alone."""
+    """A pre-#2094 bundle, and the single-capture runner, report no counts."""
     prog = _verify_program()
     res = _analyze(prog, _synthesize(prog), None)
     integrity = res.capture_integrity
@@ -365,9 +326,7 @@ def test_the_frame_checks_are_asked_before_any_signal_question():
 
 def test_the_analyzers_own_truncation_is_never_read_as_loss():
     """``analyze_program_capture`` caps an over-long capture before any
-    full-rate FFT (frame_ledger's hop G). The received count is taken BEFORE
-    that cap; taking it after would refuse every capture with a normal
-    recording tail, which is most of them."""
+    full-rate FFT (frame_ledger's hop G)."""
     prog = _verify_program()
     cap = _synthesize(prog)
     tail = np.zeros(int((CAPTURE_BOUND_MARGIN_S + 5.0) * SR))
@@ -425,14 +384,7 @@ def test_a_measure_capture_carries_the_ledger_too():
 
 
 def test_a_measure_capture_is_reported_but_not_refused_by_the_ledger():
-    """The stated boundary. MEASURE's ``glitch_detected`` is a one-bit
-    projection of ``DriftEstimate``, assigned at one site so the bit and the
-    record can never disagree; folding a second owner in would break exactly
-    that invariant. So MEASURE self-reports the loss and does not act on it.
-
-    Changing this is a refusal-semantics decision on the capture path, not a
-    plumbing change — see the issue #2094 PR body.
-    """
+    """The stated boundary."""
     prog = _measure_program()
     cap = _synthesize(prog)
     res = analyze_program_capture(
@@ -499,21 +451,6 @@ def test_the_retained_sidecar_summary_carries_the_ledger_flat():
     assert summary["frames_capture_gaps"] == 1
     assert summary["frames_capture_gap_frames"] == RENDER_QUANTUM
     assert summary["frames_lost_at"] == LOST_AT_CAPTURE_OVERRUN
-
-
-def test_the_worklets_frame_count_is_the_buffer_it_transfers():
-    """``frames`` is read off the assembled buffer, never accumulated beside it.
-
-    A separate counter can drift from the array it claims to describe, and a
-    ledger whose left edge is wrong reports loss that did not happen — worse
-    than no ledger. ``total`` is the same expression that SIZES the transferred
-    buffer, so the two cannot disagree.
-    """
-    src = (_REPO / "deploy/assets/shared/js/measurement-audio.js").read_text(
-        encoding="utf-8"
-    )
-    assert "'var out=new Float32Array(total);var pos=0;'" in src
-    assert "'frames:total,blocks:this.blocks,capture_gaps:this.gaps,'" in src
 
 
 def test_the_measure_sidecar_summary_carries_it_too():

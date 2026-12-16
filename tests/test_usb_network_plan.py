@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io
-from jasper.device_probe import usb_network
-from jasper.device_probe.usb_network import (
+from jasper.net import usb_network
+from jasper.net.usb_network import (
     ALLOCATION_SUPERNET,
     IPv4Observation,
     IPv4ObservationState,

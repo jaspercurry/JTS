@@ -6,7 +6,7 @@
 
 import json
 
-from jasper.audio_control import audio_runtime_plan
+from jasper.route import observe as route_observe
 from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_outputd
 from jasper.cli.doctor._evidence import evidence
 
@@ -20,11 +20,7 @@ _AUDIO_UNITS = (
 
 
 def _seed_units(*, enabled="enabled", active="active"):
-    """Seed the run's ONE ``systemctl show`` (ADR-0233 rule 4).
-
-    ``enabled="not-found"`` is systemd's answer for a unit it does not have,
-    which the batched reader reports as ``load_state``, not as a file state.
-    """
+    """Seed the run's ONE ``systemctl show`` (ADR-0233 rule 4)."""
     evidence.seed(
         "units",
         {
@@ -66,18 +62,13 @@ def _fanin_status_payload(
     *,
     input_buffer_frames: int = 4096,
     progress_age_ms: int = 2,
-    transport: str = "shm_ring",
-    ring: dict | None = _FANIN_RING_BLOCK,
 ) -> bytes:
-    """A fan-in STATUS payload. Defaults to the ONLY shape a live daemon can
-    report: transport=shm_ring with a ring block. Pass ``ring=None`` to build
-    the malformed no-ring-block shape."""
+    """A fan-in STATUS payload of the shape a live daemon reports."""
     output = {
-        "transport": transport,
+        "transport": "shm_ring",
         "frames_written": 1234,
+        "ring": dict(_FANIN_RING_BLOCK),
     }
-    if ring is not None:
-        output["ring"] = dict(ring)
     return json.dumps(
         {
             "input_buffer_frames": input_buffer_frames,
@@ -85,10 +76,11 @@ def _fanin_status_payload(
             "inputs": [
                 {"label": label, "pcm": pcm, "xrun_count": 0}
                 for label, pcm in (
-                    *audio_runtime_fanin._FANIN_EXPECTED_ALOOP_INPUTS,
-                    # The USB lane, as a live daemon reports it: the gadget
-                    # capture it reads directly, or "" with direct off. Not an
-                    # aloop lane either way.
+                    *(
+                        (label, f"hw:Loopback,1,{pair}")
+                        for label, _alias, pair in audio_runtime_fanin._ALOOP_LANES
+                    ),
+                    # The USB lane reads the gadget directly, or "" with direct off.
                     ("usbsink", ""),
                 )
             ],
@@ -130,7 +122,6 @@ def _outputd_status_payload(
     # outputd opens no content ALSA PCM at all, so there is no negotiated
     # content buffer behind this number (ADR-0100).
     content_buffer_frames: int = 1024,
-    dac_buffer_frames: int = 3072,
     period_frames: int = 1024,
     progress_age_ms: int = 2,
     dual_apple_status: dict | None = None,
@@ -140,8 +131,6 @@ def _outputd_status_payload(
     # states can still stage a daemon that came up on the retired route.
     content_source: str = "shm_ring",
     shm_ring_slots: int = 2,
-    shm_ring_slot_frames: int | None = None,
-    shm_ring_capacity_frames: int | None = None,
     shm_ring_occupancy: int = 0,
 ) -> bytes:
     content = {
@@ -158,18 +147,10 @@ def _outputd_status_payload(
         # Ring B: outputd reports the honest capacity contract in content.ring
         # next to the synthetic content.buffer_frames (period-sized). Full runtime
         # health rides the top-level shm_ring block. Mirror both here.
-        _slot_frames = (
-            shm_ring_slot_frames if shm_ring_slot_frames is not None else period_frames
-        )
-        _capacity = (
-            shm_ring_capacity_frames
-            if shm_ring_capacity_frames is not None
-            else shm_ring_slots * _slot_frames
-        )
         content["ring"] = {
             "slots": shm_ring_slots,
-            "slot_frames": _slot_frames,
-            "capacity_frames": _capacity,
+            "slot_frames": period_frames,
+            "capacity_frames": shm_ring_slots * period_frames,
         }
     payload = {
         "backend": backend,
@@ -179,7 +160,7 @@ def _outputd_status_payload(
             "pcm": dac_pcm,
             "sample_rate": 48000,
             "period_frames": period_frames,
-            "buffer_frames": dac_buffer_frames,
+            "buffer_frames": 3072,
             "frames_written": 2048,
             "xrun_count": 0,
         },
@@ -192,8 +173,8 @@ def _outputd_status_payload(
             "speaker_reference_channels": 2,
             "chip_ref_pcm": None,
             "chip_ref_sample_rate": 16000,
-            "chip_ref_period_frames": 320,
-            "chip_ref_buffer_frames": 1280,
+            "chip_ref_period_frames": 128,
+            "chip_ref_buffer_frames": 256,
             "udp_target": None,
         },
         # `mode` alone: the fill/ppm/lock counters beside it belonged to the
@@ -213,20 +194,6 @@ def _outputd_status_payload(
             "over_budget_streak_ms": 0,
             "dropped_commands": 0,
             "dropped_audio_frames": 0,
-        },
-        "assistant_loudness": {
-            "content_short_lufs": -31.2,
-            "content_anchor_lufs": -30.8,
-            "decision_seen": False,
-            "calibrated": False,
-            "profile_confidence": 0.0,
-            "baseline_lufs": None,
-            "target_lufs": None,
-            "source_lufs": None,
-            "source_peak_dbfs": None,
-            "requested_gain_db": None,
-            "peak_cap_gain_db": None,
-            "final_gain_db": None,
         },
         "watchdog": {"last_progress_age_ms": progress_age_ms},
     }
@@ -267,11 +234,7 @@ def _outputd_status_payload(
 
 def _patch_status_reader(monkeypatch, payload: bytes):
     """Answer this run's ONE read of each daemon STATUS socket with ``payload``.
-
-    The seam is the evidence cache's reader, so several checks over one daemon
-    still cost one read (ADR-0233 rule 4), and the reader's own contract —
-    raise on unparseable bytes, raise on a non-object root — is preserved here
-    so the callers' classification branches stay under test.
+    See ADR-0233.
     """
 
     def fake_read(path, *, timeout):
@@ -297,9 +260,9 @@ def _patch_status_reader(monkeypatch, payload: bytes):
         playback_device = "outputd_content_playback"
         capture_device = "plug:jasper_capture"
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_observe,
         "output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices={
                 "playback_device": playback_device,
                 "capture_device": capture_device,

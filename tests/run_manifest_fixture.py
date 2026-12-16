@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 from jasper.active_speaker.crossover_v2.measurement_context import capture_basis
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, set_basis
@@ -32,9 +32,7 @@ def write_bundle_manifest(
     cleared_layers=(),
 ) -> dict:
     """The round's finalized run manifest: ``groups``, else one set of every
-    banked take (:func:`manifest_set`), each played with ``cleared_layers``. With
-    ``probe``, the run's probe of the first set's first take banks first, in a
-    set of its own (:func:`probe_set`)."""
+    banked take (:func:`manifest_set`), each played with ``cleared_layers``."""
     directory, _ = round_artifact_dir(session_dir)
     if directory is None:
         directory = session_dir / "evidence/v1/artifacts/crossover_v2/wired-test"
@@ -64,12 +62,7 @@ def probe_set(group: dict) -> dict:
 
 def _banked(session_dir: Path, index: int, group: dict) -> dict:
     """``group`` as the executor writes it: each row points at its take's record
-    (ADR-0395). A row that already points at one is kept. A hand-built take
-    (one with no ``artifacts``) is banked as its own record, which the scan of
-    banked takes never finds. A row :func:`manifest_set` built from a banked
-    record lends that record the facts the executor banks on it, where the
-    record lacks them, and a record named from the bundle is named from the
-    artifacts root."""
+    (ADR-0395). A row that already points at one is kept."""
     root = take_artifact_path(session_dir, "")
     takes = []
     for number, take in enumerate(group["takes"]):

@@ -3,10 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The memory-pressure reader and the zram target it shares with the installer.
-
-``memory_policy`` is the one home for both facts (ADR-0233 rule 1): the
-system-metrics sampler and jasper-doctor read pressure through it, and the
-doctor's zram bound derives from the same percent the shell installer sizes to.
+See ADR-0233.
 """
 from __future__ import annotations
 
@@ -19,7 +16,10 @@ from jasper.platform.memory_policy import (
     ZRAM_OVERSIZE_MARGIN_PERCENT,
     ZRAM_TARGET_PERCENT,
     ZRAM_WARN_PERCENT,
+    disk_level,
+    memory_headroom_level,
     memory_pressure,
+    memory_pressure_level,
     zram_usage,
 )
 
@@ -133,3 +133,25 @@ def test_zram_usage_is_none_where_there_is_no_zram_device(tmp_path):
 
 def test_zram_warn_percent_is_the_derived_band():
     assert ZRAM_WARN_PERCENT == ZRAM_TARGET_PERCENT + ZRAM_OVERSIZE_MARGIN_PERCENT
+
+
+@pytest.mark.parametrize(
+    "level, expected",
+    [
+        (lambda: memory_headroom_level(100, 416), "ok"),
+        (lambda: memory_headroom_level(99, 416), "warn"),
+        (lambda: memory_headroom_level(29, 416), "fail"),
+        (lambda: memory_headroom_level(205, 2048), "ok"),
+        (lambda: memory_headroom_level(203.5, 2048), "warn"),
+        (lambda: memory_headroom_level(60, 2048), "fail"),
+        (lambda: memory_pressure_level(None), "ok"),
+        (lambda: memory_pressure_level(9.9), "ok"),
+        (lambda: memory_pressure_level(10.0), "warn"),
+        (lambda: memory_pressure_level(20.0), "fail"),
+        (lambda: disk_level(84.9), "ok"),
+        (lambda: disk_level(85), "warn"),
+        (lambda: disk_level(95), "fail"),
+    ],
+)
+def test_the_pressure_levels_band_at_the_owner_thresholds(level, expected):
+    assert level() == expected

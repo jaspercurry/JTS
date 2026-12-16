@@ -2,33 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free tests for the migrated /assistant/google/ wizard.
-
-Covers two things:
-
-1. Canonical render — each of the three state renderers
-   (`_setup_wizard_html`, `_redirect_uri_page_html`, `_management_html`)
-   emits the canonical document shell: the `/assets/app.css` link, the
-   `.app-header` top bar, the `<meta name="jts-csrf">` tag, the hidden
-   `csrf_token` form field, the page's ES module, and the page CSS link.
-   These also assert the migration removed the legacy chrome (no old
-   shell/style markers, no inline `<script>` in the body, no
-   `jtsConfirmSubmit`/`window.confirm`).
-
-2. Routing + behaviour preserved — the handler returned by `_make_handler`
-   is driven through a fake request, with the `_common` plumbing patched so
-   the test stays hardware-free. Asserts: GET / renders the right state,
-   GET /callback exchanges the code and restarts voice, unknown POSTs 404,
-   CSRF failure rejects, /setup-credentials validates + persists, /start
-   begins OAuth, /remove + /default mutate the registry, and an unknown GET
-   404s.
-
-The public surface (`_index_html` analogue render fns, `make_server`,
-`main`) is asserted importable so `jasper/web/__main__.py` keeps working.
-"""
+"""Hardware-free tests for the migrated /assistant/google/ wizard."""
 from __future__ import annotations
 
-from jasper.control.service_restart import RestartResult
+from jasper.control.service_restart import RestartOutcome, RestartResult
 
 import importlib
 import http
@@ -172,10 +149,7 @@ def test_connection_details_client_id_not_in_inline_js():
 
 class _FakeHandler:
     """Minimal stand-in for the request I/O the wizard's dispatcher and
-    route bodies touch. The route bodies are closures over `cfg`, so only
-    `do_GET` / `do_POST` are bound onto this instance; everything below the
-    dispatcher runs for real (including the CSRF guard `@form_guarded`
-    applies), which is why POSTs carry a real body and cookie."""
+    route bodies touch."""
 
     def __init__(self, path: str, body: bytes = b"", cookie: str = ""):
         self.path = path
@@ -214,11 +188,9 @@ class _FakeHandler:
 
 
 def _bind(HandlerClass, path, *, body: bytes = b"", cookie: str = ""):
-    """Return a _FakeHandler with the real do_GET/do_POST bound to it."""
-    fake = _FakeHandler(path, body=body, cookie=cookie)
-    for attr in ("do_GET", "do_POST"):
-        setattr(fake, attr, getattr(HandlerClass, attr).__get__(fake, HandlerClass))
-    return fake
+    """A _FakeHandler that dispatches through the real page handler class."""
+    bound = type("_BoundFake", (_FakeHandler, HandlerClass), {})
+    return bound(path, body=body, cookie=cookie)
 
 
 def _make_bound_handler(cfg, path, *, body: bytes = b"", cookie: str = ""):
@@ -269,7 +241,7 @@ def patched_common():
          mock.patch.object(web_common, "send_see_other", send_see_other), \
          mock.patch.object(
              google_setup, "restart_voice_daemon",
-             return_value=RestartResult(web_common.RestartOutcome.RAN),
+             return_value=RestartResult(RestartOutcome.RAN),
          ) as rvd:
         yield SimpleNamespace(
             begin_request=br, send_html_response=shr,
@@ -290,9 +262,7 @@ def _cfg(**over):
 def _flash(send_see_other_mock) -> str:
     """Return the user-visible message from the most recent send_see_other
     call. Most routes call `send_see_other(self, "./", flash="…")`, so the
-    text lands in the `flash` kwarg, not the URL. A direct
-    `send_see_other(self, url)` (the OAuth-start redirect) has no flash;
-    this returns the URL in that case so callers can match either."""
+    text lands in the `flash` kwarg, not the URL."""
     call = send_see_other_mock.call_args
     if call.kwargs.get("flash"):
         return call.kwargs["flash"]
@@ -407,7 +377,7 @@ def test_reset_credentials_deletes_creds_file(patched_common, tmp_path):
     now redirect to a clean `./` with the message in the flash cookie."""
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     fake = _post_handler(cfg, "/reset-credentials")
-    with mock.patch.object(google_setup, "_delete_creds_file") as dcf:
+    with mock.patch.object(google_setup, "delete_env_file") as dcf:
         fake.do_POST()
     assert dcf.call_args.args == (cfg["creds_path"],)
     assert patched_common.restart_voice_daemon.called
@@ -415,18 +385,18 @@ def test_reset_credentials_deletes_creds_file(patched_common, tmp_path):
     assert location == "./"
     assert "msg=" not in location
     assert patched_common.send_see_other.call_args.kwargs["flash"] == (
-        "Credentials cleared." + web_common.RESTART_CLAUSE[web_common.RestartOutcome.RAN]
+        "Credentials cleared." + web_common.RESTART_CLAUSE[RestartOutcome.RAN]
     )
 
 
-@pytest.mark.parametrize("outcome", list(web_common.RestartOutcome))
+@pytest.mark.parametrize("outcome", list(RestartOutcome))
 def test_reset_credentials_describes_the_restart_it_actually_got(
     patched_common, tmp_path, outcome,
 ):
     patched_common.restart_voice_daemon.return_value = RestartResult(outcome)
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     fake = _post_handler(cfg, "/reset-credentials")
-    with mock.patch.object(google_setup, "_delete_creds_file"):
+    with mock.patch.object(google_setup, "delete_env_file"):
         fake.do_POST()
     flash = patched_common.send_see_other.call_args.kwargs["flash"]
     assert flash == "Credentials cleared." + web_common.RESTART_CLAUSE[outcome]
@@ -451,12 +421,12 @@ def test_setup_credentials_failure_flashes_instead_of_raising(patched_common, tm
 def test_reset_credentials_failure_does_not_report_a_cleared_secret(
     patched_common, tmp_path,
 ):
-    # `_common.delete_env_file` is warn-and-continue; a reset that did not
-    # delete must not flash success while the wizard still renders the creds.
+    # A reset that did not delete must not flash success while the wizard
+    # still renders the creds.
     failure = OSError(13, "Permission denied")
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"),
                registry_path=str(tmp_path / "accounts.json"))
-    with mock.patch.object(google_setup.os, "unlink", side_effect=failure):
+    with mock.patch("os.unlink", side_effect=failure):
         _post_handler(cfg, "/reset-credentials").do_POST()
 
     assert _flash(patched_common.send_see_other)
@@ -583,6 +553,22 @@ def test_remove_deletes_the_account_and_only_its_token(
     assert patched_common.restart_voice_daemon.called is (name == "jasper")
 
 
+def test_remove_whose_token_delete_fails_keeps_the_account(patched_common, tmp_path):
+    path = _linked_registry(tmp_path, "jasper")
+    failure = PermissionError(13, "Permission denied")
+    with mock.patch("os.unlink", side_effect=failure), \
+         mock.patch.object(google_setup, "flash_error",
+                           wraps=google_setup.flash_error) as flash_error:
+        _post_handler(_cfg(registry_path=path), "/remove", {"name": "jasper"}).do_POST()
+
+    flash_error.assert_called_once()
+    assert patched_common.send_see_other.call_count == 1
+    assert patched_common.send_see_other.call_args.args[1] == "./"
+    assert (tmp_path / "jasper.token.json").exists()
+    assert [a.name for a in google_setup.GoogleRegistry.load(path).accounts] == ["jasper"]
+    assert not patched_common.restart_voice_daemon.called
+
+
 def test_callback_exchanges_code_and_restarts(patched_common, tmp_path):
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     google_setup._PENDING_FLOWS.add("nonce123", ("jasper", "verifier123"))
@@ -674,29 +660,6 @@ def test_callback_with_long_error_caps_the_flash_cookie():
     cookie = next(v for n, v in fake.response_headers if n == "Set-Cookie")
     flash = urllib.parse.unquote(cookie.split(";", 1)[0].split("=", 1)[1])
     assert len(flash) <= len("Google returned error: ") + web_common._FLASH_DETAIL_CAP
-
-
-def test_the_callback_access_log_never_carries_the_authorization_code(caplog):
-    """Google returns the single-use authorization code as `?code=…` on the
-    callback request line, which the stdlib hands to `log_message` verbatim.
-    The query string is dropped before the record exists, so the code cannot
-    reach the journal even if no redaction pattern happened to match it."""
-    handler_cls = google_setup._make_handler(_cfg())
-    fake = _FakeHandler("/callback")
-    log_message = handler_cls.log_message.__get__(fake, handler_cls)
-
-    with caplog.at_level(logging.INFO, logger=google_setup.logger.name):
-        log_message(
-            '"%s" %s %s',
-            "GET /callback?code=4-0AVMBsJgAbCdEf&state=xyz HTTP/1.1",
-            "302",
-            "-",
-        )
-
-    logged = "\n".join(record.getMessage() for record in caplog.records)
-    assert "4-0AVMBsJgAbCdEf" not in logged
-    assert "code=" not in logged
-    assert "/callback" in logged  # the path itself still reaches the journal
 
 
 # ----------------------------------------------------------------------

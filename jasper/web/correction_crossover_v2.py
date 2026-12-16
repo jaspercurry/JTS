@@ -10,7 +10,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused, 
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
-from jasper.platform.route_health import snapshot_route_health
+from jasper.fanin.route_health import snapshot_route_health
 
 from jasper.active_speaker.crossover_v2.position_gate import PositionGate
 
@@ -25,6 +25,7 @@ from typing import Any, Callable, Mapping
 
 from jasper.active_speaker.angle_capture import LateralWalkRefused
 from jasper.active_speaker.arm_walk import mover_present
+from jasper.active_speaker.candidate_parts import named_base
 from jasper.active_speaker.measurement_programs import near_field_drivers
 from jasper.active_speaker.preflight import PreflightIssue, preflight
 from jasper.active_speaker.run_request import RunRequest, resolve_plan, run_envelope
@@ -42,6 +43,7 @@ from jasper.active_speaker.capture_provenance import CaptureProvenanceRecorder
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
 from jasper.active_speaker.crossover_v2.summed_alignment import session_reference
+from jasper.audio_measurement.wired_capture import WiredSplMonitor
 
 V2_CAPTURE_KIND_SESSION = "crossover_v2:session"
 
@@ -90,15 +92,13 @@ def bind_v2_stage_seams(
     # ``dict``, not ``Mapping``: the analyze seam writes each phase's
     # calibration and provenance into it.
     refs: dict[str, Any],
-    publish_check: Any,
 ) -> Any:
     """Build one stage's :class:`V2FlowSeams`."""
-    from jasper.active_speaker.crossover_v2_flow import V2FlowSeams, V2RecordPublishers  # lazy: avoid measurement-stack import cost on unused paths
+    from jasper.active_speaker.crossover_v2_flow import V2FlowSeams  # lazy: avoid measurement-stack import cost on unused paths
 
     return V2FlowSeams(
         summed_alignment_reference=partial(session_reference, Path(evidence_store.bundle_dir)),
         analyze=v2evidence.bind_production_analyze(meta=refs),
-        records=V2RecordPublishers(check=publish_check),
     )
 
 
@@ -129,7 +129,7 @@ def _mint_wired_session(wired_device: Any, spec: Any) -> Any:
 
 
 def _wired_stimulus_capture(
-    wired_device: Any, evidence_store: Any, *, spl_monitor: Any = None,
+    wired_device: Any, evidence_store: Any, *, spl_monitor: WiredSplMonitor,
 ) -> Any:
     from jasper.active_speaker.crossover_v2.wired_stimulus import (
         WiredStimulusCapture,
@@ -153,7 +153,6 @@ def prepare_v2_session(
     raw: Mapping[str, Any],
     *,
     status: Mapping[str, Any],
-    run_async: Any,
     camilla_factory: Any,
 ) -> V2PreparedSession:
     """Prepare the inline measurement run."""
@@ -184,7 +183,7 @@ def prepare_v2_session(
         refusal = PreflightIssue.from_code(exc.code, str(exc))
         raise CrossoverV2Refused(refusal.detail, code=refusal.code, next_action=refusal.next_action) from exc
     try:
-        request = resolve_plan(source, targets=lambda: near_field_drivers(context.topology))
+        request = resolve_plan(source, targets=lambda side: near_field_drivers(context.topology, side))
     except (ValueError, CrossoverV2FlowError) as exc:
         raise _refused(exc) from exc
     # An arm plan plays only on the operator's word that the arm's path is clear.
@@ -195,6 +194,8 @@ def prepare_v2_session(
     issue = next((issue for issue in report.issues if issue.blocking), None)
     if issue is not None:
         raise CrossoverV2Refused(issue.evidence or issue.detail, code=issue.code, next_action=issue.next_action)
+    for name in facts.candidates:
+        named_base(name)  # banks the declared tune a run names, as the run then reads it by its whole id
     request = report.plan
     captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
     try:
@@ -216,7 +217,6 @@ def prepare_v2_session(
     capture_session_id = "wired-" + secrets.token_hex(8)
     schedule = preview_schedule(request, captures, context)
     spec = build_inline_session_spec([(c.resolved(request).prompt, c.stop.candidate_id) for c in captures])
-    evidence_store.publish_json_artifact(f"crossover_v2/{capture_session_id}/plan.json", request.to_dict())
     if position_gate:
         position_gate.publish(schedule)
 
@@ -230,9 +230,7 @@ def prepare_v2_session(
         rc = dataclasses.replace(rc, pi_session=dataclasses.replace(rc.pi_session, session_id=capture_session_id))
         session_id = rc.pi_session.session_id
         v2volume.session_volume_plan().set_wall_clock_ceiling_s(ceiling_s)
-        publish_check, refs = v2evidence.bind_evidence_publishers(
-            evidence_store, session_id, run_async
-        )
+        refs: dict[str, Any] = {"bundle_session_id": evidence_store.session_id}
         capture_provenance = CaptureProvenanceRecorder()
         production_play = v2evidence.bind_production_play(
             camilla_factory=camilla_factory,
@@ -250,7 +248,7 @@ def prepare_v2_session(
             program_for_spec=lambda spec, gain: compose_plan_program(conductor, spec, gain),
         )
         seams = bind_v2_stage_seams(
-            evidence_store=evidence_store, refs=refs, publish_check=publish_check,
+            evidence_store=evidence_store, refs=refs,
         )
         conductor = CrossoverV2Session(
             session_id=session_id,

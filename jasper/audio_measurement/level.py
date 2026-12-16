@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """A stimulus's level in its own band, the one gain solve (ADR-0364, ADR-0365),
-and the two distance models that move a level between places (ADR-0366 §4)."""
+and the piston distance model that moves a level between places (ADR-0366 §4)."""
 
 from __future__ import annotations
 
@@ -32,11 +32,6 @@ class LevelReading:
     @property
     def trusted(self) -> bool:
         return self.floor_db is not None and self.level_db - self.floor_db >= TRUSTED_OVER_FLOOR_DB
-
-
-def level_at_1m_db(level_db: float, distance_m: float) -> float:
-    """A far-field reading at ``distance_m`` stated at 1 m by the 1/r law (ADR-0366 §4)."""
-    return level_db + 20.0 * math.log10(distance_m)
 
 
 def piston_step_db(near_m: float, far_m: float, radius_m: float) -> float:

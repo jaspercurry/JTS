@@ -2,29 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the household credential (device-to-device control auth).
-
-The household secret is the M2M counterpart to the per-device control token:
-ONE secret per household, minted at the /sound/pair/ bond, distributed to each
-member, and presented as X-JTS-Household on the cross-device /grouping/set. A
-near-line-for-line clone of control_token.py, so these mirror
-test_control_token.py — but they pin the load-bearing DIFFERENCES the design
-turns on:
-
-- FAIL-SAFE direction (absent/empty/unreadable ⇒ accept) — a refactor flipping
-  it to fail-closed would deadlock first-bond bootstrap and brick re-bonding.
-- adopt() is trust-on-first-use and REFUSES to overwrite an existing secret.
-- clear() drops the secret (unbond) so a speaker can re-pair.
-
-The route-level gate + bootstrap/recovery regressions live in
-test_control_server.py against the real ThreadingHTTPServer.
-"""
 from __future__ import annotations
 
 import os
 import stat
 
-from jasper.control import household_credential as hc
+import pytest
+
+from jasper.multiroom import household_credential as hc
 from tests._web_test_helpers import assert_verify_uses_constant_time_compare
 
 
@@ -32,10 +17,7 @@ from tests._web_test_helpers import assert_verify_uses_constant_time_compare
 
 
 def test_verify_accepts_anything_when_absent(monkeypatch, tmp_path):
-    """Not-yet-paired (no file) ⇒ accept any input incl. None. This is what
-    keeps the first bond — which DISTRIBUTES the secret over the gated route —
-    from being rejected by the gate it installs, and lets a secret-lost follower
-    re-bond. The OPPOSITE of fail-closed, and deliberate."""
+    """Not-yet-paired (no file) ⇒ accept any input incl. None."""
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "nope"))
     assert hc.verify(None) is True
     assert hc.verify("") is True
@@ -69,6 +51,27 @@ def test_verify_requires_exact_match_when_present(monkeypatch, tmp_path):
     assert hc.verify("wrong") is False
     assert hc.verify(None) is False
     assert hc.verify("") is False
+
+
+@pytest.mark.parametrize(
+    ("raw", "provided", "verdict", "paired"),
+    [
+        (b"s3cret\n", "w\u00e4ng", False, True),
+        (b"s3cret\n", "s3cret", True, True),
+        ("p\u00e4ss\n".encode(), "p\u00e4ss", True, True),
+        ("p\u00e4ss\n".encode(), "wrong", False, True),
+        (b"\xff\xfe\x80\n", "anything", True, False),  # undecodable = unreadable
+    ],
+)
+def test_verify_answers_for_non_ascii_and_undecodable(
+    monkeypatch, tmp_path, raw, provided, verdict, paired
+):
+    path = tmp_path / "household_secret"
+    path.write_bytes(raw)
+    monkeypatch.setattr(hc, "SECRET_FILE", str(path))
+    assert hc.verify(provided) is verdict
+    assert hc.is_paired() is paired
+    assert (hc.current() == "") is not paired
 
 
 def test_verify_uses_constant_time_compare(monkeypatch, tmp_path):
@@ -115,8 +118,7 @@ def test_ensure_generates_when_absent(monkeypatch, tmp_path):
 def test_ensure_is_0640_group_readable(monkeypatch, tmp_path):
     # 0640, NOT 0600: two non-root daemons in the shared `jasper` group read it
     # (jasper-web mints, jasper-control verifies/adopts/clears). 0600 would make
-    # one daemon's file unreadable by the other — mirrors WS1's control_token
-    # widening. (Group ownership comes from the service users' primary `jasper`
+    # one daemon's file unreadable by the other. (Group ownership comes from the service users' primary `jasper`
     # group on the Pi; the mode bits are what we can assert hermetically here.)
     path = tmp_path / "household_secret"
     monkeypatch.setattr(hc, "SECRET_FILE", str(path))
@@ -199,13 +201,3 @@ def test_clear_then_adopt_round_trips_a_rekey(monkeypatch, tmp_path):
     assert hc.adopt("new") is True
     assert hc.verify("new") is True
     assert hc.verify("old") is False
-
-
-# --- distinct from control_token (must never blur the two trust domains) ---
-
-
-def test_distinct_file_and_env_from_control_token():
-    from jasper.control import control_token as ct
-
-    assert hc.SECRET_FILE != ct.TOKEN_FILE
-    assert "household_secret" in hc.SECRET_FILE

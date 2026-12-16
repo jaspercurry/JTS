@@ -8,7 +8,7 @@
 The flat campaign banked −100 µs as the measured inter-driver offset but
 left the applied delay at 0, because applying the delay under the
 inherited EQ regressed the seat-verified response — the record
-([`historical/flat-campaign-2026-08-31.md`](../historical/flat-campaign-2026-08-31.md)
+(`historical/flat-campaign-2026-08-31.md` (deleted from HEAD; see tag archive/docs-historical-research-2026-12-09)
 §5) correctly names the mechanism: two campaigns of response-space tuning
 had EQ'd around the misalignment. Deep-research report 04 identifies this
 as the documented industry trap and states the documented remedy: EQ

@@ -5,30 +5,32 @@
 """ONE driver's full-band shape correction, prescribed from outside.
 
 The per-driver intake for the prescriber loop; :mod:`.blend_prescription`
-owns the sibling door onto the SUMMED region — same lifecycle, exception
-type and packet-fingerprint anchoring. Every admission bar is SHAPE: the
-classification vouch DISCLOSES, never refuses (#2863). The band is the
-DRIVER's declared band (:func:`driver_passbands_from_safety_profile`), not
-the crossover region — a cut past the handoff still spends no headroom (#2523).
-The band bounds a boost only (ADR-0367).
+owns the sibling door onto the SUMMED region (same lifecycle, exception type
+and packet-fingerprint anchoring). The band is
+the DRIVER's declared band (:func:`~jasper.active_speaker.driver_safety.driver_passbands_from_safety_profile`), not
+the crossover region. A boost below the declared protection floor is refused;
+a boost outside the band, and every other taste threshold, is an advisory in
+the receipt (ADR-0461, ADR-0472).
 """
 
 from __future__ import annotations
 
 from ._prescription_common import (
-    RATIONALE_MAX_CHARS, refuse, finite_number, read_prescriber, read_rationale,
+    RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES, Advisory, advise, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
 )
 
 import math
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from functools import partial
+from typing import Any, NoReturn
 
 import numpy as np
 
 from jasper.platform.json_fields import finite_float
 from jasper.platform.biquad import (
-    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, RESPONSE_NYQUIST_HZ, SHELF_Q,
+    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN,
 )
 
 from jasper.active_speaker.branch_chain import (
@@ -37,14 +39,14 @@ from jasper.active_speaker.branch_chain import (
     _evaluation_grid,
     chain_response,
 )
+from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, octave_scaled
 from jasper.active_speaker.camilla_yaml import (
     LINEARIZATION_BIQUAD_TYPES,
-    MAX_PROGRAM_HEADROOM_DB,
     linearization_slot,
 )
+from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.driver_protection import (
     declared_protection_highpass_floor_hz,
-    declared_protection_lowpass_ceiling_hz,
 )
 # Three modules must agree on this key name or a hearing-relevant ceiling goes
 # quiet.
@@ -56,127 +58,53 @@ from .blend_prescription import (
     PROHIBITED_PRESCRIPTION_KEYS,
     find_prohibited_keys,
 )
-from .feature_classification import (
-    DEFECT_BOOSTABLE,
-    DEFECT_CUTTABLE,
-    VERDICT_MATCH_TOLERANCE_OCTAVES,
-    FeatureVerdict,
-    defect_boostable_at,
-    defect_cuttable_at,
-)
-
 #: The role-keyed bands a proposal is checked against.
 DriverPassbands = Mapping[str, tuple[float, float]]
 
 __all__ = [
     "DECLARED_TILT_BOUND_DB_PER_OCTAVE",
+    "DRIVER_ADVISORY_CODES",
+    "DRIVER_TRIM_CHANGED",
     "DECLARED_TILT_FIELD",
     "DRIVER_MAX_BOOST_Q",
     "DRIVER_MAX_FILTERS_PER_ROLE",
-    "DRIVER_MIN_BOOST_DB",
-    "DRIVER_MIN_CUT_DB",
     "DRIVER_PRESCRIPTION_KIND",
-    "DRIVER_PRESCRIPTION_MAX_BYTES",
     "DRIVER_PRESCRIPTION_REFUSAL_REASONS",
     "DRIVER_PRESCRIPTION_TOO_LARGE",
     "DRIVER_PRESCRIPTION_SCHEMA_VERSION",
-    "EXPECTED_DELTA_BOUND_DB",
-    "EXPECTED_DELTA_FIELD",
     "LINEARIZATION_CANDIDATE_FIELD",
-    "ClassificationBasis",
     "check_driver_document_size",
     "DriverPassbands",
     "DriverPrescription",
-    "driver_max_q_for_gain",
-    "driver_passbands_from_safety_profile",
+    "driver_protection_floors_from_safety_profile",
     "driver_prescription_response_format",
     "driver_prescription_to_candidate_fields",
     "read_driver_prescription",
 ]
 
 
-# --------------------------------------------------------------------------- #
-# identity
-# --------------------------------------------------------------------------- #
-
-#: This class's own version, not a bump of the blend class's: a NEW kind is a
-#: new contract, and versioning them together would make every change to either
+#: Own version, not the blend class's: versioning them together would
 #: invalidate the other's in-flight documents.
 DRIVER_PRESCRIPTION_SCHEMA_VERSION = 1
 
 DRIVER_PRESCRIPTION_KIND = "jts_crossover_driver_prescription"
 
-#: The byte ceiling on ONE per-driver document, applied once its class is known
-#: — a CONTENT bound, unlike the family's
-#: :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB), which must run
-#: before the document names its kind and so cannot belong to a class
-#: vocabulary.
-#:
-#: 32 KiB is five times the largest legitimate document: 8 filters × 4 roles
-#: plus a full provenance block and a 1,200-character rationale measures
-#: 6,046 bytes pretty-printed at indent 2. The test re-derives that from the
-#: schema's own constants rather than trusting this comment.
-DRIVER_PRESCRIPTION_MAX_BYTES = 32 * 1024
-
 #: The candidate field a per-driver prescription lands in: the role-keyed
-#: ``MeasuredCrossoverCandidate.linearization`` the Layer-1a fit already
-#: writes, re-validated by ``camilla_yaml.filters._validated_linearization`` before any
-#: of it reaches CamillaDSP.
+#: ``MeasuredCrossoverCandidate.linearization``, re-validated by
+#: ``camilla_yaml.filters._validated_linearization`` before CamillaDSP.
 LINEARIZATION_CANDIDATE_FIELD = "linearization"
 
-#: Key names; the door and the candidate stamp read these.
-EXPECTED_DELTA_FIELD = "expected_delta_db"
 DECLARED_TILT_FIELD = "declared_tilt_db_per_octave"
 
-#: Unit check, not a bar on optimism: a pooled-RMS move wider than this dB is
-#: a percentage or a frequency in the wrong slot.
-EXPECTED_DELTA_BOUND_DB = 30.0
-
-#: The bound above read as a slope over the ~10 graded octaves, dB/octave.
+#: Unit check, dB/octave: a larger slope is a value in the wrong slot.
 DECLARED_TILT_BOUND_DB_PER_OCTAVE = 3.0
 
 
-# --------------------------------------------------------------------------- #
-# bounds — every one restored from the engine that already emits into this seam
-# --------------------------------------------------------------------------- #
-
-# Q; bounds between-bin residue in the composed peak evaluator.
+#: Advisory thresholds (ADR-0461): a boost's Q, and the filters one role
+#: carries — the fit engine's own ``_PEAKING_Q_MAX`` and ``MAX_FILTERS_PER_DRIVER``.
 DRIVER_MAX_BOOST_Q = 8.0
-
-def driver_max_q_for_gain(gain_db: float) -> float:
-    """The widest Q one prescribed filter may use, by the SIGN of its gain.
-
-    A boost gets :data:`DRIVER_MAX_BOOST_Q`, a POLICY ceiling; everything else
-    — ``0.0`` included — gets :data:`~jasper.platform.biquad.EVALUABLE_Q_MAX`, an
-    INSTRUMENT-fidelity one (past it the f64 biquad cascade stops evaluating
-    the filter asked for: measured +6.99 dB realized from a requested Q 8e14 on
-    an admitted -3.0 dB cut). Same predicate :func:`_check_bounds` derives
-    :attr:`DriverPrescription.prescription_class` from, so a filter cannot be a
-    cut for the receipt and a boost for its Q bound.
-    """
-    return DRIVER_MAX_BOOST_Q if gain_db > 0.0 else EVALUABLE_Q_MAX
-
-
-#: The depth below which the FIT ENGINE calls a cut cosmetic —
-#: ``linearization_fit._MIN_FILTER_GAIN_DB``: "inaudible, wastes a filter slot".
-#: A DISCLOSURE here, not a bound: a filter under it spends no maximum SPL and
-#: cannot clip, and what a refusal was really guarding is the SLOT, which
-#: :data:`DRIVER_MAX_FILTERS_PER_ROLE` guards directly. The count rides the
-#: receipt as :attr:`DriverPrescription.subaudible_filters`.
-DRIVER_MIN_CUT_DB = 0.5
-
-DRIVER_MIN_BOOST_DB = DRIVER_MIN_CUT_DB
-
-#: How many filters one role may carry — ``linearization_fit.
-#: MAX_FILTERS_PER_DRIVER``, which is also the emitter's own
-#: ``camilla_yaml.filters.MAX_LINEARIZATION_FILTERS_PER_DRIVER``, so a prescription
-#: past it cannot be accepted here and refused at emission.
 DRIVER_MAX_FILTERS_PER_ROLE = 8
 
-
-# --------------------------------------------------------------------------- #
-# the refusal vocabulary — its own closed set, by slug, never by prose
-# --------------------------------------------------------------------------- #
 
 # A SECOND set beside the blend gate's: `filter_outside_region` and
 # `filter_outside_passband` name different bands with different owners, so a
@@ -191,14 +119,18 @@ FILTER_MALFORMED = "driver_filter_malformed"
 FILTER_COUNT_EXCEEDED = "driver_filter_count_exceeded"
 ROLE_UNKNOWN = "driver_role_unknown"
 PASSBAND_UNAVAILABLE = "driver_passband_unavailable"
+#: A boost below its role's declared protection floor: a hard limit (ADR-0472).
 FILTER_OUTSIDE_PASSBAND = "driver_filter_outside_passband"
+#: The same floor judged on the composed chain (ADR-0462): a hard limit.
+GAIN_BELOW_PROTECTION_FLOOR = "driver_gain_below_protection_floor"
 FILTER_Q_OUT_OF_RANGE = "driver_filter_q_out_of_range"
+BOOST_ABOVE_PASSBAND = "driver_boost_above_passband"
+BOOST_BELOW_PASSBAND = "driver_boost_below_passband"
 TRIM_PIN_MALFORMED = "driver_trim_pin_malformed"
+#: A pinned trim that differs from the base tune's; ``value`` is the change, dB. See ADR-0466.
+DRIVER_TRIM_CHANGED = "driver_trim_changed"
 DRIVER_EXPECTATION_MALFORMED = "driver_expectation_malformed"
 
-# A refusal this door can no longer give is DELETED from this set rather than
-# left registered-but-unreachable, because a prescriber reads it as
-# `refusal_reasons`.
 
 DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     DRIVER_PRESCRIPTION_TOO_LARGE,
@@ -206,18 +138,20 @@ DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     DRIVER_PRESCRIPTION_SCHEMA_UNSUPPORTED,
     DRIVER_PRESCRIPTION_PROHIBITED_FIELD,
     FILTER_MALFORMED,
-    FILTER_COUNT_EXCEEDED,
     ROLE_UNKNOWN,
     PASSBAND_UNAVAILABLE,
     FILTER_OUTSIDE_PASSBAND,
-    FILTER_Q_OUT_OF_RANGE,
+    GAIN_BELOW_PROTECTION_FLOOR,
     TRIM_PIN_MALFORMED,
     DRIVER_EXPECTATION_MALFORMED,
 })
+#: The driver's taste rules: each is reported, never refused. See ADR-0461.
+DRIVER_ADVISORY_CODES = frozenset({
+    FILTER_COUNT_EXCEEDED, FILTER_Q_OUT_OF_RANGE, BOOST_ABOVE_PASSBAND, BOOST_BELOW_PASSBAND, DRIVER_TRIM_CHANGED})
 
-#: Top-level fields a proposal may carry. Anything else is refused rather than
-#: ignored, on the family's rule: a misspelled ``filters`` that silently dropped
-#: the whole prescription would leave the gate cheerfully accepting an empty one.
+#: Top-level fields a proposal may carry. Anything else is refused rather
+#: than ignored: a misspelled ``filters`` that silently dropped the whole
+#: prescription would be accepted as an empty one.
 _PRESCRIPTION_FIELDS = frozenset({
     "artifact_schema_version",
     "kind",
@@ -226,76 +160,37 @@ _PRESCRIPTION_FIELDS = frozenset({
     "answers_packet",
     "filters",
     "pinned_trim_db",
-    EXPECTED_DELTA_FIELD,
     DECLARED_TILT_FIELD,
     "rationale",
     # The gate re-derives these fields if a request supplies them.
     "prescription_class",
     "passbands_hz",
-    "classification_basis",
-    "unvouched_filters",
-    "subaudible_filters",
     "rationale_dropped_chars",
-    "boosts_in_crossover_overlap",
     "cuts_outside_passband",
     "composed_boost_db",
     "composed_boost_role",
-    "max_spl_spend_bound_db",
     "displaced_filters",
     "displaced_boost_db",
     "displaced_boost_role",
-    # FORWARD-compatible, not backward: an OLDER build handed a NEWER receipt
-    # refuses it as an unknown field. An allowlist rather than a required list,
-    # so an OLDER receipt read by a NEWER build takes each missing field's
-    # dataclass default — `unvouched_filters=None`, the honest "nobody computed
-    # this" rather than a substituted zero. A stored shape this contract can no
-    # longer parse REFUSES: no tolerant reader, no legacy field list.
 })
 
-#: Fields ONE filter may carry. ``role`` is the addition that makes this class
-#: what it is — and note that ``role_attenuations_db`` stays PROHIBITED. A
-#: prescriber may PIN one role's trim, through :data:`_PRESCRIPTION_FIELDS`'
-#: ``pinned_trim_db`` and nowhere else; what it may not do is write the solver's
-#: own output field, or reach a level through a FILTER.
-_FILTER_FIELDS = frozenset({"role", "biquad_type", "freq", "q", "gain"})
-
-
-@dataclass(frozen=True)
-class ClassificationBasis:
-    """Why one prescribed filter was allowed to be aimed where it was.
-
-    Banked so a receipt can name the verdict that admitted the filter, not
-    merely that some verdict did.
-    """
-
-    #: The FILTER's own centre; the feature it matched carries its own in the
-    #: verdict's ``hz``. They differ by up to
-    #: :data:`~.feature_classification.VERDICT_MATCH_TOLERANCE_OCTAVES`, so both
-    #: are stated.
-    filter_freq_hz: float
-    role: str
-    verdict: FeatureVerdict
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "filter_freq_hz": self.filter_freq_hz,
-            "role": self.role,
-            "match_tolerance_octaves": VERDICT_MATCH_TOLERANCE_OCTAVES,
-            **self.verdict.to_dict(),
-        }
+#: The field ONE filter carries beyond the shared PEQ record.
+#: ``role_attenuations_db`` stays PROHIBITED: a prescriber may PIN one role's
+#: trim through :data:`_PRESCRIPTION_FIELDS`' ``pinned_trim_db`` only, never
+#: write the solver's output field or reach a level through a FILTER.
+_ROLE_FIELD = frozenset({"role"})
 
 
 @dataclass(frozen=True)
 class DriverPrescription:
     """A validated per-driver correction and the evidence that justifies it.
 
-    ``filters`` is a TOTAL for every role it names, not a delta. A role the
-    document does not name is not mentioned and is not changed.
+    ``filters`` is a TOTAL for every role it names, not a delta; a role the
+    document does not name is not changed.
 
     Every ``int | None`` / ``float | None`` disclosure below separates "nobody
-    computed this" (``None``) from "computed, and the answer is none" (``0``);
-    a receipt that spelled them the same would claim a measurement it never
-    made. The ``displaced_*`` fields also report it after a request whenever
+    computed this" (``None``) from "computed, and the answer is none" (``0``).
+    The ``displaced_*`` fields also report ``None`` after a request whenever
     the evidence carried no incumbent.
     """
 
@@ -311,33 +206,18 @@ class DriverPrescription:
     #: ``((role, lo_hz, hi_hz), ...)`` sorted by role — a tuple rather than a
     #: mapping so the record stays hashable and ordered.
     passbands_hz: tuple[tuple[str, float, float], ...]
-    #: The banked verdict that VOUCHES for each vouched filter, in filter
-    #: order. Shorter than ``filters`` when some are unvouched.
-    classification_basis: tuple[ClassificationBasis, ...] = ()
-    #: How many filters no banked verdict vouches for — a disclosure, never a
-    #: refusal. Carried rather than derived, because an empty
-    #: ``classification_basis`` cannot tell ``None`` from ``0``.
-    unvouched_filters: int | None = None
-    #: How many filters sit below the fit engine's audibility floor
-    #: (:data:`DRIVER_MIN_CUT_DB` / :data:`DRIVER_MIN_BOOST_DB`, magnitude,
-    #: both signs, a zero-gain filter included) — see
-    #: :func:`_subaudible_filters`.
-    subaudible_filters: int | None = None
     #: How many characters of the submitted rationale were dropped to fit
     #: :data:`RATIONALE_MAX_CHARS`.
     rationale_dropped_chars: int = 0
-    #: How many boosting filters sit inside a crossover overlap — see
-    #: :func:`_boosts_in_crossover_overlap`.
-    boosts_in_crossover_overlap: int | None = None
     #: How many cuts sit outside their role's declared band — see
     #: :func:`_cuts_outside_passband`.
     cuts_outside_passband: int | None = None
+    advisories: tuple[Advisory, ...] = ()
     #: The worst per-role composed boost the gate evaluated, dB.
     composed_boost_db: float | None = None
     #: Which role carried it. The emitter folds by worst BRANCH, so the number
     #: alone cannot say where the spend went.
     composed_boost_role: str | None = None
-    max_spl_spend_bound_db: float = 0.0
     #: How many incumbent filters the named roles REPLACE — see
     #: :func:`_check_displaced`.
     displaced_filters: int | None = None
@@ -346,28 +226,22 @@ class DriverPrescription:
     displaced_boost_db: float | None = None
     displaced_boost_role: str | None = None
     #: Roles whose trim this document NAMES, as ``((role, db), ...)`` sorted by
-    #: role. Empty is the ordinary case and leaves every trim to the solver.
+    #: role. Empty keeps the base's trims.
     #:
-    #: A named trim is CARRIED, not re-solved: ``candidate_parts.compose_candidate``
-    #: folds it over the round's own solved value, so a transplanted filter
-    #: chain keeps the ABSOLUTE per-driver level it was shaped against. An
-    #: absolute pin does NOT promise to preserve the inter-driver delta — the
-    #: round's own common-mode reference still sets the other roles, and where
-    #: the two disagree the pinned branch leaves the ceiling under-used, which
-    #: is the safe direction and is charged honestly as headroom.
+    #: A named trim is CARRIED: ``candidate_parts.compose_candidate``
+    #: folds it over the base's trim, so a transplanted filter chain
+    #: keeps the ABSOLUTE per-driver level it was shaped against. It does NOT
+    #: preserve the inter-driver delta; where the two disagree the pinned
+    #: branch leaves the ceiling under-used (the safe direction, charged as
+    #: headroom).
     #:
     #: Non-positive by the gate, the same bound ``MeasuredCrossoverCandidate``
-    #: re-proves: the emitted graph refuses a positive per-driver Gain, and a
-    #: pin is not a way past it.
+    #: re-proves: the emitted graph refuses a positive per-driver Gain.
     pinned_trim_db: tuple[tuple[str, float], ...] = ()
     #: The prescriber's own words. NEVER parsed for behaviour.
     rationale: str = ""
-    #: Predicted move in the pooled per-role RMS deviation, dB, negative for
-    #: flatter. ``None`` is not pre-registered, never a predicted zero. Read by
-    #: no gate (doctrine §1).
-    expected_delta_db: float | None = None
     #: The declared voicing tilt, dB/octave, negative for a downward in-room
-    #: tilt (methodology §8). Read by no gate.
+    #: tilt. Read by no gate.
     declared_tilt_db_per_octave: float | None = None
     answers_packet: bool | None = None
 
@@ -405,21 +279,14 @@ class DriverPrescription:
                 "model": self.prescriber_model,
                 "operator": self.prescriber_operator,
             },
-            "classification_basis": [
-                basis.to_dict() for basis in self.classification_basis
-            ],
-            "unvouched_filters": self.unvouched_filters,
-            "subaudible_filters": self.subaudible_filters,
             "rationale_dropped_chars": self.rationale_dropped_chars,
-            "boosts_in_crossover_overlap": self.boosts_in_crossover_overlap,
             "cuts_outside_passband": self.cuts_outside_passband,
+            "advisories": [advisory.to_dict() for advisory in self.advisories],
             "composed_boost_db": self.composed_boost_db,
             "composed_boost_role": self.composed_boost_role,
-            "max_spl_spend_bound_db": self.max_spl_spend_bound_db,
             "displaced_filters": self.displaced_filters,
             "displaced_boost_db": self.displaced_boost_db,
             "displaced_boost_role": self.displaced_boost_role,
-            EXPECTED_DELTA_FIELD: self.expected_delta_db,
             DECLARED_TILT_FIELD: self.declared_tilt_db_per_octave,
             "rationale": self.rationale,
         }
@@ -430,157 +297,69 @@ class DriverPrescription:
 # --------------------------------------------------------------------------- #
 
 
-def driver_passbands_from_safety_profile(
-    profile: Any,
-) -> dict[str, tuple[float, float]]:
-    """Each role's own declared band, from the confirmed driver-safety profile.
+def driver_protection_floors_from_safety_profile(profile: Any) -> dict[str, float]:
+    """Each role's declared protective high-pass floor, Hz, strictest target wins.
 
-    ``measurement_band_hz`` (the driver's published response range) narrowed by
-    the declared protective high-pass and low-pass, then clamped at
-    Nyquist. Neither protection edge is INVENTED where none
-    is declared — an undeclared floor leaves the published lower edge standing,
-    on ``declared_protection_highpass_floor_hz``'s never-nanny rule. A target
-    with no readable band, or whose composed edges cross, is OMITTED rather
-    than guessed.
+    A role that declares none is absent: it keeps the corner test alone (ADR-0462).
     """
     targets = profile.get("targets") if isinstance(profile, Mapping) else None
-    if not isinstance(targets, Sequence) or isinstance(targets, (str, bytes)):
-        return {}
-    out: dict[str, tuple[float, float]] = {}
-    for target in targets:
-        if not isinstance(target, Mapping):
-            continue
-        role = target.get("role")
-        if not isinstance(role, str) or not role.strip():
-            continue
-        band = target.get("measurement_band_hz")
-        if not isinstance(band, Sequence) or isinstance(band, (str, bytes)):
-            continue
-        if len(band) != 2:
-            continue
-        lo, hi = finite_float(band[0]), finite_float(band[1])
-        if lo is None or hi is None or not 0.0 < lo < hi:
-            continue
+    out: dict[str, float] = {}
+    for target in targets if isinstance(targets, list) else ():
+        role = target.get("role") if isinstance(target, Mapping) else None
         floor = declared_protection_highpass_floor_hz(target)
-        if floor is not None and floor > lo:
-            lo = floor
-        ceiling = declared_protection_lowpass_ceiling_hz(target)
-        if ceiling is not None and ceiling < hi:
-            hi = ceiling
-        # A declared band is a datasheet fact and the evaluator's is arithmetic: a
-        # supertweeter published to 40 kHz is honest, but a bound past Nyquist is
-        # aliased. The edge is clamped, never dropped, and the packet publishes it.
-        hi = min(hi, RESPONSE_NYQUIST_HZ)
-        if not 0.0 < lo < hi:
-            continue
-        out[role.strip()] = (lo, hi)
+        if isinstance(role, str) and role.strip() and floor is not None:
+            out[role.strip()] = max(floor, out.get(role.strip(), floor))
     return out
 
 
-# --------------------------------------------------------------------------- #
-# the request gate
-# --------------------------------------------------------------------------- #
+def today_protection_floors_hz() -> dict[str, float]:
+    """:func:`driver_protection_floors_from_safety_profile` of today's declaration; none saved, none. See ADR-0476."""
+    return driver_protection_floors_from_safety_profile(load_design_draft().get("driver_safety_profile") or {})
 
 
 def check_driver_document_size(payload: bytes) -> None:
     """This class's own size bound, applied once the document has named itself.
 
-    The second of two: both call sites have already applied a stat-or-length
-    bound before parsing, and this is the one that can speak in this class's
-    vocabulary. See :data:`DRIVER_PRESCRIPTION_MAX_BYTES`.
+    See :data:`~._prescription_common.SECTION_PRESCRIPTION_MAX_BYTES`.
     """
-    if len(payload) > DRIVER_PRESCRIPTION_MAX_BYTES:
+    if len(payload) > SECTION_PRESCRIPTION_MAX_BYTES:
         refuse(
             DRIVER_PRESCRIPTION_TOO_LARGE,
             f"a per-driver prescription may be at most "
-            f"{DRIVER_PRESCRIPTION_MAX_BYTES} bytes, got {len(payload)}",
-            max_bytes=DRIVER_PRESCRIPTION_MAX_BYTES,
+            f"{SECTION_PRESCRIPTION_MAX_BYTES} bytes, got {len(payload)}",
+            max_bytes=SECTION_PRESCRIPTION_MAX_BYTES,
             got_bytes=len(payload),
         )
 
 
 def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
-    """Parse the filter list and its per-role count."""
-    if raw is None:
-        refuse(FILTER_MALFORMED, "a prescription must state a filters list")
-    if isinstance(raw, Mapping) or isinstance(raw, (str, bytes)):
-        refuse(FILTER_MALFORMED, f"filters must be a list, got {type(raw).__name__}")
-    if not isinstance(raw, Sequence):
-        refuse(FILTER_MALFORMED, f"filters must be a list, got {type(raw).__name__}")
+    """Parse the filter list."""
     out: list[dict[str, Any]] = []
-    per_role: dict[str, int] = {}
-    for position, entry in enumerate(raw):
-        if not isinstance(entry, Mapping):
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} must be an object, got {type(entry).__name__}",
-            )
-        unknown = sorted(set(entry) - _FILTER_FIELDS)
-        if unknown:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} carries unknown field(s): {', '.join(unknown)}",
-            )
+    for position, entry in enumerate(peq_list(raw, reason=FILTER_MALFORMED)):
+        # The EMITTER's type set, so a type outside it cannot be accepted here
+        # and raise at emission.
+        peq = parse_peq(
+            entry, reason=FILTER_MALFORMED, where=f"filter {position}",
+            biquad_types=LINEARIZATION_BIQUAD_TYPES, extra_fields=_ROLE_FIELD,
+        )
         role = entry.get("role")
         if not isinstance(role, str) or not role.strip():
             refuse(
                 FILTER_MALFORMED,
                 f"filter {position} must name the driver role it belongs to",
             )
-        role = role.strip()
-        biquad_type = entry.get("biquad_type")
-        if biquad_type not in LINEARIZATION_BIQUAD_TYPES:
-            # The EMITTER's set, consumed: what the graph can be built out of,
-            # so a type outside it cannot be accepted here and raise at
-            # emission.
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} must be one of "
-                f"{sorted(LINEARIZATION_BIQUAD_TYPES)}, got {biquad_type!r}",
-            )
-        freq = finite_number(entry.get("freq"), reason=FILTER_MALFORMED, field=f"filter {position} freq")
-        gain = finite_number(entry.get("gain"), reason=FILTER_MALFORMED, field=f"filter {position} gain")
-        if biquad_type == "Peaking":
-            q = finite_number(entry.get("q"), reason=FILTER_MALFORMED, field=f"filter {position} q")
-        else:
-            # A SHELF carries no steepness of its own: the emitter's shelf
-            # `FilterSpec` has no `q` and the evaluator forces this number, so
-            # a stated one is REPLACED rather than honoured. Written into the
-            # record because `_validated_biquad_entry` requires a positive `q`.
-            q = SHELF_Q
-        if freq <= 0.0:
-            refuse(FILTER_MALFORMED, f"filter {position} freq must be positive")
-        per_role[role] = per_role.get(role, 0) + 1
-        if per_role[role] > DRIVER_MAX_FILTERS_PER_ROLE:
-            refuse(
-                FILTER_COUNT_EXCEEDED,
-                f"role {role!r} carries {per_role[role]} filters; a driver's "
-                f"branch may carry at most {DRIVER_MAX_FILTERS_PER_ROLE}",
-                role=role,
-                n_filters=per_role[role],
-                max_filters=DRIVER_MAX_FILTERS_PER_ROLE,
-            )
-        out.append(
-            {
-                "role": role,
-                "biquad_type": biquad_type,
-                "freq": freq,
-                "q": q,
-                "gain": gain,
-            }
-        )
-    _check_shelf_placement(out)
+        out.append({"role": role.strip(), **peq})
+    check_shelf_placement(out)
     return tuple(out)
 
 
-def _check_shelf_placement(filters: Sequence[dict[str, Any]]) -> None:
+def check_shelf_placement(filters: Sequence[dict[str, Any]]) -> None:
     """The other half of the emitter's filter vocabulary: WHERE a shelf may sit.
 
     ``camilla_yaml`` accepts a shelf leading a role's chain, or a trailing
-    ``Highshelf`` taper after a ``Lowshelf`` lead (#1668), and raises on any
-    other placement; ``linearization_slot`` is that classifier, consumed rather
-    than restated. Applied PER ROLE in document order, the order the merged
-    candidate field carries into the emitter.
+    ``Highshelf`` taper after a ``Lowshelf`` lead, and raises on any other
+    placement; ``linearization_slot`` is that classifier, consumed rather than
+    restated. Applied PER ROLE in document order.
     """
     for role in dict.fromkeys(str(entry["role"]) for entry in filters):
         indexed = [
@@ -609,61 +388,6 @@ def _check_shelf_placement(filters: Sequence[dict[str, Any]]) -> None:
             )
 
 
-def _crossover_overlaps(
-    passbands: DriverPassbands,
-) -> tuple[tuple[float, float, str, str], ...]:
-    """Every pairwise overlap of the declared bands, as ``(lo, hi, role, role)``.
-
-    Derived from the declared bands and deliberately not the preset's
-    ``fc_hz``: the region of interest is where two drivers BOTH radiate.
-    """
-    items = sorted(passbands.items())
-    out: list[tuple[float, float, str, str]] = []
-    for index, (role_a, (lo_a, hi_a)) in enumerate(items):
-        for role_b, (lo_b, hi_b) in items[index + 1:]:
-            lo, hi = max(lo_a, lo_b), min(hi_a, hi_b)
-            if lo < hi:
-                out.append((lo, hi, role_a, role_b))
-    return tuple(out)
-
-
-def _boosts_in_crossover_overlap(
-    filters: Sequence[Mapping[str, Any]], passbands: DriverPassbands
-) -> int:
-    """How many boosting filters sit where two declared bands overlap.
-
-    **It refuses nothing.** Both drivers radiate in the overlap, so a
-    per-driver boost there moves the summed response the crossover stage owns —
-    worth telling a reader, not worth stopping a round for. Centres only: a
-    filter whose skirt reaches into the overlap is not counted. Program
-    headroom bounds the spend of the full branch chain.
-    """
-    overlaps = _crossover_overlaps(passbands)
-    if not overlaps:
-        return 0
-    return sum(
-        1
-        for entry in filters
-        if float(entry["gain"]) > 0.0
-        and any(lo <= float(entry["freq"]) <= hi for lo, hi, _a, _b in overlaps)
-    )
-
-
-def _subaudible_filters(filters: Sequence[Mapping[str, Any]]) -> int:
-    """How many filters sit under the fit engine's own cosmetic floor.
-
-    **It refuses nothing** (``docs/measurement-loop-doctrine.md`` §4-§5): a
-    sub-floor filter spends no maximum SPL and cannot clip, and the scarce
-    thing a refusal stood in for is the SLOT, which
-    :data:`DRIVER_MAX_FILTERS_PER_ROLE` bounds directly. By MAGNITUDE, so one
-    number answers for both signs, counting a zero-gain filter. STRICTLY
-    below: a filter AT the floor is not counted.
-    """
-    return sum(
-        1 for entry in filters if abs(float(entry["gain"])) < DRIVER_MIN_CUT_DB
-    )
-
-
 def _outside_band(band: tuple[float, float] | None, freq: float) -> bool:
     return band is None or not band[0] <= freq <= band[1]
 
@@ -684,94 +408,49 @@ def _cuts_outside_passband(
     )
 
 
-def _check_bounds(
+_advise = partial(advise, "driver")
+
+
+def check_driver_bounds(
     filters: tuple[dict[str, Any], ...],
     passbands: DriverPassbands,
     branch_roles: Collection[str],
-) -> str:
-    """Every per-filter bound, and the class the gains add up to.
+    *,
+    refuse_below_band: bool = False,
+) -> tuple[str, list[Advisory]]:
+    """Refuse a shape the DSP cannot realise; advise on each taste threshold.
+    Returns the class the gains add up to: ``"boost"`` when any gain is
+    positive, else ``"cut"``.
 
-    Returns ``"boost"`` when any gain is positive, else ``"cut"`` — the one
-    producer of the receipt's class field. A document may mix signs; the class
-    names what it is capable of, and each filter is bounded by its OWN sign,
-    magnitude ceiling and width. Neither sign has a magnitude FLOOR: a
-    sub-threshold filter is counted, not refused, by :func:`_subaudible_filters`.
-
-    Only a boost is bounded by its role's declared band (ADR-0367). Every cut,
-    in band or not, is bounded to the evaluator's domain instead (#5795), and
-    where the speaker declares no band at all, ``branch_roles`` names its roles.
+    Only a boost is judged against its role's band (ADR-0367); outside it a
+    boost is advised (ADR-0472). ``refuse_below_band`` (the fit's judge) makes
+    the band's lower edge refuse a boost. The protection floor is
+    :func:`check_protection_floor`'s.
     """
-    prescription_class = "boost" if any(float(e["gain"]) > 0.0 for e in filters) else "cut"
-    if prescription_class == "boost" and not passbands:
-        refuse(
-            PASSBAND_UNAVAILABLE,
-            "this speaker's evidence declares no per-driver band, so there is "
-            "nothing a per-driver prescription could be checked against. The "
-            "bands come from --drivers <design draft JSON>'s confirmed "
-            "driver-safety profile — its own measurement_band_hz and "
-            "required_protection_filters",
-        )
+    advisories = [
+        _advise(FILTER_COUNT_EXCEEDED, {"role": role}, count, DRIVER_MAX_FILTERS_PER_ROLE, "filters")
+        for role, count in Counter(str(entry["role"]) for entry in filters).items()
+        if count > DRIVER_MAX_FILTERS_PER_ROLE
+    ]
     for position, entry in enumerate(filters):
         role = str(entry["role"])
         freq = float(entry["freq"])
         q = float(entry["q"])
         gain = float(entry["gain"])
         band = passbands.get(role)
-        if band is None:
-            if passbands:
-                refuse(
-                    ROLE_UNKNOWN,
-                    f"filter {position} names role {role!r}, which this speaker's "
-                    "evidence declares no band for; the roles it does declare are "
-                    f"{sorted(passbands)}",
-                    role=role,
-                    declared_roles=sorted(passbands),
-                )
-            if role not in branch_roles:
-                refuse(ROLE_UNKNOWN, "unknown speaker role", role=role,
-                        speaker_roles=sorted(branch_roles))
-        elif gain > 0.0 and _outside_band(band, freq):
-            lo, hi = band
-            refuse(
-                FILTER_OUTSIDE_PASSBAND,
-                f"filter {position} at {freq:.1f} Hz is outside the {role}'s own "
-                f"declared band {lo:.1f}-{hi:.1f} Hz",
-                role=role,
-                freq_hz=freq,
-                passband_hz=[lo, hi],
-            )
+        if band is None and role not in branch_roles:
+            refuse(ROLE_UNKNOWN, f"filter {position} names role {role!r}, which this speaker does not have",
+                   role=role, declared_roles=sorted(passbands), speaker_roles=sorted(branch_roles))
         # Past these edges the emitter refuses the corner, round-off at Q up to
         # EVALUABLE_Q_MAX rises above the 24-bit floor, and a boost's realized
         # peak outruns the f64 evaluator. See ADR-0374.
         if not EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} at {freq:g} Hz is outside "
-                f"{EVALUABLE_HZ_MIN:g}-{EVALUABLE_HZ_MAX:g} Hz, where this system "
-                "builds and evaluates it faithfully",
-                role=role,
-                freq_hz=freq,
-                evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX],
-            )
-        # The evaluator's own floor: below EVALUABLE_Q_MIN, `biquad_coeffs`
-        # silently clamps eff_q and the emitter spells the filter "q: 0.0000" —
-        # not a shape this system can realize, whatever the gain's sign.
-        if q < EVALUABLE_Q_MIN:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} q {q:g} is below {EVALUABLE_Q_MIN:g}: "
-                "spelled 'q: 0.0000' by the emitter and clamped by the "
-                "evaluator, not a shape this system can realize",
-            )
-        q_max = driver_max_q_for_gain(gain)
-        if q > q_max:
-            refuse(
-                FILTER_Q_OUT_OF_RANGE,
-                f"filter {position} Q {q:g} is past {q_max:g} for a "
-                f"{'boost' if gain > 0.0 else 'cut'}",
-                q=q,
-                q_max=q_max,
-            )
+            refuse(FILTER_MALFORMED, f"filter {position} at {freq:g} Hz is outside {EVALUABLE_HZ_MIN:g}-"
+                   f"{EVALUABLE_HZ_MAX:g} Hz, where this system builds and evaluates it faithfully",
+                   role=role, freq_hz=freq, evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX])
+        if not EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX:
+            refuse(FILTER_MALFORMED, f"filter {position} Q {q:g} is outside {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}",
+                   q=q, evaluable_q=[EVALUABLE_Q_MIN, EVALUABLE_Q_MAX])
         # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and `biquad_coeffs`
         # divides by it — an uncaught ZeroDivisionError at evaluation time.
         if gain / 40.0 > math.log10(float(np.finfo(np.float64).max)) or 10.0 ** (gain / 40.0) == 0.0:
@@ -780,7 +459,29 @@ def _check_bounds(
                 f"filter {position} gain {gain:g} dB exceeds finite 64-bit "
                 "arithmetic and cannot be evaluated or emitted",
             )
-    return prescription_class
+        if gain <= 0.0:
+            continue
+        if band is None:
+            refuse(
+                PASSBAND_UNAVAILABLE,
+                f"filter {position} boosts the {role}, for which this speaker's "
+                "evidence declares no band to check it against. The bands come "
+                "from --drivers <design draft JSON>'s confirmed driver-safety "
+                "profile — its own measurement_band_hz and "
+                "required_protection_filters",
+                role=role,
+            )
+        lo, hi = band
+        if refuse_below_band and freq < lo:
+            _refuse_below(position, entry, lo, band)
+        at = {"role": role, "filter": position, "freq_hz": freq}
+        if freq < lo:
+            advisories.append(_advise(BOOST_BELOW_PASSBAND, at, freq, lo, "Hz"))
+        if freq > hi:
+            advisories.append(_advise(BOOST_ABOVE_PASSBAND, at, freq, hi, "Hz"))
+        if q > DRIVER_MAX_BOOST_Q:
+            advisories.append(_advise(FILTER_Q_OUT_OF_RANGE, at, q, DRIVER_MAX_BOOST_Q, "Q"))
+    return ("boost" if any(float(e["gain"]) > 0.0 for e in filters) else "cut"), advisories
 
 
 #: How densely one role's band is sampled before the filter centres go in.
@@ -804,6 +505,63 @@ def _composed_grid(
             CHAIN_GRID_HZ, np.geomspace(lo, hi, _COMPOSED_GRID_POINTS),
         ]),
     )
+
+
+def _refuse_below(position: int, entry: Mapping[str, Any], limit: float,
+                  band: tuple[float, float] | None) -> NoReturn:
+    role, freq = str(entry["role"]), float(entry["freq"])
+    refuse(
+        FILTER_OUTSIDE_PASSBAND,
+        f"filter {position} boosts at {freq:.1f} Hz, below {limit:.1f} Hz, "
+        f"the lowest frequency the {role} takes a boost",
+        role=role, value=freq, limit=limit, unit="Hz",
+        **({} if band is None else {"passband_hz": list(band)}),
+    )
+
+
+def check_protection_floor(filters: Sequence[Mapping[str, Any]], floors: Mapping[str, float],
+                           passbands: DriverPassbands | None = None) -> None:
+    """The protection floor's two tests on boosts, in this order: a boost centred
+    below its role's floor is refused (ADR-0472), then the boosts' gain below the
+    floor ÷ 2^margin (ADR-0462, ADR-0473). ``floors`` is
+    :func:`driver_protection_floors_from_safety_profile`; ``passbands`` only add
+    the band to the first test's evidence. See ADR-0476.
+    """
+    for position, entry in enumerate(filters):
+        floor = floors.get(str(entry["role"]))
+        if float(entry["gain"]) > 0.0 and floor is not None and float(entry["freq"]) < floor:
+            _refuse_below(position, entry, floor, (passbands or {}).get(str(entry["role"])))
+    _check_gain_below_floor(filters, floors)
+
+
+def _check_gain_below_floor(filters: Sequence[Mapping[str, Any]], floors: Mapping[str, float]) -> None:
+    """Refuse boosts that lift a protected role above the limit below its declared floor ÷ 2^margin.
+
+    The limit frequency reads the declared floor, never a band (ADR-0462, ADR-0473).
+    Cuts do not count. Below the limit frequency a bell centred at or above it and a
+    high shelf only rise with frequency and a low shelf only falls, so the sum of each
+    one's gain at the limit (a low shelf's full gain; a bell centred below the limit,
+    its full gain) bounds the boosts' composed gain there, with no sampling grid.
+    """
+    for role, declared in sorted(floors.items()):
+        below_hz = octave_scaled(declared, -STOPBAND_GAIN_MARGIN_OCTAVES)
+        bound_db = 0.0
+        for entry in filters:
+            gain = float(entry["gain"])
+            if entry["role"] != role or gain <= 0.0:
+                continue
+            kind = str(entry["biquad_type"])
+            if kind == "Lowshelf" or (kind == "Peaking" and float(entry["freq"]) < below_hz):
+                bound_db += gain
+                continue
+            alone = [{k: v for k, v in entry.items() if k != "role"}]
+            bound_db += 20.0 * math.log10(abs(complex(chain_response(alone, np.array([below_hz]))[0])))
+        if bound_db > SIGNIFICANT_GAIN_DB:
+            refuse(GAIN_BELOW_PROTECTION_FLOOR,
+                   f"the {role}'s boosts may gain up to {bound_db:.2f} dB below {below_hz:.1f} Hz (its declared protection "
+                   f"floor moved down {STOPBAND_GAIN_MARGIN_OCTAVES:g} octave); there they "
+                   f"may gain at most {SIGNIFICANT_GAIN_DB:g} dB, and cuts do not count",
+                   role=role, value=bound_db, limit=SIGNIFICANT_GAIN_DB, unit="dB", below_hz=below_hz)
 
 
 def _check_composed(
@@ -839,21 +597,18 @@ def _check_displaced(
     prescribed cascade sits ABOVE the incumbent one in dB, the role that
     carried it)``, or ``(None, None, None)`` when the evidence carries no
     incumbent. ``filters`` is a TOTAL for every role it names, so an incumbent
-    filter a naming document does not repeat is deleted — a change
-    :func:`_check_composed` cannot see, and one that measured a 6.065 dB tilt
-    step (#2863).
+    filter a naming document does not repeat is deleted, a change
+    :func:`_check_composed` cannot see.
 
     It DISCLOSES and never refuses: dropping an incumbent cut adds nothing to
     the cascade the emitter charges, and a driver's protective corners are not
-    in this map at all — they are declared as ``required_protection_filters``
-    and enforced by ``graph_safety``, ``path_safety`` and
-    ``excitation_safety_plan``, so no document routed here can delete one.
+    in this map at all (they are ``required_protection_filters``, enforced by
+    ``graph_safety``, ``path_safety`` and ``excitation_safety_plan``).
 
     Measured against the INCUMBENT, which at authoring time is what the speaker
-    is playing rather than the fit this document will displace: the same
-    question asked one round apart. It is also a PER-BRANCH number — removing
-    an incumbent BOOST additionally releases the pre-split attenuation it was
-    charged, a whole-speaker step this does not report.
+    is playing. A PER-BRANCH number: removing an incumbent BOOST also releases
+    the pre-split attenuation it was charged, a whole-speaker step this does
+    not report.
     """
     if incumbent is None:
         return None, None, None
@@ -885,67 +640,22 @@ def _check_displaced(
     return displaced, worst_boost, worst_role
 
 
-def _check_classification(
-    filters: tuple[dict[str, Any], ...],
-    verdicts: Sequence[FeatureVerdict] | None,
-) -> tuple[tuple[ClassificationBasis, ...], int]:
-    """Which filters a banked verdict VOUCHES for, and how many it does not.
-
-    Returns ``(the vouching basis in filter order, the count of filters with no
-    vouching verdict)``. **It refuses nothing**
-    (``docs/measurement-loop-doctrine.md`` §2-§5): a vouch is a prediction
-    about whether a filter will help, and a prediction recommends while the
-    measurement decides. Refusing on it cost a role its incumbent shelf,
-    because nothing vouches for a filter the FIT ENGINE placed (#2863).
-
-    A verdict vouches when it is the NEAREST banked one to the filter's centre
-    and its classification matches the filter's sign. Vouched is not "will
-    help" and unvouched is not "will not" — a defect verdict says only that EQ
-    is not structurally the wrong tool.
-    """
-    if verdicts is None:
-        # No banked classification at all: nothing is vouched. Distinct from
-        # the ``None`` the caller carries for "nobody computed this".
-        return (), len(filters)
-    basis: list[ClassificationBasis] = []
-    unvouched = 0
-    for entry in filters:
-        freq = float(entry["freq"])
-        role = str(entry["role"])
-        matching = (
-            defect_boostable_at if float(entry["gain"]) > 0.0 else defect_cuttable_at
-        )
-        vouching, _nearest = matching(verdicts, freq)
-        if vouching is None:
-            unvouched += 1
-            continue
-        basis.append(
-            ClassificationBasis(filter_freq_hz=freq, role=role, verdict=vouching)
-        )
-    return tuple(basis), unvouched
-
-
-def _pre_registration(raw: Mapping[str, Any]) -> tuple[float | None, float | None]:
+def _declared_tilt(raw: Mapping[str, Any]) -> float | None:
     """Refused rather than dropped, for :func:`_parse_pinned_trim`'s reason: a
     value outside the bound was never written by this door."""
-    def declared(field: str, bound: float) -> float | None:
-        value = raw.get(field)
-        if value is None:
-            return None
-        number = finite_float(value)
-        if number is None or abs(number) > bound:
-            refuse(
-                DRIVER_EXPECTATION_MALFORMED,
-                f"{field} must be a finite number between {-bound:g} and "
-                f"{bound:g}, got {value!r}",
-                field=field, bound=bound,
-            )
-        return number
-
-    return (
-        declared(EXPECTED_DELTA_FIELD, EXPECTED_DELTA_BOUND_DB),
-        declared(DECLARED_TILT_FIELD, DECLARED_TILT_BOUND_DB_PER_OCTAVE),
-    )
+    value = raw.get(DECLARED_TILT_FIELD)
+    if value is None:
+        return None
+    number = finite_float(value)
+    bound = DECLARED_TILT_BOUND_DB_PER_OCTAVE
+    if number is None or abs(number) > bound:
+        refuse(
+            DRIVER_EXPECTATION_MALFORMED,
+            f"{DECLARED_TILT_FIELD} must be a finite number between {-bound:g} "
+            f"and {bound:g}, got {value!r}",
+            field=DECLARED_TILT_FIELD, bound=bound,
+        )
+    return number
 
 
 def _parse_pinned_trim(
@@ -997,8 +707,9 @@ def _parse_pinned_trim(
                 "and 0 dB: a per-driver trim attenuates, and the emitted graph "
                 "refuses a positive per-driver gain",
                 role=role,
-                pinned_trim_db=db,
-                floor_db=DRIVER_TRIM_MIN_DB,
+                value=db,
+                limit=0.0 if db > 0.0 else DRIVER_TRIM_MIN_DB,
+                unit="dB",
             )
         out[role] = db
     return tuple(sorted(out.items()))
@@ -1068,14 +779,17 @@ def read_driver_prescription(
     *,
     packet_fingerprint: Any,
     passbands_hz: DriverPassbands | None,
-    classifications: Sequence[FeatureVerdict] | None,
     incumbent_filters: Mapping[str, Sequence[Mapping[str, Any]]] | None,
     speaker_roles: Collection[str],
+    protection_floors_hz: Mapping[str, float],
 ) -> DriverPrescription | None:
     """Validate total role replacements for a speaker with ``speaker_roles``.
 
     Unnamed roles keep their incumbent filters; an empty filter list clears all
-    roles. Composition judges the program headroom the result spends (#5909).
+    roles. Composition judges the program headroom the result spends.
+    ``protection_floors_hz`` names the roles with a declared protective
+    high-pass (:func:`driver_protection_floors_from_safety_profile`); empty
+    means none declares one.
     """
     if raw is None:
         return None
@@ -1083,23 +797,23 @@ def read_driver_prescription(
         filters, pinned_trim_db, fingerprint, model, operator, rationale,
         rationale_dropped,
     ) = _parse_prescription(raw)
-    expected_delta_db, declared_tilt = _pre_registration(raw)
+    declared_tilt = _declared_tilt(raw)
 
     passbands = dict(passbands_hz or {})
-    prescription_class = _check_bounds(filters, passbands, speaker_roles)
+    prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles)
+    check_protection_floor(filters, protection_floors_hz, passbands)
     # A pin beside filters names one of their roles (_parse_pinned_trim), and
-    # _check_bounds has judged those.
+    # check_driver_bounds has judged those.
     for role, _ in pinned_trim_db:
         if not filters and role not in passbands and role not in speaker_roles:
             refuse(ROLE_UNKNOWN, "unknown speaker role", role=role,
                     speaker_roles=sorted(set(passbands) | set(speaker_roles)))
     composed_boost_db, composed_boost_role = _check_composed(filters, passbands)
-    basis, unvouched_filters = _check_classification(filters, classifications)
     displaced_filters, displaced_boost_db, displaced_boost_role = _check_displaced(
         filters, incumbent_filters, passbands
     )
 
-    prescription = DriverPrescription(
+    return DriverPrescription(
         filters=filters,
         pinned_trim_db=pinned_trim_db,
         prescription_class=prescription_class,
@@ -1110,25 +824,17 @@ def read_driver_prescription(
         passbands_hz=tuple(
             (role, lo, hi) for role, (lo, hi) in sorted(passbands.items())
         ),
-        classification_basis=basis,
-        unvouched_filters=unvouched_filters,
-        subaudible_filters=_subaudible_filters(filters),
         rationale_dropped_chars=rationale_dropped,
-        boosts_in_crossover_overlap=_boosts_in_crossover_overlap(
-            filters, passbands
-        ),
         cuts_outside_passband=_cuts_outside_passband(filters, passbands),
+        advisories=tuple(advisories),
         composed_boost_db=composed_boost_db,
         composed_boost_role=composed_boost_role,
-        max_spl_spend_bound_db=MAX_PROGRAM_HEADROOM_DB,
         displaced_filters=displaced_filters,
         displaced_boost_db=displaced_boost_db,
         displaced_boost_role=displaced_boost_role,
         rationale=rationale,
-        expected_delta_db=expected_delta_db,
         declared_tilt_db_per_octave=declared_tilt,
     )
-    return prescription
 
 
 def driver_prescription_to_candidate_fields(
@@ -1143,14 +849,10 @@ def driver_prescription_to_candidate_fields(
     value stamped on afterwards is refused as ``candidate_tampered``.
 
     Named roles replace those roles' filters; unnamed roles keep their fitted
-    ones. An explicitly empty filter list clears every role's chain.
-
-    The per-role value carries ``filters`` and ``prescribed_by`` and nothing
-    that would claim to be a FIT: a prescription has no fit band, residual or
-    reason to report, and emitting those zeroed would bank a fit-quality claim
-    nothing measured. The one exception is :data:`MIC_TIER_FIELD`, carried
-    forward from the replaced entry — it names the MICROPHONE that measured the
-    round, not this correction (#2649).
+    ones. An explicitly empty filter list clears every role's chain. The
+    per-role value carries ``filters`` and no fit-quality claim, except
+    :data:`MIC_TIER_FIELD`, carried forward from the replaced entry: it names
+    the MICROPHONE that measured the round.
 
     ``{}`` for a ``None`` prescription, whatever ``fitted`` holds.
     """
@@ -1165,24 +867,9 @@ def driver_prescription_to_candidate_fields(
         if isinstance(role, str) and role.strip()
     }
     pinned_roles = {role for role, _db in prescription.pinned_trim_db}
-    pre_registration = {
-        key: value
-        for key, value in (
-            (EXPECTED_DELTA_FIELD, prescription.expected_delta_db),
-            (DECLARED_TILT_FIELD, prescription.declared_tilt_db_per_octave),
-        )
-        if value is not None
-    }
     for role in prescription.roles:
         entry: dict[str, Any] = {
             "filters": [dict(f) for f in prescription.filters_for(role)],
-            "prescribed_by": {
-                "model": prescription.prescriber_model,
-                "operator": prescription.prescriber_operator,
-                PACKET_FINGERPRINT_FIELD: prescription.packet_fingerprint,
-                # Omitted, never null: a null here reads as a predicted zero.
-                **pre_registration,
-            },
         }
         # The BIT, never the number: the pinned value is the candidate's own
         # ``role_attenuations_db`` entry once ``compose_candidate`` folds it, and
@@ -1198,10 +885,6 @@ def driver_prescription_to_candidate_fields(
         merged[role] = entry
     return {field: merged}
 
-
-# --------------------------------------------------------------------------- #
-# the response format — ONE owner, two consumers
-# --------------------------------------------------------------------------- #
 
 
 def driver_prescription_response_format() -> dict[str, Any]:
@@ -1243,21 +926,12 @@ def driver_prescription_response_format() -> dict[str, Any]:
             "prescriber": {"model": "optional author", "operator": "optional operator"},
             "pinned_trim_db": (
                 "{<role>: <dB, between "
-                f"{DRIVER_TRIM_MIN_DB} and 0>}} — pin that driver's LEVEL "
-                "instead of letting this round re-solve it. Only for a role "
-                "whose chain you replace or clear; filters: [] clears every "
-                "role's chain and admits trim pins. Use it when the chain you are "
-                "prescribing was shaped against a level this round will not "
-                "re-derive: the trim is re-solved every round from a "
-                "level-match datum, so a chain carried over from another round "
-                "otherwise rides a level it was not shaped against. A trim you "
-                "name is CARRIED, never re-solved, and it is never a "
-                "measurement of this round"
-            ),
-            EXPECTED_DELTA_FIELD: (
-                "PRE-REGISTER the move you expect in the pooled per-role RMS "
-                "deviation: dB, negative for "
-                f"flatter, at most {EXPECTED_DELTA_BOUND_DB:g}. It gates nothing"
+                f"{DRIVER_TRIM_MIN_DB} and 0>}} — set that driver's LEVEL. "
+                "Only for a role whose chain you replace or clear; filters: [] "
+                "clears every role's chain and admits trim pins. A trim changes "
+                "only by your pin: without one the role keeps the base's trim. "
+                "A trim you name is CARRIED, and it is never a measurement of "
+                "this round"
             ),
             DECLARED_TILT_FIELD: (
                 "the voicing tilt you are DECLARING: dB/octave, negative for "
@@ -1278,10 +952,17 @@ def driver_prescription_response_format() -> dict[str, Any]:
             "for every role you name, prescribe the WHOLE per-driver "
             "correction that branch should carry, not a delta. A role you do "
             "not name is not changed. An empty filters list clears every role's "
-            "chain; named trim pins still apply and other trims stay at the base"
+            "chain; named trim pins still apply and other trims stay at the base. "
+            "Keeping what a branch already carries means listing it again: read "
+            "the packet's incumbent.linearization block and repeat what you mean "
+            "to keep. The receipt's displaced_filters counts the incumbent "
+            "filters the named roles replace, and displaced_boost_db is the worst "
+            "amount the new cascade sits above the old one; a disclosure, never "
+            "a refusal"
         ),
         "bounds": {
-            "max_filters_per_role": DRIVER_MAX_FILTERS_PER_ROLE,
+            "freq_hz": [EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX],
+            "q_range": [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX],
             # The EMITTER's set, so the contract a prescriber reads and the
             # graph it will be built into name the same filters.
             "biquad_types": sorted(LINEARIZATION_BIQUAD_TYPES),
@@ -1290,38 +971,34 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "after a Lowshelf lead. Anywhere else the emitter cannot name "
                 "the filter and the document is refused. Peaking sits anywhere"
             ),
-            "q_max_boost": DRIVER_MAX_BOOST_Q,
             "cuts_are_free": (
                 "a cut (gain <= 0) carries no depth ceiling and no composed "
                 "ceiling: it only removes level and cannot clip at any "
                 "depth, and the round's own measured verify with "
-                "auto-restore is the net. Its Q must sit in "
-                f"[{EVALUABLE_Q_MIN:g}, {EVALUABLE_Q_MAX:g}] (ADR-0207) — "
-                "not a policy ceiling but the range this system's evaluator "
-                "and emitter realize faithfully. What a cut spends is one "
-                "of max_filters_per_role's slots"
+                "auto-restore is the net. Its Q must sit in q_range "
+                "(ADR-0207) — not a policy ceiling but the range this "
+                "system's evaluator and emitter realize faithfully"
             ),
             "boost_headroom": "Per-role bounds.boost_headroom in the speaker contract",
-            "subaudible_below_db": DRIVER_MIN_CUT_DB,
-            "a_shallower_filter_discloses_and_is_admitted": (
-                "there is no magnitude FLOOR on either sign. A filter under "
-                "subaudible_below_db is ADMITTED and counted onto "
-                "prescription.subaudible_filters, never refused: that number is "
-                "the deterministic fit engine's own cosmetic floor, a heuristic "
-                "about audibility rather than a measurement of this speaker, so "
-                "prescribe a deliberate sub-floor probe if that is the "
-                "experiment you want. What it costs is one of "
-                "max_filters_per_role's slots, which is the scarce thing"
-            ),
             "freq_must_be_inside": (
-                "for a BOOST, the named role's own band in the packet's drivers "
-                "block — the driver's published response range, floored by any "
-                "protective high-pass it declares and capped by any protective "
-                "low-pass. A cut outside that band, or on a speaker that "
-                "declares none, is admitted and counted onto "
-                "prescription.cuts_outside_passband (ADR-0367). Every filter, "
-                f"cut or boost, must sit within {EVALUABLE_HZ_MIN:g}-"
-                f"{EVALUABLE_HZ_MAX:g} Hz (ADR-0374)"
+                "a BOOST centred below its role's boost_floor_hz (a declared "
+                "protective high-pass) is refused; outside its passbands_hz "
+                "(the published range, narrowed by declared protection) it is "
+                "advised; on a role with no band it is refused. A cut outside "
+                "the band is counted onto prescription.cuts_outside_passband "
+                "(ADR-0367). Every filter sits within freq_hz (ADR-0374)"
+            ),
+            "boost_gain_below_protection_floor": (
+                "for a role with a declared protective high-pass, its boosts "
+                f"together may gain at most {SIGNIFICANT_GAIN_DB:g} dB anywhere "
+                f"below its declared protection floor moved down {STOPBAND_GAIN_MARGIN_OCTAVES:g} "
+                "octave, judged as each bell and high shelf's gain there plus "
+                "each low shelf's full gain (ADR-0462). A wide boost near the "
+                "floor lifts the range below it: narrow the bell or lower its gain"
+            ),
+            "cuts_do_not_cancel_a_boost_below_the_floor": (
+                "cuts do not count in that sum: a cut cannot make room for a "
+                "boost below the protection floor"
             ),
             "composed_cap_is_evaluated": (
                 "the composed cap is checked per role on the evaluated biquad "
@@ -1336,6 +1013,18 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "skirts, which the 2026-08-19 round measured as damage there"
             ),
         },
+        "advisory_thresholds": {
+            "max_filters_per_role": DRIVER_MAX_FILTERS_PER_ROLE,
+            "q_max_boost": DRIVER_MAX_BOOST_Q,
+            "boost_above_passband": "the upper edge of the named role's own band",
+            "boost_below_passband": "the lower edge of the named role's own band",
+        },
+        "advisories": (
+            "a choice past an advisory threshold is accepted; the section "
+            "receipt lists it under advisories as {code, section, at, value, "
+            "limit, unit}"
+        ),
+        "advisory_codes": sorted(DRIVER_ADVISORY_CODES),
         "boosts": {
             "note": (
                 "a positive gain is admitted, and it costs the household "
@@ -1346,19 +1035,16 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "at a lower volume setting. Boost only where the evidence says "
                 "the driver has a real dip, and only as deep as the dip"
             ),
-            "eligible_classification": DEFECT_BOOSTABLE,
             "a_boost_owes_nothing_a_cut_does_not": (
-                "both signs use the same shape checks and are disclosed by "
-                "the same classification_bar. What differs is the COST: a cut "
-                "spends a filter slot, a boost also spends maximum SPL, up to "
-                "max_spl_spend_bound_db — which is also why a boost is the one "
-                "sign that keeps a WIDTH ceiling (q_max_boost) and must sit "
-                "inside its role's declared band. Boost no deeper "
-                "than the dip the verdict measured (its depth_db is in the "
-                "packet) — nothing refuses a deeper one, and nothing makes it "
-                "work either"
+                "both signs use the same shape checks. What differs is the "
+                "COST: a boost spends maximum SPL, up to the speaker contract's "
+                "boost_headroom_rule — which is also why a boost is the one "
+                "sign advised past a WIDTH (q_max_boost) and bounded by its "
+                "role's declared protection floor. "
+                "Boost no deeper than the dip the verdict measured (its "
+                "depth_db is in the packet) — nothing refuses a deeper one, "
+                "and nothing makes it work either"
             ),
-            "max_spl_spend_bound_db": MAX_PROGRAM_HEADROOM_DB,
             "spend_is_a_step_function": (
                 "a branch that stays at or under unity is charged NOTHING. The "
                 "first admissible boost in a band the branch already runs at "
@@ -1367,76 +1053,7 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "1 dB. A boost buried in that branch's own crossover stopband "
                 "reaches nothing and is charged nothing"
             ),
-            "at_the_crossover_knee_it_discloses": (
-                "a boost sitting where two drivers' declared bands OVERLAP is "
-                "COUNTED, not refused: both radiate there, so a per-driver "
-                "boost moves the summed response the crossover stage owns. The "
-                "count comes back as prescription.boosts_in_crossover_overlap "
-                "— weigh it, and correct the handoff if it matters. What the "
-                "boost SPENDS is bounded by the caps above either way"
-            ),
-            "refusals": sorted({
-                FILTER_Q_OUT_OF_RANGE,
-                FILTER_OUTSIDE_PASSBAND,
-                PASSBAND_UNAVAILABLE,
-            }),
-        },
-        "classification_bar": {
-            "it_discloses_and_never_refuses": (
-                "this is EVIDENCE, not a gate. Every filter is checked against "
-                "feature_classification.verdicts[] — never the lab_rows[] "
-                "working beside it — and the count that no banked verdict "
-                "vouches for comes back as prescription.unvouched_filters, on "
-                "the judged document. Nothing about it "
-                "refuses: what a filter costs is bounded by the caps above, and "
-                "whether it HELPS is what the next round measures"
-            ),
-            "what_a_vouch_means": (
-                "the nearest banked verdict to your centre frequency types the "
-                "feature as a minimum-phase, speaker-own defect of your "
-                "filter's sign. Unvouched means the nearest verdict disagrees "
-                "with your sign, or is an interference null / room arrival / "
-                "unresolved feature, or there is no verdict there at all — a "
-                "cut aimed at a cancellation lowers the direct sound and the "
-                "delayed copy together, a boost aimed at one feeds it, and a "
-                "room arrival is not the speaker's to correct. Those are the "
-                "reasons an unvouched filter usually measures worse, which is "
-                "why the count is on the judged document"
-            ),
-            # Per SIGN, and a pair rather than one key, so a reader walking the
-            # keys cannot conclude a boost has no bar to satisfy.
-            "eligible_classification_for_a_cut": DEFECT_CUTTABLE,
-            "eligible_classification_for_a_boost": DEFECT_BOOSTABLE,
-            "the_sign_must_match_the_feature": (
-                f"{DEFECT_CUTTABLE!r} admits a CUT and {DEFECT_BOOSTABLE!r} "
-                "admits a BOOST; neither admits the other, because cutting a "
-                "dip deepens it and boosting a peak grows it. Classified "
-                "features can sit closer together than the match tolerance "
-                "below — on the 2026-08-19 record two peak/dip pairs are 0.14 "
-                "and 0.16 octaves apart — so the NEAREST verdict to your centre "
-                "frequency is the one that decides, and a peak nearby cannot "
-                "vouch for a filter sitting on a dip or the reverse"
-            ),
-            "match_tolerance_octaves": VERDICT_MATCH_TOLERANCE_OCTAVES,
-            "necessary_not_sufficient": (
-                "a defect verdict says EQ is not structurally BARRED. It does "
-                "not say EQ will help — every EQ candidate played on 2026-08-19 "
-                "measured worse against the frozen reference. The round that "
-                "follows is what answers that, by measuring"
-            ),
-            "if_evidence_is_missing": (
-                "every filter comes back unvouched and the document is still "
-                "admitted. Classify the features if you want the evidence; "
-                "propose without it if you would rather let the round decide"
-            ),
-            "repeating_an_incumbent_filter_is_the_common_case": (
-                "a document is a TOTAL for every role it names, so keeping "
-                "what a branch already carries means listing it again. Those "
-                "filters were placed by the fit engine and usually have no "
-                "verdict of their own, so they come back unvouched — which is "
-                "a disclosure, not an obstacle. Read the packet's "
-                "incumbent.linearization block and repeat what you mean to keep"
-            ),
+            "refusals": sorted({FILTER_OUTSIDE_PASSBAND, PASSBAND_UNAVAILABLE, GAIN_BELOW_PROTECTION_FLOOR}),
         },
         "refusal_reasons": sorted(DRIVER_PRESCRIPTION_REFUSAL_REASONS),
         "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),

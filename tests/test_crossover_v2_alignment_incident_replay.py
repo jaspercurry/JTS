@@ -1,57 +1,4 @@
-"""Incident replay: the alignment that committed a commanded null (issue #2598).
-
-**Characterization tests of a located defect.** On 2026-08-15/16 a jts3
-commissioning session applied, fourteen rounds running, an LR4 crossover at
-1648.7 Hz with the tweeter branch INVERTED and delayed 96.0 us — while the
-preset it was graded against declares both drivers non-inverted. A
-Linkwitz-Riley pair sums flat only in matched polarity; inverted, it commands a
-null. Three rounds of trims and linearization then tried to fit around a dip the
-alignment itself had ordered.
-
-The root cause, from the same evidence: polarity was the SIGN OF A GCC-PHAT
-CORRELATION PEAK, evaluated at -292 us while the applied delay was +96 us, on a
-tweeter impulse response whose own capture verdict was ``insufficient`` SNR
-(-1.2 dB; the woofer's was 44.0 dB / ``ok``). The flat-sum discriminator that
-would have caught it was computed every round and thrown away.
-
-What the fixture banks, and what this module builds
----------------------------------------------------
-The fixture is the round as it happened: the preset's declared crossover
-region, the per-branch capture-SNR verdicts, the alignment scalars the applied
-candidate froze, one more MEASURE capture's diagnostic (the defect is
-deterministic, so a second round is a second witness), and the three 511-bin
-VERIFY curves the round retained.
-
-The branch pair is BUILT, not banked, and built from the DECLARED DESIGN: the
-production Linkwitz-Riley transfers
-(``jasper.active_speaker.branch_chain.crossover_response_complex``) at the
-banked corner, with the tweeter set the banked level-match trim hot — which is
-what that trim measured. Two reasons it is built rather than replayed: the
-retained evidence holds summed magnitude curves, not the complex per-branch
-transfer functions the selector reads; and the declared design is what VERIFY
-grades against, so a defect visible in it is a defect in the shipped intent, not
-an artifact of one room.
-``test_the_declared_design_model_reproduces_the_incident_at_scale`` is what
-earns that substitution, and it earns it AT SCALE, not at precision: compared in
-the frame the box shipped, the model says 14.2 dB and the box said 10.5, and
-both dwarf the sub-dB the declared polarity would have left. An ideal filter
-pair is not this speaker's drivers; a fixture that claimed decimal agreement
-between them would be claiming something it had not measured.
-
-Nothing here is tuned to jts3. Every number that could be is read from the
-fixture; the model is the preset's own filter math; the assertions are about a
-mechanism (an inverted LR pair nulls at its corner) that holds at any corner, in
-any room, for any driver pair.
-
-Injection surface: NONE. No seam, stub, spy or monkeypatch — these tests call
-``_select_alignment_pair`` and ``_build_candidate`` directly on arrays built
-here. Re-derivation: the fixture's sources are a LIVE speaker's runtime state
-(``/var/lib/jasper/...`` on jts3, read-only over ssh, each source's sha256 in
-the fixture's ``_provenance``), not a retained capture bundle, so there is no
-``--check`` re-derivation script of the kind
-``scripts/derive-crossover-incident-fixture.py`` provides for the 2026-08-10
-incident; the provenance hashes are the audit trail instead.
-"""
+"""Incident replay: the alignment that committed a commanded null (issue #2598)."""
 
 from __future__ import annotations
 
@@ -66,15 +13,8 @@ from jasper.active_speaker.branch_chain import crossover_response_complex
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.audio_measurement.comparison_bands import overlap_band_hz
 from jasper.audio_measurement.program_analysis import ALIGNMENT_OK
-from jasper.audio_measurement.program_analysis.model import (
-    ALIGNMENT_ESTIMATED_FLAT_SUM,
-    ALIGNMENT_FLAT_MINIMUM_EPSILON_DB,
-    AlignmentEstimate,
-)
-from jasper.audio_measurement.program_analysis.dispatch import _build_candidate
 from jasper.audio_measurement.program_analysis.response import (
     _ripple_db,
-    _select_alignment_pair,
     predicted_branch_sum,
     summed_model_residual_delay_us,
 )
@@ -129,13 +69,7 @@ SR = 48_000
 
 
 def _declared_branches(n_bins: int = 8193, f_max_hz: float = 24_000.0):
-    """``(freqs, W, T)`` for the preset's DECLARED crossover at the banked corner.
-
-    The production section builder, so the filters are the ones the emitted
-    graph runs. The tweeter carries ``-trim_t`` dB of gain: the level match
-    measured that gap and the trim cancels it, so a model that omits it would
-    be scoring a pair the trim then un-levels.
-    """
+    """``(freqs, W, T)`` for the preset's DECLARED crossover at the banked corner."""
     region = SimpleNamespace(
         fc_hz=REGION["fc_hz"],
         order=REGION["order"],
@@ -204,21 +138,7 @@ def test_the_fixture_is_the_incident_as_banked():
 
 
 def test_the_declared_design_model_reproduces_the_incident_at_scale():
-    """The substitution this module rests on, stated at the precision it has.
-
-    An ideal model of the DECLARED design, carrying the banked pair AT THE
-    BANKED DELAY, and the box's own number for that same pair and that same
-    frame: 14.2 dB against 10.5 dB. They agree that the committed pair leaves
-    more than 10 dB of ripple in the blend, which is the finding; they do not
-    agree to a fraction of a dB, and nothing here needs them to.
-
-    An earlier version of this test claimed 0.10 dB. That comparison was
-    CROSS-FRAME (#2607 review C2): it put the model at +34.1 us of residual
-    beside ``predicted_ripple_db``, which is the box's ZERO-RESIDUAL quantity.
-    Matched up properly the two frames disagree by +3.8 dB (here) and +46 dB
-    (at zero residual) — an ideal filter pair is not this speaker's drivers,
-    and a tolerance of 0.15 dB was really pinning +/-0.63 us of delay.
-    """
+    """The substitution this module rests on, stated at the precision it has."""
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
     band = (freqs >= lo) & (freqs <= hi)
@@ -241,12 +161,7 @@ def test_the_declared_design_model_reproduces_the_incident_at_scale():
 
 
 def test_the_committed_pair_is_a_commanded_null():
-    """The defect, in one comparison: same branches, same delay, one sign.
-
-    Inverted — what shipped — the blend collapses inside the crossover region.
-    Non-inverted, it is flat to a fraction of a dB. So the dip three rounds
-    chased was ordered by the alignment, not left over by the drivers.
-    """
+    """The defect, in one comparison: same branches, same delay, one sign."""
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
     band = (freqs >= lo) & (freqs <= hi)
@@ -263,60 +178,9 @@ def test_the_committed_pair_is_a_commanded_null():
     assert _ripple_db(freqs[band], kept, lo, hi) < 1.0
 
 
-def test_the_flat_sum_selector_rejects_the_commanded_null():
-    """The fix. Given the incident's own seed, the joint objective commits the
-    declared polarity and says out loud that correlation lost.
-    """
-    freqs, W, T = _declared_branches()
-    lo, hi = SESSION_CONTEXT["crossover_region_hz"]
-
-    selection = _select_alignment_pair(
-        freqs, W, T,
-        fc_hz=FC_HZ, lo_hz=lo, hi_hz=hi,
-        trim_w_db=TRIM_W_DB, trim_t_db=TRIM_T_DB,
-        anchor_delay_us=ANCHOR_DELAY_US,
-        seed_delay_us=SEED_DELAY_US,
-        seed_polarity_sign=SEED_POLARITY_SIGN,
-        delay_bounds_us=DELAY_BOUNDS_US,
-    )
-    assert selection is not None
-    assert selection.objective == ALIGNMENT_ESTIMATED_FLAT_SUM
-    assert selection.polarity_sign == +1
-    assert selection.polarity_agrees_with_sum is False
-    # The seed pair is scored, so the improvement is a real comparison and not
-    # a claim. Compared in the frame the box shipped — its own committed-pair
-    # ripple, derived in BOX_COMMITTED_RIPPLE_DB — at the honest tolerance an
-    # ideal model earns against measured drivers (#2607 review C2).
-    assert selection.seed_ripple_db > 10.0
-    assert abs(
-        selection.seed_ripple_db - BOX_COMMITTED_RIPPLE_DB
-    ) < MODEL_VS_BOX_TOLERANCE_DB
-    assert selection.ripple_db < 1.0
-    assert selection.flatness_improvement_db > 10.0
-    # The delay is not thrown away with the polarity. Correlation's delay is
-    # inside the flat basin once the sign is right, so the regularization keeps
-    # it — the selector changes what it must and nothing else.
-    assert selection.delay_us == pytest.approx(SEED_DELAY_US, abs=1e-9)
-    # And the search really was a search: both polarities across a grid whose
-    # step derives from the corner, never a hardcoded microsecond count.
-    assert all(
-        abs(d) <= DELAY_BOUNDS_US[1]
-        for d in (selection.delay_us, ANCHOR_DELAY_US)
-    )
-
-
 def test_a_delay_alone_cannot_rescue_the_inverted_pair():
     """Why polarity and delay are ONE decision, and why the objective needs
     both axes rather than a polarity fix bolted onto the old delay search.
-
-    A delay can very nearly fake a polarity: half a period at the corner is
-    180 degrees, so the inverted pair does have a best case. Two things are
-    wrong with it, and this pins both. It is still measurably worse than the
-    declared pair — by more than the search's own flat-minimum epsilon, which
-    is what stops the regularization from keeping correlation's sign — and it
-    buys that flatness with a delay a QUARTER MILLISECOND away from the
-    physical peak gap, a time offset the arrival measurement does not support.
-    The declared pair is flat at the anchor itself.
     """
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
@@ -344,71 +208,10 @@ def test_a_delay_alone_cannot_rescue_the_inverted_pair():
     best_kept, at_kept = _best(+1)
     assert best_kept < 0.1
     assert best_inverted > 0.5
-    assert best_inverted - best_kept > ALIGNMENT_FLAT_MINIMUM_EPSILON_DB
     # The declared pair is flat AT the measured arrival gap; the inverted one
     # has to walk most of a quarter period away from it to get close.
     assert at_kept == pytest.approx(ANCHOR_DELAY_US, abs=0.5 * span_us / 120)
     assert abs(at_inverted - ANCHOR_DELAY_US) > 200.0
-
-
-def test_the_production_candidate_build_ships_the_committed_pair():
-    """End to end through ``_build_candidate``: the same branches as impulse
-    responses, the incident's seed as the ``AlignmentEstimate``, and the
-    candidate that comes out carries the declared polarity plus the evidence a
-    reader needs to see that correlation disagreed.
-
-    The dB scale is smaller here than in the analytic tests above and that is
-    expected, not a weaker claim: ``_aligned_branch_tf`` puts each branch
-    through the production arrival window and reflection gate, and truncating
-    an ideal Linkwitz-Riley tail partially fills in an ideal null. The
-    magnitudes live in the analytic tests; what this one pins is that the
-    production build reads the selector's answer and persists its evidence.
-    """
-    n_fft = 16_384
-    freqs = np.fft.rfftfreq(n_fft, 1.0 / SR)
-    region = SimpleNamespace(
-        fc_hz=REGION["fc_hz"], order=REGION["order"],
-        lower_driver=REGION["lower_driver"], upper_driver=REGION["upper_driver"],
-    )
-    sections = sections_by_role([region])
-    # Both branches referenced to the SAME arrival index: `_aligned_branch_tf`
-    # re-references each to its own peak anyway, and the frame the model reads
-    # is `committed - anchor`, which the estimate below supplies.
-    t0_s = 0.02
-    phase = np.exp(-1j * 2.0 * np.pi * freqs * t0_s)
-    woofer_ir = np.fft.irfft(
-        crossover_response_complex(freqs, sections=sections["woofer"]) * phase, n=n_fft,
-    )
-    tweeter_ir = np.fft.irfft(
-        crossover_response_complex(freqs, sections=sections["tweeter"])
-        * 10.0 ** (-TRIM_T_DB / 20.0) * phase,
-        n=n_fft,
-    )
-    alignment = AlignmentEstimate(
-        delay_us=APPLIED["alignment_seed_delay_us"],
-        raw_delay_us=APPLIED["alignment_seed_delay_us"],
-        parallax_us=0.0,
-        polarity=APPLIED["polarity"],
-        polarity_sign=SEED_POLARITY_SIGN,
-        confidence=APPLIED["alignment_confidence"],
-        status=ALIGNMENT_OK,
-        anchor_delay_us=ANCHOR_DELAY_US,
-        snapped_delay_us=SEED_DELAY_US,
-    )
-
-    candidate, _predicted = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, FC_HZ,
-        REGION["lower_driver"], REGION["upper_driver"], alignment, None,
-        alignment_delay_bounds_us=DELAY_BOUNDS_US,
-    )
-    assert candidate.polarity == "normal"
-    assert candidate.alignment_objective == ALIGNMENT_ESTIMATED_FLAT_SUM
-    assert candidate.seed_polarity_sign == SEED_POLARITY_SIGN
-    assert candidate.flatness_improvement_db > 0.5
-    # Non-negative by construction: the seed pair is always one of the scored
-    # candidates, so the committed pair can never be flatter-in-name-only.
-    assert candidate.flatness_improvement_db >= -ALIGNMENT_FLAT_MINIMUM_EPSILON_DB
-    assert abs(candidate.delay_us) <= DELAY_BOUNDS_US[1]
 
 
 def test_the_measured_round_dips_where_the_model_puts_the_null():

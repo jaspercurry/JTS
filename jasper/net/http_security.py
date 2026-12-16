@@ -2,14 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Small HTTP guardrails for JTS' LAN-local management surfaces.
+"""Small HTTP guardrails for the LAN-local management surfaces.
 
-JTS intentionally runs on a trusted household LAN, but browsers make
-"LAN-only" less crisp than it sounds: a hostile public web page can try
-to POST to private IPs, and DNS rebinding can put a private service
-behind an attacker-controlled Host header. These helpers keep the
-management endpoints ergonomic for curl, dials, and local dashboards
-while rejecting the browser shapes that should never reach a speaker.
+"LAN-only" is not a browser boundary: a hostile public page can POST to a
+private IP, and DNS rebinding can put a speaker behind an attacker's Host
+header. These helpers reject those browser shapes and stay easy for curl,
+dials and local dashboards.
 """
 from __future__ import annotations
 
@@ -18,6 +16,9 @@ import os
 import socket
 import urllib.parse
 from collections.abc import Callable, Mapping, Set as AbstractSet
+from email.message import Message
+
+HeadersLike = Mapping[str, str] | Message
 
 
 DEFAULT_MANAGEMENT_HOSTNAME = "jts.local"
@@ -30,7 +31,7 @@ _RFC1918_IPV4_NETWORKS = (
 _ULA_IPV6_NETWORK = ipaddress.ip_network("fc00::/7")
 
 
-def _header(headers: Mapping[str, str], name: str) -> str:
+def _header(headers: HeadersLike, name: str) -> str:
     value = headers.get(name)
     if value is not None:
         return str(value)
@@ -181,13 +182,28 @@ def is_loopback_name(host: str) -> bool:
     return bool(ip and ip.is_loopback)
 
 
-def _same_request_origin(request_host: str, origin_host: str) -> bool:
-    if request_host == origin_host:
-        return True
-    return is_loopback_name(request_host) and is_loopback_name(origin_host)
+def _same_request_origin(raw_host: str, origin: str) -> bool:
+    """Same host and same port. A Host with no port (nginx forwards `$host`)
+    matches an Origin on its scheme's default port; two explicit ports must
+    be equal. See ADR-0451."""
+    request_host, origin_host = normalize_host(raw_host), _origin_host(origin)
+    if request_host != origin_host and not (
+        is_loopback_name(request_host) and is_loopback_name(origin_host or "")
+    ):
+        return False
+    raw = raw_host.strip()
+    tail = raw.rpartition("]")[2] if raw.startswith("[") else raw
+    host_port = tail.rpartition(":")[2] if tail.count(":") == 1 else ""
+    parsed = urllib.parse.urlparse(origin.strip())
+    default = 443 if parsed.scheme == "https" else 80
+    try:
+        origin_port = parsed.port or default
+    except ValueError:
+        return False
+    return host_port == str(origin_port) if host_port else origin_port == default
 
 
-def _fetch_metadata_allowed(headers: Mapping[str, str]) -> tuple[bool, str]:
+def _fetch_metadata_allowed(headers: HeadersLike) -> tuple[bool, str]:
     fetch_site = _header(headers, "Sec-Fetch-Site").strip().lower()
     if fetch_site == "cross-site":
         return False, "cross_site_request"
@@ -195,7 +211,7 @@ def _fetch_metadata_allowed(headers: Mapping[str, str]) -> tuple[bool, str]:
 
 
 def management_read_allowed(
-    headers: Mapping[str, str],
+    headers: HeadersLike,
     *,
     configured_hostname: str | None = None,
     extra_hosts: Callable[[], AbstractSet[str]] = frozenset,
@@ -212,7 +228,7 @@ def management_read_allowed(
 
 
 def mutating_request_allowed(
-    headers: Mapping[str, str],
+    headers: HeadersLike,
     *,
     configured_hostname: str | None = None,
     extra_hosts: Callable[[], AbstractSet[str]] = frozenset,
@@ -249,6 +265,6 @@ def mutating_request_allowed(
         extra_hosts=extra_hosts,
     ):
         return False, "origin_not_allowed"
-    if request_host and not _same_request_origin(request_host, origin_host):
+    if request_host and not _same_request_origin(_header(headers, "Host"), origin):
         return False, "origin_host_mismatch"
     return True, "ok"

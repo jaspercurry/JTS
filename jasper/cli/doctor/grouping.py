@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-doctor checks — grouping domain."""
+"""jasper-doctor checks — grouping domain. Off (the default) reports one
+``skipped`` row through :func:`grouping_gate`; only the checks in its
+``runs_when_off`` still run, because they find leftovers on a solo box."""
 from __future__ import annotations
 
 import errno
@@ -11,19 +13,25 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from jasper.platform.env_file import parse_env_mapping
-from jasper.platform.env_load import parse_bool_value
+from jasper.platform.env_load import GROUPING_ENV_FILE, parse_bool_value, read_env_file_state
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
+from ...multiroom.reconcile_plan import SNAPCLIENT_UNIT, SNAPSERVER_UNIT
 from ._evidence import evidence
-from ._registry import doctor_check
+from ._registry import GateVerdict, doctor_check, doctor_module_gate
 from ._shared import (
     CheckResult,
     parse_systemd_environment,
     run,
 )
 
+if TYPE_CHECKING:
+    from ...grouping.config import GroupingConfig
+
 REASON_GROUPING_OFF = "grouping_off"
+REASON_GROUPING_STATE_UNREADABLE = "grouping_state_unreadable"
 REASON_NOT_APPLICABLE = "not_applicable"
 
 REASON_CONFIG_INVALID = "config_invalid"
@@ -54,7 +62,6 @@ REASON_CHANNEL_PICK_TOPOLOGY_UNKNOWN = "channel_pick_topology_unknown"
 REASON_CHANNEL_PICK_LANE_MISSING = "channel_pick_lane_missing"
 REASON_CHANNEL_PICK_ENV_UNREADABLE = "channel_pick_env_unreadable"
 REASON_CHANNEL_PICK_ACTIVE_ENDPOINT_LANE_ARMED = "channel_pick_active_endpoint_lane_armed"
-REASON_CHANNEL_PICK_PERIOD_MISMATCH = "channel_pick_period_mismatch"
 REASON_CHANNEL_PICK_FLAT_OUTPUT_DENIED = "channel_pick_flat_output_denied"
 REASON_CHANNEL_PICK_DRIFT = "channel_pick_drift"
 
@@ -77,6 +84,26 @@ REASON_CROSSOVER_UNIT_MISSING = "crossover_unit_missing"
 REASON_CROSSOVER_UNIT_UNVERIFIED = "crossover_unit_unverified"
 REASON_CROSSOVER_UNIT_INVALID = "crossover_unit_invalid"
 
+
+@doctor_module_gate(
+    runs_when_off=("check_grouping_ring_device", "check_grouping_tts_lane"),
+)
+def grouping_gate() -> GateVerdict:
+    """Off only when the env file reads cleanly, the owner says off, and no
+    snap unit is active."""
+    state = read_env_file_state(GROUPING_ENV_FILE)
+    units = {u: _unit_active_word(u) for u in (SNAPSERVER_UNIT, SNAPCLIENT_UNIT)}
+    facts: dict[str, str | int | float | bool | None] = {
+        "gate": "grouping", "file": GROUPING_ENV_FILE, "file_status": state.status,
+        "JASPER_GROUPING": state.values.get("JASPER_GROUPING"), **units,
+    }
+    if state.status == "unreadable":
+        return GateVerdict("unknown", REASON_GROUPING_STATE_UNREADABLE, facts)
+    if evidence.grouping_config().enabled or "active" in units.values():
+        return GateVerdict("on")
+    return GateVerdict("off", REASON_GROUPING_OFF, facts)
+
+
 def _camilla_block_field(text: str, block: str, key: str) -> str | None:
     """The FIRST value of ``key`` inside the top-level ``block:`` of a
     CamillaDSP config text (comment + surrounding quotes stripped), or None
@@ -90,7 +117,7 @@ def _camilla_block_field(text: str, block: str, key: str) -> str | None:
     Block-scoped, but not depth-scoped: use it only for keys unambiguous at
     any depth within their block. Depth-sensitive safety fields such as
     ``devices.volume_limit`` use
-    :func:`jasper.dsp_control.camilla_config_contract.parse_camilla_devices_config`."""
+    :func:`jasper.camilla.config_contract.parse_camilla_devices_config`."""
     in_block = False
     for raw in text.splitlines():
         stripped = raw.strip()
@@ -123,11 +150,11 @@ def _unit_active_word(unit: str) -> str:
     return state.get("active_state") or "unknown"
 
 
-def _compute_grouping_runtime(cfg: object) -> dict:
+def _compute_grouping_runtime(cfg: GroupingConfig) -> dict:
     """The one runtime-health derivation both grouping checks need: the
     snap-unit batch, the leader's stream-client probe, and
     :func:`derive_grouping_runtime` itself, run once per doctor run."""
-    from ...multiroom.config import SNAP_STREAM_ID
+    from ...grouping.config import SNAP_STREAM_ID
     from ...multiroom.leader_config import active_leader_pipe_path
     from ...multiroom.reconcile_plan import plan
     from ...multiroom.snapcast_rpc import read_stream_clients
@@ -141,7 +168,7 @@ def _compute_grouping_runtime(cfg: object) -> dict:
     # statefile names the config), never an env-intent mirror. Consulted only
     # for a valid leader; harmless to compute unconditionally since
     # `derive_grouping_runtime` ignores it otherwise.
-    stream_clients = None
+    stream_clients: list[dict[str, object]] | str | None = None
     if cfg.role == "leader":
         # The stream-client probe detects silent bonds
         # (stale group→stream binding / muted client / leader's own client
@@ -161,7 +188,7 @@ def _compute_grouping_runtime(cfg: object) -> dict:
     )
 
 
-def _grouping_runtime(cfg: object) -> dict:
+def _grouping_runtime(cfg: GroupingConfig) -> dict:
     """:func:`_compute_grouping_runtime`, read once per doctor run —
     check_grouping's one fact."""
     return evidence.get("grouping_runtime", lambda: _compute_grouping_runtime(cfg))
@@ -172,8 +199,7 @@ def check_grouping() -> CheckResult:
     """Verify /var/lib/jasper/grouping.env is consistent AND actually up,
     and surface the composite pair-lock truth the ``/grouping`` endpoint uses.
 
-    Off by default (user opts in via the grouping web wizard), so OFF is
-    `ok`. For ON, `warn` on two failure classes, worst wins:
+    `warn` on two failure classes, worst wins:
       - **config invalid** — GroupingConfig.error's fail-LOUD "enabled but
         broken" state;
       - **runtime degraded** — a snap unit the reconciler's plan wants
@@ -198,10 +224,6 @@ def check_grouping() -> CheckResult:
     ``/grouping`` endpoint uses."""
     label = "grouping"
     cfg = evidence.grouping_config()
-    if not cfg.enabled:
-        return CheckResult(
-            label, "ok", "single-speaker (grouping off)", reason=REASON_GROUPING_OFF
-        )
     if cfg.error is not None:
         return CheckResult(label, "warn", cfg.error, reason=REASON_CONFIG_INVALID)
 
@@ -214,7 +236,7 @@ def check_grouping() -> CheckResult:
     if cfg.role == "follower":
         base += f" leader_addr={cfg.leader_addr}"
 
-    def _result(status: str, detail: str, reason: str | None = None) -> CheckResult:
+    def _result(status: str, detail: str, reason: str = "") -> CheckResult:
         return CheckResult(label, status, f"{base} — {detail}", reason=reason)
 
     if runtime["health"] == "degraded":
@@ -298,7 +320,7 @@ def _probe_grouping_pcm(pcm: str) -> tuple[int | None, str]:
         return None, f"PCM probe returned no result{f': {stderr}' if stderr else ''}"
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_grouping_ring_device() -> CheckResult:
     """Does ``pcm.jts_ring_grouping`` actually open on this box?
 
@@ -337,8 +359,8 @@ def check_grouping_ring_device() -> CheckResult:
       - fail — the conf.d block is missing, or the name did not resolve on a
                bonded box.
     """
-    from ...multiroom.grouping_ring import GROUPING_RING_CONF_D, GROUPING_RING_PCM
-    from jasper.audio_control.ring_assets import RING_ALSA_PLUGIN_DIR, RING_IOPLUG_SO
+    from ...route.grouping_ring import GROUPING_RING_CONF_D, GROUPING_RING_PCM
+    from jasper.route.ring_assets import RING_ALSA_PLUGIN_DIR, RING_IOPLUG_SO
 
     label = "grouping ring device"
     if not Path(GROUPING_RING_CONF_D).is_file():
@@ -378,16 +400,9 @@ def check_grouping_snapcast_installed() -> CheckResult:
     """Grouping needs the snapcast binaries — snapserver hosts the stream,
     snapclient plays it. install.sh ships the JTS snap units but deliberately
     does NOT apt-install the binaries (off-by-default, like the usbsink overlay),
-    and the grouping reconciler owns the opt-in install. This check reads the
-    runtime truth directly: OFF skips (snapcast deliberately absent); ON fails if
+    and the grouping reconciler owns the opt-in install. This check fails if
     either binary is missing after provisioning, with the one-line remediation."""
     label = "grouping: snapcast installed"
-    cfg = evidence.grouping_config()
-    if not cfg.enabled:
-        return CheckResult(
-            label, "ok", "grouping off (snapcast not required)",
-            reason=REASON_GROUPING_OFF,
-        )
     missing = [b for b in ("snapserver", "snapclient") if shutil.which(b) is None]
     if missing:
         return CheckResult(
@@ -402,7 +417,7 @@ def check_grouping_snapcast_installed() -> CheckResult:
     return CheckResult(label, "ok", "snapserver + snapclient present")
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_grouping_snapcast_version() -> CheckResult:
     """Warn when the installed snapclient differs from the version this
     design validated against
@@ -416,9 +431,7 @@ def check_grouping_snapcast_version() -> CheckResult:
     ``_resolved_jasper_voice_env`` idiom), never pins anything, and is
     warn-only — there is nothing here to enforce.
 
-    Skips (``ok``) when: grouping is off (mirrors
-    ``check_grouping_snapcast_installed`` — a warn about a disabled
-    subsystem's version is not actionable); snapclient is not installed; the
+    Skips when: snapclient is not installed; the
     probe cannot even run (a timeout, a vanished binary); the probe exits
     non-zero (e.g. a partial-upgrade linker error — the exit detail itself is
     surfaced, since that IS the useful fact here); or its output has no
@@ -430,12 +443,6 @@ def check_grouping_snapcast_version() -> CheckResult:
     from ...multiroom.provision import VALIDATED_SNAPCAST_VERSION
 
     label = "grouping: snapcast version"
-    cfg = evidence.grouping_config()
-    if not cfg.enabled:
-        return CheckResult(
-            label, "ok", "grouping off (snapcast not required)",
-            reason=REASON_GROUPING_OFF,
-        )
     if shutil.which("snapclient") is None:
         return CheckResult(
             label, "skipped", "snapclient not installed",
@@ -510,7 +517,7 @@ def check_grouping_rate_adjust() -> CheckResult:
     scope, and deliberately so: it plays the round-tripped stream through
     outputd's ``dac_content`` lane, and its own CamillaDSP stays on the solo
     fallback feed — whose sink is Ring B, so
-    :func:`jasper.dsp_control.camilla_config_contract.resolve_enable_rate_adjust` emits
+    :func:`jasper.camilla.config_contract.resolve_enable_rate_adjust` emits
     ``false`` there too. Its local CamillaDSP never joins the bonded chain, so
     there is no bond apply here to catch.
 
@@ -519,7 +526,7 @@ def check_grouping_rate_adjust() -> CheckResult:
     (stale → still rate_adjust on; the reconciler regenerates on bond
     form, so a warn here means that apply failed — check its journal)."""
     from jasper.platform.paths import camilla_statefile
-    from ...multiroom.config import is_active_member
+    from ...grouping.config import is_active_member
     from ...multiroom.grouping_env import is_active_speaker_box
     from .correction import (
         REASON_CAMILLA_CONFIG_MISSING,
@@ -646,9 +653,9 @@ def check_grouping_leader_pipe() -> CheckResult:
     that timing fact moot, so it only rides an ``ok`` verdict.
     """
     from jasper.platform.paths import camilla_statefile
-    from ...multiroom.config import is_active_leader
-    from jasper.dsp_control.camilla_config_contract import playback_is_pipe
-    from ...multiroom.snapfifo import SNAPFIFO
+    from ...grouping.config import is_active_leader
+    from jasper.camilla.config_contract import playback_is_pipe
+    from ...grouping.snapfifo import SNAPFIFO
     from .correction import (
         REASON_CAMILLA_CONFIG_MISSING,
         REASON_CAMILLA_CONFIG_UNREADABLE,
@@ -767,17 +774,12 @@ def check_grouping_channel_pick() -> CheckResult:
     from jasper.platform.env_load import (  # lazy: tests patch env_load.OUTPUTD_GROUPING_ENV_FILE at call time
         OUTPUTD_GROUPING_ENV_FILE,
     )
-    from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
-    from ...multiroom.config import is_active_member
-    from ...multiroom.dac_content_ring import (
-        DAC_CONTENT_RING_PERIOD_FRAMES,
-        OUTPUTD_DAC_CONTENT_CHANNEL_ENV,
-    )
+    from jasper.fanin.coupling import dac_content_lane_marker_armed
+    from ...grouping.config import is_active_member
+    from ...route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
     from ...multiroom.grouping_env import (
         LANE_REFUSED_ACTIVE_ENDPOINT,
         LANE_REFUSED_FLAT_OUTPUT_DENIED,
-        LANE_REFUSED_PERIOD,
-        box_outputd_period_frames,
         member_lane_decision,
         output_topology_state,
     )
@@ -806,12 +808,10 @@ def check_grouping_channel_pick() -> CheckResult:
             reason=REASON_CHANNEL_PICK_TOPOLOGY_UNKNOWN,
         )
     active_endpoint = active_box_state is True
-    period = box_outputd_period_frames()
     decision = member_lane_decision(
         cfg,
         active_endpoint=active_endpoint,
         flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=period,
     )
     env, env_err = _outputd_grouping_env_or_error()
     if env_err is not None:
@@ -819,13 +819,7 @@ def check_grouping_channel_pick() -> CheckResult:
             label, "skipped", f"could not read {OUTPUTD_GROUPING_ENV_FILE}: {env_err}",
             reason=REASON_CHANNEL_PICK_ENV_UNREADABLE,
         )
-    if env is None:
-        if active_endpoint:
-            return CheckResult(
-                label, "ok",
-                "active endpoint uses the snapclient/CamillaDSP grouping ring "
-                "(jts_ring_grouping; no outputd channel-pick lane)",
-            )
+    if env is None and decision.armed:
         return CheckResult(
             label, "warn",
             f"{OUTPUTD_GROUPING_ENV_FILE} missing but this is an active bond "
@@ -833,6 +827,8 @@ def check_grouping_channel_pick() -> CheckResult:
             "jasper-grouping-reconcile)",
             reason=REASON_CHANNEL_PICK_LANE_MISSING,
         )
+    # The writer leaves no file when it has no key to write.
+    env = env or {}
 
     want_channel = cfg.channel or "stereo"
     # The lane is armed by a BARE marker, so this asks the same predicate
@@ -855,17 +851,8 @@ def check_grouping_channel_pick() -> CheckResult:
             label, "ok",
             "active endpoint picks its channel off jts_ring_grouping",
         )
-    # The two refusals below are the reconciler's own decisions, not drift, so
-    # neither prescribes a reconcile: it would change nothing.
-    if decision.reason == LANE_REFUSED_PERIOD:
-        return CheckResult(
-            label, "warn",
-            f"this box runs outputd at period_frames="
-            f"{period if period is not None else '(unresolved)'}, but the "
-            f"dac-content return ring's slot is {DAC_CONTENT_RING_PERIOD_FRAMES}"
-            " — outputd would refuse the pair, so this member stays solo",
-            reason=REASON_CHANNEL_PICK_PERIOD_MISMATCH,
-        )
+    # The refusal below is the reconciler's own decision, not drift, so it
+    # prescribes no reconcile: it would change nothing.
     if decision.reason == LANE_REFUSED_FLAT_OUTPUT_DENIED:
         return CheckResult(
             label, "warn",
@@ -897,13 +884,13 @@ def check_grouping_tts_lane() -> CheckResult:
     voice socket, voice park flag, and outputd TTS server state agree."""
     # lazy: tests patch env_load.OUTPUTD_GROUPING_ENV_FILE / VOICE_GROUPING_ENV_FILE at call time
     from jasper.platform.env_load import OUTPUTD_GROUPING_ENV_FILE, VOICE_GROUPING_ENV_FILE
-    from ...multiroom.config import is_active_member
+    from ...grouping.config import is_active_member
     from ...multiroom.grouping_env import output_topology_state
     from ...multiroom.tts_route import (
         VOICE_PARK_ENV,
         expected_grouping_tts_route,
     )
-    from jasper.service_state.tts_routing import (
+    from jasper.fanin.tts_routing import (
         FANIN_TTS_SOCKET,
         OUTPUTD_TTS_SOCKET,
         OUTPUTD_TTS_SOCKET_ENV,
@@ -1050,7 +1037,7 @@ def check_grouping_tts_lane() -> CheckResult:
     return CheckResult(label, "ok", route.ok_detail)
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_grouping_pair_channels() -> CheckResult:
     """Cross-MEMBER channel coherence — the one drift no member-local check
     can see. A same-channel pair ({left,left} / {right,right}) is the
@@ -1061,7 +1048,7 @@ def check_grouping_pair_channels() -> CheckResult:
     mDNS discovery) — one GET of the leader's /grouping, compared against
     our own channel. Remediation is one tap: /rooms Swap repairs a
     same-channel pair to left/right."""
-    from ...multiroom.config import is_active_member
+    from ...grouping.config import is_active_member
 
     label = "grouping: pair channels"
     cfg = evidence.grouping_config()
@@ -1126,10 +1113,9 @@ def check_grouping_household_credential() -> CheckResult:
     fail-safe-OPEN to any LAN caller until it re-pairs, and this is the only
     place that loss is visible. A solo speaker needs no credential (absence =
     not-yet-paired), so it reads ``ok``. Strictly secret-free — it reports only
-    whether the file is present, never reads or echoes the value (mirrors
-    ``check_control_token``)."""
-    from ...control import household_credential
-    from ...multiroom.config import is_active_member
+    whether the file is present, never reads or echoes the value."""
+    from ...multiroom import household_credential
+    from ...grouping.config import is_active_member
 
     label = "grouping: household credential"
     cfg = evidence.grouping_config()
@@ -1152,7 +1138,7 @@ def check_grouping_household_credential() -> CheckResult:
     )
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_crossover_unit_installed() -> CheckResult:
     """An ACTIVE LEADER must have camilla#2's endpoint-crossover unit
     installed and parseable.
@@ -1173,8 +1159,8 @@ def check_crossover_unit_installed() -> CheckResult:
 
     A missing or unparseable unit on an active leader is a real gap (the
     reconciler PR would have nothing to arm), so it warns."""
-    from ...multiroom.config import is_active_leader
-    from jasper.audio_routes.output_topology import OutputTopologyError
+    from ...grouping.config import is_active_leader
+    from jasper.output.topology import OutputTopologyError
 
     label = "grouping: crossover unit"
     cfg = evidence.grouping_config()

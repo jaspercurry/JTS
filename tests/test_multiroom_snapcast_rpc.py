@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Offline checks for Snapcast bindings and health probes."""
 from __future__ import annotations
 
 import json
@@ -42,8 +41,6 @@ def _client(name, connected=True, muted=False, percent=100, latency=0):
 
 
 class FakeTransport:
-    """Canned Server.GetStatus responses + a recorder for SetStream."""
-
     def __init__(self, statuses):
         self.statuses = list(statuses)  # popped per GetStatus call
         self.set_calls: list[tuple[str, str]] = []
@@ -156,9 +153,7 @@ def test_read_stream_clients_fail_soft(result, names, monkeypatch):
 def test_ensure_rebinds_existing_but_foreign_streams_too():
     """THE refined incident pin: snapserver also registers the packaged
     snapserver.conf "default" source, so the 2026-06-11 stale groups
-    were bound to a stream that EXISTS (idle, producer-less). Ownership
-    — not existence — decides: anything outside the JTS allowlist is
-    rebound, even if the foreign stream is registered."""
+    were bound to a stream that EXISTS (idle, producer-less)."""
     status = _status([_group("g", "default", [_client("jts")])])
     status["server"]["streams"] = [{"id": "default"}, {"id": "jts"}]
     t = FakeTransport([status])

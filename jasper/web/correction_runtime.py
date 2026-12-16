@@ -5,8 +5,8 @@
 """The measurement daemon's runtime floor under its other three modules.
 
 Owns the single background asyncio loop and the sync-to-async bridge onto it,
-the per-request CamillaController factory, both bounded request-body readers
-(JSON and WAV) with their caps, the request exception the routes raise, and
+the per-request CamillaController factory, the bounded JSON request-body
+reader with its cap, the request exception the routes raise, and
 the refusal envelope every refused request answers with.
 
 :mod:`jasper.web.correction_capture`, :mod:`jasper.web.correction_handlers`
@@ -37,14 +37,9 @@ from ._common import (
 #: event= line keeps the journal name operators already grep.
 logger = logging.getLogger("jasper.web.correction_setup")
 
+# nginx's default client_max_body_size (1 MB) stays above this, so the app,
+# not a raw 413, refuses an oversized body.
 MAX_JSON_BODY_BYTES = 64 * 1024
-# Browser captures are mono 16-bit PCM at 48 kHz. A normal 10 s sweep
-# upload is ~1 MB; 32 MB leaves generous room for measurement-window
-# setup latency while still avoiding unbounded reads in the Pi web
-# process. nginx's client_max_body_size must stay >= the largest of these
-# three caps so the app, not a raw 413, refuses an oversized body.
-MAX_WAV_BODY_BYTES = 32 * 1024 * 1024
-MAX_SYNC_WAV_BODY_BYTES = 2 * 1024 * 1024
 
 # Exact set/readback plus the emergency set/readback each use Camilla's bounded
 # reconnect contract. Keep the HTTP owner alive for the complete sequence.
@@ -84,6 +79,10 @@ def refusal_envelope(
     if issues:
         envelope["issues"] = issues
     return envelope
+
+
+#: Set while a needed startup temporary-graph restore has not succeeded (owner: correction_setup).
+graph_restore_failed = False
 
 
 # Lazy-init on first use so importing this module is cheap (lets `python -m
@@ -196,25 +195,6 @@ def read_json_body(
         raise BadRequest(str(exc)) from exc
 
 
-def read_wav_body(
-    handler: BaseHTTPRequestHandler,
-    *,
-    max_bytes: int = MAX_WAV_BODY_BYTES,
-) -> bytes:
-    try:
-        length = int(handler.headers.get("Content-Length") or "0")
-    except ValueError as e:
-        raise BadRequest("invalid Content-Length") from e
-    if length <= 0:
-        raise BadRequest("empty body")
-    if length > max_bytes:
-        raise BadRequest(f"WAV body too large ({length} bytes)")
-    raw = handler.rfile.read(length)
-    if len(raw) != length:
-        raise BadRequest("incomplete WAV body")
-    return raw
-
-
 def camilla_controller() -> "Any":
     """Construct a CamillaController against the configured host/port.
     Factored so tests can monkeypatch a single seam — and so the
@@ -222,5 +202,5 @@ def camilla_controller() -> "Any":
 
     Never memoized: concurrent requests each own their own controller.
     """
-    from jasper.audio_control.camilla import primary_controller
+    from jasper.camilla.client import primary_controller
     return primary_controller()

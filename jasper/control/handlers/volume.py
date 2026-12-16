@@ -15,11 +15,11 @@ from typing import Any
 from ...active_speaker.setup_status import read_active_speaker_setup_status
 from ...local_sources import status as source_status
 from jasper.platform.log_event import log_event
-from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
+from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
 from ...platform import wire
 from ...platform.uds import mux_socket_command
-from jasper.audio_routes.volume_curve import db_to_percent
-from .. import measurement_hold
+from jasper.volume.volume_curve import db_to_percent
+from jasper.measurement_window import hold as measurement_hold
 from .. import volume_ops
 from ._base import ControlHandlerMixin, logger
 
@@ -79,7 +79,7 @@ def _active_speaker_volume_block() -> dict[str, Any] | None:
 async def _dispatch_transport(action: str) -> dict:
     return await volume_ops.dispatch_transport(
         action,
-        spotify_router_factory=volume_ops.build_spotify_router_or_none,
+        spotify_router_factory=volume_ops.spotify_router_or_none,
     )
 
 

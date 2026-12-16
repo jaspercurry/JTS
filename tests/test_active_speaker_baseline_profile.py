@@ -13,18 +13,12 @@ import pytest
 import yaml as yaml_lib
 
 from jasper.active_speaker import baseline_record
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, bank_candidate, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_applied_profile, compose_candidate
+from jasper.active_speaker.candidate_bank import bank_candidate, publish_authored_candidate
+from jasper.active_speaker.candidate_parts import compose_candidate
 from jasper.active_speaker.crossover_v2.planning import applied_profile_timing
 import jasper.active_speaker.baseline_profile as baseline_profile_mod
 from jasper.active_speaker import baseline_apply
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.applied_tune import (
-    REAR_CALIBRATION_FRONT_DELAY_SHIFTS_TIMING,
-    REAR_CALIBRATION_ROOM_BAND_OVERLAP,
-    REAR_CALIBRATION_WALL_GAP_MISMATCH,
-    rear_calibration_issues,
-)
 from jasper.active_speaker.graph_evidence import active_layer_a_fingerprint
 from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, design_draft_view, save_design_draft
 from jasper.active_speaker.crossover_contract import crossover_snapshot_state
@@ -37,12 +31,11 @@ from jasper.active_speaker.measurement_emit import compile_tuning_graph
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
-from jasper.audio_measurement import measurement_geometry
-from jasper.audio_routes.output_hardware import DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
+from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import (
     current_research, declared_profile_fixture, declared_graph_fixture, research_design_draft, standard_design_draft,
-    mono_output_topology,
+    mono_output_topology, snapshot_candidate,
     valid_camilla_config as _valid_config,  # noqa: F401 - shared fixture export
 )
 from tests.test_active_speaker_profile import _two_way_preset
@@ -51,7 +44,7 @@ from tests.test_rear_output_foundation import _rear_pair
 
 
 _MEASURE_EVIDENCE = {
-    "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4},
+    "trim_db": {"woofer": 0.0, "tweeter": -12.4},
     "alignment_confidence": 0.82,
 }
 
@@ -83,7 +76,7 @@ def _topology(
 
 def _dual_apple_topology() -> OutputTopology:
     return _topology(
-        device_id=DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+        device_id=DUAL_APPLE_USB_C_DAC_4CH_ID,
         device_label="Dual Apple USB-C DACs",
         physical_output_count=4,
         card_id="",
@@ -350,9 +343,6 @@ def test_frozen_applied_profile_carries_linearization_top_level():
         "source": {},
         "config": {},
         "corrections": {"woofer": {"gain_db": 0.0}},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
         "level_match": {},
         "tuning_owner": "automatic",
         "provisional": False,
@@ -384,9 +374,6 @@ def test_frozen_applied_profile_defaults_linearization_when_absent():
         "source": {},
         "config": {},
         "corrections": {},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
         "level_match": {},
         "tuning_owner": "automatic",
         "provisional": False,
@@ -395,70 +382,6 @@ def test_frozen_applied_profile_defaults_linearization_when_absent():
     frozen = _frozen_applied_profile(saved)
     assert frozen is not None
     assert frozen["linearization"] == {}
-
-
-def test_frozen_applied_profile_carries_linearization_outcome_top_level():
-    """Gauge fix (2026-07-24): mirrors
-    test_frozen_applied_profile_carries_linearization_top_level for the new
-    field — this is a field-by-field allowlist, so a candidate saved OVER
-    an applied, linearized profile must not silently lose
-    linearization_outcome from the retained applied_recomposition_profile
-    sidecar (the same Gap 3c bug class "linearization" itself was fixed
-    for)."""
-    saved = {
-        "status": "applied",
-        "artifact_schema_version": 1,
-        "kind": "jts_active_speaker_baseline_profile_candidate",
-        "baseline_id": "baseline-x",
-        "applied_at": "2026-07-23T00:00:00Z",
-        "source": {},
-        "config": {},
-        "corrections": {"woofer": {"gain_db": 0.0}},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
-        "level_match": {},
-        "tuning_owner": "automatic",
-        "provisional": False,
-        "linearization": {"woofer": [{"biquad_type": "Peaking"}]},
-        "linearization_outcome": "fitted",
-        "recomposition_snapshot": {
-            "schema_version": 1,
-            "linearization": {"woofer": [{"biquad_type": "Peaking"}]},
-        },
-    }
-    from jasper.active_speaker.baseline_profile import _frozen_applied_profile
-
-    frozen = _frozen_applied_profile(saved)
-    assert frozen is not None
-    assert frozen["linearization_outcome"] == "fitted"
-
-
-def test_frozen_applied_profile_defaults_linearization_outcome_when_absent():
-    """Era-tolerant: a pre-gauge-fix applied dict with no
-    "linearization_outcome" key at all must not raise, defaulting to ""."""
-    from jasper.active_speaker.baseline_profile import _frozen_applied_profile
-
-    saved = {
-        "status": "applied",
-        "artifact_schema_version": 1,
-        "kind": "jts_active_speaker_baseline_profile_candidate",
-        "baseline_id": "baseline-x",
-        "applied_at": "2026-07-23T00:00:00Z",
-        "source": {},
-        "config": {},
-        "corrections": {},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
-        "level_match": {},
-        "tuning_owner": "automatic",
-        "provisional": False,
-        "recomposition_snapshot": {"schema_version": 1},
-    }
-    frozen = _frozen_applied_profile(saved)
-    assert frozen is not None
-    assert frozen["linearization_outcome"] == ""
 
 
 @pytest.mark.parametrize("source", ["measured", "composed", "document", "saved", "cleared", "base"])
@@ -484,7 +407,6 @@ def test_timing_record_round_trip_apply_to_priors(tmp_path, source, delay):
     path = tmp_path / "applied.json"
     baseline_apply.persist_applied_baseline_profile(prepared, apply_state={"result": "success"}, state_path=path)
     applied = load_applied(path)
-    assert all(not ({"delay_ms", "inverted"} & set(values)) for values in applied["corrections_provenance"].values())
     if source in ("cleared", "base"):
         assert "timing" not in applied
         assert applied_profile_timing(applied) is None
@@ -569,80 +491,6 @@ def test_rear_calibration_rides_the_recomposition_snapshot(cardioid_declaration)
 
     assert prepared["recomposition_snapshot"]["rear_calibration"] == candidate.rear_calibration
 
-    def unbanked(fingerprint: str, root: Any = None) -> Any:
-        raise CandidateBankRefusal("not_found", fingerprint)
-
-    restored = candidate_from_applied_profile(topology, {**prepared, "status": "applied"}, find_candidate=unbanked)
+    restored = snapshot_candidate(prepared["recomposition_snapshot"])
     assert compile_candidate_config(restored, playback_device="null") == compile_candidate_config(
         candidate, playback_device="null")
-
-
-@pytest.mark.parametrize("gap_m,front_delay_ms,alignment,declared_m,codes", [
-    (0.2032, 0.0, "measured", 0.35, [REAR_CALIBRATION_WALL_GAP_MISMATCH]),
-    (0.2032, 0.0, "measured", 0.2032, []),
-    (0.2032, 0.0, "measured", 0.2035, []),
-    (0.2032, 0.0, "measured", 0.2052, [REAR_CALIBRATION_WALL_GAP_MISMATCH]),
-    (0.2032, 0.0, "measured", None, []),
-    (None, 0.0, "measured", 0.35, []),
-    ("absent", 0.0, "measured", 0.35, []),
-    (0.2032, 1.5, "measured", 0.2032, [REAR_CALIBRATION_FRONT_DELAY_SHIFTS_TIMING]),
-    (0.2032, 1.5, "base", 0.2032, []),
-    (0.2032, 1.5, "measured", 0.35,
-     [REAR_CALIBRATION_WALL_GAP_MISMATCH, REAR_CALIBRATION_FRONT_DELAY_SHIFTS_TIMING]),
-])
-def test_a_rear_calibration_discloses_what_it_cannot_prove(
-    monkeypatch, gap_m, front_delay_ms, alignment, declared_m, codes,
-):
-    geometry = None if declared_m is None else measurement_geometry.DeclaredGeometry(
-        speaker_height_m=1.0, mic_height_m=1.0, distance_m=1.0, cabinet_back_wall_m=declared_m)
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", lambda *a, **kw: geometry)
-
-    document = _rear_document()
-    document["geometry"]["cabinet_back_wall_m"] = None if gap_m == "absent" else gap_m
-    document["front"]["delay_ms"] = front_delay_ms
-    candidate = _v2_candidate(_rear_pair("mono")[0], rear_calibration={} if gap_m == "absent" else document)
-    issues = rear_calibration_issues(replace(
-        candidate, analysis={**candidate.analysis, "resolution": {"alignment": alignment}}))
-
-    assert [issue["code"] for issue in issues] == codes
-    assert {issue["severity"] for issue in issues} <= {"warning"}
-
-
-def test_an_unreadable_rig_is_a_warning(monkeypatch):
-    """ADR-0322: the wall-gap check only discloses, so an unreadable rig does not block the review (ADR-0388)."""
-    def unreadable():
-        raise measurement_geometry.GeometryFieldError("front_wall_m", "front_wall_m is no longer read")
-
-    candidate = _v2_candidate(_rear_pair("mono")[0], rear_calibration=_rear_document())
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", unreadable)
-    assert [(issue["severity"], issue["code"], issue["field"]) for issue in rear_calibration_issues(candidate)] == [
-        ("warning", measurement_geometry.DECLARED_GEOMETRY_UNREADABLE, "front_wall_m")]
-
-
-@pytest.mark.parametrize("band,room,room_band", [
-    ([100.0, 200.0], _room_correction(), [93.69, 153.69]),
-    ([400.0, 500.0], _room_correction(), None),
-    ([300.0, 400.0], _room_correction(), None),
-    (None, _room_correction(), None),
-    ([100.0, 200.0], {}, None),
-    ([100.0, 200.0], _room_correction(sides={"mono": []}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 45.0, "q": 3.0, "gain": -4.0}]}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 90.0, "q": 1.0, "gain": -2.0}]}), [55.62, 145.62]),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 90.0, "q": 8.0, "gain": -2.0}]}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [{"freq": 120.0, "q": 2.0, "gain": 0.0}]}), None),
-    ([100.0, 200.0], _room_correction(sides={"mono": [
-        {"freq": 45.0, "q": 8.0, "gain": -2.0}, {"freq": 250.0, "q": 8.0, "gain": -2.0}]}), None),
-])
-def test_rear_room_band_overlap_is_a_disclosure(monkeypatch, cardioid_declaration, band, room, room_band):
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", lambda: None)
-    document = _rear_document()
-    document["rear"]["cancellation"]["filters"] = [
-        {"type": "Biquad", "parameters": {"type": kind, "freq": freq, "q": 0.7}}
-        for kind, freq in zip(("Highpass", "Lowpass"), band or [])]
-    candidate = replace(cardioid_declaration[3], rear_calibration=document, room_correction=room)
-    issues = rear_calibration_issues(candidate)
-    assert [issue["code"] for issue in issues] == ([REAR_CALIBRATION_ROOM_BAND_OVERLAP] if room_band else [])
-    if room_band:
-        assert issues[0]["severity"] == "warning"
-        assert issues[0]["room_band_hz"] == pytest.approx(room_band, abs=0.01)
-        assert issues[0]["cancellation_band_hz"] == band

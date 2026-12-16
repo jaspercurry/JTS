@@ -12,16 +12,14 @@ from unittest.mock import patch
 
 import pytest
 
-from jasper.audio_routes import output_topology_store as output_topology_mod
-from jasper.platform.speaker_layout import DEFAULT_SUB_CROSSOVER_HZ
-from jasper.audio_routes.output_topology import (
+from jasper.output import topology_store as output_topology_mod
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputHardware,
     OutputTopology,
     OutputTopologyError,
 )
-from jasper.audio_routes.output_topology_store import (
-    bass_management_corner_hz,
+from jasper.output.topology_store import (
     clear_topology_fingerprint_stamp,
     load_output_topology,
     load_output_topology_snapshot,
@@ -37,7 +35,6 @@ from tests.output_topology_fixtures import (
     _base_hardware,
     _fingerprint_topology,
     _passive_main,
-    _passive_sub_topology_raw,
     _topology,
 )
 
@@ -393,45 +390,11 @@ def test_topology_publication_uses_durable_atomic_write(
     assert captured["kwargs"]["durable"] is True
 
 
-def _subless_topology_raw() -> dict:
-    raw = _passive_sub_topology_raw(120.0)
-    raw["speaker_groups"] = raw["speaker_groups"][:2]
-    raw["routing"].pop("subwoofer_group_ids")
-    return raw
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        (json.dumps(_passive_sub_topology_raw(120.0)), 120.0),
-        (
-            json.dumps(_passive_sub_topology_raw(None)),
-            DEFAULT_SUB_CROSSOVER_HZ,
-        ),
-        (json.dumps(_subless_topology_raw()), None),
-        ('{"kind": "jts_output_', None),
-    ],
-    ids=["declared corner", "default corner", "no subwoofer", "unreadable"],
-)
-def test_bass_management_corner_resolves_from_the_persisted_topology(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str,
-    expected: float | None,
-) -> None:
-    """Fail-soft: an unreadable topology resolves to "no subwoofer", never a
-    raise — a room correction and a display both depend on that."""
-    target = tmp_path / "topology.json"
-    target.write_text(text)
-    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(target))
-
-    assert bass_management_corner_hz() == expected
-
-
 def test_the_stamp_version_moves_with_the_fingerprint_projection() -> None:
     """The canary the whole bump discipline rests on: jasper-camilla's gate
     compares stamps only within one version, so a projection change that kept
     the old version would compare two hashes of different things and read a code
-    change as a wiring change. This literal moving means the projection moved —
-    bump `TOPOLOGY_STAMP_VERSION` with it, do not re-pin alone."""
+    change as a wiring change."""
     assert topology_fingerprint_stamp(_fingerprint_topology()) == (
         "v1:d19c8e21ed816bd01714eec33475c7d435ed97bbcbd4392eb144bfebc0badcc9"
     )

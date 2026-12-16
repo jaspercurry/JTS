@@ -2,13 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the mic-presence single-source-of-truth reader.
-
-The contract under test: presence is *generic* (the reconciler's gate marker,
-true for any mic type), and the XVF runtime-profile JSON is XVF-only
-*enrichment* — never the presence verdict. The headline regression guard is
-``test_non_xvf_mic_present_is_not_reported_absent``.
-"""
 from __future__ import annotations
 
 import json
@@ -16,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_control.mic_presence import (
+from jasper.voice.mic_presence import (
     MIC_ABSENT_ACCESSORY_UNKNOWN,
     MIC_ABSENT_GENERIC_DETAIL,
     MIC_ABSENT_NO_LOCAL_OR_ACCESSORY,
@@ -48,7 +41,6 @@ def _xvf_json(state: Path, *, present: bool = True, **over: object) -> None:
         "display_name": "Seeed ReSpeaker XVF3800",
         "alsa_card_name": "Array",
         "capture_channels": 6,
-        "recommended_profile": "xvf_software_aec3",
         "chip_aec_supported": False,
         "reason": "",
     }
@@ -72,10 +64,7 @@ def test_no_marker_present_xvf_enriched(paths: tuple[Path, Path]) -> None:
 
 def test_no_marker_present_chip_aec(paths: tuple[Path, Path]) -> None:
     state, _ = paths
-    _xvf_json(
-        state, present=True, chip_aec_supported=True,
-        recommended_profile="xvf_chip_aec",
-    )
+    _xvf_json(state, present=True, chip_aec_supported=True)
     mp = read_mic_presence()
     assert mp.is_xvf is True
     assert mp.chip_aec_supported is True
@@ -188,12 +177,7 @@ def test_marker_present_corrupt_json_never_raises(paths: tuple[Path, Path]) -> N
 def test_accessory_only_box_does_not_claim_a_present_microphone(
     paths: tuple[Path, Path], tmp_path: Path,
 ) -> None:
-    """The no-local-mic + paired-remote box must not read as a plain mic box.
-
-    This module cannot see the local mic, so it must not say "present" — an
-    operator would act on that. It names the push-to-talk source instead, and
-    the doctor's local probes report the local half.
-    """
+    """The no-local-mic + paired-remote box must not read as a plain mic box."""
     _, marker = paths
     assert not marker.exists()
     (tmp_path / "accessory-mics.env").write_text(
@@ -253,7 +237,7 @@ def test_unreadable_accessory_file_never_raises_from_the_display_reader(
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(
-        "jasper.audio_control.mic_presence.read_accessory_mic_sources", _boom,
+        "jasper.voice.mic_presence.read_accessory_mic_sources", _boom,
     )
     mp = read_mic_presence()
     assert mp.accessory_sources == ()
@@ -302,7 +286,7 @@ def test_accessory_sources_survive_a_parked_verdict(
     assert mp.accessory_sources == ("wiim_remote_2",)
 
 
-# --- writer<->reader schema contract (Tier-3 guard) --------------------------
+# --- writer<->reader schema contract (schema guard) --------------------------
 
 def test_contract_reader_keys_match_as_dict_schema() -> None:
     """Every field ``read_mic_presence`` pulls from the enrichment JSON exists
@@ -317,6 +301,6 @@ def test_contract_reader_keys_match_as_dict_schema() -> None:
     keys = set(profile.as_dict())
     for field in (
         "present", "alsa_card_name", "variant_id", "display_name",
-        "capture_channels", "recommended_profile", "chip_aec_supported",
+        "capture_channels", "chip_aec_supported",
     ):
         assert field in keys, f"read_mic_presence reads '{field}' but as_dict() dropped it"

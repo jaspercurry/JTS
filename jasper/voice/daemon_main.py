@@ -13,7 +13,7 @@ import os
 import signal
 import sys
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -21,48 +21,47 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
-    from jasper.runtime.google_routes import GoogleRoutesClient
+    from jasper.tools.google_routes import GoogleRoutesClient
 
-from jasper.runtime import flight_recorder
-from .. import transit
-from jasper.runtime.mic_capture import InputDeviceUnavailable, make_mic_capture
-from jasper.runtime.tts_playout import TtsPlayout
-from jasper.runtime_config.assistant_loudness import active_voice_identity, ensure_seed_profile
-from jasper.audio_control.assistant_volume import volume_context_publisher_for_runtime
-from jasper.audio_control.camilla import (
+from jasper.platform import flight_recorder
+from ..tools.transit_pack import active_transit
+from jasper.voice.mic_capture import InputDeviceUnavailable, make_mic_capture
+from jasper.voice.tts_playout import TtsPlayout
+from jasper.voice.assistant_loudness import active_voice_identity, ensure_seed_profile
+from jasper.camilla.client import (
     CamillaController,
     set_canonical_target_db_provider,
 )
-from ..config import Config, VoiceConfigError, VoiceProviderNotConfigured
-from jasper.runtime.conversation_history import (
+from .config import Config, VoiceConfigError, VoiceProviderNotConfigured
+from jasper.voice.conversation_history import (
     ConversationStore,
     read_settings as read_conversation_settings,
 )
-from ..cues import (
-    AudioCueManager,
-    build_cue_tts_backend,
-)
-from ..cues.park import play_park_cue
-from ..cues.registry import (
+from .cues.factory import build_cue_tts_backend
+from .cues.manager import AudioCueManager
+from .cues.park import play_park_cue
+from .cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
     VOICE_NOT_SET_UP_CUE_SLUG,
 )
-from jasper.service_state.google_creds import GoogleClients, build_google_clients
-from jasper.runtime.google_routes import build_google_routes_client
-from jasper.service_state.home_assistant import HAClient, build_ha_client
-from jasper.playback_state.install_profile import (
+from jasper.tools.google_creds import GoogleClients, build_google_clients
+from jasper.tools.google_routes import build_google_routes_client
+from jasper.tools.home_assistant_client import HAClient, build_ha_client
+from jasper.identity.install_profile import (
     install_profile_supports_wake_detection,
     read_install_profile,
 )
-from jasper.audio_control.renderer import RendererClient
-from jasper.service_state.spotify_router import Router, build_router
-from jasper.service_state.timers import Timer, TimerScheduler, announcement_text
-from ..tools import ToolRegistry, UntrustedContentMonitor
+from jasper.local_sources.renderer import RendererClient
+from jasper.local_sources.spotify_router import Router, build_router_or_none
+from jasper.tools.timers import Timer, TimerScheduler, announcement_text
+from ..tools.registry import ToolRegistry
+from ..tools.untrusted import UntrustedContentMonitor
 from ..tools.packs import ToolDeps, outcomes_to_state, register_packs
 from ..tools.tool_prompt_overrides import read_prompt_overrides
 from ..tools.tool_state import read_tool_state
 from ..tools.catalog import DEFAULT_CATALOG_PATH, write_catalog
-from jasper.service_state.usage import (
+from .catalog import provider_by_id, resolve
+from jasper.voice.usage import (
     BillableActivityMeter,
     Pricing,
     SpendCap,
@@ -70,8 +69,8 @@ from jasper.service_state.usage import (
     load_pricing_overrides,
     pricing_for_model,
 )
-from jasper.runtime_config.usage_writer import VoiceUsageStore
-from jasper.service_state.vad import SpeechVAD, SpeechVADSetupError
+from jasper.voice.usage_writer import VoiceUsageStore
+from jasper.voice.vad import SpeechVADSetupError
 from ..voice import control_socket as control_socket_mod
 from ..voice.assistant_output import FanInDucker
 from ..voice.input_policy import (
@@ -80,15 +79,13 @@ from ..voice.input_policy import (
 )
 from ..voice.prompt import build_system_instruction
 from ..voice.session import LiveConnection
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.audio_control.volume_observers import VolumeObserver
-from jasper.audio_resources.volume_owner import install_volume_owner
-from jasper.service_state.volume_persistence import VolumePersistence
-from jasper.service_state.wake import WakeWordDetector
-from jasper.service_state.wake_events import WakeEventStore
+from jasper.volume.volume_coordinator import VolumeCoordinator, build_volume_coordinator
+from jasper.camilla.volume_owner import install_volume_owner
+from jasper.voice.wake import WakeWordDetector
+from jasper.voice.wake_events import WakeEventStore
 from jasper.platform.watchdog import Heartbeat
-from jasper.service_state.weather import WeatherClient
-from ..voice_daemon import (
+from jasper.tools.weather_client import WeatherClient
+from .wake_loop import (
     VOICE_MIC_UNAVAILABLE_EXIT,
     VOICE_PROVIDER_NOT_CONFIGURED_EXIT,
     VOICE_STARTUP_CONFIG_ERROR_EXIT,
@@ -100,7 +97,7 @@ from .push_to_talk import ManualMicRuntime
 from .wake_detect import CAPTURE_RING_FRAMES, LegRuntime, configured_wake_legs
 from jasper.platform.logging_setup import configure_logging
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 HEARTBEAT_STALE_THRESHOLD_SEC = 5.0
 
@@ -156,7 +153,7 @@ def _require_usable_input(
 
     Fails the same fatal-but-CLEAN way a primary mic-open failure does:
     `InputDeviceUnavailable` → `main()` exits VOICE_MIC_UNAVAILABLE_EXIT →
-    systemd parks the unit instead of crash-looping toward a reboot.
+    systemd parks the unit instead of crash-looping into `failed`.
     """
     if legs or manual_mics:
         return
@@ -184,10 +181,10 @@ def _wake_detection_supported() -> bool:
 
     ``read_install_profile()`` raises ``ValueError`` on an unparseable
     marker token; letting that propagate would climb
-    ``Restart=on-failure`` to ``StartLimitAction=reboot`` (`main()` only
+    ``Restart=on-failure`` into a ``failed`` park (`main()` only
     parks on the exceptions in ``_BOOT_PARK_ARMS``). Fail OPEN instead
     (pre-ADR-0217 behaviour: wake detection supported, legs planned as
-    always) rather than reboot a speaker over a corrupt marker file.
+    always) rather than park a speaker over a corrupt marker file.
     Mirrors ``jasper.control.server._control_install_profile``, which
     fails the opposite way because its stakes are a route allowlist,
     not a daemon crash.
@@ -232,59 +229,24 @@ def _make_connection(
 ) -> LiveConnection:
     """Construct the long-lived voice connection for the active provider.
 
-    Single switch point — `JASPER_VOICE_PROVIDER` selects which adapter
-    runs. Daemon code above this function is provider-agnostic; daemon
-    code below it talks only to the `LiveConnection` / `LiveTurn`
-    Protocols and works equally for any provider that implements them.
-
-    Load only the selected provider SDK to bound the daemon's memory use —
-    google.genai alone costs ~49 MB resident."""
+    Code above this call is provider-agnostic; code below it talks only to
+    the `LiveConnection` / `LiveTurn` Protocols. The catalog entry names the
+    adapter, imported here so the daemon loads only the selected provider's
+    SDK (ADR-0226)."""
     if speech_policy is None:
         speech_policy = build_effective_speech_input_policy(cfg)
-    if cfg.voice_provider == "gemini":
-        from .gemini_session import GeminiLiveConnection  # lazy: optional provider SDK and import cost
-        return GeminiLiveConnection(
-            api_key=cfg.gemini_api_key,
-            model=cfg.gemini_model,
-            voice=cfg.gemini_voice,
-            context_reset_sec=float(cfg.gemini_context_reset_sec),
-        )
-    if cfg.voice_provider == "openai_live":
-        from .openai_live_session import OpenAILiveConnection  # lazy — optional provider SDK
-        return OpenAILiveConnection(
-            api_key=cfg.openai_api_key, model=cfg.openai_live_model,
-            voice=cfg.openai_live_voice, backend_model=cfg.openai_live_backend_model,
-        )
-    if cfg.voice_provider == "openai":
-        from .openai_session import OpenAIRealtimeConnection  # lazy: optional provider SDK and import cost
-        return OpenAIRealtimeConnection(
-            api_key=cfg.openai_api_key,
-            model=cfg.openai_model,
-            voice=cfg.openai_voice,
-            reasoning_effort=cfg.openai_reasoning_effort,
-            noise_reduction=speech_policy.noise_reduction,
-            context_reset_sec=float(cfg.openai_context_reset_sec),
-            session_max_sec=float(cfg.openai_session_max_sec),
-            proactive_buffer_sec=float(cfg.openai_proactive_buffer_sec),
-        )
-    if cfg.voice_provider == "grok":
-        from .grok_session import GrokRealtimeConnection  # lazy: optional provider SDK and import cost
-        return GrokRealtimeConnection(
-            api_key=cfg.grok_api_key,
-            model=cfg.grok_model,
-            voice=cfg.grok_voice,
-            context_reset_sec=float(cfg.grok_context_reset_sec),
-            session_max_sec=float(cfg.grok_session_max_sec),
-            proactive_buffer_sec=float(cfg.grok_proactive_buffer_sec),
-        )
-    raise RuntimeError(f"unsupported voice provider: {cfg.voice_provider}")
+    entry = provider_by_id(cfg.voice_provider)
+    if entry is None:
+        raise RuntimeError(f"unsupported voice provider: {cfg.voice_provider}")
+    connection: LiveConnection = resolve(entry.connection).from_config(cfg, speech_policy)
+    return connection
 
 
 def _build_cues_manager(
     cfg: Config, tts: TtsPlayout | None = None,
 ) -> AudioCueManager:
     """Construct the audio-cue manager. Hostname for templates is
-    extracted from JASPER_MANAGEMENT_URL ("https://jts.local" →
+    extracted from JASPER_MANAGEMENT_URL ("http://jts.local" →
     "jts.local") so cues say "visit jts.local" rather than reading
     out the full URL with scheme/path. Backend via the shared
     `build_cue_tts_backend` so the daemon and `jasper-cues` dispatch
@@ -380,25 +342,14 @@ def _schedule_assistant_loudness_seed(
 
 
 def _build_router(cfg: Config) -> Router | None:
-    """Build the multi-account spotify router, or None if Spotify
-    isn't configured at the env level.
-
-    The returned router carries a `rebuild_fn` so it can recover from
-    a startup-time revocation (or a re-link via the web wizard)
-    without a daemon restart: when `router.clients` is empty, the next
-    tool call triggers a rebuild via Router.refresh_if_empty()."""
-    if not cfg.spotify_enabled:
-        return None
-    router = build_router(
+    """`build_router_or_none` from this daemon's config, logging an empty
+    start so a "Spotify tools are silent" report has a trail."""
+    router = build_router_or_none(
         client_id=cfg.spotify_client_id,
         redirect_uri=cfg.spotify_redirect_uri,
         accounts_path=cfg.spotify_accounts_path,
-        cache_path=cfg.spotify_cache_path,
-        with_rebuild=True,
     )
-    if not router.clients:
-        # Surface the per-account reasons at startup so a "Spotify
-        # tools are silent" report has a forensic trail.
+    if router is not None and not router.clients:
         log_event(
             logger,
             "spotify.startup_empty",
@@ -427,12 +378,8 @@ def _build_registry(
     # home_assistant pack reads it so a clean voice session runs "unlock the
     # door" directly and only the post-email window asks to confirm. Threaded
     # to the relevant packs via ToolDeps below. See
-    # jasper/tools/__init__.py UntrustedContentMonitor.
+    # jasper/tools/untrusted.py UntrustedContentMonitor.
     untrusted_monitor = UntrustedContentMonitor()
-    # Falls back to building fresh only for backward-compat with a caller
-    # that doesn't plumb the coordinator's router through; resolved once
-    # so transport + spotify capture the same Router.
-    router = spotify_router if spotify_router is not None else _build_router(cfg)
     # Tool registration is data-driven: the ordered TOOL_PACKS registry
     # in jasper.tools.packs decides what's included. Per-tool gates
     # (timer's `is not None`, calendar/gmail's `list_account_names()`)
@@ -442,7 +389,7 @@ def _build_registry(
     deps = ToolDeps(
         volume_coordinator=volume_coordinator,
         renderer=renderer,
-        router=router,
+        router=spotify_router,
         weather=weather,
         spotify_device_name=cfg.spotify_device_name,
         spotify_setup_url=cfg.spotify_setup_url,
@@ -465,8 +412,8 @@ def _build_registry(
 
 
 async def _serve_while_connecting(
-    connect: Callable[[], Awaitable[None]],
-    serve: Callable[[], Awaitable[None]],
+    connect: Callable[[], Coroutine[Any, Any, None]],
+    serve: Callable[[], Coroutine[Any, Any, None]],
 ) -> None:
     """Serve wake while the first provider connect is still dialling.
 
@@ -637,7 +584,6 @@ async def _open_integrations(
 ) -> _Integrations:
     """Every third-party service behind a tool pack or a prompt nudge."""
     weather = WeatherClient(
-        cfg.weather_default_location,
         cfg.weather_units,
         default_lat=cfg.weather_default_lat,
         default_lon=cfg.weather_default_lon,
@@ -645,11 +591,11 @@ async def _open_integrations(
         setup_url=f"{cfg.hostname}/assistant/weather/",
     )
     _arelease(stack, "weather", weather.aclose)
-    transit_active = transit.active_transit(os.environ)
+    transit_active = active_transit(os.environ)
     _arelease(stack, "transit", transit_active.aclose)
     logger.info(
-        "transit: packs=%s tools=%d",
-        ",".join(transit.enabled_pack_ids(os.environ)) or "(none)",
+        "transit: providers=%s tools=%d",
+        ",".join(transit_active.provider_ids) or "(none)",
         len(transit_active.tools),
     )
     google_routes = build_google_routes_client(os.environ)
@@ -705,47 +651,13 @@ def _build_volume_coordinator(
     transport / spotify packs share one OAuth refresh cycle per account.
     """
     # No release registered: the coordinator owns no async resource, so
-    # there is nothing for the stack to close at shutdown.
-    persistence = VolumePersistence(cfg.volume_state_path)
+    # there is nothing for the stack to close at shutdown. The boot restore
+    # and the slider observer run in jasper-mux (ADR-0455).
     spotify_router = _build_router(cfg)
-    coordinator = VolumeCoordinator(
-        camilla=camilla,
-        persistence=persistence,
-        backend=renderer,
-        spotify_router=spotify_router,
-        spotify_device_name=cfg.spotify_device_name,
-        volume_context_publisher=volume_context_publisher_for_runtime(os.environ),
+    coordinator = build_volume_coordinator(
+        camilla=camilla, backend=renderer, spotify_router=spotify_router,
     )
     return coordinator, spotify_router
-
-
-async def _start_volume(
-    stack: contextlib.AsyncExitStack,
-    cfg: Config,
-    coordinator: VolumeCoordinator,
-) -> None:
-    """Restore the listening level, then watch for out-of-band changes."""
-    try:
-        target_level, restore_reason = await coordinator.initialize(
-            stale_after_sec=cfg.volume_regress_after_sec,
-            safe_low_pct=cfg.volume_regress_safe_low_pct,
-            safe_high_pct=cfg.volume_regress_safe_high_pct,
-            first_boot_default_pct=cfg.volume_first_boot_default_pct,
-        )
-        logger.info(
-            "volume coordinator: %s → listening_level=%d%%",
-            restore_reason, target_level,
-        )
-    except Exception as e:  # noqa: BLE001
-        logger.warning(
-            "volume coordinator: initialize failed (%s); proceeding with "
-            "in-memory default", e,
-        )
-    observer = VolumeObserver(
-        coordinator, librespot_state_path=cfg.librespot_state_path,
-    )
-    await observer.start()
-    _arelease(stack, "volume_observer", observer.stop)
 
 
 def _open_wake_event_store(
@@ -818,7 +730,7 @@ def _open_live_session(
     pricing: Pricing,
     registry: ToolRegistry,
     integrations: _Integrations,
-) -> tuple[LiveConnection, Callable[[], Awaitable[None]]]:
+) -> tuple[LiveConnection, Callable[[], Coroutine[Any, Any, None]]]:
     """Open the one live connection, metered for the spend cap, and its dial.
 
     Opened once and held for the daemon's lifetime: wake events acquire turns
@@ -877,15 +789,13 @@ async def _open_wake_legs(
     transport) to UdpMicCapture and anything else (`Array` chip-direct, a
     `hw:` USB mic) to the PortAudio MicCapture.
 
-    Resilience asymmetry: the primary "on" (AEC3) leg carries session audio
-    plus the Tier-1 heartbeat, so a mic-open failure there is fatal-but-CLEAN
-    — re-raised as `InputDeviceUnavailable` so `main()` parks the unit rather
-    than crash-loop toward StartLimitAction=reboot. It is the backstop for
-    what the AEC reconciler's marker gate cannot pre-empt (custom mic,
+    The one leg ("on") carries session audio plus the watchdog heartbeat, so a
+    mic-open failure is fatal-but-CLEAN — re-raised as
+    `InputDeviceUnavailable` so `main()` parks the unit rather than
+    crash-loop into `failed`. It is the backstop for what
+    the AEC reconciler's marker gate cannot pre-empt (custom mic,
     present-but-unopenable, first boot); recovery is udev →
-    jasper-aec-reconcile → restart_voice. Optional "off"/"dtln" legs are
-    best-effort: the failure is logged and that leg skipped so the speaker
-    keeps waking on the healthy ones.
+    jasper-aec-reconcile → restart_voice.
     """
     legs: list[LegRuntime] = []
     for spec, device in planned_wake_legs:
@@ -900,22 +810,7 @@ async def _open_wake_legs(
                 ),
             )
         except Exception as exc:  # noqa: BLE001
-            if spec.token == "on":
-                raise InputDeviceUnavailable(str(device), exc) from exc
-            log_event(
-                logger,
-                "wake.leg_skipped",
-                leg=spec.token,
-                device=device,
-                reason="mic_open_failed",
-                err=str(exc),
-                level=logging.WARNING,
-            )
-            continue
-        # openWakeWord's Model carries per-instance prediction state, so each
-        # leg gets its own detector — same model file + threshold, only the
-        # input stream differs. The "off" leg also gets a session shadow VAD
-        # (telemetry only; see _shadow_vad_score_raw).
+            raise InputDeviceUnavailable(str(device), exc) from exc
         legs.append(LegRuntime(
             spec,
             leg_mic,
@@ -923,7 +818,6 @@ async def _open_wake_legs(
                 cfg.wake_model, threshold=cfg.wake_threshold,
             ),
             deque(maxlen=CAPTURE_RING_FRAMES),
-            shadow_vad=SpeechVAD() if spec.token == "off" else None,
         ))
     return legs
 
@@ -980,7 +874,6 @@ async def _open_assistant_output(
     """Everything assistant audio leaves through."""
     tts = await _aenter(stack, "tts", TtsPlayout(
         socket_path=cfg.tts_outputd_socket,
-        gain_db=0.0,
         drain_tail_sec=cfg.tts_drain_tail_sec,
         provider=cfg.voice_provider,
         model=cfg.active_voice_model,
@@ -1032,7 +925,7 @@ async def _serve_until_stopped(
     *,
     wake_loop: WakeLoop,
     timer_scheduler: TimerScheduler,
-    connect_live_session: Callable[[], Awaitable[None]],
+    connect_live_session: Callable[[], Coroutine[Any, Any, None]],
 ) -> None:
     """Start the schedulers and the control socket, then serve wake."""
     # Before every source of assistant audio (restored timers, the control
@@ -1064,7 +957,7 @@ async def run() -> None:
     cfg = Config.from_env()
     configure_logging()
     # DEBUG for the in-RAM ring, INFO for the journal, plus the /system
-    # Debug card toggle. See jasper/runtime/flight_recorder.py.
+    # Debug card toggle. See jasper/platform/flight_recorder.py.
     flight_recorder.install("voice")
     speech_policy = _log_speech_input_policy(cfg)
     pricing, pricing_overrides = _resolve_pricing(cfg)
@@ -1099,7 +992,6 @@ async def run() -> None:
         # answering None in a process that has one is how a later caller ends
         # up minting the second.
         install_volume_owner(volume_coordinator.volume_owner)
-        await _start_volume(stack, cfg, volume_coordinator)
 
         # Constructed here because `_build_registry` below needs it for the
         # timer tools; started once the wake loop it announces through exists.
@@ -1169,7 +1061,7 @@ async def run() -> None:
             startup_tasks=startup_fire_and_forget,
         )
 
-        # Tier 1 of the resilience ladder: bumped on every mic frame inside
+        # Watchdog heartbeat (ADR-0487): bumped on every mic frame inside
         # WakeLoop.run, paired with `Type=notify` + `WatchdogSec=30s` in
         # jasper-voice.service. See jasper/platform/watchdog.py.
         heartbeat = Heartbeat(stale_threshold_sec=HEARTBEAT_STALE_THRESHOLD_SEC, interval_sec=10.0)
@@ -1251,7 +1143,7 @@ def main() -> None:
         )
         if arm.remedy is not None:
             fields["remedy"] = arm.remedy
-        log_event(logger, arm.event, level=arm.level, **fields)
+        log_event(logger, arm.event, level=arm.level, fields=fields)
         print(str(exc), file=sys.stderr)
         if arm.cue_slug is not None:
             _announce_park_at_boot(arm.cue_slug)

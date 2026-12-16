@@ -149,7 +149,7 @@ def test_phase4a_retightens_over_exposed_voice_keys_mode(tmp_path: Path):
     re-narrowed to 0640 on the next deploy. migrate_voice_keys_split only chmods
     when it WRITES the file; the key here is already split, so without the
     re-assert re-tighten the 0644 would survive — a silent confidentiality
-    regression. The key value must be preserved (mode-only change)."""
+    regression."""
     _etc, _state, secrets = _prep(tmp_path)
     keys = secrets / "voice_keys.env"
     keys.write_text("GEMINI_API_KEY=AIza-x\n")

@@ -5,41 +5,6 @@
 """Gmail regression scenarios — pins the LLM-visible contract for the
 two gmail tools (`gmail_unread_summary`, `gmail_read_thread`) backed by
 `jasper.tools.gmail.make_gmail_tools`.
-
-Each scenario follows the same three-assertion shape as
-`test_subway.py`:
-
-  1. Trajectory: the model called the expected tool.
-  2. Outcome: the tool returned ok=True with the expected fields.
-  3. Reality: the response is internally consistent (count matches the
-     messages list; the read thread echoes the requested thread_id).
-
-The `gmail_read_thread` scenario is two turns by design: the tool
-docstring tells the model to use a `thread_id` from a prior
-`gmail_unread_summary` and "don't fabricate one", so the scenario
-summarizes first to obtain a real id, then reads it — mirroring the
-two-turn shape in `test_timer.py`.
-
-We don't build an independent Gmail oracle — verifying "is this
-message really unread" would re-run the tool. Reality checks are
-consistency-based, the posture `test_spotify.py` documents.
-
-============================================================
-AUTH + COST NOTICE — read carefully before running
-============================================================
-These scenarios need a linked Google account (CLIENT_ID/SECRET set
-AND at least one account OAuth-linked at jts.local/assistant/google/). When
-Google isn't configured the gmail tools aren't registered in the
-harness, so each scenario **skips cleanly** — `pytest
-tests/voice_eval/regression/test_gmail.py` is safe to run in any
-environment. Read-only: no mail is sent, read-state is unchanged
-(metadata/full reads don't mark messages read), no playback.
-
-Plus the usual paid LLM API cost per turn. The read-thread scenario
-uses TWO turns per trial (summary, then read), so its total is
-PASS_K × 2 = 6 turns. DO NOT loop or increase PASS_K without explicit
-human approval.
-============================================================
 """
 from __future__ import annotations
 
@@ -58,10 +23,7 @@ def _require_google(harness) -> None:
 @pytest.mark.parametrize("trial", range(PASS_K))
 async def test_gmail_unread_summary(harness, trial: int) -> None:
     """Asks 'any new emails?' — the model should call
-    `gmail_unread_summary` and speak a count.
-
-    Catches: model answering from nothing (it has no inbox in
-    context), and the tool's count/messages shape drifting."""
+    `gmail_unread_summary` and speak a count."""
     _require_google(harness)
 
     result = await harness.ask("any new emails?")
@@ -112,13 +74,7 @@ async def test_gmail_unread_summary(harness, trial: int) -> None:
 @pytest.mark.parametrize("trial", range(PASS_K))
 async def test_gmail_read_thread_uses_prior_id(harness, trial: int) -> None:
     """Two turns: 'any new emails?' to populate a thread list, then
-    'read me the first one'. The model MUST call `gmail_read_thread`
-    with a `thread_id` that came from the summary (not a fabricated
-    one), and the read response must echo that id.
-
-    Catches: the model fabricating a thread_id, and the read tool's
-    thread_id/subject/messages shape drifting. Skips if the inbox has
-    no unread messages to read (an environment condition, not a bug)."""
+    'read me the first one'."""
     _require_google(harness)
 
     # Turn 1: summary to obtain a real thread_id.

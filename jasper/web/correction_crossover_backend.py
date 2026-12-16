@@ -11,14 +11,11 @@ from typing import Any
 
 from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from jasper.active_speaker.startup_load import load_commission_load_state
-from jasper.active_speaker.commission_ramp import load_ramp_state
 from jasper.active_speaker.setup_status import conductor_status
 from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds
-from jasper.active_speaker.safe_playback import load_safe_playback_state
 from jasper.active_speaker.timing_status import timing_status_lines
 from jasper.platform.log_event import log_event
-from jasper.audio_routes.output_topology_store import load_output_topology
+from jasper.output.topology_store import load_output_topology
 
 from . import correction_capture
 
@@ -37,8 +34,7 @@ def reset_measurement_journey() -> dict[str, Any]:
     restarts the guided capture flow — comparison set, driver captures,
     summed validation, and the compiled-but-not-loaded protected candidate —
     without losing driver research (``design_draft``) or disturbing whatever
-    audio graph is currently applied/loaded (``baseline_profile``,
-    ``startup_load``). See ``jasper.active_speaker.reset`` for the
+    audio graph is currently applied (``baseline_profile``). See ``jasper.active_speaker.reset`` for the
     artifact-by-artifact rationale.
 
     Callers MUST stop any in-flight capture session before calling this —
@@ -59,7 +55,7 @@ def reset_measurement_journey() -> dict[str, Any]:
     # UI must not paint that green. ``cleared`` are the files this call removed;
     # ``missing`` were already absent (also fine); ``errors`` are the honest
     # failures. ``kept`` is the by-design KEEP set (design_draft, baseline_profile,
-    # startup_load), which this call never touches.
+    # measurement_geometry), which this call never touches.
     cleared_ids = sorted(e["id"] for e in reset_result.get("cleared", []))
     missing_ids = sorted(e["id"] for e in reset_result.get("missing", []))
     error_ids = sorted(e["id"] for e in reset_result.get("errors", []))
@@ -103,11 +99,6 @@ def status_payload() -> dict[str, Any]:
     held = _run_snapshot
     snapshot = held if held is not None and held["key"] == (run, identity) else None
     payload = conductor_status(setup=snapshot["setup"] if snapshot else None)
-    payload["commission"] = {
-        "commission_load": load_commission_load_state(),
-        "ramp": load_ramp_state(),
-        "safe_playback": load_safe_playback_state(),
-    }
     targets_raw = payload.get("targets")
     targets: dict[str, Any] = targets_raw if isinstance(targets_raw, dict) else {}
     driver_count = len(targets.get("drivers") or [])

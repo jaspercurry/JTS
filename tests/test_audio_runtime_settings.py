@@ -9,27 +9,24 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state import audio_runtime_settings as audio_settings
-from jasper.audio_hardware.dac import APPLE_USB_C_DONGLE_ID
-from jasper.audio_routes.audio_runtime_overrides import (
+from jasper.route import settings as audio_settings
+from jasper.output.dac import APPLE_USB_C_DONGLE_ID
+from jasper.route.runtime_overrides import (
     DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
     RuntimeOverrideEntry,
 )
-from jasper.service_state.audio_runtime_settings import (
+from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES,
-    DEFAULT_OUTPUTD_PERIOD_FRAMES,
     FANIN_USB_DIRECT_PERIOD_KEY,
     OUTPUTD_DAC_BUFFER_KEY,
     OUTPUTD_MIN_BUFFER_PERIOD_MULTIPLIER,
-    OUTPUTD_PERIOD_KEY,
-    PACKAGED_OUTPUTD_DEFAULT_SOURCE,
     ROUTE_USB_LOW_LATENCY_48K,
     outputd_dac_buffer_pair_error,
     outputd_env_buffer_pair_error,
 )
-from jasper.audio_control.audio_runtime_plan import build_audio_runtime_plan
-from jasper.dsp_control.camilla_config_contract import DEFAULT_TARGET_LEVEL
+from jasper.route.plan import build_audio_runtime_plan
+from jasper.camilla.config_contract import DEFAULT_TARGET_LEVEL
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,15 +36,11 @@ def test_plan_uses_dac_profile_floor_as_intended_source():
     plan = build_audio_runtime_plan(
         profile_id=APPLE_USB_C_DONGLE_ID,
         route_mode="solo",
-        outputd_env={
-            "JASPER_OUTPUTD_PERIOD_FRAMES": "128",
-            "JASPER_OUTPUTD_DAC_BUFFER_FRAMES": "256",
-        },
+        outputd_env={"JASPER_OUTPUTD_DAC_BUFFER_FRAMES": "256"},
     )
 
-    assert plan.setting("JASPER_OUTPUTD_PERIOD_FRAMES").value == 128
     assert plan.setting("JASPER_OUTPUTD_DAC_BUFFER_FRAMES").value == 256
-    assert plan.setting(OUTPUTD_PERIOD_KEY).source_kind == "device_profile"
+    assert plan.setting(OUTPUTD_DAC_BUFFER_KEY).source_kind == "device_profile"
     assert plan.warnings == ()
 
 
@@ -150,13 +143,13 @@ def test_invalid_lab_override_is_ignored_with_warning():
 
 def test_stale_generated_floor_warns_against_device_profile():
     plan = build_audio_runtime_plan(
-        outputd_env={OUTPUTD_PERIOD_KEY: "1024"},
+        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "3072"},
         profile_id=APPLE_USB_C_DONGLE_ID,
         route_mode="solo",
     )
 
-    setting = plan.setting(OUTPUTD_PERIOD_KEY)
-    assert setting.value == 128
+    setting = plan.setting(OUTPUTD_DAC_BUFFER_KEY)
+    assert setting.value == 256
     assert setting.source_kind == "device_profile"
     assert setting.warnings
 
@@ -166,38 +159,24 @@ def test_python_outputd_buffer_contract_matches_rust_validator():
     the operator; Rust's own `validate_buffer` is pinned by its own test
     suite, not scraped here (issue #3461)."""
     assert OUTPUTD_MIN_BUFFER_PERIOD_MULTIPLIER == 2
-    assert outputd_dac_buffer_pair_error(
-        period_frames=1024,
-        dac_buffer_frames=1024,
-    ) == (
-        "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1024 must be >= "
-        "2 x JASPER_OUTPUTD_PERIOD_FRAMES=1024 (minimum ALSA jitter margin)"
+    expected = (
+        "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=128 must be >= "
+        "2 x RING_SLOT_FRAMES=128 (minimum ALSA jitter margin)"
     )
-    assert outputd_env_buffer_pair_error(
-        base_env={},
-        outputd_env={
-            OUTPUTD_DAC_BUFFER_KEY: "1024",
-        },
-    ) == (
-        "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1024 must be >= "
-        "2 x JASPER_OUTPUTD_PERIOD_FRAMES=1024 (minimum ALSA jitter margin)"
+    assert outputd_dac_buffer_pair_error(dac_buffer_frames=128) == expected
+    assert (
+        outputd_env_buffer_pair_error(
+            base_env={}, outputd_env={OUTPUTD_DAC_BUFFER_KEY: "128"}
+        )
+        == expected
     )
+    assert outputd_dac_buffer_pair_error(dac_buffer_frames=256) is None
 
 
-def test_packaged_outputd_buffer_defaults_are_mutually_coherent():
-    """The packaged defaults must satisfy outputd's own buffer/period rule.
-
-    Two things rest on this. `_pair_provenance` carries no "both halves are
-    packaged defaults" branch because that pair cannot fail; and a box with no
-    recognized DAC runs exactly these numbers, so an incoherent pair here would
-    refuse every candidate that box can compute. Issue #2489 was misdiagnosed
-    as this defect — it is worth a test rather than a re-derivation.
-    """
-
+def test_packaged_outputd_buffer_default_satisfies_the_rule():
     assert (
         outputd_dac_buffer_pair_error(
-            period_frames=DEFAULT_OUTPUTD_PERIOD_FRAMES,
-            dac_buffer_frames=DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES,
+            dac_buffer_frames=DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES
         )
         is None
     )
@@ -222,34 +201,25 @@ _OUTPUTD_LABEL = "/var/lib/jasper/outputd.env"
 
 
 def test_buffer_pair_refusal_names_the_layer_that_holds_the_losing_value():
-    """The Rust mirror names the keys; an operator needs the FILE.
-
-    The reconciler unsets a key from outputd.env whenever jasper.env owns it,
-    so a refusal that names only the key sends the reader to the file where the
-    key is absent.
-    """
+    """The Rust mirror names the keys; an operator needs the FILE."""
 
     operator = outputd_env_buffer_pair_error(
-        base_env={OUTPUTD_DAC_BUFFER_KEY: "1536"},
+        base_env={OUTPUTD_DAC_BUFFER_KEY: "200"},
         outputd_env={},
         base_label=_BASE_LABEL,
         outputd_label=_OUTPUTD_LABEL,
     )
     assert operator is not None
-    assert f"{OUTPUTD_DAC_BUFFER_KEY}=1536 comes from {_BASE_LABEL}" in operator
-    assert (
-        f"{OUTPUTD_PERIOD_KEY}=1024 comes from {PACKAGED_OUTPUTD_DEFAULT_SOURCE}"
-        in operator
-    )
+    assert f"{OUTPUTD_DAC_BUFFER_KEY}=200 comes from {_BASE_LABEL}" in operator
 
     generated = outputd_env_buffer_pair_error(
         base_env={},
-        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "1536"},
+        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "200"},
         base_label=_BASE_LABEL,
         outputd_label=_OUTPUTD_LABEL,
     )
     assert generated is not None
-    assert f"{OUTPUTD_DAC_BUFFER_KEY}=1536 comes from {_OUTPUTD_LABEL}" in generated
+    assert f"{OUTPUTD_DAC_BUFFER_KEY}=200 comes from {_OUTPUTD_LABEL}" in generated
 
 
 def test_buffer_pair_refusal_is_the_bare_rust_mirror_without_labels():
@@ -257,17 +227,14 @@ def test_buffer_pair_refusal_is_the_bare_rust_mirror_without_labels():
 
     assert outputd_env_buffer_pair_error(
         base_env={},
-        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "1536"},
-    ) == (
-        "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1536 must be >= "
-        "2 x JASPER_OUTPUTD_PERIOD_FRAMES=1024 (minimum ALSA jitter margin)"
-    )
+        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "200"},
+    ) == outputd_dac_buffer_pair_error(dac_buffer_frames=200)
     # One label is not enough: a half-labelled provenance would name one layer
     # and guess the other.
     assert ";" not in (
         outputd_env_buffer_pair_error(
             base_env={},
-            outputd_env={OUTPUTD_DAC_BUFFER_KEY: "1536"},
+            outputd_env={OUTPUTD_DAC_BUFFER_KEY: "200"},
             outputd_label=_OUTPUTD_LABEL,
         )
         or ""
@@ -275,23 +242,17 @@ def test_buffer_pair_refusal_is_the_bare_rust_mirror_without_labels():
 
 
 def test_buffer_pair_refusal_quotes_the_override_store_that_wrote_the_line():
-    """jts.local's live #2489 shape: the store, not a hand-edited file.
-
-    The latency-floor pass COPIES a store value into outputd.env, so naming
-    only the file sends an operator to delete a line the next reconcile writes
-    straight back. The store's own created_at/reason are the self-explanation
-    that resolves the case on sight.
-    """
+    """jts.local's live #2489 shape: the store, not a hand-edited file."""
 
     detail = outputd_env_buffer_pair_error(
         base_env={},
-        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "1536"},
+        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "200"},
         base_label=_BASE_LABEL,
         outputd_label=_OUTPUTD_LABEL,
         override_entries={
             OUTPUTD_DAC_BUFFER_KEY: _override(
-                "1536",
-                reason="latency-tuning-outputd-dac-buffer-1536-verified-floor",
+                "200",
+                reason="latency-tuning-outputd-dac-buffer-200-verified-floor",
                 created_at="2026-07-02T00:00:00Z",
             )
         },
@@ -305,16 +266,16 @@ def test_buffer_pair_refusal_quotes_the_override_store_that_wrote_the_line():
     # failure this provenance exists to prevent.
     relocated = outputd_env_buffer_pair_error(
         base_env={},
-        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "1536"},
+        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "200"},
         base_label=_BASE_LABEL,
         outputd_label=_OUTPUTD_LABEL,
-        override_entries={OUTPUTD_DAC_BUFFER_KEY: _override("1536")},
+        override_entries={OUTPUTD_DAC_BUFFER_KEY: _override("200")},
         override_label="/run/test/overrides.json",
     )
     assert relocated is not None
     assert "/run/test/overrides.json" in relocated
     assert DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH not in relocated
-    assert "reason=latency-tuning-outputd-dac-buffer-1536-verified-floor" in detail
+    assert "reason=latency-tuning-outputd-dac-buffer-200-verified-floor" in detail
     # The remediation must be runnable AS PRINTED — the actual key, never a
     # `<key>` placeholder the operator has to translate.
     assert f"jasper-audio-config overrides-clear {OUTPUTD_DAC_BUFFER_KEY}" in detail
@@ -327,15 +288,15 @@ def test_buffer_pair_refusal_quotes_the_override_store_that_wrote_the_line():
         pytest.param(
             "the store disagrees with the value on disk",
             {},
-            {OUTPUTD_DAC_BUFFER_KEY: "1536"},
-            _override("2048"),
+            {OUTPUTD_DAC_BUFFER_KEY: "200"},
+            _override("240"),
             id="store-value-mismatch",
         ),
         pytest.param(
             "jasper.env owns the line, not the store",
-            {OUTPUTD_DAC_BUFFER_KEY: "1536"},
+            {OUTPUTD_DAC_BUFFER_KEY: "200"},
             {},
-            _override("1536"),
+            _override("200"),
             id="operator-layer-owns-it",
         ),
     ],
@@ -393,16 +354,8 @@ def test_usb_direct_period_matches_rust_bounds(raw, expected, invalid):
     assert bound_warning is invalid
 
 
-def test_packaged_outputd_defaults_match_the_rust_daemon():
-    """The two outputd frame defaults have ONE owner: the daemon that runs them.
-
-    Nothing writes them into an env file — jasper-outputd.service deliberately
-    carries no `Environment=` for either key, because systemd applies env in
-    file order and a literal there would beat /etc/jasper/jasper.env, the
-    documented operator seam. So the bottom layer this module models IS
-    `Config::from_env`'s fallback, and this compares the two rather than letting
-    a third copy drift.
-    """
+def test_packaged_outputd_default_matches_the_rust_daemon():
+    """The outputd DAC-buffer default has ONE owner: the daemon that runs it."""
     config_rs = (ROOT / "rust" / "jasper-outputd" / "src" / "config.rs").read_text(
         encoding="utf-8"
     )
@@ -412,14 +365,11 @@ def test_packaged_outputd_defaults_match_the_rust_daemon():
         assert match is not None, name
         return int(match.group(1).replace("_", ""))
 
-    assert _rust_const("DEFAULT_PERIOD_FRAMES") == DEFAULT_OUTPUTD_PERIOD_FRAMES
     assert _rust_const("DEFAULT_DAC_BUFFER_FRAMES") == DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES
-    # ...and the daemon really does resolve the keys against them, so an absent
-    # key lands on the pair above rather than on a hard failure.
-    for key, const in (
-        ("JASPER_OUTPUTD_PERIOD_FRAMES", "DEFAULT_PERIOD_FRAMES"),
-        ("JASPER_OUTPUTD_DAC_BUFFER_FRAMES", "DEFAULT_DAC_BUFFER_FRAMES"),
-    ):
-        assert re.search(
-            rf'env_u32_positive_or_bail\(\s*"{key}",\s*{const},?\s*\)', config_rs
-        ), key
+    # ...and the daemon really does resolve the key against it, so an absent
+    # key lands on the default rather than on a hard failure.
+    assert re.search(
+        r'env_u32_positive_or_bail\(\s*"JASPER_OUTPUTD_DAC_BUFFER_FRAMES",'
+        r"\s*DEFAULT_DAC_BUFFER_FRAMES,?\s*\)",
+        config_rs,
+    )

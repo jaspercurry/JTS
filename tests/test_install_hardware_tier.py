@@ -174,11 +174,7 @@ def test_dry_run_plan_shows_hardware_tier(profile):
 
 def test_dry_run_does_not_enforce_arch_guard():
     """The arch guard must run ONLY in the real-install path (after the
-    --dry-run early return), never during dry-run. This is load-bearing:
-    the plan/drift-guard tests run `install.sh --dry-run` on x86_64 CI,
-    where uname -m is an unsupported arch — if the guard fired in dry-run,
-    every dry-run test would abort with rc=2. Inject an unsupported arch
-    AND --dry-run and assert the plan still prints cleanly."""
+    --dry-run early return), never during dry-run."""
     import os
 
     env = os.environ.copy()

@@ -2,35 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Persist + restore the WiFi profile guardian stash.
-2026-05-23 incident: a USB-C power yank during a power-splitter swap
-left the Pi's root ext4 partition with an in-flight write to
-``/etc/NetworkManager/system-connections/<SSID>.nmconnection``. Journal
-recovery on the dirty mount discarded the file entirely. The Pi rebooted
-into a state with no WiFi profile at all, was unreachable on the LAN, and
-required HDMI + USB-keyboard console recovery (~1 hour).
-The behavioural fix — graceful shutdown — is being adopted separately.
-This module is the software floor under it: a wizard-owned stash of
-``(SSID, PSK, key_mgmt)`` that lets ``jasper-wifi-guardian`` recreate the
-NetworkManager keyfile on next boot if it ever disappears for any reason.
-File format mirrors ``aec_mode.env`` / ``wake_model.env`` / ``mic_mute.env``
-(env-var style):
-    JASPER_WIFI_SSID=MyNetwork
-    JASPER_WIFI_PSK=correct horse battery staple
-    JASPER_WIFI_KEY_MGMT=wpa-psk
-Written atomically (tempfile + rename + fsync) so a crash mid-write leaves
-either the old contents or the new ones — never half a file.
-``atomic_write_text(durable=True)`` additionally fsyncs the tempfile before
-the rename and best-effort fsyncs the parent directory after — the delta
-from ``mic_mute_persistence``: this file is the *recovery* path for
-filesystem loss, so durability of the rename is the whole point. Cost is
-5-30 ms on slow SD cards, paid on wizard save only.
-Failure mode: a missing, unreadable, or malformed file means the guardian
-no-ops. The Pi keeps booting; doctor surfaces the drift; the wizard fixes
-it on the next save. No silent stomping of working state.
-PSK never appears in any log line emitted by this module — values are
-referenced by key name only, and read/write errors log the path, not the
-contents.
+"""Wizard-owned stash of the Wi-Fi profile that ``jasper-wifi-guardian`` uses
+to recreate a lost NetworkManager keyfile at boot.
+
+Writes are durable (fsync of the tempfile and the parent directory): this file
+is the recovery path for filesystem loss after a power cut. A missing or
+malformed file makes the guardian a no-op. The PSK never appears in a log
+line; errors log the path only.
 """
 from __future__ import annotations
 import logging
@@ -41,7 +19,7 @@ from pathlib import Path
 from jasper.platform.atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
-DEFAULT_PATH = "/var/lib/jasper/wifi_guardian.env"
+DEFAULT_PATH = "/var/lib/jasper-secrets/wifi_guardian.env"
 _KEY_SSID = "JASPER_WIFI_SSID"
 _KEY_PSK = "JASPER_WIFI_PSK"
 _KEY_MGMT = "JASPER_WIFI_KEY_MGMT"

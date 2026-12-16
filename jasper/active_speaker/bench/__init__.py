@@ -2,16 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Compare emitted linearization filters with their offline CamillaDSP output.
-
-The treated and control renders share the same speaker baseline and stimulus.
-Their difference is compared with ``complex_correction_response`` to detect
-filter math that differs between the fitter and the DSP. The verdict
-vocabulary belongs to ``active_speaker.delta_probe``.
+"""Replay emitted CamillaDSP graphs offline through the pinned binary.
 
 ``derivation`` preserves the emitted graph while changing its file devices;
-``render`` owns the bounded binary invocation and repeatability check;
-``compare`` owns analysis; ``loop`` runs the paired experiment.
+``render`` owns the bounded binary invocation; ``replay`` and
+``bass_replay`` read band levels from the render.
 """
 
 from __future__ import annotations

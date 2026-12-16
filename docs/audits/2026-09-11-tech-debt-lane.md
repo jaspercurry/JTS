@@ -110,7 +110,7 @@ You are a builder in the JTS tech-debt lane. Owner ruling (2026-09-10): delete u
 
 ## Hard rules
 - Work ONLY in the worktree you are given. One live agent per worktree. Never `cd` elsewhere. Do NOT spawn sub-agents. Do NOT run any `gh` command (push with `git push`, report the SHA; the conductor opens/merges the PR).
-- The worktree has no venv: use `/Users/jaspercurry/Code/JTS/.venv/bin/python -m pytest …` and `/Users/jaspercurry/Code/JTS/.venv/bin/ruff` / `mypy` from inside the worktree.
+- The worktree has no venv: use `/Users/example/Code/JTS/.venv/bin/python -m pytest …` and `/Users/example/Code/JTS/.venv/bin/ruff` / `mypy` from inside the worktree.
 - Commit early, push a WIP commit before any long test run. Run `scripts/test-fast` in the FOREGROUND with a 600 s timeout before the final push; trust only the final `==> <lane>: N passed` line.
 - Respect AGENTS.md: leave every file you touch smaller than you found it unless the feature grew; delete dead code you find in scope after verifying no caller (registries, pyproject entry points, systemd ExecStart, deploy/bin, udev, CI, importlib/getattr strings); comments only for non-derivable constraints and why-pointers; no narration, no history, no dates/PR numbers in code; hoist function-local imports unless a trailing `# lazy` names the reason; tests pin behaviour (types, codes, structured fields), never log/error prose; no new JASPER_* knobs.
 - Non-negotiables are untouchable: volume_limit 0.0 + set_volume_db clamp; never SAVE_CONFIGURATION on the XVF3800; secrets only in their compartment files; deploy only via scripts/deploy-to-pi.sh; renderer ALSA probe as the unit's real User; a new path that prevents wake response plays a cue; never run tests/voice_eval; main protected.
@@ -795,7 +795,7 @@ costly half (bouncing voice/the AEC stack) is already short-circuited by
 Fixed `pi-run-diagnostic.sh`'s double-quoting bug (a remote command was
 quoted once, then re-quoted as a single token crossing `ssh` a second
 time) by forwarding `"$@"` straight to `systemd-run`'s exec target instead
-of re-wrapping it — reproduced live against `pi@192.168.1.92` first, with
+of re-wrapping it — reproduced live against `pi@192.168.1.50` first, with
 a 22-case script covering pipes, `&&`/`||`, command substitution, embedded
 newlines, and quoting edge cases, confirmed the pre-fix and post-fix
 transcripts were byte-identical except for the one genuinely-invalid input
@@ -1286,7 +1286,7 @@ session actually needed, listed here only so it isn't lost).
 - **The shared `.venv` lacks `openai.types.live`** — `tests/
   test_openai_live_session.py` fails to collect locally in every agent
   worktree (they carry no venv of their own and point at
-  `/Users/jaspercurry/Code/JTS/.venv`). CI is the truth for the full lane;
+  `/Users/example/Code/JTS/.venv`). CI is the truth for the full lane;
   `uv sync --extra full --extra streambox` in the main checkout fixes it
   locally.
 - **`gh` quota is one token for all sessions.** Agents never call `gh`

@@ -41,32 +41,13 @@ create_jasper_service_users() {
     if ! getent group jasper-intsecrets >/dev/null 2>&1; then
         groupadd -r jasper-intsecrets
     fi
-    # U3 / P6 — `jts-ring` owns /dev/shm/jts-ring (mode 2775, see
-    # deploy/tmpfiles/jts-ring.conf). It grants exactly one thing: write access
-    # to the SHM slot rings. Membership is what lets a NON-ROOT renderer
-    # (librespot as `pi`, shairport-sync as its own user) create and write its
-    # lane's ring while jasper-fanin reads it — both ends write the ring
-    # HEADER, so both need write on a file the other may have created.
-    #
-    # NOT every migrated renderer needs it. bluealsa-aplay (U3/P6b) runs as ROOT
-    # — its packaged unit sets no User= and neither does the JTS drop-in — and
-    # uid 0 writes this 2775 root-owned directory regardless, so it gets no
-    # usermod here and demanding one would be ceremony. What it DOES need is
-    # `UMask=0007`, which governs the ring FILE's mode rather than the
-    # directory's group; that lives in its drop-in.
-    #
-    # A dedicated group rather than either obvious alternative, both of which the
-    # tmpfiles header flagged for decision at P6:
-    #   - NOT `jasper`: that group also carries /var/lib/jasper at mode 0770 plus
-    #     control_token and household_secret at 0640, so adding a renderer user
-    #     would grant write on all shared JTS state to buy write on one directory
-    #     ("renderers do not join the writer group").
-    #   - NOT `audio`: that is the ALSA DEVICE-access group (/dev/snd), which is
-    #     orthogonal to SHM-file sharing, and it is far broader than the set of
-    #     processes that should be able to write frames into the mix.
+    # `jts-ring` owns /dev/shm/jts-ring (see deploy/tmpfiles/jts-ring.conf).
+    # Its members, jasper-web and jasper-control, only read the grouping
+    # ring's header (below); the ring daemons run as root. Not `jasper`: that
+    # group also grants write on /var/lib/jasper. Not `audio`: that is the
+    # ALSA device group.
     # Created here, before the -G lists below, for the same reason as the two
-    # groups above; the guarded usermod for the pre-existing `pi` account is at
-    # the end of this function.
+    # groups above.
     if ! getent group jts-ring >/dev/null 2>&1; then
         groupadd -r jts-ring
     fi
@@ -80,8 +61,11 @@ create_jasper_service_users() {
         useradd -r -M -s /usr/sbin/nologin -g jasper -G audio,jasper-secrets,jasper-intsecrets jasper-voice
     fi
     if ! getent passwd jasper-mux >/dev/null 2>&1; then
-        useradd -r -M -s /usr/sbin/nologin -g jasper -G jasper-intsecrets jasper-mux
+        useradd -r -M -s /usr/sbin/nologin -g jasper -G audio,jasper-intsecrets jasper-mux
     fi
+    # The bluealsa D-Bus policy grants org.bluealsa to group `audio`; mux reads
+    # the Bluetooth slider (ADR-0455).
+    usermod -aG audio jasper-mux 2>/dev/null || true
     if ! getent passwd jasper-input >/dev/null 2>&1; then
         useradd -r -M -s /usr/sbin/nologin -g jasper -G input jasper-input
     fi
@@ -138,9 +122,8 @@ create_jasper_service_users() {
         usermod -aG systemd-journal jasper-control 2>/dev/null || true
     fi
     # jasper-web (the wizard HTTP servers) drops to non-root too.
-    # One account serves every nginx-fronted wizard unit — jasper-web,
-    # jasper-chat-web, jasper-correction-web, jasper-bluetooth-web,
-    # jasper-system-web — because they share state files, the jasper-secrets
+    # One account serves both nginx-fronted wizard units — jasper-web and
+    # jasper-correction-web — because they share state files, the jasper-secrets
     # compartment for the tuning LLM key, and the restart broker's client list.
     # The /wifi/ page drives NetworkManager: its privileged restarts/reboots are
     # NOT needed, but its NM writes are granted by polkit
@@ -172,13 +155,20 @@ create_jasper_service_users() {
     fi
     # jasper-recon is the non-root service user
     # for hardware reconcilers that only need ALSA mixer access: the declared
-    # DAC mixer pins (`jasper-dac-init`) and the Apple dongle drift monitor
-    # (`jasper-headphone-monitor`). Primary group `jasper`, supplementary `audio`
-    # for /dev/snd/controlC* access. No sudo/polkit grant is attached here.
+    # DAC mixer pins (`jasper-dac-init`). Primary group `jasper`, supplementary
+    # `audio` for /dev/snd/controlC* access. No sudo/polkit grant is attached here.
     if ! getent passwd jasper-recon >/dev/null 2>&1; then
         useradd -r -M -s /usr/sbin/nologin -g jasper -G audio jasper-recon
     fi
     usermod -aG audio jasper-recon 2>/dev/null || true
+    # Neither joins a JTS group. librespot: primary group `audio` for its
+    # snd-aloop lane. jasper-build: the home holds the cargo registry cache.
+    if ! getent passwd librespot >/dev/null 2>&1; then
+        useradd -r -M -s /usr/sbin/nologin -g audio librespot
+    fi
+    if ! getent passwd jasper-build >/dev/null 2>&1; then
+        useradd -r -U -m -d /var/lib/jasper-build -s /usr/sbin/nologin jasper-build
+    fi
     # Ensure jasper-secrets membership on UPGRADE too (the
     # useradd -G above is skipped when the user already exists, e.g. a Pi
     # created before the jasper-secrets group existed). Idempotent; takes
@@ -198,8 +188,8 @@ create_jasper_service_users() {
         usermod -aG jasper-intsecrets jasper-web 2>/dev/null || true
     fi
     if getent group jts-ring >/dev/null 2>&1; then
-        # jasper-web READS one ring header: the /rooms/ wizards
-        # (jasper/web/rooms_setup.py, pair_flow.py) import
+        # jasper-web READS one ring header: the /rooms/ wizard
+        # (jasper/web/rooms_setup.py) imports
         # jasper.multiroom.state, whose ring_flow_state opens
         # /dev/shm/jts-ring/grouping.ring O_RDONLY. It writes no ring.
         # Its RUNTIME grant comes from the unit's SupplementaryGroups=
@@ -226,5 +216,5 @@ create_jasper_service_users() {
         gpasswd -d pi jts-ring 2>/dev/null || true
         gpasswd -d shairport-sync jts-ring 2>/dev/null || true
     fi
-    echo "  Service users ready: jasper-voice, jasper-mux, jasper-input, jasper-usbmic, jasper-control, jasper-web, jasper-recon (group: jasper; secrets: jasper-secrets = voice+web; intsecrets: jasper-intsecrets = voice+control+mux+web; jts-ring = jasper-web + jasper-control, both header READERS)"
+    echo "  Service users ready: jasper-voice, jasper-mux, jasper-input, jasper-usbmic, jasper-control, jasper-web, jasper-recon (group: jasper), librespot, jasper-build (no JTS group); secrets: jasper-secrets = voice+web; intsecrets: jasper-intsecrets = voice+control+mux+web; jts-ring = jasper-web + jasper-control, both header READERS"
 }

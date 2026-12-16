@@ -2,16 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Route tests for ``jasper.control.handlers.volume``.
-
-/volume/*, /transport/*, /source/* and the ``volume_ops`` helpers they
-dispatch through (the Spotify router).
-"""
+"""Route tests for ``jasper.control.handlers.volume``."""
 
 from __future__ import annotations
 
 import json
 import threading
+from unittest.mock import AsyncMock
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -20,8 +17,8 @@ import jasper.active_speaker.applied_tune as applied_tune
 import jasper.active_speaker.baseline_profile as baseline
 import jasper.active_speaker.setup_status as setup
 from jasper.control.server import _make_handler
-from jasper.audio_routes.output_topology_store import save_output_topology
-from jasper.audio_routes.volume_curve import percent_to_db
+from jasper.output.topology_store import save_output_topology
+from jasper.volume.volume_curve import percent_to_db
 
 from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import mono_output_topology
@@ -257,10 +254,8 @@ def test_volume_set_event_log_level_tracks_state_change(
     """event=volume.set stays INFO for anything that actually changes state
     (an authoritative set, or an applied observation) and drops to DEBUG for
     a declined observation — a no-op that the usbsink volume bridge can
-    retry for hours (jasper/usbsink/volume_bridge.py), which would otherwise
-    spam the journal at INFO for something that changed nothing. Only the
-    level changes; the fields (new_pct, source, observation_applied,
-    client) stay identical across all three call shapes."""
+    retry for hours (jasper/volume/volume_bridge.py), which would otherwise
+    spam the journal at INFO for something that changed nothing."""
     import logging
 
     base, fake = server_with_coordinator
@@ -336,9 +331,7 @@ def test_volume_set_without_source_is_authoritative(server_with_coordinator):
 
 def test_volume_mute_toggles_off_then_on(server_with_coordinator):
     """First POST mutes (saves 60% pre-mute, returns 0). Second
-    POST unmutes (restores 60%). Public endpoint used by the
-    dashboard and any future client; the VK-01 knob click moved
-    off this route to /transport/* with the multi-tap rebind."""
+    POST unmutes (restores 60%)."""
     base, fake = server_with_coordinator
     status, body = _post(f"{base}/volume/mute", {})
     assert status == 200
@@ -718,22 +711,21 @@ def test_source_availability_probe_runs_outside_cache_lock(monkeypatch):
     assert not errors
 
 
-# --- Regression tests for the BuildResult return-shape change ---
-
-
-def test_make_spotify_router_consumes_build_result_correctly(tmp_path, monkeypatch):
-    """Pin the BuildResult shape consumption for control/volume_ops.py's
-    build_spotify_router_or_none. Same regression as in mux:
-    previously `clients = build_clients(...)` was treated as a dict;
-    the change to BuildResult silently broke the volume-coordinator
-    wiring."""
+@pytest.mark.parametrize("state", ["ok", "revoked"])
+async def test_control_builds_one_router_and_hides_an_empty_one(
+    tmp_path, monkeypatch, state,
+):
+    """One router per daemon, built through the shared owner: an authorized
+    one is returned and reused, an empty one reads as None and its retry is
+    left to `Router.refresh_if_empty`'s rate limit."""
     from unittest.mock import patch, MagicMock
-    from jasper.control.volume_ops import build_spotify_router_or_none
-    from jasper.service_state.spotify_router import (
-        ACCOUNT_OK, AccountClient, AccountStatus, BuildResult, Router,
+    from jasper.control import volume_ops
+    from jasper.local_sources.spotify_router import (
+        ACCOUNT_OK, ACCOUNT_REVOKED, AccountClient, AccountStatus, BuildResult,
     )
-    from jasper.service_state.accounts import Account
+    from jasper.local_sources.spotify_accounts import Account
 
+    monkeypatch.setattr(volume_ops, "_spotify_router", None)
     monkeypatch.setenv("SPOTIFY_CLIENT_ID", "a" * 32)
     monkeypatch.setenv(
         "JASPER_SPOTIFY_ACCOUNTS_PATH", str(tmp_path / "accounts.json"),
@@ -742,78 +734,41 @@ def test_make_spotify_router_consumes_build_result_correctly(tmp_path, monkeypat
         '{"accounts": [{"name": "jasper", "cache_path": "/nope"}], '
         '"default": "jasper"}'
     )
-
-    fake_client = AccountClient(
-        account=Account(name="jasper", cache_path="/nope"),
-        sp=MagicMock(),
-    )
-
-    def fake_build_clients(_registry, *, client_id, redirect_uri):
-        return BuildResult(
-            clients={"jasper": fake_client},
-            statuses=[AccountStatus(name="jasper", state=ACCOUNT_OK)],
-            default_name="jasper",
-        )
-
-    with patch("jasper.service_state.spotify_router.build_clients", side_effect=fake_build_clients):
-        router = build_spotify_router_or_none()
-
-    assert isinstance(router, Router)
-    assert isinstance(router.clients, dict)
-    assert "jasper" in router.clients
-    assert router.statuses[0].state == ACCOUNT_OK
-
-
-def test_make_spotify_router_caches_empty_build_until_account_cache_changes(
-    tmp_path, monkeypatch,
-):
-    """Control builds a per-request coordinator for `/volume` and transport
-    requests. If every Spotify account is revoked, repeated dashboard polls
-    should not re-hit Spotify's token endpoint until either the short cooldown
-    expires or the wizard rewrites an account cache."""
-    from unittest.mock import patch
-    from jasper.control import volume_ops
-    from jasper.control.volume_ops import build_spotify_router_or_none
-    from jasper.service_state.spotify_router import (
-        ACCOUNT_REVOKED, AccountStatus, BuildResult,
-    )
-
-    cache_path = tmp_path / "jasper-cache.json"
-    cache_path.write_text("revoked-v1")
-    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "a" * 32)
-    monkeypatch.setenv(
-        "JASPER_SPOTIFY_ACCOUNTS_PATH", str(tmp_path / "accounts.json"),
-    )
-    monkeypatch.setenv("SPOTIFY_CACHE_PATH", str(tmp_path / "legacy.json"))
-    monkeypatch.setattr(volume_ops, "_spotify_empty_router_cache", None)
-    (tmp_path / "accounts.json").write_text(
-        '{"accounts": [{"name": "jasper", "cache_path": "'
-        + str(cache_path)
-        + '"}], "default": "jasper"}'
+    client = AccountClient(
+        account=Account(name="jasper", cache_path="/nope"), sp=MagicMock(),
     )
     calls = {"n": 0}
 
     def fake_build_clients(_registry, *, client_id, redirect_uri):
         calls["n"] += 1
+        ok = state == "ok"
         return BuildResult(
-            clients={},
-            statuses=[AccountStatus(name="jasper", state=ACCOUNT_REVOKED)],
+            clients={"jasper": client} if ok else {},
+            statuses=[AccountStatus(
+                name="jasper", state=ACCOUNT_OK if ok else ACCOUNT_REVOKED,
+            )],
             default_name="jasper",
         )
 
-    with patch("jasper.service_state.spotify_router.build_clients", side_effect=fake_build_clients):
-        assert build_spotify_router_or_none() is None
-        assert build_spotify_router_or_none() is None
-        cache_path.write_text("revoked-v2-but-file-changed")
-        assert build_spotify_router_or_none() is None
+    with patch(
+        "jasper.local_sources.spotify_router.build_clients",
+        side_effect=fake_build_clients,
+    ):
+        first = await volume_ops.spotify_router_or_none()
+        second = await volume_ops.spotify_router_or_none()
 
-    assert calls["n"] == 2
+    if state == "ok":
+        assert first is second and first.clients == {"jasper": client}
+        assert calls["n"] == 1
+    else:
+        assert first is None and second is None
+        assert calls["n"] == 2  # the build, then one rate-limited refresh
 
 
 async def test_dispatch_transport_reuses_spotify_router_helper(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     import jasper.control.volume_ops as volume_ops_mod
-    import jasper.audio_control.renderer as renderer_mod
+    import jasper.local_sources.renderer as renderer_mod
     import jasper.tools.transport as transport_mod
 
     router = object()
@@ -833,7 +788,7 @@ async def test_dispatch_transport_reuses_spotify_router_helper(monkeypatch):
         return dispatch
 
     monkeypatch.setattr(
-        volume_ops_mod, "build_spotify_router_or_none", lambda: router,
+        volume_ops_mod, "spotify_router_or_none", AsyncMock(return_value=router),
     )
     monkeypatch.setattr(renderer_mod, "RendererClient", FakeRendererClient)
     monkeypatch.setattr(

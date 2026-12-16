@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paid, read-only weather scenarios.
-
-PASS_K = 3 turns per scenario. Announce the count and estimated cost before
-running. Never loop or auto-retry.
-Increase PASS_K only with explicit approval.
-See tests/voice_eval/README.md for run rules and evidence limits.
-"""
+"""Paid, read-only weather scenarios."""
 from __future__ import annotations
 
 from datetime import datetime

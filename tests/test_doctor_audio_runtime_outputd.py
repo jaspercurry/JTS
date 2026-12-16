@@ -9,13 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_control import audio_runtime_plan
-from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
-from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
-from jasper.control import audio_signal_path
+from jasper.route import observe as route_observe
+from jasper.output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
+from jasper.cli.doctor import audio_runtime_outputd
 
 from ._doctor_audio_runtime_fixtures import (
-    _fanin_status_payload,
     _outputd_status_payload,
     _patch_status_reader,
     _seed_units,
@@ -26,8 +24,8 @@ from .active_speaker_fixtures import (
     register_passive_only_dac,
 )
 from .test_doctor_audio_runtime_fanin import _patch_unreachable_status
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import save_output_topology
 
 def _patch_ring_coupled_box(
     monkeypatch,
@@ -51,7 +49,7 @@ def _patch_ring_coupled_box(
     Call this LAST, after ``_patch_status_reader``: that one points the
     endpoint evidence at the stereo ring, so an earlier call is silently undone.
     """
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_CAPTURE_DEVICE,
@@ -75,9 +73,9 @@ def _patch_ring_coupled_box(
     if active_endpoint:
         # ...and the third: CamillaDSP plays the ACTIVE ring, not Ring B.
         monkeypatch.setattr(
-            audio_runtime_plan,
+            route_observe,
             "output_endpoint_evidence_from_statefiles",
-            lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+            lambda *paths: route_observe.OutputEndpointEvidence(
                 devices={
                     "playback_device": RING_ACTIVE_PLAYBACK_DEVICE,
                     "capture_device": RING_CAPTURE_DEVICE,
@@ -96,7 +94,7 @@ def test_the_doctor_reads_outputd_env_through_the_units_own_layering(
     layer reported such a box on an env it is not running — which is what made
     the transport checks contradict the grouping doctor.
     """
-    from jasper.dsp_control.fanin_coupling import OUTPUTD_CONTENT_BRIDGE_ENV_VAR
+    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_ENV_VAR
 
     base = tmp_path / "outputd.env"
     base.write_text(f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}=shm_ring\n", encoding="utf-8")
@@ -153,8 +151,8 @@ def _patch_disconnected_post_dsp_route(monkeypatch, tmp_path) -> None:
         _outputd_status_payload(content_source="alsa", content_buffer_frames=4096),
     )
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices={
                 "playback_device": "outputd_active_content_playback",
                 "capture_device": "plug:jasper_capture",
@@ -238,7 +236,7 @@ def test_route_disconnect_remedy_does_not_recommend_an_impossible_reconcile(
     # output, which on an actively-wired cabinet reaches a bare tweeter. An
     # operator following doctor's advice must be told that.
     assert "full-range audio to every output" in remedy
-    assert "built-in passive crossover" in remedy
+    assert "its own crossover" in remedy
     assert "attach an active-capable DAC" in remedy
 
 
@@ -267,13 +265,12 @@ def _outputd_aec_clock_payload(
     return json.dumps(payload).encode()
 
 
-def _aec_clock_block(*, verdict: str, status: str, ppm, observe: bool = False) -> dict:
+def _aec_clock_block(*, verdict: str, status: str, ppm) -> dict:
     return {
         "chip_ref_sro_ppm": ppm,
         "sro_estimator_status": status,
         "verdict": verdict,
         "verdict_reason": f"{verdict}/{status}",
-        "observe": observe,
         "latency": {
             "dac_presentation_ms": 21.3,
             "playback_queue_ms": 64.0,
@@ -287,11 +284,6 @@ def _aec_clock_block(*, verdict: str, status: str, ppm, observe: bool = False) -
     [
         _aec_clock_block(verdict="coherent", status="locked", ppm=1.2),
         _aec_clock_block(verdict="compensable", status="locked", ppm=42.0),
-        # Observe mode: the chip-ref writer is armed purely to MEASURE drift on
-        # the software-AEC3 path.
-        _aec_clock_block(
-            verdict="compensable", status="locked", ppm=42.0, observe=True
-        ),
         # The initial lock window. Warning here would cry wolf on every boot,
         # before the estimator has enough samples.
         _aec_clock_block(verdict="fallback", status="observing", ppm=None),
@@ -342,34 +334,12 @@ def test_aec_clock_drift_warns_when_optional_chip_reference_is_unavailable(
     assert r.reason == audio_runtime_outputd.REASON_AEC_CLOCK_CHIP_REF_UNAVAILABLE
 
 
-@pytest.mark.parametrize(
-    "payload_kwargs, reason",
-    [
-        (
-            {"chip_ref_pcm": None},
-            audio_runtime_outputd.REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED,
-        ),
-        # A chip-ref is present but the outputd build has no aec_clock block.
-        ({"aec_clock": None}, audio_runtime_outputd.REASON_AEC_CLOCK_BLOCK_ABSENT),
-    ],
-)
-def test_aec_clock_drift_stands_down_without_an_estimate(
-    monkeypatch, payload_kwargs, reason
-):
+def test_aec_clock_drift_stands_down_without_a_chip_reference(monkeypatch):
     _seed_units()
-    _patch_status_reader(
-        monkeypatch, _outputd_aec_clock_payload(**payload_kwargs)
-    )
+    _patch_status_reader(monkeypatch, _outputd_aec_clock_payload(chip_ref_pcm=None))
     r = audio_runtime_outputd.check_aec_clock_drift()
     assert r.status == "skipped"
-    assert r.reason == reason
-
-
-def test_aec_clock_drift_skips_when_outputd_disabled(monkeypatch):
-    _seed_units(enabled="disabled")
-    r = audio_runtime_outputd.check_aec_clock_drift()
-    assert r.status == "skipped"
-    assert r.reason == audio_runtime_outputd.REASON_AEC_CLOCK_OUTPUTD_NOT_ENABLED
+    assert r.reason == audio_runtime_outputd.REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED
 
 
 # --- the outputd buffer-health check's RING-WIRE branches --------------------
@@ -405,45 +375,12 @@ def _outputd_ring_status(*, fmt="S16_LE", channels=2, period=128, slots=2):
     }
 
 
-def _buffer_health(data, *, period=128, content_hop=None):
-    from jasper.dsp_control.fanin_coupling import COUPLING_SHM_RING as TRANSPORT_SHM_RING
+def _buffer_health(data):
+    from jasper.fanin.coupling import COUPLING_SHM_RING
 
     return audio_runtime_outputd._outputd_buffer_health(
-        data,
-        data["content"],
-        content_hop=content_hop or TRANSPORT_SHM_RING,
-        content_buffer=data["content"]["buffer_frames"],
-        dac_buffer=period * 4,
-        period_frames=period,
+        data, data["content"], content_hop=COUPLING_SHM_RING
     )
-
-
-@pytest.mark.parametrize(
-    "shape,expect_fail",
-    [
-        ("off_ring", True),
-        ("dac_content_ring", False),
-    ],
-)
-def test_the_alsa_jitter_floor_applies_to_exactly_the_alsa_class(shape, expect_fail):
-    """The content hop's CLASS decides the floor, not a second marker read.
-
-    outputd seeds `content.buffer_frames` to the period and negotiates no
-    content PCM, so a period-sized buffer is the honest value for every SHM hop
-    — including a bonded member's return ring. Only the ALSA class owes the
-    ">= 2x period" jitter margin.
-    """
-    from jasper.cli.doctor._shared import CheckResult
-
-    result = audio_runtime_outputd._outputd_buffer_health(
-        {},
-        {"source": "alsa"},
-        content_hop=shape,
-        content_buffer=128,
-        dac_buffer=512,
-        period_frames=128,
-    )
-    assert isinstance(result, CheckResult) is expect_fail, result
 
 
 def test_buffer_health_passes_when_the_attached_wire_matches():
@@ -502,8 +439,9 @@ def test_buffer_health_resolves_the_wire_with_the_boxs_topology(monkeypatch):
     a shear on a box whose Ring B legitimately carries a different width — the
     doctor contradicting the reconciler that armed it.
     """
-    import jasper.fanin.ring_readiness as rh
-    import jasper.dsp_control.fanin_coupling as fc
+    import jasper.route.ring_readiness as rh
+    import jasper.fanin.coupling as fc
+    import jasper.route.ring_wire as ring_wire
 
     sentinel = object()
     monkeypatch.setattr(rh, "load_topology_for_wire", lambda: sentinel)
@@ -518,7 +456,7 @@ def test_buffer_health_resolves_the_wire_with_the_boxs_topology(monkeypatch):
             period_frames=128,
         )
 
-    monkeypatch.setattr(fc, "resolve_ring_wire", _resolve)
+    monkeypatch.setattr(ring_wire, "resolve_ring_wire", _resolve)
     # 6 channels is a SHEAR against the shipped resolver and a MATCH against this
     # topology-derived one, so a passing result proves the topology was threaded.
     result = _buffer_health(_outputd_ring_status(channels=6))
@@ -648,36 +586,6 @@ def test_an_unbonded_box_keeps_expecting_the_central_ring():
     assert stale.status == "fail"
 
 
-@pytest.mark.parametrize(
-    "stale_ms,payload,check",
-    [
-        (
-            audio_signal_path.FANIN_STALE_MS,
-            _fanin_status_payload,
-            lambda: audio_runtime_fanin.check_fanin_service(),
-        ),
-        (
-            audio_signal_path.OUTPUTD_STALE_MS,
-            _outputd_status_payload,
-            lambda: audio_runtime_outputd.check_outputd_service(),
-        ),
-    ],
-    ids=["fanin", "outputd"],
-)
-@pytest.mark.parametrize("over", [False, True])
-def test_doctor_stale_warning_uses_the_household_threshold(
-    monkeypatch, stale_ms, payload, check, over
-) -> None:
-    """One tolerance for "the transport stopped moving": the doctor must not
-    warn about an age the /system household card still calls healthy."""
-    _seed_units()
-    _patch_status_reader(
-        monkeypatch, payload(progress_age_ms=stale_ms + (1 if over else 0))
-    )
-
-    assert check().status == ("warn" if over else "ok")
-
-
 _OUTPUTD_DAC_HW = "pcm.outputd_dac {\n    type hw\n    card DAC8\n    device 0\n}\n"
 _OUTPUTD_DAC_NULL = "pcm.outputd_dac {\n    type null\n}\n"
 
@@ -791,52 +699,6 @@ def _case_shm_ring_content_source(monkeypatch, tmp_path):
     )
 
 
-def _case_shm_ring_missing_ring_geometry(monkeypatch, tmp_path):
-    env_path = tmp_path / "outputd.env"
-    env_path.write_text("JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", encoding="utf-8")
-    monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(env_path))
-    _seed_units()
-    payload = json.loads(
-        _outputd_status_payload(
-            content_source="shm_ring", content_buffer_frames=1024, period_frames=1024
-        ).decode()
-    )
-    del payload["content"]["ring"]
-    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-
-
-def _case_shm_ring_slot_frames_mismatch(monkeypatch, tmp_path):
-    env_path = tmp_path / "outputd.env"
-    env_path.write_text("JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", encoding="utf-8")
-    monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(env_path))
-    _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(
-            content_source="shm_ring",
-            content_buffer_frames=1024,
-            period_frames=1024,
-            shm_ring_slot_frames=512,
-        ),
-    )
-
-
-def _case_shm_ring_capacity_incoherent(monkeypatch, tmp_path):
-    env_path = tmp_path / "outputd.env"
-    env_path.write_text("JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", encoding="utf-8")
-    monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(env_path))
-    _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(
-            content_source="shm_ring",
-            content_buffer_frames=1024,
-            period_frames=1024,
-            shm_ring_capacity_frames=9999,
-        ),
-    )
-
-
 def _case_daemon_lags_its_own_env(monkeypatch, tmp_path):
     env_path = tmp_path / "outputd.env"
     env_path.write_text("JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", encoding="utf-8")
@@ -865,8 +727,8 @@ def _case_transport_evidence_unavailable(monkeypatch, tmp_path):
     _seed_units()
     _patch_status_reader(monkeypatch, _outputd_status_payload())
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices=None,
             errors=("statefile unavailable",),
         ),
@@ -877,8 +739,8 @@ def _case_transport_evidence_parked(monkeypatch, tmp_path):
     _seed_units()
     _patch_status_reader(monkeypatch, _outputd_status_payload())
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices=None, endpoint_recognized=False, parked=True
         ),
     )
@@ -892,40 +754,6 @@ def _case_tts_ceiling(overrides):
         _patch_status_reader(monkeypatch, json.dumps(payload).encode())
 
     return _case
-
-
-def _case_loudness_owned_by_fanin(monkeypatch, tmp_path):
-    payload = json.loads(_outputd_status_payload().decode())
-    payload.pop("assistant_loudness", None)
-    _seed_units()
-    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-
-
-def _case_gain_exceeds_peak_cap(monkeypatch, tmp_path):
-    payload = json.loads(_outputd_status_payload().decode())
-    payload["assistant_loudness"].update(
-        {
-            "decision_seen": True,
-            "calibrated": True,
-            "requested_gain_db": -4.0,
-            "peak_cap_gain_db": -6.0,
-            "final_gain_db": -4.0,
-        }
-    )
-    _seed_units()
-    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-
-
-def _case_dual_apple_status_missing(monkeypatch, tmp_path):
-    _seed_units()
-    payload = json.loads(
-        _outputd_status_payload(
-            sink_mode="dual_apple", dac_pcm=DUAL_APPLE_USB_C_DAC_4CH_ID
-        ).decode()
-    )
-    payload.pop("dual_apple", None)
-    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-    _patch_ring_coupled_box(monkeypatch, tmp_path, active_endpoint=True)
 
 
 def _case_dual_apple_pcm_link_missing(monkeypatch, tmp_path):
@@ -965,18 +793,6 @@ def _case_fake_backend(monkeypatch, tmp_path):
     _patch_status_reader(monkeypatch, _outputd_status_payload(backend="fake"))
 
 
-def _case_small_runtime_buffers(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(monkeypatch, _outputd_status_payload(dac_buffer_frames=1024))
-
-
-def _case_reference_contract_missing(monkeypatch, tmp_path):
-    payload = json.loads(_outputd_status_payload().decode())
-    payload["reference_outputs"] = {}
-    _seed_units()
-    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-
-
 def _case_marker_armed_member_ok(monkeypatch, tmp_path):
     grouping_env = tmp_path / "grouping-outputd.env"
     grouping_env.write_text("JASPER_OUTPUTD_DAC_CONTENT_LANE=1\n", encoding="utf-8")
@@ -990,12 +806,12 @@ def _case_marker_armed_member_ok(monkeypatch, tmp_path):
             period_frames=1024,
         ),
     )
-    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
 
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_observe,
         "output_endpoint_evidence_from_statefiles",
-        lambda *paths: audio_runtime_plan.OutputEndpointEvidence(
+        lambda *paths: route_observe.OutputEndpointEvidence(
             devices={
                 "playback_device": RING_PLAYBACK_DEVICE,
                 "capture_device": RING_CAPTURE_DEVICE,
@@ -1015,9 +831,6 @@ _SILENT = {"speaker_silent": True}
         pytest.param(_case_status_unreachable, "fail", _R.REASON_OUTPUTD_STATUS_UNREACHABLE, None, id="test_outputd_service_fails_when_status_socket_unreachable"),
         pytest.param(_case_expected_status, "ok", "", None, id="test_outputd_service_ok_with_expected_status"),
         pytest.param(_case_shm_ring_content_source, "ok", "", None, id="test_outputd_service_ok_with_shm_ring_content_source"),
-        pytest.param(_case_shm_ring_missing_ring_geometry, "fail", _R.REASON_OUTPUTD_RING_CONTRACT_MISSING, None, id="test_outputd_service_fails_shm_ring_missing_ring_geometry"),
-        pytest.param(_case_shm_ring_slot_frames_mismatch, "fail", _R.REASON_OUTPUTD_RING_SLOT_FRAMES_MISMATCH, None, id="test_outputd_service_fails_shm_ring_slot_frames_mismatch"),
-        pytest.param(_case_shm_ring_capacity_incoherent, "fail", _R.REASON_OUTPUTD_RING_CAPACITY_INCOHERENT, None, id="test_outputd_service_fails_shm_ring_capacity_incoherent"),
         pytest.param(_case_daemon_lags_its_own_env, "fail", _R.REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH, None, id="test_outputd_service_fails_when_the_daemon_lags_its_own_env"),
         pytest.param(_case_single_alsa_active_lane, "ok", "", None, id="test_outputd_service_ok_with_single_alsa_active_lane"),
         pytest.param(_case_active_graph_feeds_passive_reader, "fail", _R.REASON_OUTPUTD_TRANSPORT_ROUTE_UNPAIRED, None, id="test_outputd_service_fails_when_active_graph_feeds_passive_reader"),
@@ -1025,14 +838,9 @@ _SILENT = {"speaker_silent": True}
         pytest.param(_case_transport_evidence_parked, "ok", "", None, id="test_outputd_service_ok_while_the_box_is_parked"),
         pytest.param(_case_tts_ceiling({"connections_rejected": 3}), "ok", _R.REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED, None, id="test_outputd_service_reports_tts_ceiling_counters_without_escalating[connections-rejected]"),
         pytest.param(_case_tts_ceiling({"frame_timeouts": 2}), "ok", _R.REASON_OUTPUTD_TTS_FRAME_TIMEOUTS, None, id="test_outputd_service_reports_tts_ceiling_counters_without_escalating[frame-timeouts]"),
-        pytest.param(_case_loudness_owned_by_fanin, "ok", "", None, id="test_outputd_service_ok_when_loudness_is_owned_by_fanin"),
-        pytest.param(_case_gain_exceeds_peak_cap, "warn", _R.REASON_OUTPUTD_ASSISTANT_GAIN_OFF_CONTRACT, None, id="test_outputd_service_warns_when_gain_exceeds_the_peak_cap"),
-        pytest.param(_case_dual_apple_status_missing, "fail", _R.REASON_OUTPUTD_DUAL_APPLE_STATUS_MISSING, None, id="test_outputd_service_fails_when_dual_apple_status_missing"),
         pytest.param(_case_dual_apple_pcm_link_missing, "warn", _R.REASON_OUTPUTD_DUAL_APPLE_NOT_LINKED, None, id="test_outputd_service_warns_when_dual_apple_pcm_link_missing"),
         pytest.param(_case_dual_apple_status_ok, "ok", "", None, id="test_outputd_service_ok_with_dual_apple_status"),
         pytest.param(_case_fake_backend, "fail", _R.REASON_OUTPUTD_BACKEND_NOT_ALSA, None, id="test_outputd_service_fails_on_fake_backend"),
-        pytest.param(_case_small_runtime_buffers, "fail", _R.REASON_OUTPUTD_DAC_BUFFER_UNDERSIZED, None, id="test_outputd_service_fails_on_small_runtime_buffers"),
-        pytest.param(_case_reference_contract_missing, "fail", _R.REASON_OUTPUTD_REFERENCE_SOURCE_UNEXPECTED, None, id="test_outputd_service_fails_when_reference_contract_missing"),
         pytest.param(_case_marker_armed_member_ok, "ok", "", None, id="test_outputd_service_ok_on_a_marker_armed_member"),
     ],
 )
@@ -1048,3 +856,34 @@ def test_outputd_service_status(
     extra = extra or {}
     if "speaker_silent" in extra:
         assert r.speaker_silent is extra["speaker_silent"]
+
+
+def _without(*keys: str) -> dict:
+    payload = json.loads(_outputd_status_payload().decode())
+    for key in keys:
+        payload.pop(key)
+    return payload
+
+
+@pytest.mark.parametrize(
+    "payload, check, expected",
+    [
+        ({}, "check_outputd_service", ("fail", _R.REASON_OUTPUTD_STATUS_MALFORMED)),
+        (_without("content"), "check_outputd_service", ("fail", _R.REASON_OUTPUTD_STATUS_MALFORMED)),
+        (_without("dac"), "check_outputd_service", ("fail", _R.REASON_OUTPUTD_STATUS_MALFORMED)),
+        (
+            _without("reference_outputs", "watchdog", "tts", "content_bridge"),
+            "check_outputd_service",
+            ("ok", ""),
+        ),
+        ({}, "check_aec_clock_drift", ("skipped", _R.REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED)),
+    ],
+    ids=["empty", "no-content", "no-dac", "sparse", "aec-empty"],
+)
+def test_an_absent_status_block_is_a_named_result(monkeypatch, payload, check, expected):
+    _seed_units()
+    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
+
+    r = getattr(audio_runtime_outputd, check)()
+
+    assert (r.status, r.reason) == expected

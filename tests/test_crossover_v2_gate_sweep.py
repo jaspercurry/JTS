@@ -2,16 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The gate sweep's discriminator, on synthetic rounds with known answers.
-
-Every fixture here is built, not banked: a known impulse response per pose,
-kept as that take's impulse. That makes the answer knowable in advance — a
-common-mode late arrival CANNOT produce across-pose divergence, a
-pose-varying one must, and an injected notch's window bias is exactly what
-the null model has to subtract.
-
-No hardware, no banked captures, no network.
-"""
+"""The gate sweep's discriminator, on synthetic rounds with known answers."""
 
 from __future__ import annotations
 
@@ -73,13 +64,7 @@ MIXED_AXIS_POSES = (
 
 
 def _pose_ir(index: int, *, late_copy_ms: float | None) -> np.ndarray:
-    """One pose's impulse response: direct, a baffle echo, maybe a room one.
-
-    The 0.3 ms copy differs slightly per pose and sits inside even the 3 ms
-    rung, so across-pose sigma is non-zero at EVERY rung — the growth ratio
-    has a denominator, and a window-invariant difference is present for the
-    discriminator to have to ignore.
-    """
+    """One pose's impulse response: direct, a baffle echo, maybe a room one."""
     ir = np.zeros(IR_LEN, dtype=np.float64)
     ir[PEAK_IDX] = 1.0
     ir = add_delayed_copy(ir, 0.20 + 0.02 * index, 0.3, RATE)
@@ -127,12 +112,7 @@ def direct_only_report(tmp_path_factory: pytest.TempPathFactory) -> dict:
 
 @pytest.fixture(scope="module")
 def anchored_reports(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, dict]:
-    """One round read twice: bands alone, then bands plus caller-named bins.
-
-    ``ANCHOR_UNRESOLVED_HZ`` has 1.5 cycles in the 5 ms rung and 6 in the
-    20 ms one, so it leaves exactly one resolution-valid rung and exercises
-    the null-reason branch a named bin can land in.
-    """
+    """One round read twice: bands alone, then bands plus caller-named bins."""
     root = bank_capture_round(
         tmp_path_factory.mktemp("anchored"),
         [_pose_ir(i, late_copy_ms=8.0 + 0.9 * i) for i in range(3)],
@@ -148,11 +128,7 @@ def anchored_reports(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, di
 def in_memory_round(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, tuple[PoseCapture, ...]]:
-    """One round on disk, and the same captures stripped to what is computed on.
-
-    The stripped copies carry no WAV, no program hash and no phase — a number
-    that moved with those would be a number the engine had no business reading.
-    """
+    """One round on disk, and the same captures stripped to what is computed on."""
     root = bank_capture_round(
         tmp_path_factory.mktemp("in_memory"),
         [_pose_ir(i, late_copy_ms=8.0 + 0.9 * i) for i in range(3)],
@@ -204,13 +180,7 @@ def test_common_mode_arrival_leaves_across_pose_sigma_flat(
 def test_pose_varying_arrival_grows_across_pose_sigma(
     pose_varying_report: dict, common_mode_report: dict
 ) -> None:
-    """The discriminator, in its direction: growth, and growth over the twin.
-
-    This is the mutation pin. Inverting the ratio (short over long) or
-    reading sigma at the wrong rung turns this assertion false while the
-    common-mode fixture above still passes, so a broken direction cannot
-    hide behind a symmetric test.
-    """
+    """The discriminator, in its direction: growth, and growth over the twin."""
     varying = _low_band(pose_varying_report)["sensitivity"]
     common = _low_band(common_mode_report)["sensitivity"]
     assert varying is not None and common is not None
@@ -225,12 +195,7 @@ def test_pose_varying_arrival_grows_across_pose_sigma(
 
 
 def test_null_model_recovers_the_windows_own_bias(direct_only_report: dict) -> None:
-    """With no room in the IR, the long-rung delta must correct to ~zero.
-
-    The injected notch still READS deeper as the window lengthens — that is
-    the window's bias, large and never vanishing (#3495 amendment 2). What
-    the corrected delta must not do is call it room.
-    """
+    """With no room in the IR, the long-rung delta must correct to ~zero."""
     band = _low_band(direct_only_report)
     sensitivity = band["sensitivity"]
     assert sensitivity is not None
@@ -281,12 +246,7 @@ def test_resolution_masks_gate_the_sensitivity_not_the_table(tmp_path: Path) -> 
 def test_a_graded_band_narrower_than_the_grid_nulls_by_name(
     tmp_path: Path, radiated_lo_hz: float
 ) -> None:
-    """A band the DUT radiates only a few Hz of holds no bin to be worst.
-
-    The graded span is non-empty while the set of analysis bins inside it is,
-    so the argmax that picks the worst bin has nothing to pick from. That is
-    a named null, never a crash.
-    """
+    """A band the DUT radiates only a few Hz of holds no bin to be worst."""
     root = bank_capture_round(
         tmp_path,
         [_pose_ir(i, late_copy_ms=8.0) for i in range(3)],
@@ -486,24 +446,12 @@ _FLAT = {"sigma_growth_ratio": 1.0, "corrected_delta_db": 0.0, "centre_shift_oct
 def test_each_route_alone_says_the_window_moved_the_feature(
     moved: dict[str, float], expected: list[str]
 ) -> None:
-    """Three independent readings, any one alone. Signed either way.
-
-    A feature the window makes deeper and one it makes shallower are both the
-    window's, and so is one whose centre walks up or down. The third route is
-    here because it is the only one that catches a feature the window re-makes
-    WITHOUT deepening it.
-    """
+    """Three independent readings, any one alone. Signed either way."""
     assert moved_routes(**{**_FLAT, **_READABLE, **moved}) == expected
 
 
 def test_a_sigma_growth_over_capture_noise_is_not_read_as_the_room() -> None:
-    """A ratio of two noise figures is a coin toss with a room's name on it.
-
-    Repeat takes at ONE pose produce across-pose sigma of ~1e-4 dB whose ratio
-    across the ladder reads over the room bar on a known minimum-phase
-    resonance (measured, on the classifier's own fixtures). Below the floor the
-    ratio is not read at all, and the other two routes still decide.
-    """
+    """A ratio of two noise figures is a coin toss with a room's name on it."""
     growing = {**_FLAT, "sigma_growth_ratio": 4.0}
     assert moved_routes(**growing, sigma_growth_readable=True) == [
         gate_sweep.ROUTE_SIGMA_GROWTH
@@ -514,12 +462,7 @@ def test_a_sigma_growth_over_capture_noise_is_not_read_as_the_room() -> None:
 def test_the_ladder_verdict_rides_the_report_beside_its_sensitivity(
     pose_varying_report: dict, direct_only_report: dict
 ) -> None:
-    """One word per feature, on every row, whether or not it could be priced.
-
-    A caller must be able to read a verdict for every bin — including the ones
-    the ladder refused to price, where there is no ``sensitivity`` block to
-    carry it and the null reason is the reason.
-    """
+    """One word per feature, on every row, whether or not it could be priced."""
     varying = _low_band(pose_varying_report)
     assert varying["window_verdict"] == gate_sweep.WINDOW_MOVED
     assert gate_sweep.ROUTE_SIGMA_GROWTH in varying["window_verdict_reasons"]
@@ -554,13 +497,7 @@ _WALK_COPY_GAIN = 0.4
 
 
 def test_a_feature_whose_centre_walks_between_the_rungs_reads_moved() -> None:
-    """The route the two depth readings are blind to, on a known answer.
-
-    A window that re-makes a feature at a DIFFERENT frequency has moved it,
-    and the fit has to be run at both ends of the ladder to see that. One fit
-    reused for both rungs reads a shift of exactly zero and this route can
-    never fire.
-    """
+    """The route the two depth readings are blind to, on a known answer."""
     captures = []
     for index in range(3):
         ir = np.zeros(IR_LEN, dtype=np.float64)
@@ -621,14 +558,7 @@ def test_only_the_axis_a_feature_moves_with_grows_its_own_sigma(
     hi_ratio: float,
     readable: bool,
 ) -> None:
-    """The split #3503 asks for: one round, one bin, two answers.
-
-    Pooled over every pose these five captures disagree and the blended sigma
-    grows, which says the window admits something and not which axis it is.
-    Split, the poses that differ only in azimuth are window-invariant and the
-    ones that differ in height are not -- and the family that did not
-    disagree says so, rather than reporting its own noise as a ratio.
-    """
+    """The split #3503 asks for: one round, one bin, two answers."""
     family = height_varying_feature["sigma_by_axis"][axis]
     sigma = family["sigma_db_by_rung"]
 
@@ -641,14 +571,7 @@ def test_only_the_axis_a_feature_moves_with_grows_its_own_sigma(
 def test_an_azimuth_only_round_reads_as_one_azimuth_family(
     pose_varying_report: dict,
 ) -> None:
-    """The legacy round shape: the second axis was never sampled, and says so.
-
-    Every pose declares elevation 0, so the azimuth family IS the pose cloud
-    and its sigma is the all-pose sigma exactly -- the split adds a block and
-    moves no number an azimuth-only round already published. The elevation
-    axis is present carrying ``sampled: false``: rung 4's experiment is owed,
-    which is not the same fact as a feature that does not move with height.
-    """
+    """The legacy round shape: the second axis was never sampled, and says so."""
     band = _low_band(pose_varying_report)
     by_axis = band["sigma_by_axis"]
 

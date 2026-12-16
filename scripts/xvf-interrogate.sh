@@ -8,8 +8,7 @@
 # cross-Pi or cross-chip diff workflows.
 #
 # Always tags output by chip iSerial so we never confuse chip
-# identity from physical position (the lesson of the 2026-05-15
-# jts2 raw-mic-silent debug).
+# identity from physical position.
 #
 # Usage:
 #   bash scripts/xvf-interrogate.sh --host jts.local
@@ -339,17 +338,15 @@ echo
 
 # --- 9. XVF firmware artifacts on disk ---
 echo "----- 9. XVF firmware binaries on disk -----"
-find /home/pi /opt/jasper /usr/local -name 'respeaker_xvf3800_*' 2>/dev/null | head -10
+find /home /opt/jasper /usr/local -name 'respeaker_xvf3800_*' 2>/dev/null | head -10
 echo "MD5 of any 6-ch firmware found:"
-find /home/pi /opt/jasper /usr/local -name 'respeaker_xvf3800_*6chl*' 2>/dev/null \
+find /home /opt/jasper /usr/local -name 'respeaker_xvf3800_*6chl*' 2>/dev/null \
     | xargs -r md5sum 2>/dev/null
 echo
 
 # --- 10. Mic env that voice would use ---
 echo "----- 10. Voice mic env -----"
 grep -E '^JASPER_MIC|^JASPER_AEC' /etc/jasper/jasper.env 2>/dev/null | head -10
-echo "aec_mode.env:"
-cat /var/lib/jasper/aec_mode.env 2>&1 | head -5
 echo
 
 echo "===== XVF-INTERROGATE END ====="

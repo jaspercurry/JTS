@@ -2,20 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Static guardrails for web wizard UI/security conventions.
-
-These are intentionally narrow tripwires for patterns that have already
-caused maintenance or safety debt. They do not try to lint all HTML/JS;
-they keep future wizard changes aligned with the shared primitives in
-jasper.web._common.
-"""
+"""Static guardrails for web wizard UI/security conventions."""
 from __future__ import annotations
 
 import ast
 import functools
 import http
 import json
+import logging
 import re
+import sys
 import tempfile
 import textwrap
 import urllib.parse
@@ -42,12 +38,12 @@ from jasper.web import (
     tools_setup,
     transit_setup,
     voice_setup,
-    wake_corpus_setup,
     wake_setup,
     weather_setup,
     wifi_setup,
 )
-from jasper.web._common import CSRF_COOKIE_NAME
+from jasper.web import __main__ as web_main
+from jasper.web._common import CSRF_COOKIE_NAME, WizardHandler
 from jasper.web.nav import NAV, hub_paths, render_hub
 
 # Every handler factory below points its state and secret files here. A fixed
@@ -123,8 +119,7 @@ def test_local_json_responses_use_the_shared_response_helper():
 # guard_mutating_request(), and "Route-check unknown POST paths before
 # guard_mutating_request() so bogus paths return 404 without revealing CSRF
 # state" (the convention block at the top of jasper/web/_common.py says the
-# same). First run of the ordering guard caught wake_corpus_setup.py checking
-# CSRF before routing in both do_POST and do_DELETE — bogus paths 403'd.
+# same).
 
 _CSRF_GUARD_CALL_RE = re.compile(
     r"\bguard_mutating_request\s*\(|\bguard_mutating_host\s*\("
@@ -191,12 +186,7 @@ class _WizardRequest:
         self._handler = h
 
     def _record_status(self, status, *args, **kwargs):  # noqa: ANN001
-        """Latch the FIRST status, and refuse a second.
-
-        Keeping the last status would let a body that answers before its
-        guard pass the CSRF pin: the guard's later 403 would overwrite the
-        body's own reply and the pin could not tell the two orders apart.
-        """
+        """Latch the FIRST status, and refuse a second."""
         if self.status is not None:
             raise AssertionError(
                 f"handler responded twice: {self.status} then {int(status)} "
@@ -436,7 +426,6 @@ _TABLED_WIZARD_FACTORIES = {
         "assistant_loudness_profile_path": str(_SCRATCH / "voice-loudness.json"),
         "loudness_seed_fn": lambda *a, **k: None,
     }),
-    "wake_corpus_setup": lambda: wake_corpus_setup.make_handler_class(object()),
     "wake_setup": lambda: wake_setup._make_handler(
         {
             "state_path": str(_SCRATCH / "wake.env"),
@@ -445,7 +434,6 @@ _TABLED_WIZARD_FACTORIES = {
     ),
     "weather_setup": lambda: weather_setup._make_handler({
         "state_path": str(_SCRATCH / "weather.env"),
-        "transit_path": str(_SCRATCH / "weather-transit.env"),
     }),
     "wifi_setup": wifi_setup._make_handler,
 }
@@ -462,7 +450,6 @@ _HEADER_CSRF_WIZARDS = frozenset({
     "sources_setup",
     "system_setup",
     "tools_setup",
-    "wake_corpus_setup",
     "wifi_setup",
 })
 
@@ -491,36 +478,13 @@ def _route_table_paths(source_path: Path) -> dict[str, list[str]]:
     return tables
 
 
-def _resolve_samples(dispatch_fn) -> dict:
-    """`{sample path: route}` for each prefix family a dispatcher's `resolve=`
-    hook answers. `_common.resolve_samples` stamps the mapping on the hook,
-    and the hook is reachable from the dispatcher the same two ways a route
-    table is: a closure cell, or a module global it names."""
-    if dispatch_fn is None:
-        return {}
-    reachable = [cell.cell_contents for cell in dispatch_fn.__closure__ or ()]
-    reachable += [
-        dispatch_fn.__globals__[name]
-        for name in dispatch_fn.__code__.co_names
-        if name in dispatch_fn.__globals__
-    ]
-    for value in reachable:
-        samples = getattr(value, "resolve_samples", None)
-        if isinstance(samples, dict):
-            return samples
-    return {}
-
-
-def _sample_paths(handler_cls, dispatcher: str) -> list[str]:
-    return list(_resolve_samples(getattr(handler_cls, dispatcher, None)))
+def _sample_paths(handler_cls) -> list[str]:
+    """One sample path per prefix family the page's `get_resolve` answers."""
+    return list(getattr(getattr(handler_cls, "get_resolve", None), "resolve_samples", {}))
 
 
 def _tabled_wizards():
-    """(module name, handler class, GET paths, POST paths) per tabled wizard.
-
-    Paths are the dict-literal keys plus one sample per prefix family the
-    dispatcher's `resolve=` hook declares, so `/layer/<name>` is covered by
-    the same generic pins an exact key is."""
+    """(module name, handler class, GET paths, POST paths) per tabled wizard."""
     out = []
     for source_path in sorted(WEB_SETUP_FILES):
         tables = _route_table_paths(source_path)
@@ -536,8 +500,8 @@ def _tabled_wizards():
         out.append((
             module_name,
             handler_cls,
-            tables["_GET_ROUTES"] + _sample_paths(handler_cls, "do_GET"),
-            tables["_POST_ROUTES"] + _sample_paths(handler_cls, "do_POST"),
+            tables["_GET_ROUTES"] + _sample_paths(handler_cls),
+            tables["_POST_ROUTES"],
         ))
     return out
 
@@ -574,17 +538,12 @@ _COERCES_MALFORMED_BODY = frozenset({"wifi_setup"})
 
 
 def _post_route_table(handler_cls) -> dict:
-    """The wizard's live POST table plus its prefix-family samples — a
-    closure cell on `do_POST` when the table is closure-local (it captures
-    per-server cfg), else a module global. Same reach the header-CSRF pins
-    use to drive the real callables."""
+    """The page's live POST table; sound_setup keeps its own handler, whose
+    `do_POST` closes over its table."""
+    if issubclass(handler_cls, WizardHandler):
+        return dict(handler_cls.post_routes)
     fn = handler_cls.do_POST
-    freevars = fn.__code__.co_freevars
-    if "_POST_ROUTES" in freevars:
-        table = fn.__closure__[freevars.index("_POST_ROUTES")].cell_contents
-    else:
-        table = fn.__globals__["_POST_ROUTES"]
-    return {**table, **_resolve_samples(fn)}
+    return fn.__closure__[fn.__code__.co_freevars.index("_POST_ROUTES")].cell_contents
 
 
 # `csrf_mode` per POST route — the marker `form_guarded` / `header_guarded` /
@@ -722,6 +681,39 @@ def test_a_malformed_json_body_never_reaches_a_route_body(
     assert req.status == int(http.HTTPStatus.BAD_REQUEST)
 
 
+# sound_setup is frozen with the tuning engine and keeps its own handler;
+# correction_setup runs as its own service, outside WIZARD_SPECS.
+_WIZARD_HANDLER_PAGES = [
+    *((s.label, s.make_server) for s in web_main.WIZARD_SPECS if s.label != "/sound"),
+    ("/correction", correction_setup.make_server),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "make_server"), _WIZARD_HANDLER_PAGES,
+    ids=[label for label, _ in _WIZARD_HANDLER_PAGES],
+)
+def test_page_access_log_drops_the_query_under_the_page_logger(
+    label, make_server, caplog,
+):
+    """An OAuth callback carries its single-use `?code=` on the request line,
+    which the stdlib hands to `log_message` verbatim (non-negotiable 3)."""
+    server = make_server(("127.0.0.1", 0))
+    server.server_close()
+    handler_cls = server.RequestHandlerClass
+    h = handler_cls.__new__(handler_cls)
+    h.address_string = lambda: "127.0.0.1"
+    with caplog.at_level(logging.INFO):
+        h.log_message(
+            '"%s" %s %s', "GET /callback?code=SECRET123&state=x HTTP/1.1", "302", "-",
+        )
+    (record,) = caplog.records
+    assert record.name == sys.modules[handler_cls.__module__].logger.name
+    assert record.name.startswith("jasper.web.") and "_common" not in record.name
+    assert "SECRET123" not in record.getMessage()
+    assert "/callback" in record.getMessage()
+
+
 # --- Wizards not yet on a route table ------------------------------------
 #
 # The tabled wizards are pinned at the request surface above. Until the rest
@@ -826,12 +818,7 @@ def test_mutating_handlers_route_check_before_csrf_guard():
     """The first conditional in a hand-rolled do_POST/do_DELETE must be
     routing, never the CSRF guard: 'Route-check unknown POST paths before
     guard_mutating_request() so bogus paths return 404 without revealing
-    CSRF state' (AGENTS.md / jasper/web/_common.py). In every compliant
-    handler the first `if` tests the request path or a route-table lookup
-    of it; a handler whose first branch is the guard 403s on bogus paths
-    instead. A dispatcher on the shared `dispatch_post` seam has no branch
-    of its own — the seam looks the route up first, pinned behaviourally by
-    test_tabled_wizard_unknown_post_path_404s_with_or_without_a_token."""
+    CSRF state' (AGENTS.md / jasper/web/_common.py)."""
     branch_re = re.compile(r"^\s*(?:if|elif)\b")
     offenders = []
     for path, name, seg in _mutating_handlers():
@@ -941,12 +928,7 @@ _NATIVE_DIALOG_RE = re.compile(r"(?<![\w.$])(?:window\.)?(?:confirm|alert|prompt
 
 
 def _is_comment_line(line: str) -> bool:
-    """True for whole-line JS comments (// …, /* …, or a * continuation).
-
-    The native-dialog scan skips these so the dialog helper's own docstrings
-    (which necessarily *name* confirm()/alert()) don't read as offenders. Real
-    calls live on code lines; the migrated modules call jtsConfirm/jtsAlert
-    (capitalised), which the lowercase-only regex never matches."""
+    """True for whole-line JS comments (// …, /* …, or a * continuation)."""
     stripped = line.lstrip()
     return stripped.startswith(("//", "*", "/*"))
 
@@ -1180,7 +1162,6 @@ _PAGE_MODULE = {
     "/sound/speaker/": "sound_setup",
     "/sound/output/": "sound_setup",
     "/sound/speaker/crossover/": "correction_crossover_flow",
-    "/sound/bass/": "correction_bass_flow",
     "/sound/measurements/": "correction_measurements",
     "/assistant/voice/": "voice_page",
     "/assistant/wake/": "wake_setup",
@@ -1192,10 +1173,8 @@ _PAGE_MODULE = {
     "/assistant/ha/": "home_assistant_setup",
     "/wifi/": "wifi_setup",
     "/sound/pair/": "rooms_setup",
-    "/sound/pair/sync/": "sync_flow",
     "/system/": "system_setup",
     "/speaker/": "speaker_setup",
-    "/wake-corpus/": "wake_corpus_setup",
 }
 
 # Shrink-only: every row whose page disagrees with its label today, against

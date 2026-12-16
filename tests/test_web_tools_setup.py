@@ -2,24 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Handler-level tests for the /assistant/tools/ catalog wizard.
-
-The static web-convention/design-system gates (test_web_wizard_conventions,
-test_web_json_island, test_web_design_system) already cover the page's shape;
-these drive the real Handler through synthetic requests to pin behaviour:
-
-  * GET /            -> canonical document (app.css link, .app-header, CSRF meta)
-  * GET / host guard -> 403 on a DNS-rebinding Host, 404 on an unknown route
-  * GET /catalog.json -> catalog metadata + fresh disabled-set OVERLAID
-                        (+ pending flag); unavailable on missing
-  * POST /toggle     -> route + CSRF guards, name validation, file write —
-                        STAGES only, NO restart (no-op guard, needs_setup reject)
-  * POST /apply      -> restarts voice once; honest no-restart on no-provider /
-                        bonded; rate-limited under the reboot ladder
-
-Subprocess (systemctl, via restart_voice_daemon) and the filesystem paths are
-mocked / pointed at tmp_path, mirroring the other hardware-free web tests.
-"""
+"""Handler-level tests for the /assistant/tools/ catalog wizard."""
 from __future__ import annotations
 
 from jasper.control import service_restart
@@ -42,8 +25,9 @@ from jasper.tools.tool_state import (
     write_tool_state,
 )
 from jasper.web import tools_setup
-from jasper.web._common import RestartOutcome
+from jasper.control.service_restart import RestartOutcome
 from tests._log_events import event_records
+from tests.systemd_unit_helpers import seconds_for, value_for
 from tests._web_test_helpers import assert_canonical_page, make_real_handler
 
 
@@ -826,9 +810,19 @@ def test_post_apply_reports_a_non_ran_restart_honestly(
     assert payload["reason"] == reason
 
 
+def test_apply_throttle_keeps_restarts_under_the_voice_start_limit():
+    unit = (
+        Path(__file__).resolve().parents[1] / "deploy/systemd/jasper-voice.service"
+    ).read_text(encoding="utf-8")
+    burst = int(value_for(unit, "StartLimitBurst") or 5)
+    window = seconds_for(unit, "StartLimitIntervalSec", default=10.0)
+
+    assert tools_setup._APPLY_MIN_INTERVAL_SEC * burst >= window
+
+
 def test_post_apply_is_rate_limited(tmp_path, monkeypatch):
     """A second Apply inside the min-interval is throttled — no restart — so
-    Apply-spam can't feed jasper-voice's StartLimitAction=reboot ladder."""
+    Apply-spam can't spend jasper-voice's start burst and park it."""
     cat = tmp_path / "tools.json"
     state = tmp_path / "state.env"
     _write_catalog(cat, [_tool("spotify_play")])

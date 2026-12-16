@@ -4,12 +4,8 @@
 
 """The one resident audio-health sampling loop.
 
-:class:`AudioHealthSampler` runs the fast (per-tick) and slow (route/topology,
-60 s) cadences, sampling the AirPlay collector inline plus cheap local
-outputd/mux STATUS reads, then feeds everything into
-:func:`~jasper.control.audio_health.compose_audio_health` to produce the
-snapshot management surfaces read. Only this loop's thread is resident; the
-AirPlay collector is sampled inline from it.
+Two cadences: fast (every tick) and slow (route and topology, 60 s). Only this
+loop's thread is resident; the AirPlay collector is sampled inline from it.
 """
 from __future__ import annotations
 
@@ -19,19 +15,18 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
-from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
+from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
+from jasper.output.classify import load_state as load_output_hardware_state
 from ..platform import wire
-from ..platform.status_socket import (
-    OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, read_status_socket_or_none,
-)
+from ..platform.log_event import log_event
+from ..platform.status_socket import read_outputd_status
 from ..platform.uds import mux_socket_command
-from jasper.audio_routes.source_intent import read_source_intents
+from jasper.local_sources.source_intent import read_source_intents
+from jasper.local_sources.music_sources import Source
 from .airplay_health import AirPlayHealthSampler, SAMPLE_INTERVAL_SEC
 from ._health_fields import MONITOR_ERRORS, mapping
-from .audio_attribution import input_attribution
 from .audio_health import (
     RESTART_WATCH_UNITS,
     compose_audio_health,
@@ -44,7 +39,7 @@ from .audio_health_events import (
 )
 from .audio_incident_view import present_incident
 from . import transport_eligibility
-from .audio_incidents import IncidentStore, IssueTracker, SessionRollup
+from .audio_incidents import LINK_EVIDENCE_FIELDS, IncidentStore, IssueTracker, SessionRollup
 from .audio_route_claim import read_route_claim
 from .audio_signal_path import (
     fanin_selected_source,
@@ -53,26 +48,15 @@ from .audio_signal_path import (
 )
 from .audio_state_issues import state_issues
 from .audio_stream_card import fresh_dac_delay_ms
-from jasper.audio_routes.output_topology_store import load_output_topology_snapshot
+from jasper.output.topology_store import load_output_topology_snapshot
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import OutputdStatus
 
 logger = logging.getLogger(__name__)
 
 ROUTE_INTERVAL_SEC = 60.0
 LOCAL_STATUS_TIMEOUT_SEC = 1.0
-
-
-def _read_local_status(
-    socket_path: str = OUTPUTD_STATUS_SOCKET,
-    timeout_sec: float = LOCAL_STATUS_TIMEOUT_SEC,
-    max_bytes: int = STATUS_MAX_BYTES,
-) -> dict[str, Any] | None:
-    """Read one local daemon STATUS response, byte/time bounded and fail-soft."""
-    return read_status_socket_or_none(
-        socket_path,
-        timeout=timeout_sec,
-        max_bytes=max_bytes,
-        event="audio_health.local_status_unavailable",
-    )
 
 
 def _read_mux_status() -> dict[str, Any]:
@@ -84,7 +68,7 @@ def _read_mux_status() -> dict[str, Any]:
 
 def _incident_context(
     airplay: Mapping[str, Any],
-    outputd: Mapping[str, Any] | None,
+    outputd: OutputdStatus | None,
     active_source: str | None,
     system: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -110,9 +94,9 @@ def _incident_context(
             "mem_psi_some_avg60": host.get("mem_psi_some_avg60"),
         },
     }
-    attribution = input_attribution(airplay, active_source)
-    if attribution is not None:
-        context["attribution"] = attribution
+    if active_source == Source.AIRPLAY.value:
+        link = mapping(current.get("link"))
+        context["link"] = {field: link.get(field) for field in LINK_EVIDENCE_FIELDS}
     return context
 
 
@@ -125,7 +109,7 @@ class AudioHealthSampler:
         sample_interval_sec: float = SAMPLE_INTERVAL_SEC,
         route_interval_sec: float = ROUTE_INTERVAL_SEC,
         airplay_sampler: AirPlayHealthSampler | Any | None = None,
-        outputd_probe: Callable[[], dict[str, Any] | None] | None = None,
+        outputd_probe: Callable[[], OutputdStatus | None] | None = None,
         mux_probe: Callable[[], dict[str, Any] | None] | None = None,
         route_probe: Callable[[], dict[str, Any]] | None = None,
         service_probe: Callable[[], dict[str, dict[str, Any]]] | None = None,
@@ -145,7 +129,7 @@ class AudioHealthSampler:
             camilla_port=camilla_port,
             time_fn=time_fn,
         )
-        self._outputd_probe = outputd_probe or _read_local_status
+        self._outputd_probe = outputd_probe or read_outputd_status
         self._mux_probe = mux_probe or _read_mux_status
         self._route_probe = route_probe or read_route_claim
         self._service_probe = service_probe
@@ -163,7 +147,7 @@ class AudioHealthSampler:
         self._session = SessionRollup(
             max_observation_gap_sec=observation_gap,
         )
-        self._outputd: dict[str, Any] | None = None
+        self._outputd: OutputdStatus | None = None
         self._route: dict[str, Any] | None = None
         # Refreshed on the slow `_route_interval` cadence, not every fast tick:
         # declared topology changes only when a household saves a new layout.
@@ -171,6 +155,7 @@ class AudioHealthSampler:
         self._transport_park: dict[str, Any] | None = None
         self._service_states: dict[str, dict[str, Any]] = {}
         self._snapshot: dict[str, Any] | None = None
+        self._last_sample_error: dict[str, Any] | None = None
         self._last_route_sample_at = 0.0
         self._counter_baselines = CounterBaselines()
         self._lock = threading.Lock()
@@ -193,6 +178,7 @@ class AudioHealthSampler:
             snapshot = copy.deepcopy(self._snapshot)
         if snapshot is None:
             return None
+        snapshot["last_sample_error"] = self._last_sample_error
         sampled_at = snapshot.get("sampled_at")
         stale_after = max(15.0, self._sample_interval * 3.0)
         if (
@@ -213,6 +199,7 @@ class AudioHealthSampler:
                 "status": "unknown",
                 "headline": "Audio health unavailable",
                 "detail": "The monitor has not completed a fresh sample.",
+                "silent": None,
             }
             stale_issue = {
                 "key": "monitor.sample_stale",
@@ -263,7 +250,7 @@ class AudioHealthSampler:
         object already holds. None when unknown or not yet sampled."""
         return self._airplay.airplay_streaming()
 
-    def outputd_snapshot(self) -> dict[str, Any] | None:
+    def outputd_snapshot(self) -> OutputdStatus | None:
         """Reuse the cached outputd observation in ``/system/snapshot``."""
         with self._lock:
             return copy.deepcopy(self._outputd)
@@ -273,8 +260,17 @@ class AudioHealthSampler:
             started = time.monotonic()
             try:
                 self._tick()
-            except MONITOR_ERRORS:
-                logger.exception("audio health sampler tick failed")
+            except Exception as exc:  # noqa: BLE001 - the resident thread is never restarted
+                log_event(
+                    logger, "audio_health.sample_failed",
+                    level=logging.ERROR, exc_info=True,
+                    error_type=type(exc).__name__,
+                )
+                self._last_sample_error = {
+                    "type": type(exc).__name__, "at": self._time(),
+                }
+            else:
+                self._last_sample_error = None
             elapsed = time.monotonic() - started
             # Floor bounds the loop rate when a tick overruns the interval,
             # so a slow tick under load can't collapse it to a tight spin.
@@ -291,6 +287,15 @@ class AudioHealthSampler:
             outputd = None
         try:
             mux_status = self._mux_probe()
+        except (OSError, TimeoutError) as exc:
+            log_event(
+                logger,
+                "audio_health.mux_status_unavailable",
+                level=logging.DEBUG,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            mux_status = None
         except MONITOR_ERRORS:
             logger.debug("audio health mux STATUS probe failed", exc_info=True)
             mux_status = None

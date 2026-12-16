@@ -2,14 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synthesize prompt audio via OpenAI TTS and cache it on disk.
-
-Reuse each complete prompt so prompt variation does not confound comparisons
-of the assistant. The cache key includes text, voice, model and output rate.
-"""
+"""Synthesize prompt audio via OpenAI TTS and cache it on disk."""
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import os
 import tempfile
@@ -135,8 +130,3 @@ def _write_wav_atomic(path: Path, pcm: bytes, *, sample_rate: int) -> None:
             pass
         raise
 
-
-def synth_sync(text: str, **kw) -> Path:
-    """Sync convenience wrapper. Useful when generating cache entries
-    from a `python -c` one-liner outside of pytest."""
-    return asyncio.run(synth(text, **kw))

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Owner-scoped fan-in isolation and voice pause/resume contract."""
 from __future__ import annotations
 
 import asyncio
@@ -12,8 +11,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 import jasper.mux as mux_module
-from jasper.runtime import measurement_window as coordinator
-from jasper.runtime.measurement_window import (
+from jasper.measurement_window import window as coordinator
+from jasper.measurement_window.window import (
     MeasurementWindowError,
     measurement_window,
 )
@@ -46,13 +45,6 @@ def _stub_measurement_gate(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def hold_calls(monkeypatch):
-    """Stub the third lease's transport, and hand the log to any test.
-
-    Unstubbed, every window in this file would POST at a real jasper-control on
-    loopback — which is a wasted syscall on a laptop and an actual (brief) hold
-    on somebody's speaker if the suite is run on a Pi. The hold's own behaviour
-    is covered in tests/test_measurement_hold.py.
-    """
     calls: list[tuple[str, dict]] = []
 
     async def fake_hold_command(path: str, body: dict) -> tuple[int, dict]:
@@ -64,12 +56,7 @@ def hold_calls(monkeypatch):
 
 
 async def test_skip_both_leaves_only_the_volume_hold(monkeypatch, hold_calls):
-    """With voice and music isolation skipped, no UDS traffic happens.
-
-    The volume hold is deliberately NOT skippable — no consumer wants a
-    measurement that lets the host slider walk the fader, so it gets no flag —
-    and it is the one thing this window still does here.
-    """
+    """With voice and music isolation skipped, no UDS traffic happens."""
     uds_calls: list[str] = []
 
     async def fake_uds(path, cmd, **kw):
@@ -89,26 +76,6 @@ async def test_skip_both_leaves_only_the_volume_hold(monkeypatch, hold_calls):
     ]
 
 
-async def test_pause_and_resume_voice(monkeypatch):
-    uds_calls: list[str] = []
-
-    async def fake_uds(path, cmd, **kw):
-        uds_calls.append(cmd)
-        return {"result": "ok"}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    async with measurement_window():
-        pass
-
-    assert "STATUS" in uds_calls
-    assert "MEASURE_PAUSE" in uds_calls
-    assert "MEASURE_RESUME" in uds_calls
-    pause_idx = uds_calls.index("MEASURE_PAUSE")
-    resume_idx = uds_calls.index("MEASURE_RESUME")
-    assert pause_idx < resume_idx
-
-
 async def test_long_window_renews_voice_measurement_lease(monkeypatch):
     """Human capture setup may outlast the voice daemon's auto-clear timer."""
     uds_calls: list[str] = []
@@ -120,7 +87,7 @@ async def test_long_window_renews_voice_measurement_lease(monkeypatch):
             return {"state": "WAKE"}
         if cmd == "MEASURE_PAUSE" and uds_calls.count("MEASURE_PAUSE") >= 2:
             lease_renewed.set()
-        return {"result": "ok"}
+        return {"result": "ok", "drained": True}
 
     monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
@@ -137,43 +104,6 @@ async def test_long_window_renews_voice_measurement_lease(monkeypatch):
 
     assert uds_calls.count("MEASURE_PAUSE") >= 2
     assert uds_calls[-1] == "MEASURE_RESUME"
-
-
-async def test_lease_refresh_failure_retries_and_still_restores(monkeypatch):
-    """A malformed/empty renewal cannot strand voice paused."""
-    uds_calls: list[str] = []
-    pause_calls = 0
-    third_pause_call = asyncio.Event()
-
-    async def fake_uds(path, cmd, **kw):
-        nonlocal pause_calls
-        uds_calls.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        if cmd == "MEASURE_PAUSE":
-            pause_calls += 1
-            if pause_calls == 2:
-                raise RuntimeError("empty response")
-            if pause_calls >= 3:
-                third_pause_call.set()
-        return {"result": "ok"}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.005)
-
-    # The retry loop is real (both delays above are just shrunk to keep the
-    # test fast) — wait on the observable the test cares about (a 3rd
-    # MEASURE_PAUSE, proving the 2nd call's failure was retried) instead of a
-    # fixed wall-clock sleep racing that same loop. A fixed window flaked
-    # under load (#1909): scheduling jitter could leave pause_calls at 2 when
-    # the window closed and the lease-refresh task got cancelled. The bound
-    # here is a hang-breaker, not a timing assertion — see tests/_async_wait.py.
-    async with measurement_window(skip_music_isolation=True):
-        await wait_signalled(third_pause_call, "third MEASURE_PAUSE retry call")
-
-    assert pause_calls >= 3
-    assert "MEASURE_RESUME" in uds_calls
 
 
 async def test_measurement_gate_uses_mux_owned_diagnostic_selection(monkeypatch):
@@ -409,44 +339,7 @@ async def test_custom_owner_lost_acquire_runs_owner_scoped_cleanup(monkeypatch):
 
 
 def test_mux_gate_abort_ladder_fires_before_mux_lease_expiry():
-    """Pin the ladder's worst-case abort time, not the constants' ordering.
-
-    ``_refresh_measurement_gate_lease`` only *checks* its deadline after an
-    acquire attempt fails, so the abort lands on the first check at or past
-    ``MEASUREMENT_GATE_ABORT_SEC`` — never exactly on it. Ordering alone
-    therefore proves nothing: at ``MEASUREMENT_GATE_ABORT_SEC = 55`` the old
-    assertion (``20 < 55 < 60``) stays green while the real abort lands only
-    once mux has already reopened household music into a live sweep. The
-    sibling test below reproduces exactly that — two of its schedules abort
-    at 60.0 s and 61.0 s against a 60 s lease.
-
-    Two invariants, both derived from the constants themselves:
-
-    * **Recovery.** A first failed acquire must land under the deadline, so a
-      transient mux blip gets at least one retry instead of killing the
-      window outright.
-    * **Safety.** The check before the aborting one was under the deadline by
-      definition, and the step that follows costs at most one back-off plus
-      one full mux round trip. So for *every* failure schedule the abort
-      fires strictly before ``ABORT + RETRY + COMMAND_TIMEOUT`` — measured
-      from the coordinator's ``last_confirmed``.
-
-      That is not yet the property we need. mux starts its lease *before*
-      it replies (``jasper/mux.py``: ``_test_fanin_expires_at`` is set ahead
-      of ``_fanin_select_label``, deliberately, so a lost response still
-      leaves a recoverable claim), while ``last_confirmed`` is stamped only
-      once the reply lands. mux's lease is therefore already ageing by up to
-      one round trip before the coordinator's clock starts. So the sum that
-      has to clear the lease carries ``COMMAND_TIMEOUT`` **twice**: once for
-      the acquire that carries the abort past the deadline, once for the
-      renewal round trip that set the reference point. Budget only one and
-      ``ABORT = 50`` stays green here while the real lease age reaches
-      60.6 s against a 60 s lease.
-
-    This test pins the arithmetic. Its sibling below,
-    ``test_gate_abort_ladder_stays_inside_its_modelled_bound``, pins the other
-    half — that the loop still behaves the way the arithmetic models it.
-    """
+    """Pin the ladder's worst-case abort time, not the constants' ordering."""
 
     refresh = coordinator.MEASUREMENT_GATE_REFRESH_SEC
     abort = coordinator.MEASUREMENT_GATE_ABORT_SEC
@@ -466,26 +359,7 @@ def test_mux_gate_abort_ladder_fires_before_mux_lease_expiry():
 
 
 def _simulate_gate_abort(monkeypatch, acquire_costs: tuple[float, ...]) -> float:
-    """Run the REAL refresh loop on a virtual clock; return the abort instant.
-
-    ``asyncio.sleep`` advances a modelled clock instead of sleeping and
-    ``time.monotonic`` reads it, so the answer is the loop's own decision
-    point in modelled seconds — exact, fast, and indifferent to how loaded
-    the test host is. Every acquire after the entering one burns the next
-    cost from ``acquire_costs`` (cycled) and then fails, which is how a mux
-    round trip that consumes part or all of its deadline is expressed.
-
-    **Only the GATE ladder's sleeps may move that clock.** One modelled clock
-    is shared by every task in the process, so a concurrent lease's ordinary
-    ``sleep`` would be *added* to the ladder's timeline and shift the very
-    decision point being measured — real sleeps overlap, this harness's single
-    counter makes them additive. The volume-hold lease renews on its own
-    schedule and is deliberately un-gated on its first acquire (a window must
-    keep retrying a restarting jasper-control), so it always has a live task
-    here. It is excluded by identifying its coroutine at creation; if that
-    coroutine is ever renamed, ``hold_task`` stays empty and the assertion
-    below fails loudly rather than the ladder silently mis-measuring.
-    """
+    """Run the REAL refresh loop on a virtual clock; return the abort instant."""
 
     clock = {"t": 0.0}
     aborted: list[float] = []
@@ -572,17 +446,7 @@ def _simulate_gate_abort(monkeypatch, acquire_costs: tuple[float, ...]) -> float
 def test_gate_abort_ladder_stays_inside_its_modelled_bound(
     monkeypatch, cost_fractions,
 ):
-    """The loop must still behave the way the arithmetic pin models it.
-
-    The sibling test above asserts ``ABORT + RETRY + COMMAND_TIMEOUT`` clears
-    mux's lease. That bound is only worth anything while the loop keeps its
-    current shape — one back-off plus one acquire between deadline checks.
-    Add a step to the ladder and the arithmetic would stay green while the
-    real abort slid later, which is the exact failure this pin exists to
-    stop. So drive the real loop and check the modelled abort against both
-    the bound and mux's lease, over several failure schedules including
-    mixed fast/slow ones (the worst case is not always the all-slow one).
-    """
+    """The loop must still behave the way the arithmetic pin models it."""
 
     command = coordinator.MEASUREMENT_GATE_COMMAND_TIMEOUT_SEC
     costs = tuple(fraction * command for fraction in cost_fractions)
@@ -693,7 +557,9 @@ async def test_resume_runs_even_on_exception(monkeypatch):
 
     async def fake_uds(path, cmd, **kw):
         uds_calls.append(cmd)
-        return {"result": "ok"}
+        if cmd == "STATUS":
+            return {"state": "WAKE"}
+        return {"result": "ok", "drained": True}
 
     monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
 
@@ -719,19 +585,6 @@ async def test_active_voice_session_blocks_window(monkeypatch):
             pass
     assert exc.value.reason == "voice_session_active"
 
-async def test_voice_daemon_unreachable_is_tolerated(monkeypatch):
-    """If voice_daemon is not running, that means there's no session
-    to interrupt and no WakeLoop to pause. The mux-isolated window opens."""
-
-    async def fake_uds(path, cmd, **kw):
-        raise FileNotFoundError("no voice daemon")
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    async with measurement_window():
-        pass
-
-
 @pytest.mark.parametrize(
     "status,reason",
     [
@@ -743,7 +596,7 @@ async def test_voice_daemon_unreachable_is_tolerated(monkeypatch):
     ],
     ids=["unreachable", "malformed", "missing", "unknown", "session"],
 )
-async def test_strict_voice_status_fails_before_mux_acquire(monkeypatch, status, reason):
+async def test_voice_status_failure_refuses_before_mux_acquire(monkeypatch, status, reason):
     acquired: list[bool] = []
 
     async def fake_uds(_path, cmd, **_kwargs):
@@ -761,9 +614,8 @@ async def test_strict_voice_status_fails_before_mux_acquire(monkeypatch, status,
     with pytest.raises(MeasurementWindowError) as exc:
         async with measurement_window(
             gate_owner="doctor-aec-probe",
-            require_voice_pause=True,
         ):
-            pytest.fail("strict STATUS failure must not open the window")
+            pytest.fail("a STATUS failure must not open the window")
 
     assert exc.value.reason == reason
     assert acquired == []
@@ -777,13 +629,14 @@ async def test_strict_voice_status_fails_before_mux_acquire(monkeypatch, status,
         {},
         {"result": "BUSY"},
         {"result": "ok"},
+        {"result": "ok", "drained": False},
     ],
     ids=[
         "unreachable", "malformed", "missing", "busy",
-        "old-daemon-missing-drain-proof",
+        "missing-drain-proof", "drain-timeout",
     ],
 )
-async def test_strict_pause_failure_resumes_and_releases_exact_owner(
+async def test_pause_failure_resumes_and_releases_exact_owner(
     monkeypatch, pause_reply
 ):
     events: list[str] = []
@@ -811,9 +664,8 @@ async def test_strict_pause_failure_resumes_and_releases_exact_owner(
     with pytest.raises(MeasurementWindowError) as exc:
         async with measurement_window(
             gate_owner="doctor-aec-probe",
-            require_voice_pause=True,
         ):
-            pytest.fail("strict PAUSE failure must not open the window")
+            pytest.fail("a PAUSE failure must not open the window")
 
     assert exc.value.reason == "voice_pause_failed"
     assert events == [
@@ -825,50 +677,7 @@ async def test_strict_pause_failure_resumes_and_releases_exact_owner(
     ]
 
 
-async def test_permissive_window_owns_cleanup_after_voice_drain_timeout(
-    monkeypatch,
-):
-    calls: list[str] = []
-
-    async def fake_uds(_path, cmd, **_kwargs):
-        calls.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        if cmd == "MEASURE_PAUSE":
-            return {"result": "ok", "drained": False}
-        return {"result": "ok"}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    async with measurement_window():
-        calls.append("body")
-
-    assert calls == [
-        "STATUS",
-        "MEASURE_PAUSE",
-        "body",
-        "MEASURE_RESUME",
-    ]
-
-
-async def test_permissive_window_accepts_old_daemon_pause_reply(monkeypatch):
-    calls: list[str] = []
-
-    async def fake_uds(_path, cmd, **_kwargs):
-        calls.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        return {"result": "ok"}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    async with measurement_window():
-        calls.append("body")
-
-    assert calls == ["STATUS", "MEASURE_PAUSE", "body", "MEASURE_RESUME"]
-
-
-async def test_strict_window_orders_isolation_around_body(monkeypatch):
+async def test_window_orders_isolation_around_body(monkeypatch):
     events: list[str] = []
 
     async def fake_uds(_path, cmd, **_kwargs):
@@ -891,7 +700,6 @@ async def test_strict_window_orders_isolation_around_body(monkeypatch):
 
     async with measurement_window(
         gate_owner="doctor-aec-probe",
-        require_voice_pause=True,
     ):
         events.append("body")
 
@@ -905,7 +713,7 @@ async def test_strict_window_orders_isolation_around_body(monkeypatch):
     ]
 
 
-async def test_strict_voice_renewal_failure_aborts_and_restores(monkeypatch):
+async def test_voice_renewal_failure_aborts_and_restores(monkeypatch):
     events: list[str] = []
     pause_calls = 0
 
@@ -935,7 +743,6 @@ async def test_strict_voice_renewal_failure_aborts_and_restores(monkeypatch):
     with pytest.raises(MeasurementWindowError) as exc:
         async with measurement_window(
             gate_owner="doctor-aec-probe",
-            require_voice_pause=True,
         ):
             await asyncio.sleep(1.0)
     assert exc.value.reason == "voice_lease_lost"
@@ -945,7 +752,7 @@ async def test_strict_voice_renewal_failure_aborts_and_restores(monkeypatch):
     assert "release:doctor-aec-probe:False" in events
 
 
-async def test_strict_window_cancellation_restores_voice_and_mux(monkeypatch):
+async def test_window_cancellation_restores_voice_and_mux(monkeypatch):
     events: list[str] = []
     entered = asyncio.Event()
 
@@ -966,7 +773,6 @@ async def test_strict_window_cancellation_restores_voice_and_mux(monkeypatch):
     async def hold_window():
         async with measurement_window(
             gate_owner="doctor-aec-probe",
-            require_voice_pause=True,
         ):
             entered.set()
             await asyncio.Event().wait()
@@ -976,7 +782,7 @@ async def test_strict_window_cancellation_restores_voice_and_mux(monkeypatch):
     monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
 
     task = asyncio.create_task(hold_window())
-    await wait_signalled(entered, "strict window entry", producer=task)
+    await wait_signalled(entered, "window entry", producer=task)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -990,8 +796,7 @@ async def test_strict_window_cancellation_restores_voice_and_mux(monkeypatch):
 async def test_concurrent_measurement_window_is_rejected(monkeypatch):
     """Only one window may be open. A second concurrent window would let
     whichever exits first send MEASURE_RESUME + release the mux gate while the
-    other is still measuring, corrupting its capture. The second entry fails
-    fast; the flag is released when the first closes."""
+    other is still measuring, corrupting its capture."""
     monkeypatch.setattr(coordinator, "_window_active", False)  # clean slate
 
     async with measurement_window(skip_voice_pause=True, skip_music_isolation=True):
@@ -1075,13 +880,7 @@ async def test_window_b_blocked_while_window_a_restore_in_flight(monkeypatch):
 
 
 def test_every_deferred_relative_import_resolves():
-    """The jasper-control reads are deferred, so nothing executes them here.
-
-    A relative level means a different package at a different module depth, and
-    every other test in this file stubs `_measurement_hold_command` out, so a
-    wrong level survives the suite and fails first on hardware, inside
-    `measurement_window()`'s entry, as an `ImportError` no caller classifies.
-    """
+    """The jasper-control reads are deferred, so nothing executes them here."""
     import ast
     import importlib.util
     from pathlib import Path

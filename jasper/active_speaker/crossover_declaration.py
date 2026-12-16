@@ -39,7 +39,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from jasper.platform.json_fields import finite_float
+from jasper.platform.json_fields import finite_float, issue
 from .driver_protection import (
     format_protection_hz,
     protection_highpass_floor_satisfied,
@@ -78,8 +78,8 @@ FC_SAME_HZ_TOL = 0.05
 SLOPE_SAME_DB_TOL = 0.005
 
 #: The role whose declared protection floor bounds a crossover corner, spelled
-#: as its three sibling gates spell it (``camilla_yaml``'s emit gate,
-#: ``path_safety``'s load gate, ``test_signal_plan``'s protective clamp).
+#: as its sibling gates spell it (``camilla_yaml``'s emit gate,
+#: ``test_signal_plan``'s protective clamp).
 _PROTECTED_ROLE = "tweeter"
 
 #: ``reason=`` slug of the apply path's below-floor refusal. Machine-readable
@@ -91,12 +91,14 @@ CROSSOVER_BELOW_DECLARED_FLOOR = "crossover_below_declared_protection_floor"
 class CrossoverBelowDeclaredFloor(ValueError):
     """A crossover corner sits below the protected driver's declared floor.
 
-    Carries :attr:`reason` (the stable slug) beside the household sentence.
+    Carries :attr:`reason` (the stable slug) beside the household sentence, and
+    one blocker issue whose ``evidence`` holds the corner and the floor.
     """
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, evidence: Mapping[str, Any]) -> None:
         super().__init__(message)
         self.reason = CROSSOVER_BELOW_DECLARED_FLOOR
+        self.issues = [{**issue("blocker", self.reason, message), "evidence": dict(evidence)}]
 
 
 @dataclass(frozen=True)
@@ -144,20 +146,6 @@ class CrossoverDeclarationChange:
     between_roles: tuple[str, str]
     configured: CrossoverGeometry
     selected: CrossoverGeometry
-
-    @property
-    def changes_frequency(self) -> bool:
-        return not math.isclose(
-            self.configured.fc_hz, self.selected.fc_hz, abs_tol=FC_SAME_HZ_TOL
-        )
-
-    @property
-    def changes_slope(self) -> bool:
-        return not self.configured.same_filter_as(self.selected) or not math.isclose(
-            self.configured.slope_db_per_octave,
-            self.selected.slope_db_per_octave,
-            abs_tol=SLOPE_SAME_DB_TOL,
-        )
 
 
 def _finite_positive(value: Any) -> float | None:
@@ -266,8 +254,8 @@ def declaration_change_for_candidate(
 def assert_crossover_honours_declared_floor(preset: Any) -> None:
     """Refuse a preset whose crossover is below the protected driver's floor.
 
-    The apply path's BOUNDARY re-check, on the same condition the emit gate and
-    the startup-load gate refuse, through the shared rule
+    The apply path's BOUNDARY re-check, on the same condition the emit gate
+    refuses, through the shared rule
     ``driver_protection.protection_highpass_floor_satisfied``: *at* the floor is
     legal, below it is refused, an undeclared floor is honoured unchanged, and a
     declared floor with no readable corner is refused.
@@ -298,7 +286,8 @@ def assert_crossover_honours_declared_floor(preset: Any) -> None:
             "that driver's declared required_protection_filters)"
         )
     raise CrossoverBelowDeclaredFloor(
-        "refusing to apply this crossover: " + detail
+        "refusing to apply this crossover: " + detail,
+        {**({} if crossover_hz is None else {"value": crossover_hz}), "limit": floor_hz, "unit": "Hz"},
     )
 
 

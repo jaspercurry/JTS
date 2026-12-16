@@ -2,40 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synthesized interaction earcons (wake / end-of-turn / mute / unmute).
+"""Synthesized interaction earcons (wake / end-of-turn / mute / unmute), not TTS cues.
 
-These are the short musical cues the speaker plays around a voice
-interaction. They are NOT the spoken TTS cues in `jasper.cues` — they
-are tone recipes rendered to 24 kHz mono PCM once at daemon
-startup (the same shape `TtsPlayout.write()` accepts), then played
-fire-and-forget through outputd.
-
-The recipes are ports of the "chime" and "sparkle" sounds from the
-cuelume Web Audio palette (https://github.com/Danilaa1/cuelume):
-layered sine notes, each with an exponential attack→decay envelope, over
-a lowpass feedback-delay "shimmer" tail. The exponential envelope starts
-and ends at near-silence, so a rendered earcon has no onset/offset step
-(an audible click).
-
-cuelume is MIT-licensed (Copyright (c) 2026 Daniel Belyi); its full
-notice is preserved verbatim at `jasper/voice/CUELUME_LICENSE` and logged
-in the attribution inventory `LICENSE-third-party.md`. The Python in this
-module is JTS's own reimplementation (Apache-2.0) — only the sound
-*designs* (note choices, envelopes, shimmer) are cuelume's.
-
-Name → sound (`going_on=True` is the up-cue, `going_on=False` the down-cue):
-
-  generate_listening_chirp(going_on=True)  → chime, ascending 5th (wake)
-  generate_listening_chirp(going_on=False) → chime, descending 5th one
-                                             octave lower (end of turn)
-  generate_mute_click(going_on=True)   → sparkle, ascending arpeggio
-                                         (unmute / assistant resumed)
-  generate_mute_click(going_on=False)  → sparkle, descending arpeggio one
-                                         octave lower (mute / paused)
-
-Each pair shares timbre + envelope and mirrors contour and register, so
-"start vs end" and "on vs off" are unmistakable without the listener
-having to think about it.
+Rendered once at startup to 24 kHz mono PCM. Envelopes start and end near
+silence, so an earcon has no audible click. The sound designs port cuelume's
+"chime" and "sparkle" (https://github.com/Danilaa1/cuelume, MIT; notice in
+``jasper/voice/CUELUME_LICENSE`` and ``LICENSE-third-party.md``); this
+Python is JTS's own Apache-2.0 code.
 """
 from __future__ import annotations
 
@@ -43,13 +16,13 @@ import logging
 import math
 from dataclasses import dataclass, field
 
-from jasper.runtime_config.assistant_loudness import (
+from jasper.voice.assistant_loudness import (
     AssistantLoudnessProfile,
     measure_pcm_24k_mono,
 )
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 # 24 kHz mono — what TtsPlayout.write() / outputd accept, and the rate every
 # supported voice provider streams. The SAMPLE WIDTH is the box's, not this
@@ -195,7 +168,7 @@ _CHIME_DESCENDING = _Recipe(
 )
 
 # Promoted (not renamed — `_CHIME_ASCENDING` stays this module's own name)
-# for `jasper.cues.generator.ChimeTTSGenerator`, the only consumer outside
+# for `jasper.voice.cues.generator.ChimeTTSGenerator`, the only consumer outside
 # this module: a provider-free cue fallback needs a designed chime with no
 # committed asset and no cloud TTS call (issue #4814), and this is the same
 # ascending-fifth "listening chirp" wake earcon already tuned for the box.
@@ -364,7 +337,7 @@ def _bake(buf: list[float], *, wide: bool) -> bytes:
 
 def render_recipe(recipe: _Recipe, *, wide: bool = False) -> bytes:
     """Render one tone recipe to plain PCM. Public: the one seam a caller
-    outside this module (`jasper.cues.generator.ChimeTTSGenerator`, issue
+    outside this module (`jasper.voice.cues.generator.ChimeTTSGenerator`, issue
     #4814) can hand a recipe through, rather than reimplementing a
     sine+envelope synthesizer as a third concern."""
     buf = _render_layers(recipe.layers)

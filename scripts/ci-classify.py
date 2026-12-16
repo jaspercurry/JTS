@@ -27,7 +27,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 LANDING_PAGE = "deploy/index.html"
 LANDING_TEST_FILES = (
-    "tests/test_control_token.py",
     "tests/test_landing_page_html.py",
     "tests/test_web_design_system.py",
     "tests/test_web_landing.py",
@@ -60,9 +59,6 @@ DOCS_PROSE_FILES = frozenset((
     "README.md",
     "SECURITY.md",
 ))
-# Prose routing data, so it rides the docs lane; the lane runs
-# docs-impact.py --validate-only, which is what constrains it.
-DOCS_ROUTING_MAP = "docs/doc-map.toml"
 # Bundle members whose document read tests/test_ci_classifier.py's AST
 # discovery structurally cannot see: a generic `rglob("*")` sweep, or a read
 # in a child process.  The value is the reason, held as data so the guard can
@@ -70,11 +66,8 @@ DOCS_ROUTING_MAP = "docs/doc-map.toml"
 # directions -- an undiscoverable entry cannot arrive with no reason, and a
 # note cannot outlive the entry becoming discoverable.
 DOCS_HAND_REGISTERED_READERS = {
-    "tests/test_run_wake_training_phase0.py": (
-        "CWD-relative README hashed by an importlib-loaded script"
-    ),
-    "tests/test_tuning_tool_menu_generator.py": (
-        "RUNBOOK read via an attribute on an importlib-loaded script"
+    "tests/test_launch_blocker_docs_exist.py": (
+        "stats each document for existence and size; reads no text"
     ),
 }
 # Registered tests that read documentation.  Keep sorted.  Over-registering is
@@ -83,19 +76,11 @@ DOCS_HAND_REGISTERED_READERS = {
 DOCS_TEST_FILES = (
     "tests/test_build_and_ci_contracts.py",
     "tests/test_ci_classifier.py",
-    "tests/test_crossover_v2_prescriber_status.py",
-    "tests/test_docs_impact.py",
     "tests/test_docs_linkcheck.py",
     "tests/test_launch_blocker_docs_exist.py",
-    "tests/test_prepare_wake_livekit_smoke.py",
-    "tests/test_prepare_wake_training_workdir.py",
-    "tests/test_run_wake_training_phase0.py",
-    "tests/test_tuning_docs.py",
-    "tests/test_tuning_tool_menu_generator.py",
+    "tests/test_restart_classes.py",
+    "tests/test_tune_docs.py",
     "tests/test_voice_eval_registry.py",
-    "tests/test_wake_review.py",
-    "tests/test_waveform_fusion_experiment.py",
-    "tests/test_web_design_system.py",
 )
 # The bundle RUNS the routing-policy test, so every docs PR re-validates its
 # own registration guard.  Admitting it as a COMPANION as well would let a
@@ -105,7 +90,7 @@ DOCS_COMPANION_TEST_FILES = frozenset(DOCS_TEST_FILES) - DOCS_POLICY_TEST_FILES
 
 
 def is_docs_subject(path: str) -> bool:
-    if path in DOCS_PROSE_FILES or path == DOCS_ROUTING_MAP:
+    if path in DOCS_PROSE_FILES:
         return True
     return path.startswith("docs/") and path.endswith(".md")
 

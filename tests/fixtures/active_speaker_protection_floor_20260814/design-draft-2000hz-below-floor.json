@@ -622,7 +622,7 @@
       0,
       1
      ],
-     "serial": "DWH53530FLL2FN3A3",
+     "serial": "DWH00000000000002",
      "stable_path": "/sys/devices/platform/axi/1000120000.pcie/1f00300000.usb/xhci-hcd.1/usb3/3-1",
      "usb_path": "3-1"
     },
@@ -636,7 +636,7 @@
       2,
       3
      ],
-     "serial": "DWH5373076C2FN3AM",
+     "serial": "DWH00000000000003",
      "stable_path": "/sys/devices/platform/axi/1000120000.pcie/1f00300000.usb/xhci-hcd.1/usb3/3-2",
      "usb_path": "3-2"
     }

@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paid voice scenarios using production input, capture, usage and playback.
-
-Announce a fixed scenario count and estimated cost before running. Never
-loop or auto-retry paid sessions. See README.md for setup and evidence limits.
-"""
+"""Paid voice scenarios using production input, capture, usage and playback."""
 from __future__ import annotations
 
 import asyncio
@@ -24,18 +20,19 @@ from datetime import datetime, time as datetime_time
 from pathlib import Path
 from typing import Literal
 
-from jasper import transit
-from jasper.runtime.mic_capture import MicCapture
-from jasper.audio_control.camilla import CamillaController
-from jasper.config import Config
-from jasper.service_state.google_creds import build_google_clients
-from jasper.runtime.google_routes import build_google_routes_client
-from jasper.service_state.home_assistant import build_ha_client
-from jasper.audio_control.renderer import RendererClient
-from jasper.service_state.timers import TimerScheduler, TimerStore
-from jasper.tools import ToolRegistry, UntrustedContentMonitor
+from jasper.tools.transit_pack import active_transit
+from jasper.voice.mic_capture import MicCapture
+from jasper.camilla.client import CamillaController
+from jasper.voice.config import Config
+from jasper.tools.google_creds import build_google_clients
+from jasper.tools.google_routes import build_google_routes_client
+from jasper.tools.home_assistant_client import build_ha_client
+from jasper.local_sources.renderer import RendererClient
+from jasper.tools.timers import TimerScheduler, TimerStore
+from jasper.tools.registry import ToolRegistry
+from jasper.tools.untrusted import UntrustedContentMonitor
 from jasper.tools.packs import ToolDeps, register_packs
-from jasper.service_state.usage import UsageStore, load_pricing_overrides, pricing_for_model
+from jasper.voice.usage import UsageStore, load_pricing_overrides, pricing_for_model
 from jasper.voice.daemon_main import (
     _build_router,
     _make_connection,
@@ -44,10 +41,10 @@ from jasper.voice.daemon_main import (
 from jasper.voice.prompt import build_system_instruction
 from jasper.voice.session import LiveTurn, TurnCapture, TurnUsage
 from jasper.voice.turn_playback import play_responses
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.service_state.volume_persistence import VolumePersistence
-from jasper.service_state.wake_events import WakeEventStore
-from jasper.service_state.weather import WeatherClient
+from jasper.volume.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_persistence import VolumePersistence
+from jasper.voice.wake_events import WakeEventStore
+from jasper.tools.weather_client import WeatherClient
 from tests.voice_replay import RecordingPlayout
 
 from . import tts
@@ -109,18 +106,7 @@ def _build_test_registry(
     *,
     test_state: "dict[str, object] | None" = None,
 ) -> ToolRegistry:
-    """Build production tool packs with handles for assertions and cleanup.
-
-    `test_state` exposes scheduler state and the volume coordinator so tests
-    can inspect results or restore volume without another paid turn.
-
-    Spotify, transport and volume tools can change live playback. Spotify
-    scenarios honour JASPER_VOICE_EVAL_SKIP_PLAYBACK=1; volume scenarios
-    restore the prior level in a finally. Home Assistant can perform real
-    smart-home actions. Diagnostic flags use a temporary SQLite store.
-    Subway/weather/time/calendar/gmail scenarios are read-only. Configuration
-    and service access determine which live-tool scenarios can run.
-    """
+    """Build production tool packs with handles for assertions and cleanup."""
     registry = ToolRegistry()
     # Shared untrusted-content monitor, exactly as the daemon wires it. The
     # gmail/calendar tools stamp it; the home_assistant consequential-action
@@ -150,7 +136,6 @@ def _build_test_registry(
         test_state["volume_coordinator"] = volume_coordinator
 
     weather = WeatherClient(
-        cfg.weather_default_location,
         cfg.weather_units,
         default_lat=cfg.weather_default_lat,
         default_lon=cfg.weather_default_lon,
@@ -171,7 +156,7 @@ def _build_test_registry(
         test_state["timer_db_path"] = timer_db.name
 
     # Providers own their env parsing; use the same transit builder as the daemon.
-    active = transit.active_transit(os.environ)
+    active = active_transit(os.environ)
     if test_state is not None:
         # Retain the client owner so aclose() can release its HTTP pools.
         test_state["active_transit"] = active
@@ -591,11 +576,7 @@ class VoiceEvalHarness:
 
     @staticmethod
     def extract_time_from_text(text: str):
-        """Parse the first HH:MM-shaped time, with an optional AM/PM suffix.
-
-        Accepts "10:15", "10:15 AM", "10:15PM" and "10:15 a.m.".
-        Spelled-out times are unsupported. Missing or invalid times return None.
-        """
+        """Parse the first HH:MM-shaped time, with an optional AM/PM suffix."""
         m = re.search(
             r"\b(\d{1,2}):(\d{2})(?:\s*([ap])\.?\s*m\.?)?\b",
             (text or "").lower(),

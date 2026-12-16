@@ -105,20 +105,17 @@ for (const [source, values, drivers, shown] of [
   assert.deepEqual(row.children.map(text), ['Usable range', shown]);
 });
 
-test('a cardioid speaker saves its woofer spacing with the details and its placement on its own', async () => {
+test('a cardioid speaker saves its placement on its own', async () => {
   const initial = state('tune');
   initial.layout.choices = {...initial.layout.choices, channels: 3, cardioid: true};
   const ui = setup(initial, async () => ({setup: initial}));
   await flush();
   const type = (label, value) => nodes(ui.root).find(n => n.tag === 'label' && text(n) === label)
     .children.find(n => n.tag === 'input').on.input({target: {value}});
-  type('Front-to-rear woofer spacing (mm)', '330');
-  await ui.button('Save details').click();
   type('Cabinet back to wall (m)', '0.2');
   await ui.button('Save placement').click();
-  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details', './setup/geometry']);
-  assert.equal(ui.requests[0].body.manual_settings.rear_woofer_spacing_mm, 330);
-  assert.deepEqual(ui.requests[1].body, {speaker_height_m: 1, cabinet_back_wall_m: 0.2});
+  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/geometry']);
+  assert.deepEqual(ui.requests[0].body, {speaker_height_m: 1, cabinet_back_wall_m: 0.2});
 });
 
 for (const [stage, issue] of [
@@ -151,6 +148,21 @@ for (const [stage, programs, offered] of [
   assert.equal(control.disabled, false);
   await control.click();
   assert.deepEqual(navigations.splice(0), ['crossover/']);
+});
+
+for (const [kind, tuned, cards, applies] of [
+  ['active', false, 4, 1], ['normal', false, 2, 0], ['normal', true, 2, 1],
+]) test(`a ${kind} speaker${tuned ? ' with a tune' : ''} draws ${cards} cards and ${applies} apply action(s)`, async () => {
+  const initial = state('tune');
+  if (kind === 'normal') Object.assign(initial, {kind, draft: {operator_inputs: {}, manual_settings: {}, targets: []}, base_preview: {},
+    programs: [{id: 'room', title: '', description: '', applied: tuned}]});
+  const ui = setup(initial, async () => ({result: {status: 'applied'}, setup: initial}));
+  await flush();
+  const drawn = nodes(ui.root).filter(n => n.tag === 'details' && n.className === 'disclosure');
+  assert.equal(drawn.length, cards);
+  assert.equal(nodes(ui.root).some(n => n.id === 'driver-safety-issues'), kind === 'active');
+  for (const control of nodes(ui.root).filter(n => n.tag === 'button')) await control.click();
+  assert.equal(ui.requests.filter(request => request.path === './setup/apply').length, applies);
 });
 
 for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', true, 1, 1], ['apply', false, 0, 1]]) test(

@@ -2,22 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The sub-sample timeline-slip detector: sensitivity, floor, and its limits.
-
-The gate constant is MEASURED here, not asserted. Two things make that
-measurement mean something rather than being a self-consistent loop:
-
-* :func:`test_simulated_noise_reproduces_the_hardware_statistic` calibrates
-  the battery's synthetic locate noise against the number D7 measured on 28
-  real captures, so "sd = 0.10" is anchored to hardware rather than chosen.
-* the false-rejection and detection batteries are then read at THAT operating
-  point, with the higher-noise rows kept as declared stress margin.
-
-The rest checks that the detector finds the slips the Stage-0 bank proved are
-real, does not find slips in the two things that legitimately look like one
-(a real driver-to-driver delay, and honest clock drift), and does not claim
-the one-sample sensitivity this structure cannot deliver.
-"""
+"""The sub-sample timeline-slip detector: sensitivity, floor, and its limits."""
 from __future__ import annotations
 
 import numpy as np
@@ -61,11 +46,7 @@ def _capture(
     seed: int = 0,
     epsilon: float = _EPSILON,
 ) -> tuple[tuple[int, ...], tuple[float, ...], tuple[str, ...]]:
-    """Synthesize one capture's located positions.
-
-    ``step`` samples are inserted before schedule index ``cut`` (so every
-    index ``>= cut`` moves), ``noise_sd`` is per-location locate scatter.
-    """
+    """Synthesize one capture's located positions."""
     rng = np.random.default_rng(seed)
     located = []
     for index, (start, role) in enumerate(zip(_STARTS, _ROLES)):
@@ -84,13 +65,7 @@ def _fit(**kwargs) -> TimelineStepFit:
 
 
 def _spread_statistic(located: tuple[float, ...]) -> float:
-    """The SHIPPED guard's statistic: max demeaned within-role deviation.
-
-    Reimplemented here rather than imported because the point is to compare
-    this battery's synthetic noise against the number D7 measured with it;
-    reaching into ``program_analysis`` for it would drag a capture array and
-    an ExcitationProgram in for no gain.
-    """
+    """The SHIPPED guard's statistic: max demeaned within-role deviation."""
     worst = 0.0
     for role in ("woofer", "tweeter"):
         idx = [i for i, r in enumerate(_ROLES) if r == role]
@@ -107,14 +82,7 @@ def _spread_statistic(located: tuple[float, ...]) -> float:
 
 
 def test_simulated_noise_reproduces_the_hardware_statistic():
-    """Anchor the battery to hardware before reading anything off it.
-
-    D7 replayed 28 real captures through the shipped spread statistic and got
-    0.038-0.299 samples, mean 0.116. Per-point locate noise of
-    ``_HARDWARE_SD`` reproduces that distribution, which is what licenses
-    calling sd = 0.10 the operating point and the higher rows stress margin.
-    Without this the gate would be calibrated against an invented noise level.
-    """
+    """Anchor the battery to hardware before reading anything off it."""
     values = []
     for seed in range(4000):
         _, located, _ = _capture(noise_sd=_HARDWARE_SD, seed=seed)
@@ -143,12 +111,7 @@ def test_clean_capture_is_not_rejected():
 
 
 def test_real_driver_delay_is_absorbed_not_reported():
-    """A genuine woofer-vs-tweeter offset is physics, never a slip.
-
-    The failure mode the per-role constants exist to prevent, so it gets its
-    own test: 2 ms of real path difference is far bigger than any slip this
-    gate rejects, and must still read clean.
-    """
+    """A genuine woofer-vs-tweeter offset is physics, never a slip."""
     starts, located, roles = _capture(noise_sd=0.0)
     inflated = tuple(
         value + (96.0 if role == "woofer" else 0.0)
@@ -175,12 +138,7 @@ def test_pure_clock_drift_is_not_a_slip():
     ],
 )
 def test_false_rejection_rate_on_clean_captures(noise_sd, max_false_rejection_pct):
-    """THE floor measurement, and the D7 lesson encoded as a bound.
-
-    A false rejection costs a retake and, in the D7 incident, a round; so the
-    requirement at and below the hardware operating point is ZERO, and only
-    the declared stress rows are allowed any.
-    """
+    """THE floor measurement, and the D7 lesson encoded as a bound."""
     rejected = 0
     worst = 0.0
     for seed in range(1000):
@@ -219,17 +177,7 @@ def test_detects_slips_at_every_interior_cut(step, cut):
 
 
 def test_slip_location_and_sign_are_ambiguous_at_even_cuts():
-    """The attribution limit, measured and pinned rather than discovered later.
-
-    On the interleaved layout a slip at an EVEN schedule index shifts whole
-    woofer/tweeter pairs, and the per-role constants then admit an equally
-    good mirror solution of the opposite sign at another cut. Detection and
-    magnitude are unharmed — the gate reads magnitude alone — but a forensic
-    reader must not take the signed value or ``cut_index`` as fact.
-
-    This is a claim about the MODEL, so it is asserted in both directions:
-    odd cuts attribute exactly, even cuts do not.
-    """
+    """The attribution limit, measured and pinned rather than discovered later."""
     def attribution(cut: int) -> float:
         agree = total = 0
         for seed in range(200):
@@ -259,20 +207,7 @@ def test_slip_location_and_sign_are_ambiguous_at_even_cuts():
     ],
 )
 def test_detects_the_two_real_stage0_slips(step, label):
-    """The two silent USB slips the Stage-0 bank actually recorded.
-
-    Their exact geometry is synthesized rather than shipped as WAV fixtures:
-    the bank's own size-bounded subset is 71 MB and the full set ~870 MB,
-    which is not a size a test suite should carry when the quantity under
-    test is a sample count. ``+1.986`` is the one that matters most — 41 us,
-    twice the 20 us relative-phase bar, and inside the SPREAD guard's blind
-    spot, which is the reason this gate exists. Name that guard explicitly
-    rather than calling it the current one: this module adds a second guard,
-    so an unqualified reference stops resolving.
-
-    Measured across 1000 seeds rather than one, because a single seed would
-    hide a marginal detection rate.
-    """
+    """The two silent USB slips the Stage-0 bank actually recorded."""
     detected = sum(
         slip_rejects_capture(
             _fit(step=step, cut=2, noise_sd=_HARDWARE_SD, seed=seed)
@@ -285,15 +220,7 @@ def test_detects_the_two_real_stage0_slips(step, label):
 
 
 def test_one_sample_slip_is_honestly_out_of_reach():
-    """The declared LIMIT, pinned so it cannot be quietly overclaimed.
-
-    A one-sample (20.833 us) slip is NOT reliably caught by this structure,
-    and the constant's docstring says so. Catching it would need a gate near
-    0.6, which false-rejects 14 % of clean captures at sd = 0.30 — the D7
-    failure mode rebuilt deliberately. This test exists so a future edit that
-    claims one-sample sensitivity has to delete an assertion that says
-    otherwise.
-    """
+    """The declared LIMIT, pinned so it cannot be quietly overclaimed."""
     detected = sum(
         slip_rejects_capture(
             _fit(step=1.0, cut=2, noise_sd=_HARDWARE_SD, seed=seed)

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import argparse
 import http.cookiejar
 import json
 import re
@@ -36,6 +37,14 @@ REASON_POSITION_NOT_PENDING = "position_not_pending"
 REASON_POSITION_MISMATCH = "position_mismatch"
 
 _CSRF_META_RE = re.compile(r'<meta name="jts-csrf" content="([^"]+)"')
+
+
+def connection_args(parser: argparse.ArgumentParser) -> None:
+    """A CLI's ``--hostname`` and ``--base-url``: how it reaches the wizard (``WizardClient``'s two arguments)."""
+    parser.add_argument(
+        "--hostname", help="Host header override (default: derived from --base-url)",
+    )
+    parser.add_argument("--base-url", default="http://127.0.0.1", help="wizard address")
 
 
 class WizardClient:
@@ -131,12 +140,14 @@ class WizardClient:
         return self.post_json(SESSION_PATH, {"request": dict(request),
                                              **({"attest_rig_clear": True} if attest_rig_clear else {})})
 
-    def run_status(self, run_id: str) -> tuple[int, dict[str, Any]]:
+    def run_status(self, run_id: str | None) -> tuple[int, dict[str, Any]]:
+        """The run's state; ``None`` names the live run (one capture slot exists)."""
         http, block = self.status_envelope()
         capture = block.get("capture") or {}
         if http != 200:
             return http, {"code": REASON_ANSWER_LOST}
         live_id = capture.get("session_id")
+        run_id = run_id or live_id
         if live_id and live_id != run_id:
             return 409, {"code": REASON_RUN_NOT_CURRENT, "run_id": run_id, "current_run_id": live_id}
         if not live_id:
@@ -144,7 +155,8 @@ class WizardClient:
                 return http, {"run_id": run_id, "status": capture["status"],
                               "result": None, "pending": None, "current": None,
                               "code": capture["code"], "faults": [], "captured": False}
-            capture = {"status": "starting"}
+            # The slot is process memory; a staged run already names its id, so no slot means the run is gone.
+            return 409, {"code": REASON_RUN_NOT_LIVE, "run_id": run_id}
         progress = capture.get("run") or {}
         return http, {"run_id": run_id, **progress,
                       "status": capture.get("status"),
@@ -154,7 +166,7 @@ class WizardClient:
                       "code": progress.get("fault") or capture.get("code"),
                       "faults": progress.get("faults", [])}
 
-    def placed(self, run_id: str, pose: int | None = None) -> tuple[int, Any]:
+    def placed(self, run_id: str | None, pose: int | None = None) -> tuple[int, Any]:
         from .crossover_v2.position_gate import POSITION_READY_ENDPOINT  # lazy: placement-only measurement imports
         from .crossover_v2.refusal_copy import REASON_WALK_MOVER_MISMATCH  # lazy: placement-only measurement imports
 
@@ -169,9 +181,9 @@ class WizardClient:
         if pose is not None and pose != (status.get("pose") or 1):
             return 409, {"code": REASON_POSITION_MISMATCH, "run_id": run_id}
         return self.post_json(POSITION_READY_ENDPOINT, {"index": pending["index"],
-                              "attempt": pending["attempt"], "run_id": run_id})
+                              "attempt": pending["attempt"], "run_id": status["run_id"]})
 
-    def stop(self, run_id: str) -> tuple[int, Any]:
+    def stop(self, run_id: str | None) -> tuple[int, Any]:
         from .crossover_v2.refusal_copy import REASON_USER_STOPPED  # lazy: stop-only measurement imports
 
         http, status = self.run_status(run_id)
@@ -181,10 +193,10 @@ class WizardClient:
             return 409, {"code": REASON_RUN_NOT_LIVE, "run_id": run_id}
         return self.post_json(CAPTURE_CANCEL_PATH, {"reason": REASON_USER_STOPPED})
 
-    def apply(self, expected_fingerprint: str) -> tuple[int, Any]:
-        """Post the banked identity; the daemon owns admission."""
+    def apply(self, expected_fingerprint: str, *, undo: bool = False) -> tuple[int, Any]:
+        """Post the banked identity, or ask for the tune applied before; the daemon owns admission."""
         return self.post_json(
-            APPLY_PATH, {"expected_candidate_fingerprint": expected_fingerprint}
+            APPLY_PATH, {"undo": True} if undo else {"expected_candidate_fingerprint": expected_fingerprint}
         )
 
 
@@ -213,20 +225,24 @@ def error_of(payload: Any) -> str | dict[str, Any]:
 
 
 def apply_by_fingerprint(
-    client: WizardClient, expected_fingerprint: str
+    client: WizardClient, expected_fingerprint: str, *, undo: bool = False
 ) -> dict[str, Any]:
+    """Apply the named banked tune; ``undo`` applies the one the speaker's record names as applied before."""
     named = (expected_fingerprint or "").strip()
-    if not named:
+    if not named and not undo:
         return _blocked(REASON_NO_FINGERPRINT, named, "")
-    http, payload = client.apply(named)
+    http, payload = client.apply(named, undo=undo)
     outcome = str(payload.get("status") or "") if isinstance(payload, Mapping) else ""
     applied = http == 200 and outcome == "applied"
+    # The graph is live, but a record after it failed (e.g. declaration_update_failed).
+    needs_attention = (http == 200 and outcome == "needs_attention"
+                       and (payload.get("apply") or {}).get("result") == "success")
     lost = http == 0
     error = error_of(payload)
     code = error.get("code") if isinstance(error, Mapping) else None
     return {
-        "status": "applied" if applied else "blocked",
-        "refused_by": "" if applied or lost else "wizard",
+        "status": "applied" if applied else "needs_attention" if needs_attention else "blocked",
+        "refused_by": "" if applied or needs_attention or lost else "wizard",
         "reason": (
             "" if applied else REASON_ANSWER_LOST if lost else code or REASON_NOT_APPLIED
         ),
@@ -254,13 +270,15 @@ def _blocked(reason: str, named: str, live: str) -> dict[str, Any]:
 def wait_for_round(
     client: WizardClient,
     *,
-    run_id: str,
+    run_id: str | None,
     timeout_s: float,
     poll_s: float = 5.0,
     now: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     on_progress: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
+    """Poll until the run ends, waits for this client to confirm a placement, or the timeout passes.
+    ``run_id=None`` follows the run live at the first poll."""
     deadline = now() + timeout_s
     previous: dict[str, Any] | None = None
     interval_s = poll_s
@@ -269,10 +287,13 @@ def wait_for_round(
         if http != 200:
             return {**result, "status": "lost" if http == 0 else "failed",
                     "reason": result.get("code") or REASON_ANSWER_LOST}
+        run_id = run_id or result.get("run_id")
         if on_progress and result != previous:
             on_progress(result)
         if result["status"] in SESSION_ENDED_STATUSES:
             return {**result, "status": "terminal"}
+        if (result.get("pending") or {}).get("mover") == MOVER_CONFIRMED:
+            return {**result, "status": "needs_person"}
         if now() >= deadline:
             return {**result, "status": "timed_out", "reason": REASON_WAIT_TIMEOUT}
         interval_s = next_poll_s(interval_s, changed=result != previous, initial_s=poll_s)

@@ -4,30 +4,11 @@
 
 """The jasper-input process: every accessory bridge in one interpreter.
 
-Two bridges share this process (ADR-0225), each supervised as its own task so
-a fault in one can never stop the other or the process:
-
-* the HID bridge below — evdev → jasper-control HTTP calls, always running;
-* the WiiM Remote 2 BLE mic adapter (``wiim_remote_mic``), run only while
-  ``jasper-accessory-reconcile``'s adapter plan names that accessory's source.
-
-The HID bridge watches /dev/input/event* for any device matching
-`registry.KNOWN_PROFILES` (by USB VID/PID or Bluetooth name fallback).
-For each match, opens an async reader and translates key events into
-HTTP calls against jasper-control on localhost. Volume bursts are
-coalesced into at most one POST per ~80 ms window so a fast spin or
-held remote button doesn't hammer the daemon while still moving
-promptly during the gesture.
-
-Hot-plug: a pyudev monitor catches "add" events on /dev/input/* and
-opens a reader for matched devices; "remove" cancels that device's
-reader. Each reader runs under a per-device supervisor task that
-re-arms it on a bounded backoff when it ends, and reports its state
-in the status file so a dead reader is visible to jasper-doctor
-(``jasper.cli.doctor.resilience.check_accessory_bridges``).
-
-The bridge is the translation boundary for supported HID devices that
-surface as kernel input nodes.
+Each bridge (the evdev HID bridge, the WiiM Remote 2 BLE mic adapter) is its
+own supervised task, so a fault in one never stops the other (ADR-0225).
+Volume bursts coalesce to at most one POST per 80 ms window. Each HID reader
+re-arms on a bounded backoff and reports its state in the status file for
+jasper-doctor.
 """
 from __future__ import annotations
 
@@ -233,7 +214,7 @@ def _log_key_action(
     count: int | None = None,
     level: int = logging.INFO,
 ) -> None:
-    fields = {
+    fields: dict[str, Any] = {
         "device": device_name,
         "key": key_name,
     }
@@ -329,7 +310,7 @@ class _HoldController:
         if resp is not None and resp.ok:
             self._started = True
             return
-        if not _is_retryable_hold_start(self._action.on_press, resp):
+        if resp is None or not _is_retryable_hold_start(self._action.on_press, resp):
             return
         _log_key_action(
             "knob.hold.retry",
@@ -508,6 +489,7 @@ class _TapCounter:
         await self._dispatch(count)
 
     async def _dispatch(self, count: int) -> None:
+        target: KeyAction | None
         if count == 1:
             target = self._action.on_single
         elif count == 2:

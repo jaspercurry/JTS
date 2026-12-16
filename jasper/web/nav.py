@@ -27,7 +27,6 @@ class NavRow(NamedTuple):
     icon: str
     status_id: str
     status_text: str
-    operator: bool = False
 
 
 NAV: tuple[NavRow, ...] = (
@@ -38,21 +37,17 @@ NAV: tuple[NavRow, ...] = (
     NavRow("Sources", "Bluetooth devices", "/bluetooth/", "/", "",
            "bluetooth", "", "Pairing"),
     NavRow("Sound", "Sound", "/sound/", "/", "",
-           "sliders", "", "EQ · Speakers · Pair · Bass"),
+           "sliders", "", "EQ · Speakers · Pair"),
     NavRow("Sound", "EQ", "/sound/eq/", "/sound/", "",
            "sound", "", "Profiles · Simple EQ · PEQ"),
     NavRow("Sound", "Speaker setup", "/sound/speaker/", "/sound/", "",
            "sound", "", "Layout · Drivers · Commissioning"),
-    NavRow("Sound", "Active speaker", "/sound/speaker/crossover/", "/sound/speaker/",
+    NavRow("Sound", "Measurement", "/sound/speaker/crossover/", "/sound/speaker/",
            "", "wave", "", "Crossover measurement"),
     NavRow("Sound", "Output", "/sound/output/", "/sound/", "",
            "sliders", "", "Audio HAT · Volume shaping"),
     NavRow("Sound", "Stereo pair", "/sound/pair/", "/sound/", "",
            "peers", "", "Group speakers · Wake response"),
-    NavRow("Sound", "Speaker timing", "/sound/pair/sync/", "/sound/pair/",
-           "", "wave", "", "Timing between the two speakers"),
-    NavRow("Sound", "Bass", "/sound/bass/", "/sound/", "",
-           "sound", "", "Bass-management status"),
     NavRow("Sound", "Measurements", "/sound/measurements/", "/sound/",
            "", "wave", "", "Saved sweeps"),
     NavRow("Assistant", "Assistant", "/assistant/", "/", "",
@@ -79,8 +74,6 @@ NAV: tuple[NavRow, ...] = (
            "wifi", "", "Network profiles"),
     NavRow("System", "Speaker name", "/speaker/", "/", "",
            "tag", "status-speaker-name", "JTS"),
-    NavRow("System", "Wake corpus", "/wake-corpus/", "/", "wake_detection",
-           "dev", "", "Recordings", True),
 )
 
 
@@ -111,8 +104,7 @@ def _row_html(row: NavRow) -> str:
     status_id = f' id="{row.status_id}"' if row.status_id else ""
     gate = f' data-requires="{row.requires}" hidden' if row.requires else ""
     return f"""\
-          <a class="setting-row{' operator' if row.operator else ''}" \
-href="{row.path}"{gate}>
+          <a class="setting-row" href="{row.path}"{gate}>
             <span class="row-icon"><svg aria-hidden="true"><use href="#icon-{row.icon}"></use></svg></span>
             <span class="setting-copy">
               <span class="setting-title">{row.label}</span>
@@ -173,6 +165,4 @@ def render_hub(path: str, *, caps: dict[str, bool], app_css_version: str) -> str
 </main>
 {json_island("landing-caps", caps)}
 <script type="module" src="/assets/hub/js/main.js"></script>"""
-    return canonical_page(
-        row.label, body, app_css_version=app_css_version, control_token_meta=False
-    ).decode()
+    return canonical_page(row.label, body, app_css_version=app_css_version).decode()

@@ -16,16 +16,11 @@ from typing import TYPE_CHECKING
 
 from jasper.audio_hardware.output_probe import observe
 from jasper.audio_hardware.reconcile_common import _ensure_dir, _log_token
-from jasper.audio_routes.output_hardware import ObservedOutput
-from jasper.dsp_control.output_topology_observation import observed_output
+from jasper.output.classify import ObservedOutput
+from jasper.output.topology_observation import observed_output
 
 if TYPE_CHECKING:
     from jasper.audio_hardware.reconcile import Pass
-
-#: ALSA card ids are not stable across a re-enumeration, so the Apple mixer
-#: units bake in "resolve it yourself" rather than a card this pass observed.
-APPLE_SERVICE_CARD_AUTO = "auto"
-
 
 def observe_output_hardware_state(run: Pass, *, write: bool) -> None:
     action = "written" if write else "observed"
@@ -107,7 +102,6 @@ def apply_observed_composite_policy(run: Pass) -> None:
     run.output_dac_card = ""
     run.output_dac_recognized = False
     run.apple_dongle_present = True
-    run.apple_dongle_service_card = APPLE_SERVICE_CARD_AUTO
     if run.observed.status != "ready":
         run.log(
             "dual_apple_detected",

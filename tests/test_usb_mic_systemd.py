@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_routes.usb_mic import GADGET_PATH, INTENT_PATH, usb_mic_enabled
+from jasper.usbsink.usb_mic import GADGET_PATH, INTENT_PATH, usb_mic_enabled
 from tests.systemd_unit_helpers import seconds_for, values_for
 
 
@@ -28,7 +28,6 @@ def test_usb_mic_service_is_dependency_enabled_and_gadget_scoped() -> None:
     )
     assert "WantedBy=jasper-usbgadget.service jasper-aec-bridge.service" in text
     assert "User=jasper-usbmic" in text
-    assert "OOMScoreAdjust=-300" in text
     assert "MemoryMax=" in text
 
 
@@ -43,12 +42,7 @@ def test_usb_mic_apply_is_durable_delayed_and_naturally_debounced() -> None:
 
 
 def test_usb_mic_apply_reaches_the_gadget_only_through_its_converger() -> None:
-    """#3194: a mic toggle must not be a fourth direct owner of the descriptor.
-
-    The converger compares the live ConfigFS composition (the mic is its
-    ``usb_mic`` field) against the truth table, so re-applying an unchanged
-    shape performs no rebind at all.
-    """
+    """#3194: a mic toggle must not be a fourth direct owner of the descriptor."""
 
     text = APPLY_UNIT.read_text()
     assert "ExecStartPost=/usr/local/sbin/jasper-usbgadget-converge usb_mic" in text
@@ -70,16 +64,7 @@ def test_usb_mic_apply_retries_accepted_failures_with_a_hard_bound() -> None:
 
 
 def test_usb_mic_apply_start_limit_window_outlasts_its_own_worst_case_run() -> None:
-    """#3194 round 2 (B2): a burst only bounds retries if the window can see it.
-
-    The failure this limit exists for is a HANG, which spends the whole
-    TimeoutStartSec before each RestartSec backoff — so the burst-th start lands
-    ``(burst - 1)`` such cycles after the first. A StartLimitIntervalSec shorter
-    than that span never counts four starts, the limit never trips, and the
-    recompose loop runs forever with a gadget re-enumeration per attempt. Pinned
-    as the RELATIONSHIP, not as two literals, so raising the timeout again
-    cannot silently disarm the bound.
-    """
+    """#3194 round 2 (B2): a burst only bounds retries if the window can see it."""
 
     text = APPLY_UNIT.read_text()
     interval = seconds_for(text, "StartLimitIntervalSec")
@@ -113,13 +98,7 @@ OFF = "intent_off_or_invalid"
 
 
 def _condition_script(tmp_path: Path) -> str:
-    """The unit's ExecCondition as /bin/sh receives it, retargeted at tmp_path.
-
-    systemd resolves C escapes, ``%%`` specifiers and ``$$`` before exec, inside
-    its single quotes as well; replaying all three rules is what makes this the
-    shipped line rather than a copy of it. The two absolute paths are the ones
-    Python reads, so a unit that drifts off them fails here.
-    """
+    """The unit's ExecCondition as /bin/sh receives it, retargeted at tmp_path."""
     argv = values_for(UNIT.read_text(), "ExecCondition")
     assert argv[:2] == ("/bin/sh", "-c")
     script = argv[2].replace("\\\\", "\\").replace("%%", "%").replace("$$", "$")
@@ -181,9 +160,8 @@ def test_usb_mic_start_condition_gates_on_intent_gadget_and_bridge(
     reason: str,
 ) -> None:
     """#3697: the start gate is inline sh, so RUN it — intent (fail-closed and
-    byte-for-byte the intent jasper.audio_routes.usb_mic.read_intent reports), then the UAC2
-    capture channel mask, then the AEC bridge. Exit 0 starts the relay; any
-    non-zero exit is a clean skip that names its reason.
+    byte-for-byte the intent jasper.usbsink.usb_mic.read_intent reports), then the UAC2
+    capture channel mask, then the AEC bridge.
     """
     result = _run_condition(tmp_path, intent, chmask, bridge)
 
@@ -197,13 +175,7 @@ def test_usb_mic_start_condition_gates_on_intent_gadget_and_bridge(
 
 
 def test_usb_mic_start_condition_doubles_every_percent() -> None:
-    """A bare ``%x`` in the ExecCondition is a systemd specifier, not shell.
-
-    ``printf "%s"`` shipped once and expanded to the user shell at unit load,
-    so the gate compared a path instead of the intent line and skipped the
-    unit on every start. ``systemd-analyze verify`` parses that happily, and
-    the runner above replays ``%%`` -> ``%``, so only this pin catches it.
-    """
+    """A bare ``%x`` in the ExecCondition is a systemd specifier, not shell."""
     condition = values_for(UNIT.read_text(), "ExecCondition")[2]
 
     assert not re.search(r"(?<!%)(?:%%)*%(?!%)", condition)

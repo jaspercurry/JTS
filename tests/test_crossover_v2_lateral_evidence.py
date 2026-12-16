@@ -1,8 +1,4 @@
-"""R16 — the lateral-evidence producer (crossover-linearization plan §4.4).
-
-Hardware-free. The harness is the conductor suite's own, imported rather than
-re-built: two copies of a conductor factory is two definitions of a session.
-"""
+"""R16 — the lateral-evidence producer (crossover-linearization plan §4.4)."""
 
 from __future__ import annotations
 
@@ -74,11 +70,7 @@ def test_an_inline_summed_lateral_entry_states_its_bearing():
 
 
 def test_a_pose_is_analyzed_neutrally_while_the_anchor_is_composed():
-    """§4.2's composition is per-candidate, so it is the consumer's step.
-
-    The anchor carries the configured ``C``/``P``/polarity maps; a pose carries
-    none of them, which is what leaves its retained curve as ``M``.
-    """
+    """§4.2's composition is per-candidate, so it is the consumer's step."""
     fakes = FakeSeams()
     # A protected-neutral session's anchor really is composed, and MEASURE now
     # builds its candidate right there — so the fake has to say so or the fitter
@@ -127,14 +119,7 @@ def test_a_pose_is_analyzed_neutrally_while_the_anchor_is_composed():
 
 
 def _empty_axis_response(role: str):
-    """A driver response the analyzer could emit and the resampler cannot take.
-
-    Degenerate rather than absent: it carries a role the sweep-band map knows
-    and ``repeat_index is None``, so it passes the comprehension's filter and
-    reaches ``lateral_pose_curve`` — which is the only way to exercise the
-    hazard. Every array is empty, which is the shape a capture that located
-    nothing reduces to.
-    """
+    """A driver response the analyzer could emit and the resampler cannot take."""
     return DriverResponse(
         role=role,
         freqs_hz=np.asarray([], dtype=float),

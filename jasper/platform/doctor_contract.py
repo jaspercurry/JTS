@@ -12,7 +12,7 @@ check package, whose ``__init__`` imports every domain module.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from jasper.platform.secret_redaction import redact_secrets
 
@@ -23,6 +23,8 @@ CHECK_STATUSES = frozenset({"ok", "warn", "fail", "skipped"})
 REASON_CHECK_CRASHED = "check_crashed"
 
 REASON_CHECK_TIMED_OUT = "check_timed_out"
+
+REASON_MODULE_IMPORT_FAILED = "module_import_failed"
 
 REASON_NOT_INSTALLED = "not_installed_for_profile"
 
@@ -36,7 +38,11 @@ REASON_SNAPSHOT_UNAVAILABLE = "snapshot_unavailable"
 
 REASON_REFRESH_FAILED = "refresh_failed"
 
-# Must match the `--out` literal in deploy/systemd/jasper-doctor-json.service:30.
+# A row the harness did not run because a row it `needs=` failed; its
+# evidence carries `blocked_by` = that row's id. See ADR-0488.
+REASON_BLOCKED = "blocked_by_failed_check"
+
+# Must match the `--out` literal in deploy/systemd/jasper-doctor-json.service.
 DOCTOR_RESULT_PATH = "/run/jasper-control/doctor-result.json"
 
 
@@ -70,6 +76,18 @@ class CheckResult:
     # own closed vocabulary as module-level REASON_* constants.
     reason: str = ""
     applied_identity: dict[str, str | None] | None = None
+    # Filled by the doctor harness from the registered check; a check leaves
+    # them empty. See ADR-0488.
+    id: str = ""
+    module: str = ""
+    # Flat measured values; units ride in the key names (`age_ms`).
+    evidence: dict[str, str | int | float | bool | None] = field(
+        default_factory=dict,
+    )
+    # The next command or action; empty on an ok row.
+    remedy: str = ""
+    # The systemd unit this row is about.
+    unit: str | None = None
 
     def __post_init__(self) -> None:
         if self.status not in CHECK_STATUSES:
@@ -82,6 +100,12 @@ class CheckResult:
             )
         if self.detail:
             self.detail = redact_secrets(self.detail)
+        if self.remedy:
+            self.remedy = redact_secrets(self.remedy)
+        self.evidence = {
+            k: redact_secrets(v) if isinstance(v, str) else v
+            for k, v in self.evidence.items()
+        }
 
 
 def check_row(result: CheckResult) -> dict:
@@ -93,11 +117,16 @@ def check_row(result: CheckResult) -> dict:
     ``/system/diagnostics``.
     """
     return {
+        "id": result.id,
+        "module": result.module,
         "name": result.name,
         "status": result.status,
         "detail": result.detail,
         "reason": result.reason,
         "speaker_silent": result.speaker_silent,
+        "evidence": dict(result.evidence),
+        "remedy": result.remedy,
+        "unit": result.unit,
         **({"applied_identity": result.applied_identity} if result.applied_identity is not None else {}),
     }
 

@@ -29,15 +29,10 @@ from .contracts import (
 )
 
 __all__ = [
-    "CHECK_EVIDENCE_KIND",
     "BankedRecordStore",
 ]
 
 logger = logging.getLogger(__name__)
-
-#: The one artifact kind no producer names for itself: a check bundle is a
-#: plain dict, so its discriminator is spelled here.
-CHECK_EVIDENCE_KIND = "jts_crossover_v2_check_evidence"
 
 _SCHEMA_VERSION = 4
 #: The keys the STORE owns on an enveloped record. A record that arrives
@@ -92,9 +87,6 @@ _ROUTES: dict[str, _Route] = {
         ),
         enveloped=True,
     ),
-    CHECK_EVIDENCE_KIND: _Route(
-        lambda capture, _r: f"{_round_dir(capture)}/check.json", enveloped=True,
-    ),
     CANDIDATE_KIND: _Route(
         lambda capture, _r: f"{_round_dir(capture)}/candidate.json",
         enveloped=False,
@@ -119,10 +111,10 @@ def _measure_kind(record: Mapping[str, Any]) -> str | None:
 def _classify(record: Mapping[str, Any]) -> tuple[str | None, str]:
     """This record's measurement kind, and the artifact kind that routes it.
 
-    Answered together and ONCE per :meth:`BankedRecordStore.bank`, since the
-    route, the envelope's ``measure_kind`` and the file's ``kind`` are three
-    readings of one classification. A capture names its MEASUREMENT kind only;
-    the artifact kind is the store's to supply.
+    Answered together and ONCE per :meth:`BankedRecordStore.bank`: the route,
+    the envelope's ``measure_kind`` and the file's ``kind`` are three readings of
+    one classification. A capture names its MEASUREMENT kind only; the artifact
+    kind is the store's to supply.
     """
     measure = _measure_kind(record)
     if measure is not None:
@@ -139,7 +131,7 @@ def _discriminator(record: Mapping[str, Any]) -> str:
 class BankedRecordStore:
     """:class:`~.session_seams.RecordStore` over the evidence bundle.
 
-    Keyed on ``capture_session_id`` and not the bundle id: every reader globs
+    Keyed on ``capture_session_id``, not the bundle id: every reader globs
     ``evidence/v1/artifacts/crossover_v2/{capture}/…`` and
     ``evidence_packet.round_artifact_dir`` reports that directory's name AS the
     capture id.
@@ -158,8 +150,6 @@ class BankedRecordStore:
         log_event(logger, "active_speaker.record_banked", kind=discriminator, path=relative,
                   live=route.live, bytes=size)
         return relative
-
-    # --------------------------------------------------------------- internals
 
     def _route(self, discriminator: str) -> _Route:
         route = _ROUTES.get(discriminator)
@@ -206,13 +196,11 @@ class BankedRecordStore:
         if _measure_kind(payload) is not None and payload.get("wav_path"):
             record_artifact(
                 self.evidence.bundle_dir, artifact.relative_path,
-                kind=POSITION_EVIDENCE_KIND, sensitivity="derived",
-                recomputable=False, generated_by=__name__,
-                dependencies=(str(payload["wav_path"]),),
+                kind=POSITION_EVIDENCE_KIND, dependencies=(str(payload["wav_path"]),),
             )
         if route.verify is not None:
             # The PAYLOAD, not the record it came from: a route's verify asks
-            # whether what was written comes back, and the two differ wherever
-            # the store owns keys the caller supplied.
+            # whether what was written comes back, and the store owns keys the
+            # caller supplied.
             route.verify(payload, self.evidence.reopen_json_artifact(artifact))
         return artifact.byte_size

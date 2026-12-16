@@ -14,15 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state.accounts import (
+from jasper.local_sources.spotify_accounts import (
     Account,
     Registry,
     SPOTIFY_CACHE_FILE_MODE,
     build_cache_handler,
     default_cache_path_for,
-    maybe_migrate_legacy,
-    valid_account_name,
 )
+from jasper.platform.account_registry import valid_account_name
 
 
 def _tmp_registry(tmp_path: Path) -> str:
@@ -32,7 +31,7 @@ def _tmp_registry(tmp_path: Path) -> str:
 
 
 def _install_fake_spotipy_cache_handler(monkeypatch):
-    from jasper.service_state import accounts as accounts_mod
+    from jasper.local_sources import spotify_accounts as accounts_mod
 
     class FakeCacheFileHandler:
         def __init__(self, cache_path=None, *args, **kwargs):
@@ -142,45 +141,6 @@ def test_default_cache_path_blocks_traversal():
     assert p.endswith(".json")
 
 
-def test_legacy_migration_wraps_existing_cache(tmp_path):
-    legacy_fd, legacy = tempfile.mkstemp(suffix=".cache")
-    os.close(legacy_fd)
-    Path(legacy).write_text('{"access_token": "xyz"}')
-    reg_path = _tmp_registry(tmp_path)
-    new_cache_dir = tempfile.mkdtemp()
-    try:
-        from jasper.service_state import accounts as accounts_mod
-        original_dir = accounts_mod.DEFAULT_CACHE_DIR
-        accounts_mod.DEFAULT_CACHE_DIR = new_cache_dir
-        try:
-            r = Registry(path=reg_path)
-            assert maybe_migrate_legacy(r, legacy_cache=legacy) is True
-            assert len(r.accounts) == 1
-            assert r.accounts[0].name == "default"
-            assert r.default_name == "default"
-            assert Path(r.accounts[0].cache_path).read_text() == '{"access_token": "xyz"}'
-            assert maybe_migrate_legacy(r, legacy_cache=legacy) is False
-        finally:
-            accounts_mod.DEFAULT_CACHE_DIR = original_dir
-    finally:
-        for f in (legacy, reg_path, reg_path + ".tmp"):
-            if os.path.exists(f):
-                os.unlink(f)
-        import shutil
-        shutil.rmtree(new_cache_dir, ignore_errors=True)
-
-
-def test_legacy_migration_skipped_when_no_legacy_cache(tmp_path):
-    reg_path = _tmp_registry(tmp_path)
-    try:
-        r = Registry(path=reg_path)
-        assert maybe_migrate_legacy(r, legacy_cache="/nonexistent") is False
-        assert r.accounts == []
-    finally:
-        if os.path.exists(reg_path):
-            os.unlink(reg_path)
-
-
 # ----- per-account playlist config (the web-UI map) -----
 
 
@@ -283,8 +243,7 @@ def test_add_or_update_preserves_existing_playlists():
 def test_build_cache_handler_writes_group_readable_cache(monkeypatch):
     """The Spotify token cache must stay group-readable (0640) so every
     jasper-intsecrets member that builds a Spotify router can read refreshed
-    tokens. Pinned so a future edit can't silently drop the mode and re-break
-    the readers."""
+    tokens."""
     _install_fake_spotipy_cache_handler(monkeypatch)
     with tempfile.TemporaryDirectory() as d:
         cache_path = os.path.join(d, "jasper.json")
@@ -302,13 +261,7 @@ def test_build_cache_handler_writes_group_readable_cache(monkeypatch):
 
 
 def test_build_cache_handler_replaces_readonly_existing_cache(monkeypatch, tmp_path):
-    """Re-link must recover when the old cache is readable but not writable.
-
-    This is the production failure shape from a migrated cache:
-    ``root:jasper-intsecrets 0640``. jasper-web can read it through the group,
-    but spotipy's stock in-place writer cannot truncate it. The JTS handler
-    must publish a replacement through the group-writable cache directory.
-    """
+    """Re-link must recover when the old cache is readable but not writable."""
     _install_fake_spotipy_cache_handler(monkeypatch)
     cache_path = tmp_path / "Jasper.json"
     cache_path.write_text('{"refresh_token": "revoked"}')

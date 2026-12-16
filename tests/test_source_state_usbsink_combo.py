@@ -2,15 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Combo-mode USB liveness primitives.
-
-On a USB combo box (``JASPER_FANIN_USB_DIRECT=enabled``) jasper-fanin is the
-sole live ingress owner and DIRECT-captures the gadget. Mux infers temporal
-liveness from fan-in's direct-lane telemetry.
-"""
+"""Combo-mode USB liveness primitives."""
 from __future__ import annotations
 
-from jasper.playback_state.source_state import (
+from jasper.local_sources.source_state import (
     USBSINK_PLAYING_RMS_DBFS,
     usbsink_direct_audible,
     usbsink_direct_rms_dbfs,

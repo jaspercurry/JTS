@@ -79,7 +79,7 @@ remote_sudo() {
 echo "==> Renaming ${PI_HOST} → ${NEW_FQDN}"
 
 # Preflight: current target answers, with passwordless sudo (the same
-# posture deploy-to-pi.sh requires — see docs/bringup.md Phase 2.5).
+# posture deploy-to-pi.sh requires — see docs/bringup.md "Passwordless sudo for unattended deploys").
 remote_sudo "true" >/dev/null 2>&1 \
     || die "rename-speaker: cannot reach ${SSH_TARGET} with passwordless sudo"
 remote_sudo "test -r /usr/local/lib/jasper/jasper-env-file.sh" >/dev/null 2>&1 \
@@ -161,7 +161,7 @@ else
 fi
 
 echo "==> Done. Speaker is ${NEW_FQDN}"
-echo "    verify: ssh ${NEW_TARGET} sudo /opt/jasper/.venv/bin/jasper-doctor | grep 'identity coherence'"
+echo "    verify: ssh ${NEW_TARGET} sudo /opt/jasper/.venv/bin/jasper-doctor --all | grep 'identity coherence'"
 echo "            — OS, mDNS and configured names agree"
 echo "    note: an onboard-time ssh alias for the old name may linger in"
 echo "    ~/.ssh/config; update its HostName if you use it."

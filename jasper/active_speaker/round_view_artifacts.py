@@ -4,28 +4,27 @@
 """The tuning tool catalog (ADR-0393), and the round artifacts with the command that makes each."""
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 from jasper.audio_measurement.evidence_reasons import (
     REASON_REFUSED as REASON_REFUSED,
     REASON_UNREADABLE as REASON_UNREADABLE,
     REASON_UNWRITABLE as REASON_UNWRITABLE,
 )
 from .answer_schemas import ANSWER_SCHEMAS
-from .bench.replay import DSP_LEVELS_SCHEMA, DSP_REPLAY_SCHEMA
-from .measurement_bass import BASS_VIEW_SCHEMA
 from .measurement_programs import (
     PROGRAM_ROWS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_REFERENCE, PURPOSE_ROOM, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS,
 )
 from .frequency_view import FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA
-from .crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT
-from .crossover_v2.round_inputs import REAR_ARTIFACT, ROOM_ARTIFACT, RoundInputs, banked_round_of, recent_round_sessions
+from .crossover_v2.round_inputs import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT, REAR_ARTIFACT, ROOM_ARTIFACT
+from .tuning_calls import TUNE, tune_call
 
-PROG = "jasper-round-views"
+PROG = tune_call("view")
 TAKES_THIS_ROUND = "<this-round>"
-TAKES_SET = (TAKES_THIS_ROUND, "--set", "<set-id>")
+#: A view names its round as every verb does: ``--round``; a second round ``--b-round``.
+THIS_ROUND = ("--round", TAKES_THIS_ROUND)
+TAKES_SET = (*THIS_ROUND, "--set", "<set-id>")
 TAKES_ONE_TAKE = (*TAKES_SET, "--take", "<take-id>")
-TAKES_BEFORE_ANOTHER = (TAKES_THIS_ROUND, "<other-round>")
+TAKES_BEFORE_ANOTHER = (*THIS_ROUND, "<other-round>")
 
 #: What a tool reads: the round's banked documents, a take's recording (a WAV it
 #: decodes), or files that stay on the laptop (ADR-0353).
@@ -34,8 +33,6 @@ READS_RECORDING = "recording"
 READS_LAPTOP = "laptop"
 READS = (READS_RECORD, READS_RECORDING, READS_LAPTOP)
 
-_PRESCRIBER = "jasper-crossover-prescriber"
-_ROUND = "jasper-round"
 _CABINET = ".venv/bin/python scripts/cabinet-model"
 _PREVIEW_PROGRAMS = tuple(row.purpose for row in PROGRAM_ROWS if row.preview)
 _BASS_ALIGNMENT_SCHEMA = "jts_bass_alignment/1"
@@ -59,12 +56,10 @@ class CatalogRow(NamedTuple):
     ``packet`` is the analysis family carrying it in ``packet.json``.
     ``per_take`` marks a view that files one artifact per take it reads
     (:func:`~.crossover_v2.round_inputs.take_artifact_name`).
-    ``driver_sets`` marks a tool that reads only a set that measured one
-    driver, never a summed set.
     """
 
     artifact: str = ""
-    argv: tuple[str, ...] = (TAKES_THIS_ROUND,)
+    argv: tuple[str, ...] = THIS_ROUND
     producer: str | None = None
     programs: tuple[str, ...] = ()
     bookkeeping: tuple[str, ...] = ()
@@ -73,7 +68,6 @@ class CatalogRow(NamedTuple):
     packet: str | None = None
     schema: str = ""
     per_take: bool = False
-    driver_sets: bool = False
     question: str = ""
     needs: str = ""
     avoid: str = ""
@@ -110,30 +104,29 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         answer_fields=("bands", "features", "ladder", "omitted", "poses", "rungs_ms", "scope")),
     "sweep --scope take": CatalogRow("window_view.json", TAKES_ONE_TAKE, schema=FREQUENCY_VIEW_SCHEMA, per_take=True,
         question="How does one take's response change through each gate of the ladder?",
-        needs="one take by its id (jasper-round show lists them); --role picks a driver it recorded",
+        needs="one take by its id (jts-tune facts names them); --role picks a driver it recorded",
         avoid="the room-or-speaker verdict over poses; --scope round gives it",
         answer_fields=("capture_id", "image", "scope")),
     "impulse": CatalogRow("impulse.json", TAKES_ONE_TAKE, schema="jts_impulse/2", per_take=True,
         question="When does a take arrive, how clean is its onset, and how far is its peak above the noise?",
         needs="one take by its id; --role picks a driver it recorded, or summed",
         avoid="a frequency response; frequency reads that",
-        answer_fields=("arrival_ms", "etc_db", "onset_before_peak_ms", "peak_to_noise_db", "polarity",
-                       "reflection_free_ms")),
+        answer_fields=("arrival_ms", "etc_db", "onset_before_peak_ms", "peak_to_noise_db", "polarity")),
     "group-delay": CatalogRow("group_delay.json", TAKES_ONE_TAKE, schema="jts_group_delay/2", per_take=True,
         question="What are a take's phase, group delay and excess group delay, band by band?",
         needs="one take by its id; --role picks a driver it recorded, or summed",
-        avoid="the delay between two drivers; delay-landscape finds it",
+        avoid="the delay between two drivers; fit alignment finds it",
         answer_fields=("arrival_ms", "bands")),
     "decay": CatalogRow("decay.json", TAKES_ONE_TAKE, schema="jts_decay/2", per_take=True,
         question="How fast does a take's sound decay in each octave (EDT, T20 and T30)?",
         needs="one take by its id; an ungated seat take (room/seat) reads the room",
         avoid="a driver's own ringing or a waterfall; it reads the room's decay by octave",
         answer_fields=("arrival_ms", "bands", "kept_after_onset_ms")),
-    "compare": CatalogRow("compare.json", ("<round-a>", TAKES_THIS_ROUND, "--a-take", "<take-id>", "--b-take", "<take-id>"),
+    "compare": CatalogRow("compare.json", ("--round", "<round-a>", "--b-round", TAKES_THIS_ROUND, "--a-take", "<take-id>", "--b-take", "<take-id>"),
                           schema="jts_compare/3", per_take=True,
         question="How does take B differ from take A, or from a forecast, through one window and smoothing?",
         needs=("two takes by their ids, from one round or two; one take and its comparand (no --a-* flag); "
-               "or one take and a judge --preview --out forecast"),
+               "or one take and a check --preview forecast"),
         avoid="more than two sides; frequency overlays whole rounds",
         answer_fields=("bands", "basis", "bins", "comparand", "level_offset_db", "max_abs_db", "max_abs_hz",
                        "mean_abs_db", "relative_arrival_ms", "rms_db", "same_recording")),
@@ -143,21 +136,19 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         needs="one or two banked rounds, session bundles or JSON documents whose takes banked curves",
         avoid="a take's impulse or phase; impulse and group-delay read those",
         answer_fields=("image", "runs", "series")),
-    # The packet owns these two names, so the rows take those constants rather
-    # than a second spelling of them.
     "distortion": CatalogRow(HARMONICS_ARTIFACT, programs=(PURPOSE_SPEAKER,), schema="jts_harmonic_distortion/5",
         question="How much H2 and H3 did each driver make, at the drive each MEASURE take used?",
         needs="a round's MEASURE takes of each driver, each with the H2/H3 it banked (speaker/mark, per_driver)",
         avoid="bass takes; bass reads their H2/H3",
         answer_fields=("blocks", "captures_read", "captures_refused", "orders")),
     "dsp-replay": CatalogRow("dsp_replay.json", ("<graph.yml>", "<stimulus.wav>", "--main-db", "<db>", "--out", "<render-dir>"),
-                             schema=DSP_REPLAY_SCHEMA, reads=READS_LAPTOP,
+                             schema="jts_dsp_replay/1", reads=READS_LAPTOP,
         question="What does a graph play for a stimulus, rendered through the native DSP with no audio device?",
         needs="a CamillaDSP graph, a PCM16 stimulus WAV and the native DSP binary; no round",
         avoid="measured sound: it renders the graph's digital output only",
         answer_fields=("output",)),
     "dsp-levels": CatalogRow("dsp_levels.json", ("<dsp_replay.json>", "--raw", "<output.f64le>", "--window-s", "<start>", "<stop>"),
-                             schema=DSP_LEVELS_SCHEMA, reads=READS_LAPTOP,
+                             schema="jts_dsp_levels/1", reads=READS_LAPTOP,
         question="What are a dsp-replay render's digital bass-band levels over one time window?",
         needs="a dsp-replay render: its dsp_replay.json and the copied output.f64le",
         avoid="a render dsp-replay did not write; run dsp-replay first",
@@ -168,11 +159,11 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         avoid="a round with no kept verify or lateral speaker take",
         answer_fields=("captures", "classifiable_band_hz", "features")),
     "delay-landscape": CatalogRow("delay_landscape.json", programs=(PURPOSE_SPEAKER,), schema="jts_delay_landscape/1",
-        question="Which branch delay sums the two drivers best through the crossover?",
+        question="At which offset between the two drivers' own-peak frames is the predicted reverse null deepest?",
         needs="a take with both drivers' curves at one pose (speaker/mark) and a crossover corner, applied or --fc-hz",
         avoid="a take that holds only one driver's curve",
-        answer_fields=("best_coordinate_us", "confirmation_coordinates_us", "next", "phase", "phase_composition",
-                       "take_path")),
+        answer_fields=("axis", "best_coordinate_us", "confirmation_coordinates_us", "next", "phase",
+                       "phase_composition", "take_path")),
     "room": CatalogRow(ROOM_ARTIFACT, TAKES_SET, programs=(PURPOSE_ROOM,), bookkeeping=(PURPOSE_ROOM,),
                        builder="round_bookkeeping.room", packet="room", schema="jts_room/3",
         question="What is the room's median response at the seats, with its ceiling, lasting features and incumbent?",
@@ -190,7 +181,7 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
                        "graph_scopes_source", "incumbent", "incumbent_evidence", "incumbent_reason", "incumbent_set_id",
                        "ladder", "n_positions", "regressed_bands", "set_id", "spatial_support")),
     "bass": CatalogRow("bass_view.json", TAKES_SET, programs=(PURPOSE_BASS,), bookkeeping=(PURPOSE_BASS,),
-                       builder="round_bookkeeping.bass", packet="bass", schema=BASS_VIEW_SCHEMA,
+                       builder="round_bookkeeping.bass", packet="bass", schema="jts_bass_view/5",
         question="What are each bass take's response, quiet-window SNR and H2/H3?",
         needs="one set of the in-room round: summed sweeps through a candidate graph at the seats (room/seat, "
               "or rear/seat on a cardioid build)",
@@ -201,25 +192,13 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         needs="each woofer's takes alone near its cone (nearfield/each); --band-hz states the band the fit reads",
         avoid="a vented or passive-radiator box, whose low end is not a 2nd-order high-pass",
         answer_fields=("fits",)),
-    "bass-alignment --take": CatalogRow("bass_alignment.json", ("<take-id>", TAKES_THIS_ROUND, "--set", "<set-id>"),
-                                        programs=(PURPOSE_BASS,), schema=_BASS_ALIGNMENT_SCHEMA, per_take=True,
-        question="What corner and Q does one bass take's curve fit, as played through its graph and the room?",
-        needs="one take of the in-room round by its id (room/seat); a base take plays no bass boost",
-        avoid="the box alone; bass-alignment on a near-field round reads each driver without the room",
-        answer_fields=("fits",)),
     "nearfield": CatalogRow("nearfield_view.json", programs=(PURPOSE_REFERENCE,), schema="jts_nearfield_view/2",
         question="What does each driver radiate close up, band by band and per distance, and does its step match a piston?",
         needs="each driver's takes alone: near field at 15 and 30 mm (nearfield/each) or at the mark (drivers/each)",
         avoid="far-field takes; frequency reads those",
         answer_fields=("drivers", "level_mismatches")),
-    "rear-fit": CatalogRow("rear_fit.json", (*TAKES_ONE_TAKE, "--target", "<acoustic_targets.json>"),
-                           programs=(PURPOSE_REAR,), schema="jts_rear_fit/1", per_take=True,
-        question="Which rear branches realize an acoustic rear/front target on one pair take's two woofers?",
-        needs="one rear/pair take (each woofer alone at one pose) and an acoustic_targets rear calibration document",
-        avoid="a ready tune: it writes a muted seed, and its answer names the judge --preview call that unmutes it",
-        answer_fields=("document", "preview", "suppression")),
     # The banker writes this view; agents read it in packet["rear"].
-    "rear": CatalogRow(REAR_ARTIFACT, producer="jasper-round wait", programs=(PURPOSE_REAR,), bookkeeping=(PURPOSE_REAR,),
+    "rear": CatalogRow(REAR_ARTIFACT, producer=tune_call("wait"), programs=(PURPOSE_REAR,), bookkeeping=(PURPOSE_REAR,),
                        builder="round_view_builders.rear", packet="rear", schema="jts_rear_view/6"),
 }
 
@@ -233,61 +212,56 @@ PACKET_FAMILIES = tuple(dict.fromkeys(row.packet for row in map(ARTIFACT_BY_VIEW
 #: the reads of the other tuning CLIs, then the laptop scripts.
 CATALOG: dict[str, CatalogRow] = {
     **{f"{PROG} {name}": row for name, row in ARTIFACT_BY_VIEW.items() if row.producer is None},
-    f"{PROG} repeat --set": CatalogRow("repeat.json", ("<set-id>", TAKES_THIS_ROUND), programs=(PURPOSE_SPEAKER,),
+    f"{PROG} repeat --set": CatalogRow("repeat.json", ("<set-id>", *THIS_ROUND), programs=(PURPOSE_SPEAKER,),
                                        schema=ANSWER_SCHEMAS["repeat --set"],
-        question="How much do one set's repeated takes vary in delay, polarity, ripple and trims?",
+        question="How much do one set's repeated takes vary in delay, polarity and ripple?",
         needs="one set with two or more takes at one 0°/0° pose, each with its banked analysis (speaker/mark)",
         avoid="comparing rounds; repeat without --set reads those",
-        answer_fields=("floor", "mark_pairs", "roles", "set_id", "take", "take_ids")),
-    f"{PROG} speaker-fit": CatalogRow(argv=TAKES_ONE_TAKE, programs=(PURPOSE_SPEAKER,), driver_sets=True,
-                                      schema=ANSWER_SCHEMAS["speaker-fit"],
-        question="Which driver filters does the fit propose, and which alignment and trims did the round bank?",
-        needs="one speaker/mark set with each driver's take at the mark (per_driver)",
-        avoid="a set with no per-driver take at the mark",
-        answer_fields=("alignment", "boost_evidence", "linearization", "set_id", "take_id", "trim_decision")),
-    f"{_PRESCRIBER} judge --preview": CatalogRow(argv=("<document.json>", "--round", TAKES_THIS_ROUND, "--set", "<set-id>"),
-                                                 programs=_PREVIEW_PROGRAMS,
-                                                 schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} judge --preview"],
+        answer_fields=("floor", "mark_pairs", "set_id", "take", "take_ids")),
+    f"{TUNE} check --preview": CatalogRow(argv=("<document.json>", "--round", TAKES_THIS_ROUND, "--set", "<set-id>"),
+                                          programs=_PREVIEW_PROGRAMS, schema=ANSWER_SCHEMAS["check --preview"],
         question="What would a prescription document's sections do, predicted from a round without playing?",
         needs="a document and its round: branches/express for driver, blend or topology, a room/seat or rear/seat "
               "set that played no bass or room layer for bass and room, rear/pair for rear",
-        avoid="checking a document's gates; judge without --preview does that",
-        answer_fields=("adopted", "banked", "compiled_stage", "preview", "program_charge_db", "section", "sections")),
-    f"{_PRESCRIBER} judge --preview --vary": CatalogRow(
+        avoid="checking a document's gates; check without --preview does that",
+        answer_fields=("adopted", "banked", "extremes", "next", "positions", "program_charge_db", "section", "sections", "summary")),
+    f"{TUNE} check --preview --vary": CatalogRow(
         argv=("<path=value,value>", "<document.json>", "--round", TAKES_THIS_ROUND, "--set", "<set-id>", "--out-dir", "<dir>"),
-        programs=_PREVIEW_PROGRAMS, schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} judge --preview --vary"],
+        programs=_PREVIEW_PROGRAMS, schema=ANSWER_SCHEMAS["check --preview --vary"],
         question="How does a preview change over a grid of a document's values, and which topology corners "
                  "forecast flattest, without playing?",
-        needs="what judge --preview needs, one --vary axis per parameter, and a directory for the variants",
-        avoid="one document's preview; judge --preview answers that",
-        answer_fields=("adopted", "banked", "section", "variants")),
-    f"{_PRESCRIBER} contract": CatalogRow(argv=("--round", TAKES_THIS_ROUND, "--section", "<program>"),
-                                          programs=RUNNABLE_PROGRAMS, schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} contract"],
-        question="What may a prescription document write for a program: its schema and bounds, evaluated on a round?",
+        needs="what check --preview needs, one --vary axis per parameter, and a directory for the variants",
+        avoid="one document's preview; check --preview answers that",
+        answer_fields=("adopted", "banked", "next", "section", "variants")),
+    f"{TUNE} schema": CatalogRow(argv=("<section>", "--round", TAKES_THIS_ROUND), programs=RUNNABLE_PROGRAMS,
+                                 schema=ANSWER_SCHEMAS["schema"],
+        question="What may a prescription document write: its sections, or one section's fields, bounds and example?",
         needs="nothing; --round evaluates the bounds on that round",
-        avoid="grading a document; judge checks it against these bounds",
-        answer_fields=("sections",)),
-    f"{_PRESCRIBER} status": CatalogRow(argv=(), schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} status"],
-        question="Where does tuning stand: applied layers, the last banked rounds and the next program?",
-        needs="nothing; a round directory adds its evidence packet",
-        avoid="a round's measured results; jasper-round-views catalog lists the tools that read them",
-        answer_fields=("applied", "banked", "context_error", "contracts", "declared", "driver_caps_live", "last_banked",
-                       "latest_agent_note", "next", "next_commands", "packet_contracts",
-                       "packet_fingerprint", "reading_order", "recent_rounds", "selected_round", "speaker")),
-    f"{_ROUND} list": CatalogRow(argv=("--program", "<program>"), programs=RUNNABLE_PROGRAMS,
-                                 schema=ANSWER_SCHEMAS[f"{_ROUND} list"],
-        question="Which rounds are banked, newest first, with their preset, result and applied identity?",
+        avoid="grading a document; check checks it against these bounds",
+        answer_fields=("next", "section", "sections")),
+    f"{TUNE} status": CatalogRow(argv=(), schema=ANSWER_SCHEMAS["status"],
+        question="Where does tuning stand: each stage's last round, the applied tune, the base a document can name, "
+                 "the declared drivers, the setup a run needs, the last notes and the next calls?",
+        needs="nothing; --round reads that round's evidence packet instead",
+        avoid=f"a round's measured results; {PROG} --round lists the views that read them",
+        answer_fields=("base", "context_error", "declared", "next", "notes", "setup", "speaker", "stages", "tune")),
+    f"{TUNE} status --rounds": CatalogRow(argv=("--program", "<program>"), programs=RUNNABLE_PROGRAMS,
+                                          schema=ANSWER_SCHEMAS["status --rounds"],
+        question="Which rounds are banked, newest first, with their preset, layout, age, result, and whether they "
+                 "measured the applied tune?",
         needs="nothing; --program narrows the list to one program's rounds",
-        answer_fields=("rounds", "truncated")),
-    f"{_ROUND} show": CatalogRow(schema=ANSWER_SCHEMAS[f"{_ROUND} show"],
-        question="Which sets and selected takes does a banked round hold, by the ids the views take?",
-        needs="a banked round id from jasper-round list, or a round directory",
-        answer_fields=("applied_identity", "banked_at", "layout", "preset", "purposes", "result", "round_dir",
-                       "round_id", "sets")),
-    f"{_ROUND} presets": CatalogRow(argv=("--json",), schema=ANSWER_SCHEMAS[f"{_ROUND} presets"],
-        question="Which measurement presets exist, what does each play, and what do its layouts cost here?",
-        needs="nothing",
-        answer_fields=("presets",)),
+        avoid="one round's evidence; status --round reads it",
+        answer_fields=("next", "rounds", "truncated")),
+    f"{TUNE} facts": CatalogRow(argv=("--round", TAKES_THIS_ROUND), programs=RUNNABLE_PROGRAMS, schema=ANSWER_SCHEMAS["facts"],
+        question="What did a banked round measure for one stage: its sets by short id, the measured numbers, code's "
+                 "default, and what the packet lacks?",
+        needs="a banked round id, or a unique start of it; --stage picks another stage the round holds",
+        avoid="a full curve or one take's record; the view the answer's next names shows it",
+        answer_fields=("applied", "default", "facts", "missing", "next", "round", "sets", "stage")),
+    f"{TUNE} plan": CatalogRow(argv=(), schema=ANSWER_SCHEMAS["plan"],
+        question="Which runs can this speaker measure now: each preset's spots, seconds, and the code that blocks it?",
+        needs="nothing; --program states one run and answers its preflight and price, --detail the full records",
+        answer_fields=("next", "presets")),
     f"{_CABINET}/bem-transfer.py": CatalogRow(argv=("--case", "<case-dir>", "--out", "<transfer.npz>"),
                                               programs=(PURPOSE_REFERENCE, PURPOSE_REAR), reads=READS_LAPTOP,
         question="How does each woofer's near-field pressure carry to the far field, from a solved cabinet model?",
@@ -296,39 +270,13 @@ CATALOG: dict[str, CatalogRow] = {
                                          programs=(PURPOSE_REFERENCE, PURPOSE_REAR), reads=READS_LAPTOP,
         question="What does the woofer pair make with no room and at a seat before a wall, and do far-field takes agree?",
         needs="bem-transfer.py's output and a nearfield/each round's nearfield view; --farfield adds a drivers/each one"),
-    f"{_CABINET}/rear-design.py": CatalogRow(
-        argv=("--transfer", "<transfer.npz>", "--nearfield", "<nearfield_view.json>", "--out", "<prescription.json>"),
-        programs=(PURPOSE_REAR,), reads=READS_LAPTOP,
-        question="Which rear stage gives the smoothest response at the seat, the wall behind the speaker included?",
-        needs="bem-transfer.py's output and a nearfield/each round's nearfield view"),
 }
 
 
 def view_rows(view: str, prog: str = PROG) -> dict[str, CatalogRow]:
-    """The catalog rows of one subcommand of ``prog`` (``jasper-round-views`` unless named), by command, one per mode it answers in."""
-    return {command: row for command, row in CATALOG.items() if command.split()[:2] == [prog, view]}
-
-
-def context_artifacts(inputs: RoundInputs, round_dir: Path) -> dict[str, Any]:
-    """Paths and sizes only; optional agent prose never becomes measurement data."""
-    bundles = recent_round_sessions(inputs.session_dir)
-    latest_note = next((
-        path
-        for bundle in bundles
-        for path in dict.fromkeys((
-            (banked_round_of(bundle) or bundle) / "agent_notes.md",
-            bundle / "agent_notes.md",
-        ))
-        if path.is_file()
-    ), None)
-    return {
-        key: {
-            "path": str(path) if path else None,
-            "present": path is not None and path.is_file(),
-            "bytes": path.stat().st_size if path and path.is_file() else None,
-        }
-        for key, path in (("latest_agent_note", latest_note),)
-    }
+    """The catalog rows of one subcommand of ``prog`` (``jts-tune view`` unless named), by command, one per mode it answers in."""
+    words = [*prog.split(), view]
+    return {command: row for command, row in CATALOG.items() if command.split()[:len(words)] == words}
 
 
 def bookkeeping_views(purposes: tuple[str, ...]) -> tuple[tuple[str, bool, bool], ...]:

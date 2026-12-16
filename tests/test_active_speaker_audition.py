@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behaviour pins for the audition door.
-
-Four questions, one altitude each: does the reduced layer differ from the full
-one on EXACTLY one axis, does the graph always come back, is the durable anchor
-really untouched, and does a measurement session keep the door shut.
-"""
+"""Behaviour pins for the audition door."""
 
 from __future__ import annotations
 
@@ -27,7 +22,6 @@ import yaml as yaml_lib
 
 from jasper.active_speaker.audition import (
     _refuse_if_graph_is_claimed,
-    AUDITION_LAYER_BASELINE,
     AUDITION_LAYER_FULL,
     AuditionRefused,
     REFUSE_MEASUREMENT_ACTIVE,
@@ -38,20 +32,15 @@ from jasper.active_speaker.audition import (
 )
 from jasper.active_speaker.audition_claim import graph_replaced
 from jasper.active_speaker.state_paths import audition_state_path
-from jasper.audio_routes.output_topology import topology_config_fingerprint
+from jasper.output.topology import topology_config_fingerprint
 from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
-from jasper.sound.profile import SimpleEq
 
 from tests.test_active_speaker_profile import _two_way_preset
-from tests.test_active_speaker_runtime_contract import _dynamic_bass_descriptor
 from tests.active_speaker_fixtures import _active_topology
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 
-# One boosting shelf and one cut peak per role, plus a cuts-only blend filter —
-# the two stages the baseline layer drops, shaped so the boost also exercises
-# the pre-split headroom the reduction gives back.
+# One boosting shelf and one cut peak per role, plus a cuts-only blend filter.
 LINEARIZATION = {
     "woofer": [
         {"biquad_type": "Lowshelf", "freq": 200.0, "q": 0.7071067811865476,
@@ -91,194 +80,13 @@ def _applied_profile(topology: Any) -> dict[str, Any]:
     }
 
 
-def _filters(text: str) -> dict[str, Any]:
-    return dict(yaml_lib.safe_load(text)["filters"])
-
-
 # --------------------------------------------------------------------------- #
-# (a) one axis
-# --------------------------------------------------------------------------- #
-
-
-def test_baseline_layer_drops_only_the_measured_correction_stages() -> None:
-    """The reduced graph must carry NO linearization and NO blend filter, and
-    every other filter must be identical to the full graph's.
-
-    This is the whole promise of the door: the owner attributes what they hear
-    to the measured correction only because nothing else moved. Asserted on the
-    parsed filter table, so a renamed filter or a re-solved trim fails here.
-    """
-
-    topology = _active_topology("mono", "active_2_way")
-    applied = _applied_profile(topology)
-
-    full_text, full_issues = compile_applied_fixture(
-        topology, applied_profile=applied,
-    )
-    reduced_text, reduced_issues = compile_applied_fixture(
-        topology,
-        applied_profile=applied,
-        drop_measured_correction=True,
-    )
-    assert full_issues == [] and reduced_issues == []
-    assert full_text is not None and reduced_text is not None
-
-    full, reduced = _filters(full_text), _filters(reduced_text)
-    dropped = set(full) - set(reduced)
-
-    # Something was actually removed, and everything removed belongs to one of
-    # the two measured stages: `as_blend_*` is the summed correction, and the
-    # per-driver stage names itself `as_<role>_linearization_*`.
-    assert dropped, "the reduced layer removed nothing — the fixture is inert"
-    assert all(
-        name.startswith("as_blend_") or "_linearization" in name
-        for name in dropped
-    ), sorted(dropped)
-    assert not any(
-        name.startswith("as_blend_") or "_linearization" in name
-        for name in reduced
-    ), sorted(reduced)
-
-    # Everything the reduced graph DID keep is byte-identical, headroom aside:
-    # the pre-split gain legitimately moves, because the attenuation that paid
-    # for the tweeter's +2 dB boost goes away with the boost.
-    shared = set(reduced) - {"active_baseline_headroom"}
-    assert shared, "the reduced layer kept nothing — the fixture is inert"
-    for name in shared:
-        assert reduced[name] == full[name], name
-
-    # Crossover, trims, delays and polarity are what "kept" has to mean.
-    assert {n for n in shared if "gain" in n or "delay" in n or "_hp_" in n
-            or "_lp_" in n}, sorted(shared)
-
-
-@pytest.mark.parametrize("bass_extension", [False, True])
-def test_the_household_layers_survive_the_reduction(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bass_extension: bool,
-) -> None:
-    from jasper.active_speaker.audition import build_reduced_yaml
-    from tests.test_active_speaker_baseline_profile import _ROOM_CORRECTION  # lazy: fixture cycle
-
-    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(tmp_path / "sound.json"))
-    monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "settings.json"))
-    (tmp_path / "sound.json").write_text(
-        json.dumps({
-            "enabled": True,
-            "curve_id": "flat",
-            "simple_eq": SimpleEq().to_dict(),
-            "parametric_bands": [
-                {"type": "peaking", "freq_hz": 640.0, "gain_db": -2.0, "q": 1.5},
-            ],
-        }),
-        encoding="utf-8",
-    )
-    (tmp_path / "settings.json").write_text(
-        json.dumps({"headroom_trim_db": 3.0}), encoding="utf-8"
-    )
-
-    topology = _active_topology("mono", "active_2_way")
-    applied = _applied_profile(topology)
-    if bass_extension:
-        applied["recomposition_snapshot"]["bass_extension"] = _dynamic_bass_descriptor()
-    applied["recomposition_snapshot"]["room_correction"] = _ROOM_CORRECTION
-    full_text, issues = compile_applied_fixture(
-        topology, applied_profile=applied,
-    )
-    assert issues == [] and full_text is not None
-
-    from tests.active_speaker_fixtures import declare_applied_fixture
-    declare_applied_fixture(monkeypatch, topology, applied)
-    reduced, issues = build_reduced_yaml(
-        topology, applied_profile=applied,
-    )
-    assert issues == [] and reduced is not None
-    filters = _filters(reduced)
-
-    assert not [
-        n for n in filters if n.startswith("as_blend_") or "_linearization" in n
-    ]
-    preference = [
-        v for n, v in filters.items()
-        if v.get("type") == "Biquad"
-        and float((v.get("parameters") or {}).get("freq", 0.0)) == 640.0
-    ]
-    assert preference, sorted(filters)
-    headroom = filters["active_baseline_headroom"]["parameters"]["gain"]
-    assert headroom <= -3.0
-    full = _filters(full_text)
-    room_names = {name for name in full if name.startswith("room_peq_")}
-    assert room_names
-    assert {name: filters[name] for name in room_names} == {name: full[name] for name in room_names}
-    bass_names = {name for name in filters if name.startswith("bass_ext_dynamic")}
-    assert bool(bass_names) is bass_extension
-    assert all(filters[name] == full[name] for name in bass_names)
-
-
-def _charged(text: str, charge_db: float) -> str:
-    """``text`` with its written headroom charge moved from 0 dB to ``charge_db``."""
-    headroom = "  active_baseline_headroom:\n    type: Gain\n    parameters: { gain: "
-    return text.replace(f"{headroom}0.0000,", f"{headroom}{0.0 - charge_db:.4f},")
-
-
-@pytest.mark.parametrize(("anchor_db", "reduced_db", "louder_db", "quieter_db"), [
-    pytest.param(0.0, 0.0, 4.0, 0.0, id="deepest-cut"),
-    pytest.param(3.0, 0.0, 7.0, 0.0, id="older-anchor-charge"),
-    pytest.param(0.0, 4.0, 0.0, 4.0, id="dropped-cut-netted-a-boost"),
-])
-def test_the_level_disclosure_names_both_directions(
-    audition_box, monkeypatch: pytest.MonkeyPatch,
-    anchor_db: float, reduced_db: float, louder_db: float, quieter_db: float,
-) -> None:
-    """The A/B is not level-matched, and the record says by how much, both ways.
-
-    The deepest cut the reduction drops, 4 dB here, comes back in its band, and
-    the move of the written charge comes back broadband. The move is read off
-    the anchor that plays, which keeps an older charge until it is re-emitted
-    (ADR-0385). It is negative when the reduced graph charges a boost that a
-    dropped cut netted, and summed into one number it would cancel the cut.
-    """
-    from jasper.active_speaker import audition as audition_module
-
-    cam, anchor, full_text, _state = audition_box
-    anchor.write_text(_charged(full_text, anchor_db), encoding="utf-8")
-    reduced_yaml = audition_module.build_reduced_yaml
-    monkeypatch.setattr(audition_module, "build_reduced_yaml", lambda topology, *, applied_profile: (
-        _charged(reduced_yaml(topology, applied_profile=applied_profile)[0], reduced_db), []))
-
-    started = _arm(cam, full_text)
-
-    assert (started["louder_than_full_db"], started["quieter_than_full_db"]) == pytest.approx(
-        (louder_db, quieter_db), abs=1e-4)
-
-
-def test_the_audition_asks_for_a_reduced_graph_and_never_a_written_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from jasper.active_speaker.audition import build_reduced_yaml
-    from tests.active_speaker_fixtures import declare_applied_fixture
-
-    topology = _active_topology("mono", "active_2_way")
-    applied = _applied_profile(topology)
-    declare_applied_fixture(monkeypatch, topology, applied)
-    before = sorted(tmp_path.rglob("*"))
-    text, issues = build_reduced_yaml(topology, applied_profile=applied)
-    assert not issues
-    assert not any("linearization" in name or name.startswith("as_blend_") for name in _filters(text))
-    assert sorted(tmp_path.rglob("*")) == before
-
-
-# --------------------------------------------------------------------------- #
-# (b) + (c) the graph comes back, and the durable anchor never moved
+# the graph comes back, and the durable anchor never moved
 # --------------------------------------------------------------------------- #
 
 
 class _Cam:
-    """A CamillaDSP double that records which loader each call used.
-
-    The distinction IS the crash-safety argument: ``set_active_config_raw``
-    leaves the persisted path alone, ``set_config_file_path`` moves it. A test
-    that only checked "the right YAML is running" would pass on the unsafe one.
-    """
+    """A CamillaDSP double that records which loader each call used."""
 
     def __init__(self, anchor: Path) -> None:
         self.anchor = anchor
@@ -336,17 +144,6 @@ def audition_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(audition_module, "_refuse_if_graph_is_claimed", lambda: None)
     monkeypatch.setattr(
-        audition_module,
-        "build_reduced_yaml",
-        lambda _topology, *, applied_profile: (
-            compile_applied_fixture(
-                topology,
-                applied_profile=applied_profile,
-                drop_measured_correction=True,
-            )
-        ),
-    )
-    monkeypatch.setattr(
         "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",
         lambda *_a, **_k: applied,
     )
@@ -354,22 +151,11 @@ def audition_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "jasper.active_speaker.baseline_profile.applied_profile_displacement",
         lambda *_a, **_k: "",
     )
-    monkeypatch.setattr("jasper.audio_routes.output_topology_store.load_output_topology", lambda: topology)
-    monkeypatch.setattr(
-        "jasper.active_speaker.graph.bass_extension.classify_bass_extension_graph",
-        lambda *_a, **_k: _ApprovedGraph(),
-    )
     monkeypatch.setattr(
         "jasper.active_speaker.crossover_v2.composition.confirm_graph_is_live",
         _noop_confirm,
     )
     return _Cam(anchor), anchor, full_text, state
-
-
-class _ApprovedGraph:
-    allowed = True
-    classification = GRAPH_APPROVED_ACTIVE_RUNTIME
-    issues: list[dict[str, str]] = []
 
 
 async def _noop_confirm(_cam: Any, _yaml: str) -> None:
@@ -382,7 +168,7 @@ async def _never_sleeps(_seconds: float) -> None:
 
 def _arm(cam: _Cam, full_text: str, **kwargs: Any) -> dict[str, Any]:
     started = asyncio.run(
-        start_audition(cam=cam, layer=AUDITION_LAYER_BASELINE, **kwargs)
+        start_audition(cam=cam, compare_state="off", **kwargs)
     )
     assert started["status"] == "auditioning"
     assert cam.running != full_text
@@ -477,7 +263,7 @@ def _exit_by_unrecordable_arm(cam, full_text, monkeypatch):
 
     monkeypatch.setattr(audition_module, "atomic_write_json", _cannot_write)
     with pytest.raises(OSError):
-        asyncio.run(start_audition(cam=cam, layer=AUDITION_LAYER_BASELINE))
+        asyncio.run(start_audition(cam=cam, compare_state="off"))
     return None
 
 
@@ -517,20 +303,13 @@ def _exit_by_displacement(cam, full_text, monkeypatch):
     ],
 )
 def test_every_exit_path_leaves_the_graph_where_the_record_says(
-    audition_box, exit_path, monkeypatch: pytest.MonkeyPatch,
+    compare_box, exit_path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """(b) + (c): however an audition ends, the live graph and the record agree
     and the durable anchor never moved.
-
-    An exit that hands the graph on returns the record that now owns it; every
-    other exit returns ``None`` and owes the applied graph back. ``path_writes``
-    is the crash-safety half — an audition may only ever load a graph with
-    ``set_active_config_raw`` and never repoint the persisted config path, so a
-    check that asked only "is the right YAML running" would pass on the unsafe
-    loader.
     """
 
-    cam, anchor, full_text, state = audition_box
+    cam, anchor, full_text, state = compare_box
     before = anchor.read_bytes()
 
     successor = exit_path(cam, full_text, monkeypatch)
@@ -547,18 +326,16 @@ def test_every_exit_path_leaves_the_graph_where_the_record_says(
 
 
 def test_an_undo_that_also_fails_is_loud_and_keeps_the_real_error(
-    audition_box, monkeypatch: pytest.MonkeyPatch, caplog,
+    compare_box, monkeypatch: pytest.MonkeyPatch, caplog,
 ) -> None:
     """The worst branch: the swap took, the record could not be written, and
-    the put-back failed too. The speaker is on a reduced graph nothing will
-    repair, so the undo must (a) leave the caller's ORIGINAL error intact —
-    replacing it hides why the arm failed — and (b) never do it silently."""
+    the put-back failed too."""
 
     import logging as _logging
 
     from jasper.active_speaker import audition as audition_module
 
-    cam, _anchor, _full_text, _state = audition_box
+    cam, _anchor, _full_text, _state = compare_box
 
     def _cannot_write(*_a, **_k):
         raise OSError("read-only /run")
@@ -571,7 +348,7 @@ def test_an_undo_that_also_fails_is_loud_and_keeps_the_real_error(
 
     with caplog.at_level(_logging.CRITICAL):
         with pytest.raises(OSError):
-            asyncio.run(start_audition(cam=cam, layer=AUDITION_LAYER_BASELINE))
+            asyncio.run(start_audition(cam=cam, compare_state="off"))
 
     assert [r for r in caplog.records if "undo_failed_arm" in r.getMessage()]
 
@@ -615,7 +392,7 @@ def test_start_is_refused_while_a_measurement_session_holds_the_graph(
     )
 
     with pytest.raises(AuditionRefused) as refusal:
-        asyncio.run(start_audition(cam=object(), layer=AUDITION_LAYER_BASELINE))
+        asyncio.run(start_audition(cam=object()))
 
     assert refusal.value.reason == REFUSE_MEASUREMENT_ACTIVE
 
@@ -623,14 +400,7 @@ def test_start_is_refused_while_a_measurement_session_holds_the_graph(
 def test_start_is_refused_by_a_control_hold_with_no_volume_statefile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The interlock's real shape: a measurement sweep.
-
-    That flow takes jasper-control's measurement hold and never builds a
-    ``SessionVolumePlan``, so there is no volume statefile to find. A door that
-    asked the statefile alone would admit the audition and swap the graph out
-    from under a running capture — which is why this asks the canonical
-    ``live_measurement_session``, whose authority is the hold.
-    """
+    """The interlock's real shape: a measurement sweep."""
 
     monkeypatch.setattr(
         "jasper.active_speaker.session_volume_plan.DEFAULT_SESSION_VOLUME_STATE_PATH",
@@ -642,7 +412,7 @@ def test_start_is_refused_by_a_control_hold_with_no_volume_statefile(
     )
 
     with pytest.raises(AuditionRefused) as refusal:
-        asyncio.run(start_audition(cam=object(), layer=AUDITION_LAYER_BASELINE))
+        asyncio.run(start_audition(cam=object()))
 
     assert refusal.value.reason == REFUSE_MEASUREMENT_ACTIVE
 
@@ -656,38 +426,20 @@ def test_state_path_is_runtime_only(monkeypatch: pytest.MonkeyPatch) -> None:
     assert audition_state_path().is_relative_to(Path("/run"))
 
 
-def test_every_audition_swap_ducks_the_fader(audition_box) -> None:
-    """An audition replaces the pipeline UNDER live household audio, both
-    directions, so both swaps take `set_active_config_raw`'s duck. The
-    measurement session passes `duck=False` because it already owns the fader;
-    copying that here would step the graph 40 dB under a household programme."""
-
-    cam, _anchor, _full_text, _state = audition_box
-
-    started = asyncio.run(start_audition(cam=cam, layer=AUDITION_LAYER_BASELINE))
-    assert started["status"] == "auditioning"
-    asyncio.run(stop_audition(cam=cam))
-
-    assert cam.ducked, "the arm and the restore both load a graph"
-    assert all(cam.ducked)
-
-
 def test_a_restore_that_raises_outside_the_old_tuple_is_still_a_refusal(
-    audition_box, monkeypatch: pytest.MonkeyPatch, caplog,
+    compare_box, monkeypatch: pytest.MonkeyPatch, caplog,
 ) -> None:
     """A truncated durable anchor makes `set_active_config_raw` raise
     `ValueError`, and a non-UTF-8 one makes `read_text` raise
-    `UnicodeDecodeError` — a `ValueError` too. Neither is an `OSError` or a
-    `RuntimeError`, so audition's own catch tuple let both past: the CRITICAL
-    line never fired and the CLI printed a traceback instead of a refusal."""
+    `UnicodeDecodeError` — a `ValueError` too."""
 
     import logging as _logging
 
     from jasper.active_speaker import audition as audition_module
 
-    cam, _anchor, _full_text, _state = audition_box
+    cam, _anchor, _full_text, _state = compare_box
 
-    started = asyncio.run(start_audition(cam=cam, layer=AUDITION_LAYER_BASELINE))
+    started = asyncio.run(start_audition(cam=cam, compare_state="off"))
     assert started["status"] == "auditioning"
 
     async def _empty_anchor(*_a, **_k):
@@ -705,22 +457,24 @@ def test_a_restore_that_raises_outside_the_old_tuple_is_still_a_refusal(
     assert read_audition_state() is not None
 
 
+@pytest.mark.parametrize("layout,rears", [("mono", (2,)), ("stereo", (4, 5))])
 @pytest.mark.parametrize("muted,trim,method", [(False, 0.0, "unchanged"), (True, 1.5, "parameters")])
-def test_rear_compare_changes_only_two_parameters(muted, trim, method):
+def test_rear_compare_changes_only_the_rear_mutes_and_the_headroom(muted, trim, method, layout, rears):
+    """Off mutes the rear stage of every side; On plays every side (ADR-0481)."""
     from jasper.active_speaker.audition import rear_compare_yaml
     from jasper.active_speaker.rear_calibration import rear_stage_gain_name
     from jasper.sound.live_edit import plan_live_edit
     from tests.test_rear_output_foundation import _cardioid_baseline
 
-    applied = _cardioid_baseline()[2]
+    applied = _cardioid_baseline(layout=layout)[2]
     wanted = rear_compare_yaml(applied, rear_muted=muted, trim_db=trim)
     before, after = yaml_lib.safe_load(applied), yaml_lib.safe_load(wanted)
     assert plan_live_edit(applied, wanted).method == method
-    rear = rear_stage_gain_name(2, "output")
-    assert after["filters"][rear]["parameters"]["mute"] is muted
     gain = before["filters"]["active_baseline_headroom"]["parameters"]["gain"]
     assert after["filters"]["active_baseline_headroom"]["parameters"]["gain"] == gain - trim
-    after["filters"][rear]["parameters"]["mute"] = False
+    for rear in (rear_stage_gain_name(index, "output") for index in rears):
+        assert after["filters"][rear]["parameters"]["mute"] is muted
+        after["filters"][rear]["parameters"]["mute"] = False
     after["filters"]["active_baseline_headroom"]["parameters"]["gain"] = gain
     assert after == before
     assert after["devices"]["volume_limit"] == 0.0
@@ -749,8 +503,8 @@ def test_rear_compare_trim_bounds(trim):
         rear_compare_yaml(_cardioid_baseline()[2], rear_muted=True, trim_db=trim)
 
 
-@pytest.mark.parametrize("case,code", [("missing", "audition_no_rear_stage"), ("muted", "audition_rear_muted_in_tune"), ("multiple", "audition_no_rear_stage")])
-def test_rear_compare_requires_one_audible_rear(case, code):
+@pytest.mark.parametrize("case,code", [("missing", "audition_no_rear_stage"), ("muted", "audition_rear_muted_in_tune")])
+def test_rear_compare_requires_an_audible_rear_stage(case, code):
     from jasper.active_speaker.audition import rear_compare_yaml
     from jasper.active_speaker.rear_calibration import rear_stage_gain_name
     from tests.test_rear_output_foundation import _cardioid_baseline, _rear_document
@@ -758,8 +512,6 @@ def test_rear_compare_requires_one_audible_rear(case, code):
     graph = yaml_lib.safe_load(_cardioid_baseline(_rear_document(rear_muted=case == "muted"))[2])
     if case == "missing":
         del graph["filters"][rear_stage_gain_name(2, "output")]
-    elif case == "multiple":
-        graph["filters"][rear_stage_gain_name(1, "output")] = graph["filters"][rear_stage_gain_name(2, "output")]
     with pytest.raises(AuditionRefused) as exc:
         rear_compare_yaml(yaml_lib.safe_dump(graph), rear_muted=True, trim_db=0.0)
     assert exc.value.reason == code
@@ -770,10 +522,9 @@ def compare_box(audition_box, monkeypatch):
     from tests.test_rear_output_foundation import _cardioid_baseline
 
     cam, anchor, _, state = audition_box
-    _, topology, applied = _cardioid_baseline()
+    applied = _cardioid_baseline()[2]
     anchor.write_text(applied)
     cam.running = applied
-    monkeypatch.setattr("jasper.audio_routes.output_topology_store.load_output_topology", lambda: topology)
     return cam, anchor, applied, state
 
 
@@ -798,7 +549,7 @@ def test_web_compare_off_on_normal_and_unchanged(compare_box):
     assert cam.path_writes == []
 
 
-@pytest.mark.parametrize("exit_kind", ["normal", "deadline", "takeover"])
+@pytest.mark.parametrize("exit_kind", ["normal", "deadline"])
 def test_compare_restore_and_takeover(compare_box, monkeypatch, exit_kind):
     from jasper.active_speaker import audition
     from jasper.sound.live_edit import plan_live_edit
@@ -807,30 +558,18 @@ def test_compare_restore_and_takeover(compare_box, monkeypatch, exit_kind):
     state = asyncio.run(audition.set_compare_state("off", cam=cam, trim_db=0.0))
     if exit_kind == "normal":
         asyncio.run(audition.set_compare_state("normal", cam=cam, trim_db=0.0))
-    elif exit_kind == "deadline":
-        assert asyncio.run(hold_audition(state, cam=cam, clock=lambda: state["expires_at"])) == "deadline"
     else:
-        replacement = asyncio.run(start_audition(cam=cam))
-        assert asyncio.run(hold_audition(state, cam=cam, sleep=_never_sleeps)) == "superseded"
-        assert read_audition_state()["token"] == replacement["token"]
-        assert cam.ducked == [False, True]
-        with pytest.raises(AuditionRefused) as exc:
-            asyncio.run(audition.set_compare_state("off", cam=cam, trim_db=0.0))
-        assert exc.value.reason == "audition_running_graph_differs"
-        asyncio.run(stop_audition(cam=cam))
-        asyncio.run(audition.set_compare_state("off", cam=cam, trim_db=0.0))
-        assert asyncio.run(hold_audition(replacement, cam=cam, sleep=_never_sleeps)) == "superseded"
-        asyncio.run(audition.set_compare_state("normal", cam=cam, trim_db=0.0))
+        assert asyncio.run(hold_audition(state, cam=cam, clock=lambda: state["expires_at"])) == "deadline"
     assert plan_live_edit(cam.running, applied).method == "unchanged"
     assert not path.exists()
     assert cam.ducked[-1] is False
 
 
 @pytest.mark.parametrize("state", ["off", "on"])
-@pytest.mark.parametrize("code", ["audition_measurement_session_active", "audition_commission_load_active"])
-def test_compare_interlocks_on_every_flip(compare_box, monkeypatch, state, code):
+def test_compare_interlocks_on_every_flip(compare_box, monkeypatch, state):
     from jasper.active_speaker import audition
 
+    code = audition.REFUSE_MEASUREMENT_ACTIVE
     cam, _, applied, path = compare_box
     def refused():
         raise AuditionRefused(code, "claimed")
@@ -852,7 +591,7 @@ def test_displaced_token_is_checked_after_writer_lock(compare_box, monkeypatch):
     async def overtaken(*args, **kwargs):
         path.write_text(json.dumps({**state, "token": "new-owner"}))
         yield
-    monkeypatch.setattr("jasper.dsp_control.dsp_apply.dsp_writer_lock", overtaken)
+    monkeypatch.setattr("jasper.camilla.apply.dsp_writer_lock", overtaken)
     verdict = asyncio.run(stop_audition(cam=cam, expect_token=state["token"]))
     assert verdict["status"] == "superseded"
     assert cam.ducked == [False]
@@ -861,6 +600,7 @@ def test_displaced_token_is_checked_after_writer_lock(compare_box, monkeypatch):
 
 @pytest.mark.parametrize("layer", ["baseline", "rear_compare"])
 def test_audition_summary_excludes_ownership_fields(audition_box, monkeypatch, layer):
+    """A record of a layer no writer makes (a stale ``baseline`` file from an older build) reads as no audition."""
     from jasper.active_speaker import audition
 
     _, _, _, path = audition_box
@@ -868,8 +608,8 @@ def test_audition_summary_excludes_ownership_fields(audition_box, monkeypatch, l
         "layer": layer, "state": "off" if layer == "rear_compare" else None,
         "deadline_at": 150.0, "token": "private-owner", "owner_pid": 123}))
     monkeypatch.setattr(audition.time, "time", lambda: 100.0)
-    assert audition.audition_summary() == {"layer": layer,
-        "state": "off" if layer == "rear_compare" else None, "expires_in_s": 50}
+    assert audition.audition_summary() == ({"layer": layer, "state": "off", "expires_in_s": 50}
+                                           if layer == "rear_compare" else None)
 
 
 @pytest.mark.parametrize("cause", ["expiry", "normal", "takeover", "graph_replaced"])
@@ -939,7 +679,7 @@ def test_web_holder_ends_and_releases_idle_hold(compare_box, monkeypatch, cause)
 @pytest.mark.parametrize("failure,code", [("no_anchor", "audition_no_durable_anchor"), ("load", "audition_load_refused"), ("transport", "audition_load_refused"), ("restore", "audition_restore_failed")])
 def test_compare_failure_codes_and_restore_record(compare_box, monkeypatch, failure, code):
     from jasper.active_speaker import audition
-    from jasper.audio_control.camilla import CamillaUnavailable
+    from jasper.camilla.client import CamillaUnavailable
 
     cam, _, _, path = compare_box
     if failure == "restore":
@@ -975,23 +715,19 @@ def test_failed_compare_takeover_clears_record_after_successful_undo(compare_box
     assert plan_live_edit(cam.running, applied).method == "unchanged"
 
 
-@pytest.mark.parametrize("layer", ["baseline", "rear_compare"])
-def test_restore_ignores_measurement_refusal(compare_box, monkeypatch, layer):
+def test_restore_ignores_measurement_refusal(compare_box, monkeypatch):
     from jasper.active_speaker import audition
     from jasper.sound.live_edit import plan_live_edit
 
     cam, _, applied, path = compare_box
-    asyncio.run(start_audition(cam=cam, layer=layer, compare_state="off"))
+    asyncio.run(start_audition(cam=cam, compare_state="off"))
     monkeypatch.setattr(audition, "_refuse_if_graph_is_claimed", _refuse_if_graph_is_claimed)
     monkeypatch.setattr("jasper.active_speaker.session_volume_plan.live_measurement_session",
                         lambda **kwargs: "unresolved_volume_safety")
     with pytest.raises(AuditionRefused) as exc:
         audition._refuse_if_graph_is_claimed()
     assert exc.value.reason == "audition_measurement_session_active"
-    if layer == "rear_compare":
-        result = asyncio.run(audition.set_compare_state("normal", cam=cam, trim_db=0.0))
-    else:
-        result = asyncio.run(stop_audition(cam=cam))
+    result = asyncio.run(audition.set_compare_state("normal", cam=cam, trim_db=0.0))
     assert result["status"] == "restored"
     assert plan_live_edit(cam.running, applied).method == "unchanged"
     assert not path.exists()

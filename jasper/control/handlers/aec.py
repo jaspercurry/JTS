@@ -12,31 +12,21 @@ import threading
 import time
 from typing import Any, cast
 
-from jasper.audio_routes import enhanced_aec
-from jasper.service_state import wake_models
-from jasper.runtime_config.audio_profile_state import (
-    PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_CHIP_AEC_TESTING,
-    WAKE_LEG_DEFAULTS,
-    normalize_audio_input_profile,
-    profile_env_updates,
-)
-from jasper.platform.atomic_io import locked_update_env_file
+from jasper.voice import wake_models
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
     write_usb_mic_enabled,
     write_usb_mic_leg,
 )
 from .. import aec_endpoints
-from .. import restart_broker
+from jasper.platform import restart_broker
 from ._base import ControlHandlerMixin, logger
 
 
 _USB_MIC_APPLY_UNIT = "jasper-usbmic-apply.service"
-_ENHANCED_AEC_INSTALL_SERVICE = "jasper-enhanced-aec-install.service"
 _maintenance_logger = logging.getLogger(aec_endpoints.__name__)
 # These kicks and the AEC-bridge restart answer a
 # POST jasper-web proxies with a `proxy_post` timeout
@@ -49,36 +39,14 @@ _maintenance_logger = logging.getLogger(aec_endpoints.__name__)
 _ONESHOT_KICK_TIMEOUT_SEC = 2.0
 
 
-def _reset_then_schedule(
+def _scheduled(
+    resp: dict[str, Any],
     unit: str,
-    verb: str,
     *,
-    reason: str,
     event_prefix: str,
-    reset: bool = True,
     extra_fields: dict[str, Any] | None = None,
 ) -> bool:
-    """Unloaded oneshots can reject reset-failed (#3237); only the start verdict
-    decides whether the action was queued. START_ONLY units forbid reset-failed
-    and have no crash budget to clear.
-    """
-    if reset:
-        resp = restart_broker.reset_then_manage(
-            unit,
-            verb=verb,
-            reason=reason,
-            no_block=True,
-            timeout=_ONESHOT_KICK_TIMEOUT_SEC,
-            reset_timeout=_ONESHOT_KICK_TIMEOUT_SEC,
-        )
-    else:
-        resp = restart_broker.manage_units(
-            unit,
-            verb=verb,
-            reason=reason,
-            no_block=True,
-            timeout=_ONESHOT_KICK_TIMEOUT_SEC,
-        )
+    """Whether the broker queued the kick; a rejected reset (#3237) does not count."""
     if not resp.get("ok"):
         log_event(
             _maintenance_logger,
@@ -106,12 +74,15 @@ def _schedule_usb_gadget_recompose() -> bool:
     in-process Timer, the durable intent's apply job survives jasper-control
     exiting after this request.
     """
-
-    return _reset_then_schedule(
+    resp = restart_broker.reset_then_manage(
         _USB_MIC_APPLY_UNIT,
-        "restart",
+        verb="restart",
         reason="usb_mic_recompose",
-        event_prefix="usb_mic.recompose",
+        timeout=_ONESHOT_KICK_TIMEOUT_SEC,
+        reset_timeout=_ONESHOT_KICK_TIMEOUT_SEC,
+    )
+    return _scheduled(
+        resp, _USB_MIC_APPLY_UNIT, event_prefix="usb_mic.recompose",
         extra_fields={"grace_ms": 350, "max_attempts": 4},
     )
 
@@ -125,17 +96,14 @@ def _start_aec_commission() -> bool:
 
     ``--no-block``: the run takes minutes and the browser only needs the job
     accepted — the /aec poll's ``commission.running`` probe tracks the rest.
-    No reset-failed leg: ``jasper-aec-commission.service`` is a START_ONLY
-    broker unit (no crash budget of its own to protect), and the broker
-    denies ``reset-failed`` against it anyway.
+    A START_ONLY broker unit: the broker denies ``reset-failed`` against it.
     """
-    return _reset_then_schedule(
-        aec_endpoints.AEC_COMMISSION_SERVICE,
-        "start",
-        reason="aec_commission_start",
-        event_prefix="aec_commission.start",
-        reset=False,
+    unit = aec_endpoints.AEC_COMMISSION_SERVICE
+    resp = restart_broker.manage_units(
+        unit, verb="start", reason="aec_commission_start",
+        timeout=_ONESHOT_KICK_TIMEOUT_SEC,
     )
+    return _scheduled(resp, unit, event_prefix="aec_commission.start")
 
 
 def _start_xvf_firmware_update() -> None:
@@ -148,31 +116,6 @@ def _start_xvf_firmware_update() -> None:
     )
 
 
-def _enhanced_aec_status(
-    *,
-    aec_payload: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Optional-engine status using this domain's applied AEC truth."""
-
-    if aec_payload is None:
-        aec_payload = aec_endpoints.aec_full_status()
-    audio_profile = aec_payload.get("audio_profile")
-    active_profile = (
-        str(audio_profile.get("active") or "")
-        if isinstance(audio_profile, dict)
-        else ""
-    )
-    chip_active = active_profile in {
-        PROFILE_XVF_CHIP_AEC,
-        PROFILE_XVF_CHIP_AEC_TESTING,
-    }
-    return enhanced_aec.status(
-        chip_aec_active=chip_active,
-        service_active=aec_endpoints.unit_active(_ENHANCED_AEC_INSTALL_SERVICE),
-    )
-
-
-
 _USB_MIC_LEG_APPLY_COALESCE_SECONDS = 5.0
 _usb_mic_leg_apply_lock = threading.Lock()
 _usb_mic_leg_apply_pending: tuple[str, float] | None = None
@@ -180,78 +123,6 @@ _usb_mic_leg_apply_pending: tuple[str, float] | None = None
 # ThreadingHTTPServer workers, so two clicks cannot both pass the is-active
 # probe before either start lands.
 _aec_commission_start_lock = threading.Lock()
-
-
-_AEC_MODE_ENV_OWNER = "JTS /aec mode control"
-# Operator-facing wake-leg toggle name -> jasper.playback_state.wake_legs token(s). The
-# chip-direct / AEC-OFF leg is exposed as "raw", but its frozen wire token is
-# "off". Do NOT confuse "raw" with the "raw0" corpus-only leg. Chip-AEC
-# production mode is selected by the profile (`JASPER_WAKE_LEG_CHIP_AEC`);
-# the two per-beam toggles below only add extra wake detectors.
-_TOGGLE_TO_TOKEN = {
-    "raw": ("off",),
-    "dtln": ("dtln",),
-    "chip_aec_150": ("chip_aec_150",),
-    "chip_aec_210": ("chip_aec_210",),
-}
-_TOGGLE_TO_ENV_KEY = {
-    name.removeprefix("leg_"): key
-    for name, key, _ in WAKE_LEG_DEFAULTS
-    if name != "leg_chip_aec"
-}
-
-
-
-def _write_aec_leg(leg: str, enabled: bool) -> None:
-    """Atomic write of one wake-leg boolean, preserving every other key
-    in aec_mode.env (mode, the other leg).
-
-    Caller is responsible for kicking the reconciler — this just
-    persists the user's intent. Restart blast-radius lives in the
-    reconciler since it has the actual mode + presence context."""
-    if leg not in _TOGGLE_TO_TOKEN:
-        raise ValueError(f"invalid leg: {leg!r}")
-    locked_update_env_file(
-        aec_endpoints.AEC_MODE_FILE,
-        {
-            _TOGGLE_TO_ENV_KEY[leg]: "1" if enabled else "0",
-            "JASPER_AUDIO_INPUT_PROFILE": "custom",
-        },
-        owner=_AEC_MODE_ENV_OWNER,
-    )
-
-
-
-def _write_audio_input_profile(profile: str) -> None:
-    """Write a canonical audio input profile plus rollback-safe leg keys."""
-
-    normalized = normalize_audio_input_profile(profile, default="")
-    if not normalized or normalized == "custom":
-        raise ValueError(f"invalid profile: {profile!r}")
-    locked_update_env_file(
-        aec_endpoints.AEC_MODE_FILE,
-        profile_env_updates(normalized),
-        mode=0o644,
-        owner=_AEC_MODE_ENV_OWNER,
-    )
-
-
-
-def _kick_aec_reconciler(*, reason: str) -> dict[str, Any]:
-    """Apply a persisted AEC-mode/leg change through the reconciler.
-
-    Use `restart`, not `start`: the reconciler is a Type=oneshot unit, so a
-    `start` issued while the previous reconcile is still active is a no-op
-    and would leave runtime env one click behind the UI.
-    """
-    return restart_broker.manage_units(
-        "jasper-aec-reconcile.service",
-        verb="restart",
-        reason=reason,
-        no_block=True,
-        timeout=5.0,
-    )
-
 
 
 def _commission_start_body(*, running: bool) -> dict[str, Any]:
@@ -264,130 +135,11 @@ def _commission_start_body(*, running: bool) -> dict[str, Any]:
 
 class AecRoutes(ControlHandlerMixin):
     def _get_aec(self) -> None:
-        # AEC bridge state + per-leg config + wake
-        # threshold. Mode and leg booleans are the persisted
-        # request (what the operator asked for, via the /assistant/wake/
-        # page or aec_mode.env directly); bridge_active is the
-        # observed truth from systemd. They diverge briefly
-        # during a reconciler-driven transition (~10-15 s).
+        # AEC bridge state + per-leg config + wake threshold.
         # Threshold is read from wake_model.env — the same
         # file the /assistant/wake/ form save writes the model into, so
         # both controls stay in sync without sharing code.
-        #
-        # DTLN load failures don't surface in this payload —
-        # /system's Diagnostics disclosure runs jasper-doctor
-        # which has check_aec_bridge_dtln_engine for the
-        # silent-failure case.
         self._send_json(aec_endpoints.aec_full_status())
-
-    def _get_enhanced_aec(self) -> None:
-        self._send_json(_enhanced_aec_status())
-
-    def _post_aec_leg(self) -> None:
-        # Toggle one of the additive wake-detection legs
-        # (raw chip-direct, DTLN neural, or chip-AEC beams). The
-        # reconciler maps the boolean back to the underlying env vars
-        # the bridge + voice each read at startup, then
-        # restarts whichever daemons need to pick up the
-        # change. Per-leg sub-toggles are only meaningful
-        # when JASPER_AEC_MODE=auto and the bridge is up;
-        # the reconciler clears the underlying vars when
-        # AEC is disabled so a stale leg config doesn't
-        # leave voice listening on a port nobody talks to.
-        #
-        # Risk model: LAN-local + browser-origin guard, same
-        # as /system/restart/*.
-        body = self._read_json()
-        leg = body.get("leg")
-        enabled_val = body.get("enabled")
-        if leg not in _TOGGLE_TO_TOKEN:
-            self._send_json(
-                {
-                    "error": "leg must be one of: "
-                    + ", ".join(sorted(_TOGGLE_TO_TOKEN))
-                },
-                status=400,
-            )
-            return
-        if not isinstance(enabled_val, bool):
-            self._send_json(
-                {"error": "enabled must be a boolean"},
-                status=400,
-            )
-            return
-        try:
-            _write_aec_leg(leg, enabled_val)
-        except (OSError, ValueError) as e:
-            self._send_json(
-                {"error": f"write aec_mode.env failed: {e}"},
-                status=502,
-            )
-            return
-        kick = _kick_aec_reconciler(reason="aec_leg")
-        if not kick.get("ok"):
-            self._send_refused(
-                error=(
-                    "The wake-detection change was saved, but the "
-                    "reconciler restart could not be scheduled."
-                ),
-                code="leg_reconcile_failed",
-                intent_saved=True,
-                requested_leg=leg,
-                requested_enabled=enabled_val,
-            )
-            return
-        log_event(
-            logger,
-            "aec.leg",
-            leg=leg,
-            enabled=enabled_val,
-            client=self.address_string(),
-        )
-        self._send_accepted(**aec_endpoints.aec_full_status())
-        return
-
-    def _post_aec_profile(self) -> None:
-        # Set the canonical mic/AEC input profile. This is the
-        # preferred surface for households and onboarding: it writes
-        # one high-level choice plus rollback-safe legacy leg keys.
-        # The older /aec/leg route remains as a custom expert control
-        # and stamps JASPER_AUDIO_INPUT_PROFILE=custom.
-        body = self._read_json()
-        profile = body.get("profile")
-        if not isinstance(profile, str):
-            self._send_json(
-                {"error": "profile must be a string"},
-                status=400,
-            )
-            return
-        try:
-            _write_audio_input_profile(profile)
-        except (OSError, ValueError) as e:
-            self._send_json(
-                {"error": f"write aec_mode.env failed: {e}"},
-                status=400 if isinstance(e, ValueError) else 502,
-            )
-            return
-        kick = _kick_aec_reconciler(reason="aec_profile")
-        if not kick.get("ok"):
-            self._send_refused(
-                error=(
-                    "The microphone profile was saved, but the "
-                    "reconciler restart could not be scheduled."
-                ),
-                code="profile_reconcile_failed",
-                intent_saved=True,
-                requested_profile=profile,
-            )
-            return
-        log_event(
-            logger,
-            "aec.profile",
-            profile=normalize_audio_input_profile(profile, default=""),
-            client=self.address_string(),
-        )
-        self._send_accepted(**aec_endpoints.aec_full_status())
-        return
 
     def _post_aec_usb_mic(self) -> None:
         # Persist intent before descriptor mutation. The gadget restart is
@@ -483,8 +235,8 @@ class AecRoutes(ControlHandlerMixin):
         # Serialize the read/write/apply decision across ThreadingHTTPServer
         # workers. Same-value saves are true no-ops. A deliberate changed
         # value clears systemd's crash-loop counter before restart so rapid
-        # authenticated changes cannot spend StartLimitAction=reboot's
-        # recovery budget (the reconciler uses the same safety contract).
+        # authenticated changes cannot spend the restart burst (the
+        # reconciler uses the same safety contract).
         with _usb_mic_leg_apply_lock:
             persisted_matches = read_usb_mic_leg() == leg
             if persisted_matches:
@@ -682,57 +434,4 @@ class AecRoutes(ControlHandlerMixin):
             else "",
         )
         self._send_accepted(**aec_endpoints.aec_full_status())
-        return
-
-    def _post_enhanced_aec_install(self) -> None:
-        current = _enhanced_aec_status()
-        if current.get("state") in {"installed", "installing"}:
-            self._send_json(current)
-            return
-        action = current.get("action")
-        if not isinstance(action, dict) or not action.get("enabled"):
-            self._send_json(
-                {
-                    "error": (
-                        action.get("reason")
-                        if isinstance(action, dict)
-                        else "enhanced echo cancellation is unavailable"
-                    ),
-                    "enhanced_aec": current,
-                },
-                status=409,
-            )
-            return
-        try:
-            enhanced_aec.request_install()
-        except (OSError, TimeoutError, ValueError) as exc:
-            self._send_json(
-                {"error": f"enhanced-AEC request could not be saved: {exc}"},
-                status=502,
-            )
-            return
-        started = restart_broker.manage_units(
-            "jasper-enhanced-aec-install.service",
-            verb="start",
-            reason="enhanced_aec_install",
-            no_block=True,
-            timeout=5.0,
-        )
-        if not started.get("ok"):
-            self._send_refused(
-                error=(
-                    "The preference was saved, but the background "
-                    "installer could not be started."
-                ),
-                code="enhanced_aec_start_failed",
-                intent_saved=True,
-                enhanced_aec=_enhanced_aec_status(),
-            )
-            return
-        log_event(
-            logger,
-            "aec.enhanced.install_start",
-            client=self.address_string(),
-        )
-        self._send_accepted(**_enhanced_aec_status())
         return

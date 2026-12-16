@@ -166,7 +166,7 @@ def _estimate_alignment(
             search_window_ms=priors.align_search_ms,
         )
 
-    # Fine stage (methodology §10). The aligner OWNS the physical peak-gap
+    # Fine stage. The aligner OWNS the physical peak-gap
     # anchor (full-IR peak gap, drift+parallax-corrected); the peak is never
     # recomputed downstream so the snap center and the reported anchor cannot
     # desync. The snap moves the anchor to the nearest local maximum of the
@@ -199,9 +199,8 @@ def _estimate_alignment(
                 snapped_tau = snapped_lag - epsilon * delta_start
                 snapped_delay_us = -snapped_tau / sample_rate * 1e6 - parallax_us
 
-    # The flat-sum cross-check belongs to `_select_alignment_pair`; this
-    # estimate is the correlation SEED, and `polarity_agrees_with_sum`
-    # stays None until the selection answers it.
+    # This estimate is the correlation SEED of the summed fit (ADR-0464);
+    # `polarity_agrees_with_sum` stays None until a committed fit answers it.
     return AlignmentEstimate(
         delay_us=delay_us,
         raw_delay_us=raw_delay_us,

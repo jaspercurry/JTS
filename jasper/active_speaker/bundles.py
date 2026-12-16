@@ -12,11 +12,10 @@ fields, retention policy and core-artifact list) lives here.
 
 Two invariants keep ownership explicit:
 
-- **Split authority.** Capture payloads in ``info.json`` are a fail-soft
-  forensic mirror, never reconstructed into measurement or candidate
-  authority. A FRESH bundle directory additionally owns Shared's exact admission
-  marker; a missing or historical marker refuses audible production work.
-  Nothing in ``measurement.py`` imports this module.
+- **Split authority.** ``info.json`` is never reconstructed into measurement
+  or candidate authority. A FRESH bundle directory additionally owns Shared's
+  exact admission marker; a missing or historical marker refuses audible
+  production work. Nothing in ``measurement.py`` imports this module.
 - **Fail-soft forensic writes.** Every public write entry point catches
   ``OSError``/``BundleError``/``ValueError``, logs one
   ``active_speaker.bundle_write_failed`` WARNING, and returns ``None``. Failure
@@ -39,7 +38,6 @@ from typing import Any, Mapping
 from jasper.audio_measurement.bundles import (
     BundleError,
     _read_json,
-    read_artifact_manifest,
     record_artifact,
     write_json_artifact,
 )
@@ -52,31 +50,24 @@ from jasper.audio_measurement.admission.excitation_artifacts import (
 )
 from jasper.platform.json_fields import sha256_file
 from jasper.platform.log_event import log_event
-from jasper.audio_routes.output_topology import OutputTopology, canonical_fingerprint
+from jasper.output.topology import OutputTopology, canonical_fingerprint
 from jasper.platform.paths import resolve_state_path
 
 from . import measurement as _measurement
 from .capture_geometry import DRIVER_PLACEMENT_POLICY_ID
-from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 
 logger = logging.getLogger(__name__)
 
 BUNDLE_SCHEMA_VERSION = 1
 BUNDLE_KIND = "jts_active_speaker_commissioning_bundle"
 
-# Before the manifest primitive moved out of Room, an Active partial-bundle
-# write with no info.json inherited Room's fallback schema header. Preserve
-# those bytes until partial-bundle writes always seed info.json; ordinary
-# Active bundles continue to resolve schema 1 from their owning info.json.
-LEGACY_PARTIAL_BUNDLE_SCHEMA_VERSION = 5
-
 DEFAULT_SESSIONS_DIR = Path("/var/lib/jasper/active_speaker/sessions")
 SESSIONS_DIR_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_DIR"
 
 # Retention ceiling for the commissioning-bundle store. Sized so twelve cloud
 # sessions fit: a run retains one ~1-2 MiB capture WAV per prompted position,
-# around 30 MB. Full per-position WAVs are kept rather than derived summaries —
-# see docs/historical/linearization-campaign-2026-07.md.
+# around 30 MB. Full per-position WAVs are kept rather than derived summaries.
 #
 # A RETENTION budget only; the publish-time free-space precondition is
 # ``commissioning_evidence_store.MIN_FREE_SPACE_AFTER_PUBLISH_BYTES``.
@@ -86,17 +77,6 @@ DEFAULT_SESSIONS_MAX_BUNDLES = 12
 SESSIONS_MAX_BUNDLES_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_MAX_BUNDLES"
 
 BUNDLE_FILE_MODE = 0o640
-
-#: One capture entry's kind: ``summed`` is every driver at once, ``sequential``
-#: every driver in turn inside ONE recording (the CHECK and MEASURE programs).
-#: Records banked before ``sequential`` existed read as ``summed``,
-#: disambiguated by their ``phase``.
-#:
-#: Both kinds land in the ``summed/`` subdirectory and the ``summed_captures``
-#: list: the kind names what was PLAYED, not where the bytes land, and an opened
-#: bundle's layout is write-once.
-CAPTURE_KIND_SEQUENTIAL = "sequential"
-_CAPTURE_KINDS = frozenset({"summed", CAPTURE_KIND_SEQUENTIAL})
 
 # ``closed`` ends a measurement session without claiming success or adoption.
 _VALID_STATES = frozenset({"open", "closed", "proposal_ready", "applied", "failed", "abandoned"})
@@ -251,10 +231,7 @@ def _write_info(bundle_dir: Path, info: Mapping[str, Any]) -> dict[str, Any]:
         bundle_dir,
         "info.json",
         payload,
-        kind="metadata",
-        sensitivity="config",
-        recomputable=False,
-        generated_by="active_speaker.bundles",
+        kind="jts_active_speaker_bundle_info",
         schema_version=BUNDLE_SCHEMA_VERSION,
         file_mode=BUNDLE_FILE_MODE,
     )
@@ -272,6 +249,15 @@ def _bundle_byte_size(bundle_dir: Path) -> int:
     return total
 
 
+def started_at_s(info: Mapping[str, Any]) -> float:
+    """A bundle's ``started_at`` in epoch seconds; ``0.0`` when it is missing or cannot be read."""
+
+    try:
+        return float(info.get("started_at") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _iter_bundle_dirs(root: Path) -> list[Path]:
     """Parseable bundle directories under ``root``, newest ``started_at`` first."""
 
@@ -285,11 +271,7 @@ def _iter_bundle_dirs(root: Path) -> list[Path]:
             info = _read_info(sub)
         except BundleError:
             continue
-        try:
-            started_at = float(info.get("started_at") or 0)
-        except (TypeError, ValueError):
-            started_at = 0.0
-        candidates.append((started_at, sub.name, sub))
+        candidates.append((started_at_s(info), sub.name, sub))
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return [bundle_dir for _, _, bundle_dir in candidates]
 
@@ -353,8 +335,7 @@ def open_bundle(
     """Open a new active-speaker commissioning bundle.
 
     Marks any prior ``state == "open"`` bundle ``abandoned`` first — at most one
-    open bundle at a time. ``comparison_set_fingerprint`` is typically unknown
-    at open time; pass ``None`` and back-fill with :func:`attach_comparison_set`.
+    open bundle at a time.
 
     Returns the info payload (with ``session_id`` and a string ``bundle_dir``
     merged in) or ``None`` on any I/O failure. The comparison-set flow may
@@ -417,21 +398,14 @@ def open_bundle(
         "state": "open",
         "fingerprints": {
             **topology_fingerprints,
-            "graph_fingerprint": None,
             "mic": {
                 "calibration_id": str(calibration_id or ""),
                 "calibration_sha256": resolved_mic_sha,
             },
             "comparison_set_fingerprint": comparison_set_fingerprint,
-            "comparison_set_id": None,
             "build_sha": resolved_build_sha,
         },
-        "placement": {
-            "policy_id": DRIVER_PLACEMENT_POLICY_ID,
-            "acknowledged": False,
-        },
-        "summed_captures": [],
-        "verification": None,
+        "placement": {"policy_id": DRIVER_PLACEMENT_POLICY_ID},
     }
     ensure_directory_mode(bundle_dir)
     _write_info(bundle_dir, info)
@@ -463,34 +437,6 @@ def open_bundle_admission_authority(
     )
 
 
-@_fail_soft("attach_comparison_set")
-def attach_comparison_set(
-    bundle_dir: Path,
-    *,
-    comparison_set_id: str,
-    comparison_set_fingerprint: str,
-) -> dict[str, Any] | None:
-    """Back-fill the comparison-set fingerprint once it exists.
-
-    ``comparison_set_fingerprint`` is unknowable at :func:`open_bundle` time;
-    this fills the gap so the bundle carries the same forensic field as the
-    ``session_id``-joined measurement records, without gating anything on it.
-    """
-
-    info = _read_info(bundle_dir)
-    fingerprints = dict(info.get("fingerprints") or {})
-    fingerprints["comparison_set_id"] = comparison_set_id
-    fingerprints["comparison_set_fingerprint"] = comparison_set_fingerprint
-    return _write_info(
-        bundle_dir,
-        {
-            **info,
-            "fingerprints": fingerprints,
-            "updated_at": time.time(),
-        },
-    )
-
-
 @_fail_soft("mark_state")
 def mark_state(bundle_dir: Path, state: str) -> dict[str, Any] | None:
     """Set ``info.json``'s ``state`` field directly (validated enum)."""
@@ -508,122 +454,20 @@ def mark_state(bundle_dir: Path, state: str) -> dict[str, Any] | None:
     )
 
 
-def _record_capture_wav(bundle_dir: Path, rel_path: str) -> None:
-    """Enter one in-bundle capture WAV in the artifact manifest."""
-
-    record_artifact(
-        bundle_dir,
-        rel_path,
-        kind="capture_wav",
-        sensitivity="private_raw_audio",
-        recomputable=False,
-        generated_by="active_speaker.bundles",
-        bundle_schema_version=(
-            BUNDLE_SCHEMA_VERSION
-            if (bundle_dir / "info.json").exists()
-            else LEGACY_PARTIAL_BUNDLE_SCHEMA_VERSION
-        ),
-    )
-
-
-def _append_capture_entry(
-    bundle_dir: Path, *, kind: str, rel_path: str, payload: Mapping[str, Any]
-) -> dict[str, Any]:
-    """Write one capture's ``*.json`` sidecar and append its ``info.json`` entry.
-
-    Raises on failure; the caller is ``_fail_soft``.
-    """
-
-    json_rel = str(Path(rel_path).with_suffix(".json"))
-    write_json_artifact(
-        bundle_dir,
-        json_rel,
-        dict(payload),
-        kind="capture_analysis",
-        sensitivity="derived",
-        recomputable=True,
-        generated_by="active_speaker.bundles",
-        dependencies=[rel_path],
-        schema_version=BUNDLE_SCHEMA_VERSION,
-        file_mode=BUNDLE_FILE_MODE,
-    )
-
-    measurement_block = payload.get("measurement")
-    if not isinstance(measurement_block, Mapping):
-        measurement_block = {}
-    entry: dict[str, Any] = {
-        # The discriminator, written because the list an entry lands in no
-        # longer answers it: ``summed`` and ``sequential`` share
-        # ``summed_captures``. Absent on entries banked before this field.
-        "kind": kind,
-        "group": (
-            payload.get("speaker_group_id")
-            or measurement_block.get("speaker_group_id")
-        ),
-        "artifact_path": rel_path,
-        "capture_json_path": json_rel,
-        "recorded_at": time.time(),
-        "verdict": payload.get("verdict"),
-        "outcome": payload.get("outcome"),
-        "quality": payload.get("acoustic"),
-        "excitation": payload.get("excitation"),
-        "placement_ack": payload.get("placement_proof"),
-        "measurement_id": (
-            measurement_block.get("measurement_id")
-            or measurement_block.get("validation_id")
-        ),
-        "crossover_fc_hz": payload.get("crossover_fc_hz"),
-    }
-
-    info = _read_info(bundle_dir)
-    placement = dict(info.get("placement") or {})
-    placement_proof = payload.get("placement_proof")
-    if (
-        isinstance(placement_proof, Mapping)
-        and placement_proof.get("accepted") is True
-        and placement_proof.get("policy_id") == placement.get("policy_id")
-    ):
-        # The acknowledgement is server-normalized after the host verifies
-        # the operator's checked box.  This repairs the former dead literal:
-        # an opened bundle starts false and flips only on real accepted proof.
-        placement["acknowledged"] = True
-    _write_info(
-        bundle_dir,
-        {
-            **info,
-            "placement": placement,
-            "summed_captures": [*(info.get("summed_captures") or []), entry],
-            "updated_at": time.time(),
-        },
-    )
-    return entry
-
-
 @_fail_soft("register_capture")
-def register_capture(
-    bundle_dir: Path,
-    *,
-    kind: str,
-    relative_path: str,
-    payload: Mapping[str, Any],
-) -> dict[str, Any] | None:
-    """Record a capture WAV the caller already wrote into the bundle.
+def register_capture(bundle_dir: Path, *, relative_path: str) -> dict[str, Any] | None:
+    """Enter a capture WAV the caller already wrote into the bundle in the
+    artifact manifest, and return its manifest entry.
 
-    The caller mints ``relative_path`` with :func:`capture_artifact_relpath` and
-    writes the bytes there itself; this enters the WAV in the artifact manifest
-    and files its ``*.json`` sidecar and ``info.json`` entry.
+    The caller mints ``relative_path`` with :func:`capture_artifact_relpath`
+    and writes the bytes there itself.
     """
 
-    if kind not in _CAPTURE_KINDS:
-        raise BundleError(f"unsupported capture kind: {kind!r}")
-    _record_capture_wav(bundle_dir, relative_path)
-    return _append_capture_entry(
-        bundle_dir, kind=kind, rel_path=relative_path, payload=payload
-    )
+    return record_artifact(bundle_dir, relative_path, kind="jts_active_speaker_capture_wav")
 
 
 def summarize_bundle(bundle_dir: Path) -> dict[str, Any]:
-    """Return ``info.json`` plus derived counts/sizes for one bundle.
+    """Return ``info.json`` plus its ``bundle_dir`` for one bundle.
 
     Raises ``BundleError`` for a missing/malformed bundle; callers that want to
     skip bad entries use :func:`list_bundles`.
@@ -633,22 +477,6 @@ def summarize_bundle(bundle_dir: Path) -> dict[str, Any]:
         raise BundleError(f"{bundle_dir} is not a directory")
     info = dict(_read_info(bundle_dir))
     info["bundle_dir"] = str(bundle_dir)
-    info["bundle_size_bytes"] = _bundle_byte_size(bundle_dir)
-    info["summed_capture_count"] = len(info.get("summed_captures") or [])
-    manifest_path = bundle_dir / "artifact_manifest.json"
-    info["has_artifact_manifest"] = manifest_path.exists()
-    if manifest_path.exists():
-        try:
-            manifest = read_artifact_manifest(bundle_dir)
-            artifacts = manifest.get("artifacts")
-            info["artifact_count"] = (
-                len(artifacts) if isinstance(artifacts, list) else 0
-            )
-        except BundleError:
-            info["artifact_count"] = 0
-            info["artifact_manifest_error"] = True
-    else:
-        info["artifact_count"] = 0
     return info
 
 

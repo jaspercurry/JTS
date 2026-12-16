@@ -25,12 +25,6 @@ from dataclasses import dataclass
 # Metadata/index budget; WAVs are stored per take. Supports 11 poses × 3 candidates × 3 levels.
 MAX_CAPTURE_PLAN_ATTEMPTS = 128
 
-# Sanity ceiling for a capture-session timeout budget — the longest a
-# session should reasonably run. Used as the upper clamp for
-# ``v2_first_begin_timeout_s`` and by any caller sizing a timeout against a
-# session's own budget.
-MAX_TTL_S = 3600
-
 
 class CaptureSpecError(ValueError):
     """A capture spec violated the contract. Raised loudly at the boundary."""
@@ -40,7 +34,7 @@ class CaptureSpecError(ValueError):
 class CapturePlanEntry:
     """One capture's identity and copy inside a heterogeneous v3 plan.
 
-    Wave 3 (crossover-measurement-productization-design.md §5.7) extends the
+    Wave 3 extends the
     session-spanning ``CapturePlan`` from "N repeats of ONE spec" to N
     captures that may each be a DIFFERENT kind of measurement (e.g. a
     session-model CHECK -> MEASURE -> VERIFY sequence) inside the SAME

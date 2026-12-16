@@ -58,6 +58,20 @@ async def test_endpointed_answer_closes_the_turn_once_playout_drains():
     await loop._cancel_fire_and_forget_tasks()
 
 
+async def test_spend_cap_close_plays_its_cue_after_the_turn_ends():
+    loop = answered_loop()
+    played = []
+
+    async def play_cue(slug):
+        played.append((slug, loop._turns.state))
+        return True
+
+    loop._play_cue = play_cue
+    await loop._turns.finish_response("spend_cap_reached")
+    assert played == [("spend_cap_reached", State.WAKE)]
+    await loop._cancel_fire_and_forget_tasks()
+
+
 @pytest.mark.parametrize(
     "last_speech, accepted_at, drain_at, backend, followup_seconds, deadline, wait, activity_at",
     [
@@ -110,7 +124,7 @@ async def test_speech_at_the_followup_deadline_gets_time_to_qualify(monkeypatch,
     now = 101.75
     loop = answered_loop()
     turn = loop._turns.turn
-    turn.continuous_input = turn.owns_interruption = True
+    turn.continuous_input = True
     loop._turns.input.ended = True
     loop._turns.input.speech = SpeechActivity(started_at=89.0, last_at=90.0)
     report = PlaybackReport(last_accepted_at=99.5, audible_drain_at=100.0)

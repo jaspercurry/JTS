@@ -29,7 +29,7 @@ from jasper.active_speaker.crossover_v2.take_reading import (
     REFUSE_COMPARE_NO_COMMON_BAND, REFUSE_COMPARE_NO_COMPARAND, REFUSE_TAKE_BAND_TOO_NARROW, TakeRead,
     compare_preview_report, compare_report, decay_report, group_delay_report, read_preview, read_take,
 )
-from jasper.cli import round_views
+from jasper.cli import tune
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.audio_measurement.program import ExcitationProgram
 from tests.crossover_v2_fixtures import CAPTURE_RECORDS, _roles, bank_capture_round, capture_record
@@ -202,12 +202,7 @@ def test_a_bass_take_at_a_bearing_reads_the_window_its_program_reads(tmp_path):
 
 
 def _banked(store: Path, name: str, banked_at: str, sets: dict, probe: bool = False) -> Path:
-    """One banked round of bare-delta takes under its own session. A set is its
-    takes, ``(take_id, bearing[, run_id, second[, selected]])``, each record
-    banking its run and the second of the minute it was captured, or
-    :func:`_set`'s takes and capture-basis fields; a set named ``base…`` is
-    base, and a driver ``role`` set's takes keep that role's impulse beside
-    their summed one."""
+    """One banked round of bare-delta takes under its own session."""
     specs = {set_id: spec if isinstance(spec, tuple) else (spec, {}) for set_id, spec in sets.items()}
     rows = {set_id: [take + (None, 0, True)[len(take) - 2:] for take in takes] for set_id, (takes, _) in specs.items()}
     takes = [take for set_takes in rows.values() for take in set_takes]
@@ -316,11 +311,11 @@ def test_compare_with_one_take_reads_its_comparand_by_the_one_rule(
             shutil.rmtree(paths["r"])
             (b_round / "info.json").write_text(json.dumps({"started_at": parse_utc_iso(dates["r"])}))
 
-    code = round_views.main(["compare", str(b_round), *flags])
+    code = tune.main(["view", "compare", "--round", str(b_round), *flags])
     answer = json.loads(capsys.readouterr().out)
 
     if expected is None:
-        assert (code, answer["reason"]) == (EXIT_REFUSED, REFUSE_COMPARE_NO_COMPARAND)
+        assert (code, answer["code"]) == (EXIT_REFUSED, REFUSE_COMPARE_NO_COMPARAND)
         return
     a, _b = answer["subject"]["rounds"]
     assert (code, answer["comparand"], a["round_id"], a["take_ids"], answer["parameters"]["roles"]) == (

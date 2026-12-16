@@ -2,34 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Single source of truth for the *active voice provider*.
+"""Single source of truth for the active voice provider in ``voice_provider.env``.
 
-:func:`select_voice` is the one writer of the provider and model selection
-in ``/var/lib/jasper/voice_provider.env`` (key ``JASPER_VOICE_PROVIDER``,
-one of the ids in :data:`jasper.voice.catalog.VALID_PROVIDER_IDS`); the
-``/assistant/voice/`` wizard and ``jasper-settings`` both call it (ADR-0350).
-Per the project contract there is **no fallback default**: an unset
-value means "no provider configured yet", and every surface must render
-that honestly (empty / "not configured") rather than guessing a
-provider.
-
-This module is the ONE place that resolves "which provider is active"
-for *display/aggregation* consumers — chiefly ``jasper-control``'s
-``/state`` and ``/system`` dashboard. It deliberately re-reads the file
-on each call so a wizard save is reflected immediately, **without
-restarting the long-lived jasper-control daemon**.
-
-Why not ``os.environ``: long-lived daemons load
-``voice_provider.env`` as a systemd ``EnvironmentFile=`` at *process
-start*, so ``os.environ['JASPER_VOICE_PROVIDER']`` is frozen for the
-process lifetime. Only ``jasper-voice`` is restarted on a provider
-switch, so any other process reading ``os.environ`` shows the previous
-provider until it happens to restart.
-
-``jasper.config.Config.from_env`` remains the resolver for the
-*running* daemon (``jasper-voice``), whose environment is always fresh
-because it is restarted on every switch. This module is for the
-processes that are **not** restarted.
+``select_voice`` is the one writer (ADR-0350). There is no fallback default:
+unset means "not configured" and every surface shows that; the voice daemon
+parks (ADR-0293). Readers
+re-read the file on every call and never use ``os.environ``, which is frozen
+at start in every daemon except the restarted ``jasper-voice``.
 """
 from __future__ import annotations
 

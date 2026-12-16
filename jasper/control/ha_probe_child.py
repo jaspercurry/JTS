@@ -14,7 +14,7 @@ import asyncio
 import json
 import sys
 
-from jasper.service_state import home_assistant
+from jasper.tools import home_assistant_client as home_assistant
 
 
 def main() -> int:

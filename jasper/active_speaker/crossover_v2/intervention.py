@@ -30,9 +30,7 @@ from ..linearization_fit import (
     FitVocabulary,
     LinearizationFit,
     complex_correction_response,
-    core_level_band_hz,
     fit_driver_linearization,
-    measurement_hole_bands_hz,
 )
 from ..profile import CrossoverRegion
 from jasper.audio_measurement.evidence_reasons import REASON_FIT_TOO_FEW_SWEEPS, EvidenceUnavailable
@@ -75,9 +73,8 @@ class NonFiniteTrimError(PlannerError):
 
 
 # Minimum paired in-capture occurrences (primary + repeats) per driver before
-# the linearization path is trusted at all. A POLICY floor — what linearization
-# requires — deliberately not imported from the MEASURE program's own default
-# repeat count, which it happens to equal today.
+# the linearization path is trusted at all. A POLICY floor, deliberately not
+# imported from the MEASURE program's own default repeat count.
 LINEARIZATION_MIN_PAIRED_OCCURRENCES = 3
 
 
@@ -96,24 +93,21 @@ def compose_sigma_db(
     crossover pair. Refuses :data:`REASON_FIT_TOO_FEW_SWEEPS` when EITHER
     driver has fewer than :data:`LINEARIZATION_MIN_PAIRED_OCCURRENCES`
     occurrences (primary + repeats): an under-repeated sibling voids the pair's
-    trust even if ``own`` alone has plenty, and the fit has no repeatability to
-    correct from (ADR-0435). Raises :class:`PlannerInputError` for a tier
-    outside the closed set.
+    trust (ADR-0435). Raises :class:`PlannerInputError` for a tier outside the
+    closed set.
 
     Otherwise computes ``own``'s live σ(f) and floors it at the tier's own
-    tolerable value: ``sigma_eff = max(sigma_tolerable(tier), live)``.
-
-    That floor is BEHAVIORALLY INERT at its current value.
-    ``repeatability_limit``'s formula is
-    ``D_cap * min(1, sigma_tolerable / max(sigma, eps))``, which for any
-    ``live <= sigma_tolerable`` already saturates at ``D_cap``. It exists as a
-    seam for a policy that sets the floor HIGHER than ``sigma_tolerable``; do
-    not assume it currently does more than the paired-N gate above.
+    tolerable value: ``sigma_eff = max(sigma_tolerable(tier), live)``. That
+    floor is BEHAVIORALLY INERT at its current value:
+    ``repeatability_limit`` is ``D_cap * min(1, sigma_tolerable / max(sigma,
+    eps))``, which already saturates at ``D_cap`` for ``live <=
+    sigma_tolerable``. It is a seam for a policy that sets the floor HIGHER.
     """
     occurrences = {response.role: 1 + len(response.repeat_responses) for response in (own, sibling)}
     if min(occurrences.values()) < LINEARIZATION_MIN_PAIRED_OCCURRENCES:
         raise EvidenceUnavailable(REASON_FIT_TOO_FEW_SWEEPS, {
-            "occurrences": occurrences, "min_occurrences": LINEARIZATION_MIN_PAIRED_OCCURRENCES})
+            "occurrences": occurrences, "value": min(occurrences.values()),
+            "limit": LINEARIZATION_MIN_PAIRED_OCCURRENCES, "unit": "sweeps"})
     live = compute_sigma_curve(own, valid_band_hz=valid_band_hz, grid_hz=grid_hz)
     if live is None:
         return None
@@ -226,9 +220,6 @@ def resolve_trims_after_fit(
 class BranchFits:
     envelopes: Mapping[str, EnvelopeCurve]
     fits: Mapping[str, LinearizationFit]
-    radiating_bands_hz: Mapping[str, tuple[float, float]]
-    core_bands_hz: Mapping[str, tuple[float, float] | None]
-    blind_bands_hz: tuple[tuple[float, float], ...]
 
 
 def fit_branches(
@@ -237,8 +228,10 @@ def fit_branches(
     vocabulary: FitVocabulary | Mapping[str, FitVocabulary],
     sections: Mapping[str, Sequence[CrossoverSection]],
     cloud: CloudFitTerms | Mapping[str, CloudFitTerms] | None = None,
+    spread_required: bool = True,
 ) -> BranchFits:
-    """Compose every envelope before fitting the shared measurement hole."""
+    """Compose every envelope, then fit each branch. With ``spread_required`` False, a pair under
+    :data:`LINEARIZATION_MIN_PAIRED_OCCURRENCES` sweeps fits at its tier's tolerable spread."""
     responses = {driver.role: driver.response for driver in drivers}
     radiating = {role: radiating_band_hz(sections.get(role, ())) for role in responses}
     envelopes = {}
@@ -249,28 +242,30 @@ def fit_branches(
         # The σ gate reads each branch's REPEAT count against its sibling's; a lone
         # branch is its OWN sibling, reducing the paired-N gate to its own count.
         sibling = next((other for name, other in responses.items() if name != role), response)
+        try:
+            sigma = compose_sigma_db(response, sibling, tier=mic_tiers[role], valid_band_hz=driver.excited_band_hz)
+        except EvidenceUnavailable as exc:
+            if spread_required or exc.reason != REASON_FIT_TOO_FEW_SWEEPS:
+                raise
+            sigma = np.full(DEFAULT_ENVELOPE_GRID_HZ.shape, SIGMA_TOLERABLE_DB[mic_tiers[role]])
         envelopes[role] = compose_envelope(
             role, response, excited_band_hz=driver.excited_band_hz,
             mic_tier=mic_tiers[role], driver_class=driver.driver_class,
-            sigma_db=compose_sigma_db(
-                response, sibling, tier=mic_tiers[role], valid_band_hz=driver.excited_band_hz,
-            ),
+            sigma_db=sigma,
             excluded_bands_hz=role_cloud.excluded_bands_hz if role_cloud else None,
             band_spread=role_cloud.band_spread if role_cloud else None,
             n_positions=role_cloud.n_positions if role_cloud else None,
         )
-    core = {role: core_level_band_hz(envelopes[role], radiating_band_hz=radiating[role]) for role in responses}
-    blind = measurement_hole_bands_hz(list(core.values()))
     fits = {
         driver.role: fit_driver_linearization(
             driver.response, envelopes[driver.role],
             vocabulary=(vocabulary if isinstance(vocabulary, FitVocabulary) else vocabulary[driver.role])
             .with_budget(driver.fit_budget),
-            radiating_band_hz=radiating[driver.role], blind_bands_hz=blind,
+            radiating_band_hz=radiating[driver.role],
             target=branch_target(sections.get(driver.role, ()), envelopes[driver.role].freqs_hz),
         )
         for driver in drivers
     }
-    return BranchFits(envelopes, fits, radiating, core, blind)
+    return BranchFits(envelopes, fits)
 
 

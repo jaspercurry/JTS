@@ -9,7 +9,6 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping
 
-from jasper.audio_measurement import gate_disclosure
 from .check import channel_map_isolation_db
 from .model import DRIVER_SNR_ALIGNMENT_KEY, DriverResponse, TIMING_NEEDS_MEASUREMENT
 from .response import polarity_label
@@ -34,8 +33,7 @@ def driver_snr_verdict(response: "DriverResponse | None") -> str | None:
 def driver_alignment_snr_verdict(response: "DriverResponse | None") -> str | None:
     """This branch's worst relevant ALIGNMENT-class capture-SNR verdict: 35 dB
     (``DRIVER.alignment_snr_ok_db``), ok-or-insufficient with no reduced
-    rung. ``None`` when no verdict was computed — never guessed, so a
-    capture with no ambient window keeps the flat-sum selector.
+    rung. ``None`` when no verdict was computed — never guessed.
     """
     snr = response.snr if response is not None else None
     if not snr:
@@ -53,26 +51,34 @@ def _snr_verdict_of(block: Mapping[str, Any] | None) -> str | None:
 
 
 def _gate_floor_source_of(response: "DriverResponse | None") -> str | None:
-    """WHY this capture's gate window is what it is.
-
-    ``window_ms`` alone can't distinguish the two states, which print
-    identically: ``FLOOR_MEASURED`` (a reflection onset was found) vs
-    ``FLOOR_SEARCH_BOUND`` (the search ran to its bound without finding one
-    and was CAPPED). ``None`` for an ungateable capture.
-    """
+    """``FLOOR_SEARCH_BOUND`` for a gated capture; ``None`` for an ungateable one."""
     if response is None:
         return None
     source = response.gating.get("floor_source") if response.gating else None
     return str(source) if isinstance(source, str) else None
 
 
-def _gate_disclosure_of(response: "DriverResponse | None") -> str | None:
-    """The gate's provenance as a SENTENCE, for the retained sidecar
-    (rendered by the one writer, :func:`gate_disclosure.describe_gate`).
-    """
-    if response is None or not response.gating:
-        return None
-    return gate_disclosure.describe_gate(response.gating)
+def timing_fit_json(candidate: Any) -> dict[str, Any]:
+    """The candidate's timing fit as stored with a take (ADR-0464): its numbers, each repeat's
+    delay and polarity, and the fit minus a saved delay; ``timing_needs`` when no fit ran."""
+    fit = getattr(candidate, "timing_fit", None)
+    saved = getattr(candidate, "timing_saved", None)
+    out: dict[str, Any] = {"timing_needs": getattr(candidate, "timing_needs", None)}
+    for key in ("residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us"):
+        value = getattr(fit, key, None)
+        out[key] = None if value is None else float(value)
+    out["repeat_count"] = getattr(fit, "repeat_count", None)
+    out.update({
+        "fit_delay_us": None if fit is None else round(float(fit.delay_us), 3),
+        "fit_polarity": None if fit is None else polarity_label(fit.polarity_sign),
+        "fit_band_hz": None if fit is None else [round(float(edge), 1) for edge in fit.band_hz],
+        "repeat_fits": None if fit is None else [
+            {"delay_us": round(float(repeat.delay_us), 3), "prefers_polarity": polarity_label(repeat.prefers_polarity)}
+            for repeat in fit.repeats],
+        "fit_minus_saved_us": (round(float(fit.delay_us) - float(saved.delay_us), 3)
+                               if fit is not None and saved is not None else None),
+    })
+    return out
 
 
 def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
@@ -137,7 +143,8 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
     if candidate is not None:
         out["predicted_ripple_db"] = round(float(candidate.predicted_ripple_db), 4)
         out["alignment_objective"] = getattr(candidate, "alignment_objective", "")
-        for field in ("residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us", "repeat_count", "timing_verdict", "timing_verification"):
+        out.update(timing_fit_json(candidate))
+        for field in ("timing_verdict", "timing_verification"):
             out[field] = getattr(candidate, field, None)
         if getattr(candidate, "timing_verdict", None) == TIMING_NEEDS_MEASUREMENT:
             out["delay_us"] = None
@@ -147,12 +154,6 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
             else polarity_label(int(seed_polarity_sign))
         )
         out["left_anchor_lobe"] = bool(getattr(candidate, "left_anchor_lobe", False))
-        rejected_polish_db = getattr(
-            candidate, "ripple_polish_rejected_delta_db", None
-        )
-        out["ripple_polish_rejected_delta_db"] = (
-            None if rejected_polish_db is None else round(float(rejected_polish_db), 3)
-        )
         anchor_delay_us = getattr(candidate, "anchor_delay_us", None)
         if anchor_delay_us is not None:
             out["anchor_delay_us"] = round(float(anchor_delay_us), 3)
@@ -161,19 +162,11 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
                 round(float(snap_delta_us), 3) if snap_delta_us is not None else None
             )
             out["snap_found"] = bool(getattr(candidate, "snap_found", False))
-        if candidate.alignment_seed_ripple_db is not None:
-            out["alignment_seed_ripple_db"] = round(
-                float(candidate.alignment_seed_ripple_db), 4,
-            )
-            out["flatness_improvement_db"] = round(
-                float(candidate.flatness_improvement_db), 4,
-            )
 
     for resp in getattr(analysis, "driver_responses", None) or ():
         role = resp.role
         out[f"{role}_gate_window_ms"] = gate_window_ms(resp)
         out[f"{role}_gate_floor_source"] = _gate_floor_source_of(resp)
-        out[f"{role}_gate_disclosure"] = _gate_disclosure_of(resp)
         out[f"{role}_validity_floor_hz"] = resp.validity_floor_hz
         if resp.snr is not None:
             worst = resp.snr.get("worst_relevant") or {}
@@ -252,7 +245,6 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
     if summed_response is not None:
         out["verify_gate_window_ms"] = gate_window_ms(summed_response)
         out["verify_gate_floor_source"] = _gate_floor_source_of(summed_response)
-        out["verify_gate_disclosure"] = _gate_disclosure_of(summed_response)
         out["verify_validity_floor_hz"] = summed_response.validity_floor_hz
 
     tracking = getattr(analysis, "verify_tracking", None)

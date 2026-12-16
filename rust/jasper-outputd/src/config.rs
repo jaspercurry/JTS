@@ -5,17 +5,26 @@
 //! Configuration for the outputd daemon.
 
 use anyhow::{Context, Result};
-use jasper_env::{env_f32, env_i64, env_str, env_u32_positive_or_bail, env_u64};
-use jasper_tts_protocol::{flush::DEFAULT_MAX_PENDING_FRAMES, loudness::AssistantLoudnessConfig};
+use jasper_env::{env_f32, env_str, env_switch, env_u32_positive_or_bail};
 
 use crate::dac_content::ChannelPick;
-use crate::types::{SampleFormat, SAMPLE_RATE};
+use crate::types::SampleFormat;
+use jasper_pcm::SAMPLE_RATE;
 
-pub const DEFAULT_PERIOD_FRAMES: u32 = 1024;
 pub const DEFAULT_DAC_BUFFER_FRAMES: u32 = 3072;
-pub const DEFAULT_CHIP_REF_SAMPLE_RATE: u32 = 16_000;
-pub const DEFAULT_CHIP_REF_PERIOD_FRAMES: u32 = 128;
-pub const DEFAULT_CHIP_REF_BUFFER_FRAMES: u32 = 256;
+/// The fake (parked) backend's period: 21.3 ms at 48 kHz, so an idle parked box
+/// wakes 47 times a second rather than 375.
+pub const FAKE_PERIOD_FRAMES: u32 = 1024;
+/// The XVF3800 chip-AEC reference geometry: one product profile, mirrored by
+/// `jasper.mics.xvf3800.CHIP_AEC_REFERENCE_*`, which `jasper-aec-init` checks
+/// against STATUS.
+pub const CHIP_REF_SAMPLE_RATE: u32 = 16_000;
+pub const CHIP_REF_PERIOD_FRAMES: u32 = 128;
+pub const CHIP_REF_BUFFER_FRAMES: u32 = 256;
+// PANIC-AUDITED: compile-time; exact decimation.
+const _: () = assert!(SAMPLE_RATE % CHIP_REF_SAMPLE_RATE == 0);
+// PANIC-AUDITED: compile-time; two-period ALSA jitter margin.
+const _: () = assert!(CHIP_REF_BUFFER_FRAMES >= 2 * CHIP_REF_PERIOD_FRAMES);
 pub const DEFAULT_DUAL_MAX_DELAY_DELTA_FRAMES: i64 = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,13 +62,13 @@ pub enum ContentBridgeMode {
 
 /// The CENTRAL ring's file; only meaningful when
 /// `content_bridge_mode == ShmRing`. Neither of the ring's other two geometry
-/// axes is an env: the slot is always outputd's `period_frames`, and the depth
+/// axes is an env: the slot is `jasper_ring::RING_SLOT_FRAMES`, and the depth
 /// is `jasper_ring::RING_SLOTS`, the same compile-time constant the ioplug's
 /// conf.d block is rendered from — one less drift axis each.
 pub const DEFAULT_SHM_RING_PATH: &str = "/dev/shm/jts-ring/content.ring";
 /// The ACTIVE ring's file — a roleful (crossover) box's POST-crossover
 /// per-driver hop, distinct from `DEFAULT_SHM_RING_PATH`'s full-range stereo
-/// program. Mirrored by `jasper.dsp_control.fanin_coupling.DEFAULT_OUTPUTD_ACTIVE_RING_PATH`
+/// program. Mirrored by `jasper.fanin.coupling.DEFAULT_OUTPUTD_ACTIVE_RING_PATH`
 /// and by `pcm.jts_ring_active_playback`'s `path` in the ring conf.d; the three
 /// literals are pinned equal by `tests/test_ring_active_endpoint.py`.
 ///
@@ -72,7 +81,7 @@ pub const DEFAULT_ACTIVE_SHM_RING_PATH: &str = "/dev/shm/jts-ring/active-content
 ///
 /// Deliberately not a third `*_SHM_RING_PATH` env: this path is never operator
 /// input, so `JASPER_OUTPUTD_DAC_CONTENT_LANE` is a bare arm/disarm marker.
-/// Mirrored by `jasper.multiroom.dac_content_ring.DAC_CONTENT_RING_FILE` and by
+/// Mirrored by `jasper.route.dac_content_ring.DAC_CONTENT_RING_FILE` and by
 /// `pcm.jts_ring_dac_content`'s `path` in
 /// `deploy/alsa/conf.d/63-jts-ring-dac-content.conf`; the three literals are
 /// pinned equal by `tests/test_dac_content_ring_platform.py`.
@@ -83,19 +92,8 @@ pub const DEFAULT_DAC_CONTENT_RING_PATH: &str = "/dev/shm/jts-ring/dac-content.r
 /// writer's block spells the same number. 16 x 128 frames = 43 ms at 48 kHz.
 pub const DAC_CONTENT_RING_SLOTS: u32 = 16;
 
-/// Frames per slot on that ring — the box's ring slot, Python twin
-/// `jasper.dsp_control.fanin_coupling.RING_SLOT_FRAMES` (#3656). The slot IS the reader's
-/// period, which is what lets outputd consume a whole DAC period per DAC period
-/// and never hold a partial slot; every DAC profile declaring a latency floor
-/// runs outputd here. A box whose `period_frames` is not this value — no
-/// recognized DAC, or an operator override — cannot serve any ring,
-/// and `Config::from_env` refuses to arm it rather than creating a ring the
-/// writer's ioplug can never open. Read from `jasper_ring`, which owns the ring
-/// geometry, rather than spelled again here.
-pub const DAC_CONTENT_RING_PERIOD_FRAMES: u32 = jasper_ring::RING_SLOT_FRAMES;
-
 /// Versioned last-achieved assistant loudness for the bonded-member post-DSP
-/// mix. A separate file from fan-in's (`JASPER_FANIN_ASSISTANT_REFERENCE_PATH`)
+/// mix. A separate file from fan-in's (its `ASSISTANT_REFERENCE_PATH`)
 /// so a box that flips between solo and bonded never cross-contaminates the two
 /// engines' learned quiet-room offsets. Not operator input: no box states it,
 /// so it is a constant rather than an env knob.
@@ -156,7 +154,7 @@ pub struct Config {
     /// Unset or blank falls back to `S16_LE`, which now means a box that has
     /// not yet reconciled or whose probe could not run:
     /// `deploy/bin/jasper-audio-hardware-reconcile` emits this key on every
-    /// box, from `jasper.dsp_control.fanin_coupling.content_lane_format_for_coupling`, and
+    /// box, from `jasper.route.ring_wire.content_lane_format_for_coupling`, and
     /// answers the fixed `S32_LE` program wire.
     pub content_format: SampleFormat,
     pub dac_pcm: String,
@@ -190,12 +188,6 @@ pub struct Config {
     pub chip_ref_sample_rate: u32,
     pub chip_ref_period_frames: u32,
     pub chip_ref_buffer_frames: u32,
-    /// Observe-only label: the reconciler armed the chip-ref writer FOR DRIFT
-    /// MEASUREMENT on the software-AEC3 path, not for production chip-AEC. It
-    /// changes NO outputd behavior — the writer keys off `chip_ref_pcm` — and
-    /// only lets `/state` self-describe why the writer is running.
-    pub chip_ref_observe: bool,
-    pub chip_ref_tee_path: Option<String>,
     pub reference_udp_target: Option<String>,
     pub control_socket_path: Option<String>,
     /// Bonded-member return ring, armed by `jasper-grouping-reconcile`
@@ -223,12 +215,9 @@ pub struct Config {
     /// upstream of the reference publish (inv-A). `None` (default —
     /// solo, where fanin owns TTS) leaves the DAC loop byte-identical.
     pub tts_socket_path: Option<String>,
-    /// Pending-audio budget for the TTS lane (frames).
-    pub tts_max_pending_frames: u64,
     /// Program duck applied to CONTENT while voice requests it
-    /// (PROGRAM_DUCK_ON). Negative dB; mirrors fanin's knob + fallback.
+    /// (PROGRAM_DUCK_ON). Negative dB; the same `JASPER_DUCK_DB` fan-in reads.
     pub tts_program_duck_db: f32,
-    pub assistant_loudness: AssistantLoudnessConfig,
     /// Set by the reconciler on a 2-channel active-crossover sink — the one
     /// active case the bare `content_channels == 2` check cannot tell apart
     /// from a full-range stereo L/R sink. The real invariant for outputd's
@@ -255,29 +244,26 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Result<Self> {
         let backend = parse_backend()?;
-        let sample_rate = parse_sample_rate()?;
+        let sample_rate = SAMPLE_RATE;
         let sink_mode = parse_sink_mode()?;
-        let period_frames =
-            env_u32_positive_or_bail("JASPER_OUTPUTD_PERIOD_FRAMES", DEFAULT_PERIOD_FRAMES)?;
+        // Every content source is a ring and the ring's slot IS one DAC period,
+        // so outputd never holds a partial slot (ADR-0490). The fake backend
+        // attaches no ring and opens no DAC: its cadence only sets its wakeups.
+        let period_frames = match backend {
+            BackendMode::Alsa => jasper_ring::RING_SLOT_FRAMES,
+            BackendMode::Fake => FAKE_PERIOD_FRAMES,
+        };
         let dac_buffer_frames = env_u32_positive_or_bail(
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
             DEFAULT_DAC_BUFFER_FRAMES,
         )?;
         let (dac_content_ring, declared_content_bridge, content_bridge_mode) =
             parse_content_source()?;
-        let (chip_ref_buffer_frames, chip_ref_sample_rate, chip_ref_period_frames) =
-            parse_chip_ref_geometry(sample_rate)?;
         validate_buffer(
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
             dac_buffer_frames,
-            period_frames,
-            "JASPER_OUTPUTD_PERIOD_FRAMES",
-        )?;
-        validate_buffer(
-            "JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES",
-            chip_ref_buffer_frames,
-            chip_ref_period_frames,
-            "JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES",
+            jasper_ring::RING_SLOT_FRAMES,
+            "RING_SLOT_FRAMES",
         )?;
 
         let default_dac_pcm = match sink_mode {
@@ -291,7 +277,8 @@ impl Config {
             parse_composite_dac(sink_mode)?;
         let (dac_content_trim_db, dac_content_channel) =
             parse_dac_content(&dac_content_ring, &declared_content_bridge, sink_mode)?;
-        let (tts_socket_path, tts_max_pending_frames, tts_program_duck_db) = parse_tts()?;
+        let tts_socket_path = env_optional("JASPER_OUTPUTD_TTS_SOCKET");
+        let tts_program_duck_db = jasper_tts_protocol::program_duck_db_from_env()?;
         let (active_lane, ring_active_endpoint, ring_active_ok) = parse_active_lane(sink_mode)?;
         validate_stereo_lanes(
             sink_mode,
@@ -302,12 +289,6 @@ impl Config {
             &tts_socket_path,
             &dac_content_ring,
         )?;
-        validate_ring_period(
-            backend,
-            &dac_content_ring,
-            content_bridge_mode,
-            period_frames,
-        )?;
         let shm_ring = parse_shm_ring(
             content_bridge_mode,
             ring_active_ok,
@@ -315,7 +296,7 @@ impl Config {
             active_lane,
             sink_mode,
         )?;
-        let config = Self {
+        Ok(Self {
             backend,
             sink_mode,
             content_channels,
@@ -331,27 +312,19 @@ impl Config {
             content_bridge_mode,
             shm_ring,
             chip_ref_pcm: env_optional("JASPER_OUTPUTD_CHIP_REF_PCM"),
-            chip_ref_sample_rate,
-            chip_ref_period_frames,
-            chip_ref_buffer_frames,
-            chip_ref_observe: env_bool("JASPER_OUTPUTD_CHIP_REF_OBSERVE", false)?,
-            chip_ref_tee_path: env_optional("JASPER_OUTPUTD_CHIP_REF_TEE_PATH"),
+            chip_ref_sample_rate: CHIP_REF_SAMPLE_RATE,
+            chip_ref_period_frames: CHIP_REF_PERIOD_FRAMES,
+            chip_ref_buffer_frames: CHIP_REF_BUFFER_FRAMES,
             reference_udp_target: env_optional("JASPER_OUTPUTD_REFERENCE_UDP_TARGET"),
             control_socket_path: env_optional("JASPER_OUTPUTD_CONTROL_SOCKET"),
             dac_content_ring,
             dac_content_channel,
             dac_content_trim_db,
             tts_socket_path,
-            tts_max_pending_frames,
             tts_program_duck_db,
-            assistant_loudness: AssistantLoudnessConfig::from_env()?,
             active_lane,
             ring_active_endpoint,
-        };
-        if config.chip_ref_tee_path.is_some() && config.chip_ref_pcm.is_none() {
-            anyhow::bail!("JASPER_OUTPUTD_CHIP_REF_TEE_PATH requires JASPER_OUTPUTD_CHIP_REF_PCM");
-        }
-        Ok(config)
+        })
     }
 }
 
@@ -373,18 +346,6 @@ fn parse_backend() -> Result<BackendMode> {
     Ok(backend)
 }
 
-fn parse_sample_rate() -> Result<u32> {
-    let sample_rate = env_u32_positive_or_bail("JASPER_OUTPUTD_SAMPLE_RATE", SAMPLE_RATE)?;
-    if sample_rate != SAMPLE_RATE {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_SAMPLE_RATE={} is unsupported; outputd core is fixed at {} Hz",
-            sample_rate,
-            SAMPLE_RATE
-        );
-    }
-    Ok(sample_rate)
-}
-
 fn parse_sink_mode() -> Result<SinkMode> {
     let sink_mode = match env_str("JASPER_OUTPUTD_SINK", "single_alsa")
         .trim()
@@ -404,7 +365,7 @@ fn parse_sink_mode() -> Result<SinkMode> {
 }
 
 fn parse_content_source() -> Result<(Option<String>, Option<String>, ContentBridgeMode)> {
-    let dac_content_ring = env_bool("JASPER_OUTPUTD_DAC_CONTENT_LANE", false)?
+    let dac_content_ring = env_switch("JASPER_OUTPUTD_DAC_CONTENT_LANE", false)?
         .then(|| DEFAULT_DAC_CONTENT_RING_PATH.to_string());
     let declared_content_bridge = env_optional("JASPER_OUTPUTD_CONTENT_BRIDGE");
     let raw_content_bridge = env_str("JASPER_OUTPUTD_CONTENT_BRIDGE", "shm_ring")
@@ -429,33 +390,6 @@ fn parse_content_source() -> Result<(Option<String>, Option<String>, ContentBrid
         dac_content_ring,
         declared_content_bridge,
         content_bridge_mode,
-    ))
-}
-
-fn parse_chip_ref_geometry(sample_rate: u32) -> Result<(u32, u32, u32)> {
-    let chip_ref_buffer_frames = env_u32_positive_or_bail(
-        "JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES",
-        DEFAULT_CHIP_REF_BUFFER_FRAMES,
-    )?;
-    let chip_ref_sample_rate = env_u32_positive_or_bail(
-        "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE",
-        DEFAULT_CHIP_REF_SAMPLE_RATE,
-    )?;
-    let chip_ref_period_frames = env_u32_positive_or_bail(
-        "JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES",
-        DEFAULT_CHIP_REF_PERIOD_FRAMES,
-    )?;
-    if sample_rate % chip_ref_sample_rate != 0 {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE={} must divide JASPER_OUTPUTD_SAMPLE_RATE={} for exact chip-reference downsampling",
-            chip_ref_sample_rate,
-            sample_rate
-        );
-    }
-    Ok((
-        chip_ref_buffer_frames,
-        chip_ref_sample_rate,
-        chip_ref_period_frames,
     ))
 }
 
@@ -528,17 +462,11 @@ fn parse_composite_dac(sink_mode: SinkMode) -> Result<(Option<String>, Option<St
             "JASPER_OUTPUTD_SINK=composite requires distinct JASPER_OUTPUTD_DUAL_DAC_A_PCM and JASPER_OUTPUTD_DUAL_DAC_B_PCM"
         );
     }
-    let dual_max_delay_delta_frames = env_i64(
-        "JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES",
+    Ok((
+        dual_dac_a_pcm,
+        dual_dac_b_pcm,
         DEFAULT_DUAL_MAX_DELAY_DELTA_FRAMES,
-    )?;
-    if dual_max_delay_delta_frames < 0 {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES={} must be >= 0",
-            dual_max_delay_delta_frames
-        );
-    }
-    Ok((dual_dac_a_pcm, dual_dac_b_pcm, dual_max_delay_delta_frames))
+    ))
 }
 
 fn parse_dac_content(
@@ -589,30 +517,10 @@ fn parse_dac_content(
     Ok((dac_content_trim_db, dac_content_channel))
 }
 
-fn parse_tts() -> Result<(Option<String>, u64, f32)> {
-    let tts_socket_path = env_optional("JASPER_OUTPUTD_TTS_SOCKET");
-    let tts_max_pending_frames = env_u64(
-        "JASPER_OUTPUTD_TTS_MAX_PENDING_FRAMES",
-        DEFAULT_MAX_PENDING_FRAMES,
-    )?;
-    let tts_program_duck_db = match std::env::var("JASPER_OUTPUTD_TTS_PROGRAM_DUCK_DB") {
-        Ok(s) if !s.trim().is_empty() => env_f32("JASPER_OUTPUTD_TTS_PROGRAM_DUCK_DB", -25.0)?,
-        _ => env_f32("JASPER_DUCK_DB", -25.0)?,
-    };
-    if tts_program_duck_db > 0.0 {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_TTS_PROGRAM_DUCK_DB={} must be <= 0 (a duck \
-             attenuates; positive gain on the program is never allowed)",
-            tts_program_duck_db
-        );
-    }
-    Ok((tts_socket_path, tts_max_pending_frames, tts_program_duck_db))
-}
-
 fn parse_active_lane(sink_mode: SinkMode) -> Result<(bool, bool, bool)> {
-    let active_lane = env_bool("JASPER_OUTPUTD_ACTIVE_LANE", false)?;
+    let active_lane = env_switch("JASPER_OUTPUTD_ACTIVE_LANE", false)?;
 
-    let ring_active_endpoint = env_bool("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", false)?;
+    let ring_active_endpoint = env_switch("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", false)?;
     if ring_active_endpoint && !active_lane {
         anyhow::bail!(
             "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT is set without \
@@ -683,32 +591,6 @@ fn validate_stereo_lanes(
              and JASPER_OUTPUTD_ACTIVE_LANE unset (the round-trip lane is a stereo \
              grouping-member path; on an active-crossover lane its ChannelPick would \
              send a full-range channel to the tweeter)"
-        );
-    }
-    Ok(())
-}
-
-fn validate_ring_period(
-    backend: BackendMode,
-    dac_content_ring: &Option<String>,
-    content_bridge_mode: ContentBridgeMode,
-    period_frames: u32,
-) -> Result<()> {
-    let ring_reader = if backend == BackendMode::Fake {
-        None
-    } else if dac_content_ring.is_some() {
-        Some("JASPER_OUTPUTD_DAC_CONTENT_LANE")
-    } else if content_bridge_mode == ContentBridgeMode::ShmRing {
-        Some("JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring")
-    } else {
-        None
-    };
-    if let Some(key) = ring_reader.filter(|_| period_frames != DAC_CONTENT_RING_PERIOD_FRAMES) {
-        anyhow::bail!(
-            "{key} requires JASPER_OUTPUTD_PERIOD_FRAMES={} (the ring's slot IS one \
-             DAC period, so outputd never holds a partial slot); this box declares {}",
-            DAC_CONTENT_RING_PERIOD_FRAMES,
-            period_frames
         );
     }
     Ok(())
@@ -796,21 +678,6 @@ fn env_optional_u16(name: &str, lo: u16, hi: u16) -> Result<Option<u16>> {
     }
 }
 
-fn env_bool(name: &str, default: bool) -> Result<bool> {
-    match std::env::var(name) {
-        Ok(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" | "on" => Ok(true),
-            "0" | "false" | "no" | "off" | "" => Ok(false),
-            other => anyhow::bail!(
-                "{} must be one of 1, true, yes, on, 0, false, no, off (or empty); got {:?}",
-                name,
-                other
-            ),
-        },
-        Err(_) => Ok(default),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -833,9 +700,8 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // JASPER_DUCK_DB is the one non-prefixed var from_env reads (the
-        // shared duck fallback) — scrub it too, or an ambient value from a
-        // sourced jasper.env flakes the default-asserting tests. Mirrors
-        // fanin's twin harness, which lists it for the same reason.
+        // shared duck depth) — scrub it too, or an ambient value from a
+        // sourced jasper.env flakes the default-asserting tests.
         let snapshot: Vec<(String, String)> = std::env::vars()
             .filter(|(k, _)| {
                 k.starts_with("JASPER_OUTPUTD_")
@@ -846,13 +712,6 @@ mod tests {
         for (k, _) in &snapshot {
             std::env::remove_var(k);
         }
-        // Every shipped box declares the ring slot as its period (the only
-        // period any ring-ended bridge can arm); a row may unset it to test
-        // the packaged default.
-        std::env::set_var(
-            "JASPER_OUTPUTD_PERIOD_FRAMES",
-            DAC_CONTENT_RING_PERIOD_FRAMES.to_string(),
-        );
         for (k, v) in vars {
             match v {
                 Some(val) => std::env::set_var(k, val),
@@ -881,15 +740,13 @@ mod tests {
             assert!(cfg.dual_dac_a_pcm.is_none());
             assert!(cfg.dual_dac_b_pcm.is_none());
             assert_eq!(cfg.sample_rate, SAMPLE_RATE);
-            assert_eq!(cfg.period_frames, DAC_CONTENT_RING_PERIOD_FRAMES);
+            assert_eq!(cfg.period_frames, FAKE_PERIOD_FRAMES);
             assert_eq!(cfg.dac_buffer_frames, DEFAULT_DAC_BUFFER_FRAMES);
             assert_eq!(cfg.content_bridge_mode, ContentBridgeMode::ShmRing);
-            assert_eq!(cfg.chip_ref_sample_rate, DEFAULT_CHIP_REF_SAMPLE_RATE);
-            assert_eq!(cfg.chip_ref_period_frames, DEFAULT_CHIP_REF_PERIOD_FRAMES);
-            assert_eq!(cfg.chip_ref_buffer_frames, DEFAULT_CHIP_REF_BUFFER_FRAMES);
+            assert_eq!(cfg.chip_ref_sample_rate, CHIP_REF_SAMPLE_RATE);
+            assert_eq!(cfg.chip_ref_period_frames, CHIP_REF_PERIOD_FRAMES);
+            assert_eq!(cfg.chip_ref_buffer_frames, CHIP_REF_BUFFER_FRAMES);
             assert!(cfg.chip_ref_pcm.is_none());
-            assert!(!cfg.chip_ref_observe);
-            assert!(cfg.chip_ref_tee_path.is_none());
             assert!(cfg.reference_udp_target.is_none());
             assert!(cfg.control_socket_path.is_none());
             // The solo contract: the round-trip lane is off.
@@ -933,23 +790,15 @@ mod tests {
         }
     }
 
-    /// The ring arm inherits the lane's shape guards, and adds the slot one.
+    /// The ring arm inherits the lane's shape guards.
     ///
     /// Each row is a config a bonded member could plausibly be given and must
     /// NOT start on: the pick would reach a crossover, a second content-source
-    /// vocabulary is declared beside the marker, the sink is not one this lane
-    /// can drive, or the slot is not one DAC period.
+    /// vocabulary is declared beside the marker, or the sink is not one this
+    /// lane can drive.
     #[test]
     fn the_ring_arm_refuses_every_shape_it_cannot_serve() {
-        let cases: [EnvCase; 5] = [
-            (
-                "central ring at the packaged default period: the writer could never open it",
-                &[
-                    ("JASPER_OUTPUTD_BACKEND", Some("alsa")),
-                    ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
-                    ("JASPER_OUTPUTD_PERIOD_FRAMES", None),
-                ],
-            ),
+        let cases: [EnvCase; 3] = [
             (
                 "active-crossover lane: the pick would reach the tweeter",
                 &[
@@ -975,14 +824,6 @@ mod tests {
                     ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
                 ],
             ),
-            (
-                "period is not the ring's slot: the writer could never open it",
-                &[
-                    ("JASPER_OUTPUTD_BACKEND", Some("alsa")),
-                    ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
-                    ("JASPER_OUTPUTD_PERIOD_FRAMES", Some("512")),
-                ],
-            ),
         ];
         for (label, vars) in cases {
             with_env(vars, || {
@@ -992,13 +833,6 @@ mod tests {
                 );
             });
         }
-        // The reconciler's no-DAC state: backend fake with the period unset.
-        // Nothing attaches a ring there, so the slot guard must not park it.
-        with_env(&[("JASPER_OUTPUTD_PERIOD_FRAMES", None)], || {
-            let cfg = Config::from_env().unwrap();
-            assert_eq!(cfg.backend, BackendMode::Fake);
-            assert_eq!(cfg.period_frames, DEFAULT_PERIOD_FRAMES);
-        });
     }
 
     #[test]
@@ -1311,14 +1145,6 @@ mod tests {
                     "JASPER_OUTPUTD_CHIP_REF_PCM",
                     Some("plughw:CARD=Array,DEV=0"),
                 ),
-                ("JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE", Some("16000")),
-                ("JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES", Some("320")),
-                ("JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES", Some("1280")),
-                ("JASPER_OUTPUTD_CHIP_REF_OBSERVE", Some("1")),
-                (
-                    "JASPER_OUTPUTD_CHIP_REF_TEE_PATH",
-                    Some("/tmp/outputd-chip-ref.s16le"),
-                ),
                 (
                     "JASPER_OUTPUTD_REFERENCE_UDP_TARGET",
                     Some("127.0.0.1:9891"),
@@ -1327,54 +1153,23 @@ mod tests {
             || {
                 let cfg = Config::from_env().unwrap();
                 assert_eq!(cfg.backend, BackendMode::Alsa);
+                assert_eq!(cfg.period_frames, jasper_ring::RING_SLOT_FRAMES);
                 assert_eq!(
                     cfg.control_socket_path.as_deref(),
                     Some("/run/jasper-outputd/control.sock")
                 );
                 assert_eq!(cfg.chip_ref_pcm.as_deref(), Some("plughw:CARD=Array,DEV=0"));
-                assert_eq!(cfg.chip_ref_sample_rate, 16_000);
-                assert_eq!(cfg.chip_ref_period_frames, 320);
-                assert_eq!(cfg.chip_ref_buffer_frames, 1280);
-                assert!(cfg.chip_ref_observe);
-                assert_eq!(
-                    cfg.chip_ref_tee_path.as_deref(),
-                    Some("/tmp/outputd-chip-ref.s16le")
-                );
                 assert_eq!(cfg.reference_udp_target.as_deref(), Some("127.0.0.1:9891"));
             },
         );
     }
 
     #[test]
-    fn chip_ref_tee_requires_chip_ref_pcm() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_CHIP_REF_PCM", None),
-                (
-                    "JASPER_OUTPUTD_CHIP_REF_TEE_PATH",
-                    Some("/tmp/outputd-chip-ref.s16le"),
-                ),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("JASPER_OUTPUTD_CHIP_REF_TEE_PATH"), "{err}");
-                assert!(err.contains("JASPER_OUTPUTD_CHIP_REF_PCM"), "{err}");
-            },
-        );
-    }
-
-    #[test]
     fn rejects_buffers_smaller_than_two_periods() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_PERIOD_FRAMES", Some("1024")),
-                ("JASPER_OUTPUTD_DAC_BUFFER_FRAMES", Some("1024")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err();
-                assert!(err.to_string().contains("JASPER_OUTPUTD_DAC_BUFFER_FRAMES"));
-            },
-        );
+        with_env(&[("JASPER_OUTPUTD_DAC_BUFFER_FRAMES", Some("128"))], || {
+            let err = Config::from_env().unwrap_err();
+            assert!(err.to_string().contains("JASPER_OUTPUTD_DAC_BUFFER_FRAMES"));
+        });
     }
 
     #[test]
@@ -1386,32 +1181,15 @@ mod tests {
     }
 
     #[test]
-    fn boolean_markers_take_one_vocabulary_and_park_on_anything_else() {
-        // Each marker picks a lane, so an unknown value parks the unit instead
+    fn an_unknown_lane_marker_word_parks_the_unit() {
+        // Each marker picks a lane, so an unknown word parks the unit instead
         // of reading as "off" and silently running the other lane.
-        for (raw, want) in [
-            ("1", true),
-            (" TRUE ", true),
-            ("yes", true),
-            ("On", true),
-            ("0", false),
-            ("false", false),
-            ("no", false),
-            ("OFF", false),
-            ("", false),
-        ] {
-            with_env(&[("JASPER_OUTPUTD_CHIP_REF_OBSERVE", Some(raw))], || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.chip_ref_observe, want, "{raw:?}");
-            });
-        }
         for key in [
             "JASPER_OUTPUTD_DAC_CONTENT_LANE",
             "JASPER_OUTPUTD_ACTIVE_LANE",
             "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT",
-            "JASPER_OUTPUTD_CHIP_REF_OBSERVE",
         ] {
-            for bad in ["enabled", "2"] {
+            for bad in ["maybe", "2"] {
                 with_env(&[(key, Some(bad))], || {
                     let err = Config::from_env().unwrap_err().to_string();
                     assert!(err.contains(key) && err.contains(bad), "{err}");
@@ -1575,7 +1353,7 @@ mod tests {
         // enum does, not because a content hop can be read at that width.
         // Neither transport can — `alsa_backend`'s ingest refuses it
         // park-class, `shm_ring_source` refuses it at the same exit code — and
-        // no writer can emit it (`jasper.dsp_control.fanin_coupling` answers only S16_LE or
+        // no writer can emit it (`jasper.fanin.coupling` answers only S16_LE or
         // S32_LE). The parse and the refusals are separate layers on purpose.
         for (raw, want) in [
             ("S16_LE", SampleFormat::S16Le),
@@ -1760,24 +1538,6 @@ mod tests {
     }
 
     #[test]
-    fn dual_apple_sink_rejects_negative_delay_delta_budget() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("composite")),
-                ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES", Some("-1")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err();
-                assert!(err
-                    .to_string()
-                    .contains("JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES"));
-            },
-        );
-    }
-
-    #[test]
     fn every_retired_bridge_spelling_parks_and_names_the_key() {
         // A box migrating with a persisted value from either retired route —
         // the snd-aloop `direct` family or the deleted `rate_match` bridge —
@@ -1836,7 +1596,6 @@ mod tests {
         with_env(&[], || {
             let cfg = Config::from_env().unwrap();
             assert!(cfg.tts_socket_path.is_none()); // solo: fanin owns TTS
-            assert_eq!(cfg.tts_max_pending_frames, DEFAULT_MAX_PENDING_FRAMES);
             assert_eq!(cfg.tts_program_duck_db, -25.0);
         });
         with_env(
@@ -1845,8 +1604,7 @@ mod tests {
                     "JASPER_OUTPUTD_TTS_SOCKET",
                     Some("/run/jasper-outputd/tts.sock"),
                 ),
-                ("JASPER_OUTPUTD_TTS_MAX_PENDING_FRAMES", Some("48000")),
-                ("JASPER_OUTPUTD_TTS_PROGRAM_DUCK_DB", Some("-18.5")),
+                ("JASPER_DUCK_DB", Some("-18.5")),
             ],
             || {
                 let cfg = Config::from_env().unwrap();
@@ -1854,7 +1612,6 @@ mod tests {
                     cfg.tts_socket_path.as_deref(),
                     Some("/run/jasper-outputd/tts.sock")
                 );
-                assert_eq!(cfg.tts_max_pending_frames, 48_000);
                 assert_eq!(cfg.tts_program_duck_db, -18.5);
             },
         );
@@ -1894,24 +1651,10 @@ mod tests {
     fn rejects_positive_program_duck() {
         // Hearing safety: a duck ATTENUATES; positive program gain is
         // never allowed, fail loud.
-        with_env(
-            &[("JASPER_OUTPUTD_TTS_PROGRAM_DUCK_DB", Some("3.0"))],
-            || {
-                let err = Config::from_env().unwrap_err();
-                assert!(err.to_string().contains("must be <= 0"));
-            },
-        );
-    }
-
-    #[test]
-    fn rejects_chip_ref_sample_rate_that_does_not_divide_core_rate() {
-        with_env(
-            &[("JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE", Some("22050"))],
-            || {
-                let err = Config::from_env().unwrap_err();
-                assert!(err.to_string().contains("must divide"));
-            },
-        );
+        with_env(&[("JASPER_DUCK_DB", Some("3.0"))], || {
+            let err = Config::from_env().unwrap_err();
+            assert!(err.to_string().contains("must be <= 0"));
+        });
     }
 
     #[test]

@@ -4,11 +4,18 @@
 
 from __future__ import annotations
 
-from jasper.runtime import audio_validation
-from jasper.audio_resources import audio_validation_artifacts as artifacts
-from jasper.audio_control import audio_validation_hardware_checks
-from jasper.runtime_config.audio_profile_state import MicProbe
-from jasper.audio_routes.audio_validation_route import route_live_state_issues
+import time
+from datetime import datetime, timezone
+
+import pytest
+
+from jasper.audio_validation import live as audio_validation
+from jasper.audio_validation import artifacts
+from jasper.aec.bridge_telemetry import BRIDGE_STATS_STALE_SEC
+from jasper.audio_validation import hardware_checks as audio_validation_hardware_checks
+from jasper.audio_validation.readiness import _bridge_stats_check
+from jasper.aec.audio_profile_state import MicProbe
+from jasper.audio_validation.route import route_live_state_issues
 from tests.audio_validation_fixtures import (
     _active_chip_inputs,
     _bridge_sample,
@@ -212,7 +219,6 @@ def test_chip_aec_readiness_snapshot_uses_schema_helper_and_passes():
     assert artifact.checks["runtime_profile"]["status"] == "pass"
     assert artifact.checks["runtime_env"]["observed"]["aec_device"] == "Array"
     assert artifact.checks["mic_detected"]["observed"]["alsa_card_name"] == "Array"
-    assert artifact.checks["dac_support"]["status"] == "pass"
     assert artifact.checks["dac_reference"]["status"] == "pass"
     assert artifact.checks["wake_legs"]["status"] == "pass"
     # The readiness recommendation stays gated behind an explicit hardware
@@ -244,25 +250,6 @@ def test_chip_aec_readiness_mic_detected_fails_for_unvalidated_beam_plan():
     assert artifact.checks["mic_detected"]["status"] == "fail"
 
 
-def test_chip_aec_readiness_accepts_explicit_extra_wake_beams():
-    inputs = _active_chip_inputs()
-    inputs["system_env"] = {
-        **inputs["system_env"],
-        "JASPER_MIC_DEVICE_CHIP_AEC_150": "udp:9887",
-        "JASPER_MIC_DEVICE_CHIP_AEC_210": "udp:9888",
-    }
-    inputs["voice_wake_legs"] = {"on", "chip_aec_150", "chip_aec_210"}
-
-    artifact = audio_validation.build_chip_aec_readiness_artifact(**inputs)
-
-    assert artifact.checks["wake_legs"]["status"] == "pass"
-    assert artifact.checks["wake_legs"]["expected"] == [
-        "chip_aec_150",
-        "chip_aec_210",
-        "on",
-    ]
-
-
 def test_chip_aec_readiness_fails_unexpected_extra_wake_beams():
     inputs = _active_chip_inputs()
     inputs["voice_wake_legs"] = {"on", "chip_aec_150"}
@@ -273,50 +260,12 @@ def test_chip_aec_readiness_fails_unexpected_extra_wake_beams():
     assert artifact.checks["wake_legs"]["expected"] == ["on"]
 
 
-def test_chip_aec_readiness_requires_calibrated_output_dac():
-    inputs = _active_chip_inputs()
-    inputs["system_env"] = {
-        **inputs["system_env"],
-        "JASPER_AUDIO_DAC_ID": "innomaker_hifi_amp_pro",
-        "JASPER_AUDIO_DAC_CARD": "sndrpimerusamp",
-    }
-
-    artifact = audio_validation.build_chip_aec_readiness_artifact(**inputs)
-
-    assert artifact.status == "fail"
-    assert artifact.dac_id == "innomaker_hifi_amp_pro"
-    assert artifact.checks["dac_support"]["status"] == "fail"
-    assert artifact.checks["dac_support"]["observed"]["status"] == "needs_calibration"
-    # The record cannot contradict the verdict beside it: this check asks about
-    # production approval, which an uncodified DAC fails even though ADR-0101
-    # still lets an explicit testing request arm it.
-    assert artifact.checks["dac_support"]["observed"]["permitted"] is False
-    assert "needs per-profile chip-AEC" in artifact.checks["dac_support"]["summary"]
-    assert artifact.recommendation == "calibrate_output_dac_before_chip_aec"
-
-
-def test_chip_aec_readiness_treats_dac8x_as_approved_gate():
-    inputs = _active_chip_inputs()
-    inputs["system_env"] = {
-        **inputs["system_env"],
-        "JASPER_AUDIO_DAC_ID": "hifiberry_dac8x",
-        "JASPER_AUDIO_DAC_CARD": "sndrpihifiberry",
-    }
-
-    artifact = audio_validation.build_chip_aec_readiness_artifact(**inputs)
-
-    assert artifact.checks["dac_support"]["status"] == "pass"
-    assert artifact.checks["dac_support"]["observed"]["status"] == "approved"
-
-
 def test_chip_aec_readiness_names_stale_saved_aec_card():
     inputs = _active_chip_inputs()
     inputs["system_env"] = {
         **inputs["system_env"],
         "JASPER_AEC_MIC_DEVICE": "L16K6Ch",
         "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-        "JASPER_MIC_DEVICE_CHIP_AEC_150": "",
-        "JASPER_MIC_DEVICE_CHIP_AEC_210": "",
     }
     inputs["service_states"] = {
         **inputs["service_states"],
@@ -348,8 +297,6 @@ def test_chip_aec_readiness_requires_validated_mic_beam_plan():
     inputs["system_env"] = {
         **inputs["system_env"],
         "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-        "JASPER_MIC_DEVICE_CHIP_AEC_150": "",
-        "JASPER_MIC_DEVICE_CHIP_AEC_210": "",
         "JASPER_XVF_VARIANT": "xvf3800_flex_linear_6ch",
         "JASPER_XVF_GEOMETRY": "linear",
         "JASPER_XVF_CHIP_BEAM_PLAN": "",
@@ -585,3 +532,48 @@ def test_chip_aec_hardware_validation_gates_chip_poll_until_ref_health_passes():
         artifact.recommendation
         == "review_outputd_reference_health_before_chip_validation"
     )
+
+
+@pytest.mark.parametrize("sys_delay", [-37, 12, 200])
+def test_chip_readback_passes_for_any_commissioned_sys_delay(sys_delay):
+    check = audio_validation_hardware_checks._chip_profile_readback_check(
+        _chip_readback(sys_delay), skipped=False
+    )
+    assert check["status"] == "pass"
+
+
+@pytest.mark.parametrize("broken", ["wrong", "missing"])
+def test_chip_readback_fails_when_a_fixed_parameter_is_wrong_or_missing(broken):
+    readback = _chip_readback(-37)
+    if broken == "wrong":
+        readback["AEC_FIXEDBEAMSGATING"] = [0]
+    else:
+        del readback["AEC_FIXEDBEAMSGATING"]
+    check = audio_validation_hardware_checks._chip_profile_readback_check(
+        readback, skipped=False
+    )
+    assert check["status"] == "fail"
+    assert list(check["observed"]["mismatches"]) == ["AEC_FIXEDBEAMSGATING"]
+
+
+@pytest.mark.parametrize(
+    ("stamp_offset_sec", "status", "age_seconds"),
+    [
+        (-1.0, "pass", 1.0),
+        (-(BRIDGE_STATS_STALE_SEC + 1), "warn", BRIDGE_STATS_STALE_SEC + 1),
+        (2.0, "pass", 0.0),
+    ],
+    ids=["fresh", "stale", "sampled-after-now"],
+)
+def test_bridge_counters_judges_the_sample_at_now(stamp_offset_sec, status, age_seconds):
+    stats = {
+        "reference_input": {
+            "snapshot_monotonic_ms": (time.monotonic() + stamp_offset_sec) * 1000,
+        },
+        "counters": {"frames_processed": 1, "ref_starved_frames": 0},
+    }
+
+    check = _bridge_stats_check(stats, datetime.now(timezone.utc))
+
+    assert check["status"] == status
+    assert check["observed"]["age_seconds"] == pytest.approx(age_seconds, abs=0.05)

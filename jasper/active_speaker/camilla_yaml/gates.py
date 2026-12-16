@@ -10,7 +10,7 @@ from typing import Any, Collection, Mapping
 import yaml
 
 from jasper.platform.log_event import log_event
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 
 from ..camilla_names import (
     STARTUP_MUTE_GAIN_DB,
@@ -37,8 +37,7 @@ from .topology import _channels_for_role
 #: ``result=`` slug of the L0 emit gate's below-declared-floor refusal
 #: (:func:`_assert_tweeter_crossover_honours_declared_floor`). The
 #: machine-readable half of a hearing-safety refusal: the operator sentence may
-#: be reworded, this may not. Sibling of the startup gate's
-#: ``tweeter_crossover_below_declared_protection_floor`` blocker code.
+#: be reworded, this may not.
 EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR = (
     "blocked_tweeter_crossover_below_declared_floor"
 )
@@ -57,16 +56,14 @@ def _assert_tweeter_crossover_honours_declared_floor(
     Both compared numbers come from their owners and are never re-derived here
     (``strictest_crossover_highpass_hz``, ``declared_protection_floor_hz``, and
     the shared ``protection_highpass_floor_satisfied`` rule), so this gate
-    cannot drift from the protective-high-pass clamp, the staged metadata, or
-    the load gate.
+    cannot drift from the protective-high-pass clamp or the apply path's
+    re-check (``crossover_declaration.assert_crossover_honours_declared_floor``).
 
-    Two layers, deliberately: ``path_safety._tweeter_protection_floor_verdict``
-    refuses the same condition at commission-load, over a graph already on disk;
-    this runs inside the household-facing emitters before any YAML is built, so
-    a routine apply cannot write a below-floor crossover at all. Neither
-    subsumes the other. The commissioning-flow emitters are deliberately NOT
-    gated — refusing there would replace the load gate's actionable refusal with
-    a bare emit-time exception, and leave that gate untestable.
+    This runs inside the household-facing emitters before any YAML is built, so
+    a routine apply cannot write a below-floor crossover at all. The
+    commissioning emitter and the all-muted startup anchor are deliberately NOT
+    gated: the anchor plays nothing, and the clamp still raises its protective
+    high-pass to the declared floor.
 
     Boundary semantics are the shared predicate's: *at* the floor is legal
     (``>=``), below it is refused, a declared floor with no readable crossover
@@ -202,8 +199,7 @@ def _assert_parked_outputs_muted(yaml_text: str, output_count: int) -> None:
 
 
 # --- channel-routed program graph ---------------------------------------- #
-# The v2 crossover measurement flow plays ONE continuous 2-channel program WAV
-# (docs/historical/crossover-measurement-productization-design.md §5.4):
+# The v2 crossover measurement flow plays ONE continuous 2-channel program WAV:
 # program capture ch0 carries the woofer stimulus, ch1 the tweeter stimulus,
 # sequenced in the WAV so the CamillaDSP graph stays static (no reload
 # mid-program). This graph

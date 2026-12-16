@@ -1,0 +1,966 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Ring readiness: what this box can be proved to declare about the ring.
+
+Read-only. :mod:`jasper.route.coupling` composes these answers and is the single
+writer of the keys they read; the dependency is one-way. Every gate answers
+``(ok, detail)`` and fails closed, never to a fallback (ADR-0100). Heavy trees
+stay lazy because ``jasper.route.plan`` reaches this module at import time
+(ADR-0226).
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from jasper.fanin import coupling as fanin_coupling
+from jasper.route import ring_wire
+from jasper.route import ring_assets
+from jasper.fanin import ring_conf
+from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
+from jasper.camilla.config_contract import (
+    devices_playback_is_pipe,
+    parse_camilla_devices_config,
+)
+from jasper.platform.env_file import env_value, read_value
+from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH, OUTPUTD_ENV_PATH
+from jasper.fanin.coupling import (
+    OUTPUTD_CONTENT_FORMAT_ENV_VAR,
+    OUTPUTD_DEFAULT_CONTENT_FORMAT,
+    RING_A_CHANNELS,
+    RING_ACTIVE_PLAYBACK_DEVICE,
+    RING_CAPTURE_DEVICE,
+    RING_PCM_DEVICES,
+    RING_SLOTS_ENV_VAR,
+    RING_WIRE_FORMAT_WIDE,
+)
+from jasper.grouping.snapfifo import SNAPFIFO
+from jasper.route.grouping_ring import (
+    GROUPING_RING_CHANNELS,
+    GROUPING_RING_FORMAT,
+    GROUPING_RING_PCM,
+)
+from jasper.platform.paths import crossover_statefile
+
+
+# A ring readiness gate returns (ok, detail) and fails CLOSED.
+RingGate = Callable[[], tuple[bool, str]]
+
+
+@dataclass(frozen=True)
+class EnvSnapshot:
+    path: Path
+    text: str
+
+
+@dataclass(frozen=True)
+class FaninRingSlotsResolution:
+    """Effective Ring-A slot resolution for the fan-in systemd env chain."""
+
+    value: int | None
+    source: str
+    raw: str | None
+    error: str = ""
+
+
+def read_snapshot(path: str | Path) -> EnvSnapshot:
+    env_path = Path(path)
+    try:
+        return EnvSnapshot(env_path, env_path.read_text(encoding="utf-8"))
+    except OSError:
+        return EnvSnapshot(env_path, "")
+
+
+# outputd's own declarations, from the reconciler-owned outputd.env. The FORMAT
+# key is the ring wire jasper-audio-hardware-reconcile writes on every pass. The
+# CHANNELS key is the DacProfile's active-lane width.
+#
+# BOTH keys DECLARE A DEFAULT when absent rather than being indeterminate, and
+# the defaults are the daemon's own (``config.rs``: an unset CONTENT_FORMAT
+# resolves ``SampleFormat::S16Le``, an unset ACTIVE_CHANNELS resolves 2 on a
+# single-ALSA sink). Reading an absent key as "unknown" would refuse the arm for
+# a wire the daemon has in fact declared.
+_OUTPUTD_ACTIVE_CHANNELS_ENV_VAR = "JASPER_OUTPUTD_ACTIVE_CHANNELS"
+_OUTPUTD_DEFAULT_CONTENT_CHANNELS = 2
+
+
+# Which ring a declaration is held to, on the CHANNELS axis. Named rather than
+# spelled as bare strings at each construction site: a typo'd literal would
+# silently fall through to whichever branch the comparison ends with.
+RING_A = "A"
+RING_B = "B"
+RING_ACTIVE = "ACTIVE"
+
+
+@dataclass(frozen=True)
+class RingWireDeclaration:
+    """One declaring end's statement of the ring wire, and where it was read.
+
+    ``sample_format`` / ``channels`` are ``None`` for an axis this end does not
+    declare — not a wildcard, but "this end is silent here", which the comparison
+    reports rather than passes.
+
+    ``ring`` is :data:`RING_A`, :data:`RING_B` or :data:`RING_ACTIVE` and selects
+    which channel count this end is held to. The three are separate axes: Ring A
+    is always the stereo program fan-in mixes, Ring B follows the box's output
+    topology, and the ACTIVE ring carries a roleful box's post-crossover
+    per-driver width.
+
+    ``channels_excused`` marks an end that STRUCTURALLY states no channel count,
+    a different fact from one that tried and could not — only the latter is an
+    indeterminate declaration the gate refuses. A per-axis flag rather than a
+    reuse of ``note``: the outputd end's note excuses its FORMAT before arming
+    and must not also excuse its channels, which ARE compared on an unarmed box.
+    """
+
+    end: str
+    source: str
+    ring: str
+    sample_format: str | None = None
+    channels: int | None = None
+    note: str = ""
+    channels_excused: bool = False
+
+
+@dataclass(frozen=True)
+class LoadedCamillaGraph:
+    """One snapshot of a selected CamillaDSP graph.
+
+    The width gate compares device, format and channels from one revision. ``devices``
+    is :func:`~jasper.camilla.config_contract.parse_camilla_devices_config`'s
+    subset over that single read.
+
+    ``note`` is empty when the graph WAS read, and otherwise says why not. Never
+    an exception: a box with no statefile yet is the ordinary fresh-install
+    state.
+
+    ``text`` is the file's raw text, carried so a caller inspecting something the
+    ``devices:`` subset does not model (the per-output MUTE proof) works off the
+    SAME read. Empty whenever ``note`` is set.
+    """
+
+    path: str
+    devices: Mapping[str, Any]
+    note: str = ""
+    text: str = ""
+
+
+def read_loaded_camilla_graph(config_path: str | None = None) -> LoadedCamillaGraph:
+    """Read one graph, defaulting to the primary durable statefile.
+
+    Statefile -> ``config_path`` -> the config's ``devices:`` subset, through the
+    same public reader (``read_camilla_statefile_config_path``) every other
+    surface uses, so this adds no copy of the statefile scan and honours
+    ``JASPER_CAMILLA_STATEFILE``.
+
+    ``config_path`` OVERRIDES the statefile read, because the statefile is the
+    WEAKER of the two answers to "which graph is loaded": it is a durable pointer
+    with several writers, so it can move while the running daemon still holds the
+    previous graph. A caller holding the DAEMON's own answer
+    (``reconcile_current_dsp``'s ``current_config_path``) passes it here, and a
+    two-stage leader passes its crossover path to inspect that stage alone.
+    """
+    from jasper.active_speaker.environment import (  # lazy: import cost
+        read_camilla_statefile_config_path,
+    )
+
+    config_path = config_path or read_camilla_statefile_config_path()
+    if not config_path:
+        return LoadedCamillaGraph(
+            path="",
+            devices={},
+            note="no CamillaDSP statefile config_path to read",
+        )
+    try:
+        text = Path(config_path).read_text(encoding="utf-8")
+    except OSError as exc:
+        return LoadedCamillaGraph(
+            path=config_path,
+            devices={},
+            note=f"{config_path} is unreadable ({exc.strerror or type(exc).__name__})",
+        )
+    devices = parse_camilla_devices_config(text)
+    if not devices:
+        return LoadedCamillaGraph(
+            path=config_path,
+            devices={},
+            note=f"{config_path} declares no parseable devices block",
+        )
+    return LoadedCamillaGraph(path=config_path, devices=devices, text=text)
+
+
+def load_topology_for_wire():
+    """The saved output topology for a wire resolution, or ``None``.
+
+    Fail-SOFT on every error: ``resolve_ring_wire(None)`` answers the shipped
+    stereo geometry.
+    """
+    try:
+        from jasper.output.topology import OutputTopologyError  # lazy: import cost
+        from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
+    except ImportError:
+        # Bound outside the read's ``except`` on purpose: naming
+        # ``OutputTopologyError`` in that tuple while the import itself can fail
+        # would answer ``UnboundLocalError`` instead of ``None``.
+        return None
+    try:
+        return load_output_topology_strict()
+    except (OutputTopologyError, OSError, ValueError):
+        return None
+
+
+def saved_topology_reader() -> Callable[[], Any]:
+    """A :func:`load_topology_for_wire` that touches the disk at most once.
+
+    One pass hands the same reader to every consumer, so the axes that need the
+    saved topology share a single read and the axes that do not read nothing.
+    """
+    return cache(lambda: load_topology_for_wire())
+
+
+def _effective_env_value(
+    later: str | Mapping[str, str], key: str, *, later_path: str
+) -> tuple[str | None, str]:
+    """What a two-file ``EnvironmentFile=`` chain resolves for ``key``, and from where.
+
+    Every audio daemon this module gates lists ``/etc/jasper/jasper.env`` as its
+    FIRST ``EnvironmentFile=`` and its own ``/var/lib/jasper/<daemon>.env`` as a
+    LATER one, so the later file wins and the earlier is the fallback.
+    ``outputd_latency_floor_actions`` relies on this: it REMOVES the generated key
+    from the later file so the earlier one is the only declaration left.
+
+    ``later`` is the caller's already-read snapshot of the later file — raw
+    text or an equivalent parsed mapping; ``jasper.env`` is read here. Returns
+    the RAW string and its source path, applying no emptiness or parse policy —
+    each caller's vocabulary for "declared but empty" differs. ``source`` is
+    meaningful only when the value is not ``None``.
+    """
+    raw = env_value(later, key)
+    if raw is not None:
+        return raw, later_path
+    return read_value(read_snapshot(BASE_ENV_PATH).text, key), BASE_ENV_PATH
+
+
+def graph_wire_declarations(
+    graph: LoadedCamillaGraph,
+) -> tuple[RingWireDeclaration, ...]:
+    """What the LOADED CamillaDSP graph declares, for each lane that IS a ring.
+
+    The graph is a declaring end only for a lane whose device is one of the three
+    ring PCMs (:data:`~jasper.fanin.coupling.RING_PCM_DEVICES`): a lane on the
+    dsnoop capture or the ALSA active lane declares a width for a transport that
+    is not the ring. So this returns ZERO declarations on an unarmed box and one
+    or two on an armed one.
+
+    Both lanes are inspected: the ring reaches a graph from either side (Ring A
+    is CamillaDSP's capture, Ring B and the ACTIVE ring its playback).
+    """
+    declarations: list[RingWireDeclaration] = []
+    for lane in ("capture", "playback"):
+        device = graph.devices.get(f"{lane}_device")
+        if not isinstance(device, str) or device not in RING_PCM_DEVICES:
+            continue
+        if device == RING_CAPTURE_DEVICE:
+            ring = RING_A
+        elif device == RING_ACTIVE_PLAYBACK_DEVICE:
+            ring = RING_ACTIVE
+        else:
+            ring = RING_B
+        raw_format = graph.devices.get(f"{lane}_format")
+        raw_channels = graph.devices.get(f"{lane}_channels")
+        declarations.append(
+            RingWireDeclaration(
+                end=f"loaded CamillaDSP graph ({lane} {device})",
+                source=graph.path,
+                ring=ring,
+                sample_format=raw_format if isinstance(raw_format, str) else None,
+                channels=raw_channels if isinstance(raw_channels, int) else None,
+            )
+        )
+    return tuple(declarations)
+
+
+def ring_wire_declarations(
+    *,
+    outputd_text: str,
+    graph: LoadedCamillaGraph | None = None,
+) -> tuple[RingWireDeclaration, ...]:
+    """What each of the ring's declaring ends says the wire is.
+
+    ``graph`` adds the loaded CamillaDSP graph's own ring lanes
+    (:func:`graph_wire_declarations`). Omitting it is legal (an env-only
+    comparison); the caller is what refuses to CLAIM the graph agreed when it was
+    not passed.
+    """
+    # An ABSENT conf.d is ``ring_assets_ready``'s refusal to own. A conf.d that
+    # is PRESENT but declares no readable wire is a torn file no other gate
+    # inspects, so that one stays this gate's to refuse.
+    conf_present = ring_assets.ring_asset_presence().conf_present
+    conf_absent_note = (
+        ""
+        if conf_present
+        else f"{ring_assets.RING_CONF_D} absent — ring_assets_ready owns that refusal"
+    )
+    outputd_channels_raw = read_value(outputd_text, _OUTPUTD_ACTIVE_CHANNELS_ENV_VAR)
+    try:
+        outputd_channels = (
+            int(outputd_channels_raw.strip())
+            if outputd_channels_raw and outputd_channels_raw.strip()
+            else _OUTPUTD_DEFAULT_CONTENT_CHANNELS
+        )
+    except ValueError:
+        outputd_channels = None
+    outputd_format_raw = read_value(outputd_text, OUTPUTD_CONTENT_FORMAT_ENV_VAR)
+    outputd_format = (
+        outputd_format_raw.strip()
+        if outputd_format_raw and outputd_format_raw.strip()
+        else OUTPUTD_DEFAULT_CONTENT_FORMAT
+    )
+    return (
+        RingWireDeclaration(
+            end="fan-in (Ring A writer)",
+            source="fan-in fixed wire",
+            ring=RING_A,
+            sample_format=RING_WIRE_FORMAT_WIDE,
+            # fan-in's mixer is stereo and NOT configurable
+            # (``mixer.rs``'s ``CHANNELS: u32 = 2``). Comparing it catches a
+            # resolver answering a Ring A width the writer cannot produce.
+            channels=RING_A_CHANNELS,
+        ),
+        RingWireDeclaration(
+            end=f"conf.d {ring_conf.RING_A_CONF_PCM}",
+            source=ring_assets.RING_CONF_D,
+            ring=RING_A,
+            sample_format=ring_conf.ring_conf_format(ring_conf.RING_A_CONF_PCM, ring_assets.RING_CONF_D) if conf_present else None,
+            channels=ring_conf.ring_conf_channels(ring_conf.RING_A_CONF_PCM, ring_assets.RING_CONF_D) if conf_present else None,
+            note=conf_absent_note,
+            # An ABSENT conf.d states nothing on either axis and the asset
+            # gate owns that refusal; a PRESENT one that cannot be parsed is a
+            # torn file whose channels line this gate must refuse.
+            channels_excused=not conf_present,
+        ),
+        RingWireDeclaration(
+            end=f"conf.d {ring_conf.RING_B_CONF_PCM}",
+            source=ring_assets.RING_CONF_D,
+            ring=RING_B,
+            sample_format=ring_conf.ring_conf_format(ring_conf.RING_B_CONF_PCM, ring_assets.RING_CONF_D) if conf_present else None,
+            channels=ring_conf.ring_conf_channels(ring_conf.RING_B_CONF_PCM, ring_assets.RING_CONF_D) if conf_present else None,
+            note=conf_absent_note,
+            channels_excused=not conf_present,
+        ),
+        RingWireDeclaration(
+            end="CamillaDSP emitted stanzas",
+            source="capture_kwargs_for_coupling(shm_ring)",
+            ring=RING_B,
+            sample_format=ring_wire.content_lane_format_for_coupling(),
+            note="counterfactual: what arming would emit",
+            # The coupling's kwargs carry a format and no channel count — this
+            # end genuinely has nothing to say on that axis, ever.
+            channels_excused=True,
+        ),
+        RingWireDeclaration(
+            end="outputd (Ring B reader)",
+            source=str(OUTPUTD_ENV_PATH),
+            ring=RING_B,
+            sample_format=outputd_format if outputd_text.strip() else None,
+            channels=outputd_channels,
+            note=(
+                ""
+                if outputd_text.strip()
+                else "no hardware reconcile has written outputd.env yet"
+            ),
+        ),
+        *(graph_wire_declarations(graph) if graph is not None else ()),
+    )
+
+
+def _wire_channels_for_ring(ring: str, wire: Any) -> int | None:
+    """Which of the resolved wire's three channel fields ``ring`` is held to.
+
+    Keyed on the ring TOKEN an end carries rather than on a PCM name, because
+    two of this gate's ends (fan-in's env, outputd's env) name no device at all.
+    ``None`` only for :data:`RING_ACTIVE` on a box whose wire resolves no active
+    width — the caller treats that as unproven, never as a wildcard.
+    """
+    if ring == RING_A:
+        return int(wire.ring_a_channels)
+    if ring == RING_B:
+        return int(wire.ring_b_channels)
+    active = wire.ring_active_channels
+    return None if active is None else int(active)
+
+
+def ring_edge_width_ready(
+    *,
+    outputd_text: str | None = None,
+    graph: LoadedCamillaGraph | None = None,
+) -> tuple[bool, str]:
+    """The shm_ring PREFLIGHT gate: do ALL the declaring ends state one wire?
+
+    THE INVARIANT. For each ring, ``(sample_format, channels)`` is resolved once
+    per box by ``jasper.route.ring_wire.resolve_ring_wire``, and every end that
+    declares a geometry must declare exactly that. Any end that cannot ⇒ refuse
+    to arm: the gate fails closed and retains applied changes —
+    never a fallback (ADR-0100) — naming the end and the value it declared.
+    **Equality only, never a ranking**: no width-comparison primitive exists
+    in-repo for ALSA format strings, and ``S24_3LE`` — live on the DAC edge —
+    breaks any ordering by byte count.
+
+    THE ENDS, and what each contributes:
+
+    - **fan-in** — its fixed S32_LE format and compile-time stereo mixer width;
+    - **the conf.d** — both stereo PCM blocks, PER BLOCK, because Ring A and
+      Ring B may legitimately differ on channels and only the file says what the
+      ioplug will attach with. The ACTIVE conf.d block is deliberately NOT one of
+      this gate's ends;
+    - **CamillaDSP's emitted stanzas** — the counterfactual "what would arming
+      emit", which catches ``capture_kwargs_for_coupling`` ever stopping forcing
+      the ring's own format (the emit would then fall back to the box-wide
+      program-lane default and mis-transcode every sample);
+    - **outputd** — its declared content format and its
+      active-lane channel width;
+    - **the LOADED CamillaDSP graph** — the config the statefile points at, for
+      each lane whose device IS a ring PCM. The counterfactual stanza end answers
+      what arming WOULD emit for the STEREO ring, not what is on this box's disk,
+      and on the ACTIVE-ring ladder it is not even the same ring; without this
+      end a shear between the resolver and the re-emitted graph would pass
+      unreported.
+
+    NOT INSPECTED IS NOT REFUSED. A box that has not armed yet loads a non-ring
+    graph and a fresh box has no statefile, so an absent graph end costs the
+    message its claim, never the arm its verdict.
+
+    ORDERING. Runs after topology eligibility: on a box that resolves no ring
+    width the wire question is not well-posed and a mismatch report would name
+    the wrong defect.
+
+    ``outputd_text`` / ``graph`` default to reading their
+    sources, so the gate stays callable with no arguments; the arm path passes
+    the snapshots it has already written. Each source is read ONCE per call.
+    """
+    if outputd_text is None:
+        outputd_text = read_snapshot(OUTPUTD_ENV_PATH).text
+    if graph is None:
+        graph = read_loaded_camilla_graph()
+
+    wire = ring_wire.resolve_ring_wire(load_topology_for_wire())
+    declarations = ring_wire_declarations(
+        outputd_text=outputd_text,
+        graph=graph,
+    )
+
+    problems: list[str] = []
+    for decl in declarations:
+        if decl.sample_format is not None and decl.sample_format != (
+            wire.sample_format
+        ):
+            problems.append(
+                f"{decl.end} declares format {decl.sample_format} "
+                f"(from {decl.source})"
+            )
+        elif decl.sample_format is None and not decl.note:
+            problems.append(
+                f"{decl.end} declares no format at all (from {decl.source}) — "
+                "an indeterminate end cannot be proven to match"
+            )
+        want_channels = _wire_channels_for_ring(decl.ring, wire)
+        if want_channels is None:
+            # Reachable only on the ACTIVE ring: the wire resolves no active
+            # width (a non-roleful box, or a roleful one whose sink cannot carry
+            # one). ``None`` there means "this box has no active ring", never
+            # "any width matches", so an end declaring a width against it is
+            # unproven rather than agreed.
+            if decl.channels is not None:
+                problems.append(
+                    f"{decl.end} declares {decl.channels} channels, but this "
+                    f"box's wire resolves NO active-ring width at all (from "
+                    f"{decl.source}) — there is nothing to prove that against"
+                )
+        elif decl.channels is not None and decl.channels != want_channels:
+            problems.append(
+                f"{decl.end} declares {decl.channels} channels, expected "
+                f"{want_channels} (from {decl.source})"
+            )
+        elif decl.channels is None and not decl.channels_excused:
+            # SYMMETRY WITH THE FORMAT AXIS: an end that meant to state a
+            # channel count and could not is indeterminate. The shapes that
+            # reach here are a PRESENT conf.d whose block declares ``channels``
+            # twice with different values, or an outputd key that will not parse
+            # as an int.
+            problems.append(
+                f"{decl.end} declares no channel count at all (from "
+                f"{decl.source}) — an indeterminate end cannot be proven to match"
+            )
+    if problems:
+        return False, (
+            f"the ring wire resolves to {wire.sample_format} / Ring A "
+            f"{wire.ring_a_channels}ch / Ring B {wire.ring_b_channels}ch, but "
+            "these ends disagree: "
+            + "; ".join(problems)
+            + ". Every declaring end must state the SAME wire or the gate "
+            "fails closed and retains applied changes — "
+            "never a fallback (ADR-0100) — until they agree"
+        )
+    # The COUNT and the NAMES come from the declarations actually compared, so
+    # the message cannot outlive an end being dropped from the list.
+    inspected = ", ".join(decl.end for decl in declarations)
+    graph_inspected = any(
+        decl.end.startswith("loaded CamillaDSP graph") for decl in declarations
+    )
+    graph_clause = (
+        ""
+        if graph_inspected
+        else (
+            "; the loaded CamillaDSP graph was NOT one of them ("
+            + (graph.note or "it names no ring PCM on either lane")
+            + ") — it becomes a declaring end once the arm's first rung has "
+            "re-emitted it against the ring"
+        )
+    )
+    return True, (
+        f"{len(declarations)} declaring ends state one ring wire "
+        f"({wire.sample_format}, Ring A {wire.ring_a_channels}ch, Ring B "
+        f"{wire.ring_b_channels}ch): {inspected}{graph_clause}"
+    )
+
+
+def ring_wire_caps_ready() -> tuple[bool, str]:
+    """The shm_ring PREFLIGHT gate: can the INSTALLED ioplug open this wire?
+
+    A RECORD COMPARE, never an open-probe: on an armed box the ioplug's SPSC
+    guard EBUSYs a probe, and probing a live ring is the disturbance the doctor's
+    armed-skip exists to avoid. The installer records the sha and capability set
+    of the ``.so`` it installed (``deploy/lib/install/ring-platform.sh``) and
+    this compares that record against the resolved wire's needs — see
+    :func:`jasper.route.ring_assets.ring_ioplug_wire_supported`.
+
+    THE WALK IT CLOSES. The ioplug build degrades to a WARN, so a failed rebuild
+    leaves the PREVIOUS ``.so`` installed beside freshly-installed Rust daemons.
+    If the resolved wire renders a conf.d ``format`` / ``channels`` key that old
+    plugin does not parse, it refuses the device at ``open()`` with ``-EINVAL``
+    and CamillaDSP cannot start against the ring — a crash loop on an
+    ALREADY-armed box. Such a box is REFUSED here (its content lane parks,
+    ADR-0178) rather than arming into a CamillaDSP that cannot open the ring;
+    ``jasper-doctor``'s ``ring ioplug provenance`` check reports the state with
+    the redeploy remedy first.
+    """
+    wire = ring_wire.resolve_ring_wire(load_topology_for_wire())
+    support = ring_assets.ring_ioplug_wire_supported(wire)
+    return support.ok, support.detail
+
+
+def ring_assets_ready() -> tuple[bool, str]:
+    """The shm_ring PREFLIGHT gate: are the ring-platform assets present?
+
+    Fail-SAFE: if the ioplug ``.so`` / conf.d / ``/dev/shm/jts-ring`` are not all
+    present, arming would install a CamillaDSP config whose ring devices cannot
+    resolve — CamillaDSP would crash-loop on its statefile and the fan-in
+    ``StartLimitAction=reboot`` could compound it. The reconciler refuses the arm,
+    retaining applied changes (ADR-0100).
+
+    Presence-only; the doctor owns the deep open-probe, and
+    ``jasper.route.ring_assets`` is the SSOT shared with ``check_ring_platform_assets``.
+    """
+    presence = ring_assets.ring_asset_presence()
+    if presence.all_present:
+        return True, "ring platform assets present (ioplug .so + conf.d + shm dir)"
+    return False, "ring platform assets incomplete: " + "; ".join(presence.missing())
+
+
+def _anchor_is_all_muted(graph: LoadedCamillaGraph) -> tuple[bool, str]:
+    """Prove EVERY output of ``graph`` ends in a wired hard mute. (ok, why-not).
+
+    MEASURED, not inferred from a FILENAME: a graph at the published anchor path
+    with one output unmuted, or one at full scale, would pass a filename check
+    while failing the claim "an all-muted anchor hosts no EQ". This acceptance is
+    the last thing between a graph at the ring endpoint and the drivers.
+
+    THE WHOLE PROOF. Asks
+    :func:`~jasper.active_speaker.graph_safety.output_terminally_muted` for every
+    output the graph declares: (1) the repo's one mute idiom, an
+    ``as_out{i}_commission_mute`` ``Gain`` at :data:`STARTUP_MUTE_GAIN_DB` with
+    ``mute: true`` AND wired to channel ``i``; (2) the mute is TERMINAL — last
+    name in its own ``Filter`` step, no later step touching the channel; (3) no
+    ``bypassed`` step anywhere.
+
+    Fact 2 is why this calls the primitive rather than composing fact 1 itself:
+    fact 1 alone is satisfied by a graph appending a ``+240 dB`` ``Gain`` after
+    the mute, appending that gain INTO the mute step's own ``names`` list, or
+    appending a ``Dither`` step, which generates signal into a muted channel.
+
+    The width comes from the graph's own ``playback_channels``, which the caller
+    has already held to the topology-derived active-ring width.
+
+    THE BYPASSED PRE-SCAN IS FOR THE MESSAGE, NOT THE VERDICT: the primitive
+    already refuses a bypassed graph but returns a bare ``bool``.
+
+    Fails closed on every shape it cannot read: unparseable YAML, a non-mapping
+    document, a missing or non-positive channel count.
+    """
+    from jasper.active_speaker.graph_safety import (  # lazy: import cost
+        output_terminally_muted,
+        view_from_yaml_dict,
+    )
+    import yaml  # lazy: import cost, keeps PyYAML out of this module's importers (ADR-0226)
+
+    try:
+        payload = yaml.safe_load(graph.text)
+    except yaml.YAMLError as exc:
+        return False, f"its YAML does not parse ({type(exc).__name__})"
+    if not isinstance(payload, dict):
+        return False, "its YAML is not a mapping"
+
+    pipeline = payload.get("pipeline")
+    if not isinstance(pipeline, list):
+        return False, "it declares no readable pipeline"
+    if any(
+        isinstance(step, dict) and step.get("bypassed") is True for step in pipeline
+    ):
+        return False, (
+            "its pipeline carries a bypassed step — CamillaDSP skips one "
+            "entirely, so a mute behind it is not a mute"
+        )
+
+    width = graph.devices.get("playback_channels")
+    if not isinstance(width, int) or isinstance(width, bool) or width < 1:
+        return False, f"it declares no usable playback channel count ({width!r})"
+
+    view = view_from_yaml_dict(payload)
+    unmuted = [
+        index
+        for index in range(width)
+        if not output_terminally_muted(
+            payload,
+            view,
+            index,
+            mute_name=output_commission_mute_name(index),
+            mute_gain_db=STARTUP_MUTE_GAIN_DB,
+        )
+    ]
+    if unmuted:
+        return False, (
+            "these outputs are not held at the startup mute floor "
+            f"({STARTUP_MUTE_GAIN_DB:g} dB, muted, wired and TERMINAL — nothing "
+            "after the mute touches the channel): "
+            + ", ".join(str(index) for index in unmuted)
+        )
+    return True, ""
+
+
+def _staged_anchor_identity(graph: LoadedCamillaGraph) -> tuple[bool, str]:
+    """Is this loaded graph THE artifact the box published as its staged anchor?
+
+    Identity only — nothing about where the graph plays or what it declares.
+    Split out because two callers need this exact fact at two different moments:
+    :func:`ring_endpoint_anchor_converged` asks it of a box ALREADY at the ring
+    endpoint, and :func:`ring_roleful_unattended_ready` asks it of a box that is
+    NOT yet armed. Endpoint and wire are what an arm CHANGES, so they cannot be
+    part of the identity question without making it unanswerable before the arm.
+
+    Fail-CLOSED on every unreadable or self-contradicting record shape.
+    """
+    from jasper.active_speaker.staging import load_staged_startup_config  # lazy: import cost
+
+    staged = load_staged_startup_config()
+    status = staged.get("status")
+    config_record = staged.get("config")
+    # isinstance avoids (config_record or {}).get(...) raising AttributeError on truthy non-mappings.
+    anchor_path = (
+        config_record.get("path") if isinstance(config_record, Mapping) else None
+    )
+    if not anchor_path:
+        # The record's SHAPE, not merely its absence: "publishes no anchor"
+        # while the record says ``status='staged'`` sends a debugging operator to
+        # re-stage when the real defect is a corrupt record.
+        malformed = config_record is not None and not isinstance(
+            config_record, Mapping
+        )
+        return False, (
+            "this box publishes no usable staged startup anchor "
+            + (
+                "(record present but malformed: config is "
+                f"{type(config_record).__name__}, not a mapping)"
+                if malformed
+                else f"(staged status={status!r})"
+            )
+            + ", so the loaded graph cannot be proved to BE one"
+        )
+    if status != "staged":
+        # A ``blocked`` / ``unreadable`` record still carries a path, and
+        # accepting it would treat a run the stager REFUSED as a published
+        # anchor.
+        return False, (
+            f"the staged startup anchor record reports status={status!r}, not "
+            "'staged' — a record the stager did not accept is not a published "
+            "anchor"
+        )
+    if os.path.realpath(graph.path) != os.path.realpath(str(anchor_path)):
+        return False, (
+            f"the loaded graph is {graph.path}, which is not this box's "
+            f"published startup anchor ({anchor_path})"
+        )
+    return True, ""
+
+
+def graph_at_active_ring_endpoint(
+    graph: LoadedCamillaGraph,
+) -> tuple[bool, str]:
+    """Is THIS graph already at the ACTIVE ring endpoint, at this box's wire?
+
+    Two axes, and deliberately only two: the ENDPOINT pair (capture is Ring A
+    and playback is the ACTIVE ring — both lanes, because a graph that plays the
+    ring while capturing the snd-aloop tap captures a device nobody writes) and
+    the WIRE (every ring lane states the box's resolved format AND channel
+    width). A GROUPED LEADER splits that route over two graphs — Ring A into the
+    grouping pipe, then the grouping ring into the ACTIVE ring — so both stages
+    are read and both are proved.
+
+    TWO CALLERS. :func:`ring_endpoint_anchor_converged` asks this between its
+    anchor-identity and all-muted axes; :mod:`jasper.control.fanin_converge` asks it
+    alone, because its question is narrower — "has the transport move already
+    happened to whatever graph is loaded". A COMMISSIONED box rides an applied
+    baseline, so anchor identity is false there forever and all-muted is false by
+    design, and asking the anchor predicate whole would re-emit its graph at
+    every boot, deploy and hotplug.
+
+    Fail-CLOSED on anything indeterminate: a wire this box cannot resolve, a lane
+    that declares no format or no channel count.
+    """
+    graphs = [graph]
+    capture_device = RING_CAPTURE_DEVICE
+    if graph.devices.get("playback_type") == "File":
+        from jasper.active_speaker.environment import read_camilla_statefile_config_path  # lazy: cycle through playback_route
+
+        if (
+            graph.devices.get("capture_device") != RING_CAPTURE_DEVICE
+            or not devices_playback_is_pipe(graph.devices, SNAPFIFO)
+        ):
+            return False, "the primary graph does not connect Ring A to the grouping pipe"
+        path = read_camilla_statefile_config_path(crossover_statefile())
+        if not path:
+            return False, "the grouping crossover statefile has no config path"
+        graph = read_loaded_camilla_graph(path)
+        if graph.note:
+            return False, graph.note
+        graphs.append(graph)
+
+    capture = graph.devices.get("capture_device")
+    playback = graph.devices.get("playback_device")
+    if len(graphs) > 1 or capture == GROUPING_RING_PCM:
+        capture_device = GROUPING_RING_PCM
+        # Snapcast carries 16-bit stereo, independently of the output ring wire.
+        for stage, lane in [(graph, "capture")] + (
+            [(graphs[0], "playback")] if len(graphs) > 1 else []
+        ):
+            if (
+                stage.devices.get(f"{lane}_format") != GROUPING_RING_FORMAT
+                or stage.devices.get(f"{lane}_channels") != GROUPING_RING_CHANNELS
+            ):
+                return False, f"{stage.path} {lane} does not match the grouping ring wire"
+    if capture != capture_device or playback != RING_ACTIVE_PLAYBACK_DEVICE:
+        return False, (
+            f"the loaded graph captures {capture!r} and plays {playback!r}, "
+            f"not the ring endpoint pair (capture {capture_device!r} -> "
+            f"playback {RING_ACTIVE_PLAYBACK_DEVICE!r})"
+        )
+
+    wire = ring_wire.resolve_ring_wire(load_topology_for_wire())
+    problems: list[str] = []
+    for decl in (decl for stage in graphs for decl in graph_wire_declarations(stage)):
+        if decl.sample_format != wire.sample_format:
+            problems.append(
+                f"{decl.end} declares format {decl.sample_format}, expected "
+                f"{wire.sample_format}"
+            )
+        want_channels = _wire_channels_for_ring(decl.ring, wire)
+        if want_channels is None:
+            problems.append(
+                f"{decl.end} declares {decl.channels} channels, but this box's "
+                "wire resolves NO active-ring width to prove that against"
+            )
+        elif decl.channels != want_channels:
+            problems.append(
+                f"{decl.end} declares {decl.channels} channels, expected "
+                f"{want_channels}"
+            )
+    if problems:
+        return False, (
+            "the loaded graph is at the ring endpoint but does not state this "
+            f"box's ring wire: {'; '.join(problems)}"
+        )
+    return True, (
+        f"at the ACTIVE ring endpoint, stating the box's ring wire "
+        f"({wire.sample_format})"
+    )
+
+
+def ring_endpoint_anchor_converged(
+    *, loaded_config_path: str | None = None
+) -> tuple[bool, str]:
+    """Is the loaded graph ALREADY this box's staged anchor at the ring endpoint?
+
+    THE STATE THIS ANSWERS FOR. A mid-commission roleful box boots from the
+    all-muted staged startup anchor, not from an applied baseline.
+    ``reconcile_current_dsp`` resolves that graph to a carrier with
+    ``is_baseline=False``, which correctly refuses to host EQ and reports
+    ``skipped``; the arm's camilla step reads every ``skipped`` as "the ring
+    config was NOT loaded", so an anchor-riding box would otherwise never pass
+    the arm. This proves directly that nothing is left to re-emit.
+
+    Each axis is proved from the artifact on disk, through the owner that already
+    answers for it:
+
+    1. **Identity** — the loaded graph's path is the path the box PUBLISHED as
+       its staged anchor, on a record whose own ``status`` is ``staged``. The
+       loaded path comes from the DAEMON (``loaded_config_path``) and falls back
+       to the statefile only when the caller has no daemon answer. A
+       commissioning load lives at its own fixed path and therefore fails here:
+       a per-driver commissioning graph is a transient with a driver armed at
+       level, and must never be read as a converged arm.
+    2+3. **Endpoint and wire** — :func:`graph_at_active_ring_endpoint`. The
+       CHANNELS axis rides along because this predicate is also consulted on the
+       CONFIRM path, where ``ring_edge_width_ready`` does not run; without it an
+       armed anchor box whose width later sheared would be reported converged
+       forever.
+    4. **All-muted** — every output the graph declares ends in a wired hard mute
+       at :data:`STARTUP_MUTE_GAIN_DB` (:func:`_anchor_is_all_muted`).
+
+    FAIL-CLOSED on anything indeterminate: an unreadable config, no published
+    anchor, a record that is not ``staged``, a lane that declares no format or no
+    channel count, an unparseable or unmuted graph.
+
+    NOT a gate in :func:`jasper.control.fanin_converge._ring_gates` and not a preflight —
+    it is the camilla step's own acceptance criterion, consulted only after
+    ``reconcile_current_dsp`` has already declined.
+    """
+    graph = read_loaded_camilla_graph(loaded_config_path)
+    if graph.note:
+        return False, f"cannot read the loaded CamillaDSP graph ({graph.note})"
+
+    is_anchor, identity_problem = _staged_anchor_identity(graph)
+    if not is_anchor:
+        return False, identity_problem
+
+    at_endpoint, endpoint_detail = graph_at_active_ring_endpoint(graph)
+    if not at_endpoint:
+        return False, endpoint_detail
+
+    muted, mute_problem = _anchor_is_all_muted(graph)
+    if not muted:
+        return False, (
+            "the graph at the published anchor path is at the ring endpoint but "
+            f"is not the all-muted anchor: {mute_problem}"
+        )
+    return True, (
+        f"the loaded graph IS this box's staged startup anchor ({graph.path}), "
+        f"{endpoint_detail}, with every output held at the "
+        f"{STARTUP_MUTE_GAIN_DB:g} dB startup mute floor; an all-muted anchor "
+        "hosts no EQ, so there is nothing left for the camilla step to re-emit"
+    )
+
+
+def ring_roleful_unattended_ready() -> tuple[bool, str]:
+    """Admit a candidate on the live declaration, or the all-muted startup anchor."""
+    from jasper.active_speaker.candidate_bank import CandidateBankRefusal  # lazy: candidate lookup boundary
+    from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: import cost
+    from jasper.active_speaker.candidate_parts import candidate_from_applied_profile  # lazy: import cost
+    from jasper.active_speaker.measurement_emit import load_tuning_declaration, require_candidate_speaker_identity  # lazy: import cost
+    from jasper.active_speaker.output_contract import classify_output_contract  # lazy: import cost
+    from jasper.output.topology import OutputTopologyError  # lazy: import cost
+    from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
+
+    try:
+        topology = load_output_topology_strict()
+        contract = classify_output_contract(topology)
+    except (OutputTopologyError, OSError, ValueError) as exc:
+        return False, (
+            f"topology unreadable ({exc}); an unattended pass cannot prove this "
+            "box is not roleful, so it leaves the graph alone (fail-closed)"
+        )
+    if not contract.requires_roleful_graph:
+        return True, "topology is not roleful"
+
+    # Arm 1 — an applied baseline that still matches this hardware.
+    stale_detail = ""
+    try:
+        applied = load_applied_baseline_profile_state()
+    except (CandidateBankRefusal, OSError, ValueError) as exc:
+        applied = None
+        stale_detail = (
+            f"the applied active-speaker record could not be read "
+            f"({type(exc).__name__})"
+        )
+    if applied is not None:
+        try:
+            if (applied.get("recomposition_snapshot") or {}).get("topology_id") != topology.topology_id:
+                raise ValueError("applied_topology_mismatch")
+            declaration = load_tuning_declaration(topology)
+            candidate = candidate_from_applied_profile(topology, applied)
+            require_candidate_speaker_identity(candidate, declaration.preset)
+            return True, "roleful applied candidate matches the live speaker declaration"
+        except (CandidateBankRefusal, OSError, ValueError) as exc:
+            stale_detail = str(getattr(exc, "code", type(exc).__name__))
+
+    # Arm 2 — the all-muted staged anchor.
+    graph = read_loaded_camilla_graph()
+    anchor_detail = graph.note or ""
+    if not graph.note:
+        is_anchor, identity_problem = _staged_anchor_identity(graph)
+        if is_anchor:
+            muted, mute_problem = _anchor_is_all_muted(graph)
+            if muted:
+                return True, (
+                    "roleful, but the loaded graph IS this box's published "
+                    "all-muted startup anchor, which emits silence on any "
+                    "hardware"
+                )
+            anchor_detail = mute_problem
+        else:
+            anchor_detail = identity_problem
+
+    return False, (
+        "roleful topology, and neither proven arm holds: the applied baseline "
+        f"({stale_detail or 'no applied active-speaker profile on this box'}) "
+        f"and the all-muted staged anchor ({anchor_detail}). Leaving the graph "
+        "where it is; re-apply the speaker profile at /sound/speaker/, then run "
+        "`jasper-fanin-coupling-reconcile shm_ring`."
+    )
+
+
+def resolve_effective_fanin_ring_slots(
+    fanin_env: str | Mapping[str, str],
+) -> FaninRingSlotsResolution:
+    """Resolve Ring-A slots from the same env-file order ``jasper-fanin`` uses.
+
+    ``jasper-fanin.service`` reads ``/etc/jasper/jasper.env`` first and
+    ``/var/lib/jasper/fanin.env`` last, so the reconciler and doctor must model the
+    same chain (:func:`_effective_env_value`). Looking only at ``fanin.env`` can
+    report the new default while an old ``JASPER_FANIN_RING_SLOTS=8`` in the
+    earlier system env still controls the next daemon start. ``fanin_env`` is
+    raw ``fanin.env`` text or an equivalent already-parsed mapping.
+    """
+    raw, source = _effective_env_value(
+        fanin_env, RING_SLOTS_ENV_VAR, later_path=FANIN_ENV_PATH
+    )
+    if raw is None:
+        source = "default"
+    try:
+        return FaninRingSlotsResolution(
+            value=fanin_coupling.resolve_ring_slots(raw),
+            source=source,
+            raw=raw,
+        )
+    except ValueError as e:
+        return FaninRingSlotsResolution(
+            value=None,
+            source=source,
+            raw=raw,
+            error=str(e),
+        )

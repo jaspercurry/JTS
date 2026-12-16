@@ -28,24 +28,25 @@ from pathlib import Path
 import re
 import subprocess
 import time
-from typing import NamedTuple
+from collections.abc import Mapping
+from typing import Any, NamedTuple
 
-from jasper.audio_hardware.usb_port_role import (
+from jasper.output.usb_port_role import (
     UsbPortRoleState,
     gadget_unavailable_detail,
 )
-from jasper.service_state.audio_runtime_settings import UAC2_LOW_LATENCY_EXPECTED_ATTRS
-from jasper.audio_routes.audio_validation_route import route_live_state_issues
+from jasper.route.settings import UAC2_LOW_LATENCY_EXPECTED_ATTRS
+from jasper.audio_validation.route import route_live_state_issues
 from jasper.fanin.status import (
     fanin_usbsink_input,
     fanin_usbsink_lane_is_direct,
 )
-from jasper.playback_state.music_sources import Source
-from jasper.audio_routes.output_hardware import current_usb_data_role
+from jasper.local_sources.music_sources import Source
+from jasper.output.classify import current_usb_data_role
 from jasper.platform.status_socket import FANIN_STATUS_SOCKET
-from jasper.audio_routes.source_intent import source_intent_enabled
+from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.service_units import USBGADGET_SERVICE
-from jasper.device_probe.usbgadget import (
+from jasper.output.usbgadget import (
     DEFAULT_UDC_CLASS_DIR,
     GADGET_CONFIGFS_PATH,
     UAC2_CARD_NAME,
@@ -53,7 +54,7 @@ from jasper.device_probe.usbgadget import (
     network_wanted,
     udc_host_connected,
 )
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     RELAY_STATUS_FRESH_SECONDS,
     RELAY_STATUS_PATH,
     USB_MIC_BCD_DEVICE,
@@ -333,7 +334,7 @@ def check_usb_data_role() -> CheckResult:
         reason=REASON_DATA_ROLE_GADGET_UNAVAILABLE,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_usbsink_state() -> CheckResult:
     """Check the USB readiness marker against observed gadget state.
 
@@ -476,7 +477,7 @@ def _usbsink_host_stream_finding() -> tuple[str, str]:
     )
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_usbsink_card() -> CheckResult:
     """When jasper-usbsink is enabled, the UAC2Gadget ALSA card MUST
     be present — otherwise jasper-usbgadget.service either didn't run
@@ -521,7 +522,7 @@ def check_usbsink_low_latency_contract() -> CheckResult:
             reason=REASON_LOW_LATENCY_NOT_APPLICABLE,
         )
 
-    from jasper.audio_control.audio_runtime_plan import build_audio_runtime_plan_from_system
+    from jasper.route.plan import build_audio_runtime_plan_from_system
 
     plan = evidence.get("audio_runtime_plan", build_audio_runtime_plan_from_system)
     if not plan.route_profile.low_latency_claim:
@@ -573,7 +574,7 @@ def check_usbsink_low_latency_contract() -> CheckResult:
             reason=REASON_LOW_LATENCY_LIVE_MISMATCH,
         )
 
-    lane = fanin_usbsink_input(fanin_status) or {}
+    lane: Mapping[str, Any] = fanin_usbsink_input(fanin_status) or {}
     direct = lane.get("direct")
 
     missing: list[str] = []
@@ -824,7 +825,7 @@ def check_usb_combo_consistency() -> CheckResult:
 
     Skip-if-not-applicable: a box whose resolved USB role cannot carry a gadget
     reports ok with a skip note (check_usb_data_role owns the reason)."""
-    from jasper.fanin.coupling_auto import (
+    from jasper.route.coupling_auto import (
         combo_armed_from_env,
         read_usb_gadget_available,
     )
@@ -995,7 +996,7 @@ def check_usbsink_name(modules_root: str = "/lib/modules") -> CheckResult:
         reason=REASON_NAME_STALE,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_usbsink_active_libcomposite() -> CheckResult:
     """The mirror of check_usbsink_state's RAM-drift check: when the
     readiness marker IS active but libcomposite is NOT loaded, the marker will

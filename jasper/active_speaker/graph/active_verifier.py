@@ -11,13 +11,13 @@ from typing import Any, Collection, Mapping
 
 import yaml
 
-from jasper.dsp_control.camilla_config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER as _DRIVER_DOMAIN_PAIR_TRIM
-from jasper.audio_routes.camilla_emit import mono_sum_sources
+from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER as _DRIVER_DOMAIN_PAIR_TRIM
+from jasper.camilla.emit import mono_sum_sources
 from jasper.platform.biquad import PEAK_EPS_DB
 from jasper.platform.json_fields import as_float, finite_float, issue as _issue
 from jasper.platform.log_event import log_event
 from jasper.audio_measurement.null_walk import MAX_DSP_DELAY_US
-from jasper.platform.speaker_layout import (
+from jasper.output.speaker_layout import (
     LOWEST_DRIVER_ROLE_BY_MAIN_MODE,
     SUB_CROSSOVER_HZ_HI,
     SUB_CROSSOVER_HZ_LO,
@@ -25,7 +25,7 @@ from jasper.platform.speaker_layout import (
     WAY_COUNT_BY_MAIN_MODE,
     measurement_target_id,
 )
-from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER as _channel_select_mixer_name
+from jasper.camilla.emit import CHANNEL_SELECT_MIXER as _channel_select_mixer_name
 from ..camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB, STARTUP_LIMITER_CLIP_LIMIT_DB
 from ..camilla_names import (
     STARTUP_MUTE_GAIN_DB,
@@ -71,12 +71,12 @@ from ..output_contract import (
     OutputAssignment,
     OutputContract,
     mains_lowest_driver_indexes as _mains_lowest_driver_indexes,
-    rear_cabinet_channels,
+    rear_cabinets,
     subwoofer_output_indexes as _subwoofer_output_indexes,
 )
 from ..profile import ADJACENT_PAIRS_BY_WAY, SUPPORTED_LR_ORDERS
 from ..program_headroom import PROGRAM_HEADROOM_FILTER, program_peak
-from ..rear_calibration import RearCalibrationError, compile_rear_stage, read_rear_calibration
+from ..rear_calibration import RearCalibrationError, compile_rear_stages, read_rear_calibration
 
 logger = logging.getLogger(__name__)
 
@@ -275,9 +275,10 @@ def _rear_stage_evidence(
 ) -> tuple[dict[int, int], tuple[str, ...], str | None]:
     """``(stage names to skip per channel, the stage's mixer names, unproven code)``.
 
-    The stage is proved by RECOMPILING it from the saved document and requiring
-    the graph's leading post-split fragment to EQUAL the result: filters by name
-    AND value, both branch mixers, the step order, and each step's channels. A
+    Every side's stage is proved by RECOMPILING it from the saved document
+    (ADR-0481) and requiring the graph's leading post-split fragment to EQUAL
+    the result: filters by name AND value, both branch mixers, the step order,
+    and each step's channels. A
     name pattern proves nothing — the channel a step is pointed at, a filter's
     parameters and the branch routing are all outside it.
 
@@ -286,22 +287,18 @@ def _rear_stage_evidence(
     """
     if not document:
         return {}, (), None
-    channels = rear_cabinet_channels(contract)
-    if channels is None:
+    cabinets = rear_cabinets(contract)
+    if not cabinets:
         return {}, (), "saved_topology_not_cardioid"
     required = _required_roleful_indexes(contract)
     devices = payload.get("devices")
     samplerate = devices.get("samplerate") if isinstance(devices, Mapping) else None
     if isinstance(samplerate, bool) or not isinstance(samplerate, int):
         return {}, (), "graph_sample_rate_unreadable"
-    front_channel, rear_channel, tweeter_channel = channels
     try:
-        stage = compile_rear_stage(
+        stage = compile_rear_stages(
             read_rear_calibration(document, sample_rate=samplerate),
-            front_channel=front_channel,
-            rear_channel=rear_channel,
-            tweeter_channel=tweeter_channel,
-            channel_count=max(required) + 1,
+            cabinets.values(), channel_count=max(required) + 1,
         )
     except (RearCalibrationError, TypeError, ValueError):
         return {}, (), "saved_calibration_does_not_compile"
@@ -1216,7 +1213,7 @@ def _rear_output_issues(
     rear_calibration: Mapping[str, Any] | None, excited_target_ids: Collection[str],
 ) -> list[dict[str, str]]:
     """A rear physical output plays only behind the calibration stage the SAVED
-    document compiles to (ADR-0318). Anything else — no document, a stage that
+    document compiles to (ADR-0318, ADR-0481). Anything else — no document, a stage that
     is not that one, every emitter but the baseline's — must stay silent."""
     issues: list[dict[str, str]] = []
     for assignment in contract.assignments:

@@ -11,22 +11,17 @@
 //!
 //! Operator overrides go in `/etc/jasper/jasper.env` (system-wide);
 //! `/var/lib/jasper/fanin.env` is single-writer, owned by
-//! `jasper.fanin.coupling_reconcile`.
+//! `jasper.route.coupling`.
 
 use crate::lane_resampler::LatencyMode;
 use anyhow::Result;
-use jasper_env::{
-    env_f32, env_f32_fallback, env_str, env_u32, env_u32_fallback, env_u32_positive_or_bail,
-    env_u64,
-};
-
-use jasper_tts_protocol::{flush::DEFAULT_MAX_PENDING_FRAMES, loudness::AssistantLoudnessConfig};
+use jasper_env::{env_str, env_switch, env_u32};
+use jasper_pcm::SAMPLE_RATE;
 
 /// The SHM ring's pinned slot size in frames (Ring A), re-exported from the
 /// crate that owns the ring geometry so fan-in and outputd read one constant.
 /// Matches the outputd DAC-period contract and the ring header geometry; fan-in
-/// publishes `period_frames / RING_SLOT_FRAMES` slots per mixer step, and the
-/// `period_frames % RING_SLOT_FRAMES == 0` config guard is the drift catch.
+/// publishes `PERIOD_FRAMES / RING_SLOT_FRAMES` whole slots per mixer step.
 pub use jasper_ring::RING_SLOT_FRAMES;
 
 /// The ring's `n_slots` bounds (Ring A), re-exported from the crate that owns
@@ -37,20 +32,29 @@ pub use jasper_ring::RING_SLOT_FRAMES;
 /// out-of-range => error on BOTH sides, never a silent clamp).
 pub use jasper_ring::{MAX_N_SLOTS as RING_SLOTS_MAX, MIN_N_SLOTS as RING_SLOTS_MIN};
 
-/// Compile-time render geometry: the defaults `JASPER_FANIN_PERIOD_FRAMES` and
-/// `JASPER_FANIN_SAMPLE_RATE` resolve to. Named because the mixer's
-/// period-counted cadences convert their millisecond intent at this geometry
-/// ([`periods_for_ms`]) — an operator override drifts them in wall time.
-pub(crate) const DEFAULT_PERIOD_FRAMES: u32 = 256;
-pub(crate) const DEFAULT_SAMPLE_RATE: u32 = 48_000;
+/// Compile-time render period (256 frames = 5.3 ms at 48 kHz). The mixer's
+/// period-counted cadences convert their millisecond intent at this period and
+/// [`SAMPLE_RATE`] ([`periods_for_ms`]).
+pub(crate) const PERIOD_FRAMES: u32 = 256;
+// PANIC-AUDITED: compile-time; a mixer step publishes whole ring slots.
+const _: () = assert!(PERIOD_FRAMES % RING_SLOT_FRAMES == 0);
+
+pub(crate) const TTS_SOCKET_PATH: &str = "/run/jasper-fanin/tts.sock";
+/// Last-achieved assistant loudness. fan-in is its sole writer; separate from
+/// the canonical speaker-volume record.
+pub(crate) const ASSISTANT_REFERENCE_PATH: &str = "/var/lib/jasper/assistant_volume_reference.json";
+/// Program-lane duck (dB, <= 0) for a standalone cue (wake/end chirps).
+pub(crate) const TTS_CUE_DUCK_DB: f32 = -6.0;
+/// Program-duck glide times (ms): a short attack so speech is not masked, a
+/// longer release so the music swells back without a click or pump.
+pub(crate) const TTS_DUCK_ATTACK_MS: u32 = 15;
+pub(crate) const TTS_DUCK_RELEASE_MS: u32 = 150;
 
 /// Render periods spanning `ms` at a lane geometry, floored at 1 so a
 /// sub-period interval still ticks. The crate's ONE ms→periods conversion:
 /// every period-counted cadence states its wall-clock intent and derives the
-/// count here rather than shipping a hand-multiplied literal. `sample_rate` is
-/// the caller's guarantee (`env_u32_positive_or_bail` refuses 0);
-/// `period_frames` is guarded here because the constants call this before that
-/// parse runs.
+/// count here rather than shipping a hand-multiplied literal. A zero
+/// `period_frames` counts as 1 so a const caller cannot divide by zero.
 pub(crate) const fn periods_for_ms(ms: u64, period_frames: u32, sample_rate: u32) -> u64 {
     let period_frames = if period_frames == 0 {
         1
@@ -114,9 +118,9 @@ pub struct Config {
     /// native rate to 48 kHz before the substream.
     pub sample_rate: u32,
 
-    /// ALSA period size in frames — the cadence of mixer-loop wakeups. Default
-    /// 256 frames ≈ 5.3 ms at 48 kHz, tight enough to keep the watchdog
-    /// sentinel fresh on every wake.
+    /// ALSA period size in frames ([`PERIOD_FRAMES`]) — the cadence of
+    /// mixer-loop wakeups, tight enough to keep the watchdog sentinel fresh on
+    /// every wake.
     pub period_frames: u32,
 
     /// ALSA input buffer size in frames — the burst-absorption margin for each
@@ -129,35 +133,10 @@ pub struct Config {
     /// recreated on each daemon start.
     pub control_socket_path: String,
 
-    /// Outputd-compatible TTS socket. Python's TTS transport points here so
-    /// speech/cues enter before CamillaDSP crossover/protection. `disabled` is a
-    /// rollback/lab value.
-    pub tts_socket_path: Option<String>,
-
-    /// Bounded pre-DSP TTS queue budget. Chunks over this limit are DROPPED —
-    /// an unbounded queue would add seconds of stale assistant speech.
-    pub tts_max_pending_frames: u64,
-
     /// Program-lane attenuation while queued TTS/cue audio is being mixed. This
     /// ducks renderer lanes only; TTS stays unattenuated before CamillaDSP
     /// crossover/protection.
     pub tts_program_duck_db: f32,
-    pub tts_cue_duck_db: f32,
-
-    /// Attack and release times, in ms, for the program-lane duck. The mixer
-    /// glides the applied gain over these times per sample rather than stepping
-    /// it at a period boundary, so a ~25 dB duck around a short earcon does not
-    /// click or pump. Attack is short so speech/cues are not masked; release is
-    /// longer so the music swells back gently.
-    pub tts_duck_attack_ms: u32,
-    pub tts_duck_release_ms: u32,
-
-    /// Assistant loudness policy for the pre-DSP TTS socket.
-    pub assistant_loudness: AssistantLoudnessConfig,
-
-    /// Versioned last-achieved assistant loudness. Separate from the
-    /// canonical speaker-volume record because fan-in is the sole writer.
-    pub assistant_reference_path: String,
 
     /// The SPSC SHM ring file fan-in writes toward CamillaDSP (Ring A). Default
     /// `/dev/shm/jts-ring/program.ring` (the owned tmpfs root, so a
@@ -217,7 +196,6 @@ pub struct Config {
     pub input_resampler_cushion_decay_floor_frames: u32,
 
     /// USB capture crosses the host/DAC clock boundary and needs a resampler.
-    /// Only the literal `enabled` arms `JASPER_FANIN_USB_DIRECT`.
     pub usb_direct_enabled: bool,
 
     /// The ALSA capture device the USB DIRECT lane opens when `usb_direct_enabled`.
@@ -240,19 +218,11 @@ pub struct Config {
     /// DEFAULT-OFF combo-mode host-slaved USB clock. When `true` AND
     /// `usb_direct_enabled`, a dedicated `fanin-host-clock` thread steers the
     /// gadget's `Capture Pitch 1000000` ctl so the host tracks the DAC clock
-    /// through the shared [`jasper_host_clock`] ladder. Meaningful ONLY with
+    /// through the shared [`crate::usb_clock`] ladder. Meaningful ONLY with
     /// `usb_direct_enabled`: fan-in must own the gadget capture to own the pitch
     /// ctl. `enabled` + direct-off resolves to a fully-inert warn (no ctl writes
     /// ever). Env: `JASPER_FANIN_HOST_CLOCK` (`enabled` to arm).
     pub host_clock_enabled: bool,
-
-    /// The commanded pitch step (in ppm) for the host-clock per-session
-    /// compliance probe. Default 300; fail-fast range 200..=800 — the floor
-    /// clears the ~163 ppm Windows usbaudio2.sys reaction deadband (a probe at
-    /// or below it would falsely fail every session), the ceiling keeps the
-    /// probe inside the ±1000 ppm validity window. Env:
-    /// `JASPER_FANIN_HOST_CLOCK_PROBE_PPM`. Unused when host-clock is off.
-    pub host_clock_probe_ppm: u32,
 }
 
 impl Config {
@@ -280,7 +250,7 @@ impl Config {
 
     fn parse_env() -> Result<Self> {
         let (sample_rate, period_frames, input_buffer_frames) = parse_capture_geometry()?;
-        let (ring_path, ring_slots) = parse_ring(period_frames)?;
+        let (ring_path, ring_slots) = parse_ring()?;
         let input_resampler_target_frames =
             env_u32("JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES", 512)?;
         let input_resampler_max_adjust_ppm =
@@ -310,31 +280,13 @@ impl Config {
             input_resampler_warmup_cushion_frames,
             period_frames,
         )?;
-        let (host_clock_enabled, host_clock_probe_ppm) = parse_host_clock()?;
-        let (tts_program_duck_db, tts_cue_duck_db, tts_duck_attack_ms, tts_duck_release_ms) =
-            parse_tts_duck()?;
+        let host_clock_enabled = feature_switch("JASPER_FANIN_HOST_CLOCK");
         Ok(Self {
             sample_rate,
             period_frames,
             input_buffer_frames,
             control_socket_path: "/run/jasper-fanin/control.sock".to_string(),
-            tts_socket_path: env_optional_with_default(
-                "JASPER_FANIN_TTS_SOCKET",
-                "/run/jasper-fanin/tts.sock",
-            ),
-            tts_max_pending_frames: env_u64(
-                "JASPER_FANIN_TTS_MAX_PENDING_FRAMES",
-                DEFAULT_MAX_PENDING_FRAMES,
-            )?,
-            tts_program_duck_db,
-            tts_cue_duck_db,
-            tts_duck_attack_ms,
-            tts_duck_release_ms,
-            assistant_loudness: AssistantLoudnessConfig::from_env()?,
-            assistant_reference_path: env_str(
-                "JASPER_FANIN_ASSISTANT_REFERENCE_PATH",
-                "/var/lib/jasper/assistant_volume_reference.json",
-            ),
+            tts_program_duck_db: jasper_tts_protocol::program_duck_db_from_env()?,
             ring_path,
             ring_slots,
             input_resampler_target_frames,
@@ -347,25 +299,19 @@ impl Config {
             usb_direct_device,
             usb_direct_period_frames,
             host_clock_enabled,
-            host_clock_probe_ppm,
         })
     }
 }
 
 fn parse_capture_geometry() -> Result<(u32, u32, u32)> {
-    let sample_rate = env_u32_positive_or_bail("JASPER_FANIN_SAMPLE_RATE", DEFAULT_SAMPLE_RATE)?;
-    let period_frames =
-        env_u32_positive_or_bail("JASPER_FANIN_PERIOD_FRAMES", DEFAULT_PERIOD_FRAMES)?;
-    let input_buffer_frames = env_u32_fallback(
-        "JASPER_FANIN_INPUT_BUFFER_FRAMES",
-        "JASPER_FANIN_BUFFER_FRAMES",
-        4096,
-    )?;
+    let sample_rate = SAMPLE_RATE;
+    let period_frames = PERIOD_FRAMES;
+    let input_buffer_frames = env_u32("JASPER_FANIN_INPUT_BUFFER_FRAMES", 4096)?;
 
     let min_buffer_frames = period_frames.saturating_mul(2);
     if input_buffer_frames < min_buffer_frames {
         anyhow::bail!(
-            "JASPER_FANIN_INPUT_BUFFER_FRAMES={} must be >= 2 × JASPER_FANIN_PERIOD_FRAMES={} \
+            "JASPER_FANIN_INPUT_BUFFER_FRAMES={} must be >= 2 × the {}-frame period \
              (minimum ALSA jitter-absorption convention)",
             input_buffer_frames,
             period_frames,
@@ -374,7 +320,7 @@ fn parse_capture_geometry() -> Result<(u32, u32, u32)> {
     Ok((sample_rate, period_frames, input_buffer_frames))
 }
 
-fn parse_ring(period_frames: u32) -> Result<(String, u32)> {
+fn parse_ring() -> Result<(String, u32)> {
     let ring_path = env_str("JASPER_FANIN_RING_PATH", "/dev/shm/jts-ring/program.ring");
     let ring_slots = env_u32("JASPER_FANIN_RING_SLOTS", 4)?;
     if !(RING_SLOTS_MIN..=RING_SLOTS_MAX).contains(&ring_slots) {
@@ -385,15 +331,6 @@ fn parse_ring(period_frames: u32) -> Result<(String, u32)> {
             ring_slots,
             RING_SLOTS_MIN,
             RING_SLOTS_MAX,
-        ));
-    }
-    if period_frames % RING_SLOT_FRAMES != 0 {
-        return Err(anyhow::anyhow!(
-            "JASPER_FANIN_PERIOD_FRAMES={} must be a whole multiple of the \
-             pinned SHM ring slot size ({} frames) — a fractional slot count \
-             would shear the ring",
-            period_frames,
-            RING_SLOT_FRAMES,
         ));
     }
     Ok((ring_path, ring_slots))
@@ -449,7 +386,7 @@ fn parse_cushion_decay(
 }
 
 fn parse_usb_direct() -> Result<(bool, String, u32)> {
-    let usb_direct_enabled = env_enabled("JASPER_FANIN_USB_DIRECT");
+    let usb_direct_enabled = feature_switch("JASPER_FANIN_USB_DIRECT");
     let usb_direct_device = env_str("JASPER_FANIN_USB_DIRECT_DEVICE", "hw:UAC2Gadget");
     // Below 32 frames IRQ load rises; above 1024 the period exceeds buffer headroom.
     let usb_direct_period_frames = env_u32(
@@ -492,8 +429,7 @@ fn validate_static_cushion(
                  USB delivery coalescing thrashes lock->silence->relock \
                  (churn-by-construction). Raise \
                  JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES (or _TARGET_FRAMES) so \
-                 target+cushion >= {}, or lower JASPER_FANIN_INPUT_RESAMPLER_MAX_ADJUST_PPM \
-                 / JASPER_FANIN_PERIOD_FRAMES.",
+                 target+cushion >= {}, or lower JASPER_FANIN_INPUT_RESAMPLER_MAX_ADJUST_PPM.",
                 input_resampler_target_frames,
                 input_resampler_warmup_cushion_frames,
                 held_target,
@@ -509,105 +445,18 @@ fn validate_static_cushion(
     Ok(())
 }
 
-fn parse_host_clock() -> Result<(bool, u32)> {
-    let host_clock_enabled = env_enabled("JASPER_FANIN_HOST_CLOCK");
-    let host_clock_probe_ppm = env_u32("JASPER_FANIN_HOST_CLOCK_PROBE_PPM", 300)?;
-    if !(200..=800).contains(&host_clock_probe_ppm) {
-        anyhow::bail!(
-            "JASPER_FANIN_HOST_CLOCK_PROBE_PPM={} out of range 200..=800 (a probe \
-             at/below the ~163 ppm Windows usbaudio2.sys deadband would falsely \
-             fail every session; the ceiling keeps it inside the ±1000 ppm \
-             validity window)",
-            host_clock_probe_ppm,
-        );
-    }
-    Ok((host_clock_enabled, host_clock_probe_ppm))
-}
-
-fn parse_tts_duck() -> Result<(f32, f32, u32, u32)> {
-    let tts_program_duck_db =
-        env_f32_fallback("JASPER_FANIN_TTS_PROGRAM_DUCK_DB", "JASPER_DUCK_DB", -25.0)?;
-    if tts_program_duck_db > 0.0 {
-        anyhow::bail!(
-            "JASPER_FANIN_TTS_PROGRAM_DUCK_DB={} must be <= 0 (a duck \
-             attenuates; positive gain on the program is never allowed)",
-            tts_program_duck_db
-        );
-    }
-    let tts_cue_duck_db = env_f32("JASPER_FANIN_TTS_CUE_DUCK_DB", -6.0)?;
-    if tts_cue_duck_db > 0.0 {
-        anyhow::bail!(
-            "JASPER_FANIN_TTS_CUE_DUCK_DB={} must be <= 0 (a duck \
-             attenuates; positive gain on the program is never allowed)",
-            tts_cue_duck_db
-        );
-    }
-    let tts_duck_attack_ms = env_u32("JASPER_FANIN_TTS_DUCK_ATTACK_MS", 15)?;
-    if !(1..=200).contains(&tts_duck_attack_ms) {
-        anyhow::bail!(
-            "JASPER_FANIN_TTS_DUCK_ATTACK_MS={} out of range 1..=200",
-            tts_duck_attack_ms
-        );
-    }
-    let tts_duck_release_ms = env_u32("JASPER_FANIN_TTS_DUCK_RELEASE_MS", 150)?;
-    if !(1..=2000).contains(&tts_duck_release_ms) {
-        anyhow::bail!(
-            "JASPER_FANIN_TTS_DUCK_RELEASE_MS={} out of range 1..=2000",
-            tts_duck_release_ms
-        );
-    }
-    Ok((
-        tts_program_duck_db,
-        tts_cue_duck_db,
-        tts_duck_attack_ms,
-        tts_duck_release_ms,
-    ))
-}
-
 // ---- env var helpers ------------------------------------------------
 
-/// A default-off feature switch's value, trimmed and ignoring case.
-#[derive(Debug, PartialEq, Eq)]
-enum Switch<'a> {
-    /// `enabled`, the only value that arms a switch.
-    On,
-    /// Unset, blank, or `disabled`: the spellings of off the env writers use.
-    Off,
-    /// Any other value, trimmed: off too, but a likely typo.
-    Ignored(&'a str),
-}
-
-fn classify_switch(raw: Option<&str>) -> Switch<'_> {
-    match raw.map(str::trim) {
-        None | Some("") => Switch::Off,
-        Some(value) if value.eq_ignore_ascii_case("enabled") => Switch::On,
-        Some(value) if value.eq_ignore_ascii_case("disabled") => Switch::Off,
-        Some(value) => Switch::Ignored(value),
-    }
-}
-
-/// Fail-safe feature gate. An ignored value warns instead of failing the parse,
-/// so a typo leaves a breadcrumb rather than parking fan-in.
-fn env_enabled(name: &str) -> bool {
-    let raw = std::env::var(name).ok();
-    match classify_switch(raw.as_deref()) {
-        Switch::On => true,
-        Switch::Off => false,
-        Switch::Ignored(value) => {
-            log::warn!(
-                "event=fanin.switch_ignored key={name} value={value:?} reason=not_enabled_or_disabled"
-            );
-            false
-        }
-    }
-}
-
-fn env_optional_with_default(name: &str, default: &str) -> Option<String> {
-    match std::env::var(name) {
-        Ok(s) if s.trim().is_empty() || s.trim().eq_ignore_ascii_case("disabled") => None,
-        Ok(s) => Some(s),
-        Err(_) => Some(default.to_string()),
-    }
+/// Fail-safe feature gate: an unknown word warns and reads OFF instead of
+/// failing the parse, so a typo leaves a breadcrumb rather than parking fan-in.
+fn feature_switch(name: &str) -> bool {
+    env_switch(name, false).unwrap_or_else(|_| {
+        let value = std::env::var(name).unwrap_or_default();
+        log::warn!(
+            "event=fanin.switch_ignored key={name} value={value:?} reason=not_a_switch_word"
+        );
+        false
+    })
 }
 
 #[cfg(test)]
@@ -647,8 +496,6 @@ mod tests {
         let snapshot: Vec<(String, String)> = std::env::vars()
             .filter(|(k, _)| {
                 k.starts_with("JASPER_FANIN_")
-                    || k.starts_with("JASPER_OUTPUTD_ASSISTANT_")
-                    || k == "JASPER_OUTPUTD_CONTENT_SILENCE_LUFS"
                     || k == "JASPER_DUCK_DB"
                     || k == "JASPER_USB_LATENCY_MODE"
             })
@@ -687,21 +534,7 @@ mod tests {
     fn from_env_uses_documented_defaults() {
         with_env(
             &[
-                ("JASPER_FANIN_SAMPLE_RATE", None),
-                ("JASPER_FANIN_PERIOD_FRAMES", None),
-                ("JASPER_FANIN_BUFFER_FRAMES", None),
                 ("JASPER_FANIN_INPUT_BUFFER_FRAMES", None),
-                ("JASPER_FANIN_TTS_SOCKET", None),
-                ("JASPER_FANIN_TTS_MAX_PENDING_FRAMES", None),
-                ("JASPER_FANIN_TTS_PROGRAM_DUCK_DB", None),
-                ("JASPER_FANIN_TTS_CUE_DUCK_DB", None),
-                ("JASPER_FANIN_ASSISTANT_OFFSET_LU", None),
-                ("JASPER_FANIN_ASSISTANT_MAX_PEAK_DBFS", None),
-                ("JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_LUFS", None),
-                ("JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS", None),
-                ("JASPER_FANIN_ASSISTANT_DEFAULT_TTS_ENVELOPE_LUFS", None),
-                ("JASPER_FANIN_CONTENT_SILENCE_LUFS", None),
-                ("JASPER_FANIN_ASSISTANT_REFERENCE_PATH", None),
                 ("JASPER_DUCK_DB", None),
             ],
             || {
@@ -719,25 +552,8 @@ mod tests {
                 assert_eq!(cfg.sample_rate, 48_000);
                 assert_eq!(cfg.period_frames, 256);
                 assert_eq!(cfg.input_buffer_frames, 4096);
-                assert_eq!(
-                    cfg.tts_socket_path.as_deref(),
-                    Some("/run/jasper-fanin/tts.sock")
-                );
-                assert_eq!(cfg.tts_max_pending_frames, 96_000);
                 assert_eq!(cfg.tts_program_duck_db, -25.0);
-                assert_eq!(cfg.tts_cue_duck_db, -6.0);
-                assert_eq!(cfg.assistant_loudness.assistant_offset_lu, 1.5);
-                assert_eq!(cfg.assistant_loudness.max_peak_dbfs, -3.0);
-                assert_eq!(cfg.assistant_loudness.default_tts_envelope_lufs, -41.0);
-                assert_eq!(cfg.assistant_loudness.held_content_ttl_sec, 600.0);
-                assert_eq!(
-                    cfg.assistant_loudness.assistant_envelope_offset_limit_lu,
-                    8.0
-                );
-                assert_eq!(
-                    cfg.assistant_reference_path,
-                    "/var/lib/jasper/assistant_volume_reference.json"
-                );
+                assert!(!cfg.host_clock_enabled, "host-clock defaults OFF");
                 assert_eq!(cfg.input_resampler_target_frames, 512);
                 assert_eq!(cfg.input_resampler_max_adjust_ppm, 500);
                 assert_eq!(cfg.input_resampler_warmup_cushion_frames, 2048);
@@ -757,93 +573,11 @@ mod tests {
     }
 
     #[test]
-    fn default_fanin_socket_paths_are_reserved_from_impulse_tap() {
-        use crate::impulse_tap::{path_is_allowed, RESERVED_TAP_DIR_BASENAMES, TAP_PATH_DIR};
-
-        with_env(&[], || {
-            let cfg = Config::from_env().expect("defaults must parse");
-            let tts_socket_path = cfg
-                .tts_socket_path
-                .as_deref()
-                .expect("the default TTS socket must be enabled");
-
-            for raw_path in [cfg.control_socket_path.as_str(), tts_socket_path] {
-                let path = std::path::Path::new(raw_path);
-                assert_eq!(
-                    path.parent(),
-                    Some(std::path::Path::new(TAP_PATH_DIR)),
-                    "fan-in-owned socket must remain under the tap directory: {}",
-                    path.display()
-                );
-                let basename = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .expect("fan-in socket default must have a UTF-8 basename");
-                assert!(
-                    RESERVED_TAP_DIR_BASENAMES.contains(&basename),
-                    "fan-in-owned socket basename must be reserved from TAP_ARM: {basename}"
-                );
-                assert!(
-                    !path_is_allowed(path),
-                    "TAP_ARM must reject fan-in-owned socket {}",
-                    path.display()
-                );
-            }
-        });
-    }
-
-    #[test]
-    fn zero_dimension_fails_the_parse_not_divide_by_zero() {
-        // `sample_rate` and `period_frames` are divided by with no runtime guard
-        // in release builds, so a valid-but-zero value must never construct a
-        // Config. It parks the unit instead of panic-aborting into a crash loop.
-        for (key, raw) in [
-            ("JASPER_FANIN_PERIOD_FRAMES", "0"),
-            ("JASPER_FANIN_SAMPLE_RATE", "0"),
-            ("JASPER_FANIN_PERIOD_FRAMES", "  0 "),
-            ("JASPER_FANIN_SAMPLE_RATE", "00"),
-        ] {
-            with_env(&[(key, Some(raw))], || {
-                Config::from_env().expect_err("a zero dimension must fail the parse");
-            });
-        }
-    }
-
-    #[test]
-    fn positive_dimension_passes_valid_values_unchanged() {
-        // period_frames must be a whole multiple of the 128-frame ring slot; 512
-        // satisfies that.
-        with_env(&[("JASPER_FANIN_PERIOD_FRAMES", Some("512"))], || {
-            let cfg = Config::from_env().expect("parses");
-            assert_eq!(cfg.period_frames, 512);
-        });
-        with_env(&[("JASPER_FANIN_SAMPLE_RATE", Some("44100"))], || {
-            let cfg = Config::from_env().expect("parses");
-            assert_eq!(cfg.sample_rate, 44_100);
-        });
-    }
-
-    #[test]
-    fn switches_arm_only_on_enabled_and_ignore_unknown_values() {
-        for (raw, want) in [
-            (Some("enabled"), Switch::On),
-            (Some("ENABLED"), Switch::On),
-            (Some(" Enabled "), Switch::On),
-            (None, Switch::Off),
-            (Some(""), Switch::Off),
-            (Some("   "), Switch::Off),
-            (Some("disabled"), Switch::Off),
-            (Some("DISABLED"), Switch::Off),
-            (Some("on"), Switch::Ignored("on")),
-            (Some("1"), Switch::Ignored("1")),
-            (Some("true"), Switch::Ignored("true")),
-        ] {
-            assert_eq!(classify_switch(raw), want, "{raw:?}");
-        }
+    fn an_unknown_switch_word_reads_off_without_failing_the_parse() {
         with_env(
             &[
-                ("JASPER_FANIN_USB_DIRECT", Some("on")),
-                ("JASPER_FANIN_HOST_CLOCK", Some("on")),
+                ("JASPER_FANIN_USB_DIRECT", Some("maybe")),
+                ("JASPER_FANIN_HOST_CLOCK", Some("maybe")),
             ],
             || {
                 let cfg = Config::from_env().expect("an ignored switch value must parse");
@@ -941,16 +675,6 @@ mod tests {
     }
 
     #[test]
-    fn tts_socket_can_be_disabled() {
-        with_env(&[("JASPER_FANIN_TTS_SOCKET", Some("disabled"))], || {
-            let cfg = Config::from_env().expect("disabled TTS socket must parse");
-            assert_eq!(cfg.tts_socket_path, None);
-        });
-    }
-
-    // ---- combo-mode host-slaved USB clock ---------------------------------
-
-    #[test]
     fn host_clock_servo_armed_requires_both_host_clock_and_direct() {
         // The servo can only own the pitch ctl when fan-in owns the gadget
         // capture (`enabled` + direct-off is a fully-inert warn), so the predicate
@@ -987,35 +711,6 @@ mod tests {
     }
 
     #[test]
-    fn host_clock_default_off_and_probe_defaults() {
-        with_env(
-            &[
-                ("JASPER_FANIN_HOST_CLOCK", None),
-                ("JASPER_FANIN_HOST_CLOCK_PROBE_PPM", None),
-            ],
-            || {
-                let cfg = Config::from_env().expect("defaults must parse");
-                assert!(!cfg.host_clock_enabled, "host-clock defaults OFF");
-                assert_eq!(cfg.host_clock_probe_ppm, 300);
-            },
-        );
-    }
-
-    #[test]
-    fn host_clock_probe_ppm_range_fails_fast() {
-        for bad in ["50", "100", "199", "801", "1200"] {
-            with_env(&[("JASPER_FANIN_HOST_CLOCK_PROBE_PPM", Some(bad))], || {
-                Config::from_env().expect_err("out-of-range probe ppm must error");
-            });
-        }
-        for ok in ["200", "300", "800"] {
-            with_env(&[("JASPER_FANIN_HOST_CLOCK_PROBE_PPM", Some(ok))], || {
-                assert!(Config::from_env().is_ok(), "{ok} must be accepted");
-            });
-        }
-    }
-
-    #[test]
     fn host_clock_enabled_without_direct_still_parses_the_intent() {
         // The direct-off gate is a RUNTIME resolution in main (it warns
         // `event=fanin.host_clock.noop reason=usb_direct_off` and never opens the
@@ -1035,135 +730,25 @@ mod tests {
     }
 
     #[test]
-    fn tts_program_duck_defaults_to_voice_duck_db() {
-        with_env(
-            &[
-                ("JASPER_FANIN_TTS_PROGRAM_DUCK_DB", None),
-                ("JASPER_DUCK_DB", Some("-18.5")),
-            ],
-            || {
-                let cfg = Config::from_env().expect("duck fallback must parse");
-                assert_eq!(cfg.tts_program_duck_db, -18.5);
-            },
-        );
-    }
-
-    #[test]
-    fn assistant_loudness_keys_read_fanin_spelling_then_outputd_fallback() {
-        type Read = fn(&AssistantLoudnessConfig) -> f32;
-        let pairs: [(&str, &str, Read); 6] = [
-            (
-                "JASPER_FANIN_ASSISTANT_OFFSET_LU",
-                "JASPER_OUTPUTD_ASSISTANT_OFFSET_LU",
-                |c| c.assistant_offset_lu,
-            ),
-            (
-                "JASPER_FANIN_ASSISTANT_MAX_PEAK_DBFS",
-                "JASPER_OUTPUTD_ASSISTANT_MAX_PEAK_DBFS",
-                |c| c.max_peak_dbfs,
-            ),
-            (
-                "JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_LUFS",
-                "JASPER_OUTPUTD_ASSISTANT_FALLBACK_SOURCE_LUFS",
-                |c| c.fallback_source_lufs,
-            ),
-            (
-                "JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS",
-                "JASPER_OUTPUTD_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS",
-                |c| c.fallback_source_peak_dbfs,
-            ),
-            (
-                "JASPER_FANIN_ASSISTANT_DEFAULT_TTS_ENVELOPE_LUFS",
-                "JASPER_OUTPUTD_ASSISTANT_DEFAULT_SILENCE_TARGET_LUFS",
-                |c| c.default_tts_envelope_lufs,
-            ),
-            (
-                "JASPER_FANIN_CONTENT_SILENCE_LUFS",
-                "JASPER_OUTPUTD_CONTENT_SILENCE_LUFS",
-                |c| c.content_silence_lufs,
-            ),
-        ];
-        for (new_key, old_key, read) in pairs {
-            with_env(&[(new_key, None), (old_key, Some("-37.5"))], || {
-                let cfg = Config::from_env().expect("legacy spelling must parse");
-                assert_eq!(read(&cfg.assistant_loudness), -37.5, "{old_key}");
-            });
-            with_env(
-                &[(new_key, Some("-39.0")), (old_key, Some("-37.5"))],
-                || {
-                    let cfg = Config::from_env().expect("new spelling must parse");
-                    assert_eq!(read(&cfg.assistant_loudness), -39.0, "{new_key}");
-                },
-            );
-        }
-    }
-
-    #[test]
-    fn positive_assistant_peak_ceiling_is_rejected() {
-        with_env(
-            &[("JASPER_FANIN_ASSISTANT_MAX_PEAK_DBFS", Some("0.5"))],
-            || assert!(Config::from_env().is_err()),
-        );
-        with_env(
-            &[("JASPER_FANIN_ASSISTANT_MAX_PEAK_DBFS", Some("0"))],
-            || {
-                assert_eq!(
-                    Config::from_env().unwrap().assistant_loudness.max_peak_dbfs,
-                    0.0
-                )
-            },
-        );
-    }
-
-    #[test]
-    fn tts_program_duck_override_wins_over_voice_duck_db() {
-        with_env(
-            &[
-                ("JASPER_FANIN_TTS_PROGRAM_DUCK_DB", Some("-30.0")),
-                ("JASPER_DUCK_DB", Some("-18.5")),
-            ],
-            || {
-                let cfg = Config::from_env().expect("duck override must parse");
-                assert_eq!(cfg.tts_program_duck_db, -30.0);
-            },
-        );
+    fn tts_program_duck_is_the_voice_duck_db() {
+        with_env(&[("JASPER_DUCK_DB", Some("-18.5"))], || {
+            let cfg = Config::from_env().expect("duck must parse");
+            assert_eq!(cfg.tts_program_duck_db, -18.5);
+        });
     }
 
     #[test]
     fn rejects_positive_program_duck() {
-        for (_name, vars) in [
-            (
-                "override",
-                [
-                    ("JASPER_FANIN_TTS_PROGRAM_DUCK_DB", Some("3.0")),
-                    ("JASPER_DUCK_DB", Some("-25.0")),
-                ],
-            ),
-            (
-                "legacy fallback",
-                [
-                    ("JASPER_FANIN_TTS_PROGRAM_DUCK_DB", None),
-                    ("JASPER_DUCK_DB", Some("3.0")),
-                ],
-            ),
-        ] {
-            with_env(&vars, || {
-                Config::from_env().expect_err("positive duck gain must be rejected");
-            });
-        }
+        with_env(&[("JASPER_DUCK_DB", Some("3.0"))], || {
+            Config::from_env().expect_err("positive duck gain must be rejected");
+        });
     }
 
     #[test]
     fn input_buffer_must_be_at_least_twice_period() {
-        with_env(
-            &[
-                ("JASPER_FANIN_PERIOD_FRAMES", Some("512")),
-                ("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("512")),
-            ],
-            || {
-                Config::from_env().expect_err("buffer < 2×period must error");
-            },
-        );
+        with_env(&[("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("511"))], || {
+            Config::from_env().expect_err("buffer < 2×period must error");
+        });
     }
 
     #[test]
@@ -1202,29 +787,27 @@ mod tests {
 
     #[test]
     fn usb_latency_mode_preserves_defaults_and_geometry_bounds() {
-        // (mode, direct, target, cushion, period, expected enabled/floor).
-        for (mode, direct, target, cushion, period, expected) in [
-            (None, false, 512, 2048, 256, Some((false, 576))),
-            (None, true, 512, 1536, 256, Some((false, 576))),
-            (Some("  "), true, 512, 2048, 256, Some((false, 576))),
-            (Some("low"), true, 512, 2048, 256, Some((true, 576))),
-            (Some("low"), true, 512, 1536, 256, Some((true, 576))),
-            (Some(" MeDiUm "), true, 512, 1536, 256, Some((true, 1024))),
-            (Some("high"), true, 512, 1536, 256, Some((false, 2560))),
-            (Some("low"), false, 512, 0, 256, Some((false, 576))),
-            (Some("medium"), false, 512, 0, 256, Some((false, 1024))),
-            (Some("high"), false, 512, 0, 256, Some((false, 2560))),
-            (None, false, 200, 2048, 1024, Some((false, 1076))),
-            (None, false, 512, 40, 256, Some((false, 552))),
-            (None, false, 512, 0, 256, Some((false, 512))),
-            (Some("low"), true, 544, 2048, 256, Some((true, 576))),
-            (Some("low"), true, 545, 2048, 256, None),
-            (Some("low"), true, 200, 2048, 1024, None),
-            (Some("medium"), true, 512, 512, 256, Some((true, 1024))),
-            (Some("medium"), true, 512, 511, 256, None),
-            (Some("low"), true, 512, 0, 256, None),
-            (Some("high"), true, 512, 0, 256, None),
-            (Some("disabled"), false, 512, 2048, 256, None),
+        // (mode, direct, target, cushion, expected enabled/floor).
+        for (mode, direct, target, cushion, expected) in [
+            (None, false, 512, 2048, Some((false, 576))),
+            (None, true, 512, 1536, Some((false, 576))),
+            (Some("  "), true, 512, 2048, Some((false, 576))),
+            (Some("low"), true, 512, 2048, Some((true, 576))),
+            (Some("low"), true, 512, 1536, Some((true, 576))),
+            (Some(" MeDiUm "), true, 512, 1536, Some((true, 1024))),
+            (Some("high"), true, 512, 1536, Some((false, 2560))),
+            (Some("low"), false, 512, 0, Some((false, 576))),
+            (Some("medium"), false, 512, 0, Some((false, 1024))),
+            (Some("high"), false, 512, 0, Some((false, 2560))),
+            (None, false, 512, 40, Some((false, 552))),
+            (None, false, 512, 0, Some((false, 512))),
+            (Some("low"), true, 544, 2048, Some((true, 576))),
+            (Some("low"), true, 545, 2048, None),
+            (Some("medium"), true, 512, 512, Some((true, 1024))),
+            (Some("medium"), true, 512, 511, None),
+            (Some("low"), true, 512, 0, None),
+            (Some("high"), true, 512, 0, None),
+            (Some("disabled"), false, 512, 2048, None),
         ] {
             with_env(
                 &[
@@ -1241,7 +824,6 @@ mod tests {
                         "JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES",
                         Some(&cushion.to_string()),
                     ),
-                    ("JASPER_FANIN_PERIOD_FRAMES", Some(&period.to_string())),
                 ],
                 || match expected {
                     Some(expected) => {
@@ -1274,7 +856,6 @@ mod tests {
                     "JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES",
                     Some("256"),
                 ),
-                ("JASPER_FANIN_PERIOD_FRAMES", Some("256")),
                 ("JASPER_FANIN_INPUT_RESAMPLER_MAX_ADJUST_PPM", Some("500")),
             ],
             || {
@@ -1297,7 +878,6 @@ mod tests {
                 ("JASPER_FANIN_USB_DIRECT", Some("enabled")),
                 ("JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES", None),
                 ("JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES", None),
-                ("JASPER_FANIN_PERIOD_FRAMES", None),
                 ("JASPER_FANIN_INPUT_RESAMPLER_MAX_ADJUST_PPM", None),
             ],
             || {
@@ -1318,7 +898,6 @@ mod tests {
         with_env(
             &[
                 ("JASPER_FANIN_USB_DIRECT", Some("enabled")),
-                ("JASPER_FANIN_PERIOD_FRAMES", Some("256")),
                 ("JASPER_FANIN_INPUT_RESAMPLER_MAX_ADJUST_PPM", Some("500")),
                 ("JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES", Some("306")),
                 (
@@ -1337,7 +916,6 @@ mod tests {
         with_env(
             &[
                 ("JASPER_FANIN_USB_DIRECT", Some("enabled")),
-                ("JASPER_FANIN_PERIOD_FRAMES", Some("256")),
                 ("JASPER_FANIN_INPUT_RESAMPLER_MAX_ADJUST_PPM", Some("500")),
                 ("JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES", Some("306")),
                 (
@@ -1373,20 +951,6 @@ mod tests {
                 let cfg =
                     Config::from_env().expect("resampler-off box must ignore a churny cushion");
                 assert!(!cfg.usb_direct_enabled);
-            },
-        );
-    }
-
-    #[test]
-    fn legacy_buffer_env_var_still_sets_input_buffer() {
-        with_env(
-            &[
-                ("JASPER_FANIN_BUFFER_FRAMES", Some("2048")),
-                ("JASPER_FANIN_INPUT_BUFFER_FRAMES", None),
-            ],
-            || {
-                let cfg = Config::from_env().expect("legacy env must parse");
-                assert_eq!(cfg.input_buffer_frames, 2048);
             },
         );
     }
@@ -1439,44 +1003,16 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ring_period_must_be_multiple_of_slot_frames() {
-        // 200 is not a multiple of 128, so a step would shear a slot.
-        with_env(
-            &[
-                ("JASPER_FANIN_PERIOD_FRAMES", Some("200")),
-                // 4096 >= 2*200 input-buffer floor, so that guard passes and
-                // the slot-shear guard is what fires.
-                ("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("4096")),
-            ],
-            || {
-                let err = Config::from_env().expect_err("non-128-multiple period must error");
-                assert!(
-                    parks_the_unit(&err),
-                    "a sheared ring geometry must park at 78, not restart-loop \
-                     into StartLimitAction=reboot: {err:#}",
-                );
-            },
-        );
-    }
-
     /// One policy covers every rejection shape produced by `Config::from_env`:
     /// the same environment will fail on every restart, so each error must carry
     /// the marker that maps to exit 78 instead of entering the reboot ladder.
     #[test]
     fn every_config_rejection_parks_the_unit() {
         for vars in [
-            vec![("JASPER_FANIN_SAMPLE_RATE", Some("not-a-number"))],
-            vec![("JASPER_FANIN_PERIOD_FRAMES", Some("0"))],
-            vec![("JASPER_FANIN_SAMPLE_RATE", Some("0"))],
-            vec![("JASPER_FANIN_HOST_CLOCK_PROBE_PPM", Some("1200"))],
+            vec![("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("not-a-number"))],
+            vec![("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("511"))],
             vec![("JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES", Some("1025"))],
-            vec![("JASPER_FANIN_TTS_PROGRAM_DUCK_DB", Some("3.0"))],
-            vec![("JASPER_OUTPUTD_ASSISTANT_OFFSET_LU", Some("invalid"))],
-            vec![
-                ("JASPER_FANIN_PERIOD_FRAMES", Some("512")),
-                ("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("512")),
-            ],
+            vec![("JASPER_DUCK_DB", Some("3.0"))],
             vec![("JASPER_FANIN_RING_SLOTS", Some("1"))],
         ] {
             with_env(&vars, || {

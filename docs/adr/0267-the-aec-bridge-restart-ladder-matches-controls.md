@@ -1,7 +1,8 @@
 # ADR-0267: The AEC bridge's restart ladder matches control's
 
 - **Date:** 2026-09-09
-- **Status:** Accepted
+- **Status:** Superseded by
+  [ADR-0487](0487-one-resiliency-protocol.md)
 - Refs: ADR-0251; supersedes ADR-0224 on the `RestartSec` value only.
 - **Context:** `jasper-aec-bridge.service` shares `jasper-control.service`'s
   4-burst/300 s `StartLimitAction=reboot` ladder. ADR-0251 widened control's

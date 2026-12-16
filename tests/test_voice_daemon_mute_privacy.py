@@ -2,22 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Mute privacy + cue observability unit tests for WakeLoop.
-
-- mute_mic() must drop ALREADY-buffered room audio (pre-roll, acquire
-  buffer, per-leg telemetry capture rings), not just future frames —
-  otherwise a wake right after unmute replays pre-mute room audio into
-  the turn and writes it to the wake-events corpus.
-- _play_cue() must not be a silent no-op when no cue manager is
-  configured: cues are the "no silent failure paths" promise, so the
-  unconfigured state needs a (once-per-run) WARN in the journal.
-"""
 from __future__ import annotations
 
 import asyncio
 import logging
 from collections import deque
-from types import SimpleNamespace
 
 import pytest
 
@@ -35,24 +24,19 @@ def _wake_loop_for_mute(tmp_path):
     wl._turns.state = State.WAKE
     wl._pre_roll = deque([b"pre1", b"pre2"], maxlen=8)
     wl._acquire_buffer.append(b"acq")
-    on_ring = deque([b"on1", b"on2"], maxlen=8)
-    off_ring = deque([b"off1"], maxlen=8)
-    wl._wake_legs.legs = {
-        "on": SimpleNamespace(capture_ring=on_ring, mic=None),
-        "off": SimpleNamespace(capture_ring=off_ring, mic=None),
-        "dtln": SimpleNamespace(capture_ring=None, mic=None),  # leg without a ring
-    }
+    on_ring = wl._wake_legs.capture_ring_on
+    on_ring.extend([b"on1", b"on2"])
     wl._cfg.mic_mute_state_path = str(tmp_path / "mic_mute.env")
 
     async def _noop_click(going_on: bool) -> None:
         return None
 
     wl._play_mute_click = _noop_click
-    return wl, on_ring, off_ring
+    return wl, on_ring
 
 
-async def test_mute_clears_pre_roll_and_capture_rings(tmp_path) -> None:
-    wl, on_ring, off_ring = _wake_loop_for_mute(tmp_path)
+async def test_mute_clears_pre_roll_and_capture_ring(tmp_path) -> None:
+    wl, on_ring = _wake_loop_for_mute(tmp_path)
 
     assert await wl.mute_mic() == "ok"
 
@@ -60,13 +44,12 @@ async def test_mute_clears_pre_roll_and_capture_rings(tmp_path) -> None:
     assert len(wl._pre_roll) == 0
     assert len(wl._acquire_buffer) == 0
     assert len(on_ring) == 0
-    assert len(off_ring) == 0
     # Persisted for the next restart.
     assert "JASPER_MIC_MUTED=1" in (tmp_path / "mic_mute.env").read_text()
 
 
 async def test_mute_idempotent_second_call_is_noop(tmp_path) -> None:
-    wl, on_ring, _ = _wake_loop_for_mute(tmp_path)
+    wl, on_ring = _wake_loop_for_mute(tmp_path)
     await wl.mute_mic()
     # Frames that leak in while muted (e.g. a race with the mic loop)
     # are not the concern of the second call — it must just return ok.
@@ -85,7 +68,7 @@ async def test_session_status_nulls_idle_level_fields_while_mic_not_feeding(
     refresh" — reports the idle-level fields as None rather than a stale
     frozen value under either gate. last_wake_at is daemon-lifetime and
     is never nulled by either."""
-    wl, _, _ = _wake_loop_for_mute(tmp_path)
+    wl, _ = _wake_loop_for_mute(tmp_path)
     wl._wake_legs.idle_rms_dbfs = -40.0
     wl._wake_legs.input_last_above_floor_at = 123.0
     wl._wake_legs.last_wake_at = 456.0
@@ -106,7 +89,7 @@ async def test_play_cue_warns_once_when_cues_unconfigured(caplog) -> None:
     wl = wake_loop_for_tests(cues=None)
     wl._assistant_output._warned_cues_unconfigured = False
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await wl._play_cue("cant_connect")
         await wl._play_cue("spend_cap_reached")
 
@@ -141,7 +124,7 @@ async def test_public_play_cue_reports_busy_when_output_active() -> None:
 
 
 async def test_play_cue_prepares_loudness_context_before_duck_and_play() -> None:
-    from jasper.runtime_config.assistant_loudness import tts_envelope_lufs_for_level
+    from jasper.volume.assistant_volume import tts_envelope_lufs_for_level
 
     events: list[str] = []
     tts = FakeTts(on_call=events.append)
@@ -187,8 +170,8 @@ async def test_play_cue_prepares_loudness_context_before_duck_and_play() -> None
 
 
 async def test_dynamic_text_prepares_loudness_context_before_duck_and_speak() -> None:
-    from jasper.runtime_config.assistant_loudness import tts_envelope_lufs_for_level
-    from jasper.voice_daemon import FanInDucker
+    from jasper.volume.assistant_volume import tts_envelope_lufs_for_level
+    from jasper.voice.wake_loop import FanInDucker
 
     events: list[str] = []
     tts = FakeTts(on_call=events.append)
@@ -272,7 +255,7 @@ async def test_dynamic_text_prerender_does_not_block_turn_claim() -> None:
 
 
 async def test_mute_click_prepares_loudness_context_before_write() -> None:
-    from jasper.runtime_config.assistant_loudness import tts_envelope_lufs_for_level
+    from jasper.volume.assistant_volume import tts_envelope_lufs_for_level
 
     class _Volume:
         def get_listening_level(self) -> int:
@@ -305,7 +288,7 @@ async def test_mute_click_prepares_loudness_context_before_write() -> None:
 
 
 async def test_fanin_prepare_carries_absolute_volume_context() -> None:
-    from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+    from jasper.volume.assistant_volume import EffectiveVolumeContext
 
     tts = FakeTts()
 
@@ -332,7 +315,7 @@ async def test_post_dsp_prepare_attaches_volume_context(monkeypatch) -> None:
     # member attaches the SAME absolute context to PREPARE_ASSISTANT — the
     # post-DSP consumer owns the downstream-is-zero fact; Python does not mutate
     # downstream_db to 0.
-    from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+    from jasper.volume.assistant_volume import EffectiveVolumeContext
 
     tts = FakeTts()
 

@@ -12,8 +12,9 @@ import wave
 
 import pytest
 
-from jasper.cues import AudioCueManager, CUES
-from jasper.cues.generator import (
+from jasper.voice.cues.manager import AudioCueManager
+from jasper.voice.cues.registry import CUES
+from jasper.voice.cues.generator import (
     GEMINI_TTS_MODEL,
     TTSResult,
     WAV_CHANNELS,
@@ -22,8 +23,8 @@ from jasper.cues.generator import (
     cue_filename,
     dynamic_text_path,
 )
-from jasper.cues import manager as manager_mod
-from jasper.cues.registry import (
+from jasper.voice.cues import manager as manager_mod
+from jasper.voice.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
     VOICE_NOT_SET_UP_CUE_SLUG,
     CueDef,
@@ -610,9 +611,8 @@ def test_regenerate_after_model_change_writes_new_file_and_prunes(tmp_path):
     """Flipping the TTS model (JASPER_GEMINI_TTS_MODEL, or a provider
     default bump) must invalidate baked WAVs exactly like a hostname or
     voice change: next regenerate writes a new hash and prunes the old
-    one. Pre-fix the cache key used a constant model, so stale WAVs in
-    the old model's voice played forever."""
-    from jasper.cues.generator import cue_path
+    one."""
+    from jasper.voice.cues.generator import cue_path
 
     cue = find("spend_cap_reached")
     mgr_old = AudioCueManager(
@@ -639,7 +639,7 @@ def test_model_change_invalidates_for_each_provider_backend(tmp_path):
     """Per-backend check against the real generator classes (no
     network at construction): for each of Gemini/OpenAI/Grok, a manager
     built with model A does not consider model B's bake cached."""
-    from jasper.cues.generator import (
+    from jasper.voice.cues.generator import (
         GeminiTTSGenerator,
         GrokTTSGenerator,
         OpenAITTSGenerator,
@@ -696,12 +696,7 @@ def test_play_uses_fallback_cue_when_remedy_cue_is_not_baked(
     slug, fallback, tmp_path,
 ):
     """A remedy cue is baked through the provider whose outage it announces,
-    so until it exists the wake path must still say something.
-
-    The assets-missing row is the boot park: deploy/install.sh bakes cues in
-    its LAST full-profile step, so an install that aborted while staging
-    assets leaves the very cue that fault plays with no WAV. Without the
-    fallback that park is silent (non-negotiable 6)."""
+    so until it exists the wake path must still say something."""
     tts = FakeTts()
     mgr = AudioCueManager(
         sounds_dir=str(tmp_path), hostname="jts.local", voice="Aoede",

@@ -4,19 +4,12 @@
 
 """Recording stand-in for `AudioCueManager`, so the REAL `_play_cue` path
 runs end to end in daemon tests.
-
-Covers every method `WakeLoop` / `AssistantOutput` reach: `play()` (wake
-path), `speak_text()` (dynamic text), `attach_tts()` /
-`prerender_text()` (the hooks `run()` wires), `note_skipped()` (the output
-gates' refusals) and `snapshot()` (the `/state` cue-delivery block in
-`session_status()`). The health record is a real manager, so the snapshot
-this spy publishes is the shape and the arithmetic production uses.
 """
 from __future__ import annotations
 
 from typing import Any, Callable
 
-from jasper.cues.manager import AudioCueManager, OUTCOME_DELIVERED, REASON_OK
+from jasper.voice.cues.manager import AudioCueManager, OUTCOME_DELIVERED, REASON_OK
 
 
 class SpyCues:

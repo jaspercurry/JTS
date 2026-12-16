@@ -56,22 +56,21 @@ def _candidate_octave_reasons(
     """Per-role octave-band reason codes (``LinearizationFit.reason_summary``),
     the sibling of :func:`_candidate_octave_summary`'s numbers.
 
-    Keyed off the already-projected ``octaves`` rather than recomputed, because
-    ``linearization_fit._empty_fit`` returns an EMPTY
-    ``observe_octave_summary`` beside a fully populated ``reason_summary``: a
-    role can honestly have verdicts and no numbers, and keying off the numbers
-    makes the reason set a subset of the octave set by construction.
+    Keyed off the already-projected ``octaves`` rather than recomputed:
+    ``linearization_fit._empty_fit`` returns an EMPTY ``observe_octave_summary``
+    beside a fully populated ``reason_summary``, so keying off the numbers makes
+    the reason set a subset of the octave set by construction.
 
-    The numbers need this (#2638): ``observe_octave_summary`` is
+    The numbers need this: ``observe_octave_summary`` is
     ``working_db - frame_target_db`` across the WHOLE grid, so above a driver's
     radiating band the crossover target dives at 24 dB/oct while the measurement
-    floor stays put and the difference explodes positive — stopband arithmetic,
-    not performance. The fit engine labels those octaves
+    floor stays put and the difference explodes positive (stopband arithmetic,
+    not performance). The fit engine labels those octaves
     ``envelope_out_of_band``; this carries the label to the surface showing the
     number.
 
-    A SEPARATE key rather than a compound value, so an older candidate carrying
-    numbers with no reasons renders as it always did.
+    A SEPARATE key rather than a compound value, so a candidate carrying
+    numbers with no reasons renders unchanged.
     """
     out: dict[str, dict[str, str]] = {}
     for role, fit in (linearization or {}).items():
@@ -111,12 +110,7 @@ def _candidate_pinned_trims(
     """Each pinned role's shipped trim, the value it displaced, and the gap.
 
     Read off the candidate's ``trim_pinned`` and ``displaced_trim_db``, rather
-    than asked of the session.
-
-    The program-analysis ``trim_db`` is deliberately NOT read: on the fitted
-    lane it is the pre-commit number, a different value from the
-    giveback-and-normalized trim the pin displaced, so a delta against it would
-    misstate what the pin changed. ``None`` means the candidate carries no
+    than asked of the session. ``None`` means the candidate carries no
     displaced value, never a substituted zero.
     """
     out: dict[str, dict[str, float | None]] = {}
@@ -168,11 +162,7 @@ def candidate_summary(
                 "repeat_count",
             )
         },
-        "polarity_pinned": bool(analysis.get("polarity_pinned")),
         "left_anchor_lobe": analysis.get("left_anchor_lobe"),
-        "linearization_outcome": str(
-            getattr(candidate, "linearization_outcome", "") or ""
-        ),
         "linearization_octaves": octaves,
         "linearization_octave_reasons": _candidate_octave_reasons(
             candidate.linearization, octaves

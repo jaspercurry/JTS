@@ -2,23 +2,19 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The incident-row builder: signal-path and service-state facts, turned into
-one ``/state``/``/system`` audio incident row per condition.
+"""The incident-row builder: one ``/state`` and ``/system`` audio incident row
+per condition.
 
-:func:`state_issues` is what
-:class:`~jasper.control.audio_health_sampler.AudioHealthSampler` calls every
-fast tick, and what ADR-0178's parked-transport tests
-(:mod:`tests.test_transport_eligibility`) call directly, one row per park
-class. It only NAMES conditions already computed elsewhere — the signal-path
-verdict, the transport-park snapshot, the setup hint — so two surfaces
-reporting the same fact cannot drift apart (#2812).
+It only names conditions computed elsewhere, so two surfaces that report one
+fact cannot drift apart (#2812). The parked-transport tests call it directly,
+one row per park class (ADR-0178).
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
 
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from jasper.platform.service_units import CAMILLA_SERVICE, unit_failed
 from ._health_fields import mapping
 from ._health_sources import (

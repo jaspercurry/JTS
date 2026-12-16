@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Single-audio-path commissioning config emission.
-
-The active-crossover flow validates THROUGH the production graph, not a
-separate diagnostic path: `emit_active_speaker_commissioning_config` emits the
-real protected graph with a per-OUTPUT mute mask so one physical driver at a
-time is excited through its actual crossover/limiter chain. These tests pin the
-mask behavior and that production safety (0 dB ceiling, protective tweeter
-high-pass, per-driver limiters) is preserved.
-"""
+"""Single-audio-path commissioning config emission."""
 from __future__ import annotations
 
 import stat
@@ -25,7 +17,7 @@ from jasper.active_speaker.camilla_yaml.topology import audible_outputs_for_role
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from jasper.active_speaker.environment import classify_camilla_config_text
 from jasper.active_speaker.camilla_yaml import APPLIED_RESPONSE_FILTER_MODE
-from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
+from jasper.camilla.emit import MONO_SUM_GAIN_DB
 
 # Reuse the canonical preset fixtures.
 from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset
@@ -147,6 +139,18 @@ def test_mono_split_mixer_sums_l_plus_r_clip_safe():
         assert sum(10 ** (g / 20.0) for g in gains) == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("gain_db", [6.0, -200.0])  # above the 0 dB ceiling; below the mute floor
+def test_commissioning_config_rejects_out_of_bound_audible_gain(gain_db):
+    preset = _preset(_two_way_preset())
+    with pytest.raises(ActiveSpeakerConfigError):
+        emit_active_speaker_commissioning_config(
+            preset,
+            playback_device=ACTIVE_PCM,
+            audible_outputs=set(audible_outputs_for_role(preset, "woofer")),
+            audible_gain_db=gain_db,
+        )
+
+
 def test_commissioning_config_rejects_outputd_lane():
     preset = _preset(_two_way_preset())
     # The existing stereo content lane must never be used as an active playback
@@ -207,11 +211,7 @@ def test_commissioning_config_classifies_as_active_startup_candidate():
 
 
 def test_commissioning_config_file_is_group_readable(tmp_path):
-    """The web commissioning route must read the staged rollback/candidate YAML.
-
-    A 0600 file works from the sudo CLI but wedges jasper-web with
-    ``startup_config_unreadable`` before it can arm a driver.
-    """
+    """The web commissioning route must read the staged rollback/candidate YAML."""
 
     preset = _preset(_two_way_preset("mono"))
     out_path = tmp_path / "active_speaker_commissioning.yml"

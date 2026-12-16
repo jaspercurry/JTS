@@ -17,7 +17,7 @@ from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
 from jasper.platform.json_fields import finite_float, finite_json
 from jasper.audio_measurement.program import KIND_SWEEP, KIND_SUMMED_SWEEP, ExcitationProgram, is_level_probe
-from jasper.platform.speaker_layout import measurement_target_parts
+from jasper.output.speaker_layout import measurement_target_parts
 
 from .commissioning_evidence_store import EVIDENCE_ROOT
 from .crossover_v2.measure_spec import MeasureSpec
@@ -184,8 +184,8 @@ def incumbent_fingerprints(profile: Mapping[str, Any] | None) -> dict[str, Any]:
     return {
         "speaker": (profile.get("source") or {}).get("measured_candidate_fingerprint"),
         **{layer: json_fingerprint(value) if value else None for layer, value in (
-            ("room", snapshot.get("room_correction", profile.get("room_correction"))),
-            ("bass", snapshot.get("bass_extension", profile.get("bass_extension"))),
+            ("room", snapshot.get("room_correction")),
+            ("bass", snapshot.get("bass_extension")),
         )},
     }
 
@@ -198,8 +198,6 @@ class RunManifest:
     incumbent: Mapping[str, Any] = field(default_factory=lambda: {"speaker": None, "room": None, "bass": None})
     preset: str = ""
     layout: str = ""
-    request_fingerprint: str = ""
-    asked: dict[str, Any] = field(default_factory=dict)
     level: dict[str, Any] = field(default_factory=dict)
     planned: list[dict[str, Any]] = field(default_factory=list)
     specs: dict[int, MeasureSpec] = field(default_factory=dict, repr=False)
@@ -295,6 +293,7 @@ class RunManifest:
             "pose": {"driver": None, **{key: value for key, value in pose.items() if key != "place"}},
             "pose_kind": pose["kind"], "mark_distance_m": pose.get("distance_m"),
             "seat_offset_m": pose.get("seat_offset_m"), "pose_driver": pose.get("driver"),
+            **({"side": pose["side"]} if pose.get("side") else {}),
             "measurement_purpose": self._context["purpose"], "purposes": list(self._context["purposes"]),
         }
         context: dict[str, Any] = {key: self._context[key] for key in (
@@ -377,8 +376,8 @@ class RunManifest:
         chosen = set(self._chosen.values())
         return {
             "kind": RUN_MANIFEST_KIND, "schema_version": 5, "run_id": self.run_id,
-            "preset": self.preset, "layout": self.layout, "request_fingerprint": self.request_fingerprint,
-            "asked": self.asked, "calibration": dict(self.calibration), "incumbent": dict(self.incumbent),
+            "preset": self.preset, "layout": self.layout,
+            "calibration": dict(self.calibration), "incumbent": dict(self.incumbent),
             "level": self.level,
             "honoured": {"spl_monitor": self.spl_monitor, "mic_moves": self.mic_moves,
                          "stops_planned": self.stops_planned, "takes_measured": self.takes_measured,

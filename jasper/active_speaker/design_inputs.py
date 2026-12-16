@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from jasper.audio_routes.output_topology import OutputTopology
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.topology import OutputTopology
+from jasper.output.speaker_layout import measurement_target_id
 
 
 def _overlay(base: Mapping[str, Any], edits: Mapping[str, Any]) -> dict[str, Any]:
@@ -69,8 +69,7 @@ def resolve_design_inputs(
             if pair not in ranks or rank > ranks[pair]:
                 candidates[pair], ranks[pair] = dict(candidate), rank
     return {"drivers": drivers, "crossover_candidates": list(candidates.values()),
-            "driver_spacing_mm": manual.get("driver_spacing_mm"),
-            "rear_woofer_spacing_mm": manual.get("rear_woofer_spacing_mm")}
+            "driver_spacing_mm": manual.get("driver_spacing_mm")}
 
 
 def resolved_draft_inputs(draft: Mapping[str, Any]) -> dict[str, Any]:

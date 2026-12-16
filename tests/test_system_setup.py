@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /system/ dashboard server (jasper.web.system_setup).
-
-The page itself is mostly client-side JS so server-side tests focus
-on the routes' wiring + the JSON proxy. We don't try to test the
-sparkline rendering — that's browser territory.
-"""
+"""Tests for the /system/ dashboard server (jasper.web.system_setup)."""
 from __future__ import annotations
 
 import json
@@ -32,9 +27,6 @@ _NODE = shutil.which("node")
 _NAV_HARNESS = Path(__file__).resolve().parent / "js" / "system_status_navigation_test.mjs"
 _AUDIO_HARNESS = Path(__file__).resolve().parent / "js" / "system_audio_sections_test.mjs"
 _LATENCY_HARNESS = Path(__file__).resolve().parent / "js" / "system_latency_control_test.mjs"
-_OPTIONAL_FEATURES_HARNESS = (
-    Path(__file__).resolve().parent / "js" / "system_optional_features_test.mjs"
-)
 _TRANSPORT_PARK_HARNESS = (
     Path(__file__).resolve().parent / "js" / "system_transport_park_test.mjs"
 )
@@ -48,11 +40,6 @@ _MAIN_JS = (
 _AUDIO_SECTIONS_JS = (
     Path(__file__).resolve().parents[1]
     / "deploy" / "assets" / "system-status" / "js" / "audio-sections.js"
-)
-_OPTIONAL_FEATURES_JS = (
-    Path(__file__).resolve().parents[1]
-    / "deploy" / "assets" / "system-status" / "js"
-    / "optional-features-card.js"
 )
 
 
@@ -86,24 +73,8 @@ def test_audio_sections_runtime_contract() -> None:
     assert json.loads(proc.stdout) == {"ok": True}
 
 
-def test_optional_features_runtime_contract() -> None:
-    if _NODE is None:
-        pytest.skip("node not on PATH")
-    proc = subprocess.run(
-        [_NODE, str(_OPTIONAL_FEATURES_HARNESS), str(_OPTIONAL_FEATURES_JS)],
-        capture_output=True, text=True, timeout=30,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert json.loads(proc.stdout) == {"ok": True}
-
-
 def test_transport_park_card_runtime_contract() -> None:
-    """The park card's model, its body, and where its section lands.
-
-    Takes views.js too: the card's PLACEMENT (beside the audio alert, above
-    the vitals grid) is behaviour, and pinning it by building the panel beats
-    grepping the source for an argument list.
-    """
+    """The park card's model, its body, and where its section lands."""
     if _NODE is None:
         pytest.skip("node not on PATH")
     js_dir = (
@@ -255,57 +226,15 @@ def upstream_control():
                 },
             },
             "voice_provider": "gemini",
-            "usb_gadget_forensics": {"enabled": False, "running": False,
-                                       "ram_cap_bytes": 524288},
         },
         "/system/diagnostics": {
             "fails": 0, "warns": 0, "results": [
                 {"name": "env_file", "status": "ok", "detail": "/etc/jasper/jasper.env present"},
             ],
         },
-        "/aec/enhanced-aec": {
-            "schema_version": 1,
-            "feature": "enhanced_aec",
-            "state": "not_installed",
-            "requested": False,
-            "installed": False,
-            "current": False,
-            "summary": "Standard echo cancellation is active.",
-            "detail": "",
-            "last_error": "",
-            "desired_fingerprint": "abc123",
-            "installed_fingerprint": "",
-            "engine": "v1",
-            "action": {
-                "enabled": True,
-                "label": "Install enhancement",
-                "reason": "",
-            },
-        },
-        "/aec/enhanced-aec/install": {
-            "schema_version": 1,
-            "feature": "enhanced_aec",
-            "state": "installing",
-            "requested": True,
-            "installed": False,
-            "current": False,
-            "summary": "Installing in the background.",
-            "detail": "",
-            "last_error": "",
-            "desired_fingerprint": "abc123",
-            "installed_fingerprint": "",
-            "engine": "v1",
-            "action": {
-                "enabled": False,
-                "label": "Installing…",
-                "reason": "installation_in_progress",
-            },
-        },
         "/system/restart/voice": {"ok": True, "action": "restart-voice"},
         "/system/restart/audio": {"ok": True, "action": "restart-audio"},
         "/system/audio-quality": {"ok": True, "action": "audio-quality"},
-        "/usb-forensics": {"enabled": True, "running": False,
-                             "ram_cap_bytes": 524288},
         "/system/reboot": {"ok": True, "action": "reboot"},
         "/system/poweroff": {"ok": True, "action": "poweroff"},
     }
@@ -331,11 +260,6 @@ def upstream_control():
 
         def do_POST(self) -> None:  # noqa: N802
             received.append(("POST", self.path))
-            # Record any forwarded control token so a test can assert the
-            # wizard relays the browser's X-JTS-Token.
-            token = self.headers.get("X-JTS-Token")
-            if token is not None:
-                received.append(("X-JTS-Token", token))
             if self.path in responses:
                 payload = dict(responses[self.path])
                 length = int(self.headers.get("Content-Length") or "0")
@@ -360,7 +284,7 @@ def upstream_control():
 
 @pytest.fixture
 def dashboard_server(upstream_control):
-    """Stand up jasper-system-web pointing at the fake control."""
+    """Stand up the /system/ server pointing at the fake control."""
     base, received, responses = upstream_control
     handler = system_setup._make_handler(control_base=base)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -377,10 +301,7 @@ def dashboard_server(upstream_control):
 
 def test_root_serves_canonical_shell(dashboard_server) -> None:
     """The page is the canonical design-system shell: the shared app.css
-    link, a CSRF meta tag, the icon sprite, and the ES module entry. All
-    behaviour now lives in /assets/system-status/js/ (asserted against the
-    module files below), so the rendered HTML must NOT inline the old
-    script or its DOM ids."""
+    link, a CSRF meta tag, the icon sprite, and the ES module entry."""
     base, _received, _ = dashboard_server
     status, body = _http_get(f"{base}/")
     assert status == 200
@@ -444,22 +365,6 @@ def test_diagnostics_json_proxies_doctor(dashboard_server) -> None:
     assert ("GET", "/system/diagnostics") in received
 
 
-def test_enhanced_aec_status_proxies_versioned_contract(
-    dashboard_server,
-) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_get(
-        f"{base}/optional-features/enhanced-aec",
-    )
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["schema_version"] == 1
-    assert payload["feature"] == "enhanced_aec"
-    assert payload["state"] == "not_installed"
-    assert payload["action"]["label"] == "Install enhancement"
-    assert ("GET", "/aec/enhanced-aec") in received
-
-
 def test_post_restart_voice_proxies(dashboard_server) -> None:
     base, received, _ = dashboard_server
     status, body = _http_post(f"{base}/restart/voice")
@@ -510,33 +415,6 @@ def test_post_usb_latency_proxies_json_body(dashboard_server) -> None:
     assert ("POST", "/system/usb-latency") in received
 
 
-def test_post_usb_forensics_proxies_json_body(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_post_json(
-        f"{base}/usb-forensics", {"action": "set_enabled", "enabled": True},
-    )
-    assert status == 200
-    assert json.loads(body)["received_body"] == {
-        "action": "set_enabled", "enabled": True,
-    }
-    assert ("POST", "/usb-forensics") in received
-
-
-def test_post_enhanced_aec_install_proxies_json_body(
-    dashboard_server,
-) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_post_json(
-        f"{base}/optional-features/enhanced-aec/install", {},
-    )
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["schema_version"] == 1
-    assert payload["state"] == "installing"
-    assert payload["received_body"] == {}
-    assert ("POST", "/aec/enhanced-aec/install") in received
-
-
 def test_post_reboot_proxies(dashboard_server) -> None:
     base, received, _ = dashboard_server
     status, _ = _http_post(f"{base}/reboot")
@@ -551,33 +429,6 @@ def test_post_poweroff_proxies(dashboard_server) -> None:
     payload = json.loads(body)
     assert payload["action"] == "poweroff"
     assert ("POST", "/system/poweroff") in received
-
-
-def _http_post_with_token(url: str, token: str) -> tuple[int, bytes]:
-    """_http_post + an X-JTS-Token header (the browser-supplied control
-    token the wizard must forward to jasper-control)."""
-    return _csrf_post(url, headers={"X-JTS-Token": token})
-
-
-def test_reboot_forwards_control_token_to_upstream(dashboard_server) -> None:
-    """The /system/ wizard proxies server-side, so a browser-supplied
-    X-JTS-Token must be forwarded to jasper-control or the control-token gate
-    would 403 the dashboard."""
-    base, received, _ = dashboard_server
-    status, _ = _http_post_with_token(f"{base}/reboot", "household-secret")
-    assert status == 200
-    assert ("POST", "/system/reboot") in received
-    assert ("X-JTS-Token", "household-secret") in received
-
-
-def test_reboot_without_token_forwards_no_token(dashboard_server) -> None:
-    """Default-off: no X-JTS-Token on the browser request -> the wizard
-    forwards none (no header injected from disk)."""
-    base, received, _ = dashboard_server
-    status, _ = _http_post(f"{base}/reboot")
-    assert status == 200
-    assert ("POST", "/system/reboot") in received
-    assert not any(k == "X-JTS-Token" for k, _ in received)
 
 
 def test_poweroff_requires_csrf(dashboard_server) -> None:
@@ -611,7 +462,7 @@ _SHARED_DOM_JS = _ASSETS_DIR / "shared" / "js" / "dom.js"
 # in via _system_js() below rather than listed here.
 _EXPECTED_MODULES = (
     "format", "charts", "components", "sections", "audio-sections", "audio-view",
-    "views", "usb-forensics-card", "optional-features-card", "actions",
+    "views", "actions",
     "main",
 )
 
@@ -658,46 +509,6 @@ def test_diagnostics_render_runtime_contract() -> None:
     assert json.loads(proc.stdout) == {"ok": True}
 
 
-def test_system_view_surfaces_a_speaker_that_cannot_play() -> None:
-    """A parked speaker must be visible on the page a household opens first.
-
-    #2381: ``/state.audio_health`` carried the sentence but the System view
-    rendered no audio surface at all, so a structurally-silent box looked
-    exactly like an idle healthy one. The alert card is built hidden, keys off the backend's
-    ``overall.status`` rather than any wording of its own, and sits above the
-    vitals grid because a silent speaker outranks every metric below it.
-    """
-    views = (_MODULE_DIR / "views.js").read_text()
-    audio_sections = (_MODULE_DIR / "audio-sections.js").read_text()
-
-    assert re.search(
-        r'import \{[^}]*\boutputAlert, outputAlertBody\b[^}]*\} '
-        r'from "\./audio-sections\.js";',
-        views,
-    )
-    assert 'const audioAlert = titledCard("Audio");' in views
-    assert "audioAlert.section.hidden = true;" in views
-    # First card in the panel: after the live pill, ahead of the vitals grid.
-    assert "live.el, audioAlert.section," in views
-    assert "outputAlert(snap.audio_health)" in views
-    assert "refs.audioAlertSection.hidden = !alert;" in views
-    # The alert comes from the audio-health sampler, not the metrics sampler,
-    # so it must not sit behind the metrics warm-up gate — a box that cannot
-    # play should not wait on a sparkline to say so.
-    assert views.index("outputAlert(snap.audio_health)") < views.index(
-        "if (hasMetrics) {"
-    ), "the audio alert must render before/outside the metrics warm-up gate"
-
-    # One writer for the parked sentence (jasper/control/audio_signal_path.py's
-    # parked_signal). The browser decides whether to show it, never what it
-    # says — a copy here is a drift site, not a convenience.
-    from jasper.control.audio_signal_path import PARKED_HEADLINE
-
-    js = _system_js()
-    assert PARKED_HEADLINE not in js
-    assert 'const OUTPUT_ALERT_STATUS = "issue";' in audio_sections
-
-
 def test_unknown_route_404(dashboard_server) -> None:
     base, _, _ = dashboard_server
     status, _ = _http_get(f"{base}/nope")
@@ -707,15 +518,12 @@ def test_unknown_route_404(dashboard_server) -> None:
 
 
 def test_aec_card_moved_to_wake(dashboard_server) -> None:
-    """The Wake detection card moved to /assistant/wake/. /system/ must no
-    longer serve the routes that backed it — /aec.json,
-    /aec/leg, /aec/threshold all 404 here, and the HTML must not
-    reference the old DOM ids the card's JS bound to."""
+    """The Wake detection card moved to /assistant/wake/."""
     base, received, _ = dashboard_server
     for route in ("/aec.json",):
         status, _ = _http_get(f"{base}{route}")
         assert status == 404, f"{route} should be gone from /system/"
-    for route in ("/aec/leg", "/aec/threshold"):
+    for route in ("/aec/threshold",):
         status, _ = _http_post(f"{base}{route}")
         assert status == 404, f"{route} should be gone from /system/"
     # And jasper-control never saw an /aec call from /system/.

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputTopology,
     canonical_fingerprint,
     main_speaker_groups,
@@ -109,13 +109,21 @@ def _driver_targets_for(
     ]
 
 
-def active_driver_targets(topology: OutputTopology) -> list[dict[str, Any]]:
-    """Return the driver targets that need measurement evidence.
+def active_driver_targets(topology: OutputTopology, side: str = "") -> list[dict[str, Any]]:
+    """Return the driver targets that need measurement evidence, of ``side`` only when it names one.
 
     Eligibility is :func:`measured_speaker_groups`, WIDER than "has a crossover".
     """
+    targets = _driver_targets_for(topology, measured_speaker_groups(topology))
+    return [target for target in targets if target["speaker_group_kind"] == side] if side else targets
 
-    return _driver_targets_for(topology, measured_speaker_groups(topology))
+
+def side_outputs(topology: OutputTopology, side: str = "") -> frozenset[int] | None:
+    """The physical output indexes a take of ``side`` may play; ``None`` (every output) for no side.
+
+    A side the topology lacks holds no output (ADR-0484).
+    """
+    return frozenset(target["output_index"] for target in active_driver_targets(topology, side)) if side else None
 
 
 def _summed_fingerprint(

@@ -4,12 +4,6 @@
 
 """Tests for jasper.identity.identity_state — the read side of the identity
 reconciler.
-
-The writer is deploy/bin/jasper-identity-reconcile (covered by
-tests/test_identity_reconcile_script.py); this file pins the consumer
-contract: fresh reads, allowlist-shaped name derivation, the
-mtime-keyed cache, the two HTTP-guard wrappers that fold the observed
-names into the management allowlist, and the /state snapshot statuses.
 """
 from __future__ import annotations
 

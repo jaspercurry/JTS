@@ -4,77 +4,60 @@
 
 """Shared helpers for the JTS web setup pages.
 
-Every wizard under `jasper/web/` (Spotify, voice, transit, wake, …)
-shares the jasper-voice restart request (routed through jasper-control's
-restart broker, not a direct shell-out) and the request-response plumbing
-for navigation hygiene (flash cookies, CSRF tokens, no-store caching); the
-page shell itself lives in `chrome.py`.
-What's NOT shared: per-wizard route handlers, page layouts, form bodies.
+Request-response plumbing for navigation hygiene (flash cookies, CSRF tokens,
+no-store caching) and the jasper-voice restart request, which is routed
+through jasper-control's restart broker, never a direct shell-out. The page
+shell lives in `chrome.py`.
 
 ## Conventions for new wizards
 
-A wizard is two route tables of bare `handler_fn(handler)` callables and a
-dispatcher that hands them to the shared seam — nothing else:
+A wizard is one `WizardHandler` subclass holding two route tables of bare
+`handler_fn(handler)` callables, which the base hands to the shared seam:
 
     _GET_ROUTES = {"/": _get_index, "/state": _get_state}
     _POST_ROUTES = {"/save": _post_save, "/clear": _post_clear}
 
-    def do_GET(self):
-        dispatch_get(self, _GET_ROUTES)
-
-    def do_POST(self):
-        dispatch_post(self, _POST_ROUTES, guard="header")
-
-The tables live wherever their bodies reach the wizard's state: inside
-`_make_handler`'s closure when they close over `cfg` or the `Handler` class,
-at module level when they close over nothing. The pins drive real handler
-instances, so the two read the same.
+    class _Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
 
 Unknown paths 404 before any guard, never revealing CSRF state. `route_path`
-makes `/save`, `/save/` and `/save?x=1` one key; a prefix family such as
-`/layer/<name>` passes `resolve=`, a `path -> callable or None` hook that may
-only inspect the path string — no I/O, no state lookup — because it runs
+makes `/save`, `/save/` and `/save?x=1` one key. A prefix family such as
+`/pair/<addr>/stream` sets `get_resolve`, a `path -> callable or None` hook that
+may only inspect the path string (no I/O, no state lookup), because it runs
 ahead of every guard on a request that has proved nothing. Wear
-`@resolve_samples({"/layer/raw": _post_layer})` on that hook: the generic
-route pins drive one sample path per prefix family exactly as they drive a
-table key, so a family that names no sample is pinned by nothing. A family
-shaped `prefix + <param> + suffix` is `prefix_route("/pair/", "/stream",
-_get_pair_stream)` rather than a hand-rolled hook, and several of them
-compose with `first_match(...)`.
-`guard="header"` runs `guard_mutating_request` in the dispatcher, ahead of
-any body read, and those POST bodies wear `@json_body`. A wizard whose
-guard varies per route passes `guard="per-body"` and each body declares its
-own — `@form_guarded` (token in the form body), `@header_guarded` (token in
-the header), `@read_guarded` (read-only probe: no token, cross-site
-navigations refused). A GET that changes state is a table entry wrapped in
-`read_guarded(...)`: under the dispatcher's permissive read guard that
-composes to the strict one, refusing the cross-site navigation a plain GET
-route allows.
+`@resolve_samples({...})` on that hook: the generic route pins drive one sample
+path per prefix family, so a family that names no sample is pinned by nothing.
+A family shaped `prefix + <param> + suffix` is `prefix_route(...)` rather than
+a hand-rolled hook; several compose with `first_match(...)`.
 
-Every `<form method="post">` includes `{csrf_field_html(csrf_token)}`
-inside it. Every page that uses fetch() for state changes includes
-`{csrf_meta_html(csrf_token)}` in the document and imports
-`deploy/assets/shared/js/http.js`, then uses `jsonHeaders()` or
-`csrfHeaders({...})` on state-changing POSTs.
+`post_guard = "header"` runs `guard_mutating_request` ahead of any body read,
+and those POST bodies wear `@json_body`. `post_guard = "per-body"` lets each body declare
+`@form_guarded` (token in the form body), `@header_guarded` (token in the
+header) or `@read_guarded` (read-only probe: no token, cross-site navigations
+refused). A GET that changes state is a table entry wrapped in
+`read_guarded(...)`, which composes the permissive read guard to the strict one.
+
+Every `<form method="post">` includes `{csrf_field_html(csrf_token)}`. Every
+page that uses fetch() for state changes includes
+`{csrf_meta_html(csrf_token)}` and imports `deploy/assets/shared/js/http.js`,
+then uses `jsonHeaders()` or `csrfHeaders({...})` on state-changing POSTs.
 
 DO NOT:
-* redirect to `./?msg=Saved…` — that pollutes browser history. Use
-  `send_see_other(self, "./", flash="Saved.")` instead.
-* roll your own `_redirect` or `_send_html` — call `send_see_other`
-  / `send_html_response` directly. They emit `Cache-Control: no-store`,
-  the CSRF cookie, and the flash-clear cookie consistently.
-* skip the CSRF check on a form-bodied POST because "it's LAN-only".
-  A cross-origin attacker page can still trigger a same-site POST via
-  `<form action="http://jts.local/...">`. SameSite=Strict on the CSRF
-  cookie + the double-submit check is what stops it.
+* redirect to `./?msg=Saved…`, which pollutes browser history. Use
+  `send_see_other(self, "./", flash="Saved.")`.
+* roll your own `_redirect` or `_send_html`; `send_see_other` /
+  `send_html_response` emit `Cache-Control: no-store`, the CSRF cookie and the
+  flash-clear cookie consistently.
+* skip the CSRF check on a form-bodied POST because "it's LAN-only": a
+  cross-origin page can still trigger a same-site POST via
+  `<form action="http://jts.local/...">`. SameSite=Strict on the CSRF cookie
+  plus the double-submit check stops it.
 
-JSON-bodied POSTs (Content-Type: application/json) are CORS-preflighted
-by browsers, which blocks simple cross-origin form attacks, but new
-mutating fetch() endpoints should still send the shared `X-CSRF-Token`
-header. That keeps every write path under one obvious rule. Read-only
-probe endpoints may skip CSRF when they don't reveal secrets or mutate
-speaker state. If a wizard adds a form-bodied POST, it MUST add the
-CSRF check.
+JSON-bodied POSTs are CORS-preflighted, which blocks simple cross-origin form
+attacks, but new mutating fetch() endpoints should still send the shared
+`X-CSRF-Token` header. Read-only probe endpoints may skip CSRF when they do not
+reveal secrets or mutate speaker state.
 
 See `tests/test_web_common.py` for the helpers' behavior contracts.
 """
@@ -91,18 +74,16 @@ import secrets
 import urllib.parse
 from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from ..control.service_restart import (
-    RestartOutcome, bonded_follower_active, restart_systemd_units as restart_systemd_units,
+    RestartOutcome,
+    bonded_follower_active,
 )
 from ..platform import control_client as control
-from ..control import control_token
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
-from ..local_sources.markers import local_sources_allowed
 from jasper.platform.log_event import log_event
-from ..multiroom import config as grouping_config, effective_role
-from ..multiroom.config import LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER
+from ..grouping import config as grouping_config, effective_role
 from jasper.platform.secret_redaction import redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -145,7 +126,12 @@ def value_for_env(
     env_var: str,
     default: str = "",
 ) -> str:
-    """Resolve wizard state using the same precedence as its daemon."""
+    """Resolve wizard state using the same precedence as its daemon.
+
+    Only for keys an operator may also set in jasper.env: os.environ holds
+    the unit's start-time copy of the wizard files too, so a key the wizard
+    alone owns must be read from ``state`` only.
+    """
     value = state.get(env_var, "").strip()
     if value:
         return value
@@ -157,7 +143,7 @@ def value_for_env(
 # WHICH group depends on WHERE the file lives:
 #   - Files under /var/lib/jasper (the shared StateDirectory) land group
 #     `jasper` via systemd's recursive StateDirectory chown — voice_provider.env
-#     (now keyless), control_token, etc.
+#     (now keyless), etc.
 #   - The setgid /var/lib/jasper-secrets dir holds the {jasper-voice,
 #     jasper-web}-only secrets, so a file written there inherits group
 #     `jasper-secrets` instead: voice_keys.env (the LLM API keys split out
@@ -168,28 +154,6 @@ def value_for_env(
 #     what narrows those secrets away from jasper-mux/-control/-input.
 # Files only one daemon reads keep the 0o600 default.
 SECRET_ENV_MODE = 0o640
-
-
-def bonded_follower_park_reason() -> str:
-    """Bounded presentation reason local sources (and Bluetooth) are parked,
-    or "" when not parked.
-
-    One of two values: ``"bonded_follower"`` (this speaker is an active
-    bonded follower — the pair-member case UI copy already names) or
-    ``"role_transition_in_progress"`` (any other reconciler-reported reason,
-    collapsed so callers never have to branch on — or leak to a client —
-    the reconciler's own internal `blocked_reason` vocabulary).
-
-    A presentation mapping over the reconciler-facing verdict
-    (:func:`jasper.local_sources.markers.local_sources_allowed`), which
-    honours a prior reconciler deny when the grouping config cannot be read.
-    """
-    allowed, reason = local_sources_allowed()
-    if allowed:
-        return ""
-    if reason == LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER:
-        return reason
-    return "role_transition_in_progress"
 
 
 def bonded_follower_leader_addr() -> str:
@@ -360,13 +324,6 @@ def read_json_body(
 # it is dropped from the record rather than left to the journal redactor to
 # recognise (non-negotiable 3).
 _QUERY_STRING_RE = re.compile(r"\?\S*")
-
-
-def access_log_line(fmt: str, *args: Any) -> str:
-    """The stdlib access-log line with its query string dropped. A wizard
-    whose routes carry a secret in the query string (the OAuth callbacks)
-    renders its `log_message` through this."""
-    return _QUERY_STRING_RE.sub("", fmt % args)
 
 
 def route_path(request_path: str) -> str:
@@ -690,23 +647,6 @@ def csrf_meta_html(token: str) -> str:
     return f'<meta name="jts-csrf" content="{html.escape(token)}">'
 
 
-def control_token_meta_html() -> str:
-    """<meta> tag carrying the control token, or "" when none exists yet.
-
-    The page is only served behind the management-host / Fetch-Metadata read
-    guard, so a same-origin dashboard sees the token in
-    `meta[name=jts-control-token]` and rides it on the destructive POSTs (via
-    http.js) with zero household friction. A cross-site fetch can't read it;
-    a determined LAN device that fetches the page can — by design this is
-    defense-in-depth on the annoyance-class routes, not a hard boundary.
-    Emits nothing when the gate is off (no token file), so non-control pages
-    stay byte-identical until the token exists."""
-    token = control_token.current_token()
-    if not token:
-        return ""
-    return f'<meta name="jts-control-token" content="{html.escape(token)}">'
-
-
 def reject_csrf(handler: BaseHTTPRequestHandler) -> None:
     """Send a 403 with a tiny HTML body explaining the failure. The
     wizards' POST handlers should call this and return on csrf-verify
@@ -785,9 +725,9 @@ def read_guarded(
 
 def json_body(fn: Callable[[Any, dict[str, Any]], None]) -> Callable[[Any], None]:
     """Wrap a JSON route body as the bare `handler_fn(handler)` a wizard
-    route table holds. The wizard's own `_read_json()` returns the parsed
+    route table holds. The handler's `_read_json()` returns the parsed
     object, or None once it has already answered the client itself; a wizard
-    may instead coerce a bad body to {} (wifi_setup)."""
+    may instead coerce a bad body to {} (wifi_setup, sources_setup)."""
     @functools.wraps(fn)
     def route(handler: Any) -> None:
         body = handler._read_json()
@@ -809,9 +749,10 @@ Runner = Callable[[Any, RouteFn, str], None]
 def resolve_samples(samples: RouteTable) -> Callable[[Resolver], Resolver]:
     """Name one concrete path per prefix family a `resolve=` hook answers.
 
-    `@resolve_samples({"/layer/raw": _post_layer})` stamps the mapping on the
-    hook the way `csrf_mode` rides on a guard wrapper: dispatch ignores it,
-    and the generic route pins read it so a `/layer/<name>` family is covered
+    `@resolve_samples({"/pair/AA:BB:CC:DD:EE:FF/stream": _get_pair_stream})`
+    stamps the mapping on the hook the way `csrf_mode` rides on a guard
+    wrapper: dispatch ignores it, and the generic route pins read it so a
+    `/pair/<addr>/stream` family is covered
     by the same 403 / 404 / malformed-body pins an exact table key gets.
     """
     def mark(hook: Resolver) -> Resolver:
@@ -880,8 +821,8 @@ def dispatch_post(
     route body wears `@form_guarded` / `@header_guarded` / `@read_guarded`.
 
     `run=` is the guarded-call hook for a dispatcher that owns a policy no
-    route body can (correction_setup blocks content DSP on a bonded
-    follower and nets a whole path family's exceptions): it is handed
+    route body can (sound_setup blocks content DSP on a bonded
+    follower): it is handed
     `(handler, route, path)` after the header guard and calls the route
     itself. It pairs with `guard="header"` only — under `guard="per-body"`
     there is no dispatcher guard for it to run behind, so the pairing is
@@ -898,6 +839,43 @@ def dispatch_post(
         run(handler, route, path)
         return
     route(handler)
+
+
+class WizardHandler(BaseHTTPRequestHandler):
+    """One wizard page's handler. Each page declares its OWN subclass and never
+    shares it: `systemd.install_request_idle_bump` patches the class per
+    server. Callables are read off the class, so a function attribute stays
+    unbound."""
+
+    get_routes: ClassVar[RouteTable] = {}
+    post_routes: ClassVar[RouteTable] = {}
+    post_guard: ClassVar[Literal["header", "per-body"]] = "header"
+    get_resolve: ClassVar[Resolver | None] = None
+    post_run: ClassVar[Runner | None] = None
+    max_json_bytes: ClassVar[int] = 4096
+
+    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+        logging.getLogger(type(self).__module__).info(
+            "%s - %s", self.address_string(), _QUERY_STRING_RE.sub("", fmt % args),
+        )
+
+    def do_GET(self) -> None:  # noqa: N802
+        dispatch_get(self, self.get_routes, resolve=type(self).get_resolve)
+
+    def do_POST(self) -> None:  # noqa: N802
+        dispatch_post(
+            self, self.post_routes, guard=self.post_guard, run=type(self).post_run,
+        )
+
+    def _read_json(self) -> dict[str, Any] | None:
+        """The body `json_body` hands a route, or None after answering 400."""
+        parsed, err = read_json_body(self, max_bytes=self.max_json_bytes)
+        if err is not None:
+            send_json_response(
+                self, {"error": err}, status=http.HTTPStatus.BAD_REQUEST,
+            )
+            return None
+        return parsed
 
 
 # ---------------------------------------------------------------------------
@@ -1064,18 +1042,14 @@ def proxy_get(
     *,
     control_base: str = DEFAULT_CONTROL_BASE,
     timeout: float = 30.0,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Proxy a GET to jasper-control. Returns `(status, body)`. On
     transport failure, returns `(502, {"error": "..."} JSON)` so the
     caller can write it straight through to its own JSON client without
     branching on transport errors vs HTTP errors. A non-2xx upstream
-    status is forwarded verbatim as `(status, body)`. `headers` forwards
-    extra request headers (e.g. a browser-supplied X-JTS-Token)."""
+    status is forwarded verbatim as `(status, body)`."""
     try:
-        r = control.get(
-            path, base_url=control_base, timeout=timeout, headers=headers,
-        )
+        r = control.get(path, base_url=control_base, timeout=timeout)
         return r.status, r.body
     except control.ControlError as e:
         return 502, json.dumps(
@@ -1089,43 +1063,19 @@ def proxy_post(
     control_base: str = DEFAULT_CONTROL_BASE,
     timeout: float = 5.0,
     body: bytes | None = None,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Proxy a POST to jasper-control. `body` defaults to empty (for
     parameterless action endpoints); pass JSON bytes for endpoints that
-    take parameters. Same `(status, body)` contract as `proxy_get`.
-    `headers` forwards extra request headers — the system wizard passes a
-    browser-supplied X-JTS-Token through so the control-token gate
-    sees it (the wizard proxies server-side, so the header can't ride the
-    original browser fetch)."""
+    take parameters. Same `(status, body)` contract as `proxy_get`."""
     try:
         r = control.post(
             path, data=(body or b""), base_url=control_base, timeout=timeout,
-            headers=headers,
         )
         return r.status, r.body
     except control.ControlError as e:
         return 502, json.dumps(
             {"error": f"jasper-control unreachable: {e}"},
         ).encode()
-
-
-def forward_control_token_headers(
-    handler: BaseHTTPRequestHandler,
-) -> dict[str, str] | None:
-    """Extract a browser-supplied ``X-JTS-Token`` to forward to control.
-
-    A wizard proxies the high-impact control mutations server-side, so the
-    browser's ``X-JTS-Token`` (the control-token gate) would be lost
-    unless the wizard explicitly forwards it. Returns ``{"X-JTS-Token": …}``
-    when the header is present, else ``None``. The wizard never injects the token
-    from disk — it only
-    relays what the operator's browser sent — so the gate stays real (the
-    secret lives in the browser, not auto-supplied on the Pi)."""
-    token = handler.headers.get("X-JTS-Token")
-    if token:
-        return {"X-JTS-Token": token}
-    return None
 
 
 def send_proxy_json(

@@ -160,7 +160,7 @@ const { buildSystemPanel } = buildFunction([sectionsPath, viewsPath], {
   guardNoImports: true,
   params: [
     "h", "defList", "livePill", "titledCard", "actionButton", "collapsible",
-    "buildDebugCard", "buildUsbForensicsCard", "buildEnhancedAecCard",
+    "buildDebugCard",
   ],
   returns: ["buildSystemPanel"],
 })(
@@ -170,8 +170,6 @@ const { buildSystemPanel } = buildFunction([sectionsPath, viewsPath], {
   (label) => h("button", { label }),
   ({ title, body }) => h("collapsible", { title }, body),
   () => h("debug-card"),
-  () => ({ card: h("forensics-card"), update() {} }),
-  () => h("aec-card"),
 );
 
 const { panel, refs } = buildSystemPanel({});

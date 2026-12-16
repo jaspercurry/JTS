@@ -4,7 +4,7 @@
 
 // main.js — /assistant/transit/ wizard behaviour.
 //
-// The page is server-rendered: the address / save / clear forms POST and the
+// The page is server-rendered: the save / clear forms POST and the
 // server re-renders. This module only adds the small client-side glue the
 // forms need — it never fetches or renders state itself:
 //
@@ -13,9 +13,7 @@
 //      ("id|label,id|label" — the format parse_bus_stops / parse_saved_stations
 //      read server-side). We keep that hidden field in lockstep with the
 //      checkboxes on every change.
-//   2. "Change address" reveal. The geocode result panel hides its re-geocode
-//      form until the user clicks Change.
-//   3. Clear confirm. The Clear form carries data-confirm, wired by the
+//   2. Clear confirm. The Clear form carries data-confirm, wired by the
 //      shared confirm-forms.js module (never window.confirm, which the
 //      browser can suppress).
 //
@@ -51,18 +49,6 @@ function syncPicker(pickClass, hiddenId, idKey, labelKey) {
 syncPicker("bus-stop-pick", "nyc-bus-stops-hidden", "stopId", "stopLabel");
 syncPicker("citibike-pick", "citibike-stations-hidden", "stationId", "stationLabel");
 
-// ---- 2. "Change address" reveals the re-geocode form ---------------------
-
-const changeBtn = document.querySelector("[data-action='change-address']");
-const redoForm = document.getElementById("redo-form");
-const addressResult = document.getElementById("address-result");
-if (changeBtn && redoForm) {
-  changeBtn.addEventListener("click", () => {
-    redoForm.hidden = false;
-    if (addressResult) addressResult.hidden = true;
-  });
-}
-
-// ---- 3. Clear-config confirm via the shared data-confirm guard -----------
+// ---- 2. Clear-config confirm via the shared data-confirm guard -----------
 
 wireConfirmForms();

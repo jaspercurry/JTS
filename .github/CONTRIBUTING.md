@@ -76,8 +76,9 @@ only `openwakeword==0.6.0` itself with `--no-deps`, mirroring the Pi
 installer's ONNX-only setup.
 
 Hardware-only work (audio playback, the AEC bridge, the wizards in a
-browser) is covered by [docs/bringup.md](../docs/bringup.md), which walks from
-blank SD card to working speaker.
+browser) is covered by [docs/quickstart.md](../docs/quickstart.md), which walks
+from blank SD card to working speaker, and [docs/bringup.md](../docs/bringup.md)
+(optional setup and troubleshooting).
 
 ## How to land a PR
 
@@ -122,10 +123,10 @@ Two operational notes:
     path must be one of the registered tests that directly reads it. Runs the
     complete landing contract bundle.
   - `docs` — at least one prose document (`docs/**.md`, a root operational
-    doc, `.github/PULL_REQUEST_TEMPLATE.md`, or `docs/doc-map.toml`) must be
+    doc, or `.github/PULL_REQUEST_TEMPLATE.md`) must be
     present and every companion path must be another such document or one of
     the registered tests that read documentation. Runs the documentation
-    contract bundle plus `docs-impact --validate-only`, the changed-Markdown
+    contract bundle, the changed-Markdown
     link check, and `ruff`. Note this is a *stricter* gate than the full farm
     for a prose change: `docs-links.yml` already fails on a broken internal
     link, but it is not a required check (branch protection requires only
@@ -171,7 +172,8 @@ Two operational notes:
   merge through the full `ci` lane. No SDK auth or network. Runs the
   `lint-imports` layers contract and then the lenient, baselined `mypy`
   gate (pyproject.toml config) as steps before pytest, then the
-  hardware-free suite in parallel, excluding paid `tests/voice_eval`.
+  hardware-free suite in parallel (paid `tests/voice_eval` is never collected
+  by default).
   Full CI's `pytest` job runs this lane on Python 3.13 only — the
   deployed interpreter (PiOS Trixie ships python3.13).
 - **Python static checks** (`ruff check .` and `mypy`) — `ruff check .`
@@ -206,7 +208,7 @@ Two operational notes:
   per-scenario cost table by provider. Don't run on every PR; nightly
   at most with an explicit budget. See AGENTS.md non-negotiable 7
   (paid tests).
-- **Hardware tests** — `sudo /opt/jasper/.venv/bin/jasper-doctor` on
+- **Hardware tests** — `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` on
   the Pi after a deploy.
 
 ## Code style
@@ -241,7 +243,7 @@ The repo has a large Markdown corpus in a layered structure:
 - **[AGENTS.md](../AGENTS.md)** — operational rules for AI agents (and
   the de-facto reference for human contributors).
   [CLAUDE.md](../CLAUDE.md) is the same content via @-import.
-- **[docs/bringup.md](../docs/bringup.md)** — flash a fresh Pi to working speaker.
+- **[docs/quickstart.md](../docs/quickstart.md)** — flash a fresh Pi to working speaker.
 - **[PLAN.md](../PLAN.md)** — roadmap.
 
 ## Working on a sensitive subsystem

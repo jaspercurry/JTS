@@ -2,25 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The prescriber harness: the evidence packet, and the gate that answers it.
-
-Three things are being pinned here, and they fail in different ways:
-
-* **the packet is honest** — it copies the round's own ``not_evaluated``
-  reasons verbatim, names what it could not carry, and never emits a serial, an
-  absolute path, or household prose;
-* **the gate is hostile-data-grade** — every refusal is a named slug, and the
-  gate can never accept a cut list the shipped
-  :func:`~jasper.active_speaker.crossover_v2.blend_correction.blend_filters_from_mapping`
-  would refuse;
-* **an accepted prescription reaches candidate build with its provenance
-  intact**, and is tamper-protected there exactly like a solved correction.
-
-The main battery runs against a SYNTHETIC bundle built on ``tmp_path`` from the
-real on-disk shapes, because ``captures/`` is gitignored and a suite that
-needed it would be a suite that only ran on one laptop. The golden against the
-real corpus is separate and skips when it is absent.
-"""
+"""The prescriber harness: the evidence packet, and the gate that answers it."""
 
 from __future__ import annotations
 
@@ -35,11 +17,7 @@ import pytest
 
 from jasper.active_speaker.camilla_yaml.filters import _validated_blend_correction
 from jasper.active_speaker.branch_chain import chain_response
-from jasper.active_speaker.crossover_v2.blend_correction import (
-    BLEND_MAX_FILTER_CUT_DB,
-    BLEND_MAX_FILTERS,
-    blend_filters_from_mapping,
-)
+from jasper.active_speaker.crossover_v2.blend_correction import BLEND_MAX_FILTERS
 from jasper.active_speaker.crossover_v2 import blend_prescription as bp
 from jasper.active_speaker.crossover_v2.blend_prescription import (
     BLEND_CANDIDATE_FIELD,
@@ -74,7 +52,7 @@ from jasper.active_speaker.measured_crossover_candidate import (
     MeasuredCrossoverCandidateError,
 )
 from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.audio_routes.camilla_emit import emit_peaking_biquad
+from jasper.camilla.emit import emit_peaking_biquad
 
 from tests.test_active_speaker_profile import _two_way_preset
 
@@ -84,9 +62,10 @@ pytestmark = pytest.mark.usefixtures("no_real_pi_paths")
 
 REPO = Path(__file__).resolve().parents[1]
 BAND = (824.35, 3297.4)
+FC = 1648.7
 
 
-def _bundle(tmp_path: Path, *, state: dict[str, Any] | None = None) -> tuple[Path, Path | None]:
+def _bundle(tmp_path: Path) -> Path:
     """A commissioning bundle on disk, in the real tree shape."""
     session = tmp_path / "session"
     round_dir = session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY"
@@ -107,25 +86,23 @@ def _bundle(tmp_path: Path, *, state: dict[str, Any] | None = None) -> tuple[Pat
             "build_sha": "200d54578",
         },
     }))
-    state_path = None
-    if state is not None:
-        state_path = tmp_path / "state.json"
-        state_path.write_text(json.dumps({"session_id": round_dir.name, **state}))
-    return session, state_path
+    return session
 
 
 @pytest.fixture
 def packet(tmp_path: Path) -> dict[str, Any]:
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     return build_crossover_evidence_packet(session)
 
 
-def _gate(packet: dict[str, Any], document: Any, band_hz: tuple[float, float] | None = BAND) -> Any:
-    """The gate, its band the contract's."""
+def _gate(packet: dict[str, Any], document: Any, band_hz: tuple[float, float] | None = BAND,
+          fc_hz: float | None = FC) -> Any:
+    """The gate, its band and corner the contract's."""
     return read_blend_prescription(
         document,
         packet_fingerprint=packet.get("packet_fingerprint"),
         band_hz=band_hz,
+        fc_hz=fc_hz,
     )
 
 
@@ -151,80 +128,27 @@ def _cut(gain: float = -1.5, freq: float = 1000.0, q: float = 2.0) -> dict[str, 
 # --------------------------------------------------------------------------- #
 
 
-def test_the_packet_names_every_question_this_round_cannot_answer(packet):
-    """The honesty block is the packet's first duty, so it is pinned by field."""
-    fields = {entry["field"] for entry in packet["not_evaluated"]}
-    assert {"lateral_poses[].position_deg", "capture_snr", "vertical_plane_response"} <= fields
-    for entry in packet["not_evaluated"]:
-        assert entry["reason"].strip(), f"{entry['field']} claims absence with no reason"
-
-
-def test_the_vertical_plane_is_disclosed_once_and_refuses_nothing(packet):
-    """Owner ruling, 2026-08-21: the boost door is open on exactly this risk.
-
-    Every capture shape a round banks is horizontal, so nothing measured can
-    say what a filter does off that plane. That is a QUALITY bound — reversible
-    and measurable in the round that follows — not a component-safety one, so
-    it DISCLOSES and refuses nothing. It is stated HERE, once, for the whole
-    corpus — rather than as a per-row flag two producers spelled two ways
-    (#2783). The register's own half is pinned by
-    ``tests/test_crossover_v2_driver_prescription.py``.
-    """
-    stated = [
-        entry for entry in packet["not_evaluated"]
-        if entry["field"] == "vertical_plane_response"
-    ]
-
-    assert len(stated) == 1
-
-
-def test_a_missing_state_file_is_reported_not_papered_over(tmp_path):
-    session, _ = _bundle(tmp_path)
-    packet = build_crossover_evidence_packet(session)
-    assert any(e["field"] == "flow_state" for e in packet["not_evaluated"])
-
-
 @pytest.mark.parametrize("needle", [
     pytest.param("/var/lib/jasper", id="an-absolute-capture-path"),
-    pytest.param("my flat, second bedroom", id="household-authored-prose"),
     pytest.param("should-be-redacted", id="an-identity-field-off-the-allowlist"),
 ])
 def test_the_packet_emits_no_path_no_prose_and_nothing_off_the_allowlist(
     tmp_path, needle
 ):
-    """Redaction is an allowlist, so a new upstream field cannot leak by default.
-
-    The needles are VALUES. A field's NAME appearing in ``redacted_fields`` is
-    the packet doing its job — see the companion test below — so asserting on
-    names here would fail on the honest behaviour and pass on a rename.
-    """
-    session, state_path = _bundle(tmp_path, state={
-        "household_findings": [{"at": 1.0, "household_copy": "my flat, second bedroom"}],
-        "verify": {"claims": {}},
-    })
+    """Redaction is an allowlist, so a new upstream field cannot leak by default."""
+    session = _bundle(tmp_path)
     take = _bank_lateral_walk(session, [0])[0]
     take_path = next(session.rglob(f"positions/{take['take_id']}.json"))
     banked = json.loads(take_path.read_text())
     take_path.write_text(json.dumps({**banked, "wav_path": "/var/lib/jasper/commissioning/take.wav"}))
-    packet = build_crossover_evidence_packet(session, state_path=state_path)
+    packet = build_crossover_evidence_packet(session)
     assert packet["lateral_poses"]["status"] == "available"
     assert needle not in json.dumps(packet)
 
 
-def test_the_packet_reports_what_it_withheld_rather_than_narrowing_silently(tmp_path):
-    session, state_path = _bundle(tmp_path, state={
-        "household_findings": [{"household_copy": "private"}],
-    })
-    packet = build_crossover_evidence_packet(session, state_path=state_path)
-    assert packet["identity"]["redacted_fields"] == [
-        "comparison_set_id"
-    ] or "comparison_set_id" in packet["identity"]["redacted_fields"]
-    assert packet["privacy"]["withheld_state_fields"] == ["household_findings"]
-
-
 def test_two_different_rounds_do_not_share_a_fingerprint(tmp_path):
-    a, _ = _bundle(tmp_path / "a")
-    b, _ = _bundle(tmp_path / "b")
+    a = _bundle(tmp_path / "a")
+    b = _bundle(tmp_path / "b")
     _bank_lateral_walk(b, [0])
     pa = build_crossover_evidence_packet(a)
     pb = build_crossover_evidence_packet(b)
@@ -240,7 +164,7 @@ def test_a_directory_that_is_not_a_bundle_refuses_rather_than_emitting_a_shell(t
 
 def test_two_rounds_in_one_bundle_refuse_rather_than_guess(tmp_path):
     """Picking one would silently grade a proposal against the wrong round."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     (session / "evidence/v1/artifacts/crossover_v2/cap_SECOND").mkdir()
     with pytest.raises(CrossoverEvidencePacketError, match="more than one round"):
         build_crossover_evidence_packet(session)
@@ -252,14 +176,7 @@ def test_two_rounds_in_one_bundle_refuse_rather_than_guess(tmp_path):
 
 
 def _bank_lateral_walk(session: Path, degrees: list[int]) -> list[dict[str, Any]]:
-    """One accepted pose per bearing, in the shape a banked round holds one.
-
-    Built through the shared take-record builder
-    (``crossover_v2_banked_round.lateral_pose_record``), not from a dict
-    written here: a fixture that spelled the fields itself would keep passing
-    the day that record changed shape. The envelope (``schema_version`` +
-    ``kind``) is what ``record_store.BankedRecordStore.bank`` wraps it in.
-    """
+    """One accepted pose per bearing, in the shape a banked round holds one."""
     round_dir = next((session / "evidence/v1/artifacts/crossover_v2").iterdir())
     positions = round_dir / "positions"
     positions.mkdir(exist_ok=True)
@@ -293,11 +210,7 @@ def _bank_lateral_walk(session: Path, degrees: list[int]) -> list[dict[str, Any]
 
 
 def _bank_cloud_sidecar(session: Path) -> Path:
-    """A CLOUD position's sidecar, in the same directory the poses land in.
-
-    ``BankedRecordStore.bank`` routes both groups into one directory, so
-    this is the record the lateral reader must skip — not an error case.
-    """
+    """A CLOUD position's sidecar, in the same directory the poses land in."""
     round_dir = next((session / "evidence/v1/artifacts/crossover_v2").iterdir())
     positions = round_dir / "positions"
     positions.mkdir(exist_ok=True)
@@ -315,7 +228,7 @@ def _bank_cloud_sidecar(session: Path) -> Path:
 
 def test_the_packet_carries_the_signed_bearings_a_lateral_walk_banked(tmp_path):
     """The row the packet used to call unanswerable, answered from the bank."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [0, 7, -7])
 
     block = build_crossover_evidence_packet(session)["lateral_poses"]
@@ -332,20 +245,8 @@ def test_the_packet_carries_the_signed_bearings_a_lateral_walk_banked(tmp_path):
 
 
 def test_a_cloud_sidecar_is_never_read_as_a_lateral_pose(tmp_path):
-    """Two record shapes in one directory, and the lateral reader takes one.
-
-    ``BankedRecordStore.bank`` routes both groups into one directory.
-    Reading a cloud seat's sidecar as a pose would put a summed sweep in a
-    per-driver walk's take list — different captures, no shared row.
-
-    RE-DERIVED 2026-08-24, and the old NAME is the point. This was
-    ``test_a_cloud_position_never_gains_a_bearing_it_does_not_have``, and its
-    reason quoted the packet's claim that a cloud position "carries no bearing
-    at all". The geometry ruling falsified that: a retained cloud position now
-    stamps ``position_deg`` / ``position_axis`` / ``mark_distance_m``. What
-    survives is the SEPARATION, which never depended on the bearing.
-    """
-    session, _ = _bundle(tmp_path)
+    """Two record shapes in one directory, and the lateral reader takes one."""
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [0, 22])
     _bank_cloud_sidecar(session)
 
@@ -357,35 +258,9 @@ def test_a_cloud_sidecar_is_never_read_as_a_lateral_pose(tmp_path):
     }
 
 
-def test_the_corpus_wide_angle_claim_closes_when_a_walk_was_banked(tmp_path):
-    """"No numeric microphone angle is banked" was false, so it had to go.
-
-    It survives only as a statement about THIS round: printed when the round
-    banked no walk, and absent when the packet is carrying the bearings.
-    """
-    session, _ = _bundle(tmp_path)
-    without = {
-        entry["field"]
-        for entry in build_crossover_evidence_packet(session)["not_evaluated"]
-    }
-    assert "lateral_poses[].position_deg" in without
-
-    _bank_lateral_walk(session, [0])
-    with_walk = {
-        entry["field"]
-        for entry in build_crossover_evidence_packet(session)["not_evaluated"]
-    }
-    assert "lateral_poses[].position_deg" not in with_walk
-
-
 def test_a_hand_edited_pose_sidecar_costs_a_sort_order_not_the_packet(tmp_path):
-    """The packet never dies over one bad artifact — a bad take is reported.
-
-    The index fields are what this block sorts on, so a sidecar carrying a
-    non-numeric one would raise straight out of ``build_...`` if it were cast.
-    It sorts first instead, and the record is published exactly as banked.
-    """
-    session, _ = _bundle(tmp_path)
+    """The packet never dies over one bad artifact — a bad take is reported."""
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [7])
     round_dir = next((session / "evidence/v1/artifacts/crossover_v2").iterdir())
     bad = round_dir / "positions" / "lateral_99_a01.json"
@@ -408,21 +283,8 @@ def test_a_hand_edited_pose_sidecar_costs_a_sort_order_not_the_packet(tmp_path):
 
 
 def test_the_packet_reads_a_pose_through_the_index_s_own_accept_rule(tmp_path):
-    """One vocabulary for "what is a lateral take", not two.
-
-    :mod:`~jasper.active_speaker.crossover_v2.position_cycle` derives the round's
-    pose index from the same sidecars. If this block grew its own filter, the
-    two would disagree the first time either changed.
-
-    **The patch target is the OWNING module, deliberately.** An earlier version
-    patched ``evidence_packet.read_lateral_take`` — the packet's own imported
-    binding — which a behaviour-identical DUPLICATE defined inside
-    ``evidence_packet`` would satisfy just as well, so the test passed while
-    the claim it exists for was false. Patching
-    ``position_cycle.read_lateral_take`` cannot be satisfied that way: only a
-    packet that actually reaches the owner's function object goes blind.
-    """
-    session, _ = _bundle(tmp_path)
+    """One vocabulary for "what is a lateral take", not two."""
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [0, 7])
     assert build_crossover_evidence_packet(session)["lateral_poses"]["status"] == "available"
 
@@ -447,12 +309,7 @@ def _bank_take_with_diagnostic(
     phase: str = "measure",
     diagnostic: dict[str, Any] | None = None,
 ) -> Path:
-    """One banked take carrying the analysis block a capture produced.
-
-    The store's envelope, the take's own identity, and the analysis
-    ``diagnostic`` block. ``diagnostic=None`` writes a take that carried no
-    analysis at all.
-    """
+    """One banked take carrying the analysis block a capture produced."""
     round_dir = next((session / "evidence/v1/artifacts/crossover_v2").iterdir())
     positions = round_dir / "positions"
     positions.mkdir(exist_ok=True)
@@ -488,14 +345,8 @@ _DEFAULT_DIAGNOSTIC: dict[str, Any] = {
 
 
 def test_per_capture_snr_is_published_from_the_rounds_own_banked_takes(tmp_path):
-    """The SNR comes out of the bundle, so there is nothing to attribute.
-
-    It used to come from a rolling ring outside the bundle that could hold an
-    earlier round's captures, and three counters plus a banked session
-    identity existed to decide which sidecars were even this round's. A take
-    under this bundle's own artifacts root is this bundle's by construction.
-    """
-    session, _ = _bundle(tmp_path)
+    """The SNR comes out of the bundle, so there is nothing to attribute."""
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(
         session, "measure_01_a01", diagnostic=dict(_DEFAULT_DIAGNOSTIC),
     )
@@ -519,13 +370,8 @@ def test_per_capture_snr_is_published_from_the_rounds_own_banked_takes(tmp_path)
 
 
 def test_a_banked_take_with_no_snr_still_gets_its_row(tmp_path):
-    """The block counts what it does not publish, so it drops nothing quietly.
-
-    A take whose analysis reported no SNR is not a take with no analysis.
-    Skipping it would make ``n_captures`` a count of something other than the
-    takes this round banked an analysis for.
-    """
-    session, _ = _bundle(tmp_path)
+    """The block counts what it does not publish, so it drops nothing quietly."""
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(
         session, "check_01_a01", phase="check",
         diagnostic={"phase": "check", "delay_us": 1.0},
@@ -538,13 +384,8 @@ def test_a_banked_take_with_no_snr_still_gets_its_row(tmp_path):
 
 
 def test_a_take_that_carried_no_analysis_is_counted_rather_than_hidden(tmp_path):
-    """``n_takes_seen`` is every take; the difference is what carried nothing.
-
-    Records banked before a take carried its own analysis stay exactly as
-    readable, and a block that simply omitted them would report a round with
-    no captures as a round with no takes.
-    """
-    session, _ = _bundle(tmp_path)
+    """``n_takes_seen`` is every take; the difference is what carried nothing."""
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic=None)
     _bank_take_with_diagnostic(
         session, "measure_02_a01", diagnostic=dict(_DEFAULT_DIAGNOSTIC),
@@ -559,13 +400,8 @@ def test_a_take_that_carried_no_analysis_is_counted_rather_than_hidden(tmp_path)
 def test_a_non_finite_snr_becomes_null_and_names_its_column(tmp_path):
     """A banked take is written with the store's canonical JSON, but a rescan
     of one hand-edited on a laptop CAN carry ``NaN``.
-
-    ``json_fingerprint`` refuses a non-finite number, so copying one through
-    would leave a round with no packet at all over one unmeasurable value. It
-    becomes ``null`` and its column is named, because "not computable" and
-    "not carried" are different facts.
     """
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic={
         "woofer_snr_db": float("nan"),
         "tweeter_snr_db": 30.0,
@@ -610,7 +446,7 @@ _REAL_SNR_COLUMNS: dict[str, Any] = {
 
 
 def test_every_snr_figure_says_which_kind_of_uncertainty_it_is_not(tmp_path):
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic={
         "phase": "measure", "delay_us": 421.0, **_REAL_SNR_COLUMNS,
     })
@@ -634,13 +470,8 @@ def test_every_snr_figure_says_which_kind_of_uncertainty_it_is_not(tmp_path):
 def test_an_undeclared_snr_shape_is_named_rather_than_travelling_unlabelled(
     tmp_path,
 ):
-    """The enrichment rule is checkable because the block reports its own gaps.
-
-    A future producer field that nothing in the table covers must not travel
-    as a figure a reader was never told the kind of. It is published — losing
-    evidence would be worse — and NAMED.
-    """
-    session, _ = _bundle(tmp_path)
+    """The enrichment rule is checkable because the block reports its own gaps."""
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic={
         "woofer_snr_db": 30.0, "thermal_snr_margin_db": 4.0,
     })
@@ -654,23 +485,14 @@ def test_an_undeclared_snr_shape_is_named_rather_than_travelling_unlabelled(
 def test_a_round_whose_takes_carry_no_analysis_says_so_rather_than_looking_empty(
     tmp_path,
 ):
-    """An absence with the count behind it, never a bare empty list.
-
-    Records banked before a take carried its own analysis are the ordinary
-    case for every corpus already on disk, so the reason names how many takes
-    the round DID bank — a reader that saw only ``status: unavailable`` could not
-    tell that from a round that banked nothing at all.
-    """
-    session, _ = _bundle(tmp_path)
+    """An absence with the count behind it, never a bare empty list."""
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic=None)
 
     packet = build_crossover_evidence_packet(session)
 
     assert (packet["capture_snr"]["status"], packet["capture_snr"]["reason"]) == ("unavailable", "field_null")
     assert packet["capture_snr"]["n_takes_seen"] == 1
-    stated = [e for e in packet["not_evaluated"] if e["field"] == "capture_snr"]
-    assert len(stated) == 1
-    assert stated[0]["reason"] == packet["capture_snr"]["detail"]
 
 
 # --------------------------------------------------------------------------- #
@@ -712,14 +534,7 @@ _ADVERSARIAL_RATIONALES = [
 
 
 def test_the_rationale_changes_no_observable_on_an_accepted_prescription(packet):
-    """The promise, made differential: identical filters, N rationales, one answer.
-
-    "Never parsed for behaviour" is the kind of claim that reads as obviously
-    true and is trivially falsified by one conditional. A mutation that made
-    ``_check_bounds`` return ``"cut"`` when the rationale contained a magic
-    phrase survived the first cut of this suite, because nothing compared two
-    runs that differed ONLY in the free text.
-    """
+    """The promise, made differential: identical filters, N rationales, one answer."""
     baseline = None
     for rationale in _ADVERSARIAL_RATIONALES:
         accepted = _gate(packet, _document([_cut(-1.5)], packet, rationale=rationale))
@@ -778,18 +593,16 @@ def test_a_document_that_is_not_a_prescription_is_refused(packet, document, reas
 
 
 @pytest.mark.parametrize("filters,reason", [
-    pytest.param([_cut(freq=100.0)], "filter_outside_region", id="below-region"),
-    pytest.param([_cut(freq=9000.0)], "filter_outside_region", id="above-region"),
+    pytest.param([_cut(freq=30000.0)], "filter_malformed", id="freq-past-evaluable-ceiling"),
     pytest.param([_cut(q=0.0)], "filter_malformed", id="q-not-positive"),
     pytest.param([_cut(q=-2.0)], "filter_malformed", id="q-negative"),
     pytest.param([_cut(q=5e-5)], "filter_malformed", id="cut-q-below-evaluable-floor"),
     pytest.param(
-        [_cut(q=2e6)], "filter_q_out_of_range", id="cut-q-past-evaluable-ceiling",
+        [_cut(q=2e6)], "filter_malformed", id="cut-q-past-evaluable-ceiling",
     ),
     pytest.param(
         [_cut(gain=-13000.0)], "filter_malformed", id="gain-underflows-f64",
     ),
-    pytest.param([_cut()] * (BLEND_MAX_FILTERS + 1), "filter_count_exceeded", id="count"),
     pytest.param(
         [{"biquad_type": "Lowshelf", "freq": 1000.0, "q": 2.0, "gain": -1.0}],
         "filter_malformed", id="a-shelf",
@@ -865,11 +678,7 @@ def test_optional_evidence_echo_and_author_are_disclosed(packet, echo, author, e
                  id="nested"),
 ])
 def test_a_prescription_may_not_reach_past_numbers_into_a_fixed_shape(packet, payload):
-    """The recursive blocklist, at any depth.
-
-    It must outrank the unknown-field check, or a prescriber reaching for
-    ``volume_db`` is told it made a typo.
-    """
+    """The recursive blocklist, at any depth."""
     assert {
         "camilladsp_config", "execute", "fir_coefficients",
         "set_volume", "shell", "volume_db",
@@ -890,24 +699,20 @@ def test_a_per_role_key_is_refused_because_this_region_is_common_mode(packet):
 
 
 def test_a_cut_is_admitted_at_any_depth_width_and_composition(packet):
-    """ADR-0207's demotion, at literal values every prior ceiling refused.
-
-    -6 dB is past the old 3 dB per-filter ceiling; Q 30 past the old 8.0
-    cut-Q ceiling; Q 0.2 under the old 0.5 floor; and the pair composes
-    deeper than the old 4 dB composed ceiling. One document, all four
-    retired bounds — admitted, classified, and left for the measured verify
-    to judge.
-    """
+    """ADR-0207's demotion, at literal values every prior ceiling refused."""
     wide = [_cut(gain=-6.0, freq=1000.0, q=30.0), _cut(gain=-2.5, freq=1100.0, q=0.2)]
     accepted = _gate(packet, _document(wide, packet))
     assert accepted.prescription_class == "cut"
     assert [f["gain"] for f in accepted.filters] == [-6.0, -2.5]
 
 
-def test_no_region_refuses_rather_than_inventing_a_band(packet):
+def test_no_corner_refuses_and_a_corner_without_a_band_admits_with_no_region_advisory(packet):
+    """ADR-0461: the band feeds only the region advisory, so its absence refuses nothing."""
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut()], packet), band_hz=None)
+        _gate(packet, _document([_cut()], packet), band_hz=None, fc_hz=None)
     assert excinfo.value.reason == "region_unavailable"
+    accepted = _gate(packet, _document([_cut(), _cut(freq=100.0)], packet), band_hz=None)
+    assert (accepted.to_dict()["band_hz"], accepted.advisories) == (None, ())
 
 
 # --------------------------------------------------------------------------- #
@@ -947,8 +752,7 @@ def test_undecodable_bytes_are_refused_with_a_named_reason(payload, reason):
 def test_a_document_nested_past_the_parser_stack_is_refused_not_crashed(depth):
     """B1(b): ``RecursionError`` is a ``RuntimeError``, so it matched neither
     the encoding arm nor the syntax arm and escaped the closed vocabulary
-    entirely — at ~20 KB, well under the byte cap. A literal depth, so raising
-    the parser's headroom cannot quietly re-open the hole.
+    entirely — at ~20 KB, well under the byte cap.
     """
     payload = b'{"filters": ' + (b"[" * depth) + (b"]" * depth) + b"}"
     assert len(payload) < PRESCRIPTION_MAX_BYTES, "must be reachable under the cap"
@@ -959,13 +763,7 @@ def test_a_document_nested_past_the_parser_stack_is_refused_not_crashed(depth):
 
 @pytest.mark.parametrize("field", ["freq", "q", "gain"])
 def test_an_arbitrary_precision_int_is_refused_on_every_numeric_field(packet, field):
-    """B1(a): ``10 ** 400`` is legal JSON and a legal Python ``int``.
-
-    It passes the ``isinstance(value, (int, float))`` check and then makes
-    ``float()`` raise, so it escaped as an ``OverflowError`` from a 690-byte
-    document. Written as a real byte payload rather than a Python literal
-    because that is how it arrives.
-    """
+    """B1(a): ``10 ** 400`` is legal JSON and a legal Python ``int``."""
     entry = '{"biquad_type": "Peaking", "freq": %s, "q": %s, "gain": %s}' % (
         "1" + "0" * 400 if field == "freq" else "1000.0",
         "1" + "0" * 400 if field == "q" else "2.0",
@@ -1004,29 +802,8 @@ def test_a_positive_gain_refuses_once_naming_the_field_and_the_bound(packet, fil
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
         _gate(packet, _document(filters, packet))
     assert (excinfo.value.reason, excinfo.value.evidence) == ("boost_route_unavailable", {
-        "field": f"filters[{position}].gain", "gain_db": filters[position]["gain"], "max_gain_db": 0.0,
+        "field": f"filters[{position}].gain", "value": filters[position]["gain"], "limit": 0.0, "unit": "dB",
     })
-
-
-# --------------------------------------------------------------------------- #
-# the relationship to the shipped strict reader
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize("gain", [-0.0, -0.5, -1.5, -BLEND_MAX_FILTER_CUT_DB])
-def test_every_cut_this_gate_accepts_the_shipped_reader_also_vouches_for(packet, gain):
-    """The anti-drift property, in the direction that matters.
-
-    This module's per-field checks exist to produce a REASON; the authority on
-    whether a cut list is persistable stays
-    ``blend_filters_from_mapping``, which is a predicate with no reason. This
-    asserts the layering rather than the duplication: anything accepted here is
-    accepted there, byte-identically.
-    """
-    accepted = _gate(packet, _document([_cut(gain=gain)], packet))
-    vouched = blend_filters_from_mapping([dict(f) for f in accepted.filters])
-    assert vouched is not None
-    assert [dict(f) for f in vouched] == [dict(f) for f in accepted.filters]
 
 
 # --------------------------------------------------------------------------- #
@@ -1035,14 +812,7 @@ def test_every_cut_this_gate_accepts_the_shipped_reader_also_vouches_for(packet,
 
 
 def test_the_bounds_are_the_numbers_the_ruling_and_the_evidence_earned():
-    """Every bound as a LITERAL, so widening one is visible here.
-
-    Deliberately not written as ``assert X == X``: a test that builds its
-    hostile input out of the constant it is checking moves with the constant
-    and proves nothing: a case that says ``CONSTANT + 0.1`` lets the constant
-    move. The literals below are what makes the cases beneath them
-    load-bearing.
-    """
+    """Every bound as a LITERAL, so widening one is visible here."""
     assert BLEND_MAX_FILTERS == 2
     assert PRESCRIPTION_MAX_BYTES == 65536
 
@@ -1058,12 +828,7 @@ def test_a_cut_past_the_retired_depth_ceiling_is_admitted(packet, gain):
 @pytest.mark.parametrize("q", [2.1, 3.9, 5.1, 6.6, 8.0, 12.0, 2000.0])
 def test_a_cut_as_narrow_as_the_feature_it_targets_is_accepted(packet, q):
     """Literal Q values, including the range the retired 8.0 ceiling refused.
-
-    3.9, 5.1 and 6.6 are the MEASURED natural Q of the three in-window
-    features on jts3, 2026-08-19 (2057, 1406 and 1037 Hz respectively), read
-    off the pooled 7 ms detrended curve — the classification record's
-    ``test2_null_model``, not a filter Q and not a smoothing-floored reading.
-    12.0 and 2000.0 sat past the cut-Q ceiling ADR-0207 retired.
+    See ADR-0207.
     """
     accepted = _gate(packet, _document([_cut(q=q)], packet))
     assert accepted.filters[0]["q"] == q
@@ -1071,13 +836,7 @@ def test_a_cut_as_narrow_as_the_feature_it_targets_is_accepted(packet, q):
 
 
 def test_the_filter_q_the_round_18_gate_actually_refused_is_now_accepted(packet):
-    """3.6 is a FILTER Q, not a measurement — kept apart on purpose.
-
-    It is the value in the refusal string observed live on 2026-08-19
-    (``filter 0 Q 3.6 is outside 0.5-2``): what a prescriber asked for, not
-    the width of anything. The measured widths are the parametrization above.
-    Confusing the two is how a refusal string gets cited as evidence.
-    """
+    """3.6 is a FILTER Q, not a measurement — kept apart on purpose."""
     accepted = _gate(packet, _document([_cut(q=3.6)], packet))
     assert accepted.filters[0]["q"] == 3.6
 
@@ -1108,11 +867,7 @@ def test_a_document_past_a_literal_byte_ceiling_is_refused(size):
 
 
 def _max_pole_radius(freq: float, q: float, gain_db: float, fs: float = 48_000.0) -> float:
-    """The RBJ Peaking denominator's larger pole radius, from the cookbook.
-
-    Written out here rather than taken from this codebase's evaluator, so the
-    stability check is independent of the thing it is vouching for.
-    """
+    """The RBJ Peaking denominator's larger pole radius, from the cookbook."""
     amp = 10.0 ** (gain_db / 40.0)
     w0 = 2.0 * math.pi * freq / fs
     alpha = math.sin(w0) / (2.0 * q)
@@ -1131,17 +886,7 @@ _TRUSTED_BAND_LO_HZ = 357.0
 @pytest.mark.parametrize("freq", [_TRUSTED_BAND_LO_HZ, BAND[0], BAND[1], 16000.0])
 @pytest.mark.parametrize("q", [8.0, 100.0, 2000.0, 1e6])
 def test_a_cut_at_the_evaluable_q_ceiling_emits_a_stable_biquad_at_48_kHz(freq, q):
-    """The retired ceiling's safety story, re-proved up to the NEW ceiling.
-
-    A cut's pole radius approaches 1 from below as Q grows — ``alpha =
-    sin(w0)/(2Q)`` only shrinks — but it DOES eventually reach it: f64
-    cancellation in the Peaking numerator/denominator's ``1 +/- alpha/amp``
-    measures an admitted -3.0 dB cut REALIZING +6.99 dB at Q 8e14, and an
-    exact unity pole radius by Q 1e16. That is WHY ``EVALUABLE_Q_MAX`` (1e6)
-    exists rather than the door staying unbounded: this is the arithmetic
-    behind the ceiling, proved stable at literal Qs up to it, past the
-    retired 8.0.
-    """
+    """The retired ceiling's safety story, re-proved up to the NEW ceiling."""
     # The margin shrinks as Q climbs toward the ceiling — measured as low as
     # 2.78e-8 at Q 1e6, freq 357 Hz — so 1e-9 stays a real (nine-orders-above-
     # f64-epsilon) stability margin at every Q here without being tight enough
@@ -1161,16 +906,10 @@ def test_a_cut_at_the_evaluable_q_ceiling_emits_a_stable_biquad_at_48_kHz(freq, 
 
 def test_a_deep_narrow_cut_survives_the_emitters_own_re_validation(packet):
     """The gate is not the last word: the emitter re-validates independently.
-
-    A bound retired here that the emitter still refused would produce an
-    accepted prescription that cannot be applied — a refusal moved from intake
-    to apply time, which is strictly worse. ``blend_filters_from_mapping`` is
-    the durable-read half of the same round trip. Depth and Q both past every
-    retired ceiling (ADR-0207).
+    See ADR-0207.
     """
     accepted = _gate(packet, _document([_cut(gain=-6.0, q=14.0)], packet))
     filters = list(accepted.filters)
-    assert blend_filters_from_mapping(filters) == tuple(filters)
     revalidated = _validated_blend_correction(filters)
     assert revalidated[0]["q"] == 14.0
     assert "q: 14.0000" in "\n".join(
@@ -1181,7 +920,8 @@ def test_a_deep_narrow_cut_survives_the_emitters_own_re_validation(packet):
 def test_the_response_format_states_every_bound_the_gate_applies():
     """One owner: instructions a prescriber gets and the gate it faces."""
     fmt = prescription_response_format()
-    assert fmt["bounds"]["max_filters"] == BLEND_MAX_FILTERS
+    assert fmt["advisory_thresholds"]["max_filters"] == BLEND_MAX_FILTERS
+    assert set(fmt["advisory_codes"]) == {"filter_count_exceeded", "filter_outside_region"}
     assert fmt["bounds"]["max_gain_db"] == PRESCRIPTION_MAX_GAIN_DB
     # The retired cut bounds are gone from the contract entirely, and the
     # freedom is stated in their place (ADR-0207).
@@ -1203,10 +943,7 @@ def test_the_unprefixed_names_colliding_with_alignment_prescription_are_gone():
     """This module's own members of the three-name collision with
     :mod:`.alignment_prescription` — ``PRESCRIPTION_MALFORMED`` /
     ``PRESCRIPTION_PROVENANCE_MISSING`` / ``PRESCRIPTION_REFUSAL_REASONS``,
-    each renamed here to a ``BLEND_``-prefixed name. Two different closed
-    vocabularies sharing one bare name is exactly what an unqualified `import
-    *` from both modules would shadow; the bare names must not still be
-    attributes of this module.
+    each renamed here to a ``BLEND_``-prefixed name.
     """
     assert not hasattr(bp, "PRESCRIPTION_MALFORMED")
     assert not hasattr(bp, "PRESCRIPTION_PROVENANCE_MISSING")
@@ -1216,13 +953,7 @@ def test_the_unprefixed_names_colliding_with_alignment_prescription_are_gone():
 
 
 def test_a_supplied_gate_written_field_is_ignored_not_trusted(packet):
-    """Round-tripping through one parser must not become a way to dictate.
-
-    ``prescription_class`` and ``band_hz`` are accepted on the way in so a
-    receipt reads back through the same parser — so a prescriber can supply
-    them. Neither may be believed: the class is re-derived from the gains, and
-    the band comes from the blend contract.
-    """
+    """Round-tripping through one parser must not become a way to dictate."""
     document = _document(
         [_cut(gain=-1.5)],
         packet,
@@ -1326,3 +1057,53 @@ def test_the_builder_reads_a_real_banked_round():
         _document([_cut(-1.1, freq=992.4)], packet),
     )
     assert accepted.prescription_class == "cut"
+
+
+_PEAK = {"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": -1.5}
+
+
+@pytest.mark.parametrize("filters,expected", [
+    ([], []),
+    ([_PEAK, {**_PEAK, "freq": 1500, "q": 4, "gain": 0}],
+     [_PEAK, {**_PEAK, "freq": 1500.0, "q": 4.0, "gain": 0.0}]),
+    (None, "filter_malformed"),
+    ({"0": _PEAK}, "filter_malformed"),
+    ("Peaking", "filter_malformed"),
+    ([_PEAK, _PEAK, "junk"], "filter_malformed"),
+    (["junk"], "filter_malformed"),
+    ([{k: v for k, v in _PEAK.items() if k != "q"}], "filter_malformed"),
+    ([{k: v for k, v in _PEAK.items() if k != "biquad_type"}], "filter_malformed"),
+    ([{**_PEAK, "role": "woofer"}], "filter_malformed"),
+    ([{**_PEAK, "biquad_type": "Lowshelf"}], "filter_malformed"),
+    ([{**_PEAK, "q": "2"}], "filter_malformed"),
+    ([{**_PEAK, "gain": True}], "filter_malformed"),
+    ([{**_PEAK, "freq": math.nan}], "filter_malformed"),
+    ([{**_PEAK, "freq": 10**400}], "filter_malformed"),
+    ([{**_PEAK, "freq": 0.0}], "filter_malformed"),
+    ([{**_PEAK, "q": 1e-5}], "filter_malformed"),
+    ([{**_PEAK, "q": 1e9}], "filter_malformed"),
+    ([{**_PEAK, "gain": -20000.0}], "filter_malformed"),
+    ([{**_PEAK, "gain": 0.5}], "boost_route_unavailable"),
+])
+def test_the_blend_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
+    document = _document(filters, {"packet_fingerprint": "fp"})
+    if isinstance(expected, str):
+        with pytest.raises(BlendPrescriptionRefused) as excinfo:
+            read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
+        assert excinfo.value.reason == expected
+    else:
+        accepted = read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
+        assert [list(f.items()) for f in accepted.filters] == [list(f.items()) for f in expected]
+
+
+def test_the_count_and_the_region_are_advisories():
+    """ADR-0461: three cuts, one below the region, are accepted and the receipt names both thresholds."""
+    filters = [_PEAK, _PEAK, {**_PEAK, "freq": 100.0}]
+    accepted = read_blend_prescription(_document(filters, {"packet_fingerprint": "fp"}),
+                                       packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
+    assert accepted.to_dict()["advisories"] == [
+        {"code": "filter_count_exceeded", "section": "blend", "at": {}, "value": 3.0,
+         "limit": float(BLEND_MAX_FILTERS), "unit": "filters"},
+        {"code": "filter_outside_region", "section": "blend", "at": {"filter": 2, "freq_hz": 100.0},
+         "value": 100.0, "limit": BAND[0], "unit": "Hz"},
+    ]

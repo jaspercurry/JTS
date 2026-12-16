@@ -2,18 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The two /run/jasper-install markers memory-resilience.sh writes.
-
-reboot_required (#2110): one canonical, machine-readable file that onboard.sh
-and deploy-to-pi.sh read instead of parsing install.sh's log prose for "REBOOT
-REQUIRED". Each migration owns one key and clears it on every run before
-possibly re-setting it, so two migrations can't step on each other's reason
-regardless of call order. install.sh's install_snd_aloop_options writes a key
-here too, under the amendment memory-resilience.sh's own header records.
-
-in_progress (#4123): present while the installer mutates /opt/jasper, so
-asynchronously activated units skip the pass rather than import a half-synced
-tree."""
+"""The two /run/jasper-install markers memory-resilience.sh writes."""
 from __future__ import annotations
 
 import os

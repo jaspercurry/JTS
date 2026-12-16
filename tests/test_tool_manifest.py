@@ -13,7 +13,7 @@ serializers.
 """
 from __future__ import annotations
 
-from jasper.tools import MANIFEST_SCHEMA_VERSION, ToolRegistry
+from jasper.tools.registry import MANIFEST_SCHEMA_VERSION, ToolRegistry
 from tests._tool_pack_contract import full_registry, manifest_by_name
 
 SELECTED_LLM_DESCRIPTION_TOOLS = {
@@ -89,7 +89,7 @@ def test_manifest_uses_short_model_descriptions_for_selected_real_tools():
 def test_manifest_providers_are_sorted_deterministically():
     """frozenset has no stable order; the manifest must sort providers so
     two runs produce identical output."""
-    from jasper.tools import tool
+    from jasper.tools.registry import tool
 
     @tool(providers={"openai", "grok", "gemini"})
     def restricted() -> dict:
@@ -103,7 +103,7 @@ def test_manifest_providers_are_sorted_deterministically():
 
 
 def test_manifest_providers_none_for_universal_tool():
-    from jasper.tools import tool
+    from jasper.tools.registry import tool
 
     @tool()
     def universal() -> dict:
@@ -117,8 +117,7 @@ def test_manifest_providers_none_for_universal_tool():
 
 
 def test_transit_tools_carry_city_and_mode_labels():
-    """The transit city is a label on the tool (not a CityPack toggle) —
-    the catalog will filter/sort on these. Declared order is preserved.
+    """The transit city is a label on the tool — the catalog will filter/sort on these. Declared order is preserved.
     See docs/extensibility.md."""
     by_name = manifest_by_name(_full_registry())
     assert by_name["get_subway_arrivals"]["labels"] == ["transit", "nyc", "subway"]
@@ -134,7 +133,7 @@ def test_travel_routes_tool_carries_travel_labels():
 
 
 def test_unlabeled_tool_emits_empty_labels():
-    from jasper.tools import tool
+    from jasper.tools.registry import tool
 
     @tool()
     def plain() -> dict:

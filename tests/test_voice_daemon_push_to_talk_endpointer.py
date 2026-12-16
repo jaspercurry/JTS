@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The button ends manual input; the silence clock ends wake input."""
 from __future__ import annotations
 
 import asyncio
@@ -21,8 +20,6 @@ from tests._wake_loop import _UNSET, wake_loop_for_tests
 
 
 class _SpyTurn:
-    """LiveTurn stand-in exposing the forward + end-of-input surface."""
-
     continuous_input = False
 
     def __init__(self) -> None:
@@ -37,8 +34,6 @@ class _SpyTurn:
 
 
 class _SilentVad:
-    """Silero stand-in that reports 'no speech' and counts every ask."""
-
     def __init__(self, score: float = 0.0) -> None:
         self.score = score
         self.predict_calls = 0
@@ -52,12 +47,6 @@ class _SilentVad:
 
 
 def _session_loop(*, manual: bool, elapsed: float = 1.0, idle_timeout: int = 20):
-    """A WakeLoop parked mid-turn with input still open.
-
-    ``elapsed`` is how long the turn has been open, expressed by
-    back-dating ``_turn_started_at_loop`` on the running loop's clock —
-    the same clock ``_handle_session_frame`` reads.
-    """
     from jasper.voice.turn_lifecycle import State
 
     wl = wake_loop_for_tests()
@@ -172,7 +161,7 @@ async def test_hold_cap_closes_input_on_a_button_turn(caplog):
     cap = wl._push_to_talk.input_cap_sec(wl._cfg.idle_timeout_sec)
     wl._turns.input.started_at = asyncio.get_event_loop().time() - (cap + 0.5)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await wl._handle_session_frame(silent_frame())
 
     assert wl._turns.input.ended is True
@@ -269,13 +258,6 @@ async def test_begin_turn_decides_the_endpointer_from_the_active_source(
     """One decision, made once, from the same flag `_manual_mic_loop`
     gates its frames on — so "the button owns this turn" and
     "manual-source frames are this turn's audio" cannot disagree.
-
-    Drives the real `_begin_turn` and lets it run into `for_tests`'
-    deliberately-exploding `acquire_turn` stub. The decision is made
-    before that point, so reaching the explosion with the flag already
-    set is the evidence; a stale opposite value is seeded first so a
-    no-op would fail. The previous hold's frame count goes with it, or a
-    silent hold after a good one would never read as delivering nothing.
     """
 
     async def _noop(*_a, **_k) -> None:
@@ -307,9 +289,7 @@ async def test_begin_turn_decides_the_endpointer_from_the_active_source(
 
 async def test_acquire_drain_skips_the_vad_pass_on_a_button_turn():
     """The acquire-buffer VAD pass exists only to pre-arm
-    `_user_speech_seen` for the live silence detector. A button turn runs
-    neither, so scoring those frames would cost a Silero pass each and
-    change nothing."""
+    `_user_speech_seen` for the live silence detector."""
 
     wl = wake_loop_for_tests()
     wl._turns.turn = _SpyTurn()
@@ -352,10 +332,6 @@ def test_corpus_label_never_records_a_button_turn_as_a_no_speech_abort():
     """`no_speech` is a verdict about listening. A button turn scores
     nothing, so `_user_speech_seen` stays False — and the label must not
     read that as an abort the daemon never performed.
-
-    Exercises the real relabel expression (extracted from `_end_turn` so
-    it is reachable at all: inline, its push-to-talk arm sat behind a
-    wake-event id that a button turn never has).
     """
 
     wl = wake_loop_for_tests()
@@ -564,16 +540,12 @@ async def test_a_turn_with_no_answer_is_heard_and_counted(
     turn, cue, counted, suppressed, caplog,
 ):
     """Non-negotiable 6: the household hears the listening chirp, silence,
-    and the end chirp, and is told nothing. A turn that was asked a question
-    and produced no answer is counted for /state, logged with that count,
-    and spoken about — unless the ending was one the household or the daemon
-    chose, which is neither a fault nor news to anyone, and which the
-    journal records at INFO instead."""
+    and the end chirp, and is told nothing."""
     params = dict(turn)
     # The diagnosis the line carries, where it is not the end reason.
     event_reason = params.pop("event_reason", params.get("reason", "test"))
     wl = _teardown_loop()
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await _torn_down_mid_hold(wl=wl, **{"manual": False, **params})
 
     assert wl._turns.silent_responses_session == counted
@@ -620,13 +592,10 @@ async def test_a_button_turn_that_carried_no_audio_is_one_typed_failure(
 ):
     """A hold whose remote delivered no frames — the release, the idle
     watchdog or anything else ending it — says so once and cues it (issue
-    #3346), unless the ending was the daemon's own. Frames the provider then
-    refused (its turn lost) are the provider's failure, not the remote's, and
-    keep their silent-response line. A wake turn always sends its pre-roll,
-    so the same shape there stays an uncued journal line."""
+    #3346), unless the ending was the daemon's own."""
     wl = _teardown_loop()
     wl._push_to_talk.active_source = "wiim_remote_2" if manual else None
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await _torn_down_mid_hold(
             wl=wl, manual=manual, chunks=0, bytes_sent=0, frames=frames,
             reason=reason, turn_lost=bool(frames),
@@ -648,8 +617,7 @@ async def test_a_release_that_carried_no_audio_fails_at_once_and_the_next_press_
 ):
     """The release ends a hold that delivered nothing at once, rather than
     leaving it to the model or the idle watchdog, and the speaker is ready
-    for the next press. A frame landing between the release and the
-    teardown must not turn the failure into an uncued silent turn."""
+    for the next press."""
     from jasper.accessories import status as accessory_status
     from jasper.voice.turn_lifecycle import State
     from tests._manual_mics import remote_mic
@@ -674,7 +642,7 @@ async def test_a_release_that_carried_no_audio_fails_at_once_and_the_next_press_
     wl._turns.input.started_at = asyncio.get_event_loop().time()
     wl._push_to_talk.active_source = "wiim_remote_2"
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await wl.manual_session_end() == "OK"
         await wl._handle_session_frame(silent_frame())
         await asyncio.gather(*tuple(wl._fire_and_forget))
@@ -709,15 +677,10 @@ async def test_a_release_after_delivered_audio_asks_the_model():
 
 async def test_a_capped_pre_response_turn_ends_as_itself(caplog):
     """#4532: a turn the idle watchdog's pre-response cap released ends
-    under its own name, not the generic "ended".
-
-    The household still hears the no-answer cue and the turn still counts
-    towards `silent_responses_session` (non-negotiable 6), and both the
-    journal line and the timeline say which ending it was, so the cap's
-    removal condition can be read off `/state` rather than guessed."""
+    under its own name, not the generic "ended"."""
     wl = _teardown_loop()
     wl._turn_timeline.anchor = time.monotonic()
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await _torn_down_mid_hold(
             wl=wl, manual=False, chunks=0, input_ended=True, user_speech=True,
             reason=PRE_RESPONSE_CAPPED_REASON,
@@ -742,16 +705,10 @@ async def test_an_answer_truncated_by_the_playout_ceiling_is_heard(
     dropped, reason, suppressed, caplog,
 ):
     """An answer that hit `AUDIO_OUT_QUEUE_MAX_BYTES` stopped part-way,
-    which is exactly what the internal_error cue says (ADR-0254). Chunks
-    arrived, so none of the silent-response arms fire and nothing else
-    would tell the household the tail is missing — unless the ending was
-    one the household or the daemon chose, which is journalled at INFO
-    and not spoken about, as in the silent-response arms.
-
-    Mutation: the same answered turn with no dropped bytes says nothing.
+    which is exactly what the internal_error cue says (ADR-0254).
     """
     wl = _teardown_loop()
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await _torn_down_mid_hold(
             wl=wl, manual=False, chunks=3, input_ended=True,
             user_speech=True, dropped=dropped, reason=reason,
@@ -779,10 +736,7 @@ async def test_an_answer_truncated_by_the_playout_ceiling_is_heard(
 async def test_a_failing_no_answer_cue_still_finishes_the_teardown(
     layer, caplog,
 ):
-    """The state flip sits in a `finally` around the cue. Skipped, the
-    daemon is left in State.SESSION on a released turn: every mic frame
-    drops at `_handle_session_frame`'s input-closed branch — permanent
-    deafness — and the next `_end_turn` trips the `_session_id` assert."""
+    """The state flip sits in a `finally` around the cue."""
     from jasper.voice.turn_lifecycle import State
 
     wl = _teardown_loop()
@@ -795,7 +749,7 @@ async def test_a_failing_no_answer_cue_still_finishes_the_teardown(
     else:
         wl._play_cue = _boom
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await _torn_down_mid_hold(
             wl=wl, manual=False, chunks=0, input_ended=True, user_speech=True,
         )
@@ -810,9 +764,7 @@ async def test_a_failing_no_answer_cue_still_finishes_the_teardown(
 async def test_the_no_answer_cue_waits_for_state_wake(caplog):
     """A cue is seconds of assistant speech. Played after State.WAKE it
     would be scored by every wake leg — the raw leg has no AEC reference
-    for it — and WAKE_REFRACTORY_SEC (0.2 s) cannot cover it. The cue plays
-    while the turn is still SESSION with input closed, the same regime that
-    keeps the assistant's own reply off the detectors."""
+    for it — and WAKE_REFRACTORY_SEC (0.2 s) cannot cover it."""
     from jasper.voice.turn_lifecycle import State
 
     wl = _teardown_loop()
@@ -836,7 +788,7 @@ async def test_every_silent_response_is_logged_with_a_rising_count(caplog):
     window missed the first turn saw nothing at all. The count replaces the
     latch: repetition is now the signal, not the noise."""
     wl = _teardown_loop()
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         for _ in range(2):
             await _torn_down_mid_hold(
                 manual=False, chunks=0, input_ended=True,
@@ -857,9 +809,6 @@ async def test_teardown_still_calls_end_input_on_a_button_turn():
     mid-hold (idle watchdog, stop event, a release that never came) would
     stop calling end_input() — which it did before local VAD came off
     this path.
-
-    Drives the real `_end_turn_inner` to completion, so deleting the term
-    from the gate turns this red.
     """
     turn = await _torn_down_mid_hold(manual=True)
     assert turn.end_input_calls == 1
@@ -883,9 +832,7 @@ def test_barge_in_refused_on_a_button_turn_and_says_why(
     monkeypatch, tmp_path, caplog,
 ):
     """Enabling barge-in on a push-to-talk speaker must not silently do
-    nothing. `_barge_in_reference_available` was computed from
-    cfg.mic_device, which is not the stream a button turn scores — so the
-    self-interrupt guard has not cleared that audio."""
+    nothing."""
 
     path = tmp_path / "voice_provider.env"
     path.write_text("JASPER_BARGE_IN_GEMINI=1\n")
@@ -897,7 +844,7 @@ def test_barge_in_refused_on_a_button_turn_and_says_why(
     wl._turns.input.manual = True
     wl._push_to_talk.active_source = "wiim_remote_2"
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         wl._turns._resolve_barge_in_for_turn()
         first = event_records(caplog, "barge.disabled_push_to_talk")
         wl._turns._resolve_barge_in_for_turn()
@@ -945,7 +892,7 @@ def test_push_to_talk_refusal_does_not_consume_the_no_reference_warning(
     wl._cfg.mic_device = "Array"
     wl._barge_in_reference_available = False
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         wl._turns.input.manual = True
         wl._turns._resolve_barge_in_for_turn()
         # Now a wake turn on the same daemon.
@@ -964,11 +911,11 @@ def test_push_to_talk_refusal_does_not_consume_the_no_reference_warning(
 
 
 def _wake_leg_cfg():
-    """Streambox-shaped `_cfg` (tests/test_voice_daemon_wake_leg_planning.py):
+    """Streambox-shaped `_cfg` (tests/test_voice_daemon_wake_leg.py):
     `mic_device` still carries the literal `"Array"` default and the AEC
     reconciler never ran there, so nothing in the config says "no
     always-listening mic", plus a paired remote's manual mic source."""
-    from tests.test_voice_daemon_wake_leg_planning import _cfg
+    from tests.test_voice_daemon_wake_leg import _cfg
     return _cfg(
         mic_device="Array",
         manual_mic_sources={"wiim_remote_2": "udp:9892"},
@@ -984,12 +931,7 @@ def test_wake_legs_follow_the_profiles_wake_detection_grant(
 ):
     """A board without the headroom for always-on inference plans NO legs,
     and the daemon it builds is push-to-talk-only by derivation.
-
-    Config alone cannot reach that verdict on such a box: `mic_device` reads
-    the shipped `"Array"` default and `local_mic_present` is None, so both
-    of the older no-leg terms are silent. Opening `"Array"` there raises
-    `InputDeviceUnavailable` and the daemon exits before it ever sees the
-    remote. See ADR-0217.
+    See ADR-0217.
     """
     from jasper.voice.wake_detect import configured_wake_legs
     from tests._manual_mics import remote_mic
@@ -1011,8 +953,7 @@ def test_wake_detection_supported_fails_open_on_an_unreadable_install_profile(
     `InputDeviceUnavailable`/`VoiceProviderNotConfigured`/
     `SpeechVADSetupError` are special-cased there, so anything else would
     exit 1 and climb `Restart=on-failure` to `StartLimitAction=reboot`.
-    Fail OPEN: keep today's behaviour, planning wake legs as if the profile
-    always granted WAKE_DETECTION. See ADR-0217.
+    See ADR-0217.
     """
     from jasper.voice import daemon_main
     from jasper.voice.wake_detect import configured_wake_legs
@@ -1046,7 +987,7 @@ def test_silero_is_built_only_where_a_turn_can_ever_read_it(
     push-to-talk-only daemon must not pay for the model at all —
     constructing `SpeechVAD` is what pulls openwakeword + onnxruntime into
     a 415 MB box's resident set."""
-    from jasper import voice_daemon as vd
+    from jasper.voice import wake_loop as vd
     from tests._manual_mics import remote_mic
 
     built: list[object] = []
@@ -1152,7 +1093,7 @@ async def test_silence_window_includes_the_first_silent_frame(monkeypatch, captu
     wl._turns.input.started_at = 100.0
     wl._turns.input.speech_seen = True
     now = 100.08
-    monkeypatch.setattr("jasper.voice_daemon.time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr("jasper.voice.wake_loop.time", SimpleNamespace(monotonic=lambda: now))
 
     for frame_end, expected_closes in ((100.08, 0), (100.799, 0), (100.801, 1)):
         now = frame_end + (5.0 if capture_timestamp else 0.0)

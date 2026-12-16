@@ -2,10 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What one ``measure`` asks for (ruling S12 -- see ADR-0228).
+"""What one ``measure`` asks for (ruling S12, ADR-0228).
 
 The vocabulary is copied from :mod:`.contracts` rather than imported from its
-owners, which cost ~1,100 modules including ``numpy`` on a 1 GB Pi.
+owners: ~1,100 modules including ``numpy`` on a 1 GB Pi.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any, Mapping, Sequence
 
 from jasper.audio_measurement.excitation import SWEEPS_PER_TAKE
 from jasper.platform.json_fields import finite_float
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 
 from ..measurement_programs import BRANCH_PAIR_FRONT_REAR, CANDIDATE_LAYERS, validated_stimulus
 from ..test_signal_plan import MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ
@@ -49,17 +49,16 @@ class MeasureSpec:
     """The parameter bundle one ``measure`` runs.
 
     ``positions`` are signed whole-degree bearings on ``position_axis``, in the
-    frame :class:`~.spatial.PositionGeometry` declares and owns: negative is
-    LEFT of the design axis as seen from the microphone looking at the speaker.
-    ``()`` and ``(0,)`` both name the design axis alone
-    (:data:`~.contracts.DESIGN_AXIS_DEG`) and produce one record shape, never
-    two spellings of the same place. ``pose_prompts`` is what the mover was
-    TOLD, one per position, and it is the ``place`` block's ``prompt`` field;
+    frame :class:`~.spatial.PositionGeometry` owns: negative is LEFT of the
+    design axis as seen from the microphone looking at the speaker. ``()`` and
+    ``(0,)`` both name the design axis alone
+    (:data:`~.contracts.DESIGN_AXIS_DEG`). ``pose_prompts`` is what the mover
+    was TOLD, one per position (the ``place`` block's ``prompt`` field);
     nothing here names the mover (ADR-0228 §8).
 
     ``vertical_deg`` is one signed whole-degree elevation above mark height for
-    the whole spec, in the same frame. Nothing on this rig swings in elevation,
-    so a vertical walk states no ``positions``.
+    the whole spec. Nothing on this rig swings in elevation, so a vertical
+    walk states no ``positions``.
 
     ``level_dbfs`` is the stimulus level in dBFS a take was levelled to: it
     moves the STIMULUS and never the claim. ``None`` means the stimulus the
@@ -114,6 +113,9 @@ class MeasureSpec:
     #: How many sweeps each driver plays in this take, its stop's: MEASURE and a
     #: driver's take read it; a summed or branch take plays its own shape (ADR-0434).
     sweeps_per_take: int = SWEEPS_PER_TAKE
+    #: The one side whose outputs this take plays; every other side's are parked.
+    #: Only a take that plays one target alone or a branch pair names one (ADR-0482).
+    side: str = ""
 
     def __post_init__(self) -> None:
         if self.stimulus is not None:
@@ -138,6 +140,8 @@ class MeasureSpec:
             raise ValueError(
                 f"branch_target_ids requires the candidate_branches or drivers graph_scope, got {self.graph_scope!r}"
             )
+        if self.side and not (solo_target(self) or self.graph_scope == "candidate_branches"):
+            raise ValueError("a take names a side only when it plays one target alone or a branch pair")
         if self.branch_levels_dbfs and (self.graph_scope != "candidate_branches"
                                         or len(self.branch_levels_dbfs) != len(ids)):
             raise ValueError(f"branch_levels_dbfs names one level per branch of a candidate_branches take, "
@@ -224,9 +228,8 @@ def branch_target_ids_for(branch_pair: str, roles_bands: Sequence[Any]) -> tuple
     """The two measurement targets one branch pair excites, in channel order.
 
     ``front_rear`` is spelled rather than resolved from the box: ``rear`` is a
-    woofer-only output variant by schema (ADR-0316), so there is exactly one id
-    it can name. Every other pair is the box's declared driver roles, lowest
-    first, which is what the crossover branch take has always played.
+    woofer-only output variant by schema (ADR-0316), so exactly one id can be
+    named. Every other pair is the box's declared driver roles, lowest first.
     """
     if branch_pair == BRANCH_PAIR_FRONT_REAR:
         return (DRIVER_ROLE_WOOFER, measurement_target_id(DRIVER_ROLE_WOOFER, "rear"))
@@ -257,8 +260,8 @@ def solo_target(spec: MeasureSpec) -> str:
 def branch_channels_for(spec: MeasureSpec) -> dict[str, int]:
     """Which program channel carries each target this take names.
 
-    THE single owner: the composers and the graph emitter both read this, so
-    they cannot disagree about what a take excites. Empty when the take names no target: one mono program then
-    reaches every driver, or a drivers take plays the session's own roles.
+    THE single owner: the composers and the graph emitter both read this.
+    Empty when the take names no target: one mono program then reaches every
+    driver, or a drivers take plays the session's own roles.
     """
     return {target_id: channel for channel, target_id in enumerate(spec.branch_target_ids)}

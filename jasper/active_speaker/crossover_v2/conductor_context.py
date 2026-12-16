@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping
+from dataclasses import asdict, dataclass, field
+from typing import Any, Mapping
 
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.crossover_preview import build_crossover_preview
@@ -31,15 +31,12 @@ from .refusal_copy import (
     CrossoverV2Refused,
     driver_sensitivity_undeclared_message,
 )
-from jasper.audio_routes.output_topology import topology_is_subless_passive_mains
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.topology import topology_is_subless_passive_mains
+from jasper.output.speaker_layout import measurement_target_id
 from jasper.active_speaker._common import BASELINE_TOPOLOGY_CHANGED
 from jasper.active_speaker.design_inputs import declared_by_target
 from jasper.active_speaker.playback_route import resolve_active_playback_device
 from jasper.audio_measurement.program import RoleBand
-
-if TYPE_CHECKING:
-    from jasper.audio_measurement.program import FrequencyBand
 
 __all__ = [
     "V2ConductorContext",
@@ -52,6 +49,7 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 _BOX_NOT_READY = "measure_box_not_ready"
+_PROTECTION_INVALID = "driver_protection_invalid"
 
 
 def driver_spacing_source(draft: Mapping[str, Any]) -> str:
@@ -69,8 +67,7 @@ class V2ConductorContext:
     fc_hz: float | None
     driver_caps_dbfs: dict[str, float]
     # Per-target longest admissible ONE sweep, in seconds, from the SAME owner
-    # the admission gate reads (``effective_sweep_duration_limit_s``), so a
-    # MEASURE segment cannot overshoot the ceiling admission judges it against.
+    # the admission gate reads (``effective_sweep_duration_limit_s``).
     driver_sweep_duration_limits_s: dict[str, float]
     #: Measurement target id (``measurement_target_id``) -> target fingerprint,
     #: one entry per physical driver output. The EMITTER map below
@@ -96,24 +93,14 @@ class V2ConductorContext:
     #: from; keyed like :attr:`role_targets`, so a rear woofer has its own.
     driver_bands: dict[str, Any] = field(default_factory=dict)
     # Per-target declared radiating diameter in mm, the ka/beaming prior:
-    # disclosure, never a bound. A target absent here gets no beaming prior,
-    # disclosed as such rather than an assumed diameter.
+    # disclosure, never a bound.
     radiating_diameter_mm_by_target: dict[str, float] = field(default_factory=dict)
-    # Per-role confirmed ``measurement_band_hz`` in Hz — the contract-derived
-    # echo/null analysis band the cloud-group pipeline reads in place of
-    # DEFAULT_ECHO_BAND_HZ's flat constant. A role missing here degrades to
-    # that module default, never a refused session: a declared-metadata gap is
-    # not a reason to block a measurement the household is entitled to run.
+    # Per-role confirmed ``measurement_band_hz`` in Hz, the echo/null analysis
+    # band the cloud-group pipeline reads in place of DEFAULT_ECHO_BAND_HZ. A
+    # role missing here degrades to that default, never a refused session.
     measurement_band_hz_by_role: Mapping[str, tuple[float, float]] = field(
         default_factory=dict
     )
-
-    def declared_band(self, role: str) -> FrequencyBand | None:
-        """This role's declared ``FrequencyBand``, or ``None``."""
-        return next(
-            (entry.band for entry in self.roles_bands if entry.role == role),
-            None,
-        )
 
 
 def measurement_role_channels(preset: Any) -> dict[str, int]:
@@ -185,8 +172,38 @@ def declaration_refusals(safety_profile: Mapping[str, Any]) -> list[CrossoverV2R
     return list({str(cap): cap for cap in caps if isinstance(cap, CrossoverV2Refused)}.values())
 
 
+def _require_one_set_of_numbers(
+    safety_profile: Mapping[str, Any], target_id: str, outputs: Mapping[str, str],
+) -> None:
+    """Refuse a role whose outputs would give the session different protection numbers (ADR-0477)."""
+    from jasper.active_speaker.branch_chain import confirmed_protection_sections  # lazy: import cost (NumPy)
+    from jasper.active_speaker.excitation_safety_plan import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
+        effective_sweep_duration_limit_s,
+        resolve_driver_excitation_ceilings,
+    )
+
+    read: dict[str, dict[str, Any]] = {}
+    for output, fingerprint in outputs.items():
+        try:
+            band, cap = resolve_driver_excitation_ceilings(safety_profile, fingerprint, program_admission=True)
+            sweep_s = effective_sweep_duration_limit_s(safety_profile, fingerprint)
+        except (ExcitationSafetyPlanError, ValueError) as exc:
+            raise _cap_refused(target_id, exc) from exc
+        try:
+            (sections,) = confirmed_protection_sections(safety_profile, {target_id: fingerprint}).values()
+        except ValueError as exc:
+            raise CrossoverV2Refused(REASON_REGISTRY[_PROTECTION_INVALID].message, code=_PROTECTION_INVALID) from exc
+        read[output] = {"protective_filter": [asdict(section) for section in sections],
+                        "band": [band.lower_hz, band.upper_hz], "cap": cap, "sweep_duration_limit": sweep_s}
+    for number, unit in (("protective_filter", "Hz"), ("band", "Hz"), ("cap", "dBFS"), ("sweep_duration_limit", "s")):
+        values = {output: numbers[number] for output, numbers in read.items()}
+        if any(value != next(iter(values.values())) for value in values.values()):
+            raise CrossoverV2Refused(REASON_REGISTRY[_PROTECTION_INVALID].message, code=_PROTECTION_INVALID,
+                                     evidence={"role": target_id, "number": number, "unit": unit, "outputs": values})
+
+
 def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None) -> V2ConductorContext:
-    """Resolve confirmed limits before capture starts, not at play time (#1821)."""
+    """Resolve confirmed limits before capture starts, not at play time."""
     from jasper.active_speaker.commission_wiring import resolve_capture_preset, resolve_commission_preset  # lazy: test_correction_crossover_v2_conductor_context patches commission_wiring
     from jasper.active_speaker.design_draft import load_design_draft  # lazy: reader boundary is patched by conductor tests
     from jasper.active_speaker.excitation_safety_plan import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
@@ -194,7 +211,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         resolve_driver_excitation_ceilings,
         resolve_driver_measurement_band_hz,
     )
-    from jasper.audio_routes.output_topology_store import load_output_topology  # lazy: test_correction_crossover_v2_conductor_context pins the store lookup
+    from jasper.output.topology_store import load_output_topology  # lazy: test_correction_crossover_v2_conductor_context pins the store lookup
 
     topology = topology if topology is not None else load_output_topology()
     # A subless passive main has no active crossover, so the gates below — all
@@ -241,7 +258,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             level=logging.WARNING, gate="session_open", code=code,
             issues=",".join(issue["code"] for issue in (safety_profile or {}).get("issues", [])),
         )
-        raise CrossoverV2Refused(REASON_REGISTRY[code].message, code=code) from exc
+        raise declaration_refusals(safety_profile or {})[0] from exc
     assert isinstance(safety_profile, Mapping)
     targets_raw = status.get("targets")
     drivers = (
@@ -251,6 +268,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
     # role: a rear woofer is a third target of a two-way speaker, and collapsing
     # it onto its role hides it from the play-door admission map.
     role_targets: dict[str, str] = {}
+    outputs: dict[str, dict[str, str]] = {}
     primary_roles: set[str] = set()
     for target in drivers:
         if isinstance(target, Mapping):
@@ -259,6 +277,8 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             fingerprint = str(target.get("target_fingerprint") or "")
             if role and fingerprint:
                 role_targets[measurement_target_id(role, variant)] = fingerprint
+                outputs.setdefault(measurement_target_id(role, variant), {})[
+                    str(target.get("target_id") or fingerprint)] = fingerprint
                 if variant == "primary":
                     primary_roles.add(role)
     if primary_roles != set(roles):
@@ -276,6 +296,10 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             REASON_REGISTRY[REASON_MEASUREMENT_TARGETS_MISSING].message,
             code=REASON_MEASUREMENT_TARGETS_MISSING,
         )
+    # One role, one set of numbers: the session keeps the last output's (ADR-0477).
+    for target_id, role_outputs in outputs.items():
+        if len(role_outputs) > 1:
+            _require_one_set_of_numbers(safety_profile, target_id, role_outputs)
     roles_bands = []
     caps: dict[str, float] = {}
     bands = {}
@@ -292,9 +316,9 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             raise _cap_refused(target_id, exc) from exc
     measurement_bands: dict[str, tuple[float, float]] = {}
     for channel, role in enumerate(roles):
-        # Flat-linearization plan PR-4: this role's confirmed measurement band.
-        # Its OWN except arm: a declared-metadata gap on this optional surface
-        # must never refuse a session.
+        # This role's confirmed measurement band. Its OWN except arm: a
+        # declared-metadata gap on this optional surface must never refuse a
+        # session.
         try:
             measurement_bands[role] = resolve_driver_measurement_band_hz(
                 safety_profile, role_targets[role],
@@ -326,14 +350,13 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         driver_sweep_duration_limits_s=sweep_duration_limits_s,
         role_targets=role_targets,
         safety_profile=safety_profile,
-        # #1864: threaded from the declaration (design_draft.py), never a
-        # default. ``None`` when undeclared -- a missing parallax correction
-        # is SELF-CANCELLING at the mic position (the same geometric excess is
-        # baked into both MEASURE and VERIFY), so VERIFY passes while the
-        # LISTENING POSITION still carries the full error (~23° at 2 kHz for
-        # 15 cm spacing measured at 1 m). The correction only ever claims the
-        # on-axis-tweeter §5.2 aim assumption -- it is not a toe-in or
-        # vertical-offset model.
+        # Threaded from the declaration (design_draft.py), never a default.
+        # ``None`` when undeclared. A missing parallax correction is
+        # SELF-CANCELLING at the mic position (the same excess is baked into
+        # MEASURE and VERIFY), so VERIFY passes while the LISTENING POSITION
+        # still carries the full error (~23 deg at 2 kHz for 15 cm spacing at
+        # 1 m). The correction assumes an on-axis tweeter (§5.2); it is not a
+        # toe-in or vertical-offset model.
         driver_spacing_m=driver_spacing_m,
         driver_spacing_source=driver_spacing_source(draft),
         topology=topology,

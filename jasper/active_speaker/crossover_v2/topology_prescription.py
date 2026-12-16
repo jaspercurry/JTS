@@ -4,31 +4,31 @@
 
 """ONE crossover corner and its order, PINNED for one round.
 
-Pure functions, no I/O, no session. A pinned round SOLVES at the named
-topology — trims, linearization and delay re-solve underneath it — so nothing
-downstream models a corner the graph does not carry.
+Pure functions, no I/O. A pinned round SOLVES at the named topology (trims,
+linearization and delay re-solve underneath it).
 
-Every bound here is an ADMISSIBILITY bound (a declaration already made about
-this hardware), not an excursion from a basis, and each is asked of the module
-that owns it: ``order`` of ``SUPPORTED_LR_ORDERS``, ``fc_hz`` of
-:func:`.corner_admissibility._fc_rejection`, and ``order * 6`` dB/octave of the protected
-role's PUBLISHED slope condition. That slope check lives here because nothing
-downstream enforces a crossover slope above 12 dB/octave, so a published
-condition not checked here is not checked anywhere. Polarity is refused
-outright — it is :mod:`.alignment_prescription`'s field, and one knob may not
-have two doors. Refusals raise and are never clamped or inherited.
+Two hard limits refuse: a corner below the upper driver's declared floor
+(:func:`.corner_admissibility._fc_rejection`) and an ``order * 6`` dB/octave
+slope below the protected role's PUBLISHED condition. The slope check lives
+here because nothing downstream enforces a crossover slope above 12
+dB/octave. A corner above the lower driver's declared band, or below
+the upper driver's band edge, is an advisory (ADR-0461, ADR-0471). Polarity is refused outright: it is
+:mod:`.alignment_prescription`'s field. Refusals raise and are never clamped
+or inherited.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, Mapping
 
 from jasper.platform.json_fields import finite_float
 
 from ..driver_protection import PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE
 from ..profile import SUPPORTED_LR_ORDERS
-from ._prescription_common import BlendPrescriptionRefused, finite_number, read_artifacts
+from ._prescription_common import Advisory, BlendPrescriptionRefused, advise, finite_number, read_artifacts
 from .corner_admissibility import (
     FC_REJECT_ABOVE_LOWER_DRIVER_BAND,
     FC_REJECT_BELOW_DECLARED_FLOOR,
@@ -37,7 +37,9 @@ from .corner_admissibility import (
 )
 
 __all__ = [
+    "TOPOLOGY_ADVISORY_CODES",
     "TOPOLOGY_AUTHORITY_OPERATOR_PINNED",
+    "TOPOLOGY_BELOW_UPPER_DRIVER_BAND",
     "TOPOLOGY_NO_CROSSOVER_REGION",
     "TOPOLOGY_PRESCRIPTION_KIND",
     "TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS",
@@ -58,24 +60,20 @@ TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION = 1
 TOPOLOGY_PRESCRIPTION_KIND = "jts_crossover_topology_prescription"
 
 #: Stamped by the gate onto every accepted prescription: a topology pin has no
-#: measured ranking authority, and a receipt that did not say so would read
-#: like one that did.
+#: measured ranking authority.
 TOPOLOGY_AUTHORITY_OPERATOR_PINNED = "operator_pinned_no_measured_ranking"
 
 #: The closed refusal vocabulary: a caller branches on a code, never on prose.
 TOPOLOGY_MALFORMED = "topology_malformed"
 TOPOLOGY_FC_INVALID = "topology_fc_invalid"
-#: A way-1 speaker has no corner to re-topologize; its own reason, on
-#: :data:`~.alignment_prescription.ALIGNMENT_NO_CROSSOVER_REGION`'s rule.
+#: A way-1 speaker has no corner to re-topologize.
 TOPOLOGY_NO_CROSSOVER_REGION = "topology_no_crossover_region"
 TOPOLOGY_ORDER_INVALID = "topology_order_invalid"
-#: An order the graph cannot emit. Its own reason so a well-formed but
-#: unsupported integer sends a prescriber to the supported set, not the shape.
+#: An order the graph cannot emit; sends a prescriber to the supported set,
+#: not the shape.
 TOPOLOGY_ORDER_UNSUPPORTED = "topology_order_unsupported"
 #: The published-slope bound: only a manufacturer's PUBLISHED condition may
-#: refuse a corner, never the commissioning figure derived from it (#2874).
-#: The code is kept across that narrowing so receipts banked either side of it
-#: stay searchable together.
+#: refuse a corner, never the commissioning figure derived from it.
 TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT = "topology_slope_below_declared_requirement"
 TOPOLOGY_PRESCRIPTION_SCHEMA_UNSUPPORTED = "topology_prescription_schema_unsupported"
 TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS = frozenset({
@@ -86,16 +84,16 @@ TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     TOPOLOGY_ORDER_UNSUPPORTED,
     TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT,
     TOPOLOGY_PRESCRIPTION_SCHEMA_UNSUPPORTED,
-    # The AUTOMATIC path's own two frequency codes, reused rather than
-    # re-spelled: a pin and a proposal must be admissible on identical terms.
     FC_REJECT_BELOW_DECLARED_FLOOR,
-    FC_REJECT_ABOVE_LOWER_DRIVER_BAND,
 })
+#: At or above the floor, below the upper driver's band edge (ADR-0471).
+TOPOLOGY_BELOW_UPPER_DRIVER_BAND = "below_upper_driver_band"
+#: The topology's taste rules: reported, never refused. See ADR-0461.
+TOPOLOGY_ADVISORY_CODES = frozenset({FC_REJECT_ABOVE_LOWER_DRIVER_BAND, TOPOLOGY_BELOW_UPPER_DRIVER_BAND})
 
-#: The field names a prescription may carry. Anything else is refused rather
-#: than ignored: a misspelled ``basis_artifact`` would leave a pinned round
-#: claiming a basis nobody declared. ``polarity`` is refused BY THIS SET — it
-#: is the sibling module's field.
+#: The field names a prescription may carry. Anything else is refused, so a
+#: misspelled ``basis_artifact`` cannot leave a round claiming an undeclared
+#: basis. ``polarity`` is refused BY THIS SET.
 _PRESCRIPTION_FIELDS = frozenset({
     "kind",
     "artifact_schema_version",
@@ -103,8 +101,7 @@ _PRESCRIPTION_FIELDS = frozenset({
     "order",
     "basis_artifacts",
     "basis_note",
-    # Not required by the gate, but tolerated rather than refused as unknown:
-    # a request that echoes a receipt this gate already emitted is harmless,
+    # Tolerated, not required: a request that echoes a receipt is harmless,
     # since the gate overwrites each with what it actually checked.
     "authority",
     "checked_against_floor_hz",
@@ -116,9 +113,10 @@ _PRESCRIPTION_FIELDS = frozenset({
 })
 
 
-#: One refusal class for the whole prescription family (:mod:`._prescription_common`),
-#: so a caller's one ``except`` and the CLI's one handler cover every door.
+#: One refusal class for the whole prescription family (:mod:`._prescription_common`).
 TopologyPrescriptionRefused = BlendPrescriptionRefused
+
+_advise = partial(advise, "topology")
 
 
 @dataclass(frozen=True)
@@ -126,18 +124,15 @@ class TopologyPrescription:
     """A validated crossover corner and order, and what proposed them.
 
     ``fc_hz`` is the one corner BOTH branches split at, and ``order`` the one
-    Linkwitz-Riley order emitted for both: ``CrossoverSection`` has no per-role
-    order, and a crossover whose halves had different orders would not sum.
-    ``basis_artifacts`` is required; ``authority`` is stamped by the gate,
-    never chosen.
+    Linkwitz-Riley order for both (``CrossoverSection`` has no per-role order).
+    ``authority`` is stamped by the gate, never chosen.
 
-    The three ``checked_against_*`` fields, ``beaming_ceiling_hz`` and
+    The ``checked_against_*`` fields, ``beaming_ceiling_hz`` and
     ``recommended_slope_db_per_octave`` are the GATE's record of what it
-    compared this pin to, so a receipt says what the pin CLEARED. ``None``
-    means the record never went through the gate, or the bound was not
-    declared. In particular a ``None`` ``checked_against_slope_db_per_octave``
-    is NOT proof the maker prints no slope — a safety profile predating the
-    field that carries one reads the same way.
+    compared this pin to. ``None`` means the record never went through the gate
+    or the bound was not declared; a ``None``
+    ``checked_against_slope_db_per_octave`` is NOT proof the maker prints no
+    slope (an older safety profile reads the same way).
     """
 
     fc_hz: float
@@ -149,24 +144,18 @@ class TopologyPrescription:
     checked_against_ceiling_hz: float | None = None
     checked_against_slope_db_per_octave: float | None = None
     #: The ka/beaming onset this corner was compared to, DISCLOSED and never
-    #: enforced (#1675). ``None`` means the lower driver declared no diameter —
-    #: an absent prior, not a satisfied one.
+    #: enforced. ``None``: the lower driver declared no diameter.
     beaming_ceiling_hz: float | None = None
     #: This build's commissioning recommendation for a protective high-pass
     #: slope (``driver_protection.PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE``),
-    #: DISCLOSED and never enforced: a code figure, which #2874 bars from
-    #: refusing anything. Stamped whatever the manufacturer published; ``None``
-    #: only on a record that has not been through the gate.
+    #: DISCLOSED and never enforced: a code figure may not refuse anything.
+    #: ``None`` only on a record that has not been through the gate.
     recommended_slope_db_per_octave: float | None = None
+    advisories: tuple[Advisory, ...] = ()
 
     @property
     def slope_db_per_octave(self) -> float:
-        """What this order attenuates at, in the units declarations use.
-
-        ``order * 6``, the same relation
-        :func:`~jasper.active_speaker.branch_chain.confirmed_protection_sections`
-        inverts on the way back.
-        """
+        """What this order attenuates at, in the units declarations use (``order * 6``)."""
         return float(self.order) * 6.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -187,16 +176,16 @@ class TopologyPrescription:
             ),
             "beaming_ceiling_hz": self.beaming_ceiling_hz,
             "recommended_slope_db_per_octave": self.recommended_slope_db_per_octave,
+            "advisories": [advisory.to_dict() for advisory in self.advisories],
         }
 
 
 def _read_order(value: Any) -> int:
     """The Linkwitz-Riley order, strictly, and only one the graph can emit.
 
-    Two steps because they send a prescriber to two different places: a
-    non-integer is malformed, an unsupported integer asks for a filter this
-    system does not build. A float is refused, never truncated — ``int(4.7)``
-    is ``4``, a silently different candidate.
+    A non-integer is malformed; an unsupported integer asks for a filter this
+    system does not build. A float is refused, never truncated (``int(4.7)``
+    is a silently different candidate).
     """
     if isinstance(value, bool) or not isinstance(value, int):
         raise TopologyPrescriptionRefused(
@@ -282,81 +271,58 @@ def read_topology_prescription(
     *,
     declared_floor_hz: float | None,
     lower_driver_ceiling_hz: float | None,
+    upper_driver_band_low_hz: float | None,
     minimum_slope_db_per_octave: float | None,
     beaming_ceiling_hz: float | None,
     way_count: int | None = None,
 ) -> TopologyPrescription | None:
     """THE request gate, and the one place a bound is applied.
 
-    ``None`` when the request carries no prescription — the automatic path,
-    untouched. Otherwise a validated :class:`TopologyPrescription`, or
-    :class:`TopologyPrescriptionRefused` naming which gate said no.
+    ``None`` when the request carries no prescription. Otherwise a validated
+    :class:`TopologyPrescription`, or :class:`TopologyPrescriptionRefused`.
 
-    Every keyword is required and undefaulted: none rests on a number the
-    requester supplied, so a caller that forgot one would silently lose the
-    hardware's own opinion. ``None`` is a legal VALUE for the two that admit
-    it and means that bound was not declared, never a guessed default.
+    Every keyword is required and undefaulted so a caller cannot silently lose
+    the hardware's own opinion. ``None`` is a legal VALUE: that bound was not
+    declared. With no floor every corner is refused; with no ceiling none is advised.
 
     ``declared_floor_hz`` and ``lower_driver_ceiling_hz`` are
     :func:`~.corner_admissibility._fc_rejection`'s ``hf_hard_floor_hz`` /
-    ``lower_driver_hard_ceiling_hz``, and they are the WHOLE frequency gate
-    (#2870 deleted the narrower search band).
+    ``lower_driver_hard_ceiling_hz``: the floor refuses, the ceiling advises.
+    ``upper_driver_band_low_hz`` advises a corner at or above the floor and
+    below it (ADR-0471).
     ``minimum_slope_db_per_octave`` is the PROTECTED (upper) role's PUBLISHED
-    high-pass condition and only that role's; ``None`` means none is on the
-    safety profile, and the commissioning figure never stands in (#2874).
+    high-pass condition only; ``None`` means none is on the safety profile, and
+    the commissioning figure never stands in.
 
-    The bounds are INCLUSIVE at every edge, so a round's legality does not turn
-    on float noise. ``way_count`` ``1`` has no corner to pin; ``None`` means the
-    caller did not state it.
+    Bounds are INCLUSIVE at every edge. ``way_count`` ``1`` has no corner to
+    pin; ``None`` means the caller did not state it.
     """
     if raw is None:
         return None
-    # Before the parse and the two declared bands: a way-1 main declares no
-    # crossover, so the pinned frequency is not what is wrong.
+    # Before the parse: a way-1 main declares no crossover.
     if way_count == 1:
         raise TopologyPrescriptionRefused(
             TOPOLOGY_NO_CROSSOVER_REGION,
             "this speaker is full_range_passive (way-1): it has no crossover "
             "region, so there is no corner or order to re-topologize",
         )
-    if declared_floor_hz is None or lower_driver_ceiling_hz is None:
-        # The gate above already refused the shape with no second role, so
-        # reaching here would admit a pin against bounds nobody supplied.
+    if declared_floor_hz is None:
         raise TopologyPrescriptionRefused(
-            TOPOLOGY_MALFORMED,
-            "the role bands a corner must sit between were not declared",
+            TOPOLOGY_MALFORMED, "the upper driver declares no floor a corner must sit above",
         )
+    ceiling = math.inf if lower_driver_ceiling_hz is None else float(lower_driver_ceiling_hz)
     prescription = _parse_prescription(raw)
-    # Frequency before slope: the two send a prescriber to different places
-    # (re-declare the band vs re-choose the order).
-    #
-    # ``corner_admissibility._fc_rejection`` is the single owner of "is this corner
-    # admissible for this speaker", imported by its private name deliberately —
-    # a pinned corner and a declared one must be admissible on identical terms.
-    # It carries no beaming term, which is #1675's ruling rather than an
-    # omission; the onset rides ``beaming_ceiling_hz`` as disclosure instead.
-    reason = _fc_rejection(
-        prescription.fc_hz,
-        float(declared_floor_hz),
-        float(lower_driver_ceiling_hz),
-    )
+    # Frequency before slope: they send a prescriber to different places.
+    # ``corner_admissibility._fc_rejection`` names the bound a corner crosses.
+    # It has no beaming term; the onset rides ``beaming_ceiling_hz`` as disclosure.
+    reason = _fc_rejection(prescription.fc_hz, float(declared_floor_hz), ceiling)
     if reason == FC_REJECT_BELOW_DECLARED_FLOOR:
         raise TopologyPrescriptionRefused(
             reason,
             f"{prescription.fc_hz:.1f} Hz is below the upper driver's declared "
             f"floor of {float(declared_floor_hz):.1f} Hz",
+            evidence={"value": prescription.fc_hz, "limit": float(declared_floor_hz), "unit": "Hz"},
         )
-    if reason == FC_REJECT_ABOVE_LOWER_DRIVER_BAND:
-        raise TopologyPrescriptionRefused(
-            reason,
-            f"{prescription.fc_hz:.1f} Hz is above the lower driver's declared "
-            f"ceiling of {float(lower_driver_ceiling_hz):.1f} Hz",
-        )
-    if reason is not None:  # pragma: no cover - defensive
-        # Unreachable while ``_fc_rejection`` speaks the two codes above; the
-        # alternative to naming an unhandled code is admitting a pin the shared
-        # predicate refused.
-        raise TopologyPrescriptionRefused(TOPOLOGY_MALFORMED, reason)
     if minimum_slope_db_per_octave is not None:
         published_slope = float(minimum_slope_db_per_octave)
         if prescription.slope_db_per_octave < published_slope:
@@ -366,14 +332,20 @@ def read_topology_prescription(
                 f"{prescription.slope_db_per_octave:.0f} dB/octave, below the "
                 f"protected driver's published minimum of {published_slope:g} "
                 "dB/octave",
+                evidence={"value": prescription.slope_db_per_octave, "limit": published_slope, "unit": "dB/octave"},
             )
-    # What the bounds were actually evaluated against, recorded on the record
-    # the receipt banks, plus the authority caveat this class always carries.
+    at = {"fc_hz": prescription.fc_hz}
+    advisories = tuple(one for one in (
+        _advise(reason, at, prescription.fc_hz, ceiling, "Hz") if reason == FC_REJECT_ABOVE_LOWER_DRIVER_BAND else None,
+        _advise(TOPOLOGY_BELOW_UPPER_DRIVER_BAND, at, prescription.fc_hz, float(upper_driver_band_low_hz), "Hz")
+        if upper_driver_band_low_hz is not None and prescription.fc_hz < float(upper_driver_band_low_hz) else None,
+    ) if one is not None)
+    # What the bounds were evaluated against, plus the authority caveat.
     return replace(
         prescription,
         authority=TOPOLOGY_AUTHORITY_OPERATOR_PINNED,
         checked_against_floor_hz=float(declared_floor_hz),
-        checked_against_ceiling_hz=float(lower_driver_ceiling_hz),
+        checked_against_ceiling_hz=None if lower_driver_ceiling_hz is None else ceiling,
         checked_against_slope_db_per_octave=(
             None if minimum_slope_db_per_octave is None
             else float(minimum_slope_db_per_octave)
@@ -382,6 +354,7 @@ def read_topology_prescription(
             None if beaming_ceiling_hz is None else float(beaming_ceiling_hz)
         ),
         recommended_slope_db_per_octave=PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE,
+        advisories=advisories,
     )
 
 
@@ -390,10 +363,8 @@ def apply_topology_pin(
 ) -> tuple[Any, float | None]:
     """What a pin DOES to a session's topology: ``(preset, fc_hz)``.
 
-    Unchanged when there is no pin. Otherwise the same preset re-cornered at
-    the pinned corner and order (:func:`~.corner_admissibility.recornered_preset`). BOTH
-    stages call this — stage 1 measures at the pin, stage 2 grades at it — so
-    a round cannot be measured at one corner and graded at another.
+    Unchanged when there is no pin. BOTH stages call this, so a round cannot be
+    measured at one corner and graded at another.
     """
     if prescription is None:
         return preset, None if fc_hz is None else float(fc_hz)
@@ -408,11 +379,8 @@ def apply_topology_pin(
 def candidate_topology(candidate: Any) -> dict[str, Any] | None:
     """WHERE one built candidate crosses, read off the candidate's OWN preset.
 
-    Never off a session's ``fc_hz``: this reports the crossover the reviewed
-    graph actually contains. ``None`` when the candidate declares no crossover
-    region — there is no corner to name. Duck-typed on
-    ``source_preset.crossover_regions``; this module imports neither the
-    candidate type nor the preset schema.
+    ``None`` when the candidate declares no crossover region. Duck-typed on
+    ``source_preset.crossover_regions``.
     """
     regions = getattr(
         getattr(candidate, "source_preset", None), "crossover_regions", (),
@@ -435,11 +403,6 @@ def topology_prescription_response_format() -> dict[str, Any]:
             "clamped to a legal corner and never partially applied"
         ),
         "authority": TOPOLOGY_AUTHORITY_OPERATOR_PINNED,
-        "authority_detail": (
-            "a pinned corner is an operator's choice, not a measured ranking: "
-            "judge --preview --vary ranks corners by a forecast to make a "
-            "shortlist (ADR-0401), and only a trial measures one"
-        ),
         "fields": {
             "kind": (
                 f"required, must be exactly {TOPOLOGY_PRESCRIPTION_KIND!r}"
@@ -463,6 +426,7 @@ def topology_prescription_response_format() -> dict[str, Any]:
             "basis_note": "optional human line beside the artifacts",
         },
         "refusals": sorted(TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS),
+        "advisory_codes": sorted(TOPOLOGY_ADVISORY_CODES),
         "not_accepted": {
             "polarity": (
                 "pinned in the document's alignment section, which owns the "

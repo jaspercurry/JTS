@@ -19,15 +19,14 @@
 # and is unit-testable on its own.
 #
 # The owner gate matches the daemon: fan-in writes a non-neutral pitch only when
-# BOTH JASPER_FANIN_HOST_CLOCK and JASPER_FANIN_USB_DIRECT are `enabled` in the
+# BOTH JASPER_FANIN_HOST_CLOCK and JASPER_FANIN_USB_DIRECT are on in the
 # same env snapshot ExecStopPost sees. Requiring both flags avoids touching the
 # mixer control while direct USB capture is disarmed.
 #
-# Both checks are CASE-INSENSITIVE to match the config parser, which arms each
-# flag on `eq_ignore_ascii_case("enabled")` (jasper_fanin::config), and the
-# .env.example prose that advertises "case-insensitive". An exact-match compare
-# would leave a box armed with e.g. `JASPER_FANIN_HOST_CLOCK=Enabled` running
-# the servo without post-stop neutralization.
+# "On" is the daemon's own switch vocabulary (`jasper_env::env_switch`:
+# 1, true, yes, on, enabled; trimmed, case-insensitive). A narrower gate would
+# leave a box the daemon armed running the servo without post-stop
+# neutralization.
 #
 # The card is derived from JASPER_FANIN_USB_DIRECT_DEVICE (default
 # hw:UAC2Gadget) so a device override redirects the belt to the right card (no
@@ -59,10 +58,17 @@ lower() {
     printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
 }
 
-# Owner gate: BOTH flags must be `enabled` (case-insensitive). Anything else is
-# not-the-owner → do nothing (fail-soft exit 0).
-[ "$(lower "$HOST_CLOCK")" = "enabled" ] || exit 0
-[ "$(lower "$USB_DIRECT")" = "enabled" ] || exit 0
+is_on() {
+    case "$(lower "$1" | tr -d '[:space:]')" in
+        1|true|yes|on|enabled) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Owner gate: BOTH flags must be on. Anything else is not-the-owner → do
+# nothing (fail-soft exit 0).
+is_on "$HOST_CLOCK" || exit 0
+is_on "$USB_DIRECT" || exit 0
 
 # Derive the bare card token from the capture device: drop a plughw:/hw: prefix,
 # then drop any ,dev,subdev tail. Done with bash parameter expansion in a real

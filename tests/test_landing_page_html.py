@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Regression checks for the static landing page.
-
-The markup is deploy/index.html; its behaviour is the ES module
-deploy/assets/landing/js/main.js (capability gating and the status-*
-sublabels it shares with the hub pages live in shared/js/settings-status.js).
-"""
+"""Regression checks for the static landing page."""
 from __future__ import annotations
 
 import json
@@ -20,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.playback_state.install_profile import system_capabilities_for_profile
+from jasper.identity.install_profile import system_capabilities_for_profile
 from jasper.net.wifi import CONNECT_NEW_TIMEOUT_CEILING
 from jasper.web.landing import render_landing
 from jasper.web.nav import hub_paths, render_hub
@@ -31,9 +26,6 @@ from . import nginx_site
 _REPO = Path(__file__).resolve().parent.parent
 _INDEX_PATH = _REPO / "deploy" / "index.html"
 _LANDING_JS_PATH = _REPO / "deploy" / "assets" / "landing" / "js" / "main.js"
-_SETTINGS_STATUS_JS_PATH = (
-    _REPO / "deploy" / "assets" / "shared" / "js" / "settings-status.js"
-)
 _NGINX_PATH = nginx_site.PROFILE_CONFS["full"]
 _STREAMBOX_NGINX_PATH = nginx_site.PROFILE_CONFS["streambox"]
 _PROFILE_BY_CONF = {v: k for k, v in nginx_site.PROFILE_CONFS.items()}
@@ -41,17 +33,15 @@ _PROFILE_BY_CONF = {v: k for k, v in nginx_site.PROFILE_CONFS.items()}
 
 def _index_html() -> str:
     """The document nginx serves: the template with install.sh's placeholders
-    (icon sprite, caps island, control token, nav groups) substituted."""
+    (icon sprite, caps island, nav groups) substituted."""
     return render_landing(
         _INDEX_PATH.read_text(encoding="utf-8"),
         app_css_version="testsha",
         caps={},
-        control_token="test-token",
     )
 
 
 def _nginx_conf(conf_path: Path) -> str:
-    """The profile's site conf with its deploy/nginx/ snippets resolved."""
     return nginx_site.conf_text(_PROFILE_BY_CONF[conf_path])
 
 
@@ -63,7 +53,6 @@ _nginx_servers = nginx_site.servers
 
 
 def _proxy_upstream(block: str) -> str:
-    """The `host:port` a location proxies to, without its mapped path."""
     match = re.search(r"proxy_pass +https?://([^/;\s]+)", block)
     assert match is not None, f"no proxy_pass in block: {block!r}"
     return match.group(1)
@@ -83,30 +72,12 @@ def _nginx_location_block(nginx: str, location: str) -> str:
 
 
 def _conf_locations(conf: str) -> dict[frozenset[int], set[str]]:
-    """Every `location` header in a conf, grouped by its server's listeners.
-
-    Rendered back as written — `"= /sound"`, `"~* ^/assets/.+\\.js$"`, bare
-    prefix `"/mic"` — so a conf that narrows a prefix block to an exact one
-    reads as a difference rather than as parity. Keyed per listener because
-    ADR-0253 §3 moves the `:80` and `:443` blocks alike: a union would read a
-    route mounted on one listener only as parity with a conf that mounts it
-    on both.
-    """
     by_listener: dict[frozenset[int], set[str]] = {}
     for ports, locations in _nginx_servers(conf):
         by_listener.setdefault(ports, set()).update(
             f"{modifier} {path}".strip() for modifier, path in locations
         )
     return by_listener
-
-
-def _assert_strong_no_cache(block: str) -> None:
-    assert (
-        'add_header Cache-Control "no-store, no-cache, max-age=0, must-revalidate" always;'
-        in block
-    )
-    assert 'add_header Pragma "no-cache" always;' in block
-    assert 'add_header Expires "0" always;' in block
 
 
 def _volume_slider_script(js: str) -> str:
@@ -118,9 +89,7 @@ def _volume_slider_script(js: str) -> str:
 def _volume_slider_dom_harness() -> str:
     """JS preamble shared by the volume-slider Node harnesses below: a
     minimal #vol-control/#vol-fill/#vol-percent DOM stand-in plus
-    pointer-event/assert/delay helpers. A harness embeds this verbatim
-    (via an f-string substitution, so its braces are not re-escaped) and
-    adds its own `fetch` stub and assertions.
+    pointer-event/assert/delay helpers.
     """
     return """
 function makeElement(id) {
@@ -343,15 +312,7 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
     """The measurement-hold lock is SERVER-derived on every /volume poll
     tick, never a local deadline — see poll()'s `holdOwnerFrom` and
     jasper/control/handlers/volume.py's `_refuse_authoritative_write`, whose
-    409 body carries `owner` and `measurement`. Three transitions of the
-    one state machine, pinned in sequence:
-
-    (a) a 409 naming an owner locks the fader and shows who holds it;
-    (b) the very next poll tick reporting the hold gone re-enables the
-        fader and restores the percent — no local timer, no new endpoint;
-    (c) a 409 carrying no owner (a different conflict, e.g. the
-        active-speaker-setup block) falls back to the existing
-        `markWriteFailed()` dash instead of locking the fader.
+    409 body carries `owner` and `measurement`.
     """
     node = shutil.which("node")
     if node is None:
@@ -495,30 +456,6 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_landing_page_uses_grouped_settings_rows() -> None:
-    html = _index_html()
-
-    assert "<title>JTS</title>" in html
-    assert 'class="device-header"' not in html
-    assert 'id="speaker-title"' not in html
-    assert "JTS speaker" not in html
-    assert "Manage your speaker" not in html
-    assert "Voice & Skills" not in html
-    assert 'class="setting-row"' in html
-    headings = re.findall(
-        r'<h2 class="eyebrow group-title" id="[^"]+">([^<]+)</h2>',
-        html,
-    )
-    assert headings == ["Sources", "Sound", "Assistant", "System"]
-def test_landing_page_capability_gates_fail_closed() -> None:
-    html = _index_html()
-
-    assert "caps[required] !== true" in _SETTINGS_STATUS_JS_PATH.read_text()
-    for line in html.splitlines():
-        if "data-requires=" in line and line.lstrip().startswith("<"):
-            assert "hidden" in line, line.strip()
-
-
 def test_landing_page_data_requires_match_capability_map() -> None:
     # Every data-requires="X" gate on the landing page and hubs must have a
     # key X in the capability map (system_capabilities_for_profile) —
@@ -597,80 +534,48 @@ def test_streambox_shows_no_link_its_nginx_conf_cannot_serve() -> None:
     )
 
 
-def test_nginx_serves_the_measurement_pages_over_plain_http() -> None:
-    nginx = _nginx_conf(_NGINX_PATH)
-    http_nginx = nginx[: nginx.index("listen 443")]
-    https_nginx = nginx[nginx.index("listen 443") :]
-    location = "location /sound/speaker/crossover/"
-    http_proxy_block = _nginx_location_block(http_nginx, location)
-    https_block = _nginx_location_block(https_nginx, location)
+@pytest.mark.parametrize(
+    "conf_path", (_NGINX_PATH, _STREAMBOX_NGINX_PATH), ids=lambda p: p.stem,
+)
+def test_nginx_has_no_tls_listener_and_no_ca_route(conf_path: Path) -> None:
+    """Every page, the measurement pages included, is plain HTTP: no :443
+    server, no certificate, no CA download route."""
+    nginx = _nginx_conf(conf_path)
+    servers = _nginx_servers(nginx)
 
-    # The views that do not capture audio stay reachable on plain HTTP — no
-    # static interception, no scheme change (issue #2632).
-    assert "proxy_pass http://127.0.0.1:8770/crossover/;" in http_proxy_block
-    assert "client_max_body_size 32m;" in http_proxy_block
-    assert "proxy_pass http://127.0.0.1:8770/crossover/;" in https_block
-    assert "return 302 http://$host$request_uri;" in nginx
-    catchall_block = _nginx_location_block(https_nginx, "location /")
-    _assert_strong_no_cache(catchall_block)
-    assert "return 302 http://$host$request_uri;" in catchall_block
-    assert "Do not add HSTS here" in nginx
-    assert "Strict-Transport-Security" not in nginx
-
-
-def test_streambox_nginx_matches_plain_http_measurement_entry() -> None:
-    nginx = _nginx_conf(_STREAMBOX_NGINX_PATH)
-    http_nginx = nginx[: nginx.index("listen 443")]
-    proxy_block = _nginx_location_block(
-        http_nginx, "location /sound/speaker/crossover/"
-    )
-
-    assert "proxy_pass http://127.0.0.1:8770/crossover/;" in proxy_block
-    https_nginx = nginx[nginx.index("listen 443") :]
-    catchall_block = _nginx_location_block(https_nginx, "location /")
-    _assert_strong_no_cache(catchall_block)
-    assert "return 302 http://$host$request_uri;" in catchall_block
+    assert {port for ports, _ in servers for port in ports} == {80}
+    assert not re.search(r"(?m)^\s*ssl_certificate", nginx)
+    assert not [
+        path for _, locations in servers for _, path in locations
+        if path.endswith(".crt")
+    ]
 
 
 def test_both_nginx_profiles_have_canonical_sound_route_parity() -> None:
     # Public prefix -> what nginx leaves of it for the measurement backend.
     measurement_routes = {
         "speaker/crossover/": "crossover/",
-        "bass/": "bass/",
         "measurements/": "measurements/",
     }
     for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
         nginx = _nginx_conf(path)
-        https_at = nginx.index("listen 443")
-        http_nginx = nginx[:https_at]
-        https_nginx = nginx[https_at:]
         assert "\n+    location" not in nginx
 
-        https_catchall = _nginx_location_block(https_nginx, "location /")
-        assert "if ($request_method !~ ^(GET|HEAD)$) { return 405; }" in https_catchall
-        _assert_strong_no_cache(https_catchall)
-
-        compat = _nginx_location_block(http_nginx, "location /sound/")
+        compat = _nginx_location_block(nginx, "location /sound/")
         assert "proxy_pass http://127.0.0.1:8784/;" in compat
         assert "127.0.0.1:8770" not in compat
         assert "return 302" not in compat
         for mode in ("eq", "speaker", "output"):
-            block = _nginx_location_block(http_nginx, f"location /sound/{mode}/")
+            block = _nginx_location_block(nginx, f"location /sound/{mode}/")
             assert "proxy_pass http://127.0.0.1:8784/;" in block
             assert "127.0.0.1:8770" not in block
             assert f"proxy_set_header X-JTS-Sound-Page {mode};" in block
 
         for public_prefix, backend_prefix in measurement_routes.items():
-            location = f"location /sound/{public_prefix}"
-            for server_nginx in (http_nginx, https_nginx):
-                block = _nginx_location_block(server_nginx, location)
-                assert (
-                    f"proxy_pass http://127.0.0.1:8770/{backend_prefix};"
-                    in block
-                )
-                assert "client_max_body_size 32m;" in block
-                assert "proxy_read_timeout 600s;" in block
-                assert "127.0.0.1:8784" not in block
+            block = _nginx_location_block(nginx, f"location /sound/{public_prefix}")
+            assert f"proxy_pass http://127.0.0.1:8770/{backend_prefix};" in block
+            assert "proxy_read_timeout 600s;" in block
+            assert "127.0.0.1:8784" not in block
 
         # The alias namespace is deleted for good (audit §2, decision 4).
         assert not re.search(r"location\s+=?\s*/correction", nginx)
@@ -684,19 +589,12 @@ _CONF_LOCATION_DIFF_ALLOWLIST = {
     frozenset({80}): frozenset({
         "/assistant/wake/",
         "/mic",
-        "/wake-corpus/",
     }),
 }
 
 
 def test_both_nginx_profiles_mount_the_same_locations() -> None:
-    """One conf may not gain a route the other silently misses.
-
-    Per listener, because ADR-0253 §3 moves the `:80` and `:443` blocks
-    alike: a route that reaches only one listener in one conf is drift, not
-    parity. Every documented difference is speaker-only, so the streambox
-    conf holds no location the speaker conf lacks in either direction.
-    """
+    """One conf may not gain a route the other silently misses."""
     speaker = _conf_locations(_nginx_conf(_NGINX_PATH))
     streambox = _conf_locations(_nginx_conf(_STREAMBOX_NGINX_PATH))
 
@@ -716,12 +614,7 @@ def test_both_nginx_profiles_mount_the_same_locations() -> None:
 
 
 def test_every_proxying_block_includes_the_shared_proxy_headers() -> None:
-    """A block that proxies carries the shared header snippet, not its own.
-
-    The parity guard above sees the location set, not the bodies, so a block
-    that hand-rolls `proxy_set_header` reads as parity while drifting from
-    the snippet. Delete when the confs are generated from one source.
-    """
+    """A block that proxies carries the shared header snippet, not its own."""
     include = "include /etc/nginx/snippets/jts-proxy-headers.conf;"
     for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
         missing = sorted(
@@ -777,13 +670,7 @@ def test_assistant_pages_proxy_at_their_hub_path(conf_path: Path) -> None:
 def test_google_oauth_callback_path_is_pinned_outside_the_wizard_prefix(
     conf_path: Path,
 ) -> None:
-    """`/google/callback` is an externally registered URL, not an in-repo one.
-
-    The bounce page at jaspercurry/google-oauth-callback sends the browser to
-    `http://<host>/google/callback`; nothing in this repo can change where it
-    lands. So the path gets its own exact block on the wizard's upstream,
-    independent of whichever prefix the wizard itself is served under.
-    """
+    """`/google/callback` is an externally registered URL, not an in-repo one."""
     servers = _nginx_servers(_nginx_conf(conf_path))
     listeners = set()
     for ports, locations in servers:
@@ -833,77 +720,17 @@ def test_nginx_serves_static_management_assets() -> None:
     assert 'Cache-Control "public, max-age=31536000, immutable"' in nginx
 
 
-def test_nginx_serves_assets_over_https_no_mixed_content() -> None:
-    # The measurement UI is served over HTTPS (getUserMedia needs a secure
-    # context) and links /assets/app.css + its ES module by absolute path. The 443 server block must serve /assets/
-    # itself; otherwise those subresources fall through to the downgrade
-    # catch-all, 302 to HTTP, and browsers block them as mixed content —
-    # leaving the page unstyled and its JS (mic capture, sweep) dead.
-    nginx = _nginx_conf(_NGINX_PATH)
-    https_block = nginx[nginx.index("listen 443") :]
-
-    assert "location /assets/" in https_block
-    assert "location ~* ^/assets/.+\\.js$" in https_block
-    # Must precede the HTTP-downgrade catch-all so assets are served, not
-    # redirected.
-    assert https_block.index("location /assets/") < https_block.index(
-        "return 302 http://$host$request_uri;"
-    )
-
-
-@pytest.mark.parametrize(
-    "conf_path", (_NGINX_PATH, _STREAMBOX_NGINX_PATH), ids=lambda p: p.stem,
-)
-def test_speaker_timing_is_mounted_on_both_listeners(conf_path: Path) -> None:
-    """`/sound/pair/sync/` rides both listeners in both profiles, on the same
-    measurement backend as the crossover walk (docs/UX-AUDIT-2026-09-03.md §2).
-
-    Mic capture needs the HTTPS origin, but a page mounted only there 404s on
-    the plain-HTTP journey and invites a redirect into the self-signed origin
-    (issue #2632) — so it is mounted on both, exactly as the walk is.
-    """
-    servers = _nginx_servers(_nginx_conf(conf_path))
-    listeners = set()
-    for ports, locations in servers:
-        crossover = locations.get(("", "/sound/speaker/crossover/"))
-        if crossover is None:
-            continue
-        sync = locations.get(("", "/sound/pair/sync/"))
-        assert sync is not None, f"no /sound/pair/sync/ on listeners {set(ports)}"
-        assert _proxy_upstream(sync) == _proxy_upstream(crossover)
-        assert "proxy_pass http://127.0.0.1:8770/sync/;" in sync
-        # A short mono marker capture, deliberately below the capture cap.
-        assert "client_max_body_size 2m;" in sync
-        assert "proxy_buffering off;" in sync
-        assert "proxy_read_timeout 600s;" in sync
-        assert "return 302" not in sync
-        exact = locations[("=", "/sound/pair/sync")]
-        assert exact.strip() == "return 308 /sound/pair/sync/;"
-        listeners |= set(ports)
-
-    assert listeners == {80, 443}
-
-
 @pytest.mark.parametrize(
     "conf_path", (_NGINX_PATH, _STREAMBOX_NGINX_PATH), ids=lambda p: p.stem,
 )
 def test_the_split_sound_pages_keep_their_trailing_slash(conf_path: Path) -> None:
     """`/sound/speaker/` and `/sound/output/` are prefix blocks with the slash,
     plus a `location =` 308 for the bare path (ADR-0253 §3).
-
-    The slash is load-bearing: a bare `location /sound/output` would also match
-    /sound/output-topology, the live API the `/sound/` compat proxy serves, and
-    a bare `location /sound/speaker` would swallow nothing today but has the
-    same shape. The 308 is what makes the no-slash URL usable.
     """
-    listeners = set()
-    for ports, locations in _nginx_servers(_nginx_conf(conf_path)):
-        if ("", "/sound/speaker/crossover/") in locations:
-            # The child page rides both listeners, so its normaliser does too.
-            assert locations[("=", "/sound/speaker/crossover")].strip() == (
-                "return 308 /sound/speaker/crossover/;"
-            )
-            listeners |= set(ports)
+    for _ports, locations in _nginx_servers(_nginx_conf(conf_path)):
+        assert locations[("=", "/sound/speaker/crossover")].strip() == (
+            "return 308 /sound/speaker/crossover/;"
+        )
         if ("", "/sound/") not in locations:
             continue
         for page in ("/sound/speaker/", "/sound/output/"):
@@ -911,8 +738,6 @@ def test_the_split_sound_pages_keep_their_trailing_slash(conf_path: Path) -> Non
             assert ("", page) in locations
             assert ("", bare) not in locations
             assert locations[("=", bare)].strip() == f"return 308 {page};"
-
-    assert listeners == {80, 443}
 
 
 @pytest.mark.parametrize(
@@ -934,9 +759,7 @@ def test_landing_page_stereo_pair_banner_wiring() -> None:
     """The pair banner: hidden by default, fed by GET /grouping (proxied by
     nginx to jasper-control), DOM-written via textContent only (untrusted
     leader_addr/channel never reach innerHTML), and the leader link is
-    gated on a hostname-shaped value. On a follower the source selector
-    hides and the slider relabels — its requests are forwarded server-side
-    (jasper-control's bonded-follower volume proxy)."""
+    gated on a hostname-shaped value."""
     html = _index_html()
     js = _landing_js()
     assert '<section class="control-section pair-banner" id="pair-banner" hidden>' in html
@@ -957,3 +780,11 @@ def test_landing_page_stereo_pair_banner_wiring() -> None:
     # nginx exposes GET /grouping on the landing origin.
     nginx = _nginx_conf(_NGINX_PATH)
     assert "location = /grouping" in nginx
+
+
+@pytest.mark.parametrize("profile", tuple(nginx_site.PROFILE_CONFS))
+def test_nginx_serves_landing_no_store(profile: str) -> None:
+    """The install-rendered landing page must never be cached past a re-install."""
+    m = re.search(r"location\s*=\s*/\s*\{(.*?)\}", nginx_site.conf_text(profile), flags=re.S)
+    assert m, f"{profile} conf missing the `location = /` landing block"
+    assert "no-store" in m.group(1)

@@ -7,7 +7,7 @@
 
 The owner asked whether the methodology guide should stay high-level with a
 separate comprehensive document per tool. Deep-research report 05
-([`research/2026-08-31-tuning-methodology-deep-research/05-documentation-architecture-for-llm-agents.md`](../research/2026-08-31-tuning-methodology-deep-research/05-documentation-architecture-for-llm-agents.md))
+(`research/2026-08-31-tuning-methodology-deep-research/05-documentation-architecture-for-llm-agents.md` (deleted from HEAD; see tag archive/docs-historical-research-2026-12-09))
 surveys the measured evidence: instruction-following and retrieval degrade
 as resident context grows (Lost-in-the-Middle, Chroma context rot, RULER,
 NoLiMa, curse-of-instructions); the largest measured gains in agent tooling

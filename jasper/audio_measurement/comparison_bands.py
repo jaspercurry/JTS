@@ -11,13 +11,12 @@ from __future__ import annotations
 
 import math
 
-from jasper.audio_measurement import gate_disclosure
-
 __all__ = [
     "OVERLAP_OCTAVE_RATIO",
     "branch_snr_band_hz",
     "crossover_region_band_hz",
     "overlap_band_hz",
+    "timing_fit_band_hz",
     "verify_tracking_band_hz",
 ]
 
@@ -44,6 +43,22 @@ def overlap_band_hz(
     if woofer_sweep_hi_hz is not None:
         hi = min(hi, float(woofer_sweep_hi_hz))
     return lo, hi
+
+
+def timing_fit_band_hz(
+    fc_hz: float,
+    *,
+    tweeter_sweep_lo_hz: float | None,
+    woofer_sweep_hi_hz: float | None,
+    trusted_bands_hz: tuple[tuple[float, float], ...],
+) -> tuple[float, float] | None:
+    """The band the measured-sum timing fit reads (ADR-0464): the overlap band,
+    cut to the band each compared capture is trusted over. ``None`` when the cut
+    band does not hold the corner: above the corner the sum is one driver."""
+    lo, hi = overlap_band_hz(fc_hz, tweeter_sweep_lo_hz=tweeter_sweep_lo_hz, woofer_sweep_hi_hz=woofer_sweep_hi_hz)
+    lo = max([lo, *(float(band[0]) for band in trusted_bands_hz)])
+    hi = min([hi, *(float(band[1]) for band in trusted_bands_hz)])
+    return (lo, hi) if lo < fc_hz < hi else None
 
 
 def branch_snr_band_hz(
@@ -77,15 +92,20 @@ def crossover_region_band_hz(
     """The crossover region a SUMMED capture can be judged over, or ``None``.
 
     Bounded by this capture's own gate VALIDITY floor (``1/T``), never the
-    trusted floor (``2.5/T``), which is disclosed beside a verdict instead.
+    trusted floor (``2.5/T``), which is disclosed beside a verdict instead. Also
+    bounded by the band the excitation radiated: un-intersected, a tweeter
+    high-passed at 2 kHz is read over bins it never drove. No floor or no
+    radiated band is ``None``, never a defaulted band.
     """
     if not math.isfinite(fc_hz) or fc_hz <= 0.0:
         return None
-    band = gate_disclosure.evaluation_band_hz(validity_floor_hz, radiated_band_hz)
-    if band is None:
+    if validity_floor_hz is None or radiated_band_hz is None:
         return None
-    lo = max(fc_hz / OVERLAP_OCTAVE_RATIO, band[0])
-    hi = min(fc_hz * OVERLAP_OCTAVE_RATIO, band[1])
+    floor, lo_r, hi_r = float(validity_floor_hz), float(radiated_band_hz[0]), float(radiated_band_hz[1])
+    if not all(math.isfinite(v) for v in (floor, lo_r, hi_r)):
+        return None
+    lo = max(fc_hz / OVERLAP_OCTAVE_RATIO, floor, lo_r)
+    hi = min(fc_hz * OVERLAP_OCTAVE_RATIO, hi_r)
     return (lo, hi) if lo < hi else None
 
 

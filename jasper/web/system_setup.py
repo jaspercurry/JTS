@@ -4,46 +4,27 @@
 
 """Status dashboard at /system/ (System) and /system/audio/ (Audio).
 
-Read-only(ish) view of what the speaker is doing — RAM/CPU/temp/disk
-with 60-min sparklines, software version, network + renderer state,
-and a few action buttons (restart voice / audio / reboot, run
-diagnostics). Voice spend status and cap settings live on /assistant/voice/.
+Data and mutations are proxied to jasper-control (127.0.0.1:8780); this module
+renders the page shell and proxies the JSON. Polling is client-side (fetch
+/data.json every 5 s) from the ES modules under /assets/system-status/js/.
 
-Data and mutations are proxied to jasper-control.
+Wake detection and AEC controls live on /assistant/wake/; voice spend status
+and cap settings on /assistant/voice/. /system/ carries no AEC controls.
 
-Wake detection lives on /assistant/wake/ — the model picker, the AEC + per-leg
-toggles, and the sensitivity slider all share that page now since they
-share a restart cycle. /system/ carries no operational AEC controls; its
-Software card only offers the optional enhanced-engine installation.
-
-This wizard's job is to render the page shell and proxy the JSON. The UI
-itself is the canonical design system: `canonical_page()` emits the shared
-/assets/app.css link + CSRF meta + icon sprite, and the page's behaviour
-lives in static ES modules under /assets/system-status/js/ (served +
-revalidated by nginx). Polling is client-side (fetch /data.json every 5 s);
-the server keeps a thin proxy connection to jasper-control on
-127.0.0.1:8780.
-
-Socket-activated like the other wizards, with a longer idle window
-(30 min) since a power user may leave the dashboard open in a tab
-for monitoring. Idle exit + cold-start still apply.
+Hosted by jasper-web (`jasper/web/__main__.py`); its idle exit and cold
+start apply.
 """
 from __future__ import annotations
 
 import logging
-import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
 
 from ..platform import systemd
-from . import _wizard_cli
 from ._common import (
     DEFAULT_CONTROL_BASE,
+    WizardHandler,
     begin_request,
-    dispatch_get,
-    dispatch_post,
-    forward_control_token_headers,
     proxy_get,
     proxy_post,
     route_path,
@@ -53,13 +34,6 @@ from ._common import (
 from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
-
-
-# Longer than the other wizards' 10-min default. The dashboard is a
-# monitoring surface; some users will leave it open in a tab. 30 min
-# strikes a balance between not respawning constantly + not lingering
-# resident forever.
-IDLE_SHUTDOWN_SEC = 1800.0
 
 
 def _render_page(csrf_token: str = "", *, view: str = "system") -> bytes:
@@ -107,19 +81,10 @@ def _make_handler(
         )
         send_proxy_json(handler, body, status=status)
 
-    def _get_enhanced_aec(handler: BaseHTTPRequestHandler) -> None:
-        status, body = proxy_get(
-            "/aec/enhanced-aec", control_base=control_base, timeout=5.0,
-        )
-        send_proxy_json(handler, body, status=status)
-
     def _post_proxy(handler: BaseHTTPRequestHandler) -> None:
         path = route_path(handler.path)
         body = None
-        if path in (
-            "/audio-quality", "/usb-latency", "/usb-forensics",
-            "/optional-features/enhanced-aec/install",
-        ):
+        if path in ("/audio-quality", "/usb-latency"):
             try:
                 length = int(handler.headers.get("Content-Length") or "0")
             except ValueError:
@@ -129,21 +94,9 @@ def _make_handler(
                 handler.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return
             body = handler.rfile.read(length) if length else b"{}"
-        # Forward a browser-supplied X-JTS-Token so the opt-in
-        # control-token gate sees it on /system/reboot|poweroff (the
-        # wizard proxies server-side; the header can't ride the browser
-        # fetch otherwise).
-        if path in (
-            "/usb-forensics",
-        ):
-            control_path = path
-        elif path == "/optional-features/enhanced-aec/install":
-            control_path = "/aec/enhanced-aec/install"
-        else:
-            control_path = "/system" + path
+        control_path = "/system" + path
         status, body = proxy_post(
             control_path, control_base=control_base, body=body,
-            headers=forward_control_token_headers(handler),
             timeout=120.0 if path == "/usb-latency" else 5.0,
         )
         send_proxy_json(handler, body, status=status)
@@ -153,7 +106,6 @@ def _make_handler(
         "/audio": _get_index,
         "/data.json": _get_data,
         "/diagnostics.json": _get_diagnostics,
-        "/optional-features/enhanced-aec": _get_enhanced_aec,
     }
     _POST_ROUTES = {
         "/restart/voice": _post_proxy,
@@ -162,21 +114,11 @@ def _make_handler(
         "/poweroff": _post_proxy,
         "/audio-quality": _post_proxy,
         "/usb-latency": _post_proxy,
-        "/usb-forensics": _post_proxy,
-        "/optional-features/enhanced-aec/install": _post_proxy,
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        def do_GET(self) -> None:  # noqa: N802
-            # nginx strips the /system/ prefix so we see paths like
-            # "/" and "/data.json".
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="header")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
 
     return Handler
 
@@ -185,29 +127,3 @@ def make_server(target, *, control_base: str = DEFAULT_CONTROL_BASE) -> Threadin
     """Build the dashboard server. `target` is a socket / (host, port)
     tuple / int port per systemd.make_http_server's contract."""
     return systemd.make_http_server(target, _make_handler(control_base))
-
-
-def main(argv: list[str] | None = None) -> int:
-    return _wizard_cli.run_wizard_cli(
-        "jasper-system-web",
-        "Status dashboard at /system/ and /system/audio/ for JTS",
-        8772,
-        argv,
-        make_server=make_server,
-        extra=lambda parser: parser.add_argument(
-            "--control-base",
-            default=os.environ.get(
-                "JASPER_CONTROL_BASE", DEFAULT_CONTROL_BASE,
-            ),
-            help="jasper-control HTTP base URL (default 127.0.0.1:8780)",
-        ),
-        start=lambda args, _tracker: {"control_base": args.control_base},
-        detail=lambda args: (
-            f"control={args.control_base}, idle={int(IDLE_SHUTDOWN_SEC)}s"
-        ),
-        idle_threshold_sec=IDLE_SHUTDOWN_SEC,
-    )
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

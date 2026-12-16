@@ -40,9 +40,7 @@ export function buildDebugCard() {
     const on = cb.checked;
     const applyText = s.apply_policy === "in_process"
       ? "Applies immediately."
-      : s.apply_policy === "restart_if_active"
-        ? "Applies now if it is running; otherwise applies next time it starts."
-        : "This restarts " + s.label + " briefly to apply.";
+      : "This restarts " + s.label + " briefly to apply.";
     const msg = on
       ? "Turn on DEBUG logging for " + s.label + "? " +
         applyText

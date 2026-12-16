@@ -2,22 +2,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared audio-health payload builders and a fake AirPlay sampler.
-
-Used across test_audio_health.py, test_audio_incidents.py,
-test_control_server_system.py, test_audio_health_route_claim.py,
-test_audio_health_overrides.py, test_audio_health_sampler.py and
-test_audio_health_events.py so each keeps one copy of the composer's input
-shapes instead of re-deriving them.
-"""
+"""Shared audio-health payload builders and a fake AirPlay sampler."""
 
 from __future__ import annotations
 
 from jasper.control.audio_health import compose_audio_health
-from jasper.playback_state.music_sources import MUSIC_SOURCE_SPECS
-from jasper.audio_routes.output_hardware import OutputHardwareState
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import OutputTopologySnapshot
+from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
+from jasper.output.classify import OutputHardwareState
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import OutputTopologySnapshot
 
 # #2285 P2 (A6) retired the snd-aloop ACTIVE lane's outputd capture PAIRING
 # along with the endpoint, so this shape no longer reports a capture MISMATCH —
@@ -122,7 +115,6 @@ def _airplay(
             "shairport_underruns": 0,
         },
         "summary_30m": {},
-        "storm": {"active": False},
         "events": events or [],
     }
 
@@ -204,23 +196,17 @@ def _compose(
 
 def _airplay_link(
     *,
-    ring: dict | None,
     rx_bytes_per_sec: float | None,
     rx_bytes_per_sec_baseline: float | None,
     udp_rcvbuf_errors_delta: int | None = 0,
-    receiver_state: str | None = "S",
-    majflt_per_sec: float | None = 0.0,
 ) -> dict:
-    """An `_airplay()` snapshot with AirPlay selected, plus the ring +
-    link blocks `input_attribution` reads."""
+    """An `_airplay()` snapshot with AirPlay selected, plus its link block."""
     airplay = _airplay(selected="airplay")
-    airplay["current"]["fanin"]["inputs"]["airplay"]["ring"] = ring
     airplay["current"]["link"] = {
         "rx_bytes_per_sec": rx_bytes_per_sec,
         "rx_bytes_per_sec_baseline": rx_bytes_per_sec_baseline,
         "udp_in_datagrams_per_sec": 128.0,
         "udp_rcvbuf_errors_delta": udp_rcvbuf_errors_delta,
-        "receiver": {"state": receiver_state, "majflt_per_sec": majflt_per_sec},
     }
     return airplay
 
@@ -263,16 +249,7 @@ def _declared_topology(
     physical_output_count: int = 0,
 ) -> OutputTopologySnapshot:
     """A REAL, SAVED topology snapshot declaring the given hardware --
-    #2812 B1's "outer conjunct" input. The default (``device_id="unknown"``)
-    is a saved topology.json that names an unrecognized profile -- a
-    genuine mismatch -- NOT a simulation of "nothing was ever saved". Those
-    are different facts (#2812 B2): a real missing file resolves through
-    ``new_topology_draft``, which auto-seeds ``hardware`` FROM the observed
-    record whenever it has outputs, so it does NOT read as
-    ``device_id="unknown"`` once the record is ready. Tests that need the
-    genuinely-missing case must drive the real loader against an absent
-    path, not synthesize a revision here. This helper's ``revision`` is
-    always a real (non-``"missing"``) value for exactly that reason.
+    #2812 B1's "outer conjunct" input.
     """
     topology = OutputTopology.from_mapping({
         "artifact_schema_version": 1,
@@ -305,15 +282,7 @@ def _compose_camilla(
     warmup: bool = False,
     outputd: dict | None = None,
 ) -> dict:
-    """Compose health with only CamillaDSP's systemd state varying.
-
-    Fan-in and outputd are held HEALTHY on purpose, because that is what the
-    box actually reports when CamillaDSP dies — not a convenient fixture.
-    Both daemons are built to keep looping when the stage between them goes
-    away (fan-in's loopback coupling is timer-paced, outputd zero-fills an
-    absent content lane), and both `last_progress_age_ms` counters time the
-    work loop rather than audio moving.
-    """
+    """Compose health with only CamillaDSP's systemd state varying."""
     return compose_audio_health(
         airplay=_airplay(selected=selected, warmup=warmup),
         outputd=outputd if outputd is not None else _outputd(),
@@ -329,13 +298,7 @@ def _compose_camilla(
 
 
 def _live_parks() -> tuple[dict, ...]:
-    """One `transport_park` verdict per park class (#3120).
-
-    Driven from that module's own `_PARK_CASES` table rather than a second
-    copy of it, so a fifth class added there is swept here without an edit —
-    and each class's operator detail and remedy get their own chance to leak
-    onto the household card.
-    """
+    """One `transport_park` verdict per park class (#3120)."""
     from jasper.control import transport_eligibility as transport_park_reader
     from tests.test_transport_eligibility import _PARK_CASES
 

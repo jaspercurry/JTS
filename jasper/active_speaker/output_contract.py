@@ -4,7 +4,7 @@
 
 """Runtime output contract of the saved speaker topology.
 
-``jasper.audio_routes.output_topology`` owns the declarative physical-output contract; this
+``jasper.output.topology`` owns the declarative physical-output contract; this
 leaf classifies it and derives the flat-DAC and roleful predicates and the ring
 widths, plus the emitted-graph source names the verifier recognises. It reads
 no CamillaDSP graph (graph legality is
@@ -17,12 +17,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from jasper.audio_routes.output_topology import OutputTopology, SpeakerChannel, SpeakerGroup
-from jasper.platform.speaker_layout import LOWEST_DRIVER_ROLE_BY_MAIN_MODE, cardioid_cabinet_channels
+from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup
+from jasper.output.speaker_layout import LOWEST_DRIVER_ROLE_BY_MAIN_MODE, CardioidCabinet, cardioid_cabinets
 
-from jasper.audio_routes.camilla_emit import FLAT_PROGRAM_WIDTH
+from jasper.camilla.emit import FLAT_PROGRAM_WIDTH
 from jasper.platform.json_fields import issue as _issue
-from jasper.platform.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
+from jasper.fanin.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
 
 
 ACTIVE_BASELINE_SOURCE = (
@@ -173,15 +173,23 @@ def _main_layout(groups: Iterable[SpeakerGroup]) -> str:
     return "unknown"
 
 
-def rear_cabinet_channels(contract: OutputContract) -> tuple[int, int, int] | None:
-    """``(front woofer, rear woofer, tweeter)`` of the one mono cabinet a rear
-    calibration document describes, from the SAVED topology rather than a preset."""
-    roleful = [
-        (item.role, item.output_variant, int(item.physical_output_index))
-        for item in contract.roleful_assignments
+def rear_cabinets(contract: OutputContract) -> dict[str, CardioidCabinet]:
+    """Each side's cardioid cabinet from the SAVED topology rather than a
+    preset, or ``{}`` (ADR-0481)."""
+    return _cabinets(contract.assignments)
+
+
+def topology_rear_cabinets(topology: OutputTopology) -> dict[str, CardioidCabinet]:
+    """:func:`rear_cabinets` of ``topology``, without classifying the rest of it."""
+    return _cabinets(_assignments(topology))
+
+
+def _cabinets(assignments: Iterable[OutputAssignment]) -> dict[str, CardioidCabinet]:
+    return cardioid_cabinets(
+        (item.speaker_group_id, item.role, item.output_variant, int(item.physical_output_index))
+        for item in assignments
         if item.physical_output_index is not None
-    ]
-    return cardioid_cabinet_channels(roleful) if len(roleful) == 3 else None
+    )
 
 
 def classify_output_contract(topology: OutputTopology) -> OutputContract:
@@ -319,9 +327,9 @@ def ring_channels_for_topology(topology: OutputTopology) -> int | None:
       carries the full-range stereo program and a composite drives four outputs
       across two child DACs. A ROLEFUL composite's post-crossover program rides
       the ACTIVE ring; a PASSIVE stereo composite resolves neither ring and
-      stays on loopback. Keyed on ``len(child_devices) >= 2`` — see
-      :func:`topology_sink_is_composite` for why a single child must not
-      disqualify the ring.
+      parks (``PARK_PASSIVE_STEREO_COMPOSITE``). Keyed on
+      ``len(child_devices) >= 2`` — see :func:`topology_sink_is_composite` for
+      why a single child must not disqualify the ring.
     """
     contract = classify_output_contract(topology)
     if contract.requires_roleful_graph:

@@ -2,69 +2,32 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tiny self-contained HTTP service for adding household Spotify
-accounts. Public surface: http://jts.local/spotify/ — visible there
-because nginx reverse-proxies /spotify/ → http://127.0.0.1:8765/.
+"""Tiny self-contained HTTP service for adding household Spotify accounts
+(http://jts.local/spotify/, reverse-proxied by nginx to 127.0.0.1:8765).
 
-Auth flow: Spotify Authorization Code with PKCE. The Client Secret
-is not used (PKCE was designed for clients that can't keep secrets,
-which a phone-OAuth-into-a-Pi flow definitely is). The user pastes
-only the Client ID into the wizard.
+Auth is Spotify Authorization Code with PKCE; the Client Secret is not used and
+the user pastes only the Client ID. Spotify's post-2025 rules require HTTPS for
+any non-loopback redirect URI, so two modes side-step that:
 
-Spotify post-2025 redirect-URI rules require HTTPS for any non-loopback
-host. Two supported modes side-step that:
+  - bounce (default): Spotify redirects the phone to a static page on GitHub
+    Pages (`https://jaspercurry.github.io/spotify-oauth-callback/
+    ?host=<JASPER_HOSTNAME>`), which bounces the browser to
+    `http://<JASPER_HOSTNAME>/spotify/oauth-callback?code=…&state=…` over plain
+    HTTP, so the speaker needs no cert. The bounce page is a separate public
+    repo (`jaspercurry/spotify-oauth-callback`) with no analytics or
+    third-party scripts.
+  - manual: Spotify redirects to `http://127.0.0.1:8888/callback` (the loopback
+    exception). The phone cannot reach 127.0.0.1, so Safari shows "cannot
+    connect"; the user pastes that URL into the setup page, which extracts the
+    code. The wizard pre-warns about the error page.
 
-  - bounce (default) — Spotify redirects the phone to a static page on
-    GitHub Pages (`https://jaspercurry.github.io/spotify-oauth-callback/
-    ?host=<JASPER_HOSTNAME>`), which immediately bounces the browser to
-    `http://<JASPER_HOSTNAME>/spotify/oauth-callback?code=…&state=…`
-    over plain HTTP. No cert needed on the speaker. The bounce page is
-    a separate public repo (`jaspercurry/spotify-oauth-callback`); it's
-    a 100-line static file with no analytics or third-party scripts —
-    inert by design.
+State CSRF: each /start generates a random nonce, the key of an in-memory
+pending-flows map (10-min TTL) whose value holds the account name and the PKCE
+verifier/challenge pair. The nonce is Spotify's `state` parameter; on callback
+unknown or expired nonces are rejected. The PKCE pair is process-local because
+Spotipy's token cache does not persist it.
 
-  - manual — Spotify redirects to `http://127.0.0.1:8888/callback`
-    (the loopback exception Spotify still allows). The user's phone
-    can't actually reach 127.0.0.1 (that's the phone, not the speaker),
-    so Safari shows "cannot connect" — the user copies the URL from
-    the address bar and pastes it back into the speaker's setup page,
-    which extracts the code and exchanges it. Zero external dependency,
-    slightly worse UX. The wizard pre-warns the user about the
-    "cannot connect" page before kicking off the flow.
-
-State CSRF protection: each /start generates a random nonce, stored as
-the key of an in-memory pending-flows map (10-min TTL). The map value
-holds the account name plus the PKCE verifier/challenge pair. The nonce
-is sent as Spotify's `state` parameter. On callback, it recovers that
-pending flow; unknown or expired nonces are rejected. The PKCE pair is
-process-local because Spotipy's token cache does not persist it.
-
-Three states, single index page renders the appropriate one:
-  1. No CLIENT_ID → wizard prompts for ID and OAuth mode (bounce/manual).
-  2. Creds set, no accounts → redirect-URI instructions for the chosen
-     mode + add-account form.
-  3. Creds set, accounts exist → existing management UI.
-
-Routes (paths the app sees AFTER nginx strips the /spotify/ prefix):
-  GET  /                    state-aware setup/management UI
-  POST /setup-credentials   save CLIENT_ID + OAUTH_MODE, restart Spotify consumers
-  POST /reset-credentials   clear creds (back to state 1)
-  POST /start               begin OAuth for `name` — bounce mode
-                            303s to Spotify; manual mode renders the
-                            pre-warn-and-paste page
-  GET  /oauth-callback      bounce-mode lands here via the GH Pages
-                            redirect; also accessible directly if a user
-                            chooses the "open URL on same-Wi-Fi device"
-                            fallback path
-  POST /paste-callback      manual-mode primary path; user pastes the
-                            URL Safari showed on the connection-refused
-                            page, server parses and exchanges
-  POST /remove              remove an account by name
-  POST /default             change the default account
-  GET  /playlist-preview    live-fetch a playlist's name from Spotify
-  POST /playlist-add        normalise URL→URI, fetch name, store on
-                            account, restart jasper-voice
-  POST /playlist-remove     drop a URI from an account
+Routes are the paths the app sees AFTER nginx strips the /spotify/ prefix.
 """
 from __future__ import annotations
 
@@ -75,22 +38,20 @@ import os
 import re
 import time
 import urllib.parse
-from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from jasper.platform.env_load import SPOTIFY_CREDENTIALS_ENV_PATH
-from jasper.service_state.accounts import (
-    ACCOUNT_NAME_PATTERN,
+from jasper.platform.account_registry import ACCOUNT_NAME_PATTERN, valid_account_name
+from jasper.local_sources.spotify_accounts import (
     Account,
     Registry,
     build_cache_handler,
     default_cache_path_for,
-    valid_account_name,
 )
-from jasper.service_state.spotify_router import (
+from jasper.local_sources.spotify_router import (
     ACCOUNT_NEEDS_OAUTH,
     ACCOUNT_OK,
     ACCOUNT_REVOKED,
@@ -99,24 +60,21 @@ from jasper.service_state.spotify_router import (
     BuildResult,
     build_clients,
 )
-from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
-from jasper.playback_state.spotify_uri import parse_playlist_uri, playlist_id_from_uri
+from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
+from jasper.tools.spotify_uri import parse_playlist_uri, playlist_id_from_uri
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
+from ..control.service_restart import RestartOutcome, restart_systemd_units
 from ._common import (
     RESTART_CLAUSE,
-    RestartOutcome,
     SECRET_ENV_MODE,
-    access_log_line,
+    WizardHandler,
     begin_request,
     csrf_field_html,
-    dispatch_get,
-    dispatch_post,
     flash_error,
     form_guarded,
-    restart_systemd_units,
     send_html_response,
     send_json_response,
     send_see_other,
@@ -734,13 +692,14 @@ def _fetch_playlist_name_via_share_page(playlist_id: str) -> str | None:
     """Last-resort name lookup: scrape `og:title` from the public
     open.spotify.com share page. Used when the Web API returns 404 for
     algorithmic personalised playlists."""
+    import urllib.error
     import urllib.request
     url = f"https://open.spotify.com/playlist/{playlist_id}"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=_SHARE_PAGE_TIMEOUT_SEC) as r:
             body = r.read(50_000).decode("utf-8", errors="replace")
-    except (urllib.request.URLError, OSError, TimeoutError) as e:
+    except (urllib.error.URLError, OSError, TimeoutError) as e:
         logger.info("share-page fetch failed for %s: %s", playlist_id, e)
         return None
     m = _OG_TITLE_RE.search(body)
@@ -947,7 +906,11 @@ def _handle_setup_credentials(
 def _handle_reset_credentials(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
 ) -> None:
-    _delete_creds_file()
+    try:
+        _delete_creds_file()
+    except OSError as e:
+        flash_error(handler, "Could not clear credentials", e)
+        return
     cfg["client_id"] = ""
     cfg["mode"] = "bounce"
     _invalidate_health_cache()
@@ -1102,9 +1065,12 @@ def _handle_remove(
     if removed is None:
         send_see_other(handler, "./", flash="Account not found")
         return
+    try:
+        delete_env_file(removed.cache_path)
+    except OSError as e:
+        flash_error(handler, f"Could not remove {name}", e)
+        return
     registry.save()
-    with suppress(OSError):
-        os.unlink(removed.cache_path)
     _invalidate_health_cache()
     clause = RESTART_CLAUSE[_restart_spotify_consumers()]
     log_event(logger, "spotify.unlink", client=handler.address_string())
@@ -1227,17 +1193,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/playlist-remove": form_guarded(functools.partial(_handle_playlist_remove, cfg)),
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info(
-                "%s - %s", self.address_string(), access_log_line(fmt, *args),
-            )
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

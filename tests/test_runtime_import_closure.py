@@ -2,17 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The tuning truth layer imports nothing from the product runtime.
-
-Structural, not behavioural: the walk reads ``ast`` import nodes, so it sees
-the edge a convenience re-export adds before anyone runs the code. Two
-questions per module — what its own file imports at any depth, and what its
-module-scope import closure executes. A third asks the same walk whether
-every ``jasper`` import in ``jasper/active_speaker`` still resolves — relative
-ones from their own module depth, absolute ones at the spelled home — which
-is what a relocated def gets wrong.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -28,14 +17,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = (
     "jasper.web",
     "jasper.control",
-    "jasper.voice_daemon",
+    "jasper.voice.wake_loop",
     "jasper.mux",
-    "jasper.audio_control.camilla",
+    "jasper.camilla.client",
 )
 
-#: The active-speaker truth layer (ADR-0228 entries 1 and 8). ``startup_load`` is deliberately
-#: absent: lane A's load transaction stops and starts units through
-#: ``jasper.control.restart_broker``, which is a real runtime dependency.
+#: The active-speaker truth layer (ADR-0228 entries 1 and 8).
 TRUTH_LAYER = (
     "jasper.active_speaker.baseline_apply",
     "jasper.active_speaker.baseline_profile",
@@ -81,13 +68,6 @@ def _import_nodes(
     *,
     deferred: bool,
 ) -> Iterator[ast.Import | ast.ImportFrom]:
-    """Import statements in ``body``; ``deferred`` also enters function bodies.
-
-    A class body executes with the module, so it is always entered. The
-    ``if TYPE_CHECKING:`` arm never executes, so it is always skipped — its
-    ``else:`` arm is not.
-    """
-
     for node in body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             yield node
@@ -106,8 +86,6 @@ def _import_nodes(
 
 
 def _imports(path: Path, *, deferred: bool) -> set[str]:
-    """Every ``jasper.*`` name ``path`` imports."""
-
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     package = _dotted(path).split(".")
     if path.name != "__init__.py":
@@ -128,8 +106,6 @@ def _imports(path: Path, *, deferred: bool) -> set[str]:
 
 
 def _closure(start: str) -> set[str]:
-    """Every ``jasper`` module executed by ``import <start>``."""
-
     seen: set[str] = set()
     stack = [start]
     while stack:
@@ -181,7 +157,7 @@ def test_the_walk_sees_a_real_import_graph():
     assert len(closure) >= 20
     assert "jasper.active_speaker.profile" in closure
     # A runtime module still reaches what the truth layer may not.
-    assert _offenders(_closure("jasper.active_speaker.startup_load"))
+    assert _offenders(_closure("jasper.active_speaker.runtime_convergence"))
 
 
 @pytest.mark.parametrize(
@@ -208,12 +184,7 @@ def test_the_truth_layer_never_imports_the_runtime(module):
 
 
 def _bound_names(path: Path) -> set[str] | None:
-    """Every name ``path``'s module scope binds; ``None`` if it cannot be read.
-
-    ``None`` for a module that answers names dynamically -- a module-level
-    ``__getattr__`` or a star import binds what no walk can enumerate, and
-    guessing there would fail a legitimate import.
-    """
+    """Every name ``path``'s module scope binds; ``None`` if it cannot be read."""
 
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     names: set[str] = set()
@@ -236,16 +207,7 @@ def _bound_names(path: Path) -> set[str] | None:
 
 @pytest.mark.parametrize("path", ACTIVE_SPEAKER_SOURCES, ids=_dotted)
 def test_every_jasper_import_resolves(path):
-    """A def moved between modules leaves imports naming its old home.
-
-    A relocation re-levels relative imports and leaves absolute ones spelled at
-    the old module; both halves are checked — the module must exist, and it
-    must still bind the names asked of it. Deferred imports execute on a path
-    the suite stubs out, so either mistake survives a green run and fails first
-    on hardware as an ImportError no caller classifies. Resolved against the
-    checkout rather than ``find_spec``, which executes the parent packages it
-    walks through.
-    """
+    """A def moved between modules leaves imports naming its old home."""
 
     package = _dotted(path)
     if path.name != "__init__.py":

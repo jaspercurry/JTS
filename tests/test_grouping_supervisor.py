@@ -2,25 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.control.grouping_supervisor.
-
-Tests drive `_tick` directly with the four IO hooks (config load /
-outputd STATUS / binding pin / reconciler kick) overridden on a
-subclass. This sidesteps the `run()` sleep loop entirely and pins the
-policy contract:
-
-  - Solo / bonded-but-invalid → no probes, counters reset
-  - Healthy bonded member → counter stays zero, no kick
-  - Threshold consecutive starved polls → exactly one reconciler kick
-  - "outputd unreachable" and "lane not armed" both count as starved
-  - Recovery resets the counter
-  - Rate limit blocks a second kick in-window, allows it after
-  - Binding read-repair runs on the leader only; totals accumulate;
-    a binding crash never blocks the starvation watch
-  - Leader autonomous reassertion uses the persisted pair roster and
-    includes X-JTS-Household when the secret exists
-  - Kick failure is swallowed (logged), never raises out of _tick
-"""
 from __future__ import annotations
 
 import logging
@@ -30,10 +11,9 @@ import pytest
 from jasper.platform.control_client import PEER_DETAIL_MAX_CHARS, ControlResponse
 from jasper.control.grouping_supervisor import (
     GroupingSupervisor,
-    snapshot,
 )
 from jasper.control.grouping_supervisor import logger as _gs_logger
-from jasper.multiroom.config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from tests._log_events import event_fields
 
 
@@ -66,8 +46,6 @@ NOT_ARMED = {"dac_content": {"enabled": False}}
 
 
 class _FakeSupervisor(GroupingSupervisor):
-    """Drives `_tick` with scripted config/status/binding/kick outcomes."""
-
     def __init__(self, **kw) -> None:
         super().__init__(
             interval_sec=0.0,
@@ -373,7 +351,7 @@ async def test_leader_reasserts_rostered_follower_with_household_secret(
     monkeypatch, tmp_path,
 ):
     """Phase D: a leader repairing its roster peer presents X-JTS-Household."""
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     secret_path = tmp_path / "household_secret"
     secret_path.write_text("hh-secret\n")
@@ -407,7 +385,7 @@ async def test_leader_reassert_omits_header_when_household_secret_absent(
     monkeypatch, tmp_path,
 ):
     """Absent local secret stays safe: no fake header, no crash."""
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "missing_secret"))
 
@@ -491,13 +469,6 @@ async def test_snapshot_keys_and_values():
     }
 
 
-def test_module_snapshot_when_disabled():
-    """`snapshot()` returns enabled=False when no supervisor has been
-    started — the /state default for fresh installs and for
-    JASPER_GROUPING_SUPERVISOR=disabled."""
-    assert snapshot() == {"enabled": False}
-
-
 class _FakeErrorBodyClient:
     def __init__(self, body: bytes, status: int = 400) -> None:
         self._body = body
@@ -519,10 +490,8 @@ async def test_post_peer_grouping_redacts_secret_shaped_body_before_capping(
     pass catches it. post_peer_grouping must present that literal, and must
     redact before capping to 160 chars: the credential here straddles the
     cap boundary, so cap-then-redact would leave its leading bytes exposed
-    where redact-then-cap leaves none. Drives the real leader reassert path
-    so both /state's last_detail and the journal line — which read the same
-    detail string — are checked, not just the return value."""
-    import jasper.control.household_credential as hc
+    where redact-then-cap leaves none."""
+    import jasper.multiroom.household_credential as hc
 
     household = "kR3n9QpZ7sT2vX8b"
     secret_path = tmp_path / "household_secret"

@@ -2,21 +2,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HTTP routes for the measurement-hold concern.
+"""HTTP routes for the measurement hold.
 
-Two routes, deliberately shaped like jasper-mux's ``TEST_SELECT`` /
-``TEST_RELEASE`` pair rather than as a REST resource: acquire doubles as
-renew for the incumbent, so the owning window's refresh loop re-issues one
-command instead of needing a separate verb.
-
-The registrar itself — TTL, expiry, owner scoping — is
-:mod:`jasper.control.measurement_hold`. These handlers own only the wire
-shape and the status codes.
+Shaped like jasper-mux's ``TEST_SELECT`` and ``TEST_RELEASE`` pair, not as a
+REST resource: acquire doubles as renew for the incumbent, so the owner's
+refresh loop re-issues one command. TTL, expiry and owner scoping live in
+``jasper.measurement_window.hold``.
 """
 
 from __future__ import annotations
 
-from .. import measurement_hold
+from jasper.measurement_window import hold as measurement_hold
 from ._base import ControlHandlerMixin
 
 

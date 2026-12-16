@@ -2,13 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Integration tests for jasper.peering.uds.
-
-Spins up a real Unix-domain-socket server, talks to it via the
-send_request client, asserts on the wire-level responses. Same shape
-as tests/test_control_server.py (real server + monkey-patched
-callbacks).
-"""
 from __future__ import annotations
 
 import asyncio
@@ -23,7 +16,6 @@ from tests._peering_uds import peering_uds_server
 
 @pytest_asyncio.fixture
 async def server_setup():
-    """Start the UDS server with stub callbacks; capture invocations."""
     started_epochs: list[str] = []
     ended_calls: list[tuple[str, str]] = []
     arbitrate_calls: list[dict] = []

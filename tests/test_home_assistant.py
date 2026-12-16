@@ -2,25 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.home_assistant.HAClient — mock HTTP, no network.
-
-Uses httpx.MockTransport (the same pattern as tests/test_bus.py) so the
-test suite is fully hermetic and matches the repo convention.
-
-Coverage:
-  - the outcome buckets (ok / network / timeout / auth / agent_error /
-    intent_miss / parse_error / not_ha)
-  - response shape parsing (action_done, query_answer, error, ssml)
-  - conversation_id lifecycle: reuse within TTL, drop on
-    continue_conversation=False, drop on TTL expiry, accept HA's
-    rotation
-  - agent_id / language pass-through in the request body
-  - URL normalization (trailing slash, /api suffix)
-  - probe_health (GET /api/), config (GET /api/config), list_agents
-    (GET /api/states with conversation.* filter)
-  - the no_valid_targets-with-speech case (success=True because the
-    text is non-empty, per the multi-speaker-benign convention)
-"""
 from __future__ import annotations
 
 import asyncio
@@ -34,7 +15,7 @@ import httpx
 import pytest
 
 from jasper.web import home_assistant_setup
-from jasper.service_state.home_assistant import (
+from jasper.tools.home_assistant_client import (
     CONVERSATION_ID_TTL_SEC,
     HAClient,
     OUTCOME_AGENT_ERROR,
@@ -91,9 +72,7 @@ def test_system_prompt_ha_configured_defaults_to_true():
 
 def test_system_prompt_ha_nudge_uses_configured_hostname():
     """Multi-speaker households (jts2.local, jts3.local) see the right
-    URL — the speaker the user is talking to, not a hardcoded default.
-    This was the staff-review-fix bug: the original prompt hardcoded
-    jts.local."""
+    URL — the speaker the user is talking to, not a hardcoded default."""
     from jasper.voice.prompt import build_system_instruction
     prompt = build_system_instruction(
         location="", ha_configured=False, hostname="jts2.local",
@@ -118,8 +97,6 @@ def test_system_prompt_transit_nudge_uses_configured_hostname():
 # ---- Test scaffolding -------------------------------------------------------
 
 class _FakeClock:
-    """Monotonic-clock substitute. Advance with `.tick(seconds)`."""
-
     def __init__(self, t0: float = 1000.0) -> None:
         self.t = t0
 
@@ -165,14 +142,12 @@ def _conversation_response(
 
 
 def _raise(exc):
-    """Build a MockTransport responder that raises `exc` on every call."""
     def responder(request):
         raise exc
     return responder
 
 
 def _client_with(handler, *, clock: _FakeClock | None = None, **kwargs) -> HAClient:
-    """Wire an HAClient to a mocked httpx transport."""
     transport = httpx.MockTransport(handler)
     http = httpx.AsyncClient(transport=transport, headers={"Authorization": "Bearer test"})
     defaults = dict(
@@ -271,12 +246,7 @@ async def test_process_reads_ssml_when_plain_missing():
 
 async def test_process_no_intent_match_is_speakable_but_logged_as_intent_miss():
     """HA returns response_type=error + a useful speech string ("Sorry,
-    I am not aware of …"). The outcome bucket flags it as intent_miss
-    for log forensics, but `success=True` because we have text worth
-    speaking. The model speaks HA's exact wording rather than a
-    generic paraphrase — HA knows which device the user named, we
-    don't, and "Sorry, I am not aware of any device called bedroom xyz"
-    is strictly more helpful than "Home Assistant couldn't find that."
+    I am not aware of …").
     """
     def handler(request):
         return httpx.Response(200, json=_conversation_response(
@@ -309,8 +279,7 @@ async def test_process_no_intent_match_is_speakable_but_logged_as_intent_miss():
 async def test_process_no_valid_targets_with_speech_is_intent_miss_but_speakable():
     """no_valid_targets is documented as benign in multi-speaker homes —
     HA's speech text is still useful to surface, and `success` reflects
-    "is the speech speakable" not "did the intent succeed". The model
-    speaks HA's text verbatim."""
+    "is the speech speakable" not "did the intent succeed"."""
     def handler(request):
         return httpx.Response(200, json=_conversation_response(
             speech="I couldn't find a device matching that.",
@@ -862,7 +831,7 @@ async def test_as_tool_result_includes_error_detail_on_failure():
 # ---- build_ha_client factory -----------------------------------------------
 
 def test_build_ha_client_returns_none_when_disabled():
-    from jasper.service_state.home_assistant import build_ha_client
+    from jasper.tools.home_assistant_client import build_ha_client
 
     class _Cfg:
         ha_enabled = False
@@ -874,7 +843,7 @@ def test_build_ha_client_returns_none_when_disabled():
 
 
 def test_build_ha_client_returns_client_when_enabled():
-    from jasper.service_state.home_assistant import build_ha_client
+    from jasper.tools.home_assistant_client import build_ha_client
 
     class _Cfg:
         ha_enabled = True
@@ -893,7 +862,7 @@ def test_build_ha_client_returns_client_when_enabled():
 # Used by jasper-control to reflect wizard saves immediately (without
 # waiting for jasper-control to restart and re-source its EnvironmentFile).
 # Same systemd `KEY=VALUE` syntax as voice_provider.env etc. — but the
-# helper lives in jasper.service_state.home_assistant rather than jasper.web._common
+# helper lives in jasper.tools.home_assistant_client rather than jasper.web._common
 # so the control daemon doesn't take a transitive dependency on the
 # web module.
 
@@ -955,7 +924,7 @@ def test_build_ha_client_returns_client_when_enabled():
     ],
 )
 def test_read_ha_env_file(tmp_path, content, expected):
-    from jasper.service_state.home_assistant import read_ha_env_file
+    from jasper.tools.home_assistant_client import read_ha_env_file
     p = tmp_path / "ha.env"
     if content is not None:
         p.write_text(content)
@@ -963,7 +932,7 @@ def test_read_ha_env_file(tmp_path, content, expected):
 
 
 async def test_probe_from_env_accepts_shared_false_value(tmp_path, monkeypatch):
-    from jasper.service_state.home_assistant import probe_status_from_env
+    from jasper.tools.home_assistant_client import probe_status_from_env
 
     p = tmp_path / "ha.env"
     p.write_text(
@@ -977,7 +946,7 @@ async def test_probe_from_env_accepts_shared_false_value(tmp_path, monkeypatch):
         seen["verify_ssl"] = verify_ssl
         return {}
 
-    monkeypatch.setattr("jasper.service_state.home_assistant.probe_status", fake_probe)
+    monkeypatch.setattr("jasper.tools.home_assistant_client.probe_status", fake_probe)
     await probe_status_from_env(env_file_path=str(p))
 
     assert seen["verify_ssl"] is False

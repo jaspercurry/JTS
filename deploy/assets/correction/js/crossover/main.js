@@ -31,6 +31,8 @@ const els = {
   captureStatus: document.getElementById('crossover-capture-status'),
   captureStop: document.getElementById('crossover-capture-stop'),
   status: document.getElementById('capture-status'),
+  runCard: document.getElementById('crossover-run'),
+  activeOnly: document.querySelectorAll('[data-active-only]'),
 };
 
 let envelope = null;
@@ -47,9 +49,18 @@ let refreshQueued = false;
 let renderEpoch = 0;
 let pollTimer = null;
 let lastPollDelayMs = null;
+// The last envelope rendered, as JSON: a fetch that returns it again renders nothing.
+let renderedKey = null;
+// The last envelope rendered waits at the idle cadence: no fetch while hidden, a failed fetch stays quiet.
+let renderedIdle = false;
+let statusShown = ['', '', null];
+let fetchErrorCovered = null;
 
 const POLL_MS = 1500;
 const RETRY_MS = 5000;
+// ms between fetches on any other screen with no run in flight, only while visible: a run an
+// agent starts reaches an open page, and a stale page offers no old action.
+const IDLE_POLL_MS = 5000;
 // While the tab is hidden (screen off), poll far less often instead of
 // stopping outright — a stopped poller can't auto-advance the wizard when the
 // measurement finishes. Normal cadence resumes on visibilitychange (and on
@@ -86,6 +97,8 @@ function el(tag, attrs = {}, children = []) {
 // the control survives the refresh that follows a failed action.
 function setStatus(message, tone = '', action = null) {
   takeAcknowledged = false;
+  fetchErrorCovered = null;
+  statusShown = [message, tone, action];
   els.status.dataset.tone = tone;
   const href = (action && action.href) || '';
   if (!href) {
@@ -100,6 +113,20 @@ function setStatus(message, tone = '', action = null) {
       text: action.label || 'Continue',
     }),
   );
+}
+
+// A failed envelope fetch's text holds only until the next good fetch puts back the line it covered.
+function showFetchError(error) {
+  const covered = fetchErrorCovered || {status: statusShown, acknowledged: takeAcknowledged};
+  setStatus(error.message, 'bad');
+  fetchErrorCovered = covered;
+}
+
+function clearFetchError() {
+  if (!fetchErrorCovered) return;
+  const {status, acknowledged} = fetchErrorCovered;
+  setStatus(...status);
+  takeAcknowledged = acknowledged;
 }
 
 function renderRoundChoice() {
@@ -127,6 +154,15 @@ function renderRound(env) {
   els.roundSelect.value = selected;
   els.roundSelect.disabled = busy;
   renderRoundChoice();
+}
+
+// The active-only parts are served hidden. A speaker
+// with no active crossover (`screen: not_applicable`) keeps them hidden and
+// shows the run card only for a run or a failure's next step.
+function renderKind(env) {
+  const active = env.active !== false;
+  for (const node of els.activeOnly) node.hidden = !active;
+  els.runCard.hidden = !active && !env.capture && !env.next_action;
 }
 
 function renderSteps(steps) {
@@ -393,6 +429,14 @@ function sessionBusy(env) {
   return captureIsActive(env.capture) || Boolean(env.busy);
 }
 
+function idle(env) {
+  return !sessionBusy(env) && env.screen !== 'awaiting_plan' && env.screen !== 'finished';
+}
+
+function pollDelay(env) {
+  return idle(env) ? IDLE_POLL_MS : POLL_MS;
+}
+
 // Keep the action row stable across polls so a tap cannot lose its target.
 let lastActionRowKey = null;
 
@@ -446,22 +490,24 @@ function screenOwnsLiveControl(env) {
   return Boolean(env && !env.pending && env.next_action && env.next_action.show_during_capture);
 }
 
-function render(env) {
+function render(env, key = JSON.stringify(env)) {
+  renderedKey = key;
+  renderedIdle = idle(env);
   envelope = env;
   envelopeStale = false;
   if (takeAcknowledged && (humanHold(env.capture, env.pending) || !sessionBusy(env))) setStatus('');
   els.verdict.textContent = env.verdict_text || '';
+  renderKind(env);
   renderRound(env);
   renderApplied(env.applied);
   renderSteps(env.steps);
   renderNudges(env.nudges);
-  const passive = env.screen === 'awaiting_plan' || env.screen === 'finished';
   renderCapture(env.capture, {
     suppressConnectAffordance: screenOwnsLiveControl(env),
     round: env.pending,
   });
   renderActionRow(env);
-  schedulePoll(sessionBusy(env) || passive ? POLL_MS : null);
+  schedulePoll(pollDelay(env));
 }
 
 async function stopCapture() {
@@ -469,6 +515,7 @@ async function stopCapture() {
   busy = true;
   stopInFlight = true;
   renderEpoch += 1;
+  renderedKey = null;
   els.captureStop.disabled = true;
   setStatus('Stopping safely…');
   try {
@@ -498,6 +545,7 @@ async function runAction(action, button) {
   // An older envelope fetch may already be in flight. Invalidate its render;
   // the serialized refresh queued after this mutation is the new authority.
   renderEpoch += 1;
+  renderedKey = null;
   button.disabled = true;
   setStatus('Working…');
   let captureStarted = false;
@@ -561,13 +609,15 @@ function schedulePoll(delayMs) {
     clearTimeout(pollTimer);
     pollTimer = null;
   }
-  if (delayMs === null) return;
   const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  if (delayMs === null || (hidden && renderedIdle)) return;
   const effectiveDelay = hidden ? Math.max(delayMs, HIDDEN_POLL_MS) : delayMs;
   pollTimer = setTimeout(() => {
     pollTimer = null;
     refresh().catch((error) => {
-      setStatus(error.message, 'bad');
+      // Idle: keep the page as it is and try again at the next cadence.
+      if (renderedIdle) return schedulePoll(IDLE_POLL_MS);
+      showFetchError(error);
       schedulePoll(RETRY_MS);
     });
   }, effectiveDelay);
@@ -578,7 +628,11 @@ async function runRefreshQueue() {
     refreshQueued = false;
     const epoch = renderEpoch;
     const env = await getJSON('/sound/speaker/crossover/envelope?program=' + encodeURIComponent(els.roundSelect?.value || new URLSearchParams(window.location.search).get('program') || ''));
-    if (epoch === renderEpoch) render(env);
+    clearFetchError();
+    const key = JSON.stringify(env);
+    if (epoch !== renderEpoch) continue;
+    if (key === renderedKey) schedulePoll(pollDelay(env));
+    else render(env, key);
   } while (refreshQueued);
 }
 
@@ -598,7 +652,8 @@ if (typeof document !== 'undefined') {
   els.roundSelect?.addEventListener('change', () => {
     renderRoundChoice();
     renderEpoch += 1;
-    refresh().catch(error => setStatus(error.message, 'bad'));
+    renderedKey = null;
+    refresh().catch(showFetchError);
   });
   // Page-local units preference (#3629, #1941 Q2): a static toggle, wired
   // once here like Stop above -- unlike the walk's own action
@@ -623,13 +678,13 @@ if (typeof document !== 'undefined') {
       return;
     }
     refresh().catch((error) => {
-      setStatus(error.message, 'bad');
+      showFetchError(error);
       schedulePoll(RETRY_MS);
     });
   });
 }
 
 refresh().catch((error) => {
-  setStatus(error.message, 'bad');
+  showFetchError(error);
   schedulePoll(RETRY_MS);
 });

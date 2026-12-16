@@ -8,8 +8,8 @@ import pytest
 
 from jasper.control import audio_health_sampler, audio_signal_path
 from jasper.control.audio_health_sampler import AudioHealthSampler
-from jasper.audio_routes.output_hardware import OutputHardwareState
-from jasper.audio_routes.output_topology_store import OutputTopologySnapshot
+from jasper.output.classify import OutputHardwareState
+from jasper.output.topology_store import OutputTopologySnapshot
 
 from .audio_health_fixtures import (
     _FakeAirPlay,
@@ -191,12 +191,30 @@ def test_confirmed_output_failure_outranks_mux_observability_gap() -> None:
     )
 
 
+def test_mux_socket_away_reports_mux_status_unavailable() -> None:
+    def _socket_away() -> dict[str, object]:
+        raise FileNotFoundError("mux socket")
+
+    sampler = AudioHealthSampler(
+        airplay_sampler=_FakeAirPlay([_airplay(selected="usbsink", ladder="l0_locked")]),
+        outputd_probe=lambda: None,
+        mux_probe=_socket_away,
+        route_probe=_route,
+        time_fn=lambda: 1000.0,
+    )
+
+    sampler._tick()
+
+    assert any(
+        issue["key"] == "monitor.mux_status_unavailable"
+        for issue in sampler.snapshot()["issues"]
+    )
+
+
 def test_sampler_wires_the_output_hardware_probe_into_the_setup_hint() -> None:
     """The sampler must actually call its output-hardware AND output-topology
     probes each tick / slow-cadence pass and thread both into
     ``compose_audio_health``, not just accept the constructor arguments.
-    Both probes are injected explicitly (never left to the real default
-    reader) so this cannot pass by accident depending on ambient host state.
     """
     sampler = AudioHealthSampler(
         airplay_sampler=_FakeAirPlay([_airplay()]),
@@ -505,3 +523,29 @@ def test_run_sleep_floor_bounds_the_tick_rate(
     monkeypatch.setattr(audio_health_sampler.time, "sleep", fake_sleep)
     sampler._run()
     assert captured == [expected_sleep]
+
+
+def test_run_survives_an_unexpected_tick_error_and_reports_it(monkeypatch) -> None:
+    sampler = AudioHealthSampler(
+        airplay_sampler=_FakeAirPlay([_airplay()]),
+        outputd_probe=_outputd,
+        mux_probe=lambda: _mux(),
+        route_probe=_route,
+        time_fn=lambda: 1000.0,
+    )
+    sampler._tick()
+    monkeypatch.setattr(sampler, "_tick", lambda: [][0])
+    sleeps: list[float] = []
+
+    def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            sampler._stopped = True
+
+    monkeypatch.setattr(audio_health_sampler.time, "sleep", fake_sleep)
+    sampler._run()
+
+    assert len(sleeps) == 2
+    assert sampler.snapshot()["last_sample_error"] == {
+        "type": "IndexError", "at": 1000.0,
+    }

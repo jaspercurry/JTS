@@ -24,7 +24,7 @@ need an **audible** cue when its ingress stalls, and that cue faces exactly
 the same tweeter-safety question.
 
 The measured incremental latencies on `jts3` (solo active 2-way @ 48 kHz) are
-in [distributed-active-bringup-2026-06.md](../historical/distributed-active-bringup-2026-06.md).
+in distributed-active-bringup-2026-06.md (`docs/historical/distributed-active-bringup-2026-06.md`, deleted from HEAD; see tag archive/docs-historical-research-2026-12-09).
 
 ## Decision
 

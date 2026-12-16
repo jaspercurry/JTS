@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-import jasper.dsp_control.dsp_apply as dsp_apply_module
+import jasper.camilla.apply as dsp_apply_module
 
-from jasper.dsp_control.dsp_apply import (
+from jasper.camilla.apply import (
     CANONICAL_DSP_WRITER_LOCK_PATH,
     CamillaConfigValidationResult,
     DSP_PROOF_ANCHOR_MISSING,
@@ -422,7 +422,7 @@ def test_validate_camilla_config_timeout_output_is_json_safe(
             stderr=b"partial stderr",
         )
 
-    monkeypatch.setattr("jasper.dsp_control.dsp_apply.subprocess.run", fake_run)
+    monkeypatch.setattr("jasper.camilla.apply.subprocess.run", fake_run)
 
     result = validate_camilla_config(cfg)
 
@@ -547,6 +547,23 @@ def test_validate_rejects_missing_volume_limit(tmp_path: Path, monkeypatch):
     assert not result.ok_to_apply
 
 
+@pytest.mark.parametrize("raw", [None, b"devices:\n  volume_limit: 0.0\n  device: \xff\xfe\n"])
+def test_validate_refuses_a_candidate_it_cannot_read(tmp_path: Path, monkeypatch, raw: bytes | None):
+    """The apply gate gives the path door's verdict (ADR-0452)."""
+    import jasper.camilla.apply as dsp_apply
+
+    cfg = tmp_path / "candidate.yml"
+    if raw is not None:
+        cfg.write_bytes(raw)
+    monkeypatch.setattr(dsp_apply, "_camilladsp_binary", lambda: None)
+
+    result = validate_camilla_config(cfg)
+
+    assert result.status == ValidationStatus.INVALID_CONFIG
+    assert result.code == "volume_limit_missing"
+    assert not result.ok_to_apply
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -560,7 +577,7 @@ def test_validate_rejects_ambiguous_volume_limit_without_binary(
     monkeypatch,
     text: str,
 ):
-    import jasper.dsp_control.dsp_apply as dsp_apply
+    import jasper.camilla.apply as dsp_apply
 
     cfg = tmp_path / "candidate.yml"
     cfg.write_text(text)
@@ -577,7 +594,7 @@ def test_validate_limit_check_applies_without_camilladsp_binary(
 ):
     """Dev machines without CamillaDSP skip the CLI preflight (MISSING is
     ok_to_apply) but must still get the pure-Python safety rejection."""
-    import jasper.dsp_control.dsp_apply as dsp_apply
+    import jasper.camilla.apply as dsp_apply
 
     cfg = tmp_path / "candidate.yml"
     cfg.write_text("---\ndevices:\n  volume_limit: 6.0\n")
@@ -592,7 +609,7 @@ def test_validate_limit_check_applies_without_camilladsp_binary(
 def test_validate_accepts_zero_volume_limit_without_binary(
     tmp_path: Path, monkeypatch,
 ):
-    import jasper.dsp_control.dsp_apply as dsp_apply
+    import jasper.camilla.apply as dsp_apply
 
     cfg = tmp_path / "candidate.yml"
     cfg.write_text("---\ndevices:\n  volume_limit: 0.0\n")
@@ -712,29 +729,13 @@ async def test_a_matching_digest_still_loads(tmp_path: Path):
 
 
 def test_same_config_file_never_raises_on_a_path_it_cannot_resolve(tmp_path: Path):
-    """The claim its docstring makes, and the reason it is load-bearing (#2537).
-
-    Both callers are on READ paths that must not raise: one answers whether an
-    applied-profile record is still authoritative, the other whether a restore's
-    target is still the graph the round applied. A propagated ``ValueError``
-    from a malformed path would turn a provenance question into a 500 on a
-    household's Undo.
-
-    A NUL byte is the reachable shape — ``Path.resolve`` raises ``ValueError``
-    on it — and the fallback is the plain string comparison, so the answer is
-    still honest rather than merely non-raising.
-    """
+    """The claim its docstring makes, and the reason it is load-bearing (#2537)."""
     assert same_config_file("/tmp/a\x00b.yml", "/tmp/a\x00b.yml") is True
     assert same_config_file("/tmp/a\x00b.yml", "/tmp/other.yml") is False
 
 
 def test_same_config_file_resolves_rather_than_string_compares(tmp_path: Path):
-    """One file, two spellings — the whole reason this is not ``==``.
-
-    A statefile carries whatever CamillaDSP was handed and a record carries what
-    the apply wrote, so a symlinked or non-normalised spelling of one file must
-    not read as two.
-    """
+    """One file, two spellings — the whole reason this is not ``==``."""
     real = tmp_path / "config.yml"
     real.write_text("devices: {}\n", encoding="utf-8")
     link = tmp_path / "link.yml"
@@ -874,11 +875,7 @@ async def test_a_candidate_refused_before_load_is_put_back_in_place(
 async def test_a_rejected_apply_keeps_the_graph_it_emitted_when_not_in_place(
     tmp_path: Path,
 ):
-    """A rejected candidate that is not the running graph stays on disk.
-
-    It is the evidence — the graph CamillaDSP refused. Reverting it would also
-    leave ``config_sha256`` describing bytes nobody can read any more.
-    """
+    """A rejected candidate that is not the running graph stays on disk."""
 
     cfg = tmp_path / "candidate.yml"
     cfg.write_text("---\nstale: true\n")
@@ -914,13 +911,7 @@ async def test_a_rejected_apply_keeps_the_graph_it_emitted_when_not_in_place(
 
 
 async def test_a_cancelled_in_place_apply_puts_the_candidate_back(tmp_path: Path):
-    """The FILE goes back; the box is deliberately not reloaded onto it.
-
-    Reloading would re-enter the DSP writer lock, and the runner that survives a
-    cancellation does it from a spawned task — which the lock's re-entrancy gate
-    (keyed on the current task) refuses. So the durable half is repaired and the
-    recorded verdict declines to claim the box came back with it.
-    """
+    """The FILE goes back; the box is deliberately not reloaded onto it."""
 
     cfg = tmp_path / "candidate.yml"
     cfg.write_text("---\nrunning: true\n")
@@ -994,12 +985,7 @@ async def test_a_cancelled_persist_keeps_the_graph_that_already_proved_itself(
 async def test_a_cancelled_apply_never_loads_a_candidate_it_was_not_running(
     tmp_path: Path,
 ):
-    """The recovery reload is in-place only.
-
-    A candidate that is NOT the loaded graph is a scratch name being abandoned.
-    Loading it during recovery would move the box ONTO the apply that just
-    failed — the opposite of a rollback.
-    """
+    """The recovery reload is in-place only."""
 
     cfg = tmp_path / "candidate.yml"
     cfg.write_text("---\nstale: true\n")

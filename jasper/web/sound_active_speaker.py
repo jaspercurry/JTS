@@ -15,24 +15,22 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 if TYPE_CHECKING:
     from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
 
-from jasper.active_speaker import calibration_level, commissioning_coordinator, design_draft as design_draft_store
+from jasper.active_speaker import commissioning_coordinator, design_draft as design_draft_store
 from jasper.active_speaker.playback_route import (
     ActiveLaneCapabilityGap, UnrecognizedDacProfile,
     active_lane_capability_gap, active_playback_route_capability,
 )
-from jasper.active_speaker.safe_playback import stop_safe_playback_session
-from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_handoff import build_tuning_handoff
 from jasper.active_speaker.measurement_programs import program_entries
 
-from jasper.audio_hardware.config_txt import DEFAULT_BOOT_CONFIG_PATH
-from jasper.audio_hardware.hat_eeprom import DEFAULT_HAT_DIR
-from jasper.audio_hardware.i2s_hat import (
+from jasper.output.config_txt import DEFAULT_BOOT_CONFIG_PATH
+from jasper.output.hat_eeprom import DEFAULT_HAT_DIR
+from jasper.output.i2s_hat import (
     DEFAULT_I2S_HAT_INTENT_PATH,
     detected_i2s_hat_profile,
     read_i2s_hat_intent,
@@ -42,35 +40,28 @@ from jasper.audio_hardware.i2s_hat import (
 )
 from jasper.active_speaker.audition import AUDITION_LAYER_REAR_COMPARE, audition_summary
 from jasper.active_speaker.rear_compare import rear_compare_level
-from ._common import bonded_follower_active
+from jasper.active_speaker.rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration, rear_is_silent
+from ..control.service_restart import bonded_follower_active
 from jasper.platform.log_event import log_event
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputHardware,
     OutputTopology,
     OutputTopologyError,
 )
-from jasper.dsp_control.output_topology_observation import (
-    clock_domain_report,
-    composite_serial_repin_plan,
-    repin_composite_child_serials,
-)
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import (
     load_output_topology,
     new_topology_draft,
     load_output_topology_snapshot,
     output_topology_mutation,
     topology_hardware_from_state,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     detected_hardware_adoption_precondition,
     load_state as load_output_hardware_state,
 )
-from jasper.runtime.output_topology_runtime import trigger_reconcile
-from jasper.active_speaker.commission_wiring import (
-    commission_seams,
-)
+from jasper.audio_hardware.output_topology_runtime import trigger_reconcile
 
 from .sound_profile_apply import _sound_state_write_lock
 
@@ -79,16 +70,6 @@ logger = logging.getLogger(__name__)
 
 I2S_HAT_REBOOT_REQUIRED_PATH = "/run/jasper-output-hardware/i2s-hat-reboot-required"
 I2S_HAT_RECONCILE_UNIT = "jasper-audio-hardware-reconcile.service"
-
-
-class OutputHardwareRequestConflict(ValueError):
-    """The attached hardware cannot be re-pinned."""
-
-    def __init__(self, code: str) -> None:
-        self.code = code
-        super().__init__(
-            "No matching hardware to re-pin. Refresh the hardware view and review."
-        )
 
 
 class OutputTopologyCapabilityBlocked(ValueError):
@@ -178,7 +159,7 @@ def _i2s_hat_payload(
 def _save_i2s_hat_payload(
     profile_id: str | None,
 ) -> tuple[dict[str, Any], Mapping[str, Any]]:
-    from jasper.control.restart_broker import manage_units
+    from jasper.platform.restart_broker import manage_units
 
     with _sound_state_write_lock:
         status = _i2s_hat_payload()
@@ -206,19 +187,12 @@ def _save_i2s_hat_payload(
 def _output_topology_payload() -> dict[str, Any]:
     topology = load_output_topology_snapshot().topology
     observed_hardware = load_output_hardware_state()
-    repin = composite_serial_repin_plan(topology, observed_hardware)
-
     return {
         "output_topology": topology.to_dict(include_evaluation=True),
         "output_hardware": (
             observed_hardware.to_dict() if observed_hardware is not None else None
         ),
-        "hardware_adoption": detected_hardware_adoption_precondition(
-            observed_hardware
-        ),
-        "hardware_repin": repin.to_dict() if repin is not None else None,
         "i2s_hat": _i2s_hat_payload(),
-        "clock_domain": clock_domain_report(topology, observed_hardware),
     }
 
 
@@ -232,10 +206,10 @@ def _refuse_undrivable_layout(topology: OutputTopology) -> None:
         reason = "dac_no_active_lane"
         message = (
             f"{gap.device_label} does not support the active speaker lane. Active "
-            "crossover and subwoofer layouts need an active-capable DAC; choose a "
-            "passive speaker layout for this hardware (passive sends full-range "
-            "audio to every output — only safe when the speaker has its own "
-            "built-in passive crossover), or attach an active-capable DAC."
+            "crossover and subwoofer layouts need an active-capable DAC; choose "
+            "\"Normal speaker\" for this hardware (a normal speaker gets the whole "
+            "signal on every output — only safe when the speaker has its own "
+            "crossover), or attach an active-capable DAC."
         )
     else:
         blocker = next((issue for issue in route.issues if issue["severity"] == "blocker"), None)
@@ -272,7 +246,7 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
     """Save speaker intent, parking audio when the layout changes."""
 
     from jasper.active_speaker.runtime_convergence import park_and_commit_topology
-    from jasper.runtime.output_topology_runtime import RECONCILE_UNIT, trigger_reconcile
+    from jasper.audio_hardware.output_topology_runtime import RECONCILE_UNIT, trigger_reconcile
 
     with output_topology_mutation() as mutation:
         snapshot = mutation.snapshot()
@@ -280,7 +254,6 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
         topology = OutputTopology.from_mapping(raw_topology)
         _refuse_duplicate_physical_outputs(topology)
         _refuse_undrivable_layout(topology)
-        safe_stop = _active_speaker_stop_payload()
         def commit_topology() -> OutputTopology:
             mutation.save(topology)
             return topology
@@ -314,7 +287,6 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
         parked=runtime.parked.live_applied,
         reconcile_ok=reconcile.get("ok"),
         reconcile_converging=reconcile.get("converging"),
-        safe_stop=str(safe_stop.get("status")),
     )
     needs_attention_save = {
         "status": "needs_attention",
@@ -358,14 +330,13 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
 
     from jasper.active_speaker.reset import clear_active_speaker_setup_state
     from jasper.active_speaker.runtime_convergence import park_and_commit_topology
-    from jasper.runtime.output_topology_runtime import trigger_reconcile
+    from jasper.audio_hardware.output_topology_runtime import trigger_reconcile
 
     if not isinstance(raw, Mapping):
         raise ValueError("reset request must be an object")
 
     with output_topology_mutation() as mutation:
         snapshot = mutation.snapshot()
-        safe_stop = _active_speaker_stop_payload()
         setup_reset: dict[str, Any]
         saved_revision: str
 
@@ -439,7 +410,6 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
         runtime_convergence_ok=runtime.convergence.ok,
         reconcile_ok=str(bool(reconcile.get("ok"))),
         reconcile_converging=str(bool(reconcile.get("converging"))),
-        safe_stop=str(safe_stop.get("status")),
     )
     payload = _output_topology_payload()
     payload["reset"] = reset_result
@@ -447,131 +417,6 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
     payload["runtime_convergence"] = runtime.convergence.to_dict()
     payload["reconcile"] = reconcile
     return payload
-
-
-def _repin_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Re-pin a same-shape composite onto the DAC units now attached.
-
-    The narrow counterpart to the reset above. A speaker group, its roles, its
-    physical-output assignment, and the crossover/commissioning design are all
-    keyed to physical output INDEX, never to a DAC serial, so a replacement
-    unit of the same kind in the same USB port invalidates none of them — while
-    the reset's wipe would throw all of it away. The applied baseline record
-    and the pair's drift measurement must be renewed after the swap.
-    """
-
-    from jasper.active_speaker.runtime_convergence import park_and_commit_topology
-    from jasper.runtime.output_topology_runtime import trigger_reconcile
-
-    if not isinstance(raw, Mapping):
-        raise ValueError("re-pin request must be an object")
-
-    with output_topology_mutation() as mutation:
-        snapshot = mutation.snapshot()
-        observed = load_output_hardware_state()
-        plan = composite_serial_repin_plan(snapshot.topology, observed)
-        if plan is None:
-            raise OutputHardwareRequestConflict("repin_unavailable")
-        safe_stop = _active_speaker_stop_payload()
-        saved_revision = ""
-
-        def commit_repin() -> OutputTopology:
-            nonlocal saved_revision
-            current = load_output_hardware_state()
-            after = repin_composite_child_serials(snapshot.topology, current)
-            saved_revision = mutation.save(after)
-            return after
-
-        runtime = park_and_commit_topology(
-            snapshot.topology,
-            commit_repin,
-            stay_parked=True,
-            parked_reason=(
-                "parked after a DAC re-pin; Apply the baseline to resume audio"
-            ),
-        )
-        baseline_profile_state_path().unlink(missing_ok=True)
-        reconcile = trigger_reconcile(reason="output_topology_repin")
-    needs_attention_repin = {
-        "status": "needs_attention",
-        "message": (
-            "The new DAC was pinned and your speaker setup was kept, but audio "
-            "remains off. Open Status before continuing."
-        ),
-    }
-    if not runtime.convergence.ok:
-        repin_result = needs_attention_repin
-    elif reconcile.get("converging"):
-        # The reconciler is still running past trigger_reconcile's own wait
-        # budget (#3094) -- not a failure, so it must not read as one.
-        repin_result = {
-            "status": "converging",
-            "message": (
-                "Pinned the new DAC and kept your speaker setup. Audio is "
-                "still applying. Check Status in a moment."
-            ),
-        }
-    elif not reconcile.get("ok"):
-        repin_result = needs_attention_repin
-    else:
-        repin_result = {
-            "status": "repinned",
-            "message": (
-                "Pinned the new DAC and kept your speaker setup. Re-run the "
-                "drift measurement, then Apply the baseline to resume audio."
-            ),
-        }
-    log_event(
-        logger,
-        "sound.output_topology_repin",
-        result=repin_result["status"],
-        topology_revision=saved_revision,
-        device_id=snapshot.topology.hardware.device_id,
-        replaced_children=plan.replaced_child_count,
-        child_count=plan.child_count,
-        runtime_convergence_ok=runtime.convergence.ok,
-        reconcile_ok=str(bool(reconcile.get("ok"))),
-        reconcile_converging=str(bool(reconcile.get("converging"))),
-        safe_stop=str(safe_stop.get("status")),
-    )
-    payload = _output_topology_payload()
-    payload["repin"] = repin_result
-    payload["saved"] = True
-    payload["runtime_convergence"] = runtime.convergence.to_dict()
-    payload["reconcile"] = reconcile
-    return payload
-
-
-def _active_speaker_stop_payload() -> dict[str, Any]:
-    """Stop the no-audio safety session."""
-
-    state = dict(stop_safe_playback_session())
-    try:
-        state["calibration_level"] = calibration_level.update_calibration_level_state(
-            action="stop", run_id=state.get("session_id")
-        )
-    except Exception as e:  # noqa: BLE001
-        log_event(
-            logger,
-            "sound.active_speaker_calibration_level",
-            level=logging.WARNING,
-            action="stop_reset",
-            result="error",
-            error=type(e).__name__,
-        )
-        state["calibration_level"] = {
-            "status": "reset_failed",
-            "error": str(e),
-        }
-    log_event(
-        logger,
-        "sound.active_speaker_safe_playback",
-        action="stop",
-        status=str(state.get("status")),
-        session_id=str(state.get("session_id")),
-        level_status=str(state.get("calibration_level", {}).get("status")),
-    )
-    return state
 
 
 def _active_speaker_tuning_handoff_payload(program_id: str = "speaker") -> dict[str, Any]:
@@ -627,26 +472,6 @@ async def _active_speaker_restore_auto_source(*, reason: str) -> dict[str, Any]:
     }
 
 
-async def _active_speaker_commission_ramp_abort_payload(
-    *,
-    camilla_factory: Callable[[], Any],
-) -> dict[str, Any]:
-    """Hard Stop: roll back to the all-muted staged config and reset the ramp."""
-
-    from jasper.active_speaker.commission_ramp import abort_ramp
-
-    cam = camilla_factory()
-    load_config, _, _ = commission_seams(cam)
-    payload = await abort_ramp(load_config=load_config)
-    log_event(
-        logger,
-        "sound.active_speaker_commission",
-        action="ramp_abort",
-        status=str(payload.get("status")),
-    )
-    return payload
-
-
 def _active_speaker_baseline_profile_payload() -> dict[str, Any]:
     from jasper.active_speaker.applied_tune import compile_commissioning_profile  # lazy: graph compilation imports NumPy
     from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: graph compilation imports NumPy
@@ -668,7 +493,6 @@ def _active_speaker_baseline_profile_payload() -> dict[str, Any]:
 async def _active_speaker_baseline_profile_apply_payload(
     *,
     candidate: "MeasuredCrossoverCandidate | None" = None,
-    on_candidate_verified: Callable[[], Awaitable[None]] | None = None,
     camilla_factory: Callable[[], Any],
 ) -> dict[str, Any]:
     """Apply the active-speaker baseline profile through DSP apply."""
@@ -678,9 +502,9 @@ async def _active_speaker_baseline_profile_apply_payload(
     payload = await apply_candidate(
         candidate,
         camilla_factory=camilla_factory,
-        on_candidate_verified=on_candidate_verified,
+        validate_before_load=True,
     )
-    if payload.get("status") == "applied":
+    if (payload.get("apply") or {}).get("result") == "success":
         payload["reconcile"] = await asyncio.to_thread(trigger_reconcile, reason="baseline_apply")
         if not payload["reconcile"].get("ok"):
             issue = {"code": "output_route_not_ready", "message": "The configuration is saved, but the audio output is not ready. Try Save to speaker again."}
@@ -729,41 +553,10 @@ async def _active_speaker_finish_commissioning_payload(
     between "saved" and "applied".
     """
 
-    commissioning_cleanup: dict[str, Any] = {"status": "not_attempted"}
-
-    async def cleanup_after_locked_proof() -> None:
-        nonlocal commissioning_cleanup
-        try:
-            from jasper.active_speaker.commission_ramp import load_ramp_state
-            from jasper.active_speaker.startup_load import load_commission_load_state  # lazy: import cost
-
-            ramp_state = load_ramp_state()
-            commission_load = load_commission_load_state()
-            cleanup_needed = isinstance(ramp_state.get("pending"), dict) or (
-                commission_load.get("status") == "loaded"
-            )
-            if cleanup_needed:
-                ramp_cleanup = await _active_speaker_commission_ramp_abort_payload(
-                    camilla_factory=camilla_factory,
-                )
-            else:
-                ramp_cleanup = {
-                    "status": "idle",
-                    "ramp": ramp_state,
-                    "commission_load": commission_load,
-                }
-        except (OSError, RuntimeError, ValueError) as exc:
-            ramp_cleanup = {"status": "error", "error": str(exc)}
-        commissioning_cleanup = {
-            "ramp": ramp_cleanup,
-        }
-
     payload = await _active_speaker_baseline_profile_apply_payload(
         candidate=candidate,
-        on_candidate_verified=cleanup_after_locked_proof,
         camilla_factory=camilla_factory,
     )
-    payload["commissioning_cleanup"] = commissioning_cleanup
     profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
     apply_state = payload.get("apply") if isinstance(payload.get("apply"), dict) else {}
     config = profile.get("config") if isinstance(profile.get("config"), dict) else {}
@@ -786,8 +579,16 @@ async def _active_speaker_finish_commissioning_payload(
     return payload
 
 
+def _applied_rear_reason(section: Any) -> str:
+    try:
+        return "rear_muted_in_tune" if rear_is_silent(read_rear_calibration(section)) else ""
+    except RearCalibrationError:
+        return REAR_CALIBRATION_INVALID
+
+
 def _cardioid_compare_payload(*, cached_only: bool = False) -> dict[str, Any]:
     from jasper.active_speaker.baseline_profile import applied_layer_names, load_applied_baseline_profile_state  # lazy: numpy startup cost
+    from jasper.active_speaker.tuning_status import rear_basis_stale  # lazy: import cost
 
     applied = load_applied_baseline_profile_state()
     layers = applied_layer_names(applied)
@@ -798,13 +599,15 @@ def _cardioid_compare_payload(*, cached_only: bool = False) -> dict[str, Any]:
                   for g in topology.speaker_groups for c in g.channels) else
               "no_applied_profile" if not applied else
               "no_rear_layer" if not layers["rear"] else
-              "rear_muted_in_tune" if rear.get("rear_muted") else "")
+              _applied_rear_reason(rear))
+    stale = rear_basis_stale(rear) if not reason else None
     session = audition_summary()
     if session and session["layer"] != AUDITION_LAYER_REAR_COMPARE:
         session = None
     return {"available": not reason, "reason": reason,
             "state": session["state"] if session else "normal",
             "tune": {"label": "Current tune", "layers": [k for k, v in layers.items() if v],
-                     "applied_at": (applied or {}).get("applied_at")},
+                     "applied_at": (applied or {}).get("applied_at"),
+                     **({"rear_basis_stale": stale} if stale else {})},
             "level_match": rear_compare_level(cached_only=cached_only),
             "expires_in_s": session["expires_in_s"] if session else None}

@@ -195,7 +195,7 @@ _apply_jts_mglru() {
 # system for changes to take effect."
 # Must equal jasper.platform.memory_policy.ZRAM_TARGET_PERCENT (and
 # deploy/rpi-swap/50-jts.conf's RamMultiplier), which jasper-doctor's
-# check_zram_size_ratio derives its warn bound from. Shell cannot import the
+# installed-settings drift row derives its warn bound from. Shell cannot import the
 # Python owner, so tests/test_memory_policy.py pins this literal to it.
 _ZRAM_TARGET_PERCENT=50
 
@@ -248,46 +248,74 @@ _apply_jts_zram_dropin() {
 }
 
 
-# Step 4 — live-write /proc/PID/oom_score_adj for each running
-# critical daemon plus the sshd listener. The OOMScoreAdjust=
-# directive in each .service file only takes effect on next process
-# start; install.sh doesn't restart jasper-camilla or jasper-mux (not
-# in install.sh's restart list), so their running processes would sit
-# at adj=0 until reboot. Live-writing sets the kernel-visible value
-# immediately — zero audio glitch, fully reversible.
-#
-# Reads the canonical target values from jasper.platform._oom_adj.INSTALL_LIVE_WRITE
-# (single source of truth shared with jasper-doctor).
+# Step 4 — write each running unit's configured OOMScoreAdjust= into
+# its main process. systemd applies the directive only at process start,
+# and a deploy restarts few units (ssh, nginx, outputd, camilla and mux
+# keep running), so without this a changed score waits for a reboot.
+# The unit file owns the value (ADR-0487); the units are those install
+# copies from deploy/systemd, unit files and drop-in directories alike.
+# A reported 0 is systemd's default for an unset directive: skipped.
+_oom_score_adj_write() {  # $1=unit $2=MainPID $3=configured score
+    local unit="$1" pid="$2" want="$3"
+    [[ "${pid}" =~ ^[1-9][0-9]*$ ]] || return 1
+    [[ -z "${want}" || "${want}" == "0" ]] && return 2
+    if ! [[ "${want}" =~ ^-?[1-9][0-9]{0,3}$ ]] || (( want < -1000 || want > 1000 )); then
+        _mem_log "oom_score_adj.invalid" \
+            "WARN — ${unit} OOMScoreAdjust=${want:0:32} is not an integer in -1000..1000; skipped"
+        return 3
+    fi
+    { printf '%s\n' "${want}" > "${JTS_PROC_ROOT:-/proc}/${pid}/oom_score_adj"; } 2>/dev/null \
+        || return 4
+}
+
 _apply_jts_oom_score_adj_live() {
-    # Read the canonical target values from the Python package.
-    # Requires /opt/jasper/.venv to be installed (install_jasper
-    # has already run by this point in main).
-    local oom_adj_data
-    if ! oom_adj_data=$(/opt/jasper/.venv/bin/python3 -c \
-            'from jasper.platform._oom_adj import INSTALL_LIVE_WRITE
-for k, v in INSTALL_LIVE_WRITE.items():
-    print(f"{k}={v}")' 2>/dev/null); then
+    local path name last="" units=()
+    for path in "${REPO_DIR}"/deploy/systemd/*.service \
+            "${REPO_DIR}"/deploy/systemd/*.service.d/*.conf
+    do
+        name="${path%.conf}"
+        [[ "${name}" == "${path}" ]] || name="${path%/*}"
+        name="${name##*/}"
+        name="${name%.d}"
+        if [[ -e "${path}" && "${name}" != *@* && "${name}" != "${last}" ]]; then
+            units+=("${name}")
+            last="${name}"
+        fi
+    done
+    (( ${#units[@]} )) || return 0
+    local show
+    if ! show=$(systemctl show -p Id -p MainPID -p OOMScoreAdjust -- "${units[@]}" 2>/dev/null); then
         _mem_log "oom_score_adj.source_unavailable" \
-            "WARN — couldn't read jasper.platform._oom_adj; live-write skipped"
+            "WARN — systemctl show failed; live-write skipped"
         return 1
     fi
-    local live_writes=0 live_skips=0
-    while IFS='=' read -r unit want; do
-        [[ -z "${unit}" ]] && continue
-        local pid
-        pid=$(systemctl show -p MainPID --value "${unit}.service" 2>/dev/null || true)
-        if [[ -z "${pid}" || "${pid}" == "0" ]]; then
-            live_skips=$((live_skips+1))
-            continue
-        fi
-        if [[ -w "/proc/${pid}/oom_score_adj" ]]; then
-            if echo "${want}" > "/proc/${pid}/oom_score_adj" 2>/dev/null; then
-                live_writes=$((live_writes+1))
-            fi
-        fi
-    done <<< "${oom_adj_data}"
+    local live_writes=0 live_skips=0 write_failures=0
+    local key value unit="" pid="" want="" rc
+    # One block per unit, blank-line separated; the appended newline ends the last.
+    while IFS='=' read -r key value; do
+        case "${key}" in
+            Id) unit="${value}" ;;
+            MainPID) pid="${value}" ;;
+            OOMScoreAdjust) want="${value}" ;;
+            "")
+                [[ -n "${unit}" ]] || continue
+                rc=0
+                _oom_score_adj_write "${unit}" "${pid}" "${want}" || rc=$?
+                case "${rc}" in
+                    0) live_writes=$((live_writes+1)) ;;
+                    1) live_skips=$((live_skips+1)) ;;
+                    4)
+                        write_failures=$((write_failures+1))
+                        _mem_log "oom_score_adj.write_failed" \
+                            "WARN — unit=${unit} pid=${pid} oom_score_adj write failed"
+                        ;;
+                esac
+                unit="" pid="" want=""
+                ;;
+        esac
+    done <<< "${show}"$'\n'
     _mem_log "oom_score_adj.applied" \
-        "live-set oom_score_adj on ${live_writes} running daemon(s) (${live_skips} not running)"
+        "live-set oom_score_adj on ${live_writes} running unit(s) (${live_skips} not running, ${write_failures} write(s) failed)"
     return 0
 }
 

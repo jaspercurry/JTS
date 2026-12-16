@@ -2,18 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the unconfigured, parked topology reset command."""
-
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
 
-from jasper.runtime import output_topology_runtime as topology_runtime
-from jasper.audio_routes.output_hardware import OutputHardwareState, write_state
-from jasper.audio_routes.output_topology import OutputTopology
-from jasper.audio_routes.output_topology_store import load_output_topology_strict, save_output_topology
+from jasper.audio_hardware import output_topology_runtime as topology_runtime
+from jasper.output.classify import OutputHardwareState, write_state
+from jasper.output.topology import OutputTopology
+from jasper.output.topology_store import load_output_topology_strict, save_output_topology
 
 
 class _ParkResult:
@@ -163,7 +161,7 @@ def test_grouping_reconcile_failure_blocks_hardware_reconcile(
         return {"ok": False, "error": "grouping failed"}
 
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         fail_grouping,
     )
 
@@ -176,17 +174,9 @@ def test_grouping_reconcile_failure_blocks_hardware_reconcile(
 def test_reconcile_reports_converging_when_the_wait_times_out_but_job_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A start that outlives trigger_reconcile's 15s wait is not a failure.
-
-    jasper-audio-hardware-reconcile measures 25.5-26s on a Pi Zero 2 W
-    (restart_broker.py), past the 15s budget manage_units is given here. When
-    that happens, systemd's own job is still running underneath the timed-out
-    client wait -- ActiveState reads "activating" -- and that must read as
-    still-converging, never as the needs_attention a real failure would be
-    (#3094).
-    """
+    """A start that outlives trigger_reconcile's 15s wait is not a failure."""
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         lambda unit, **_kwargs: {
             "ok": False,
             "error": "systemctl invocation failed: timed out after 15.0 seconds",
@@ -209,7 +199,7 @@ def test_reconcile_stays_failed_when_the_probe_shows_no_activity(
 ) -> None:
     """A genuine failure (unit not activating) keeps the plain not-ok verdict."""
     monkeypatch.setattr(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         lambda unit, **_kwargs: {"ok": False, "error": "grouping failed"},
     )
     monkeypatch.setattr(

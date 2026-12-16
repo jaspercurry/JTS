@@ -9,12 +9,9 @@ the tooling on top of it share; feature packages own their bundle schema,
 directory, retention, validation, and authority rules. A bundle is forensic
 evidence: reading it never grants playback or apply authority.
 
-It also owns the one artifact-``kind`` vocabulary. WRITING: a new kind carries
-its owner -- ``jts_<owner>_<name>`` -- and :func:`validate_artifact_kind`
-refuses one that does not. Kinds written before that rule are grandfathered in
-:data:`LEGACY_UNNAMESPACED_KINDS`, a CLOSED set: banked bundles are durable
-evidence with no migration mechanism, so a rename would strand every manifest
-already on disk. READING: an unknown kind is data, not an error -- count it,
+It also owns the one artifact-``kind`` vocabulary. WRITING: a kind carries its
+owner -- ``jts_<owner>_<name>`` -- and :func:`validate_artifact_kind` refuses
+one that does not. READING: an unknown kind is data, not an error -- count it,
 show it, pass it through; only a reader that has already found the kind it
 needs may act on it.
 """
@@ -37,18 +34,6 @@ CURRENT_ARTIFACT_MANIFEST_VERSION = 1
 ARTIFACT_MANIFEST_NAME = "artifact_manifest.json"
 
 KIND_NAMESPACE_PREFIX = "jts_"
-
-#: Artifact kinds written before kinds carried their owner. CLOSED: banked
-#: bundles are never migrated, so these stay exactly as written and nothing new
-#: joins them. A new kind is namespaced instead.
-LEGACY_UNNAMESPACED_KINDS = frozenset(
-    {
-        # active-speaker commissioning (jasper/active_speaker)
-        "capture_analysis",
-        "capture_wav",
-        "metadata",
-    }
-)
 
 logger = logging.getLogger(__name__)
 
@@ -81,13 +66,12 @@ def validate_artifact_kind(kind: str) -> str:
 
     if not isinstance(kind, str) or not kind:
         raise BundleError("artifact kind must be a non-empty string")
-    if kind in LEGACY_UNNAMESPACED_KINDS or is_namespaced_kind(kind):
+    if is_namespaced_kind(kind):
         return kind
     raise BundleError(
-        f"artifact kind {kind!r} is not namespaced: a new kind is written as "
+        f"artifact kind {kind!r} is not namespaced: a kind is written as "
         f"'{KIND_NAMESPACE_PREFIX}<owner>_<name>' so the manifest says which "
-        "feature owns it. Only the closed LEGACY_UNNAMESPACED_KINDS set is "
-        "exempt, and it is never added to."
+        "feature owns it."
     )
 
 
@@ -95,32 +79,21 @@ def validate_artifact_kind(kind: str) -> str:
 class ArtifactEntry:
     path: str
     kind: str
-    sensitivity: str
-    recomputable: bool
     sha256: str
     byte_size: int
-    recorded_at: float
-    generated_by: str
     dependencies: tuple[str, ...] = ()
     schema_version: int | None = None
-    metadata: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "path": self.path,
             "kind": self.kind,
-            "sensitivity": self.sensitivity,
-            "recomputable": self.recomputable,
             "sha256": self.sha256,
             "byte_size": self.byte_size,
-            "recorded_at": self.recorded_at,
-            "generated_by": self.generated_by,
             "dependencies": list(self.dependencies),
         }
         if self.schema_version is not None:
             out["schema_version"] = self.schema_version
-        if self.metadata:
-            out["metadata"] = self.metadata
         return out
 
 
@@ -171,9 +144,7 @@ def _safe_manifest_dependencies(
         except BundleError:
             log_event(
                 logger,
-                # Compatibility vocabulary: these event names predate the
-                # neutral module and are already used in journal greps.
-                "correction_bundle_dependency_ignored",
+                "audio_measurement.bundle_dependency_ignored",
                 path=dependency,
                 level=logging.WARNING,
             )
@@ -201,46 +172,16 @@ def read_artifact_manifest(bundle_dir: Path) -> dict[str, Any]:
     return _read_json(_manifest_path(bundle_dir))
 
 
-def _is_positive_int(value: object) -> bool:
-    """Whether ``value`` is a JSON-style positive integer, excluding bool."""
+def _bundle_schema_version(bundle_dir: Path, info: dict[str, Any] | None = None) -> int:
+    """The feature-owned bundle schema ``info.json`` states (``info`` when it
+    is the payload about to be written there)."""
 
-    return type(value) is int and value > 0
-
-
-def _resolve_bundle_schema_version(
-    bundle_dir: Path,
-    explicit: int | None,
-    *,
-    info_payload: dict[str, Any] | None = None,
-) -> int:
-    """Resolve the feature-owned bundle schema from ``info.json``."""
-
-    info = info_payload
-    info_path = bundle_dir / "info.json"
-    if info is None and info_path.exists():
-        info = _read_json(info_path)
-
-    if explicit is not None and not _is_positive_int(explicit):
-        raise BundleError("bundle schema override must be a positive integer")
-
-    if info is not None:
-        if "bundle_schema_version" not in info:
-            raise BundleError("info.json missing bundle_schema_version")
-        owner_schema = info["bundle_schema_version"]
-        if not _is_positive_int(owner_schema):
-            raise BundleError(
-                "info.json bundle_schema_version must be a positive integer"
-            )
-        if explicit is not None and explicit != owner_schema:
-            raise BundleError(
-                "bundle schema override "
-                f"{explicit} contradicts info.json bundle_schema_version "
-                f"{owner_schema}"
-            )
-        return owner_schema
-    if explicit is not None:
-        return explicit
-    raise BundleError("bundle schema version is required without info.json")
+    if info is None:
+        info = _read_json(bundle_dir / "info.json")
+    owner_schema = info.get("bundle_schema_version")
+    if type(owner_schema) is not int or owner_schema <= 0:
+        raise BundleError("info.json bundle_schema_version must be a positive integer")
+    return owner_schema
 
 
 def record_artifact(
@@ -248,22 +189,16 @@ def record_artifact(
     artifact_path: Path | str,
     *,
     kind: str,
-    sensitivity: str,
-    recomputable: bool,
-    generated_by: str,
-    bundle_schema_version: int | None = None,
     dependencies: Iterable[str] = (),
     schema_version: int | None = None,
-    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Record one artifact in the owning feature's manifest.
 
     Entries are upserted by normalized relative path; per-file writes are
     atomic, and callers must still serialize writes to one bundle. The manifest
     is an integrity surface, not a source of runtime authority. The feature
-    schema must come from authoritative ``info.json`` or the explicit
-    ``bundle_schema_version`` argument, and ``kind`` must be namespaced or
-    grandfathered.
+    schema comes from the bundle's ``info.json``, and ``kind`` must be
+    namespaced.
     """
 
     validate_artifact_kind(kind)
@@ -274,17 +209,14 @@ def record_artifact(
         stat = path.stat()
     except OSError as exc:
         raise BundleError(f"artifact {rel_path} cannot be stat'ed: {exc}") from exc
-    resolved_bundle_schema_version = _resolve_bundle_schema_version(
-        bundle_dir,
-        bundle_schema_version,
-    )
+    bundle_schema_version = _bundle_schema_version(bundle_dir)
 
     try:
         artifacts = _read_manifest_artifacts(bundle_dir)
     except BundleError as exc:
         log_event(
             logger,
-            "correction_bundle_manifest_reset",
+            "audio_measurement.bundle_manifest_reset",
             bundle=bundle_dir,
             error=exc,
             level=logging.WARNING,
@@ -294,15 +226,10 @@ def record_artifact(
     entry = ArtifactEntry(
         path=rel_path,
         kind=kind,
-        sensitivity=sensitivity,
-        recomputable=bool(recomputable),
         sha256=sha256_file(path),
         byte_size=stat.st_size,
-        recorded_at=time.time(),
-        generated_by=generated_by,
         dependencies=_safe_manifest_dependencies(bundle_dir, dependencies),
         schema_version=schema_version,
-        metadata=metadata,
     ).to_dict()
     by_path: dict[str, dict[str, Any]] = {}
     for artifact in artifacts:
@@ -314,7 +241,7 @@ def record_artifact(
         except BundleError:
             log_event(
                 logger,
-                "correction_bundle_manifest_entry_dropped",
+                "audio_measurement.bundle_manifest_entry_dropped",
                 path=raw_path,
                 level=logging.WARNING,
             )
@@ -323,7 +250,7 @@ def record_artifact(
     by_path[rel_path] = entry
     manifest = {
         "manifest_schema_version": CURRENT_ARTIFACT_MANIFEST_VERSION,
-        "bundle_schema_version": resolved_bundle_schema_version,
+        "bundle_schema_version": bundle_schema_version,
         "generated_at": time.time(),
         "artifacts": [by_path[path] for path in sorted(by_path)],
     }
@@ -340,28 +267,19 @@ def write_json_artifact(
     payload: dict[str, Any],
     *,
     kind: str,
-    sensitivity: str,
-    recomputable: bool,
-    generated_by: str,
-    bundle_schema_version: int | None = None,
     dependencies: Iterable[str] = (),
     schema_version: int | None = None,
     file_mode: int | None = None,
-    metadata: dict[str, Any] | None = None,
 ) -> None:
     """Atomically write JSON and update its manifest entry.
 
-    ``kind`` is validated before the payload is written, so a rejected kind
-    leaves no unrecorded file behind.
+    ``kind`` and the bundle schema are validated before the payload is
+    written, so a refused write leaves no unrecorded file behind.
     """
 
     validate_artifact_kind(kind)
     rel_path = relative_artifact_path(bundle_dir, relative_path)
-    resolved_bundle_schema_version = _resolve_bundle_schema_version(
-        bundle_dir,
-        bundle_schema_version,
-        info_payload=payload if rel_path == "info.json" else None,
-    )
+    _bundle_schema_version(bundle_dir, payload if rel_path == "info.json" else None)
     target_path = bundle_dir / rel_path
     target_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_json(
@@ -371,11 +289,6 @@ def write_json_artifact(
         bundle_dir,
         rel_path,
         kind=kind,
-        sensitivity=sensitivity,
-        recomputable=recomputable,
-        generated_by=generated_by,
-        bundle_schema_version=resolved_bundle_schema_version,
         dependencies=dependencies,
         schema_version=schema_version,
-        metadata=metadata,
     )

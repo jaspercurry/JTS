@@ -24,26 +24,19 @@ restate either.
 | Preview what install.sh would mutate, or check provenance | [Install and provenance](#install-and-provenance) |
 | Check live Pi state (services, config, mic, renderer clock) | [Pi-side diagnostics](#pi-side-diagnostics) |
 | Diagnose one correction run with synchronized UMIK audio | [Correction capture diagnostic](#correction-capture-diagnostic) |
-| Characterize CPU/memory/journal behavior over time | [System soak artifacts](#system-soak-artifacts) |
 | Test the assistant's *behavior* (does it call the right tool) | [Voice-eval (paid LLM tests)](#voice-eval-paid-llm-tests) |
 | Count wake-word detections on captured audio offline | [Wake-word scoring (offline)](#wake-word-scoring-offline) |
 | Pull production wake events + clips off the Pi | [Wake-event telemetry (production)](#wake-event-telemetry-production) |
-| Audit the deliberate wake-corpus recorder output | [Wake-corpus audit (deliberate recordings)](#wake-corpus-audit-deliberate-recordings) |
-| Analyze wake-corpus audio artifacts / quality | [Wake-corpus quality analyzer](#wake-corpus-quality-analyzer) |
-| Export a corpus, build feature banks, smoke a LiveKit train | [Wake training pipeline (offline)](#wake-training-pipeline-offline) |
 | Capture the AEC bridge's three streams | [Capture: 3-stream bridge captures](#capture-3-stream-bridge-captures) |
 | Generate a fixed audio test track | [Test-track generation](#test-track-generation) |
 | Diagnose a bridge / AEC issue forensically | [AEC / bridge forensics](#aec--bridge-forensics) |
-| Measure `usb_low_latency_48k`'s real p95/p99 route latency | [Route-latency click/capture harness](#route-latency-clickcapture-harness) |
 | Read the reverse `JTS Mic` emit→ALSA-write latency | [USB microphone export latency](#usb-microphone-export-latency) |
-| Check the DSP realizes a linearization as the fit says, offline | [Offline emit loop](#offline-emit-loop) |
 | Hold a field incident still in CI as a committed fixture | [Committed incident replay](#committed-incident-replay) |
 | Find what a measurement change actually moved, at value level | [Reading comparator (pre/post value diff)](#reading-comparator-prepost-value-diff) |
 | Detect, probe, or move the USB turntable | [USB turntable](#usb-turntable) |
 | Pull a crossover-v2 round's evidence off the Pi | [Crossover-v2 round banking](#crossover-v2-round-banking) |
 | Run, read, prescribe or apply a speaker-tuning round | [Tuning tools](#tuning-tools) |
-| Fit the cardioid rear branches of a `jts_rear_calibration` document to an acoustic target on a banked `rear/pair` take | `jasper-round-views rear-fit` — inputs and exit codes in `--help` ([Tuning tools](#tuning-tools)) |
-| Predict a woofer pair without a room (near-field takes x a Boundary Lab cabinet solve), or fit the rear stage for the seat | [`scripts/cabinet-model/README.md`](../scripts/cabinet-model/README.md) — optional; needs Boundary Lab and a solved case from the CAD repo |
+| Predict a woofer pair without a room (near-field takes x a Boundary Lab cabinet solve) | [`scripts/cabinet-model/README.md`](../scripts/cabinet-model/README.md) — optional; needs Boundary Lab and a solved case from the CAD repo |
 | Sweep for roadmap-dated phrasing that may have gone stale | [`scripts/tense-grep.sh`](../scripts/tense-grep.sh) — advisory, always exits 0; `--all` sweeps the whole repo |
 
 ---
@@ -157,7 +150,7 @@ python3 scripts/check-provenance.py
   surface; host-specific no-op decisions still live inside each step.
 - `check-provenance.py` validates [`deploy/provenance.toml`](../deploy/provenance.toml)
   against `deploy/install.sh`, Python direct-URL dependencies, and the
-  wake/DTLN model registries. Run it when touching install/build downloads.
+  wake model registries. Run it when touching install/build downloads.
 
 ---
 
@@ -167,37 +160,29 @@ Live Pi state without modifying anything:
 
 | Tool | What it gives you |
 |---|---|
-| `sudo /opt/jasper/.venv/bin/jasper-doctor` | Codified BRINGUP smoke tests — first command to run when something's broken. Also re-checks output-hardware observed-vs-active state and presence/hashes for staged runtime model files |
-| `curl -s http://jts.local/system/diagnostics.json \| jq` | Dashboard doctor snapshot: the last root-fidelity `jasper-doctor --json` result, refreshed in the background so the page never blocks |
+| `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` | Codified BRINGUP smoke tests — first command to run when something's broken. Also re-checks output-hardware observed-vs-active state and presence/hashes for staged runtime model files |
+| `curl -s http://jts.local/system/diagnostics.json \| jq` | Dashboard doctor snapshot: the last root-fidelity `jasper-doctor --probe --json` result, refreshed in the background so the page never blocks |
 | `curl -s http://jts.local:8780/state \| jq` | The daemon's own in-process posture — voice, audio (incl. `output_hardware`), fanin/outputd/source_selection, resilience supervisors, cues, measurement, debug (ADR-0270). A health fact lives in `/system/diagnostics.json` or a doctor row instead |
 | [`scripts/fetch-pi-logs.sh`](../scripts/fetch-pi-logs.sh) | Journals + previous-boot OOM/watchdog/reboot forensics + boot timelines + configs + ALSA state into `./logs/`, redacting env-style secrets before write. Read the `*-latest.*` symlinks and `log-noise-summary-latest.txt` |
-| [`deploy/bin/journal-review.sh`](../deploy/bin/journal-review.sh) | Read-only journal-health digest run ON the Pi (`sudo jasper-journal-review`) over `--since` (default `7 days ago`): disk usage/retention, per-unit restart counts, warning+ volume, top `event=` keys with a week-over-week delta, OOM/watchdog and repeated-message fingerprints. `--json`; bounded, always exits 0. Also runs weekly from `jasper-journal-review.timer` (writes only its state file) |
 | [`scripts/pi-run-diagnostic.sh`](../scripts/pi-run-diagnostic.sh) | Safe lane for ad-hoc Pi-side diagnostics: wraps a command in `systemd-run` with `MemoryHigh`/`MemoryMax`/`MemorySwapMax=0`/`RuntimeMaxSec` and a positive `OOMScoreAdjust`. Laptop-side — it SSHes to `$PI_HOST` |
 | [`scripts/tail-pi-logs.sh`](../scripts/tail-pi-logs.sh) | Live tail of all `jasper-*` units |
 | [`scripts/jasper-trace.sh`](../scripts/jasper-trace.sh) | Filtered live tail of `event=` lines only (duck transitions, source preempts, volume routing, wake/turn boundaries) |
 | [`scripts/airplay-latency-probe.sh`](../scripts/airplay-latency-probe.sh) | Read-only capture of the AirPlay latency budget + AP2 stream type a real sender negotiates, so you know whether a bonded leader's downstream delay fits. No config change, no restart |
 | [`scripts/jasper-pipe-probe`](../scripts/jasper-pipe-probe) | Renderer clock-integrity instrument: `gen-wav`/`gen-click` write the probe WAVs, `capture` pulls outputd's post-DSP `:9891` reference tap and writes an `OUT.raw.json` manifest (tap geometry, reject tallies, `all_zero`, `START_MONOTONIC_NS`), `analyze` prints per-second dominant frequency / THD+N / phase-glitch count / pitch-offset ppm (a meter — always exits 0), and `latency` measures one lane's launch-to-tap delay for before/after only. **Exits 4** unless `/var/lib/jasper/build.txt` names this checkout's commit (`--allow-skew` overrides) and **exits 3** when the instrument was blind; an all-zero tap is reported, not failed |
-| `ssh pi@jts.local sudo bash /home/pi/jts/scripts/pi-bundle.sh` | One-shot full diagnostic dump as a tarball |
+| `ssh pi@jts.local sudo bash jts/scripts/pi-bundle.sh` | One-shot full diagnostic dump as a tarball |
 
-Read-only `jasper-active-speaker` verbs (the audible commissioning verbs are the
-[operator runbook](tuning-operator-runbook.md)'s):
+Read-only `jasper-active-speaker` verbs (none of them plays sound):
 
 | Verb | What it gives you |
 |---|---|
-| `startup-template <preset.json> --playback-device <dev> --output <f.yml>` | Write a muted/protected startup template and run `camilladsp --check`. Loads and applies nothing |
 | `runtime-safe-graph [--write-statefile] [--json]` | Classify the saved topology against the current/staged graph and pick the only legal persisted outputd statefile target. Active/protected topologies park silent (exit 0) with no validated all-muted startup graph staged; one that fails its safety proof exits 1 |
-| `path-audit --requirements` / `path-audit <evidence.json>` | List or evaluate the audible-path safety checklist. Operator evidence never permits active config loading — `ok_to_load_active_config` stays false without hardware-probe-backed evidence |
-| `path-probe [--current-config <f.yml>] [--output <f>]` | No-audio path-safety evidence. **Omitting `--current-config` writes blocked evidence**, so the gate stays shut rather than passing without a rollback target |
-| `environment-probe [--config <f.yml>] [--json]` | Read ALSA devices and the current/provided config shape, with no playback, reload or mutation |
-| `commission-ramp status [--json]` | Read-only commission-load / ramp / per-driver floor state |
+| `environment-probe [--config <f.yml>] [--json]` | Read ALSA devices and the current/provided config shape, with no playback, reload or mutation. Exits 1 while any blocker stands |
 
 `baseline-reemit`'s **`--endpoint ring` is the FIRST step of the active-ring arm
-and has no rollback**; `--out` is its preview. `--force` there re-stages the
-all-muted anchor mid-commission and is refused by default, because that anchor
-is what `commission-rollback` and `ack --outcome too_loud` reload.
+and has no rollback**; `--out` is its preview.
 
 The [sound server](../jasper/web/sound_setup.py) owns the active-speaker web
-routes. Follow the [operator runbook](tuning-operator-runbook.md) for measurement.
+routes. Follow the [tuning Skill](../jasper/skills/jts-tuning/SKILL.md) for measurement.
 
 ---
 
@@ -225,28 +210,6 @@ them rather than re-guessing. Canonical evidence-gathering recipes live in
 
 ---
 
-## System soak artifacts
-
-```sh
-bash scripts/pi-run-diagnostic.sh -- \
-  /opt/jasper/.venv/bin/jasper-system-soak --duration 30m --profile idle
-```
-
-Whole-system resource behavior over time: idle memory growth, CPU hot spots,
-service restart changes, outputd/fanin/voice STATUS drift, journal volume. A
-diagnostic artifact generator, not a daemon. Writes JSON under
-`/var/lib/jasper/diagnostics/system-soak/` and prints the artifact path.
-
-Artifact contract, schema v1: `samples[]` (per-unit systemd state, cgroup
-`cpu.stat`, `memory.events`, PSI where available, outputd/fanin/mux/voice
-STATUS) and `journal` (count/byte summary by unit and priority — deliberately
-**no raw message text**, which keeps the artifact out of the redaction
-business). `--include-pss` adds sparse `smaps_rollup` sums; use it for leak
-suspicion, leave it off for long baselines. Do not turn soak sampling into
-`/state` or `/system/snapshot`.
-
----
-
 ## Voice-eval (paid LLM tests)
 
 [`tests/voice_eval/`](../tests/voice_eval/) runs **paid** scenarios against
@@ -265,7 +228,6 @@ before each invocation.
 
 ```sh
 python3 scripts/_offline_wake_count.py <wav> [--json]
-jasper-wake-score …        # batch, per-clip CSV + aggregate by leg/condition/split
 ```
 
 `_offline_wake_count.py` scores one file per utterance with
@@ -274,7 +236,7 @@ production's WakeLoop: template cross-correlation locates each utterance, then
 peak score / RMS / category (`detected` / `near_miss` / `weak_signal` /
 `silent_miss`) is reported per utterance.
 
-- **Thresholds 0.5 / 0.3 / 0.1** match production (`jasper/service_state/wake.py` default 0.5)
+- **Thresholds 0.5 / 0.3 / 0.1** match production (`jasper/voice/wake.py` default 0.5)
   and the wake-events DB near-miss floor (0.10). Do not invent new tiers.
 - It imports `jasper` on the scoring path (openWakeWord import guard), so run it
   under `/opt/jasper/.venv/bin/python` on a speaker or the repo venv on a
@@ -288,7 +250,7 @@ peak score / RMS / category (`detected` / `near_miss` / `weak_signal` /
 
 ## Wake-event telemetry (production)
 
-Production capture is [`jasper/service_state/wake_events.py`](../jasper/service_state/wake_events.py) —
+Production capture is [`jasper/voice/wake_events.py`](../jasper/voice/wake_events.py) —
 SQLite at `/var/lib/jasper/wake-events/wake-events.sqlite3` plus per-event WAVs
 (4 s pre + 2 s post wake fire, AEC ON and AEC OFF legs).
 
@@ -303,129 +265,11 @@ assumptions — score them offline instead of ingesting them here.
 
 ---
 
-## Wake-corpus audit (deliberate recordings)
-
-The recorder at `http://jts.local/wake-corpus/` writes the gold corpus under
-`/var/lib/jasper/enrollment_positives/` with per-session JSON sidecars. After
-rsyncing to `./data/enrollment_positives/`:
-
-```sh
-bash scripts/audit-wake-corpus.sh data/enrollment_positives --expect-raw0
-```
-
-- `--min-per-cell N` once a session's recording is complete (7 for Session A;
-  2 for Session B's Jarvis held-out portion — hard negatives have a different
-  target distribution and are reviewed separately).
-- `--expect-leg <leg>` repeated for cheap-USB sessions (`ref`, `usb_raw`,
-  `usb_webrtc`; `usb_dtln` only where USB DTLN was enabled). AEC3 sweep pilots
-  discover their legs from `jasper/audio_routes/aec_sweep.py` and still accept legacy sweep
-  legs so same-day recordings stay auditable.
-
-It checks session metadata and `include_raw_mic_0` flags, missing legs,
-condition × distance coverage, WAV existence/format (16 kHz mono int16)/
-duration/RMS/peak, recorder `capture_health` (compromised fails, warning/unknown
-is surfaced), the `audio_context` summary, and per-clip `selected_legs` drift.
-It is the fast integrity gate — it reads no `wake-events.sqlite3` and scores no
-models; for signal quality use the
-[Wake-corpus quality analyzer](#wake-corpus-quality-analyzer).
-
----
-
-## Wake-corpus quality analyzer
-
-```sh
-bash scripts/analyze-wake-corpus-quality.sh data/enrollment_positives --latest
-```
-
-Laptop-side, offline, deterministic. It does not score wake models — it surfaces
-*artifacts* (clipping, transients/clicks, AGC pumping, spectral damage) and
-prioritizes clips for human listening review. Outputs to an output dir:
-
-- `metrics.csv` — one row per WAV/leg, plus a bounded `review_priority`.
-- `cross_leg.csv` — sibling-leg deltas, FFT-alignment confidence, event
-  coincidence.
-- `events.json` — flagged events plus the exact analyzer config (a run is
-  reproducible from it).
-- `summary.md` — human triage, newest first, with explicit "review hints, not
-  auto-reject gates" caveats.
-
-Transient damage is **two-stage confirmed** (a local-MAD sample-delta candidate
-AND an LPC-residual outlier within a few ms), which suppresses the
-plosive/fricative false-positive mode.
-
----
-
-## Wake training pipeline (offline)
-
-Laptop- or training-host-side, offline. Each stage consumes the previous
-stage's directory. None of them alters Pi runtime state, launches cloud jobs,
-registers, deploys, or activates.
-
-```sh
-# 1. corpus -> training bundle (audio/<split>/… tree + bundle.json, manifest.jsonl,
-#    manifest.csv, rejections.jsonl, SHA256SUMS)
-bash scripts/export-wake-corpus-bundle.sh data/enrollment_positives [outdir] [--latest 3]
-
-# 2. bundle -> positive feature bank (positive_features_{train,eval}.npy,
-#    feature_manifest.jsonl, feature_rejections.jsonl, feature_bank.json)
-bash scripts/build-wake-feature-bank.sh <bundle-dir> [outdir] [--leg chip_aec_150]
-
-# 3. bundle -> negative feature bank (negative_features_*.npy + manifests)
-bash scripts/build-wake-negative-feature-bank.sh <bundle-dir> [outdir] \
-  [--label-kind hard_negative] [--allow-unlabeled-as ambient_negative]
-
-# 4. feature bank -> LiveKit/openWakeWord positive-feature workdir
-bash scripts/prepare-wake-training-workdir.sh <feature-bank-dir> [outdir] \
-  [--target-phrase "hey jarvis"] [--model-name hey_jarvis_jts] [--positive-weight 3]
-
-# 5. workdir -> smallest complete LiveKit model dir for a train/export/eval smoke
-bash scripts/prepare-wake-livekit-smoke.sh <workdir> [outdir] \
-  [--steps 20] [--model-type conv_attention] [--model-size tiny] [--run-livekit]
-
-# or all of 1-5 into one evidence directory
-bash scripts/run-wake-training-phase0.sh logs/wake-phase0 \
-  --positive-corpus-dir data/enrollment_positives \
-  --negative-corpus-dir data/wake_negatives \
-  --positive-leg chip_aec_150 --negative-label-kind hard_negative
-```
-
-Constraints worth knowing:
-
-- **The exporter keeps sibling legs from one spoken utterance in the same
-  train/eval split**, preserves capture metadata, remaps Pi absolute WAV paths
-  to the local copy, hashes every accepted WAV, and rejects malformed or
-  compromised clips into `rejections.jsonl` instead of training on them. It does
-  not resample, segment, score or train.
-- **Feature banks** need `openwakeword==0.6.0`, `onnxruntime`, `numpy`, and
-  staged `melspectrogram.onnx` / `embedding_model.onnx` (`--melspec-model` /
-  `--embedding-model` outside the JTS runtime). They keep the bundle split as
-  source of truth, end-align each WAV into a 2 s / 32,000-sample window, extract
-  `(16, 96)` embeddings, and verify each WAV's SHA-256 first. Both banks share
-  `wake_training/feature_bank.py` — reuse that module rather than importing
-  private helpers from another CLI script.
-- **Negative rows must be explicitly labeled** `negative`, `hard_negative`,
-  `ambient_negative` or `background`; `--allow-unlabeled-as` is the escape hatch
-  for pre-label corpora. The summary reports selected duration in **hours**,
-  because false-accept analysis is measured in hours, not clip counts.
-- **The workdir prep** maps the JTS `eval` split to the trainer `test` split and
-  repeats train positives for up-weighting (default `3x`, every repeated row
-  recorded with its source index) while leaving eval/test unweighted.
-- **The LiveKit smoke's default negatives are deterministic placeholders** —
-  enough to prove mechanics, **not** model-quality evidence. Pass real banks via
-  `--negative-{train,test}-features`. It calls LiveKit only with `--run-livekit`
-  (`train`, `export --format onnx`, `eval`).
-- **The Phase 0 runner requires** `--negative-corpus-dir` or
-  `--negative-bundle-dir`; `--allow-placeholder-negatives` is a mechanics smoke
-  test only. The decision is made from `livekit-phase0/livekit_smoke.json` plus a
-  held-out JTS evaluation, not from the runner.
-
----
-
 ## Capture: 3-stream bridge captures
 
 Both use the AEC bridge's debug-record mode (`JASPER_AEC_DEBUG_RECORD_DIR`, see
 [`jasper/cli/aec_bridge.py`](../jasper/cli/aec_bridge.py) `_aec_loop` — three
-time-aligned WAVs: `mic_ch1` raw chip, `aec_output` post-AEC3, `ref` playback
+time-aligned WAVs: `mic_ch1` capture lane, `aec_output` pre-gain primary chip beam, `ref` playback
 reference) through one helper, `aec_debug_record_capture` in
 [`scripts/_lib.sh`](../scripts/_lib.sh), and stop `jasper-voice` during
 capture. Outputs are renamed `aec-off.wav` / `aec-on.wav` / `reference.wav`.
@@ -473,79 +317,6 @@ If you write a forensic analyzer and use it more than twice, promote it to
 
 ---
 
-## Model conversion (TFLite → ONNX)
-
-[`scripts/convert-dtln-aec.sh`](../scripts/convert-dtln-aec.sh) downloads
-breizhn/DTLN-aec's TFLite models (128/256 unit, both stages) and converts them
-to ONNX for the Pi's `onnxruntime` (tflite-runtime has no Python 3.13 wheel).
-Uses `tf2onnx 1.17`; `tflite2onnx 0.4.1` fails on the SQUARE op DTLN-aec uses.
-
-Template for any future TFLite-only model: `tf2onnx --tflite` with `--opset 17`,
-sanity-check against the original on random input, ship the ONNX.
-
----
-
-## Route-latency click/capture harness
-
-`jasper-route-latency-harness` ([`jasper/cli/route_latency_harness.py`](../jasper/cli/route_latency_harness.py)
-plus `jasper/route_latency/`) plays real impulses through the USB route and
-reports what they measured. It grades nothing — latency is monitored live and
-adapted at runtime, never certified
-([ADR-0185](adr/0185-latency-is-monitored-and-adapted-never-certified.md)).
-
-A host (Mac/Windows, no JTS software) plays a generated click-track WAV into the
-JTS USB audio device. A default-off ingress tap inside `jasper-fanin`'s own
-`hw:UAC2Gadget` DIRECT capture — armed over fan-in's control UDS (`TAP_ARM`,
-`/run/jasper-fanin/impulse-tap.jsonl`) — timestamps each click as it lands in the
-claiming route's capture stream, binding the measurement to route identity by
-construction; the harness separately reads the AEC bridge's `raw0` leg on
-localhost UDP `:9879` to detect the same clicks acoustically. Latency is the
-tap→mic delta, and `t_tap` anchors at the Pi's UAC2 capture read, so host-side
-buffering before ingress is excluded.
-
-Invoke every CLI by its absolute venv path — under `sudo` the venv `bin/` is not
-on `secure_path`.
-
-```sh
-# 1. generate (laptop or Pi, no daemon needed): quick >=200 impulses / >=5 min,
-#    promotion >=1000 jittered / >=30 min
-/opt/jasper/.venv/bin/jasper-route-latency-harness generate quick --out-dir /tmp/route-latency
-
-# 2+3. on the Pi: capture and analyze in one shot, then play the WAV on the host
-sudo /opt/jasper/.venv/bin/jasper-route-latency-harness run \
-  /tmp/route-latency/quick-schedule.json --out-dir /tmp/route-latency
-
-# or split them; `analyze` needs the tap JSONL named explicitly
-sudo /opt/jasper/.venv/bin/jasper-route-latency-harness capture \
-  /tmp/route-latency/quick-schedule.json --out-dir /tmp/route-latency
-/opt/jasper/.venv/bin/jasper-route-latency-harness analyze \
-  --tap-events /run/jasper-fanin/impulse-tap.jsonl \
-  --mic-detections /tmp/route-latency/mic-detections.jsonl \
-  --route-health-snapshot /tmp/route-latency/route-health-snapshot.json \
-  --out-dir /tmp/route-latency
-```
-
-- **Play at a modest volume** — start very quiet and confirm by ear.
-  CamillaDSP's `volume_limit` 0 dB ceiling is the hard floor either way
-  (AGENTS.md non-negotiable 1). **Generate `promotion` on the laptop**: the
-  track is ~415 MB and the 1 GB Pi is busy running the stack under test.
-- **Route-health honesty.** `capture` snapshots the fan-in and outputd `STATUS`
-  sockets before and after; `analyze` diffs them. **Any** nonzero change to a
-  curated counter marks the window unclean (a negative delta means the daemon
-  restarted mid-window), and incomplete telemetry is not a clean window. It
-  gates nothing — read the deltas before trusting the numbers.
-- **Mic source.** Default `udp:9879` needs an XVF3800 with 6-channel firmware
-  and the bridge running; it fails loudly on a read timeout rather than hanging.
-  `--mic alsa:<device>` is the fallback.
-- **Clock discipline.** Both the Rust tap and the mic reader timestamp against
-  `CLOCK_MONOTONIC` **freshly per packet/period**, never one stream-start
-  anchor — the mic's USB clock drifts ~180 ms over 30 minutes at 100 ppm.
-  **Pairing** is nearest-match in a bounded window; an ambiguous detection is
-  rejected rather than guessed, and no samples file is emitted below the
-  match-rate floor (default 90% of tap events).
-
----
-
 ## USB microphone export latency
 
 `jasper-usbmic` measures its own `bridge_emit_to_alsa_write` age continuously and
@@ -562,65 +333,6 @@ ssh pi@jts.local 'jq "{host_streaming, source_age_ms_p50, source_age_ms_p95, sou
 The scope is `bridge_emit_to_alsa_write` — **not** physical mic→host end-to-end
 latency. XVF/PortAudio capture time, gadget fill, USB transport and the host
 audio stack are separate terms.
-
----
-
-## Offline emit loop
-
-`jasper-active-speaker-emit-bench`
-([`jasper/cli/active_speaker_emit_bench.py`](../jasper/cli/active_speaker_emit_bench.py),
-library in [`jasper/active_speaker/bench/`](../jasper/active_speaker/bench/))
-answers: **does the DSP realize a linearization the way the fit claims?** It
-emits the preset twice through the real emitter (with and without the
-linearization), renders both through the real pinned CamillaDSP binary as
-file-to-file batch passes, and grades the difference against
-`linearization_fit.complex_correction_response`. Everything the two configs
-share cancels exactly, so nothing has to be modelled. It is the offline twin of
-[`delta_probe.py`](../jasper/active_speaker/delta_probe.py), whose verdict
-vocabulary and classifier it reuses.
-
-The bench runs **on the speaker** (the binary's identity comes from the running
-`jasper-camilla.service`; there is deliberately no `--binary` override), but you
-invoke it from the laptop checkout — every path below is Pi-side.
-
-```sh
-bash scripts/pi-run-diagnostic.sh -- \
-  /opt/jasper/.venv/bin/jasper-active-speaker-emit-bench \
-    --linearization /var/tmp/fits.json \
-    --playback-device "$(...)" \
-    --out /var/tmp/emit-loop
-
-# a longer sweep needs a higher ceiling
-JTS_DIAG_MEMORY_HIGH=512M JTS_DIAG_MEMORY_MAX=768M bash scripts/pi-run-diagnostic.sh -- ...
-```
-
-- **Run it through the bounded runner, not bare.** The deconvolution and FFTs
-  run in the CLI's own process: a production-length run measures 221–235 MiB
-  peak RSS on a 1 GB Pi, against runner defaults (`MemoryHigh=256M`,
-  `MemoryMax=384M`, `RuntimeMaxSec=10min`) that fit with little headroom. The
-  dominant term scales with `--sweep-seconds`, so a longer sweep is OOM-killed
-  by the cgroup — which looks exactly like a bench bug and is not one.
-- `--linearization` is a JSON object of persisted per-role `LinearizationFit`
-  records (`{role: {"filters": [...], ...}}`).
-- **Exit codes are three-state:** `0` every gradeable branch matched and at
-  least one was; `1` a graded branch did not match (the finding); `2` no verdict
-  (refused, or nothing gradeable). A role the fit left alone reaches no verdict
-  and is listed in the report's `unavailable_roles`, never counted either way.
-- `--dry-run` runs the real emitter and derivation for both candidates and writes both
-  configs without resolving a binary or rendering — a genuine preflight, so an
-  emitter refusal, a non-allowlisted stage, a hard-clip limiter or an over-cap
-  stimulus surfaces on the laptop. The bundle keeps both candidates' configs, **four
-  `.raw` renders** (`<candidate>.{first,repeat}.raw` — the repeat's SHA-256 is the
-  determinism receipt), the stimulus WAV, and `report.json`.
-- **Read `band_max_error_db` per branch, not just the verdict.** The
-  classifier's tolerances are calibrated for a microphone (1.5 dB below 10 kHz)
-  and are generous offline: an exact render lands at 0.003–0.013 dB while the
-  shelf-Q realization defect this exists for reads 1.705 dB.
-
-Coverage: `tests/test_active_speaker_emit_bench_{derivation,compare,loop,cli}.py`
-against [`tests/_fake_camilladsp.py`](../tests/_fake_camilladsp.py) — the
-plumbing only; what the real binary does with an emitted biquad needs the
-on-device run.
 
 ---
 
@@ -713,9 +425,9 @@ CH340-attached turntable. Read the adapter's
 
 ## Crossover-v2 round banking
 
-`bash scripts/bank-crossover-round.sh <dest-dir> [session-id]` pulls one
-round's evidence off the Pi into a new directory. The header of the script
-states its usage and exit codes.
+The Pi banks each round itself (`jts-tune wait`, or the web page) under
+`/var/lib/jasper/active_speaker/campaigns/<round-id>/`. To read a round on a
+laptop, copy that directory.
 
 ---
 
@@ -723,17 +435,17 @@ states its usage and exit codes.
 
 Each tuning CLI's `--help` owns its calls, flags and exit codes
 ([ADR-0204](adr/0204-per-tool-contracts-live-in-the-tool-the-operator-surface-is-tiered.md)).
-The generated tool menu in the [runbook](tuning-operator-runbook.md) lists every
-tuning CLI.
 
-- `jasper-round` runs and trials measurement plans, banks, lists and shows
-  rounds, and applies candidates. See `jasper-round --help`.
-- `jasper-round-views` reads the evidence of a banked round. See
-  `jasper-round-views --help`.
-- `jasper-crossover-prescriber` prints contracts, judges and composes
-  prescription documents, and reports where the speaker stands. See
-  `jasper-crossover-prescriber --help`.
-- `jasper-round run --mover arm` walks the lab turntable arm.
+- `jts-tune plan`, `measure` and `wait` plan, run and trial measurements and
+  bank their rounds. See `jts-tune --help`.
+- `jts-tune status --rounds` lists rounds, `jts-tune facts` shows one, and
+  `jts-tune apply` applies a tune. See `jts-tune --help`.
+- `jts-tune view` reads the evidence of a banked round. See
+  `jts-tune view --help`.
+- `jts-tune schema`, `check` and `save` print what a prescription document
+  may write, judge it and bank its tune; `jts-tune status`
+  reports where the speaker stands. See `jts-tune --help`.
+- `jts-tune measure --mover arm` walks the lab turntable arm.
   [`arm_walk.py`](../jasper/active_speaker/arm_walk.py) owns its loop and
   safety checks.
 
@@ -749,8 +461,7 @@ arm's path is clear (`--attest-rig-clear`); a power sign voids it.
 
 Default to extending. Add a new tool only for **a different audio source** the
 existing ones can't reach (phone relay vs. XVF over USB-UAC2 vs. a Bluetooth
-remote mic), **a different output audience** (`jasper-wake-score`'s CSV vs.
-`_offline_wake_count.py`'s one-shot report), or **a fundamentally different
+remote mic), **a different output audience**, or **a fundamentally different
 question**. A flag on an existing tool is almost always cheaper than a new file
 — especially watch for re-implementing the systemd drop-in / debug-record /
 bridge-stop dance, which `wake-rate-test.sh` and `capture-reference-condition.sh`

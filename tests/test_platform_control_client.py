@@ -2,13 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.platform.control_client — the typed jasper-control client.
-
-Two things matter: (1) the client must not drift from the server's route
-table (a method targeting a renamed/removed endpoint is a silent break), and
-(2) the transport must behave — parse JSON, expose status, and raise
-ControlError (not a raw OSError) when jasper-control is down.
-"""
 from __future__ import annotations
 
 import json
@@ -203,8 +196,7 @@ def test_connect_host_preserves_explicit_overrides():
 def test_default_base_url_passes_management_host_guard():
     """Compose-guard for the 2026-06-11 regression: the Host header a
     request to DEFAULT_BASE_URL carries must be accepted by the
-    management-read guard. Fails if the client ever again derives an
-    unspecified connect host, or if the guard stops allowing loopback."""
+    management-read guard."""
     from urllib.parse import urlsplit
 
     from jasper.net.http_security import management_read_allowed
@@ -242,11 +234,10 @@ def test_guarded_server_accepts_client_built_from_bind_address():
 
 
 # ----------------------------------------------------------------------
-# X-JTS-Token header forwarding (control-token gate).
+# Caller header forwarding (the household credential on a peer /grouping/set).
 #
-# The web wizards proxy server-side, so a browser-supplied X-JTS-Token
-# can only reach control if the client forwards it. _request must add
-# caller `headers` (additive) without clobbering Content-Type.
+# _request must add caller `headers` (additive) without clobbering
+# Content-Type.
 # ----------------------------------------------------------------------
 
 
@@ -256,7 +247,7 @@ class _HeaderEcho(BaseHTTPRequestHandler):
 
     def _reply(self):
         payload = {
-            "x_jts_token": self.headers.get("X-JTS-Token"),
+            "x_jts_household": self.headers.get("X-JTS-Household"),
             "content_type": self.headers.get("Content-Type"),
         }
         body = json.dumps(payload).encode()
@@ -286,13 +277,13 @@ def header_server():
     srv.server_close()
 
 
-def test_post_forwards_x_jts_token_header(header_server):
+def test_post_forwards_x_jts_household_header(header_server):
     resp = client.post(
         "/grouping/set", data=b"{}", base_url=header_server,
-        headers={"X-JTS-Token": "the-token"},
+        headers={"X-JTS-Household": "the-secret"},
     )
     echoed = resp.json()
-    assert echoed["x_jts_token"] == "the-token"
+    assert echoed["x_jts_household"] == "the-secret"
     # A JSON body still carries Content-Type — the extra header is additive.
     assert echoed["content_type"] == "application/json"
 
@@ -300,24 +291,24 @@ def test_post_forwards_x_jts_token_header(header_server):
 def test_caller_header_cannot_clobber_content_type(header_server):
     resp = client.post(
         "/grouping/set", data=b"{}", base_url=header_server,
-        headers={"Content-Type": "text/evil", "X-JTS-Token": "tok"},
+        headers={"Content-Type": "text/evil", "X-JTS-Household": "tok"},
     )
     echoed = resp.json()
     assert echoed["content_type"] == "application/json"  # not overridden
-    assert echoed["x_jts_token"] == "tok"
+    assert echoed["x_jts_household"] == "tok"
 
 
-def test_get_forwards_x_jts_token_header(header_server):
+def test_get_forwards_x_jts_household_header(header_server):
     resp = client.get(
         "/grouping", base_url=header_server,
-        headers={"X-JTS-Token": "tok-g"},
+        headers={"X-JTS-Household": "tok-g"},
     )
-    assert resp.json()["x_jts_token"] == "tok-g"
+    assert resp.json()["x_jts_household"] == "tok-g"
 
 
-def test_no_headers_sends_no_x_jts_token(header_server):
+def test_no_headers_sends_no_x_jts_household(header_server):
     resp = client.post("/grouping/set", data=b"{}", base_url=header_server)
-    assert resp.json()["x_jts_token"] is None
+    assert resp.json()["x_jts_household"] is None
 
 
 # ----------------------------------------------------------------------
@@ -333,8 +324,6 @@ def test_no_headers_sends_no_x_jts_token(header_server):
 
 
 class _Flood(BaseHTTPRequestHandler):
-    """Serves exactly as many bytes as the path names."""
-
     def log_message(self, *a):  # silence test server
         pass
 

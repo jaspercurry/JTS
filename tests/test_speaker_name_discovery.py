@@ -2,13 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""find_bluetooth_conflicts must stay bounded even if BlueZ never answers.
-
-R-012: MessageBus().connect(), bus.introspect, and call_get_managed_objects
-carried no timeout, so a wedged system bus hung the synchronous /speaker/
-POST handler (speaker_setup.py:_find_conflicts -> asyncio.run) indefinitely.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -50,8 +43,6 @@ class _HangingProxyObject:
 
 
 class _HangingMessageBus:
-    """A dbus_next MessageBus stand-in that hangs at a chosen call point."""
-
     def __init__(self, *, hang: str, **_kwargs) -> None:
         self._hang = hang
         self.disconnects = 0

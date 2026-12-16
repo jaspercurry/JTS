@@ -4,7 +4,7 @@
 
 """Unit tests for the jasper-doctor jasper-fanin checks."""
 
-from jasper.audio_routes import output_topology_store as output_topology
+from jasper.output import topology_store as output_topology
 import json
 import re
 from pathlib import Path
@@ -14,7 +14,7 @@ import pytest
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence
-from jasper.audio_routes.output_topology import OutputTopologyError
+from jasper.output.topology import OutputTopologyError
 from jasper.platform.status_socket import FANIN_STATUS_SOCKET
 
 from ._doctor_audio_runtime_fixtures import (
@@ -177,28 +177,6 @@ def test_host_clock_doctor_fails_on_unavailable_or_generation_mismatch(status_kw
     assert result.reason == audio_runtime_fanin.REASON_HOST_CLOCK_ACTUATOR_UNAVAILABLE
 
 
-@pytest.mark.parametrize(
-    "payload, reason",
-    [
-        ({}, audio_runtime_fanin.REASON_HOST_CLOCK_TELEMETRY_MISSING),
-        (
-            {"host_clock": {"enabled": True, "probe": {}}},
-            audio_runtime_fanin.REASON_HOST_CLOCK_ACTUATOR_TELEMETRY_MISSING,
-        ),
-        (
-            {"host_clock": {"enabled": True, "actuator": {}}},
-            audio_runtime_fanin.REASON_HOST_CLOCK_PROBE_TELEMETRY_MISSING,
-        ),
-    ],
-    ids=["no-host-clock", "no-actuator", "no-probe"],
-)
-def test_host_clock_telemetry_a_build_does_not_publish_is_skipped(payload, reason):
-    """Nothing observed is `skipped`, never `warn` (ADR-0233 rule 3)."""
-    result = audio_runtime_fanin._host_clock_health_from_status(payload)
-    assert result.status == "skipped"
-    assert result.reason == reason
-
-
 def _patch_unreachable_status(monkeypatch):
     """A daemon whose STATUS socket cannot be reached at all — the OSError the
     evidence cache classifies as ``StatusRead.unreachable``."""
@@ -211,9 +189,7 @@ def _patch_unreachable_status(monkeypatch):
 
 def test_one_doctor_pass_opens_the_fanin_status_socket_once(monkeypatch):
     """Every fan-in STATUS consumer in this module shares ONE read.
-
-    The four checks below used to open ``/run/jasper-fanin/control.sock`` once
-    each per run; the evidence cache is what makes that one (ADR-0233 rule 4).
+    See ADR-0233.
     """
     opens: list[str] = []
 
@@ -235,62 +211,7 @@ def test_one_doctor_pass_opens_the_fanin_status_socket_once(monkeypatch):
     assert opens == [FANIN_STATUS_SOCKET]
 
 
-# The assistant-gain contract, boundary by boundary (#2345). The engine computes
-# final = max(MIN_TTS_GAIN_DB, min(requested, peak_cap)); the doctor asserts that
-# relation, NOT a fixed range, because there is deliberately no fixed positive
-# ceiling — a pre-DSP decision goes positive to pre-compensate for CamillaDSP's
-# downstream attenuation.
-@pytest.mark.parametrize(
-    ("loudness", "faulty"),
-    [
-        # Ordinary attenuating decision, exactly on contract.
-        ({"requested_gain_db": -11.5, "peak_cap_gain_db": 5.0, "final_gain_db": -11.5}, False),
-        # #2345 as observed on jts3: a dense probe tone became the loudness
-        # anchor, fan-in asked for +5.0 and the peak cap allowed +3.0. Positive
-        # and peak-capped is the contract working, not a clamp leak.
-        ({"requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 3.0}, False),
-        # Today's publish rounding is monotone, so the comparison is exact and
-        # this 0.1 disagreement cannot arise in the field. The tolerance is a
-        # cushion against future publish-path drift, not a derived bound; this
-        # case is what pins it.
-        ({"requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 3.1}, False),
-        # Louder than the peak cap allowed — the hearing-safety failure the check
-        # exists for.
-        ({"requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 3.4}, True),
-        # Quieter than the contract: the decided gain was not the one applied.
-        ({"requested_gain_db": -11.5, "peak_cap_gain_db": 5.0, "final_gain_db": -20.0}, True),
-        # The floor wins over an even quieter target, so final legitimately sits
-        # ABOVE min(requested, peak_cap).
-        ({"requested_gain_db": -80.0, "peak_cap_gain_db": 5.0, "final_gain_db": -60.0}, False),
-        # Nothing may sit below the floor.
-        ({"requested_gain_db": -80.0, "peak_cap_gain_db": 5.0, "final_gain_db": -75.0}, True),
-        # A daemon too old to publish the two inputs is held to the floor alone.
-        ({"final_gain_db": 3.0}, False),
-        ({"final_gain_db": -75.0}, True),
-        ({"requested_gain_db": None, "peak_cap_gain_db": None, "final_gain_db": 3.0}, False),
-        # No decision yet: nothing to judge (the malformed-value path owns this).
-        ({"final_gain_db": None}, False),
-    ],
-)
-def test_assistant_gain_fault_pins_the_shared_loudness_contract(loudness, faulty):
-    fault = audio_runtime_fanin.assistant_gain_fault(loudness)
-    assert (fault is not None) is faulty, fault
-
-
-def _reorder_inputs(payload: dict) -> None:
-    payload["inputs"].reverse()
-
-
-def _drift_one_input(payload: dict) -> None:
-    payload["inputs"][0]["pcm"] = "hw:Loopback,1,7"
-
-
-def _duplicate_one_input(payload: dict) -> None:
-    payload["inputs"].append(dict(payload["inputs"][0]))
-
-
-def _drift_the_roster_and_wedge_the_work_loop(payload: dict) -> None:
-    payload["inputs"][0]["pcm"] = "hw:Loopback,1,7"
+def _shrink_the_buffer_and_wedge_the_work_loop(payload: dict) -> None:
     payload["input_buffer_frames"] = 2048
     payload["watchdog"]["last_progress_age_ms"] = 60_000
 
@@ -327,17 +248,6 @@ def test_fanin_asound_wiring_fails_when_the_lanes_shear_from_the_wire(
     # and only their width disagrees, so calling them wrong slaves would send an
     # operator after the wrong fault.
     assert r.reason == audio_runtime_fanin.REASON_ASOUND_LANE_WIDTH_SHEAR
-
-
-def test_fanin_asound_wiring_fails_on_legacy_renderer_dmix(monkeypatch, tmp_path):
-    _patch_asound_conf(
-        monkeypatch,
-        _FANIN_ASOUND + "\npcm.jasper_renderer_mix {\n    type dmix\n}\n",
-        tmp_path,
-    )
-    r = audio_runtime_fanin.check_fanin_asound_wiring()
-    assert r.status == "fail"
-    assert r.reason == audio_runtime_fanin.REASON_ASOUND_LEGACY_RENDERER_BLOCK
 
 
 # ---------------------------------------------------------------------------
@@ -406,7 +316,6 @@ def _fanin_payload_with_tts(tts: dict) -> bytes:
             },
             audio_runtime_fanin.REASON_FANIN_TTS_FRAME_TIMEOUTS,
         ),
-        ({"enabled": False}, audio_runtime_fanin.REASON_FANIN_TTS_LANE_DISABLED),
     ],
     ids=[
         "quiet",
@@ -414,7 +323,6 @@ def _fanin_payload_with_tts(tts: dict) -> bytes:
         "dropped-audio-long-ago",
         "connections-rejected",
         "frame-timeouts",
-        "lane-disabled",
     ],
 )
 def test_check_fanin_tts_counters_never_latch(monkeypatch, tts, reason):
@@ -491,15 +399,6 @@ def test_check_fanin_sched_policy(monkeypatch, policy, status, reason):
     assert (r.status, r.reason) == (status, reason)
 
 
-def test_check_fanin_tts_drops_skips_when_status_unreachable(monkeypatch):
-    # Reachability is the 'jasper-fanin service' check's job; this check
-    # must not double-report a down daemon.
-    _patch_unreachable_status(monkeypatch)
-    r = audio_runtime_fanin.check_fanin_tts_drops()
-    assert r.status == "skipped"
-    assert r.reason == audio_runtime_fanin.REASON_FANIN_TTS_STATUS_NOT_PROBED
-
-
 # ===========================================================================
 # check_aloop_registered_substreams — the snd-aloop remnant guard
 #
@@ -524,12 +423,7 @@ _OPEN_STATUS = (
 
 
 def _make_card(tmp_path: Path, open_subs: dict[str, list[int]] | None = None) -> Path:
-    """Build a synthetic /proc/asound tree with an snd-aloop card.
-
-    ``open_subs`` maps a pcm dir (``pcm0p``/``pcm1c``/…) to the substream
-    indices that should read as open; every other substream reads ``closed``,
-    exactly as the kernel prints it.
-    """
+    """Build a synthetic /proc/asound tree with an snd-aloop card."""
     open_subs = open_subs or {}
     root = tmp_path / "asound"
     card = root / audio_runtime_fanin._ALOOP_CARD_ID
@@ -555,7 +449,7 @@ def proc_root(monkeypatch, tmp_path):
 #: The pairs that must be registered at this head, written as a LITERAL on
 #: purpose. Deriving this expectation from the same constant the production
 #: code derives from would make it move in lockstep with a regression — drop
-#: pair 0 from `_FANIN_EXPECTED_ALOOP_INPUTS` and a derived expectation drops
+#: pair 0 from `_ALOOP_LANES` and a derived expectation drops
 #: it too, so nothing fails. A literal is what makes a source-constant
 #: deletion detectable.
 _EXPECTED_REGISTERED_PAIRS = (0, 1, 2, 4)
@@ -598,16 +492,7 @@ def test_positive_control_foreign_substream_warns(
     proc_root, tmp_path, pcm_dir, pair
 ):
     """POSITIVE CONTROL — a deliberately-opened foreign substream trips it.
-
-    Pairs 3, 5, 6 and 7 are the foreign ones: pair 3 has neither a writer nor
-    a reader since the USB lane went direct-or-nothing, pair 5's PCM
-    definitions are gone, and ADR-0100 deleted pairs 6 and 7's when the passive
-    content lane and the summed music output both moved to SHM rings. A holder
-    on any of them has resurrected a deleted lane — a rolled-back binary or a
-    stale asoundrc — which is the regression this guard exists to catch, and
-    which read as `ok` for as long as those pairs stayed in the registered set.
-    Parametrised across all four PCM directions so a walker that only scanned
-    the playback side would fail this.
+    See ADR-0100.
     """
     proc_root(_make_card(tmp_path, {pcm_dir: [pair]}))
     result = audio_runtime_fanin.check_aloop_registered_substreams()
@@ -616,11 +501,7 @@ def test_positive_control_foreign_substream_warns(
 
 
 def test_offender_owner_line_names_the_pid():
-    """The offender line the row carries names the holder.
-
-    Asserted on the owner helper, whose whole output IS that string; the
-    check's own verdict is pinned on status + reason above.
-    """
+    """The offender line the row carries names the holder."""
     assert audio_runtime_fanin._aloop_substream_owner(_OPEN_STATUS).startswith("pid=4242")
     assert audio_runtime_fanin._aloop_substream_owner("state: RUNNING\n") == ""
 
@@ -646,12 +527,7 @@ def test_many_unregistered_substreams_warn(proc_root, tmp_path, monkeypatch):
 
 
 def test_unreadable_proc_is_skipped(proc_root, tmp_path):
-    """'I could not look' is `skipped` — nothing was observed (ADR-0233).
-
-    Every status path is made a DIRECTORY, so read_text raises IsADirectoryError
-    (an OSError) without needing permission games that behave differently under
-    root in CI.
-    """
+    """'I could not look' is `skipped` — nothing was observed (ADR-0233)."""
     root = tmp_path / "asound"
     card = root / audio_runtime_fanin._ALOOP_CARD_ID
     for pcm_dir in audio_runtime_fanin._ALOOP_PCM_DIRS:
@@ -695,7 +571,7 @@ def test_check_never_raises_on_hostile_status(proc_root, tmp_path):
 # set (`test_registered_pairs_are_within_the_module_range` below), which reads
 # every owner of the allocation. It once had a second, narrower copy over the
 # grouping round-trip's own two constants; those are gone — the bonded ingress
-# rides `jasper.multiroom.grouping_ring`'s SHM ring and names no aloop pair.
+# rides `jasper.route.grouping_ring`'s SHM ring and names no aloop pair.
 # --------------------------------------------------------------------------
 
 def _modprobe_substreams() -> int:
@@ -727,13 +603,7 @@ def test_derived_set_matches_the_expected_allocation():
 
 @pytest.mark.parametrize("pair", _EXPECTED_REGISTERED_PAIRS)
 def test_every_registered_pair_open_is_ok(proc_root, tmp_path, pair):
-    """THE PER-ROW GUARD.
-
-    One case per registered pair, each opening that pair and requiring `ok`.
-    Dropping a pair from its owning constant makes that pair unregistered, and
-    this test then FAILs it — which is the whole point: an unregistered pair
-    that a real box holds open is a red doctor on healthy hardware.
-    """
+    """THE PER-ROW GUARD."""
     proc_root(_make_card(tmp_path, {"pcm0p": [pair], "pcm1c": [pair]}))
     result = audio_runtime_fanin.check_aloop_registered_substreams()
     assert result.status == "ok", f"pair {pair} open read as {result.detail}"
@@ -809,10 +679,7 @@ _BONDED_LEADER_CFG = _ALSA_CFG.replace(
 
 def _run_check(monkeypatch, *, cfg_text, tmp_path):
     """Put a loaded CamillaDSP config in front of ``check_fanin_coupling``.
-
-    NO persisted coupling and NO outputd env: since ADR-0100 the check reads
-    neither. Passing one here would let a test claim a gate the production check
-    does not have.
+    See ADR-0100.
     """
     cfg = tmp_path / "sound_current.yml"
     cfg.write_text(cfg_text)
@@ -826,40 +693,20 @@ def _run_check(monkeypatch, *, cfg_text, tmp_path):
 def test_a_graph_that_is_not_the_ring_graph_warns_with_the_ring_remedy(
     monkeypatch, tmp_path, cfg_text
 ):
-    """Every non-ring graph shape is one fault with one remedy.
-
-    The three used to split across an intent-keyed ladder (a File-sink branch, a
-    RawFile crash-loop precursor, a plain-Alsa "clean loopback box" that read
-    OK). Under one transport they are the same state — the loaded graph is not
-    this box's ring graph — and the remedy names the only transport there is.
-    """
+    """Every non-ring graph shape is one fault with one remedy."""
     res = _run_check(monkeypatch, cfg_text=cfg_text, tmp_path=tmp_path)
     assert res.status == "warn"
     assert res.reason == audio_runtime_fanin.REASON_COUPLING_GRAPH_NOT_RING
 
 
 def test_a_bonded_leader_feeding_the_snapcast_pipe_is_ok(monkeypatch, tmp_path):
-    """THE FALSE WARN this endpoint restores.
-
-    A bonded leader's camilla#1 captures Ring A and plays into the Snapcast
-    pipe; it reaches no local ring at all, by design. Comparing the playback
-    axis anyway read `(missing)` against a ring name and warned the box that is
-    feeding the whole group.
-
-    Its CONTROL is `_ALSA_CFG` in the parametrized warn above: the same sink
-    with a capture that reverted off the ring still warns, so what is accepted
-    here is the ENDPOINT and not any File sink.
-    """
+    """THE FALSE WARN this endpoint restores."""
     res = _run_check(monkeypatch, cfg_text=_BONDED_LEADER_CFG, tmp_path=tmp_path)
     assert res.status == "ok"
 
 
 def test_a_non_snapcast_file_sink_is_not_that_endpoint(monkeypatch, tmp_path):
-    """A stale LOCAL pipe is a real fault — the filename is what tells them apart.
-
-    Without comparing it, "playback is a File sink" would exempt every stale
-    pipe the removed transport left behind.
-    """
+    """A stale LOCAL pipe is a real fault — the filename is what tells them apart."""
     cfg_text = _BONDED_LEADER_CFG.replace(
         "/run/jasper-snapserver/snapfifo", "/run/jasper-outputd/content.pipe"
     )
@@ -993,17 +840,7 @@ def test_a_roleful_box_with_a_clear_marker_is_its_own_state(
     ],
 )
 def test_an_unreadable_topology_fails_soft_to_not_roleful(monkeypatch, tmp_path, exc):
-    """The documented direction, pinned — an unreadable topology asserts NOTHING.
-
-    ``requires_roleful_graph`` only ever SOFTENS a message or adds an
-    eligibility sentence; it gates nothing, and every caller that acts on
-    rolefulness reads the fail-CLOSED loaders instead. So its ``except`` arm must
-    return False: a box whose topology cannot be read must keep the generic
-    wording rather than be told, on no evidence, that it is an active-crossover
-    box whose ring needs a proven graph before it can be armed. Failing soft to
-    True would print a
-    remediation ladder at every box with a torn topology file.
-    """
+    """The documented direction, pinned — an unreadable topology asserts NOTHING."""
 
     def _raise(*_a, **_kw):
         raise exc
@@ -1014,12 +851,7 @@ def test_an_unreadable_topology_fails_soft_to_not_roleful(monkeypatch, tmp_path,
 
 
 def test_a_roleful_topology_is_reported_roleful(monkeypatch, tmp_path):
-    """The other direction, so the fail-soft pin cannot be satisfied by a stub.
-
-    Without this, ``return False`` unconditionally would pass the test above and
-    the helper would be pinned to a constant. This runs the real classifier over
-    a real roleful topology.
-    """
+    """The other direction, so the fail-soft pin cannot be satisfied by a stub."""
     from tests.active_speaker_fixtures import _active_topology
 
     topology = _active_topology("mono", "active_2_way")
@@ -1083,41 +915,10 @@ def _fanin_case_ok_expected(monkeypatch, tmp_path):
     return audio_runtime_fanin.check_fanin_service()
 
 
-def _fanin_case_fails_non_ring_transport(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(monkeypatch, _fanin_status_payload(transport="loopback"))
-    return audio_runtime_fanin.check_fanin_service()
-
-
-def _fanin_case_fails_no_ring_block(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(monkeypatch, _fanin_status_payload(ring=None))
-    return audio_runtime_fanin.check_fanin_service()
-
-
-def _fanin_case_fails_no_output_block(monkeypatch, tmp_path):
+def _fanin_case_no_output_block(monkeypatch, tmp_path):
     payload = json.loads(_fanin_status_payload().decode())
     payload["output"] = []
     _seed_units()
-    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-    return audio_runtime_fanin.check_fanin_service()
-
-
-def _fanin_case_with_tts_loudness(loudness):
-    def _case(monkeypatch, tmp_path):
-        _seed_units()
-        payload = json.loads(_fanin_status_payload().decode())
-        payload["tts"] = {"enabled": True, "pending_frames": 0, "assistant_loudness": loudness}
-        _patch_status_reader(monkeypatch, json.dumps(payload).encode())
-        return audio_runtime_fanin.check_fanin_service()
-
-    return _case
-
-
-def _fanin_case_loudness_telemetry_absent(monkeypatch, tmp_path):
-    _seed_units()
-    payload = json.loads(_fanin_status_payload().decode())
-    del payload["tts"]["assistant_loudness"]
     _patch_status_reader(monkeypatch, json.dumps(payload).encode())
     return audio_runtime_fanin.check_fanin_service()
 
@@ -1146,7 +947,7 @@ def _fanin_case_small_runtime_input_buffer(monkeypatch, tmp_path):
     return audio_runtime_fanin.check_fanin_service()
 
 
-def _fanin_case_roster_compare(mutator):
+def _fanin_case_mutated(mutator):
     def _case(monkeypatch, tmp_path):
         _seed_units()
         payload = json.loads(_fanin_status_payload().decode())
@@ -1159,50 +960,17 @@ def _fanin_case_roster_compare(mutator):
 
 _F = audio_runtime_fanin
 _SILENT = {"speaker_silent": True}
-_PRE_DSP_LOUDNESS = {
-    "content_short_lufs": -31.2,
-    "content_anchor_lufs": -30.8,
-    "decision_seen": True,
-    "calibrated": True,
-    "profile_confidence": 1.0,
-    "baseline_lufs": -38.0,
-    "target_lufs": -36.5,
-    "source_lufs": -25.0,
-    "source_peak_dbfs": -8.0,
-    "requested_gain_db": -11.5,
-    "peak_cap_gain_db": 5.0,
-    "final_gain_db": -11.5,
-}
-_PEAK_CAPPED_POSITIVE_LOUDNESS = {
-    "decision_seen": True, "calibrated": False, "source_peak_dbfs": -6.0,
-    "requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 3.0,
-}
-_GAIN_OFF_CONTRACT_LOUDNESS = {
-    "decision_seen": True, "calibrated": True,
-    "requested_gain_db": 5.0, "peak_cap_gain_db": 3.0, "final_gain_db": 5.0,
-}
-_MALFORMED_LOUDNESS = {"decision_seen": True, "calibrated": False, "final_gain_db": None}
 
 
 @pytest.mark.parametrize(
     "setup, expected_status, expected_reason, extra",
     [
         pytest.param(_fanin_case_ok_expected, "ok", "", None, id="test_check_fanin_service_ok_with_expected_status"),
-        pytest.param(_fanin_case_fails_non_ring_transport, "fail", _F.REASON_FANIN_TRANSPORT_NOT_RING, _SILENT, id="test_check_fanin_service_fails_on_a_non_ring_live_transport"),
-        pytest.param(_fanin_case_fails_no_ring_block, "fail", _F.REASON_FANIN_STATUS_MISSING_RING, None, id="test_check_fanin_service_fails_when_status_carries_no_ring_block"),
-        pytest.param(_fanin_case_fails_no_output_block, "fail", _F.REASON_FANIN_STATUS_MISSING_OUTPUT, None, id="test_check_fanin_service_fails_when_status_carries_no_output_block"),
-        pytest.param(_fanin_case_with_tts_loudness(_PRE_DSP_LOUDNESS), "ok", "", None, id="test_check_fanin_service_reports_pre_dsp_tts_loudness"),
-        pytest.param(_fanin_case_with_tts_loudness(_PEAK_CAPPED_POSITIVE_LOUDNESS), "ok", "", None, id="test_check_fanin_service_ok_with_peak_capped_positive_gain"),
-        pytest.param(_fanin_case_with_tts_loudness(_GAIN_OFF_CONTRACT_LOUDNESS), "warn", _F.REASON_FANIN_ASSISTANT_GAIN_OFF_CONTRACT, None, id="test_check_fanin_service_warns_when_gain_exceeds_the_peak_cap"),
-        pytest.param(_fanin_case_with_tts_loudness(_MALFORMED_LOUDNESS), "warn", _F.REASON_FANIN_ASSISTANT_GAIN_NOT_NUMERIC, None, id="test_check_fanin_service_warns_on_malformed_pre_dsp_tts_loudness"),
-        pytest.param(_fanin_case_loudness_telemetry_absent, "ok", _F.REASON_FANIN_LOUDNESS_TELEMETRY_MISSING, None, id="test_check_fanin_service_is_ok_when_loudness_telemetry_is_absent"),
+        pytest.param(_fanin_case_no_output_block, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_when_status_carries_no_output_block"),
         pytest.param(_fanin_case_invalid_status_json, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_on_invalid_status_json"),
         pytest.param(_fanin_case_status_socket_unreachable, "fail", _F.REASON_FANIN_STATUS_UNREACHABLE, _SILENT, id="test_check_fanin_service_fails_when_status_socket_unreachable"),
         pytest.param(_fanin_case_small_runtime_input_buffer, "warn", _F.REASON_FANIN_INPUT_BUFFER_UNDERSIZED, None, id="test_check_fanin_service_warns_on_small_runtime_input_buffer"),
-        pytest.param(_fanin_case_roster_compare(_reorder_inputs), "ok", "", None, id="test_check_fanin_service_input_roster_compare[reordered-roster-is-not-drift]"),
-        pytest.param(_fanin_case_roster_compare(_drift_one_input), "warn", _F.REASON_FANIN_INPUTS_DRIFTED, None, id="test_check_fanin_service_input_roster_compare[drifted-lane-warns]"),
-        pytest.param(_fanin_case_roster_compare(_duplicate_one_input), "warn", _F.REASON_FANIN_INPUTS_DRIFTED, None, id="test_check_fanin_service_input_roster_compare[duplicated-lane-warns]"),
-        pytest.param(_fanin_case_roster_compare(_drift_the_roster_and_wedge_the_work_loop), "warn", _F.REASON_FANIN_PROGRESS_STALE, None, id="test_check_fanin_service_input_roster_compare[wedged-work-loop-is-not-masked-by-roster-or-buffer-faults]"),
+        pytest.param(_fanin_case_mutated(_shrink_the_buffer_and_wedge_the_work_loop), "warn", _F.REASON_FANIN_PROGRESS_STALE, None, id="test_check_fanin_service_wedged_work_loop_is_not_masked_by_a_buffer_fault"),
     ],
 )
 def test_check_fanin_service_status(monkeypatch, tmp_path, setup, expected_status, expected_reason, extra):
@@ -1214,3 +982,39 @@ def test_check_fanin_service_status(monkeypatch, tmp_path, setup, expected_statu
     extra = extra or {}
     if "speaker_silent" in extra:
         assert r.speaker_silent is extra["speaker_silent"]
+
+
+@pytest.mark.parametrize(
+    "payload, check, expected",
+    [
+        ({}, "check_fanin_service", ("fail", _F.REASON_FANIN_STATUS_MALFORMED)),
+        ({"output": {}}, "check_fanin_service", ("ok", "")),
+        ({}, "check_fanin_host_clock", ("ok", _F.REASON_HOST_CLOCK_DISABLED)),
+        ({}, "check_fanin_tts_drops", ("ok", "")),
+        ({}, "check_fanin_sched_policy", ("skipped", _F.REASON_FANIN_SCHED_POLICY_UNREPORTED)),
+        # A reply that is not an object is no payload at all: a dependent row
+        # skips even when the service row did not fail (systemctl skipped it).
+        ([], "check_fanin_host_clock", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
+        ([], "check_fanin_tts_drops", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
+        ([], "check_fanin_sched_policy", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
+    ],
+    ids=[
+        "service-empty", "service-sparse", "host-clock-empty", "tts-empty",
+        "sched-empty", "host-clock-unread", "tts-unread", "sched-unread",
+    ],
+)
+def test_an_absent_status_block_is_a_named_result(monkeypatch, payload, check, expected):
+    _seed_units()
+    _patch_status_reader(monkeypatch, json.dumps(payload).encode())
+
+    r = getattr(audio_runtime_fanin, check)()
+
+    assert (r.status, r.reason) == expected
+
+
+def test_a_dependent_row_skips_when_status_is_unreachable(monkeypatch):
+    _patch_unreachable_status(monkeypatch)
+
+    r = audio_runtime_fanin.check_fanin_tts_drops()
+
+    assert (r.status, r.reason) == ("skipped", _F.REASON_FANIN_STATUS_UNREACHABLE)

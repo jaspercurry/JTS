@@ -10,10 +10,10 @@ import os
 
 import pytest
 
-import jasper.audio_routes.volume_curve as volume_curve
-from jasper.playback_state.music_sources import VolumeMode
+import jasper.volume.volume_curve as volume_curve
+from jasper.local_sources.music_sources import VolumeMode
 from jasper.sound import settings as sound_settings
-from jasper.audio_routes.volume_curve import (
+from jasper.volume.volume_curve import (
     canonical_target_db,
     configured_volume_floor_db,
     db_to_percent,
@@ -21,7 +21,7 @@ from jasper.audio_routes.volume_curve import (
     main_mute_for_level,
     percent_to_db,
 )
-from jasper.platform.volume_floor import (
+from jasper.camilla.volume_floor import (
     DEFAULT_VOLUME_FLOOR_DB,
     VOLUME_CEILING_DB,
     VOLUME_FLOOR_MAX_DB,
@@ -84,8 +84,7 @@ def test_curve_never_exceeds_ceiling_and_stays_nondecreasing_over_every_floor():
     """Regression pin: `span*((p-1)/99)` and `(span/99)*(p-1)` are not
     bit-identical in floating point, and the latter can push
     `percent_to_db(100, floor)` fractionally above the ceiling for some
-    floors. Every configured floor must cap at 0 dB and keep the curve
-    non-decreasing across the slider."""
+    floors."""
     tenths = round(VOLUME_FLOOR_MIN_DB * 10)
     limit = round(VOLUME_FLOOR_MAX_DB * 10)
     while tenths <= limit:

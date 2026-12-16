@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import asyncio
     import os
 
 CORRECTION_SUBSTREAM = "correction_substream"
@@ -42,22 +41,6 @@ def popen_correction_play(
     """Spawn a correction-lane ``aplay`` for sync/thread callers."""
     return subprocess.Popen(  # unbounded: caller owns the wait/timeout (sync/thread return)
         correction_play_argv(wav_path),
-        stdout=stdout,
-        stderr=stderr,
-    )
-
-
-async def exec_correction_play(
-    wav_path: str | os.PathLike[str],
-    *,
-    stdout: int | None,
-    stderr: int | None,
-) -> asyncio.subprocess.Process:
-    """Spawn a correction-lane ``aplay`` for asyncio callers."""
-    import asyncio
-
-    return await asyncio.create_subprocess_exec(
-        *correction_play_argv(wav_path),
         stdout=stdout,
         stderr=stderr,
     )

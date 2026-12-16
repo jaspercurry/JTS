@@ -4,20 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Package, pip-constraint and pinned source-archive dependencies for deploy/install.sh.
-
-# Pi-generated pip constraints (scripts/generate-pi-constraints.sh).
-# Echoes the file path when the repo carries one, nothing otherwise —
-# the install path turns that into `-c <file>` args for the unpinned
-# pip installs, and a missing file is a graceful no-op (open-range
-# resolution, the pre-constraints behavior). Kept as a tiny helper so
-# tests can source install.sh and pin the contract.
-jasper_pip_constraints_file() {
-    local constraints="${REPO_DIR}/deploy/constraints-pi.pins"
-    if [[ -f "${constraints}" ]]; then
-        printf '%s\n' "${constraints}"
-    fi
-}
+# Package and pinned source-archive dependencies for deploy/install.sh.
 
 fetch_verified_source_archive() {
     # Fetch-to-temp-then-swap: download, hash-check, and extract into a
@@ -79,9 +66,7 @@ install_deps() {
         libasound2-plugins \
         libsndfile1 curl ca-certificates rsync \
         dfu-util \
-        libwebrtc-audio-processing-dev \
-        meson ninja-build \
-        nginx-light openssl \
+        nginx-light \
         dnsmasq-base \
         rustc cargo
     # dnsmasq-base is the DHCP server BINARY only — NOT the full `dnsmasq`
@@ -91,10 +76,6 @@ install_deps() {
     # rustc + cargo are required to build the Rust audio daemons (rust/jasper-fanin/,
     # rust/jasper-outputd/). Trixie ships rustc 1.85; the effective floor is 1.82
     # (jasper-daemon, jasper-tts-protocol).
-    # meson + ninja-build are installed ahead of time for the optional
-    # enhanced-AEC root oneshot. A normal deploy builds only the quick v1
-    # binding; an explicit Advanced → Software action compiles v2 later in a
-    # contained background job.
     # libasound2-plugins is REQUIRED for the rate_converter line in
     # deploy/alsa/asoundrc.jasper. Without it ALSA silently falls back
     # to the linear resampler which loses ~12 dB of 4-8 kHz content
@@ -112,7 +93,7 @@ install_streambox_deps() {
         libasound2-dev libasound2 portaudio19-dev \
         libasound2-plugins libsndfile1 \
         curl ca-certificates rsync \
-        nginx-light openssl \
+        nginx-light \
         dnsmasq-base \
         snapclient snapserver
 

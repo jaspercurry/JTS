@@ -7,30 +7,20 @@ from __future__ import annotations
 import re
 from typing import Any, Collection, Mapping
 
-from jasper.audio_routes.camilla_emit import emit_gain_filter
-from jasper.platform.speaker_layout import cardioid_cabinet_channels, measurement_target_id
+from jasper.camilla.emit import emit_gain_filter
+from jasper.output.speaker_layout import CardioidCabinet, cardioid_cabinets, measurement_target_id
 
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from ..rear_calibration import RearCalibrationError, compile_rear_stage, read_rear_calibration
+from ..rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError, compile_rear_stages, read_rear_calibration
 from ..camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
 from .topology import _output_count
 
 
-def _rear_stage_channels(preset: ActiveSpeakerPreset) -> tuple[int, int, int] | None:
-    """``(front woofer, rear woofer, tweeter)`` of the one cabinet a rear
-    calibration document describes, or ``None`` when this preset is not one.
-
-    ADR-0318: one document, one mono cabinet of exactly three declared outputs.
-    """
-    outputs = preset.channel_map.outputs
-    if (
-        preset.channel_map.layout != "mono"
-        or preset.local_subwoofer is not None
-        or len(outputs) != 3
-    ):
-        return None
-    return cardioid_cabinet_channels(
-        (output.driver_role, output.output_variant, output.index) for output in outputs
+def _rear_stage_channels(preset: ActiveSpeakerPreset) -> dict[str, CardioidCabinet]:
+    """Each side's cabinet, or ``{}`` when this preset is not a cardioid speaker (ADR-0481)."""
+    return cardioid_cabinets(
+        (output.side, output.driver_role, output.output_variant, output.index)
+        for output in preset.channel_map.outputs
     )
 
 
@@ -42,30 +32,23 @@ def _validated_rear_calibration(
     try:
         return read_rear_calibration(document, sample_rate=sample_rate)
     except RearCalibrationError as exc:
-        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}") from exc
+        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code=REAR_CALIBRATION_INVALID) from exc
 
 
 def _rear_calibration_graph(
     base: dict[str, Any], preset: ActiveSpeakerPreset, document: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Splice the compiled cardioid stage in after the split, before every role chain."""
-    channels = _rear_stage_channels(preset)
-    if channels is None:
+    """Splice each side's cardioid stage in after the split, before every role chain."""
+    cabinets = _rear_stage_channels(preset)
+    if not cabinets:
         raise ActiveSpeakerConfigError(
-            "rear calibration requires a mono cabinet of one front woofer, "
+            "rear calibration requires every side to be a cabinet of one front woofer, "
             "one rear woofer and one tweeter"
         )
-    front_channel, rear_channel, tweeter_channel = channels
     try:
-        stage = compile_rear_stage(
-            document,
-            front_channel=front_channel,
-            rear_channel=rear_channel,
-            tweeter_channel=tweeter_channel,
-            channel_count=_output_count(preset),
-        )
+        stage = compile_rear_stages(document, cabinets.values(), channel_count=_output_count(preset))
     except RearCalibrationError as exc:
-        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}") from exc
+        raise ActiveSpeakerConfigError(f"rear calibration is invalid: {exc}", code=REAR_CALIBRATION_INVALID) from exc
     for section, additions in (("filters", stage["filters"]), ("mixers", stage["mixers"])):
         if set(base[section]) & set(additions):
             raise ActiveSpeakerConfigError("rear calibration conflicts with the static speaker tune")
@@ -88,7 +71,7 @@ def _mute_unfitted_rear_outputs(
     excited_target_ids: Collection[str] = (),
 ) -> str:
     # Remove when the typed branch-transfer section owns rear protection and
-    # routing/polarity qualification (issue #5161). Model seeds are not a tune.
+    # routing/polarity qualification (issue #5161). A tune with no rear document has no rear stage (ADR-0483).
     #
     # ``excited_target_ids`` names the physical targets a measurement take
     # drives on their own program channel: muting one would record silence

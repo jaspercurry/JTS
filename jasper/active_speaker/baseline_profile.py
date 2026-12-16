@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
-from jasper.dsp_control.dsp_apply import same_config_file
-from jasper.audio_routes.output_topology import canonical_fingerprint as _fingerprint
+from jasper.camilla.apply import same_config_file
+from jasper.output.topology import canonical_fingerprint as _fingerprint
 
 from .measurement_programs import PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER
 from .state_paths import baseline_profile_state_path
@@ -106,16 +106,10 @@ def _frozen_applied_profile(
         "source": dict(applied.get("source") or {}),
         "config": dict(applied.get("config") or {}),
         "corrections": dict(applied.get("corrections") or {}),
-        "corrections_source": dict(applied.get("corrections_source") or {}),
         **({"timing": applied["timing"]} if "timing" in applied else {}),
-        "gain_provenance": dict(applied.get("gain_provenance") or {}),
-        "corrections_provenance": dict(applied.get("corrections_provenance") or {}),
         "level_match": dict(applied.get("level_match") or {}),
         "linearization": dict(applied.get("linearization") or {}),
-        "linearization_outcome": str(applied.get("linearization_outcome") or ""),
-        "trim_decision": dict(applied.get("trim_decision") or {}),
         "blend_correction": list(applied.get("blend_correction") or []),
-        "room_correction": dict(applied.get("room_correction") or {}),
         "tuning_owner": str(applied.get("tuning_owner") or ""),
         # Quality state belongs to the immutable applied anchor too.  Dropping
         # it here lets an older sensitivity-only profile masquerade as a
@@ -128,11 +122,11 @@ def _frozen_applied_profile(
 def profile_blend_correction(
     profile: Mapping[str, Any] | None,
 ) -> tuple[Any, ...] | None:
-    """Read the snapshot first, then the legacy top-level blend correction.
+    """The snapshot's blend correction.
 
     None means unknown; () means no correction. Never turn unknown into zero:
     that can double-count correction already present in the measured graph.
-    Preserve every entry for blend_filters_from_mapping to validate.
+    Preserve every entry: the emitter validates them.
     """
 
     if not isinstance(profile, Mapping):
@@ -141,8 +135,6 @@ def profile_blend_correction(
     raw = (
         snapshot.get("blend_correction") if isinstance(snapshot, Mapping) else None
     )
-    if raw is None:
-        raw = profile.get("blend_correction")
     if raw is None:
         return ()
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, Mapping)):
@@ -158,8 +150,6 @@ def profile_linearization(profile: Mapping[str, Any] | None) -> Mapping[str, Any
     linearization = (
         snapshot.get("linearization") if isinstance(snapshot, Mapping) else None
     )
-    if not isinstance(linearization, Mapping):
-        linearization = profile.get("linearization")
     return linearization if isinstance(linearization, Mapping) else {}
 
 
@@ -167,8 +157,7 @@ def applied_layers(profile: Mapping[str, Any] | None) -> dict[str, bool]:
     profile = profile or {}
     snapshot = profile.get("recomposition_snapshot") or {}
     return {row.purpose: bool(profile_linearization(profile) if row.purpose == PURPOSE_SPEAKER else
-                              snapshot.get(row.candidate_fields[0].name,
-                                           profile.get(row.candidate_fields[0].name) if row.profile_fallback else None))
+                              snapshot.get(row.candidate_fields[0].name))
             for row in PROGRAM_DOCUMENT_ORDER}
 
 
@@ -186,8 +175,6 @@ def profile_driver_corrections(profile: Mapping[str, Any] | None) -> Mapping[str
     corrections = (
         snapshot.get("corrections") if isinstance(snapshot, Mapping) else None
     )
-    if not isinstance(corrections, Mapping):
-        corrections = profile.get("corrections")
     if not isinstance(corrections, Mapping):
         return {}
     if any(
@@ -211,6 +198,17 @@ def load_applied_baseline_profile_state(
 ) -> dict[str, Any] | None:
     """Read the applied Layer-A SSOT, even while a new candidate is staged."""
     return _frozen_applied_profile(load_baseline_profile_state(path))
+
+
+#: An undo found no ``previous`` in the applied record: nothing was applied before this tune.
+REASON_NO_PREVIOUS_TUNE = "no_previous_tune"
+
+
+def applied_previous(saved: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """The tune applied before the applied one, as the record's ``previous`` holds it: ``tune``, ``at``,
+    ``graph`` (its config's sha256) and, when it played with timing, ``timing``; else None."""
+    previous = (applied_profile_anchor(saved) or {}).get("previous")
+    return previous if isinstance(previous, Mapping) and previous.get("tune") else None
 
 
 #: :func:`applied_profile_displacement`'s answers. ``""`` is the fourth and it

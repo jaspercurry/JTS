@@ -18,11 +18,11 @@ import json
 import time
 from typing import Any
 
-from . import wire
 from .status_socket import (
     FANIN_STATUS_SOCKET,
     MUX_CONTROL_SOCKET_PATH,
     STATUS_MAX_BYTES,
+    read_status_socket_or_none,
 )
 
 # Seconds. voice_daemon creates its control socket last during startup (~2s
@@ -153,26 +153,6 @@ async def local_status_json(
     max_bytes: int = STATUS_MAX_BYTES,
 ) -> dict | None:
     """Read STATUS JSON to EOF within one deadline; return None on failure."""
-    try:
-        async with asyncio.timeout(timeout):
-            reader, writer = await asyncio.open_unix_connection(socket_path)
-            try:
-                writer.write(wire.encode(wire.STATUS))
-                await writer.drain()
-                chunks: list[bytes] = []
-                total = 0
-                while chunk := await reader.read(65_536):
-                    total += len(chunk)
-                    if total > max_bytes:
-                        return None
-                    chunks.append(chunk)
-            finally:
-                # Transport teardown must not extend the deadline or consume cancellation.
-                try:
-                    writer.close()
-                except (OSError, RuntimeError):
-                    pass
-        payload = json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
-    except (TimeoutError, OSError, json.JSONDecodeError):
-        return None
-    return payload if isinstance(payload, dict) else None
+    return await asyncio.to_thread(
+        read_status_socket_or_none, socket_path, timeout=timeout, max_bytes=max_bytes,
+    )

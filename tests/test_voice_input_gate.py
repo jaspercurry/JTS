@@ -12,23 +12,23 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.accessories.mic_env import DEFAULT_ACCESSORY_MIC_ENV_FILE
-from jasper.runtime.mic_capture import InputDeviceUnavailable
+from jasper.voice.mic_capture import InputDeviceUnavailable
 from jasper.platform.env_load import ENV_FILES
-from jasper.audio_control.mic_presence import (
+from jasper.voice.mic_presence import (
     MIC_ABSENT_NO_LOCAL_OR_ACCESSORY,
 )
-from jasper.voice.input_presence import (
+from jasper.mics.input_presence import (
     DEFAULT_VOICE_INPUT_ABSENT_MARKER,
     voice_input_absent_marker_path,
     voice_parked_no_mic,
 )
-from jasper.cues.registry import (
+from jasper.voice.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
     VOICE_NOT_SET_UP_CUE_SLUG,
 )
-from jasper.config import VoiceConfigError, VoiceProviderNotConfigured
-from jasper.service_state.vad import SpeechVADSetupError
-from jasper.voice_daemon import (
+from jasper.voice.config import VoiceConfigError, VoiceProviderNotConfigured
+from jasper.voice.vad import SpeechVADSetupError
+from jasper.voice.wake_loop import (
     VOICE_MIC_UNAVAILABLE_EXIT,
     VOICE_PROVIDER_NOT_CONFIGURED_EXIT,
     VOICE_STARTUP_CONFIG_ERROR_EXIT,
@@ -45,7 +45,6 @@ def _unit_text() -> str:
 
 
 def _directive_values(text: str, key: str) -> list[str]:
-    """Tokens of the last `key=` line in a unit file (systemd: last wins)."""
     vals: list[str] = []
     for line in text.splitlines():
         line = line.strip()
@@ -71,18 +70,6 @@ def test_voice_service_starts_udp_mic_producer_softly() -> None:
     """The default/reconciler-managed mic is udp:9876, produced by
     jasper-aec-bridge. If voice starts while the bridge is inactive, the UDP
     capture socket binds but receives no frames, and voice watchdog-restarts.
-
-    The want is still SOFT — bridge restarts must not cascade-stop an
-    otherwise healthy voice daemon — but it is no longer static. `Wants=`
-    starts a unit even when it is disabled, so a static one re-pulls the whole
-    AEC stack onto a box whose mic never touches it: a streambox answering
-    through a paired Bluetooth remote reads the accessory path (udp:9892)
-    instead. jasper-aec-reconcile already decides whether the bridge runs, so
-    it writes and removes the want beside those same calls; that half is
-    pinned by test_voice_wants_the_bridge_only_while_the_bridge_carries_the_mic
-    in tests/test_aec_reconcile.py.
-
-    After= stays in the unit: pure ordering, free when the bridge is absent.
     """
     text = _unit_text()
     after = _directive_values(text, "After")
@@ -98,10 +85,7 @@ def test_voice_service_starts_udp_mic_producer_softly() -> None:
 def test_voice_service_parks_on_mic_unavailable_exit() -> None:
     """The mic-unavailable code must park cleanly (never consume the reboot
     budget) — checked against the live Python constant, not a hardcoded
-    literal. The exact "66 78" SuccessExitStatus/RestartPreventExitStatus
-    set (66 is this constant; 78 is the provider-unset code) is pinned, with
-    the rest of the restart ladder, by tests/test_systemd_hardening.py's
-    RESTART_POLICY table (R22, #4416)."""
+    literal."""
     text = _unit_text()
     success = _directive_values(text, "SuccessExitStatus")
     prevent = _directive_values(text, "RestartPreventExitStatus")
@@ -143,7 +127,7 @@ LOCAL_MIC_PRESENT_KEY = "JASPER_LOCAL_MIC_PRESENT"
 
 
 def _config_with(monkeypatch, **env) -> object:
-    from jasper.config import Config
+    from jasper.voice.config import Config
 
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
@@ -177,9 +161,6 @@ def test_absent_key_reads_as_unresolved(monkeypatch) -> None:
 def test_published_verdict_reaches_the_leg_planner(monkeypatch) -> None:
     """End to end across the key name: the value the reconciler publishes is
     the value that drops the primary wake leg.
-
-    Renaming the key on either side breaks this even though both sides would
-    still be internally consistent — which is the drift this pins.
     """
     from jasper.voice.wake_detect import configured_wake_legs
 
@@ -246,13 +227,12 @@ def _parking_daemon(
     connect_error: BaseException | None = None,
     cue_result: bool | BaseException = True,
 ):
-    """main() whose run() raises `exc` and whose cue path is spied on."""
     from jasper.voice import daemon_main
 
     async def _boom() -> None:
         raise exc
 
-    from jasper.cues import park as cue_park
+    from jasper.voice.cues import park as cue_park
 
     spy = _ParkCues(cue_result)
     monkeypatch.setattr(daemon_main, "run", _boom)
@@ -297,7 +277,7 @@ def test_boot_parks_keep_their_exit_code_and_cue_policy(
 ) -> None:
     daemon_main, spy = _parking_daemon(exc, monkeypatch)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -330,7 +310,7 @@ def test_a_park_cue_that_cannot_play_still_parks_with_the_same_code(
         connect_error=connect_error,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -352,7 +332,7 @@ def test_a_park_cue_interrupted_still_parks_with_the_same_code(
         cue_result=KeyboardInterrupt(),
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 
@@ -374,7 +354,7 @@ def test_a_park_cue_with_no_cached_asset_is_named_play_failed(
         cue_result=False,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         with pytest.raises(SystemExit) as raised:
             daemon_main.main()
 

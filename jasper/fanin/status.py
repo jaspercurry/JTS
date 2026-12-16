@@ -2,27 +2,21 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pi-side helpers for interpreting jasper-fanin's ``STATUS`` JSON.
+"""Pi-side field contracts for jasper-fanin's ``STATUS`` JSON, kept once for
+every reader.
 
-The Rust jasper-fanin daemon answers ``STATUS\\n`` on its control socket with a
-JSON snapshot (per-input lanes, output transport, watchdog metrics). Several
-Pi-side surfaces need to interpret that snapshot — jasper-control's ``/state``
-aggregator, the route-latency harness, the mux source arbiter, jasper-doctor —
-so the load-bearing field contracts live here, once, rather than as a copy of a
-magic string in each caller.
-
-Import-light on purpose (no heavy deps) so any surface can use it, including the
-socket-activated wizard process and CI without hardware.
+Import-light, so the socket-activated wizard and CI without hardware can use
+it.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
-from jasper.platform.status_socket import (
-    FANIN_STATUS_SOCKET,
-    read_status_socket_or_none,
-)
+from jasper.platform.status_socket import FANIN_STATUS_SOCKET, read_status_socket_or_none
+
+if TYPE_CHECKING:
+    from jasper.platform.status_types import FaninInput, FaninStatus
 
 
 # The STATUS input-lane ``source`` value on the USB DIRECT lane. The vocabulary
@@ -68,7 +62,7 @@ def _as_int(raw: Any) -> int:
 
 
 def extract_direct_sample(
-    fanin_status: dict[str, Any] | None,
+    fanin_status: FaninStatus | None,
 ) -> DirectHealthSample | None:
     """Return the USB DIRECT lane's health projection, or ``None``.
 
@@ -97,20 +91,19 @@ def read_fanin_status(
     *,
     timeout_sec: float = 1.0,
     max_bytes: int = 64 * 1024,
-) -> dict[str, Any] | None:
+) -> FaninStatus | None:
     if timeout_sec <= 0 or max_bytes <= 0:
         return None
-    return read_status_socket_or_none(
+    return cast("FaninStatus | None", read_status_socket_or_none(
         socket_path,
         timeout=timeout_sec,
         max_bytes=max_bytes,
-        event="fanin.status_unavailable",
-    )
+    ))
 
 
 def fanin_inputs_by_label(
-    fanin_status: dict[str, Any] | None,
-) -> dict[str, dict[str, Any]]:
+    fanin_status: FaninStatus | None,
+) -> dict[str, FaninInput]:
     """Project a raw fan-in STATUS's ``inputs`` list into ``{label: lane}``.
 
     Fail-soft to ``{}`` — a missing / malformed STATUS, an absent ``inputs``,
@@ -135,8 +128,8 @@ def fanin_inputs_by_label(
 
 
 def fanin_usbsink_input(
-    fanin_status: dict[str, Any] | None,
-) -> dict[str, Any] | None:
+    fanin_status: FaninStatus | None,
+) -> FaninInput | None:
     """Return fan-in's identity-bound USB input entry, if present.
 
     Input order is not stable and other lanes may also use ``source=direct`` in
@@ -148,7 +141,7 @@ def fanin_usbsink_input(
     return fanin_inputs_by_label(fanin_status).get(USBSINK_INPUT_LABEL)
 
 
-def fanin_usbsink_lane_is_direct(fanin_status: dict[str, Any] | None) -> bool:
+def fanin_usbsink_lane_is_direct(fanin_status: FaninStatus | None) -> bool:
     """True when fan-in's ``usbsink`` input lane is in DIRECT capture mode.
 
     Fan-in DIRECT-captures the UAC2 gadget when ``source=="direct"``.  That

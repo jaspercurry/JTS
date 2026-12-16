@@ -190,7 +190,7 @@ def lenient_json_fingerprint(value: Any) -> str:
     """SHA-256 hex of ``value`` under the older, lenient encoding: sorted keys
     and no whitespace, but ``default=str`` stringifies any non-JSON value and
     NaN or infinity passes through, so a ``Path`` hashes like its string and a
-    tuple like a list. Topology, baseline, measurement and wake-corpus
+    tuple like a list. Topology, baseline and measurement
     fingerprints on disk were minted with it, so its bytes must never change;
     a new identity uses :func:`json_fingerprint`."""
     raw = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)

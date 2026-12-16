@@ -9,15 +9,15 @@ from typing import Any, Collection, Mapping, Sequence
 
 import yaml as yaml_lib
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CAPTURE_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_SAMPLE_RATE,
     resolve_enable_rate_adjust,
 )
 from jasper.platform.biquad import SHELF_Q, SHELF_Q_EMIT_DECIMALS, FilterSpec, PeqFilter
-from jasper.audio_routes.camilla_emit import emit_devices_block
-from jasper.dsp_control.fanin_coupling import DEFAULT_PLAYBACK_FORMAT
+from jasper.camilla.emit import emit_devices_block
+from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 
 from ..camilla_names import blend_correction_name, room_peq_name
 from ..graph_safety import view_from_yaml_dict
@@ -107,10 +107,10 @@ def emit_active_speaker_baseline_config(
       shape correction, flat rather than per-role because it describes the SUM;
       see ``_emit_baseline_pipeline`` for what that placement buys.
 
-    ``rear_calibration`` is the ``jts_rear_calibration`` electrical document for
-    this cabinet. Present, it compiles to the cardioid stage spliced straight
-    after the split mixer, upstream of every role chain, and the rear output
-    plays; absent, the rear output stays terminally muted.
+    ``rear_calibration`` is the speaker's one rear document; it drives every
+    side's cabinet (ADR-0481). Present, it compiles to the cardioid stage spliced
+    straight after the split mixer, upstream of every role chain, and the rear
+    outputs play; absent, they stay terminally muted.
 
     ``linearization`` (Layer 1a) is the per-driver stage the fit engine designs,
     in the REDUCED shape ``{role: [{biquad_type, freq, q, gain}, ...]}``. Each
@@ -128,8 +128,8 @@ def emit_active_speaker_baseline_config(
     preset.validate()
     # L0 emit gate (fail-closed), BEFORE any YAML is built: this is the graph
     # the routine apply transaction ships to a household, so a crossover below
-    # the tweeter's declared protection floor is refused here rather than left
-    # for the startup-load gate to catch on the next boot.
+    # the tweeter's declared protection floor is refused here, before any
+    # YAML exists.
     _assert_tweeter_crossover_honours_declared_floor(preset)
     linearization = linearization or {}
     playback_device = _yaml_string(playback_device, "playback_device")

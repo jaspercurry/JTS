@@ -39,15 +39,7 @@ def test_configured_path_matches_legacy_through_analyzer_and_fitter(
     monkeypatch,
     identity_protection,
 ):
-    """One shared H makes neutral M*C/P and legacy H*C equivalent end to end.
-
-    The plants are NON-ZERO across the whole rfft grid, including outside each
-    role's swept band: the fixture's first shape zeroed them at exactly the band
-    edges, which made every out-of-band composition choice invisible — and that
-    is where a spectrum spliced at the driven-band edge steps by tens of dB.
-    ``identity_protection`` is §4.2's required ``P == C_configured`` subcase on
-    the tweeter, with the woofer keeping a role-specific ``P`` (the JTS3 shape).
-    """
+    """One shared H makes neutral M*C/P and legacy H*C equivalent end to end."""
     configured = {
         "woofer": (CrossoverSection(FC_HZ, 4, False),),
         "tweeter": (CrossoverSection(FC_HZ, 4, True),),

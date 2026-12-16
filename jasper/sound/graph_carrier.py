@@ -24,9 +24,8 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
-from jasper.audio_control.audio_runtime_plan import apply_capture_precedence
-from jasper.service_state.audio_runtime_settings import EmitSoundConfigKwargs
-from jasper.multiroom.snapfifo import SNAPFIFO
+from jasper.route.plan import apply_capture_precedence
+from jasper.route.settings import EmitSoundConfigKwargs
 from jasper.sound.camilla_yaml import (
     FLAT_GRAPH_WIDTH,
     FlatChannelPlan,
@@ -45,7 +44,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SOUND_SOURCE_LINE = "# Source: jasper.sound.camilla_yaml.emit_sound_config"
-_CURRENT_SOUND_CONFIG = "sound_current.yml"
 
 
 class CarrierCannotHostEq(RuntimeError):
@@ -153,7 +151,7 @@ class _StereoHostCarrier:
         # (member_kwargs=None -> member_camilla_kwargs() disk read); the
         # bonded-leader bake passes its already-resolved cfg kwargs explicitly.
         if member_kwargs is None:
-            from jasper.multiroom.member_config import member_camilla_kwargs
+            from jasper.grouping.member_config import member_camilla_kwargs
 
             member_kwargs = member_camilla_kwargs()
         return member_kwargs
@@ -451,7 +449,7 @@ def _bonded_active_member() -> bool:
     Lazy import keeps grouping state out of the socket-activated wizard's base
     path; ``is_active_member`` is a pure read of the fresh grouping config.
     """
-    from jasper.multiroom.config import is_active_member, load_config
+    from jasper.grouping.config import is_active_member, load_config
 
     return is_active_member(load_config())
 
@@ -503,40 +501,6 @@ def _classify_loaded_config(current_path: str | Path) -> dict | None:
     except OSError:
         return None
     return classify_camilla_config_text(text)
-
-
-def _loaded_config_is_program_bake_pipe(current_path: str | Path) -> bool:
-    from jasper.dsp_control.camilla_config_contract import (
-        devices_playback_is_pipe,
-        read_camilla_devices_config,
-    )
-    devices = read_camilla_devices_config(current_path) or {}
-    return devices_playback_is_pipe(devices, SNAPFIFO)
-
-
-def _loaded_config_is_stale_program_bake_pipe(current_path: str | Path) -> bool:
-    """True for the one-time recovery shape left by the old program-bake reemit.
-
-    PR #1009 briefly produced ``sound_current.yml`` with the generic sound
-    source marker even though the graph still wrote to the active leader's
-    SnapFIFO program lane. The fallback is intentionally narrower than
-    "any JTS pipe config": ordinary passive grouping leaders also write to
-    SnapFIFO and must not be reclassified or re-stamped as active program bakes.
-    """
-    if Path(current_path).name != _CURRENT_SOUND_CONFIG:
-        return False
-    from jasper.sound.flat_verifier import flat_program_graph_blocked_reason  # lazy: keep topology off the base emitter path
-    from jasper.audio_routes.output_topology import OutputTopologyError  # lazy: keep topology off the base emitter path
-    from jasper.audio_routes.output_topology_store import load_output_topology_strict  # lazy: keep topology off the base emitter path
-
-    try:
-        topology = load_output_topology_strict()
-    except OutputTopologyError:
-        return False
-    return (
-        _loaded_config_is_program_bake_pipe(current_path)
-        and flat_program_graph_blocked_reason(topology) is not None
-    )
 
 
 def _restamp_program_bake_source(yaml: str) -> str:
@@ -592,14 +556,17 @@ def carrier_for_loaded_config(current_path, *, config_dir):
             return _ParkedCarrier(current_path)
         if summary.get("classification") == CAMILLA_CLASS_PROGRAM_BAKE:
             return _ProgramBakeCarrier(current_path)
-        if (
-            summary.get("classification") == "jts_generated_stereo"
-            and _loaded_config_is_stale_program_bake_pipe(current_path)
-        ):
-            return _ProgramBakeCarrier(current_path)
     if is_jts_generated_config(current_path, config_dir=config_dir):
         return _SoundOrCorrectionCarrier(current_path)
     return _UnknownCarrier(current_path)
+
+
+def loaded_config_carries_sound_profile(current_path, *, config_dir) -> bool:
+    """True when the loaded graph is one the sound reconcile writes the saved profile into."""
+    carrier = carrier_for_loaded_config(current_path, config_dir=config_dir)
+    if isinstance(carrier, _ActiveGraphCarrier):
+        return carrier.can_host_eq
+    return isinstance(carrier, _SoundOrCorrectionCarrier)
 
 
 def eq_block_for_loaded_config(*, current_path, config_dir) -> CarrierCannotHostEq | None:

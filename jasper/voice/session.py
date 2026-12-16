@@ -19,10 +19,10 @@ from typing import (
 )
 
 from jasper.platform.log_event import log_event
-from ..tools import ToolRegistry
+from ..tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
-    from jasper.service_state.usage import BillableActivityMeter
+    from jasper.voice.usage import BillableActivityMeter
 
 
 class ConnectionState(Enum):
@@ -100,7 +100,7 @@ class Interruptible(Protocol):
 
     Capability-based, never provider-name-based: each catalog provider
     declares a `catalog.InterruptReconcile` kind, and a provider that
-    stops on the user's own voice (`LiveTurn.owns_interruption`)
+    stops on the user's own voice (`LiveTurn.continuous_input`)
     implements NEITHER member — the host skips the reconcile at its own
     boundary instead of calling two no-ops. Gemini interrupts generation
     through manual activity but has no API for trimming history to JTS
@@ -188,16 +188,13 @@ class LiveTurn(ProviderTurn, Protocol):
     this object through follow-ups.
     """
 
-    # True when the provider stops generating on the user's own voice, so
-    # the host must never issue its own barge-in flush for this turn: the
-    # local detector scores the assistant's echo as well as the user, and
-    # flushing the fan-in lane on that chops the reply mid-word. The host
-    # still forwards mic audio. Such a turn is deliberately not `Interruptible`.
-    owns_interruption: bool
     # True when the adapter streams the microphone for the whole
-    # conversation instead of one endpointed utterance per turn. Must
-    # agree with the provider's `catalog.ProviderCatalogEntry` field of
-    # the same name.
+    # conversation, and the provider stops generating on the user's own
+    # voice. The local detector scores the assistant's echo as well as the
+    # user, so the host never flushes on that alone: it arms and measures a
+    # talk-over and cuts nothing (ADR-0456). Such a turn is deliberately not
+    # `Interruptible`. Must agree with the provider's
+    # `catalog.ProviderCatalogEntry` field of the same name.
     continuous_input: bool
     # Acknowledged backend work gets a bounded wait beyond the idle window.
     backend_pending: bool
@@ -259,13 +256,19 @@ class LiveTurn(ProviderTurn, Protocol):
         gaps that look like idleness."""
         ...
 
-    def request_local_interrupt(self) -> None:
+    def request_local_interrupt(
+        self, on_settled: Callable[..., None] | None = None,
+    ) -> None:
         """Locally signal a user barge-in WITHOUT telling the provider.
 
         Resolves `wait_for_interrupt` so the playback path flushes local
         TTS immediately. This is the provider-agnostic detection + flush
         spine: it deliberately does NOT truncate or cancel the provider's
-        in-flight response — `Interruptible` owns that."""
+        in-flight response — `Interruptible` owns that.
+
+        A `continuous_input` turn only arms and measures here: it reports
+        through `on_settled` whether its own output agreed, and cuts
+        nothing. See ADR-0456."""
         ...
 
     async def wait_for_interrupt(self) -> None:

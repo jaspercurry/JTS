@@ -41,7 +41,7 @@ Two things stood in the way:
    - It adds a horizontal angle. On a symmetric baffle, ±20° mirror each other.
    - `baseline_full` already measures 30°. The arm's reach does not decide it: the ±10° vertical
      spots already make `baseline_express` a hand walk, since the arm cannot tilt.
-   - [Research 07](../research/2026-07-29-attribution/07-reanalysis-position-variance.md) names no
+   - Research 07 (`docs/research/2026-07-29-attribution/07-reanalysis-position-variance.md`, deleted from HEAD; see tag archive/docs-historical-research-2026-12-09) names no
      angle. §3 asks for a feature at least 2 dB deep at 60% of the positions or more, and §6 for
      about six deep positions.
 3. **A spot counts once.** The fit's design cloud keeps the newest kept MEASURE take at each

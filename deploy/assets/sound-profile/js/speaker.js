@@ -96,9 +96,9 @@ function layoutCard() {
   const choices = layout.choices;
   const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: JSON.stringify(layout.topology, null, 2), 'aria-label': 'Custom output layout' });
   return section('1. Speaker layout', view.stage === 'layout',
-    field('Crossover', choices.crossover, value => changeLayout('crossover', value), { options: [
-      { value: 'passive', label: 'Passive — crossover inside the speaker' },
-      { value: 'active', label: 'Active — one amplifier channel per driver' }] }),
+    field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
+      { value: 'passive', label: 'Normal speaker — a finished speaker, passive or powered. JTS sends it the whole signal.' },
+      { value: 'active', label: 'Active speaker — JTS is the crossover. One amplifier channel for each driver.' }] }),
     choices.crossover === 'active' && field('Amplifier channels per speaker', choices.channels,
       value => changeLayout('channels', Number(value)), { options: [
         { value: 2, label: 'Two' }, { value: 3, label: 'Three' }] }),
@@ -170,8 +170,6 @@ function detailsCard() {
   const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
     detailsIssues() && issueLines(),
     view.draft.targets.map(driverCard),
-    view.layout.choices.cardioid && field('Front-to-rear woofer spacing (mm)', manual.rear_woofer_spacing_mm,
-      value => edit(manual, 'rear_woofer_spacing_mm', value), { type: 'number' }),
     field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
     button('Save details', () => run(() => postJSON('./setup/details', { operator_inputs: inputs, manual_settings: manual, driver_styles: driverStyles }), 'Details saved.'), true));
   card.id = 'driver-safety-issues';
@@ -217,7 +215,7 @@ function baseSummary() {
     view.base_preview.crossovers.map(c => h('p', {},
       `${(c.between_roles || []).join(' / ')}: ${c.proposed_frequency_hz ?? '—'} Hz`)),
     view.base_preview.trims.map(trim => h('p', {}, `${trim.role}: ${trim.gain_db} dB · ${trim.source}`)),
-    view.base_preview.rear_muted && h('p.form-hint', {}, 'Rear output stays muted until cardioid tuning is applied.'));
+    view.base_preview.rear_muted && h('p.form-hint', {}, 'Rear stays muted until cardioid tuning is applied.'));
 }
 
 function advancedSettings() {
@@ -237,21 +235,23 @@ function startingCard() {
     ['apply', 'tune'].includes(view.stage) && baseSummary(),
     !detailsIssues() && issueLines(),
     advancedSettings(),
-    ['apply', 'tune'].includes(view.stage) && button('Save to speaker', async () => {
-      // setup/apply rebuilds the declared base without its measured layers (#5925).
-      if (view.stage === 'tune' && !await jtsConfirm('This removes all corrections that came from your measurements. The speaker then uses the starting values on this page.',
-        { title: 'Save to speaker?', confirmLabel: 'Save to speaker', danger: true })) return;
-      return run(async () => {
-        const response = await postJSON('./setup/apply', {});
-        if (response.result?.status !== 'applied') {
-          if (response.setup) adopt(response.setup);
-          const issue = response.result?.issues?.[0];
-          throw new Error(issue ? `${issue.message} (${issue.code})` :
-            'The configuration could not be applied. Check the details and try again.');
-        }
-        return response;
-      }, 'Base setup is active.');
-    }, true));
+    ['apply', 'tune'].includes(view.stage) && button('Save to speaker', saveToSpeaker, true));
+}
+
+async function saveToSpeaker() {
+  // setup/apply rebuilds the declared base without its measured layers (#5925).
+  if (view.stage === 'tune' && !await jtsConfirm('This removes all corrections that came from your measurements. The speaker then uses the starting values on this page.',
+    { title: 'Save to speaker?', confirmLabel: 'Save to speaker', danger: true })) return;
+  return run(async () => {
+    const response = await postJSON('./setup/apply', {});
+    if (response.result?.status !== 'applied') {
+      if (response.setup) adopt(response.setup);
+      const issue = response.result?.issues?.[0];
+      throw new Error(issue ? `${issue.message} (${issue.code})` :
+        'The configuration could not be applied. Check the details and try again.');
+    }
+    return response;
+  }, 'Base setup is active.');
 }
 
 function placementForm() {
@@ -264,21 +264,23 @@ function placementForm() {
 }
 
 function tuningCard() {
-  return section('4. Tuning', view.stage === 'tune', placementForm(),
+  return section(view.kind === 'normal' ? '2. Tuning' : '4. Tuning', view.stage === 'tune', placementForm(),
     h('div', {}, h('h3', {}, 'Tune with an AI assistant'),
       h('p', {}, 'Connect to this Pi from an AI coding assistant such as Claude or Codex. Copy a program’s prompt into that session. The assistant will guide you and provide a link to take measurements.')),
-    // The measurement page measures an active crossover: a passive speaker has no speaker program.
+    // The measurement page measures an active crossover: a normal speaker has no speaker program.
     // A button, not a link: `.disclosure__body a` (app.css) sets the text color of an anchor, so a primary anchor shows green on green.
     view.programs.some(program => program.id === 'speaker') && button('Take measurements', () => location.assign('crossover/'), true),
     view.programs.map(program =>
       h('div.speaker-program', {}, h('h3', {}, program.title), h('p', {}, program.description),
         program.applied && h('p.form-hint', {}, 'Correction applied'),
-        promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))));
+        promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))),
+    view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', saveToSpeaker));
 }
 
 function render() {
   root.replaceChildren(...[
-    h('p', {}, view.stage === 'tune' ? 'Speaker setup is active. Tuning is optional.' : 'Set up the speaker, load starting values, then save.'),
+    h('p', {}, view.kind === 'normal' ? 'This is a normal speaker. JTS needs no driver data for it. Tuning is optional.' :
+      view.stage === 'tune' ? 'Speaker setup is active. Tuning is optional.' : 'Set up the speaker, load starting values, then save.'),
     layoutCard(),
     view.draft.targets.length > 0 && detailsCard(),
     view.draft.targets.length > 0 && startingCard(),

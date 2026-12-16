@@ -16,8 +16,8 @@ pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 import jasper.active_speaker.applied_tune as applied_tune_mod
 import jasper.active_speaker.baseline_profile as baseline_mod
 import jasper.active_speaker.setup_status as setup_mod
-from jasper.audio_routes.output_topology import OutputTopology, OutputTopologyError
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.output.topology_store import save_output_topology
 from tests.active_speaker_fixtures import (
     mono_output_topology,
 )
@@ -94,13 +94,6 @@ def _subwoofer_topology() -> OutputTopology:
     return OutputTopology.from_mapping(raw)
 
 
-def _invalid_passive_topology() -> OutputTopology:
-    raw = _passive_topology().to_dict()
-    raw["topology_id"] = "invalid_passive_stereo"
-    raw["speaker_groups"][1]["channels"][0]["physical_output_index"] = 0
-    return OutputTopology.from_mapping(raw)
-
-
 def _save_topology(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, topology) -> Path:
     path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(path))
@@ -132,17 +125,7 @@ def _candidate(
 def test_active_config_path_from_statefile_reads_through_canonical_reader(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ticket 2.11: setup_status must delegate, not keep a second parser.
-
-    Before the fold, ``active_config_path_from_statefile`` held its own copy
-    of the ``JASPER_CAMILLA_STATEFILE`` env-var name, default statefile path,
-    and ``config_path:`` regex. This monkeypatches
-    ``read_camilla_statefile_config_path`` under the name ``setup_status``
-    imports it as, then asserts both the passed-through argument and the
-    passed-through return value -- pinning the delegation: a reintroduced
-    private parser would never call this patched name, so it would not
-    observe the fake return value and this test would fail.
-    """
+    """Ticket 2.11: setup_status must delegate, not keep a second parser."""
 
     calls: list[str | Path | None] = []
 
@@ -161,14 +144,7 @@ def test_active_config_path_from_statefile_reads_through_canonical_reader(
 def test_active_config_path_from_statefile_none_becomes_empty_string(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The canonical reader's ``None`` (not-found) folds to this wrapper's ``""``.
-
-    Preserves ``active_config_path_from_statefile``'s pre-fold ``str`` return
-    contract (empty-string sentinel, never ``None``) so its one caller inside
-    :func:`jasper.active_speaker.setup_status.read_active_speaker_setup_status`
-    (``if not config_path`` / ``config_path or ""`` / ``config_path or None``)
-    needed no change.
-    """
+    """The canonical reader's ``None`` (not-found) folds to this wrapper's ``""``."""
 
     monkeypatch.setattr(
         setup_mod, "read_camilla_statefile_config_path", lambda path=None: None
@@ -181,9 +157,7 @@ def test_state_says_when_the_staging_candidate_is_the_applied_one(
     tmp_path: Path, monkeypatch
 ) -> None:
     """The agreeing case: `matches_applied` is a real comparison, not a field
-    that is always False. Without it a reader still has to diff two
-    differently-shaped blocks to learn whether they are looking at one answer
-    or two."""
+    that is always False."""
     status = setup_mod.read_active_speaker_setup_status(
         active_config_path=str(tmp_path / "absent.yml"),
         baseline_state_path=tmp_path / "absent_baseline.json",
@@ -250,130 +224,7 @@ def test_commissioning_summary_idle_with_no_evidence() -> None:
         "phase": "idle",
         "applied_profile_fingerprint": None,
         "last_failure_code": None,
-        # #2412 Wave 4. `None` here is the derivation answering honestly, not a
-        # placeholder: this fixture's topology is a `SimpleNamespace` with only
-        # a `topology_id`, so no route resolves and there is no transport to
-        # name. The armed/unarmed polarities are pinned in
-        # `test_commissioning_summary_transport_*` below.
-        "transport": None,
     }
-
-
-@pytest.mark.parametrize(
-    "topology_factory, armed, expected",
-    [
-        # THE MARKER IS NO LONGER THE DISCRIMINATOR, and these four rows are
-        # what say so. Both polarities of the reconciler's real ACTIVE-endpoint
-        # marker are still driven, and both now answer `ring`: #2285 P2 deleted
-        # `resolve_output_layout` case 2's marker read, so a box that resolves
-        # the active outputd lane names the ring unconditionally.
-        (_active_topology, False, "ring"),
-        (_active_topology, True, "ring"),
-        # ROLEFULNESS IS NOT THE DISCRIMINATOR EITHER, and this pair keeps
-        # saying so: a passive box resolves the active outputd lane like any
-        # other. Only an unreadable topology or a route with no device reports
-        # null. A passive box is not a null case; these pins keep that sentence
-        # true.
-        (_passive_topology, False, "ring"),
-        (_passive_topology, True, "ring"),
-    ],
-    ids=["active_unarmed", "active_armed", "passive_unarmed", "passive_armed"],
-)
-def test_commissioning_summary_transport_follows_the_box(
-    monkeypatch, topology_factory, armed, expected
-) -> None:
-    """`/state` names the transport of the box it is asked about (#2412 Wave 4).
-
-    `curl /state | jq .` is this campaign's standing probe, and a commissioning
-    block that reported a device without its transport is the exact half-fact
-    that produced #2412.
-
-    **The production contract is SINGLE-TRANSPORT since #2285 P2** (post-seal
-    correction 9). Wave 4 shipped this field as marker-following — `alsa`
-    unarmed, `ring` armed — and P2's deletion of case 2's marker read made that
-    unreachable: `/state.transport` is `ring` or `null` on a production box, and
-    the `alsa` value survives only for a device string that is not the ring
-    (the explicit lab/CI override route, pinned at the derivation by
-    `test_commissioning_summary_transport_is_null_when_no_device_resolves`'s
-    neighbours in `test_fanin_coupling`). Both marker polarities are still
-    driven here precisely BECAUSE the answer no longer depends on them — a row
-    pair that agrees is the evidence for the deletion, not a redundant case.
-
-    NON-CONSTANCY lives on the ring/`null` axis now, and its rows are the two
-    dedicated siblings below — `test_state_reports_null_when_the_chooser_answers_no_device`
-    (the surface honours a no-device answer) and
-    `test_commissioning_summary_transport_is_null_on_an_unreadable_topology`.
-    They are NOT folded in as rows here: a null row cannot be driven from a
-    topology — every registered `DacProfile` declares an active outputd lane, so
-    `resolve_output_layout`'s no-device fall-through is unreachable by fixture
-    and both siblings must stub a collaborator to reach it. Duplicating that
-    stub as a fifth row would be a second owner of one fact. Verified by
-    mutation instead: a constant `return TRANSPORT_RING` in
-    `_commissioning_transport` is killed by this module.
-
-    Driven through the reconciler's real ACTIVE-endpoint marker rather than by
-    stubbing the answer, so this also pins that `/state` reads the SAME chooser
-    commissioning emits through: a `/state` that answered from its own
-    derivation could disagree with the journal about one box, which is the
-    second-source-of-truth failure the single helper exists to prevent.
-    """
-    monkeypatch.setattr(
-        "jasper.dsp_control.fanin_coupling.ring_active_endpoint_armed", lambda env=None: armed
-    )
-    result = setup_mod.commissioning_summary(
-        topology_factory(),
-        profile=None,
-        applied_profile=None,
-    )
-    assert result["transport"] == expected
-
-
-def test_state_reports_null_when_the_chooser_answers_no_device(monkeypatch) -> None:
-    """The SURFACE honours a no-device answer — the line between the two.
-
-    `_commissioning_transport` is one `try` and one `return`, and only the `try`
-    half is pinned elsewhere: the unreadable-topology test returns through the
-    `except` branch and never reaches the return. So the return line would be
-    unguarded, and a mutant that swallowed the null passed the entire affected
-    set. This is the case that kills it.
-
-    Stubs the COLLABORATOR'S CONTRACT (`resolve_active_playback_device` answering
-    no device) rather than building a lane-less topology: the rule under test is
-    "the surface honours a no-device answer", and a hand-built fixture would pin
-    the fixture instead. The real branch this stands in for is
-    `playback_route.resolve_output_layout`'s fall-through, which returns
-    `playback_device=None` for a profile with no active outputd lane — reachable,
-    not theoretical.
-    """
-    monkeypatch.setattr(
-        "jasper.active_speaker.playback_route.resolve_active_playback_device",
-        lambda topology, **kw: (None, "missing"),
-    )
-
-    result = setup_mod.commissioning_summary(
-        _active_topology(), profile=None, applied_profile=None
-    )
-
-    assert result["transport"] is None
-    # ...and the block still answers in full: a null transport is a reported
-    # value, not a truncated payload.
-    assert len(result) == 4
-
-
-def test_commissioning_summary_transport_is_null_on_an_unreadable_topology() -> None:
-    """An observability field must never be why `/state` stops answering.
-
-    `resolve_output_layout` walks `topology.hardware` unguarded, so a topology
-    object that cannot answer raises a class none of this module's sibling
-    derivations do. The block reports `null` and keeps its other three keys
-    rather than propagating.
-    """
-    result = setup_mod.commissioning_summary(
-        object(), profile=None, applied_profile=None
-    )
-    assert result["transport"] is None
-    assert result["phase"] == "idle"
-    assert len(result) == 4
 
 
 def test_commissioning_summary_proposal_ready_when_may_compile() -> None:

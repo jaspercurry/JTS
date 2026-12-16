@@ -2,23 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the transit setup wizard at /assistant/transit/.
-
-Risky bits exercised here:
-  1. State file lifecycle — geocode writes coords; save merges picks
-     across the BusTime key-validation path; clear wipes only the keys
-     this wizard owns.
-  2. Locked vs unlocked bus card — the user can only paste a key when
-     no key is set; once set, the stops picker renders.
-  3. HTTP handler end-to-end — geocode redirects with the resolved
-     display_name; save invokes restart_voice_daemon; advanced manual
-     lat/lon path bypasses Nominatim.
-
-Network calls (Nominatim, Photon, BusTime) are mocked via
-`monkeypatch` so the test suite stays hardware-free.
-`restart_voice_daemon` is monkeypatched to capture invocations
-without shelling out to systemctl.
-"""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -33,216 +16,25 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io, env_file
-from jasper.transit import geocode as geocode_mod
-from jasper.web import transit_page, transit_setup, weather_setup
-from tests._log_events import event_records, leaked_lines
-from jasper.web._common import RestartOutcome
+from jasper.tools.location_state import SavedLocation
+from jasper.web import transit_page, transit_setup
+from jasper.control.service_restart import RestartOutcome
+
+MIDTOWN = SavedLocation(40.758, -73.985, "Midtown")
+_MIDTOWN_WEATHER_ENV = {"JASPER_WEATHER_LAT": "40.758", "JASPER_WEATHER_LON": "-73.985"}
 
 
 # ---------- Pure helpers ---------------------------------------------------
 
 
-def test_owned_env_keys_includes_coords_and_provider_keys():
+def test_owned_env_keys_includes_provider_keys():
     keys = transit_setup._owned_env_keys()
-    assert transit_setup.LAT_ENV in keys
-    assert transit_setup.LON_ENV in keys
     assert "JASPER_SUBWAY_STATION_ID" in keys
     assert "JASPER_MTA_BUSTIME_KEY" in keys
     assert "JASPER_BUS_STOPS" in keys
     assert "JASPER_CITIBIKE_STATIONS" in keys
     assert "JASPER_CITIBIKE_EBIKE_ONLY" in keys
     assert "JASPER_TRAVEL_DEFAULT_MODE" in keys
-
-
-def test_coords_returns_none_when_missing():
-    assert transit_page._coords({}) is None
-    assert transit_page._coords({"JASPER_TRANSIT_LAT": "not-a-number"}) is None
-
-
-def test_coords_returns_tuple_when_set():
-    state = {"JASPER_TRANSIT_LAT": "40.646", "JASPER_TRANSIT_LON": "-73.994"}
-    assert transit_page._coords(state) == (40.646, -73.994)
-
-
-# ---------- Geocode action -------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("form", "expected_error_substring"),
-    [
-        pytest.param({}, "address", id="empty_input"),
-        pytest.param({"manual_lat": "40.6"}, "both", id="manual_one_side_only"),
-        pytest.param({"manual_lat": "200", "manual_lon": "0"}, "-90", id="manual_out_of_range"),
-    ],
-)
-def test_apply_geocode_rejects_invalid_input(form, expected_error_substring):
-    new, err = transit_setup._apply_geocode(form, {})
-    assert new == {}
-    assert err is not None and expected_error_substring.lower() in err.lower()
-
-
-def test_apply_geocode_writes_coords_on_success(monkeypatch):
-    """Nominatim success path. The wizard should store rounded coords
-    + display_name and leave the original state otherwise untouched."""
-    monkeypatch.setattr(geocode_mod, "geocode", lambda q, **kw: geocode_mod.GeocodeResult(
-        lat=40.646292, lon=-73.994324,
-        display_name="9 Av, Sunset Park, Brooklyn",
-        source="nominatim",
-    ))
-    current = {"foo": "preserved"}
-    new, err = transit_setup._apply_geocode({"address": "9 Av Brooklyn"}, current)
-    assert err is None
-    assert new[transit_setup.LAT_ENV] == "40.646"  # rounded
-    assert new[transit_setup.LON_ENV] == "-73.994"
-    assert "Sunset Park" in new[transit_setup.DISPLAY_NAME_ENV]
-    assert new["foo"] == "preserved"
-
-
-def test_apply_geocode_surfaces_geocoder_failure(monkeypatch):
-    def fail(q, **kw):
-        raise geocode_mod.GeocodeError("no match")
-
-    monkeypatch.setattr(geocode_mod, "geocode", fail)
-    new, err = transit_setup._apply_geocode({"address": "nowhere"}, {})
-    assert err is not None
-    assert "geocode" in err.lower() or "couldn" in err.lower()
-
-
-@pytest.mark.parametrize("wizard,apply", [
-    (transit_setup, transit_setup._apply_geocode), (weather_setup, weather_setup._apply_save),
-])
-@pytest.mark.parametrize("lat,lon", [("40.646292", "-73.994324"), ("40", ""), ("bad", "0"), ("91", "0")])
-def test_manual_coordinates_bypass_geocoding(monkeypatch, wizard, apply, lat, lon):
-    def fail(*a, **kw):
-        pytest.fail("manual coords should not call geocode")
-
-    monkeypatch.setattr(geocode_mod, "geocode", fail)
-    current = {"foo": "preserved"}
-    new, err = apply(
-        {"manual_lat": lat, "manual_lon": lon, "address": "unused", "location": "unused"}, current,
-    )
-    if lat == "40.646292":
-        assert err is None
-        assert new[wizard.LAT_ENV] == "40.646"
-        assert new[wizard.LON_ENV] == "-73.994"
-        assert new[wizard.DISPLAY_NAME_ENV] == "Manual: 40.646, -73.994"
-        assert new["foo"] == "preserved"
-    else:
-        assert err is not None
-        assert new is current
-
-
-def test_seed_weather_from_transit_only_when_weather_missing(tmp_path):
-    weather_path = tmp_path / "weather.env"
-    transit_state = {
-        transit_setup.LAT_ENV: "40.653",
-        transit_setup.LON_ENV: "-74.007",
-        transit_setup.DISPLAY_NAME_ENV: "Sunset Park, Brooklyn",
-    }
-    assert transit_setup._seed_weather_from_transit_if_missing(
-        transit_state,
-        weather_path=str(weather_path),
-    ) is True
-    fields = env_file.read_env_file(str(weather_path))
-    assert fields["JASPER_WEATHER_LAT"] == "40.653"
-    assert fields["JASPER_WEATHER_LON"] == "-74.007"
-    assert fields["JASPER_WEATHER_DISPLAY_NAME"] == "Sunset Park, Brooklyn"
-
-    weather_path.write_text(
-        "JASPER_WEATHER_LAT=1.000\n"
-        "JASPER_WEATHER_LON=2.000\n"
-        "JASPER_WEATHER_DISPLAY_NAME=Already set\n",
-    )
-    assert transit_setup._seed_weather_from_transit_if_missing(
-        transit_state,
-        weather_path=str(weather_path),
-    ) is False
-    assert env_file.read_env_file(str(weather_path))["JASPER_WEATHER_LAT"] == "1.000"
-
-
-def test_seed_transit_skips_atomically_when_coords_present(tmp_path):
-    """The weather->transit seed's check-then-act must be atomic: when transit
-    already has coords, the seed neither overwrites them nor drops a foreign
-    key. Symmetric with test_seed_weather_skips_atomically_when_coords_present
-    in test_web_weather_setup.py; the seed reads transit INSIDE the shared
-    flock."""
-    tp = str(tmp_path / "transit.env")
-    atomic_io.write_env_file(tp, {
-        transit_setup.LAT_ENV: "40.646",
-        transit_setup.LON_ENV: "-73.994",
-        transit_setup.DISPLAY_NAME_ENV: "Sunset Park",
-        "FOO": "bar",
-    }, mode=transit_setup.TRANSIT_FILE_MODE)
-
-    weather_state = {
-        "JASPER_WEATHER_LAT": "9.000",
-        "JASPER_WEATHER_LON": "9.000",
-        "JASPER_WEATHER_DISPLAY_NAME": "Elsewhere",
-    }
-    seeded = weather_setup._seed_transit_from_weather_if_missing(
-        weather_state, transit_path=tp,
-    )
-    assert seeded is False
-    saved = env_file.read_env_file(tp)
-    assert saved[transit_setup.LAT_ENV] == "40.646"  # not overwritten
-    assert saved["FOO"] == "bar"  # foreign key preserved
-
-
-def test_concurrent_transit_save_and_weather_seed_dont_lose_keys(tmp_path):
-    """Two concurrent writers of transit.env — a transit save routed through
-    _locked_apply and the weather->transit seed — must not clobber each other
-    under the shared flock. The foreign key and one consistent coord set both
-    survive. Symmetric with
-    test_concurrent_weather_save_and_transit_seed_dont_lose_keys in
-    test_web_weather_setup.py."""
-    tp = str(tmp_path / "transit.env")
-    # Start with only a foreign key: no coords, so the seed is eligible.
-    atomic_io.write_env_file(tp, {"FOO": "bar"}, mode=transit_setup.TRANSIT_FILE_MODE)
-
-    # A transit save that writes an explicit coord set (as _post_geocode
-    # would after resolving an address).
-    london = {
-        transit_setup.LAT_ENV: "51.500",
-        transit_setup.LON_ENV: "-0.100",
-        transit_setup.DISPLAY_NAME_ENV: "London",
-    }
-
-    def transit_save():
-        current = env_file.read_env_file(tp)
-        new = dict(current)
-        new.update(london)
-        transit_setup._locked_apply(tp, current, new)
-
-    brooklyn_weather = {
-        "JASPER_WEATHER_LAT": "40.700",
-        "JASPER_WEATHER_LON": "-74.000",
-        "JASPER_WEATHER_DISPLAY_NAME": "Brooklyn",
-    }
-
-    def weather_seed():
-        weather_setup._seed_transit_from_weather_if_missing(
-            brooklyn_weather, transit_path=tp,
-        )
-
-    threads = [threading.Thread(target=fn)
-               for fn in (transit_save, weather_seed) * 4]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(5.0)
-
-    saved = env_file.read_env_file(tp)
-    # The foreign key survives every interleaving (neither writer owns it and
-    # _locked_apply preserves non-diffed keys under the lock).
-    assert saved["FOO"] == "bar"
-    # Coords are always ONE consistent pair (London-from-save or
-    # Brooklyn-from-seed), never a torn/lost-update mix.
-    lat = saved.get(transit_setup.LAT_ENV)
-    assert lat in {"51.500", "40.700"}
-    if lat == "51.500":
-        assert saved[transit_setup.LON_ENV] == "-0.100"
-    else:
-        assert saved[transit_setup.LON_ENV] == "-74.000"
 
 
 # ---------- Save action ----------------------------------------------------
@@ -351,11 +143,11 @@ def test_apply_save_empty_picks_preserve_existing():
         "JASPER_SUBWAY_STATION_ID": "B12",
         "JASPER_MTA_BUSTIME_KEY": "preexisting-key",
     }
-    form = {"nyc_bus_stops": "MTA_302680|4 Av/39 St eastbound"}
+    form = {"nyc_bus_stops": "MTA_100001|7 Av/42 St eastbound"}
     new, err = transit_setup._apply_save(form, current, bus_provider=_StubBus(True))
     assert err is None
     assert new["JASPER_SUBWAY_STATION_ID"] == "B12"
-    assert new["JASPER_BUS_STOPS"] == "MTA_302680|4 Av/39 St eastbound"
+    assert new["JASPER_BUS_STOPS"] == "MTA_100001|7 Av/42 St eastbound"
 
 
 def test_apply_save_valid_bus_key_is_persisted_after_probe():
@@ -392,11 +184,9 @@ def test_apply_save_blank_key_keeps_existing():
 
 def test_apply_save_locked_card_ignores_bus_picks_without_key():
     """Defensive check against a crafted POST that submits
-    nyc_bus_stops while the bus card is locked (no key set). Without
-    this guard, the daemon would persist stop_ids it can't use (the
-    SIRI client also needs the key)."""
+    nyc_bus_stops while the bus card is locked (no key set)."""
     new, err = transit_setup._apply_save(
-        {"nyc_bus_stops": "MTA_302680|4 Av/39 St eastbound"},
+        {"nyc_bus_stops": "MTA_100001|7 Av/42 St eastbound"},
         {},  # no key in state, no key in form
         bus_provider=_StubBus(True),
     )
@@ -412,14 +202,14 @@ def test_apply_save_locked_card_accepts_bus_picks_when_key_set_via_form():
     new, err = transit_setup._apply_save(
         {
             "nyc_bus_key": "fresh-key",
-            "nyc_bus_stops": "MTA_302680|4 Av/39 St eastbound",
+            "nyc_bus_stops": "MTA_100001|7 Av/42 St eastbound",
         },
         {},
         bus_provider=bus,
     )
     assert err is None
     assert new["JASPER_MTA_BUSTIME_KEY"] == "fresh-key"
-    assert new["JASPER_BUS_STOPS"] == "MTA_302680|4 Av/39 St eastbound"
+    assert new["JASPER_BUS_STOPS"] == "MTA_100001|7 Av/42 St eastbound"
 
 
 def test_apply_save_subway_direction_default_when_unset_renders_both():
@@ -430,11 +220,7 @@ def test_apply_save_subway_direction_default_when_unset_renders_both():
     # We exercise the rendered HTML directly since this is render-time
     # behavior; the save-time half is covered by the
     # _both_clears_default test above.
-    state = {
-        "JASPER_TRANSIT_LAT": "40.646",
-        "JASPER_TRANSIT_LON": "-73.994",
-    }
-    body = transit_setup.index_html(state).decode()
+    body = transit_setup.index_html({}, home=MIDTOWN).decode()
     # "Both" option is selected when no default direction is set.
     assert 'value="both" selected' in body
 
@@ -480,14 +266,14 @@ def test_apply_save_citibike_does_not_disturb_other_providers():
     current = {
         "JASPER_SUBWAY_STATION_ID": "B12",
         "JASPER_MTA_BUSTIME_KEY": "preexisting-key",
-        "JASPER_BUS_STOPS": "MTA_302680|4 Av/39 St eastbound",
+        "JASPER_BUS_STOPS": "MTA_100001|7 Av/42 St eastbound",
     }
     form = {"citibike_stations": "abc|9 Av", "citibike_ebike_only": "on"}
     new, err = transit_setup._apply_save(form, current, bus_provider=_StubBus(True))
     assert err is None
     assert new["JASPER_SUBWAY_STATION_ID"] == "B12"
     assert new["JASPER_MTA_BUSTIME_KEY"] == "preexisting-key"
-    assert new["JASPER_BUS_STOPS"] == "MTA_302680|4 Av/39 St eastbound"
+    assert new["JASPER_BUS_STOPS"] == "MTA_100001|7 Av/42 St eastbound"
     assert new["JASPER_CITIBIKE_STATIONS"] == "abc|9 Av"
     assert new["JASPER_CITIBIKE_EBIKE_ONLY"] == "1"
 
@@ -501,7 +287,6 @@ def test_apply_clear_drops_only_owned_keys():
         "JASPER_BUS_STOPS": "MTA_X|x",
         "JASPER_CITIBIKE_STATIONS": "abc|9 Av",
         "JASPER_CITIBIKE_EBIKE_ONLY": "1",
-        "JASPER_TRANSIT_LAT": "40.6",
         "JASPER_TRAVEL_DEFAULT_MODE": "drive",
         "FOREIGN_KEY": "kept",
     }
@@ -510,46 +295,19 @@ def test_apply_clear_drops_only_owned_keys():
     assert "JASPER_BUS_STOPS" not in new
     assert "JASPER_CITIBIKE_STATIONS" not in new
     assert "JASPER_CITIBIKE_EBIKE_ONLY" not in new
-    assert "JASPER_TRANSIT_LAT" not in new
     assert "JASPER_TRAVEL_DEFAULT_MODE" not in new
     assert new["FOREIGN_KEY"] == "kept"
-    # Clear records an explicit "no cities" rather than dropping the toggle —
-    # otherwise an absent key would read as "all packs eligible" and /state
-    # would show every city enabled after a "Clear all".
-    assert new["JASPER_TRANSIT_CITIES"] == ""
-
-
-def test_apply_clear_disables_cities_not_resets_to_all():
-    # The whole point: after Clear, enabled_pack_ids reads "no cities", never
-    # the absent-key all-packs default.
-    from jasper import transit
-    new = transit_setup._apply_clear({"JASPER_SUBWAY_STATION_ID": "B12"})
-    assert transit.enabled_pack_ids(new) == ()
 
 
 # ---------- HTML render ----------------------------------------------------
 
 
-def test_index_html_cold_state_only_shows_address_input(tmp_path: Path):
-    state: dict[str, str] = {}
-    html = transit_setup.index_html(state).decode()
-    assert "Where you are" in html
-    assert "Provider keys" not in html  # voice wizard only
-    # No provider cards rendered yet.
-    assert "Pick the station" not in html
-
-
 def test_index_html_with_coords_shows_subway_card(monkeypatch):
-    state = {
-        "JASPER_TRANSIT_LAT": "40.646",
-        "JASPER_TRANSIT_LON": "-73.994",
-        "JASPER_TRANSIT_DISPLAY_NAME": "Sunset Park",
-    }
-    html = transit_setup.index_html(state).decode()
+    html = transit_setup.index_html({}, home=MIDTOWN).decode()
     # Subway card always renders (keyless).
     assert "NYC Subway" in html
     # Picker rows present.
-    assert "9 Av" in html  # B12 should be the top hit
+    assert "Times Sq" in html  # nearest stop
     # Bus card locked because no key.
     assert "needs an API key" in html
     assert "register" in html.lower() or "get a free" in html.lower()
@@ -579,12 +337,7 @@ def test_index_html_with_coords_shows_citibike_card(monkeypatch):
         ),
     )
 
-    state = {
-        "JASPER_TRANSIT_LAT": "40.646",
-        "JASPER_TRANSIT_LON": "-73.994",
-        "JASPER_TRANSIT_DISPLAY_NAME": "Sunset Park",
-    }
-    html = transit_setup.index_html(state).decode()
+    html = transit_setup.index_html({}, home=MIDTOWN).decode()
     # Citi Bike card present
     assert "Citi Bike" in html
     # Live snapshot rendered: 7-3=4 classic, 3 ebikes, 25 docks
@@ -601,23 +354,16 @@ def test_index_html_with_coords_renders_ebike_only_checked_when_set(monkeypatch)
         citibike_mod, "fetch_feed",
         lambda url, ttl, **kw: {"data": {"stations": []}},
     )
-    state = {
-        "JASPER_TRANSIT_LAT": "40.646",
-        "JASPER_TRANSIT_LON": "-73.994",
-        "JASPER_CITIBIKE_EBIKE_ONLY": "1",
-    }
-    html = transit_setup.index_html(state).decode()
+    state = {"JASPER_CITIBIKE_EBIKE_ONLY": "1"}
+    html = transit_setup.index_html(state, home=MIDTOWN).decode()
     # The checkbox should be rendered with `checked` attribute.
     assert 'name="citibike_ebike_only" form="save-form" checked' in html
 
 
 def test_index_html_outside_nyc_shows_no_coverage():
-    state = {
-        "JASPER_TRANSIT_LAT": "51.5",
-        "JASPER_TRANSIT_LON": "-0.1",
-        "JASPER_TRANSIT_DISPLAY_NAME": "London",
-    }
-    html = transit_setup.index_html(state).decode()
+    html = transit_setup.index_html(
+        {}, home=SavedLocation(51.5, -0.1, "London"),
+    ).decode()
     assert "No transit support" in html
     assert "NYC Subway" not in html or "no UI yet" in html
 
@@ -628,13 +374,8 @@ def test_index_html_outside_nyc_shows_no_coverage():
 @pytest.fixture
 def wizard_server(tmp_path: Path, monkeypatch):
     """Spin up the real handler on a random port with a tmpdir state
-    file and a stub restart hook. Yields (base_url, state_path).
-
-    Also wipes the geocode module's process-wide cache + rate-limit
-    state before each test — otherwise a previous test that called
-    the real geocoder (none should, but defensive) could leak into
-    this one's cache-hit assertions."""
-    geocode_mod._reset_cache_for_tests()
+    file and a stub restart hook. Yields (base_url, state_path, restarts);
+    the home location is read from ``tmp_path / "weather.env"``."""
     state_path = str(tmp_path / "transit.env")
     weather_path = str(tmp_path / "weather.env")
     restarts: list[None] = []
@@ -657,17 +398,9 @@ def wizard_server(tmp_path: Path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
-        geocode_mod._reset_cache_for_tests()
 
 
 def _post(url: str, form: dict) -> urllib.request.addinfourl:
-    """POST that handles the CSRF round-trip transparently.
-
-    Mints the csrf cookie via a GET to the wizard root, attaches it to
-    the POST, and includes the matching csrf_token form field. Falls
-    back to a no-cookie POST when the URL is to an unknown route on
-    the same host (e.g. /nope) — the GET to / still mints a token, but
-    the route check fires before CSRF and yields 404 instead of 403."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 
@@ -695,39 +428,17 @@ def _post(url: str, form: dict) -> urllib.request.addinfourl:
         return e
 
 
-def test_handler_get_cold_renders_address_input(wizard_server):
+def test_handler_get_without_home_links_to_weather_page(wizard_server):
     base_url, _, _ = wizard_server
     with urllib.request.urlopen(f"{base_url}/") as r:
         body = r.read().decode()
     assert r.status == 200
-    assert "Where you are" in body
-    assert 'name="address"' in body
-
-
-def test_handler_post_geocode_writes_state(wizard_server, monkeypatch, caplog):
-    base_url, state_path, _ = wizard_server
-    monkeypatch.setattr(geocode_mod, "geocode", lambda q, **kw: geocode_mod.GeocodeResult(
-        lat=40.646, lon=-73.994, display_name="Sunset Park", source="nominatim",
-    ))
-    caplog.set_level("INFO", logger=transit_setup.__name__)
-    r = _post(f"{base_url}/geocode", {"address": "9 Av Brooklyn"})
-    # 303 See Other with empty body — the wizard's redirect pattern.
-    assert r.status in (200, 303)  # urllib follows by default
-    state = env_file.read_env_file(state_path)
-    assert state[transit_setup.LAT_ENV] == "40.646"
-    assert state[transit_setup.LON_ENV] == "-73.994"
-    assert len(event_records(caplog, "transit.geocode")) == 1
-    assert not leaked_lines(caplog, "9 Av Brooklyn")
-    assert not leaked_lines(caplog, "Sunset Park")
+    assert f'href="{transit_page.HOME_LOCATION_HREF}"' in body
+    assert 'id="save-form"' not in body
 
 
 def test_handler_post_save_restarts_voice(wizard_server):
     base_url, state_path, restarts = wizard_server
-    # Seed with coords so the save path doesn't trip the locked card.
-    atomic_io.write_env_file(state_path, {
-        transit_setup.LAT_ENV: "40.646",
-        transit_setup.LON_ENV: "-73.994",
-    }, mode=transit_setup.TRANSIT_FILE_MODE)
     r = _post(f"{base_url}/save", {
         "nyc_subway_stop": "B12",
         "nyc_subway_direction": "uptown",
@@ -742,7 +453,6 @@ def test_handler_post_clear_wipes_owned_keys(wizard_server):
     base_url, state_path, restarts = wizard_server
     atomic_io.write_env_file(state_path, {
         "JASPER_SUBWAY_STATION_ID": "B12",
-        "JASPER_TRANSIT_LAT": "40.646",
         "FOREIGN": "kept",
     }, mode=transit_setup.TRANSIT_FILE_MODE)
     r = _post(f"{base_url}/clear", {})
@@ -750,22 +460,20 @@ def test_handler_post_clear_wipes_owned_keys(wizard_server):
     assert len(restarts) == 1
     state = env_file.read_env_file(state_path)
     assert "JASPER_SUBWAY_STATION_ID" not in state
-    assert "JASPER_TRANSIT_LAT" not in state
     assert state.get("FOREIGN") == "kept"
-    # Clear persists an explicit "no cities" (not an absent key -> all packs).
-    assert state.get("JASPER_TRANSIT_CITIES") == ""
 
 
-def test_handler_clear_relocks_bus_card_on_next_render(wizard_server):
-    """After /clear, the next GET of / must render the bus card in
-    its locked (no-key) state again: even with an env-var ghost
-    present, the rendered page reflects persisted state only."""
+def test_handler_clear_relocks_bus_card_on_next_render(wizard_server, tmp_path):
+    """The page finds stops near the home location in weather.env. After
+    /clear, the next GET of / renders the bus card locked (no key) again:
+    the rendered page reflects persisted state only."""
     base_url, state_path, _restarts = wizard_server
+    atomic_io.write_env_file(
+        str(tmp_path / "weather.env"), _MIDTOWN_WEATHER_ENV, mode=0o640,
+    )
     atomic_io.write_env_file(state_path, {
-        "JASPER_TRANSIT_LAT": "40.646",
-        "JASPER_TRANSIT_LON": "-73.994",
         "JASPER_MTA_BUSTIME_KEY": "configured-key",
-        "JASPER_BUS_STOPS": "MTA_302680|4 Av/39 St eastbound",
+        "JASPER_BUS_STOPS": "MTA_100001|7 Av/42 St eastbound",
     }, mode=transit_setup.TRANSIT_FILE_MODE)
 
     # Sanity check: with the key configured, the bus card is unlocked.
@@ -777,35 +485,17 @@ def test_handler_clear_relocks_bus_card_on_next_render(wizard_server):
 
     with urllib.request.urlopen(f"{base_url}/") as r:
         body_after = r.read().decode()
-    # After clear: coords are gone too, so the bus card renders
-    # "awaiting address" — confirms the page reflects persisted
-    # state only, not any cached / env-leaked key.
+    assert "needs an API key" in body_after
     assert "configured-key" not in body_after
-    assert "Provider keys" not in body_after  # voice wizard only
 
 
 def test_handler_save_uses_registry_bus_provider_by_default(wizard_server, monkeypatch):
     """The wizard's save handler doesn't pass `bus_provider=` — it
-    defaults to `transit.by_id('nyc_bus')`. Verify that path is
-    actually exercised (and not a dead branch) by swapping the
-    registry's bus provider with a stub and observing the probe."""
-    from jasper import transit as transit_mod
+    defaults to `by_id('nyc_bus')`."""
     base_url, state_path, _restarts = wizard_server
-    atomic_io.write_env_file(state_path, {
-        "JASPER_TRANSIT_LAT": "40.646",
-        "JASPER_TRANSIT_LON": "-73.994",
-    }, mode=transit_setup.TRANSIT_FILE_MODE)
-
     stub = _StubBus(accept=True)
     monkeypatch.setattr(
-        transit_mod, "by_id",
-        lambda pid: stub if pid == "nyc_bus" else None,
-    )
-    # `_apply_save` uses `transit.by_id` via the transit module
-    # reference imported at the top of transit_setup.py. Patch the
-    # name the wizard actually reads.
-    monkeypatch.setattr(
-        transit_setup.transit, "by_id",
+        transit_setup, "by_id",
         lambda pid: stub if pid == "nyc_bus" else None,
     )
 

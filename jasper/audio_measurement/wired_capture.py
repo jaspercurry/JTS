@@ -123,7 +123,7 @@ BYTES_PER_SAMPLE = 4
 LEVEL_WINDOW_S = 0.5
 
 # How long start() waits for the first chunk. Generous relative to a ~21 ms period (1024
-# frames at 48 kHz); same value as mic_readers.DEFAULT_UDP_READ_TIMEOUT_SECONDS.
+# frames at 48 kHz).
 START_TIMEOUT_S = 5.0
 
 # Consecutive failed reads before the reader gives up. pyalsaaudio recovers an overrun
@@ -172,7 +172,7 @@ CODE_CAPTURE_GAIN_UNVERIFIED = "mic_capture_gain_unverified"
 
 class WiredCaptureError(RuntimeError):
     """Callers must treat this as a hard failure — never fall back to another source mid-session
-    or synthesize samples (same rule as ``route_latency.mic_readers.MicSourceUnavailableError``).
+    or synthesize samples.
     """
 
 

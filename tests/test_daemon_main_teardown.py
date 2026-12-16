@@ -2,17 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""`jasper.voice.daemon_main.run()` tears every resource down in reverse.
-
-One `contextlib.AsyncExitStack` owns the whole daemon lifetime: each
-resource registers its release at the site that creates (or starts) it,
-so the unwind is the exact reverse of construction. That is also
-dependency order — the coordinator outlives its observer, the playout
-outlives everything that speaks through it — which is why the reversal
-itself is the thing worth pinning rather than a hand-written order.
-
-A release failure must not replace the original park exception.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -23,8 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.playback_state import wake_legs
-from jasper.runtime.mic_capture import InputDeviceUnavailable
+from jasper.aec.wake_ports import ON_LEG
+from jasper.voice.mic_capture import InputDeviceUnavailable
 from jasper.voice import daemon_main
 
 from ._log_events import event_fields
@@ -34,8 +23,6 @@ TEST_TIMEOUT_SEC = 20.0
 
 
 class _Trace(list):
-    """Ordered ``(name, event)`` log shared by every fake resource."""
-
     def entered(self) -> list[str]:
         return [n for n, ev in self if ev == "enter"]
 
@@ -55,7 +42,6 @@ def _resource(
     enter: bool = True,
     **attrs,
 ) -> SimpleNamespace:
-    """A stand-in resource that logs its entry now and its teardown later."""
     if enter:
         trace.append((name, "enter"))
     obj = SimpleNamespace(**attrs)
@@ -80,12 +66,7 @@ async def _traced_cm(trace: _Trace, name: str, **attrs):
 
 
 class _FakeControlSocket:
-    """`asyncio.AbstractServer`'s close surface, traced.
-
-    Real `close()`/`wait_closed()`, not attributes on a namespace:
-    `control_socket.close()` calls these on the server `run()` gets back
-    from `control_socket.serve`, bounded by `asyncio.wait_for`.
-    """
+    """`asyncio.AbstractServer`'s close surface, traced."""
 
     def __init__(self, trace: _Trace) -> None:
         self._trace = trace
@@ -128,8 +109,6 @@ class _FakeWakeLoop:
 
 
 class _FakeRegistry:
-    """Records the dispatch-observer wiring as an enter/exit pair."""
-
     def __init__(self, trace: _Trace) -> None:
         self._trace = trace
         self.pack_outcomes = ()
@@ -148,7 +127,6 @@ class _FakeRegistry:
 
 @pytest.fixture
 def teardown_trace(monkeypatch, tmp_path) -> _Trace:
-    """Replace every resource `run()` builds with a tracing stand-in."""
     trace = _Trace()
 
     for key in list(os.environ):
@@ -176,7 +154,6 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
     patch("WakeWordDetector", lambda *a, **k: SimpleNamespace())
     patch("FanInDucker", lambda *a, **k: SimpleNamespace())
     patch("RendererClient", lambda *a, **k: SimpleNamespace())
-    patch("VolumePersistence", lambda *a, **k: SimpleNamespace())
     patch("_build_router", lambda _cfg: None)
     patch("build_google_clients", lambda _cfg: None)
     patch("build_google_routes_client", lambda _env: None)
@@ -192,10 +169,6 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
         "jasper.tools.tool_prompt_overrides.read_prompt_overrides", lambda *a, **k: {},
     )
     monkeypatch.setattr("jasper.tools.catalog.write_catalog", lambda *a, **k: None)
-    monkeypatch.setattr(
-        "jasper.audio_control.assistant_volume.volume_context_publisher_for_runtime",
-        lambda _env: None,
-    )
 
     # --- traced resources, in construction order ---
     # No entry for camilla: `run()` registers no release for it (the
@@ -208,36 +181,21 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
     patch("WeatherClient", lambda *a, **k: _resource(
         trace, "weather", "aclose", is_async=True,
     ))
-    monkeypatch.setattr(daemon_main.transit, "enabled_pack_ids", lambda _e: [])
-    monkeypatch.setattr(daemon_main.transit, "active_transit", lambda _e: _resource(
+    monkeypatch.setattr(daemon_main, "active_transit", lambda _e: _resource(
         trace, "transit", "aclose", is_async=True, tools=[], configured=False,
+        provider_ids=(),
     ))
     patch("build_ha_client", lambda _cfg: _resource(
         trace, "ha", "aclose", is_async=True, url="http://ha", agent_id="",
     ))
 
-    async def _initialize(**_kw):
-        return (42, "test")
-
     # No entry for volume_coordinator: `run()` registers no release for it
     # (the coordinator owns no async resource to close).
-    patch("VolumeCoordinator", lambda **k: _resource(
+    patch("build_volume_coordinator", lambda **k: _resource(
         trace, "volume_coordinator", "aclose", is_async=True, enter=False,
         volume_owner=SimpleNamespace(),
         get_camilla_target_db=lambda: 0.0,
-        initialize=_initialize,
     ))
-
-    def _volume_observer(*_a, **_kw):
-        obs = _resource(trace, "volume_observer", "stop", is_async=True,
-                        enter=False)
-
-        async def _start() -> None:
-            trace.append(("volume_observer", "enter"))
-        obs.start = _start
-        return obs
-
-    patch("VolumeObserver", _volume_observer)
 
     def _timer_scheduler(**_kw):
         sched = _resource(trace, "timer_scheduler", "stop", is_async=True,
@@ -277,7 +235,7 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
 
     # --- resources opened inside the stack ---
     patch("configured_wake_legs", lambda *a, **k: [
-        (wake_legs.by_token("on"), "udp:9876"),
+        (ON_LEG, "udp:9876"),
     ])
     patch("make_mic_capture", lambda device, **k: _traced_cm(trace, "mic"))
     patch("TtsPlayout", lambda **k: _traced_cm(trace, "tts"))
@@ -352,11 +310,7 @@ async def _run_daemon_once(trace: _Trace) -> None:
 
 
 async def test_every_resource_exits_in_reverse_of_entry(teardown_trace) -> None:
-    """The whole daemon lifetime is one stack, so teardown is a mirror.
-
-    A resource that stops being torn down (or is torn down out of order
-    against the sibling it depends on) breaks this and nothing else.
-    """
+    """The whole daemon lifetime is one stack, so teardown is a mirror."""
     await _run_daemon_once(teardown_trace)
 
     entered = teardown_trace.entered()
@@ -408,10 +362,7 @@ async def test_schedulers_stop_before_the_playout_they_announce_through(
 async def test_a_raising_release_does_not_replace_the_park_exception(
     teardown_trace, monkeypatch, caplog,
 ) -> None:
-    """NN-6. `AsyncExitStack` REPLACES the body's exception with any
-    callback's, so one unlucky teardown would turn the mic park into a
-    plain crash: `main()` never sees `InputDeviceUnavailable`, plays no
-    cue, and exits 1 into a systemd restart loop instead of a park."""
+    """NN-6."""
     def _mic_open_fails(_device, **_kw):
         raise OSError("no such input device")
 
@@ -427,7 +378,7 @@ async def test_a_raising_release_does_not_replace_the_park_exception(
 
     monkeypatch.setattr(daemon_main, "WeatherClient", _weather)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         with pytest.raises(InputDeviceUnavailable):
             await _run_daemon_once(teardown_trace)
 
@@ -453,5 +404,5 @@ async def test_an_early_raise_releases_what_was_registered_before_it(
         await _run_daemon_once(teardown_trace)
 
     assert teardown_trace.exited() == [
-        "volume_observer", "ha", "transit", "weather", "usage",
+        "ha", "transit", "weather", "usage",
     ]

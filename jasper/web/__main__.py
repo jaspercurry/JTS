@@ -4,28 +4,20 @@
 
 """Entry point for the jasper-web systemd unit.
 
-Starts the setup wizards for this install profile in a single process —
-one ThreadingHTTPServer per nginx route. They share /var/lib/jasper as
-their persistence volume and route restarts through jasper-control's
-restart broker when something changes, so colocating them costs nothing
-extra and saves a separate systemd unit per wizard. Which wizards a tier
-hosts is derived from that tier's ``Capability`` grants, never from its
-name — see ``WizardSpec.requires``.
+Starts the setup wizards for this install profile in a single process, one
+ThreadingHTTPServer per nginx route, sharing /var/lib/jasper and routing
+restarts through jasper-control's restart broker. Which wizards a tier hosts is
+derived from that tier's ``Capability`` grants, never from its name (see
+``WizardSpec.requires``).
 
-Socket activation:
-  When started by `jasper-web.socket` (systemd), the listening sockets
-  for all ports are handed to us via LISTEN_FDS at process start.
-  We adopt them by matching `getsockname()` port → wizard. After 10 min
-  of no incoming requests on any wizard, the process exits cleanly and
-  systemd's .socket goes back to listening — saving ~60-90 MB Pss when
-  no one's using a setup page. Falls back to direct bind when launched
-  directly (e.g. for dev/testing).
+When started by `jasper-web.socket`, the listening sockets arrive via
+LISTEN_FDS and are matched to wizards by `getsockname()` port; after 10 min
+without a request on any wizard the process exits and the .socket resumes
+listening (~60-90 MB Pss saved). It binds directly when launched by hand.
 
-If any server fails to bind (port collision, permission), the process
-exits non-zero so systemd restarts the unit. We don't try to keep some
-servers alive while one is down — the user-visible symptom of a
-partial start would be a 502 on the broken page, which is more
-confusing than 'the whole settings host is restarting'.
+If any server fails to bind, the process exits non-zero so systemd restarts the
+unit. A partial start would show a 502 on the broken page, more confusing than
+the whole settings host restarting.
 """
 from __future__ import annotations
 
@@ -35,26 +27,25 @@ import os
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from socketserver import BaseRequestHandler, StreamRequestHandler
-from jasper.playback_state.install_profile import (
+from http.server import ThreadingHTTPServer
+from jasper.identity.install_profile import (
     VALID_INSTALL_PROFILES,
     Capability,
     install_profile_has_capability,
     read_install_profile,
 )
-from jasper.audio_control import volume_process
-from jasper.service_state import wake_ports
+from jasper.volume import volume_process
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.audition import recover_web_audition
-from jasper.audio_control.camilla import primary_controller
+from jasper.camilla.client import primary_controller
 
-from jasper.service_state.accounts import registry_path as spotify_registry_path
+from jasper.local_sources.spotify_accounts import registry_path as spotify_registry_path
 from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH, VOICE_PROVIDER_ENV_PATH
-from jasper.service_state.google_creds import registry_path as google_registry_path
+from jasper.tools.google_creds import registry_path as google_registry_path
 from ..platform import systemd as _systemd
 from . import (
+    bluetooth_setup,
+    chat_setup,
     google_setup,
     home_assistant_setup,
     rooms_setup,
@@ -62,6 +53,7 @@ from . import (
     sources_setup,
     speaker_setup,
     spotify_setup,
+    system_setup,
     tools_setup,
     transit_setup,
     voice_setup,
@@ -78,13 +70,12 @@ class WizardSpec:
     """One socket-activated settings surface hosted by jasper-web."""
 
     label: str
-    env_var: str
-    default_port: int
+    port: int
     make_server: Callable[..., ThreadingHTTPServer]
     requires: Capability | None
-
-    def port(self) -> int:
-        return int(os.environ.get(self.env_var, str(self.default_port)))
+    # The handler starts work a request never awaits, so it takes the idle
+    # tracker's hold (issue #1854).
+    idle_hold: bool = False
 
     def available_for(self, role: str) -> bool:
         """Whether this tier hosts the wizard.
@@ -107,139 +98,6 @@ def _serve_forever(server, label: str) -> None:
         server.serve_forever()
     except Exception:  # noqa: BLE001
         logger.exception("jasper-web %s worker crashed", label)
-
-
-def _wake_corpus_ports_from_env() -> dict[str, int]:
-    """Resolve wake-corpus UDP ports for the combined jasper-web unit."""
-    return wake_ports.build_ports(
-        aec_on_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_ON_PORT",
-            str(wake_ports.DEFAULT_AEC_ON_PORT),
-        )),
-        aec_off_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_OFF_PORT",
-            str(wake_ports.DEFAULT_AEC_OFF_PORT),
-        )),
-        aec_dtln_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_DTLN_PORT",
-            str(wake_ports.DEFAULT_AEC_DTLN_PORT),
-        )),
-        aec_raw0_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_RAW0_PORT",
-            str(wake_ports.DEFAULT_AEC_RAW0_PORT),
-        )),
-        aec_ref_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_REF_PORT",
-            str(wake_ports.DEFAULT_AEC_REF_PORT),
-        )),
-        aec_usb_raw_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_USB_RAW_PORT",
-            str(wake_ports.DEFAULT_AEC_USB_RAW_PORT),
-        )),
-        aec_usb_webrtc_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_USB_WEBRTC_PORT",
-            str(wake_ports.DEFAULT_AEC_USB_WEBRTC_PORT),
-        )),
-        aec_usb_dtln_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_USB_DTLN_PORT",
-            str(wake_ports.DEFAULT_AEC_USB_DTLN_PORT),
-        )),
-        aec_chip_aec_150_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_CHIP_AEC_150_PORT",
-            str(wake_ports.DEFAULT_AEC_CHIP_AEC_150_PORT),
-        )),
-        aec_chip_aec_210_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_CHIP_AEC_210_PORT",
-            str(wake_ports.DEFAULT_AEC_CHIP_AEC_210_PORT),
-        )),
-        aec_xvf_raw0_webrtc_aec3_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_XVF_RAW0_WEBRTC_AEC3_PORT",
-            str(wake_ports.DEFAULT_AEC_XVF_RAW0_WEBRTC_AEC3_PORT),
-        )),
-        aec_xvf_raw0_dtln_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_XVF_RAW0_DTLN_PORT",
-            str(wake_ports.DEFAULT_AEC_XVF_RAW0_DTLN_PORT),
-        )),
-        aec3_sweep_ports={
-            leg: int(os.environ.get(
-                f"JASPER_WAKE_CORPUS_AEC3_SWEEP_{leg.upper()}_PORT",
-                str(port),
-            ))
-            for leg, port in wake_ports.DEFAULT_AEC3_SWEEP_PORTS.items()
-        },
-        include_dtln=os.environ.get("JASPER_WAKE_CORPUS_DTLN", "1") != "0",
-        include_usb=os.environ.get("JASPER_WAKE_CORPUS_USB", "1") != "0",
-    )
-
-
-def _make_lazy_wake_corpus_server(
-    target,
-    *,
-    output_dir: Path,
-    ports: dict[str, int],
-) -> ThreadingHTTPServer:
-    """Bind `/wake-corpus/` without importing NumPy until first use."""
-
-    class _LazyWakeCorpusHandler(BaseHTTPRequestHandler):
-        _load_lock = threading.Lock()
-        _loaded = False
-
-        @classmethod
-        def _load_real_handler(cls) -> None:
-            if cls._loaded:
-                return
-            with cls._load_lock:
-                if cls._loaded:
-                    return
-
-                from . import wake_corpus_setup  # lazy: numpy import cost
-
-                backend = wake_corpus_setup.RecordingBackend(
-                    output_dir=output_dir,
-                    ports=ports,
-                )
-                backend.start()
-                real_cls = wake_corpus_setup.make_handler_class(backend)
-
-                for base in reversed(real_cls.mro()):
-                    if base in {
-                        object,
-                        BaseRequestHandler,
-                        StreamRequestHandler,
-                        BaseHTTPRequestHandler,
-                    }:
-                        continue
-                    for name, value in base.__dict__.items():
-                        if name.startswith("__") or name == "log_request":
-                            continue
-                        setattr(cls, name, value)
-                cls._loaded = True
-                logger.info(
-                    "jasper-web /wake-corpus loaded recorder lazily "
-                    "(output=%s legs=%s)",
-                    output_dir,
-                    ",".join(ports.keys()),
-                )
-
-        def _delegate(self, method_name: str) -> None:
-            try:
-                self.__class__._load_real_handler()
-            except Exception as e:  # noqa: BLE001
-                logger.exception("wake-corpus lazy load failed")
-                self.send_error(503, f"wake-corpus recorder unavailable: {e}")
-                return
-            getattr(self, method_name)()
-
-        def do_GET(self) -> None:  # noqa: N802
-            self._delegate("do_GET")
-
-        def do_POST(self) -> None:  # noqa: N802
-            self._delegate("do_POST")
-
-        def do_DELETE(self) -> None:  # noqa: N802
-            self._delegate("do_DELETE")
-
-    return _systemd.make_http_server(target, _LazyWakeCorpusHandler)
 
 
 def _make_spotify_server(target: object) -> ThreadingHTTPServer:
@@ -273,6 +131,16 @@ def _make_speaker_server(target: object) -> ThreadingHTTPServer:
     )
 
 
+def _make_system_server(target: object) -> ThreadingHTTPServer:
+    return system_setup.make_server(
+        target,
+        control_base=os.environ.get(
+            "JASPER_CONTROL_BASE",
+            system_setup.DEFAULT_CONTROL_BASE,
+        ),
+    )
+
+
 def _make_wake_server(target: object) -> ThreadingHTTPServer:
     from . import wake_setup  # lazy: only a wake-detection tier builds it
 
@@ -285,77 +153,29 @@ def _make_wake_server(target: object) -> ThreadingHTTPServer:
     )
 
 
-def _make_wake_corpus_server(target: object) -> ThreadingHTTPServer:
-    return _make_lazy_wake_corpus_server(
-        target,
-        output_dir=Path(
-            os.environ.get(
-                "JASPER_WAKE_CORPUS_OUTPUT",
-                "/var/lib/jasper/enrollment_positives",
-            )
-        ),
-        ports=_wake_corpus_ports_from_env(),
-    )
-
-
 # `requires` is the tier gate: WAKE_DETECTION for the always-on wake/mic/AEC
 # pages, None for the pages every tier hosts. Nothing here names a profile.
 WIZARD_SPECS: tuple[WizardSpec, ...] = (
+    WizardSpec("/spotify", 8765, _make_spotify_server, requires=None),
+    WizardSpec("/voice", 8767, _make_voice_server, requires=None),
+    WizardSpec("/google", 8768, _make_google_server, requires=None),
+    WizardSpec("/sources", 8773, sources_setup.make_server, requires=None),
+    WizardSpec("/wake", 8774, _make_wake_server, requires=Capability.WAKE_DETECTION),
+    WizardSpec("/wifi", 8775, wifi_setup.make_server, requires=None),
+    WizardSpec("/transit", 8777, transit_setup.make_server, requires=None),
+    WizardSpec("/ha", 8778, home_assistant_setup.make_server, requires=None),
+    WizardSpec("/weather", 8779, weather_setup.make_server, requires=None),
+    WizardSpec("/speaker", 8783, _make_speaker_server, requires=None),
     WizardSpec(
-        "/spotify", "JASPER_SPOTIFY_WEB_PORT", 8765,
-        _make_spotify_server, requires=None,
+        "/sound", 8784, sound_setup.make_server, requires=None, idle_hold=True,
     ),
+    WizardSpec("/rooms", 8785, rooms_setup.make_server, requires=None),
+    WizardSpec("/tools", 8786, tools_setup.make_server, requires=None),
+    WizardSpec("/system", 8772, _make_system_server, requires=None),
+    WizardSpec("/chat", 8787, chat_setup.make_server, requires=None),
     WizardSpec(
-        "/voice", "JASPER_VOICE_WEB_PORT", 8767, _make_voice_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/google", "JASPER_GOOGLE_WEB_PORT", 8768, _make_google_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/sources", "JASPER_SOURCES_WEB_PORT", 8773, sources_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/wake", "JASPER_WAKE_WEB_PORT", 8774, _make_wake_server,
-        requires=Capability.WAKE_DETECTION,
-    ),
-    WizardSpec(
-        "/wifi", "JASPER_WIFI_WEB_PORT", 8775, wifi_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/transit", "JASPER_TRANSIT_WEB_PORT", 8777, transit_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/ha", "JASPER_HA_WEB_PORT", 8778, home_assistant_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/weather", "JASPER_WEATHER_WEB_PORT", 8779, weather_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/wake-corpus", "JASPER_WAKE_CORPUS_WEB_PORT", 8782,
-        _make_wake_corpus_server, requires=Capability.WAKE_DETECTION,
-    ),
-    WizardSpec(
-        "/speaker", "JASPER_SPEAKER_WEB_PORT", 8783, _make_speaker_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/sound", "JASPER_SOUND_WEB_PORT", 8784, sound_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/rooms", "JASPER_ROOMS_WEB_PORT", 8785, rooms_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/tools", "JASPER_TOOLS_WEB_PORT", 8786, tools_setup.make_server,
-        requires=None,
+        "/bluetooth", 8769, bluetooth_setup.make_server, requires=None,
+        idle_hold=True,
     ),
 )
 
@@ -394,7 +214,7 @@ def main() -> int:
     # their graph swaps need a canonical target to release the swap duck to.
     volume_process.install_env_canonical_target_provider()
 
-    # Port assignments mirror deploy/nginx/*.conf and deploy/systemd/jasper-web*.socket
+    # Port assignments mirror deploy/nginx/*.conf and deploy/systemd/jasper-web.socket
     # (no per-wizard CLI). The registry above is the local source of truth
     # for this host: adding a wizard should add one WizardSpec, one
     # factory, and one ListenStream in deploy/systemd/jasper-web.socket.
@@ -425,8 +245,8 @@ def main() -> int:
     tracker = _systemd.IdleShutdownTracker()
     servers: list[tuple[WizardSpec, int, ThreadingHTTPServer]] = []
     for spec in specs:
-        port = spec.port()
-        hold = {"idle_hold": tracker.hold} if spec.label == "/sound" else {}
+        port = spec.port
+        hold = {"idle_hold": tracker.hold} if spec.idle_hold else {}
         servers.append((spec, port, spec.make_server(target_for(port), **hold)))
 
     # The .socket unit is static and binds ports this tier's capabilities may

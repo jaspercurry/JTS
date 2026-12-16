@@ -4,12 +4,9 @@
 
 """The renderer-neutral frequency view, shared with the JTS web page.
 
-* ``frequency <source-a> [<source-b>]`` — the renderer-neutral frequency view
-  shared with the JTS web page. A source may be a banked round, a session
-  bundle, or a JSON measurement/analysis document. A round's or a bundle's
-  curves carry the set and selection its run manifest gives them. A banked
-  round reads the view its bank filed, and the view never writes over a file
-  it read.
+A source may be a banked round, a session bundle, or a JSON measurement or
+analysis document. A banked round reads the view its bank filed, and the view
+never writes over a file it read.
 """
 
 from __future__ import annotations
@@ -120,11 +117,11 @@ def render_image(args: argparse.Namespace, payload: dict) -> dict:
 def add_parser(sub: argparse._SubParsersAction) -> None:
     frequency = sub.add_parser("frequency", help="build the shared frequency-response view")
     frequency.add_argument(
-        "source_a", metavar="<source-a>",
+        "--round", dest="source_a", required=True, metavar="<source-a>",
         help="banked round, session bundle, or JSON document for A",
     )
     frequency.add_argument(
-        "source_b", nargs="?", metavar="<source-b>",
+        "--b-round", dest="source_b", metavar="<source-b>",
         help="optional banked round, session bundle, or JSON document for B",
     )
     frequency.add_argument("--out", default=None, help="write the result here")

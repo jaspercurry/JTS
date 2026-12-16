@@ -57,4 +57,4 @@ idle-exiting page server), a rollback to the snapshotted prior SHA on a failed
   radius).
 - The full survey, the five failure modes, the auth ladder, and the prior-art
   reading live in
-  [`historical/remote-updates-design-space-2026-05.md`](../historical/remote-updates-design-space-2026-05.md).
+  `historical/remote-updates-design-space-2026-05.md` (deleted from HEAD; see tag archive/docs-historical-research-2026-12-09).

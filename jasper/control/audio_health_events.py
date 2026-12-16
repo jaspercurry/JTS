@@ -2,19 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-tick counter-baseline bookkeeping for :class:`AudioHealthSampler`.
+"""Per-tick counter-baseline bookkeeping for ``AudioHealthSampler``.
 
-Two independent evidence sources feed the sampler's incident tracking:
-one-shot raw events the AirPlay collector already timestamped
-(:func:`record_raw_events`, deduped by fingerprint so a repeated read of the
-same event never double-counts it), and monotonic counters this module
-diffs against the previous tick's reading (:func:`record_counter_events`).
-Both are pure with respect to :class:`CounterBaselines` -- the only mutable
-state either function needs -- so the sampler, which owns the
-:class:`~jasper.control.audio_incidents.IssueTracker` and
-:class:`~jasper.control.audio_incidents.SessionRollup` these baselines feed,
-applies the returned points itself rather than this leaf reaching up to call
-either.
+Raw events are deduped by fingerprint so a re-read never double-counts.
+``CounterBaselines`` is the only mutable state; the sampler applies the
+returned points itself, so this leaf never reaches up into the incident
+tracker.
 """
 from __future__ import annotations
 
@@ -23,7 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from ._health_fields import as_int, finite_number, mapping
 from ._health_sources import SOURCE_LABELS
 from .audio_incidents import issue_row, path_row

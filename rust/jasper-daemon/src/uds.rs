@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::json::{push_kv_str, push_kv_u64};
-use crate::DaemonHooks;
 
 /// Maximum `poll(2)` wait for the accept loop. Socket readiness wakes it
 /// immediately; the timeout only bounds how long shutdown waits. Do not
@@ -70,7 +69,7 @@ impl CommandReadError {
 pub struct UdsCommandServer {
     socket_path: PathBuf,
     listener: UnixListener,
-    hooks: DaemonHooks,
+    event_prefix: &'static str,
     limits: CommandLimits,
 }
 
@@ -80,22 +79,21 @@ impl UdsCommandServer {
     /// it in production) and adds its own error context.
     pub fn bind(
         socket_path: PathBuf,
-        hooks: DaemonHooks,
+        event_prefix: &'static str,
         limits: CommandLimits,
     ) -> io::Result<Self> {
         // bind() would return EADDRINUSE against a stale socket file.
         let _ = std::fs::remove_file(&socket_path);
         let listener = UnixListener::bind(&socket_path)?;
         listener.set_nonblocking(true)?;
-        (hooks.info)(&format!(
-            "event={}.state_server.listening socket={}",
-            hooks.event_prefix,
+        log::info!(
+            "event={event_prefix}.state_server.listening socket={}",
             socket_path.display()
-        ));
+        );
         Ok(Self {
             socket_path,
             listener,
-            hooks,
+            event_prefix,
             limits,
         })
     }
@@ -103,7 +101,7 @@ impl UdsCommandServer {
     /// Answer commands until `shutdown` is set, then unlink the socket.
     /// Intended to be run on a dedicated thread.
     pub fn serve(&self, shutdown: &AtomicBool, dispatch: impl Fn(&str) -> String) {
-        let prefix = self.hooks.event_prefix;
+        let prefix = self.event_prefix;
         while !shutdown.load(Ordering::Relaxed) {
             match wait_for_listener(&self.listener, ACCEPT_POLL_INTERVAL) {
                 Ok(false) => continue,
@@ -113,16 +111,14 @@ impl UdsCommandServer {
                     }
                 }
                 Err(error) => {
-                    (self.hooks.warn)(&format!(
-                        "event={prefix}.state_server.poll_failed detail={error}"
-                    ));
+                    log::warn!("event={prefix}.state_server.poll_failed detail={error}");
                     back_off();
                 }
             }
         }
 
         let _ = std::fs::remove_file(&self.socket_path);
-        (self.hooks.info)(&format!("event={prefix}.state_server.stopped"));
+        log::info!("event={prefix}.state_server.stopped");
     }
 
     /// `Break` when a persistent accept failure is what ended the drain, so the
@@ -135,7 +131,7 @@ impl UdsCommandServer {
         shutdown: &AtomicBool,
         dispatch: &impl Fn(&str) -> String,
     ) -> ControlFlow<()> {
-        let prefix = self.hooks.event_prefix;
+        let prefix = self.event_prefix;
         // Re-check shutdown between clients. A continuously replenished local
         // accept queue must not trap the audio daemon here until systemd's
         // SIGKILL deadline; one in-flight client remains bounded by the read
@@ -144,18 +140,14 @@ impl UdsCommandServer {
             match self.listener.accept() {
                 Ok((stream, _)) => {
                     if let Err(error) = self.limits.handle_connection(stream, dispatch) {
-                        (self.hooks.warn)(&format!(
-                            "event={prefix}.state_server.handle_failed detail={error}"
-                        ));
+                        log::warn!("event={prefix}.state_server.handle_failed detail={error}");
                     }
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     return ControlFlow::Continue(())
                 }
                 Err(error) => {
-                    (self.hooks.warn)(&format!(
-                        "event={prefix}.state_server.accept_failed detail={error}"
-                    ));
+                    log::warn!("event={prefix}.state_server.accept_failed detail={error}");
                     return ControlFlow::Break(());
                 }
             }
@@ -302,14 +294,6 @@ mod tests {
         read_timeout: Duration::from_secs(2),
     };
 
-    const HOOKS: DaemonHooks = DaemonHooks {
-        event_prefix: "test",
-        writer_stack_bytes: 0,
-        info: |_| {},
-        warn: |_| {},
-        error: |_| {},
-    };
-
     fn echo(command: &str) -> String {
         format!(r#"{{"received":{}}}"#, crate::json::json_string(command))
     }
@@ -361,7 +345,7 @@ mod tests {
     #[test]
     fn listener_backlog_drain_honors_shutdown_before_next_client() {
         let path = test_socket_path("drain");
-        let server = UdsCommandServer::bind(path.clone(), HOOKS, LIMITS).expect("bind");
+        let server = UdsCommandServer::bind(path.clone(), "test", LIMITS).expect("bind");
         let _pending_client = UnixStream::connect(&path).unwrap();
         let shutdown = AtomicBool::new(true);
 

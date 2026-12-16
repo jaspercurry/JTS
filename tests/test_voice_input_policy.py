@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.config import Config
+from jasper.chip_aec.health import ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth
+from jasper.voice.config import Config
 from jasper.voice.input_policy import (
     build_effective_speech_input_policy,
     contract_from_config,
@@ -20,8 +21,6 @@ def _cfg(**overrides):
     values = {
         "voice_provider": "openai",
         "mic_device": "Array",
-        "mic_device_chip_aec_150": "",
-        "mic_device_chip_aec_210": "",
         "aec_chip_aec_enabled": False,
         "openai_noise_reduction": "auto",
     }
@@ -43,14 +42,10 @@ def test_auto_disables_openai_noise_reduction_for_chip_aec_input():
     assert policy.warnings == ()
 
 
-def test_auto_disables_openai_noise_reduction_for_software_aec3_input():
-    policy = build_effective_speech_input_policy(_cfg(mic_device="udp:9876"))
-
-    assert policy.input_contract.profile == "xvf_software_aec3"
-    assert policy.noise_reduction is None
-    assert policy.noise_reduction_source == "auto_processed_input"
-
-
+@pytest.mark.parametrize("record,cancelling", [
+    (AlignmentHealth("ready"), True),
+    (AlignmentHealth("disclosed_stale", action=ACTION_WAIT_FOR_OUTPUTD), False),
+])
 @pytest.mark.parametrize("chip", [False, True])
 @pytest.mark.parametrize("device,port,host,processed", [
     ("udp:9876", None, None, True),
@@ -71,8 +66,10 @@ def test_auto_disables_openai_noise_reduction_for_software_aec3_input():
     ("udp://localhost:9876", None, None, False),
 ])
 def test_applied_stream_processing_uses_configured_bridge_port(
-    monkeypatch, chip, device, port, host, processed,
+    monkeypatch, record, cancelling, chip, device, port, host, processed,
 ):
+    for key, value in record.to_env().items():
+        monkeypatch.setenv(key, value)
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("JASPER_MIC_DEVICE", device)
@@ -86,8 +83,10 @@ def test_applied_stream_processing_uses_configured_bridge_port(
     else:
         monkeypatch.setenv("JASPER_AEC_UDP_HOST", host)
     contract = contract_from_config(Config.from_env())
-    assert contract.echo_cancelled is processed
-    assert contract.beamformed is (processed and chip)
+    # Only the chip-AEC carrier is processed input (ADR-0450).
+    processed = processed and chip
+    assert contract.echo_cancelled is (processed and cancelling)
+    assert contract.beamformed is processed
     assert contract.source == device
     if not processed:
         assert contract.profile == ("direct_mic" if device == "Array" else "custom_udp")
@@ -136,6 +135,7 @@ def test_custom_udp_auto_leaves_provider_denoising_off_with_warning():
 def test_explicit_knob_spelling_resolves_to_a_host_intent(knob, intent, warns):
     policy = build_effective_speech_input_policy(_cfg(
         mic_device="udp:9876",
+        aec_chip_aec_enabled=True,
         openai_noise_reduction=knob,
     ))
 

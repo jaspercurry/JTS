@@ -10,12 +10,12 @@ import subprocess
 import sys
 from pathlib import Path
 from ...transit.bus import parse_bus_stops
-from ...config import Config
-from jasper.platform.env_load import parse_bool_value
-from ...transit import enabled_pack_ids
+from ...voice.config import Config
+from jasper.platform.env_load import bounded_env_int, parse_bool_value
+from jasper.platform.paths import VOICE_PROVIDER_IDS_FILE, WAKE_EVENTS_DIR
+from jasper.voice.wake_events import DEFAULT_MAX_AUDIO_BYTES
 from ...transit._mta_stations import stations_by_id
 from ...voice.catalog import (
-    PROVIDER_IDS_MANIFEST_FILE,
     provider_by_id,
     provider_ids_manifest_text,
 )
@@ -62,6 +62,13 @@ REASON_WAKE_STORAGE_UNAVAILABLE = "wake_event_storage_unavailable"
 REASON_WAKE_STORAGE_DISABLED = "wake_event_storage_disabled"
 REASON_WAKE_STORAGE_DEGRADED = "wake_event_storage_degraded"
 REASON_WAKE_STORAGE_HEALTHY = "wake_event_storage_healthy"
+REASON_WAKE_STORAGE_OVER_CAP = "wake_event_storage_over_cap"
+
+# Headroom over the audio cap for the SQLite DB (~9 MB/year) and overshoot
+# before a retention sweep; past it the ring's reaper is stuck.
+_WAKE_EVENTS_DB_ALLOWANCE_BYTES = 300 * 1024 * 1024
+# Bounds the doctor's walk of a pathological directory.
+_WAKE_EVENTS_WALK_MAX_ENTRIES = 50_000
 
 REASON_SPEND_CAP_DISABLED = "spend_cap_disabled"
 REASON_SPEND_CAP_NO_USAGE = "spend_cap_no_usage_recorded"
@@ -105,11 +112,9 @@ REASON_SUBWAY_CONFIGURED = "subway_configured"
 REASON_BUS_NOT_CONFIGURED = "bus_not_configured"
 REASON_BUS_KEY_MISSING = "bus_key_missing"
 REASON_BUS_CONFIGURED = "bus_configured"
-REASON_WEATHER_NO_DEFAULT = "weather_no_default"
-REASON_WEATHER_CONFIGURED = "weather_configured"
 
 # check_provider_importable, check_tool_packs and check_pricing share
-# resilience.check_voice_unit_running's ADR-0217 gate (check_provider_key
+# units.check_voice_unit_running's ADR-0217 gate (check_provider_key
 # and check_spend_cap need Config fields the streambox cfg lacks; see
 # _registry.STREAMBOX_OMITTED_DOCTOR_CHECKS).
 def _voice_gated_skip(label: str) -> CheckResult | None:
@@ -255,6 +260,7 @@ _IMPORT_PROBE_MARGIN_SEC = 5.0
 # unserialized probe could trip that threshold itself.
 @doctor_check(
     exclusive_group="memory-sample", timeout_s=_IMPORT_PROBE_ROW_GUARD_SEC,
+    probe=True,
 )
 def check_provider_importable() -> CheckResult:
     """Check that the *configured* voice provider's adapter and its
@@ -335,7 +341,7 @@ def _voice_provider_ids_manifest_path() -> Path:
     return Path(
         os.environ.get(
             "JASPER_VOICE_PROVIDER_IDS_FILE",
-            PROVIDER_IDS_MANIFEST_FILE,
+            VOICE_PROVIDER_IDS_FILE,
         ),
     )
 
@@ -402,19 +408,54 @@ def _voice_tool_packs_runtime() -> list[dict] | None:
     return packs if isinstance(packs, list) else None
 
 
+def _wake_events_disk_bytes(root: Path) -> int:
+    """Bytes of the files directly under ``root`` (the ring is flat), over at
+    most ``_WAKE_EVENTS_WALK_MAX_ENTRIES`` entries; 0 when absent."""
+    total = 0
+    try:
+        with os.scandir(root) as entries:
+            for n, entry in enumerate(entries):
+                if n >= _WAKE_EVENTS_WALK_MAX_ENTRIES:
+                    break
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return total
+
+
 @doctor_check(label="wake-event storage")
 def check_wake_event_storage() -> CheckResult:
     label = "wake-event storage"
     if (skip := _voice_gated_skip(label)) is not None:
         return skip
+    cap = bounded_env_int(
+        "JASPER_WAKE_EVENTS_MAX_AUDIO_BYTES", DEFAULT_MAX_AUDIO_BYTES, lo=1, hi=2**62,
+    )
+    on_disk = _wake_events_disk_bytes(
+        Path(os.environ.get("JASPER_WAKE_EVENTS_DIR", WAKE_EVENTS_DIR)),
+    )
+    disk: dict[str, str | int | float | bool | None] = {
+        "on_disk_bytes": on_disk,
+        "warn_bytes": cap + _WAKE_EVENTS_DB_ALLOWANCE_BYTES,
+    }
+    if on_disk >= cap + _WAKE_EVENTS_DB_ALLOWANCE_BYTES:
+        return CheckResult(
+            label, "warn", "Wake-event storage is well past its audio cap.",
+            reason=REASON_WAKE_STORAGE_OVER_CAP, evidence=disk,
+            remedy="Check the ring reaper: journalctl -u jasper-voice (wake_events lines).",
+        )
     voice = _voice_runtime()
     if voice is None or "wake_event_store" not in voice:
         return CheckResult(label, "skipped", "Runtime status unavailable.",
-                           reason=REASON_WAKE_STORAGE_UNAVAILABLE)
+                           reason=REASON_WAKE_STORAGE_UNAVAILABLE, evidence=disk)
     store = voice["wake_event_store"]
     if not isinstance(store, dict) or not store.get("accepting"):
         return CheckResult(label, "warn", "Wake events are not being recorded.",
-                           reason=REASON_WAKE_STORAGE_DISABLED)
+                           reason=REASON_WAKE_STORAGE_DISABLED, evidence=disk)
     discarded = store["discarded_work"]
     errors = store["write_errors"]
     pending, size = store["pending_work"], store["pending_bytes"]
@@ -426,6 +467,7 @@ def check_wake_event_storage() -> CheckResult:
         label, "warn" if degraded else "ok",
         f"{pending} pending ({size} bytes); {discarded} discarded; {errors} storage errors.",
         reason=REASON_WAKE_STORAGE_DEGRADED if degraded else REASON_WAKE_STORAGE_HEALTHY,
+        evidence=disk,
     )
 
 
@@ -511,7 +553,7 @@ def check_tool_packs() -> CheckResult:
 def check_spend_cap(cfg: Config) -> CheckResult:
     """Gated statically — see ``_registry.STREAMBOX_OMITTED_DOCTOR_CHECKS``."""
     try:
-        from jasper.service_state.usage import (
+        from jasper.voice.usage import (
             SpendCap,
             household_usage_reader,
             tuning_usage_db_path,
@@ -573,7 +615,7 @@ def check_pricing() -> CheckResult:
     if (skip := _voice_gated_skip("voice model pricing")) is not None:
         return skip
     try:
-        from jasper.service_state.usage import (
+        from jasper.voice.usage import (
             load_default_pricing,
             load_pricing_overrides,
             pricing_for_model,
@@ -636,7 +678,7 @@ def check_pricing() -> CheckResult:
 @doctor_check(label="Subway", needs_cfg=True)
 def check_subway(cfg: Config) -> CheckResult:
     station_id = os.environ.get("JASPER_SUBWAY_STATION_ID", "")
-    if "nyc" not in enabled_pack_ids(os.environ) or not station_id:
+    if not station_id:
         return CheckResult(
             "Subway", "ok", "not configured", reason=REASON_SUBWAY_NOT_CONFIGURED,
         )
@@ -656,7 +698,7 @@ def check_subway(cfg: Config) -> CheckResult:
 @doctor_check(label="Bus", needs_cfg=True)
 def check_bus(cfg: Config) -> CheckResult:
     stops = parse_bus_stops(os.environ.get("JASPER_BUS_STOPS", ""))
-    if "nyc" not in enabled_pack_ids(os.environ) or not stops:
+    if not stops:
         return CheckResult(
             "Bus", "ok", "not configured", reason=REASON_BUS_NOT_CONFIGURED,
         )
@@ -672,20 +714,7 @@ def check_bus(cfg: Config) -> CheckResult:
     )
 
 
-@doctor_check(label="Weather", needs_cfg=True)
-def check_weather(cfg: Config) -> CheckResult:
-    if cfg.weather_default_lat is None and not cfg.weather_default_location.strip():
-        return CheckResult(
-            "Weather", "ok", "no saved default; weather requests need a location",
-            reason=REASON_WEATHER_NO_DEFAULT,
-        )
-    return CheckResult(
-        "Weather", "ok", "default location configured; live forecast not probed",
-        reason=REASON_WEATHER_CONFIGURED,
-    )
-
-
-@doctor_check(label="Google OAuth", needs_cfg=True)
+@doctor_check(label="Google OAuth", needs_cfg=True, probe=True)
 def check_google_tokens(cfg: Config) -> CheckResult:
     """Verify Google OAuth state is healthy.
 
@@ -705,7 +734,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
             reason=REASON_GOOGLE_TOKENS_NOT_CONFIGURED,
         )
     try:
-        from jasper.service_state.google_creds import GoogleRegistry, valid_access_token
+        from jasper.tools.google_creds import GoogleRegistry, valid_access_token
     except ImportError as e:
         return CheckResult(
             label, "warn",
@@ -748,7 +777,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
 @doctor_check(label="Google Routes", needs_cfg=True)
 def check_google_routes(cfg: Config) -> CheckResult:
     """Verify Google Routes configuration without making a billable API call."""
-    from jasper.runtime import google_routes
+    from jasper.tools import google_routes
 
     label = "Google Routes"
     status = google_routes.config_status(os.environ)
@@ -762,7 +791,10 @@ def check_google_routes(cfg: Config) -> CheckResult:
         )
     problems: list[str] = []
     if not status.origin_present:
-        problems.append("saved speaker location is missing")
+        problems.append(
+            "home location is missing (set it at "
+            f"http://{cfg.hostname}/assistant/weather/)",
+        )
     if not status.api_key_present:
         problems.append("GOOGLE_ROUTES_API_KEY is missing")
     if problems:
@@ -790,7 +822,7 @@ def check_google_routes(cfg: Config) -> CheckResult:
     )
 
 
-@doctor_check(label="Home Assistant", needs_cfg=True)
+@doctor_check(label="Home Assistant", needs_cfg=True, probe=True)
 def check_home_assistant(cfg: Config) -> CheckResult:
     """Verify Home Assistant connectivity for the home_assistant voice tool.
 
@@ -811,7 +843,7 @@ def check_home_assistant(cfg: Config) -> CheckResult:
             reason=REASON_HOME_ASSISTANT_NOT_CONFIGURED,
         )
     try:
-        from jasper.service_state.home_assistant import probe_status
+        from jasper.tools.home_assistant_client import probe_status
     except ImportError as e:
         return CheckResult(
             label, "warn", f"home_assistant import failed: {e}",
@@ -848,7 +880,7 @@ def check_home_assistant(cfg: Config) -> CheckResult:
         reason=REASON_HOME_ASSISTANT_CONNECTED,
     )
 
-@doctor_check(label="Citi Bike", needs_cfg=True)
+@doctor_check(label="Citi Bike", needs_cfg=True, probe=True)
 def check_citibike(cfg: Config) -> CheckResult:
     """Verify Citi Bike GBFS reachability + saved-station resolution.
 

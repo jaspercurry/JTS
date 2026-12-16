@@ -1,5 +1,5 @@
 [Unit]
-Description=Jasper smart-speaker web setup service (Spotify + voice provider + Google + Sources + Speaker + Wake + Wi-Fi + Transit + Weather + Sound + Rooms + Tools)
+Description=Jasper smart-speaker web settings host (setup wizards, system dashboard, chat history, Bluetooth)
 # Socket-activated by jasper-web.socket — daemon exits after 10 min idle.
 Requires=jasper-web.socket
 After=jasper-web.socket network-online.target time-sync.target
@@ -19,11 +19,9 @@ StartLimitBurst=20
 
 [Service]
 # Type=notify — daemon sends READY=1 after binding so nginx's
-# proxy_pass doesn't see a half-up service. WATCHDOG=1 every ~15s
-# keeps systemd happy; a hang gets killed and re-spawned by the
-# next incoming request.
+# proxy_pass doesn't see a half-up service. No WatchdogSec=: no heartbeat
+# here proves the serve loops progress (ADR-0487 decision 5).
 Type=notify
-WatchdogSec=30s
 EnvironmentFile=/etc/jasper/jasper.env
 EnvironmentFile=-/var/lib/jasper/speaker_name.env
 # Optional file written by the Spotify setup wizard when the user
@@ -55,12 +53,11 @@ EnvironmentFile=-/var/lib/jasper-secrets/google_routes.env
 # save. Sourced AFTER jasper.env so wizard values win.
 EnvironmentFile=-/var/lib/jasper/wake_model.env
 # Optional file written by the weather wizard at /assistant/weather/ — holds
-# rounded coordinates + temperature units for default-location weather
-# questions. Sourced AFTER jasper.env so wizard values win.
+# the home location (rounded coordinates) + temperature units. Sourced
+# AFTER jasper.env so wizard values win.
 EnvironmentFile=-/var/lib/jasper/weather.env
 # Optional file written by the transit wizard at /assistant/transit/ — holds
-# geocoded coordinates + subway/bus stop selections + the BusTime API
-# key. Same override pattern: sourced AFTER jasper.env so the wizard's
+# subway/bus stop selections + the BusTime API key. Same override pattern: sourced AFTER jasper.env so the wizard's
 # picks win over operator-managed defaults.
 EnvironmentFile=-/var/lib/jasper/transit.env
 # Single Python process serves all wizards as separate threads:
@@ -73,11 +70,13 @@ EnvironmentFile=-/var/lib/jasper/transit.env
 #   /assistant/transit/  →  127.0.0.1:8777
 #   /assistant/ha/       →  127.0.0.1:8778
 #   /assistant/weather/  →  127.0.0.1:8779
-#   /wake-corpus/        →  127.0.0.1:8782
 #   /speaker/            →  127.0.0.1:8783
 #   /sound/              →  127.0.0.1:8784
 #   /sound/pair/         →  127.0.0.1:8785
 #   /assistant/tools/    →  127.0.0.1:8786
+#   /system/             →  127.0.0.1:8772
+#   /assistant/chat/     →  127.0.0.1:8787
+#   /bluetooth/          →  127.0.0.1:8769
 # When socket-activated, all fds arrive via LISTEN_FDS and the
 # Python side disambiguates by getsockname()[1] (port). See
 # jasper/web/__main__.py for the wiring.
@@ -86,7 +85,7 @@ ExecStart=/opt/jasper/.venv/bin/python -m jasper.web
 # the .socket re-spawns us on next request. Restart=always would
 # defeat the whole memory-saving point.
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # jasper-web is the most network-exposed
 # surface (untrusted SSID / form / OAuth input), so de-rooting it is the highest-
@@ -126,8 +125,8 @@ Group=jasper
 # lets the wizards write/read HA + Spotify credentials and token caches.
 # `audio` (active-speaker commissioning correction_substream tone),
 # `bluetooth` (BlueZ Alias), `systemd-journal` (journalctl -k).
-# `jts-ring` is a READ grant: the /rooms/ wizards (jasper/web/rooms_setup.py,
-# pair_flow.py) import jasper.multiroom.state, whose ring_flow_state opens
+# `jts-ring` is a READ grant: the /rooms/ wizard (jasper/web/rooms_setup.py)
+# imports jasper.multiroom.state, whose ring_flow_state opens
 # /dev/shm/jts-ring/grouping.ring (0660, group jts-ring) O_RDONLY for its
 # header. This unit writes no ring.
 SupplementaryGroups=audio bluetooth systemd-journal jasper-secrets jasper-intsecrets jts-ring
@@ -137,7 +136,7 @@ SystemCallFilter=@system-service
 # lands group-writable (0660), not 0644. Mirrors jasper-voice/-mux/-control.
 UMask=0007
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon
 OOMScoreAdjust=200
 
 # Hardening — this process needs to read /etc/jasper/jasper.env,

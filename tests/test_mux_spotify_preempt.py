@@ -2,16 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the two-tier Spotify-preempt escalation in jasper.mux.
-
-Tier 1 (existing): Spotify Web API `PUT /me/player/pause` via spotipy.
-Tier 2 (added 2026-05-22): `systemctl try-restart librespot.service` if
-Tier 1 fails and librespot is still active. Tier 2 still matters after the
-fan-in cutover: an un-pauseable librespot owns its private fan-in lane, stays
-alive, and is summed with the new winner until it releases that lane.
-The user's contract ("we cannot have both played at the same time")
-requires us to force a release.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -20,9 +10,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from jasper.service_state import spotify_router
+from jasper.local_sources import spotify_router
 from jasper.mux import Mux, Source
-from jasper.service_state.spotify_router import Router
+from jasper.local_sources.spotify_router import Router
 
 
 @pytest.fixture
@@ -33,9 +23,7 @@ def mux(tmp_path):
 def _mock_broker(*, ok: bool = True, rc: int = 0, error: str | None = None):
     """Replacement for jasper-control's restart broker client
     (restart_broker.manage_units, which jasper-mux now calls via
-    asyncio.to_thread instead of shelling out to systemctl). Records every
-    call and returns a configurable result dict. manage_units never raises —
-    a failed restart surfaces as {"ok": False}, exactly like production."""
+    asyncio.to_thread instead of shelling out to systemctl)."""
     captured: dict[str, list] = {"calls": []}
 
     def fake(*units, **kwargs):
@@ -65,7 +53,7 @@ async def test_pause_spotify_web_api_succeeds_no_restart(mux):
     """The happy path. The restart broker must not be invoked."""
     _stub_web_api_result(mux, ok=True)
     fake, captured = _mock_broker()
-    with patch("jasper.control.restart_broker.manage_units", side_effect=fake):
+    with patch("jasper.platform.restart_broker.manage_units", side_effect=fake):
         await mux._pause(Source.SPOTIFY)
     assert captured["calls"] == [], (
         f"broker should not run on Web API success; saw: {captured['calls']}"
@@ -80,7 +68,7 @@ async def test_pause_spotify_web_api_fails_escalates_to_active_only_restart(mux)
     """Tier 1 returns False → Tier 2 may restart only active librespot."""
     _stub_web_api_result(mux, ok=False)
     fake, captured = _mock_broker(ok=True)
-    with patch("jasper.control.restart_broker.manage_units", side_effect=fake):
+    with patch("jasper.platform.restart_broker.manage_units", side_effect=fake):
         await mux._pause(Source.SPOTIFY)
     assert len(captured["calls"]) == 1
     units, kwargs = captured["calls"][0]
@@ -102,7 +90,7 @@ async def test_spotify_recovery_cannot_resurrect_concurrently_stopped_source(mux
         return {"ok": True}
 
     with patch(
-        "jasper.control.restart_broker.manage_units",
+        "jasper.platform.restart_broker.manage_units",
         side_effect=fake_broker,
     ):
         assert await mux._spotify_force_restart_librespot() is True
@@ -120,7 +108,7 @@ async def test_pause_spotify_restart_nonzero_does_not_raise(mux):
     continue. (Retrying every tick would just create log noise.)"""
     _stub_web_api_result(mux, ok=False)
     fake, _ = _mock_broker(ok=False, rc=1)
-    with patch("jasper.control.restart_broker.manage_units", side_effect=fake):
+    with patch("jasper.platform.restart_broker.manage_units", side_effect=fake):
         # Should complete without raising.
         await mux._pause(Source.SPOTIFY)
 
@@ -131,7 +119,7 @@ async def test_pause_spotify_restart_broker_unavailable_does_not_raise(mux):
     soft rather than crash."""
     _stub_web_api_result(mux, ok=False)
     fake, _ = _mock_broker(ok=False, error="restart broker unavailable: [Errno 2]")
-    with patch("jasper.control.restart_broker.manage_units", side_effect=fake):
+    with patch("jasper.platform.restart_broker.manage_units", side_effect=fake):
         await mux._pause(Source.SPOTIFY)
 
 
@@ -140,7 +128,6 @@ async def test_pause_spotify_restart_broker_unavailable_does_not_raise(mux):
 # ----------------------------------------------------------------------
 
 class _FakeSpClient:
-    """Minimal spotipy stand-in: .sp.devices() and .sp.pause_playback()."""
     def __init__(self, name: str, devices: list[dict], raises_on_pause=False):
         self.account = SimpleNamespace(name=name)
         self.sp = SimpleNamespace(
@@ -157,10 +144,8 @@ class _FakeSpClient:
 
 
 def _attach_fake_router(mux: Mux, clients: list[_FakeSpClient]):
-    """Bypass `_ensure_spotify_router`'s multi-account-machinery
-    setup by directly seeding the router cache with a real Router
-    (its devices_named does the account walk under test)."""
-    mux._spotify_router_built = True
+    """Seed the router with a real Router (its devices_named does the
+    account walk under test)."""
     mux._spotify_router = Router(
         clients={c.account.name: c for c in clients},
         default_name=clients[0].account.name if clients else "",
@@ -181,9 +166,7 @@ async def test_web_api_prefers_active_device_when_available(mux, monkeypatch):
 
 async def test_web_api_falls_through_to_inactive_device(mux, monkeypatch):
     """If no account has JTS as is_active, the second pass should still
-    try inactive JTS devices. Real-world rationale: Spotify's is_active
-    flag lags behind player state by multiple seconds; librespot can be
-    audibly playing while Web API still says is_active=False."""
+    try inactive JTS devices."""
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS")
     inactive = _FakeSpClient("primary", [
         {"name": "JTS", "id": "jts-inactive", "is_active": False},
@@ -230,9 +213,7 @@ async def test_web_api_pause_exception_on_one_account_tries_next(
 
 class _HangingSpClient:
     """spotipy stand-in whose .sp call blocks until released. Models a
-    hung Spotify API socket (no server response). The blocking happens
-    inside a worker thread via asyncio.to_thread, exactly as the real
-    spotipy HTTP call would."""
+    hung Spotify API socket (no server response)."""
 
     def __init__(self, name, devices, *, hang_on):
         import threading
@@ -261,10 +242,7 @@ def _clamp_wait_for(monkeypatch):
     """Clamp the wait_for timeout *as seen by jasper.mux* to a tiny value
     so a hung pause_playback call trips the timeout in milliseconds
     instead of the production 5 s, keeping the test fast while still
-    exercising the real wrap. Returns the unclamped wait_for so the
-    test's own outer guard isn't shortened. devices()'s bound lives on
-    Router.devices_named and is controlled separately (DEVICES_TIMEOUT_SEC),
-    not through this patch."""
+    exercising the real wrap."""
     real_wait_for = asyncio.wait_for
 
     async def fast_wait_for(aw, timeout):
@@ -322,3 +300,43 @@ async def test_web_api_hung_pause_does_not_hang_tick(
     assert result is True
     assert hung.pause_calls == ["jts-hung"]
     assert good.pause_calls == ["jts-good"]
+
+
+async def test_web_api_pause_reaches_an_account_linked_after_an_empty_start(
+    mux, tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS")
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "a" * 32)
+    monkeypatch.setenv("JASPER_SPOTIFY_ACCOUNTS_PATH", str(tmp_path / "accounts.json"))
+    monkeypatch.setattr(spotify_router, "_REFRESH_MIN_INTERVAL_SEC", 0.0)
+    linked = _FakeSpClient("primary", [
+        {"name": "JTS", "id": "jts-1", "is_active": True},
+    ])
+    clients: dict = {}
+    monkeypatch.setattr(
+        spotify_router, "build_clients",
+        lambda _registry, **_: spotify_router.BuildResult(
+            clients=dict(clients), statuses=[], default_name="primary",
+        ),
+    )
+
+    assert await mux._spotify_pause_via_web_api() is False
+    clients["primary"] = linked
+    assert await mux._spotify_pause_via_web_api() is True
+    assert linked.pause_calls == ["jts-1"]
+
+
+async def test_hung_router_refresh_falls_back_to_librespot_restart(mux, monkeypatch):
+    monkeypatch.setattr("jasper.mux.SPOTIFY_PAUSE_TIMEOUT_SEC", 0.05)
+    _attach_fake_router(mux, [])
+
+    async def never_returns() -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    monkeypatch.setattr(mux._spotify_router, "refresh_if_empty", never_returns)
+    fake, captured = _mock_broker(ok=True)
+    with patch("jasper.platform.restart_broker.manage_units", side_effect=fake):
+        await asyncio.wait_for(mux._pause(Source.SPOTIFY), timeout=1.0)
+
+    assert [kwargs["verb"] for _units, kwargs in captured["calls"]] == ["try-restart"]

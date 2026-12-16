@@ -2,24 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behaviour contract for the jasper-fanin-pitch-neutralize helper (defect E).
-
-The combo-mode host-clock belt-and-braces (C6) moved out of jasper-fanin.service's
-inline `sh -c` ExecStopPost into this shipped helper, because the inline
-`card="${card%%,*}"` collided with systemd's `%%` specifier escape (logged
-"Invalid environment variable name evaluates to an empty string: card%,*" AND ran
-the shortest-match `${card%,*}` at runtime). These tests pin the owner-gate
-semantics the unit used to carry:
-
-- fires ONLY when BOTH JASPER_FANIN_HOST_CLOCK and JASPER_FANIN_USB_DIRECT are
-  `enabled` (case-insensitive) — the "fan-in owns the ctl only in combo mode"
-  invariant, so a solo-mode usbsink L0 command is never stomped;
-- derives the card from JASPER_FANIN_USB_DIRECT_DEVICE the same way the in-daemon
-  actuator does (strip plughw:/hw: prefix + ,dev,subdev tail) — including the
-  LONGEST-match tail strip that the `%%` bug silently broke;
-- resets the pitch to neutral 1000000 on the correct element by name.
-"""
-
 from __future__ import annotations
 
 import os
@@ -34,7 +16,6 @@ HELPER = ROOT / "deploy" / "bin" / "jasper-fanin-pitch-neutralize"
 
 
 def _fake_amixer(tmp_path: Path, *, exit_code: int = 0) -> tuple[Path, Path]:
-    """A fake amixer that appends its full argv to a log and exits ``exit_code``."""
     log = tmp_path / "amixer.log"
     fake = tmp_path / "amixer"
     fake.write_text(
@@ -127,25 +108,23 @@ def test_no_write_when_usb_direct_off(tmp_path: Path):
     )
 
 
-@pytest.mark.parametrize("flag", ["Enabled", "ENABLED", "eNaBlEd"])
-def test_gate_is_case_insensitive(tmp_path: Path, flag: str):
-    """The config parser arms on eq_ignore_ascii_case; the belt must match, or a
-    box armed with `Enabled` runs the servo with a DEAD belt (review F3)."""
+@pytest.mark.parametrize(
+    "flag", ["Enabled", "ENABLED", "eNaBlEd", "1", "true", "Yes", "ON", " on "]
+)
+def test_gate_takes_every_word_the_daemon_arms_on(tmp_path: Path, flag: str):
+    """The daemon arms on any `env_switch` on-word; the belt must match, or a
+    box armed with one runs the servo with a DEAD belt (review F3)."""
     proc, log = _run(tmp_path, host_clock=flag, usb_direct=flag)
     assert proc.returncode == 0, proc.stderr
     assert log.exists() and "1000000" in log.read_text(), (
-        f"helper must treat {flag!r} as enabled (case-insensitive gate)"
+        f"helper must treat {flag!r} as on"
     )
 
 
 def test_card_derives_from_device_override_with_longest_match_tail_strip(
     tmp_path: Path,
 ):
-    """The card is derived from JASPER_FANIN_USB_DIRECT_DEVICE (review N6). This
-    is the DIRECT regression for defect E: the old inline `${card%%,*}` ran as
-    the SHORTEST-match `${card%,*}` under systemd's %-escaping, so a
-    `hw:Card,0,0` device would leave a trailing `,0`. A real helper does the
-    LONGEST-match strip, yielding the bare card token amixer -c wants."""
+    """The card is derived from JASPER_FANIN_USB_DIRECT_DEVICE (review N6)."""
     proc, log = _run(
         tmp_path,
         host_clock="enabled",

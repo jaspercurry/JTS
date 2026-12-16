@@ -2,12 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Resolve one round's captures, matching state and separate bank-time context.
+"""Resolve one round's captures and separate bank-time context.
 
-The capture owner's snapshot lives in the bundle. Legacy live or banked state
-is usable only when its capture ID matches the round's artifact directory.
-Design, applied profile, repeat floor, declared geometry and the CamillaDSP
-statefile retain their own current/bank-time meanings.
+Design, applied profile, repeat floor and declared geometry keep their own
+current/bank-time meanings.
 """
 
 from __future__ import annotations
@@ -17,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, NamedTuple, Sequence
 
+from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.json_fields import finite_float, parse_utc_iso
 from jasper.audio_measurement.evidence_reasons import (
     CAPTURE_UNREADABLE_SIDECAR, EVIDENCE_NOT_BANKED, ROOM_NOT_BANKED, SET_REQUIRED, unavailable,
@@ -30,16 +29,12 @@ from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, RoundSetRe
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
 from .contracts import on_design_axis
 from .journey import PHASE_TIMING
-from .position_cycle import take_artifact_path
 from jasper.active_speaker import bundles
 from jasper.active_speaker.candidate_bank import _candidate_roots, _directories
 from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
 
 from jasper.active_speaker.state_paths import (
     DEFAULT_BASELINE_PROFILE_STATE_PATH as APPLIED_PROFILE_DEFAULT_PATH,
-)
-from jasper.active_speaker.crossover_v2.durable_state import (
-    DEFAULT_V2_STATE_PATH as STATE_DEFAULT_PATH,
 )
 from jasper.active_speaker.design_draft import (
     DEFAULT_DESIGN_DRAFT_PATH as DRIVERS_DEFAULT_PATH,
@@ -50,41 +45,41 @@ from jasper.audio_measurement.measurement_geometry import (
 from jasper.active_speaker.repeat_floor import (
     DEFAULT_STATE_PATH as REPEAT_FLOOR_DEFAULT_PATH,
 )
-from jasper.platform.paths import camilla_statefile
 
 __all__ = [
-    'APPLIED_PROFILE_DEFAULT_PATH', 'APPLIED_PROFILE_FILENAME', 'CAPTURE_STATE_FILENAME',
+    'APPLIED_PROFILE_DEFAULT_PATH', 'APPLIED_PROFILE_FILENAME',
     'DECLARED_GEOMETRY_DEFAULT_PATH', 'DECLARED_GEOMETRY_FILENAME', 'DESIGN_DRAFT_FILENAME',
     'DRIVERS_DEFAULT_PATH', 'REPEAT_FLOOR_DEFAULT_PATH', 'REPEAT_FLOOR_FILENAME',
-    'RoundInputs', 'RoundViewsError', 'STATE_DEFAULT_PATH',
-    'STATE_FILENAME', 'STATE_SESSION_UNKNOWN',
-    'STATEFILE_FILENAME', 'banked_round_of', 'banked_rounds', 'packet_purposes',
-    'matching_state_path', 'read_banked_round', 'recent_round_sessions', 'latest_banked_rounds', 'round_stores',
-    'state_matches_capture',
+    'RoundInputs', 'RoundViewsError', 'banked_round_of', 'banked_rounds', 'packet_purposes',
+    'read_banked_round', 'recent_round_sessions', 'latest_banked_rounds', 'round_stores',
     'round_inputs', 'bank_of', 'banked_packet', 'contract_sources', 'prescription_sources', 'BASS_PACKET_ROUND_MISMATCH',
     'default_out', 'view_path', 'files_by_set', 'set_view_path', 'set_view_out', 'set_choices',
     'ROUND_INPUT_ERRORS', 'RoundSetRefused', 'SetTakes', 'read_run_manifest', 'resolve_set', 'latest_measure_takes',
-    'subject', 'COMPARAND_EARLIER_ROUND', 'COMPARAND_SAME_ROUND', 'Comparand', 'comparand', 'comparands',
+    'subject', 'take_artifact_path', 'COMPARAND_EARLIER_ROUND', 'COMPARAND_SAME_ROUND', 'Comparand', 'comparand', 'comparands',
 ]
 
-STATE_FILENAME = "state.json"
-CAPTURE_STATE_FILENAME = "crossover-v2-state.json"
 DESIGN_DRAFT_FILENAME = "design-draft.json"
 APPLIED_PROFILE_FILENAME = "applied-profile.json"
 REPEAT_FLOOR_FILENAME = "repeat-floor.json"
 DECLARED_GEOMETRY_FILENAME = "declared-geometry.json"
-STATEFILE_FILENAME = "camilla-statefile.yml"
 PACKET_FILENAME = "packet.json"
-#: The ``schema`` of the ``packet.json`` this build writes. A packet of any other is stale (#2902).
+#: The ``schema`` of the ``packet.json`` this build writes. A packet of any other is stale.
 ROUND_PACKET_SCHEMA = "jts_round_packet/7"
 PICTURE_FILENAME = "frequency.png"
 INDEX_FILENAME = "index.md"
 ROOM_ARTIFACT = "room.json"
 REAR_ARTIFACT = "rear_view.json"
+#: The ``jts-tune view classify-features`` artifact
+#: (:mod:`.feature_classifier`): one name shared by that view, this packet, and
+#: the gate that acts on it. No stage of a round writes it (an offline view), so
+#: its absence is an ordinary reported ``source_absent``.
+CLASSIFICATION_ARTIFACT = "feature_classification.json"
+
+#: The ``jts-tune view distortion`` artifact (:mod:`.harmonic_evidence`),
+#: same posture.
+HARMONICS_ARTIFACT = "harmonic_distortion.json"
 
 DECLARED_GEOMETRY_DEFAULT_PATH = Path(_DECLARED_GEOMETRY_DEFAULT_PATH)
-
-STATE_SESSION_UNKNOWN = "state_session_unknown"
 
 
 class CrossoverEvidencePacketError(ValueError):
@@ -116,51 +111,25 @@ class RoundViewsError(CrossoverEvidencePacketError):
 
 @dataclass(frozen=True)
 class RoundInputs:
-    """Paths for a round; unavailable matching state carries a reason code."""
+    """Paths for a round."""
 
     session_dir: Path
-    state_path: Path | None
     design_draft_path: Path | None
     applied_profile_path: Path | None
     repeat_floor_path: Path | None
     declared_geometry_path: Path | None
-    statefile_path: Path | None
     banked: bool
-    state_reason: str = ""
-
-
-def state_matches_capture(state: object, capture_id: str) -> bool:
-    return isinstance(state, Mapping) and state.get("session_id") == capture_id
 
 
 def _read_json_mapping(path: Path) -> dict[str, Any] | None:
-    # Deliberately NOT atomic_io.read_json_mapping: that owner opens via
-    # builtin open(), not Path.open, and
-    # test_prescription_contract.py::test_round_context_is_read_once
+    # Deliberately NOT atomic_io.read_json_mapping: that opens via builtin
+    # open(), and test_prescription_contract.py::test_round_context_is_read_once
     # instruments Path.open to pin each evidence file read exactly once.
     try:
         raw = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
     return raw if isinstance(raw, dict) else None
-
-
-def matching_state_path(
-    session_dir: Path, fallback: Path | None,
-) -> tuple[Path | None, str]:
-    """Prefer the capture owner's snapshot; accept older state only by capture ID."""
-    round_dir, _reason = round_artifact_dir(session_dir)
-    if round_dir is None:
-        return None, STATE_SESSION_UNKNOWN
-    reason = ""
-    for path in (session_dir / CAPTURE_STATE_FILENAME, fallback):
-        if path is None or not path.is_file():
-            continue
-        state = _read_json_mapping(path)
-        if state_matches_capture(state, round_dir.name):
-            return path, ""
-        reason = STATE_SESSION_UNKNOWN
-    return None, reason
 
 
 def _sibling(round_dir: Path, name: str) -> Path | None:
@@ -179,30 +148,22 @@ def round_inputs(path: Path) -> RoundInputs:
                 f"{bundle_dir}: expected exactly one session directory, "
                 f"found {len(children)}"
             )
-        state_path, state_reason = matching_state_path(children[0], _sibling(path, STATE_FILENAME))
         return RoundInputs(
             session_dir=children[0],
-            state_path=state_path,
             design_draft_path=_sibling(path, DESIGN_DRAFT_FILENAME),
             applied_profile_path=_sibling(path, APPLIED_PROFILE_FILENAME),
             repeat_floor_path=_sibling(path, REPEAT_FLOOR_FILENAME),
             declared_geometry_path=_sibling(path, DECLARED_GEOMETRY_FILENAME),
-            statefile_path=_sibling(path, STATEFILE_FILENAME),
             banked=True,
-            state_reason=state_reason,
         )
     if (path / "info.json").is_file():
-        state_path, state_reason = matching_state_path(path, STATE_DEFAULT_PATH)
         return RoundInputs(
             session_dir=path,
-            state_path=state_path,
             design_draft_path=DRIVERS_DEFAULT_PATH,
             applied_profile_path=APPLIED_PROFILE_DEFAULT_PATH,
             repeat_floor_path=REPEAT_FLOOR_DEFAULT_PATH,
             declared_geometry_path=DECLARED_GEOMETRY_DEFAULT_PATH,
-            statefile_path=camilla_statefile(),
             banked=False,
-            state_reason=state_reason,
         )
     raise RoundViewsError(
         f"{path}: neither a banked round (no bundle/ directory) nor a live "
@@ -285,8 +246,8 @@ def banked_rounds(
 def packet_purposes(packet: Mapping[str, Any]) -> tuple[str, ...]:
     """The programs a banked packet counts for: its own, and room and bass when it carries their
     views, as the in-room round carries both (ADR-0429). A round that kept no take counts for
-    none. A round whose every take plays one driver alone counts for none but reference: it
-    holds no take its program's next step reads, until #5696 (ADR-0360 §2)."""
+    none. A round whose every take plays one driver alone counts for none but reference
+    (ADR-0360 §2)."""
     try:
         purpose = run_purpose(packet.get("preset"))
     except ValueError:
@@ -374,16 +335,12 @@ def default_out(inputs: RoundInputs, round_dir: Path, name: str, set_id: str | N
     """Where a view lands when the operator named no ``--out``.
 
     A BANKED round tree is the operator's own directory, so its views stay
-    beside the evidence they were computed from — including a view pointed at
-    the bundle INSIDE that tree, which is the only way the bundle-taking verbs
-    can be called: filing beside the caller there would leave every artifact
-    where ``catalog`` never looks. A LIVE session bundle is the daemon's
-    (``/var/lib/jasper/active_speaker/sessions/<id>``, written by the web host
-    as its own user): defaulting inside it made the ordinary invocation —
-    grade the round I just ran — raise ``PermissionError`` for the operator
-    this door was added for (#3498). So a live round's view lands beside the
-    caller instead, named by the session it came from so two sessions graded
-    in one directory do not overwrite each other.
+    beside the evidence, including a view pointed at the bundle INSIDE that tree
+    (filing beside the caller there would leave every artifact where ``catalog``
+    never looks). A LIVE session bundle is the daemon's
+    (``/var/lib/jasper/active_speaker/sessions/<id>``, written as its own user),
+    so defaulting inside it would raise ``PermissionError`` for the operator: a
+    live round's view lands beside the caller, named by its session.
     """
     name = set_artifact_name(name, set_id)
     root = round_dir if inputs.banked else banked_round_of(inputs.session_dir)
@@ -421,7 +378,7 @@ def bank_of(inputs: RoundInputs) -> Path | None:
 def banked_packet(inputs: RoundInputs) -> dict[str, Any]:
     """The ``packet.json`` the round's bank wrote, or ``{}`` for a round banked without one.
 
-    A packet another schema wrote refuses by name: its blocks mean what that schema meant (#2902).
+    A packet another schema wrote refuses by name: its blocks mean what that schema meant.
     """
     round_dir = bank_of(inputs)
     packet = (_read_json_mapping(round_dir / PACKET_FILENAME) or {}) if round_dir else {}
@@ -467,16 +424,12 @@ def contract_sources(round_: Path | RoundInputs, *, set_id: str | None = None) -
     # A banked file that is not one JSON object is still the round's candidate: no judge reopens it,
     # so each refuses it by this code. Only a round that banked none has no base.
     candidate = (_read_json_mapping(path) or {"code": "candidate_malformed"}) if path.is_file() else {}
-    # The rear seed reads the round's rear views: its bank's copy, or the file a bank reads while it banks (ADR-0425).
-    rear = packet.get("rear")
-    if not isinstance(rear, list):
-        rear = [view] if (view := _read_json_mapping(view_path(inputs, REAR_ARTIFACT))) else []
     return {"candidate": candidate,
             "manifest": with_records(inputs.session_dir, manifest) if manifest else {},
             **{f"room_{section}": room.get(section, {})
-               for section in ("median", "persistence", "ceiling")},
+               for section in ("median", "ceiling")},
             # An unreadable file reads as undeclared here; the evidence packet's block names it (ADR-0388).
-            "rear_views": rear, "declared_geometry": read_declared_geometry(inputs.declared_geometry_path)[0]}
+            "declared_geometry": read_declared_geometry(inputs.declared_geometry_path)[0]}
 
 
 #: The round directory's packet names another round (or none), so its bass evidence is not this round's.
@@ -484,6 +437,8 @@ BASS_PACKET_ROUND_MISMATCH = "bass_packet_round_mismatch"
 
 
 def prescription_sources(inputs: RoundInputs | None, *, set_id: str | None = None) -> dict[str, Any]:
+    from .driver_prescription import today_protection_floors_hz  # lazy: import cost (jts-tune status start time)
+
     if inputs is None:
         return {"bass_evidence": {}}
     if set_id is not None:
@@ -494,7 +449,9 @@ def prescription_sources(inputs: RoundInputs | None, *, set_id: str | None = Non
             "bass_evidence": (packet if packet.get("round_id") == inputs.session_dir.parent.parent.name
                               else {"code": BASS_PACKET_ROUND_MISMATCH} if packet else {}),
             "draft": (_read_json_mapping(inputs.design_draft_path) or {}) if inputs.design_draft_path else {},
-            "applied_profile": load_applied_baseline_profile_state(inputs.applied_profile_path) if inputs.applied_profile_path else None}
+            "applied_profile": load_applied_baseline_profile_state(inputs.applied_profile_path) if inputs.applied_profile_path else None,
+            # Today's declaration, for the floors alone (ADR-0476).
+            "today_floors_hz": today_protection_floors_hz()}
 
 
 ROUND_INPUT_ERRORS = (OSError, EOFError, ValueError, KeyError, TypeError)
@@ -509,6 +466,15 @@ def take_order(take: Mapping[str, Any]) -> tuple[str, int]:
     """A joined take's place in capture order: its record's wall-clock stamp,
     then its attempt, since stamps tie within a second."""
     return take.get("captured_at") or "", take.get("attempt", 0)
+
+
+def default_take(kept: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """The take a call reads when none is named: the last of the ``kept`` takes in capture order, on the design
+    axis when one is (the newest evidence the person kept)."""
+    ordered = sorted(kept, key=take_order)
+    on_axis = [take for take in ordered if (pose := take.get("pose") or {}).get("kind") == POSE_KIND_BEARING
+               and on_design_axis(pose.get("azimuth_deg"), pose.get("elevation_deg"))]
+    return next(reversed(on_axis or ordered), None)
 
 
 def latest_measure_takes(
@@ -569,16 +535,24 @@ class SetTakes(NamedTuple):
                                       status=held.get("measurement_status"),
                                       fault=verdict.get("fault") or held.get("incident") or None, next=verdict.get("next"))
             raise RoundSetRefused("round_take_unknown", set_id=self.set_id, take_id=requested, take_ids=ids)
-        if len(ids) == 1:
-            return ids[0]
-        on_axis = [take["take_id"] for take in self.on_axis]
-        if len(on_axis) == 1:
-            return on_axis[0]
+        if chosen := default_take(take for take in self.takes if take["selected"]):
+            return str(chosen["take_id"])
         raise RoundSetRefused("round_take_selection_required", set_id=self.set_id, take_ids=ids)
 
     def with_records(self, bundle_dir: Path, *, every_take: bool = False) -> SetTakes:
         """This set, each selected take, or ``every_take``, read with its record (:func:`take_records`)."""
         return self._replace(takes=tuple(map(take_records(bundle_dir, every_take=every_take), self.takes)))
+
+
+def take_artifact_path(bundle_dir: str | Path, take_path: str) -> Path:
+    """Where one banked take lives, from the bundle and the row's own pointer.
+
+    The ONE composition of that path. ``take_path`` is bundle-relative BELOW
+    ``{EVIDENCE_ROOT}/artifacts/`` — the form
+    :func:`~.record_index.bundle_measurements` rows carry — so a caller
+    holding one must not prepend the prefix itself.
+    """
+    return Path(bundle_dir) / EVIDENCE_ROOT / "artifacts" / take_path
 
 
 def take_records(
@@ -663,11 +637,32 @@ def resolve_set(
     return SetTakes.from_row(row)
 
 
+def _named(field: str, typed: str, known: Iterable[str]) -> str:
+    named = ids_named(typed, known)
+    if len(named) > 1:
+        raise RoundSetRefused(ID_AMBIGUOUS, **{field: typed}, **ambiguity(named))
+    return named[0] if named else typed
+
+
+def named_set_id(inputs: RoundInputs, typed: str) -> str:
+    """The full id of the one set ``typed`` names (:func:`~jasper.platform.id_prefix.ids_named`), for an edge
+    where a set id is typed; a start that names none passes as typed, for :func:`resolve_set` to refuse.
+    Refuses :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS`."""
+    return _named("set_id", typed, [row["set_id"] for row in view_sets(read_run_manifest(inputs))])
+
+
+def named_take_id(inputs: RoundInputs, typed: str) -> str:
+    """The full id of the one take of the round's view sets that ``typed`` names, as :func:`named_set_id` names a
+    set; a start that names none passes as typed, for the take's reader to refuse."""
+    return _named("take_id", typed, {take["take_id"] for row in view_sets(read_run_manifest(inputs))
+                                     for take in row["takes"]})
+
+
 def subject(
     inputs: RoundInputs | None, selected: SetTakes | None = None, *, set_id: str | None = None,
     take_ids: Iterable[str] | None = None, candidate_id: str | None = None,
 ) -> dict[str, Any]:
-    """What an answer read, by the catalog's ids (``jasper-round list``); an id
+    """What an answer read, by the catalog's ids (``jts-tune status --rounds``); an id
     that does not apply, or a live bundle no bank holds, is absent (ADR-0344 §2)."""
     banked = bank_of(inputs) if inputs is not None else None
     if selected is not None:

@@ -4,10 +4,6 @@
 
 from __future__ import annotations
 
-import json
-import shlex
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -51,15 +47,12 @@ def test_flex_linear_6ch_variant_has_no_production_beam_plan(
     assert profile.geometry == "linear"
     assert profile.chip_beam_plan is None
     assert profile.chip_aec_supported is False
-    assert profile.recommended_profile == "xvf_chip_aec"
     assert "no validated production chip beam plan" in profile.reason
 
 
-@pytest.mark.parametrize("flag", [
-    xvf3800.CHIP_AEC_ENABLED_ENV, xvf3800.CORPUS_CHIP_AEC_ENABLED_ENV,
-])
 @pytest.mark.parametrize("variant", xvf3800.FIRMWARE_VARIANTS)
-def test_known_variant_without_beam_plan_cannot_inherit_square_beams(flag, variant):
+def test_known_variant_without_beam_plan_cannot_inherit_square_beams(variant):
+    flag = xvf3800.CHIP_AEC_ENABLED_ENV
     env = {
         "JASPER_XVF_VARIANT": variant.variant_id,
         "JASPER_XVF_GEOMETRY": variant.geometry,
@@ -161,177 +154,3 @@ def test_flex_circular_geometry_has_its_own_safe_update_manifest(
         xvf3800.FIRMWARE_FLEX_KNOWN_GOOD_SIZE_BYTES
     )
 
-
-def test_cli_env_and_state_share_resolved_profile(tmp_path: Path) -> None:
-    asound = tmp_path / "asound"
-    state_path = tmp_path / "state" / "xvf3800.json"
-    _write_card(asound, "L16K6Ch", 6)
-
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "jasper.cli.xvf_profile",
-            "--asound-root",
-            str(asound),
-            "--state-path",
-            str(state_path),
-            "--write-state",
-            "--env",
-        ],
-        check=True,
-        text=True,
-        capture_output=True,
-    )
-
-    assert "JASPER_XVF_VARIANT=xvf3800_flex_linear_6ch" in result.stdout
-    assert "JASPER_XVF_GEOMETRY=linear" in result.stdout
-    assert "JASPER_XVF_CHIP_AEC_SUPPORTED=0" in result.stdout
-    state = json.loads(state_path.read_text())
-    assert state["variant_id"] == "xvf3800_flex_linear_6ch"
-    assert state["chip_beam_plan"] is None
-
-
-@pytest.fixture(scope="module")
-def absent_mic_env(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
-    """``--env`` output with no XVF card present, parsed the way bash evals it."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "jasper.cli.xvf_profile",
-            "--asound-root",
-            str(tmp_path_factory.mktemp("empty-asound")),
-            "--env",
-        ],
-        check=True,
-        text=True,
-        capture_output=True,
-    )
-    values: dict[str, str] = {}
-    for line in result.stdout.splitlines():
-        key, _, value = shlex.split(line)[0].partition("=")
-        values[key] = value
-    return values
-
-
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [
-        (
-            "JASPER_XVF_SUPPORTED_ALSA_CARDS",
-            ",".join(xvf3800.ALSA_CARD_NAMES),
-        ),
-        (
-            "JASPER_XVF_RECOMMENDED_CHANNELS",
-            str(xvf3800.RECOMMENDED_CAPTURE_CHANNELS),
-        ),
-        ("JASPER_XVF_MIXER_CAPTURE_SWITCH", xvf3800.MIXER_CAPTURE_SWITCH),
-        ("JASPER_XVF_MIXER_CAPTURE_VOLUME", xvf3800.MIXER_CAPTURE_VOLUME),
-        ("JASPER_XVF_MIXER_VOLUME_MAX", str(xvf3800.MIXER_VOLUME_MAX)),
-    ],
-)
-def test_registry_constant_reaches_bash_even_with_no_mic(
-    absent_mic_env: dict[str, str], key: str, value: str
-) -> None:
-    assert absent_mic_env[key] == value
-
-
-
-
-@pytest.mark.parametrize(
-    ("variant", "expected_target_id", "publishes_build_provenance"),
-    [
-        pytest.param(
-            "VARIANT_6CH", "legacy_square_6ch", True, id="legacy_square_flashed",
-        ),
-        pytest.param(
-            "VARIANT_2CH", "legacy_square_6ch", True, id="legacy_square_stock",
-        ),
-        pytest.param(
-            "VARIANT_FLEX_LINEAR_6CH", "flex_linear_6ch", False, id="flex_linear",
-        ),
-        pytest.param(
-            "VARIANT_FLEX_CIRCULAR_6CH",
-            "flex_circular_6ch",
-            False,
-            id="flex_circular",
-        ),
-    ],
-)
-def test_recording_provenance_names_the_detected_board_s_firmware(
-    monkeypatch, variant, expected_target_id, publishes_build_provenance,
-):
-    """A Flex recording used to carry the legacy square blob's name, hash date
-    and build-repo hash beside a `geometry: linear` that contradicted them
-    (#4361). Provenance now comes off the detected board's own registry row,
-    and a family that publishes no build provenance omits those keys rather
-    than borrowing another family's.
-    """
-    from jasper.mics import xvf3800
-    from jasper.wake_corpus import runtime_probe
-
-    board = getattr(xvf3800, variant)
-    monkeypatch.setattr(
-        runtime_probe.xvf3800,
-        "detect_runtime_profile",
-        lambda **_kwargs: xvf3800.RuntimeProfile(
-            present=True,
-            variant=board,
-            alsa_card_name=board.alsa_card_name,
-            capture_channels=board.capture_channels,
-            chip_beam_plan=xvf3800.chip_beam_plan_for_variant(board),
-            reason="test",
-        ),
-    )
-
-    _probe, identity = runtime_probe.mic_probe_and_identity()
-
-    target = xvf3800.FIRMWARE_UPDATE_TARGETS_BY_ID[expected_target_id]
-    to_variant = next(
-        v for v in xvf3800.FIRMWARE_VARIANTS if v.variant_id == target.to_variant_id
-    )
-    firmware = identity["recommended_firmware"]
-    assert firmware["blob"] == target.filename
-    assert firmware["sha256"] == target.sha256
-    assert firmware["capture_channels"] == target.expected_capture_channels
-    assert firmware["raw_mic_indices"] == list(to_variant.raw_mic_indices)
-    assert identity["geometry"] == target.geometry
-    if publishes_build_provenance:
-        assert firmware["known_good_as_of"] == target.known_good_as_of
-        assert firmware["build_repo_hash"] == target.build_repo_hash
-    else:
-        assert "known_good_as_of" not in firmware
-        assert "build_repo_hash" not in firmware
-
-
-def test_recommended_firmware_omits_keys_for_unrecognized_board(monkeypatch):
-    """A board xvf3800 cannot match to any registry row (unknown BLD_MSG,
-    non-standard channel count) has no safe firmware to describe — the
-    per-board keys are absent rather than borrowed from the legacy square
-    build's (#4361)."""
-    from jasper.mics import xvf3800
-    from jasper.wake_corpus import runtime_probe
-
-    monkeypatch.setattr(
-        runtime_probe.xvf3800,
-        "detect_runtime_profile",
-        lambda **_kwargs: xvf3800.RuntimeProfile(
-            present=True,
-            variant=None,
-            alsa_card_name=xvf3800.ALSA_CARD_NAME,
-            capture_channels=4,
-            chip_beam_plan=None,
-            reason="test",
-        ),
-    )
-
-    _probe, identity = runtime_probe.mic_probe_and_identity()
-
-    firmware = identity["recommended_firmware"]
-    assert "blob" not in firmware
-    assert "sha256" not in firmware
-    assert "capture_channels" not in firmware
-    assert "raw_mic_indices" not in firmware
-    assert "known_good_as_of" not in firmware
-    assert "build_repo_hash" not in firmware

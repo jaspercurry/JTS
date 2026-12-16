@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The shell corpus the static drift guards scan.
-
-git-TRACKED, never a directory walk: an untracked scratch script under
-deploy/ is not what ships and not what the CI shell lane lints (it selects
-with `git ls-files`), so walking the directory would let a developer's
-working tree decide whether a guard is red.
-"""
+"""The shell corpus the static drift guards scan."""
 from __future__ import annotations
 
 import re
@@ -22,8 +16,7 @@ REPO = Path(__file__).resolve().parents[1]
 def _is_shell_file(path: Path) -> bool:
     """Shebang-detected sh/bash, plus the shebang-less source-only libs that
     mark themselves with a `# shellcheck shell=bash` directive near the top
-    (e.g. scripts/_lib.sh). That directive may sit just below an SPDX license
-    header, so scan the first several lines rather than only line 1."""
+    (e.g. scripts/_lib.sh)."""
     try:
         with path.open("rb") as fh:
             head = [fh.readline().decode("utf-8", "replace").strip() for _ in range(8)]

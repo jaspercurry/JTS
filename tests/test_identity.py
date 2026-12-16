@@ -11,23 +11,14 @@ import jasper.identity.reader as identity
 
 def test_read_identity_room_identity_home_wins(monkeypatch):
     """When the identity home (speaker_name.runtime_room) returns a room,
-    it wins over the legacy peering env and the hostname-derived default."""
+    it wins over the hostname-derived default."""
     monkeypatch.setattr(identity.speaker_name, "runtime_room", lambda: "Loft")
-    monkeypatch.setenv("JASPER_PEER_ROOM", "legacy-bedroom")
     monkeypatch.setattr(identity.speaker_name, "default_room", lambda: "fallback")
     assert identity.read_identity().room == "Loft"
 
 
-def test_read_identity_room_falls_back_to_legacy_peer_env(monkeypatch):
-    monkeypatch.setattr(identity.speaker_name, "runtime_room", lambda: "")
-    monkeypatch.setenv("JASPER_PEER_ROOM", "legacy-bedroom")
-    monkeypatch.setattr(identity.speaker_name, "default_room", lambda: "fallback")
-    assert identity.read_identity().room == "legacy-bedroom"
-
-
 def test_read_identity_room_falls_back_to_default_room(monkeypatch):
     monkeypatch.setattr(identity.speaker_name, "runtime_room", lambda: "")
-    monkeypatch.delenv("JASPER_PEER_ROOM", raising=False)
     monkeypatch.setattr(identity.speaker_name, "default_room", lambda: "kitchen")
     assert identity.read_identity().room == "kitchen"
 
@@ -48,11 +39,7 @@ def test_read_identity_assembles_all_fields(monkeypatch, tmp_path):
 
 
 def test_read_identity_hostname_defaults_when_unset(monkeypatch, tmp_path):
-    """Neither source names a hostname -> the literal default.
-
-    The identity file is bound to an absent tmp path so the assertion does
-    not depend on /var/lib/jasper/identity.env being missing (it is present
-    on a Pi, and its recorded hostname now feeds this fallback)."""
+    """Neither source names a hostname -> the literal default."""
     monkeypatch.delenv("JASPER_HOSTNAME", raising=False)
     monkeypatch.setenv("JASPER_IDENTITY_FILE", str(tmp_path / "absent.env"))
     assert identity.read_identity().hostname == "jts.local"
@@ -63,7 +50,7 @@ def test_read_identity_hostname_reads_the_recorded_configured_hostname(
 ):
     """A CLI run over ssh gets no EnvironmentFile, so JASPER_HOSTNAME is unset
     and the process must read the hostname the reconciler recorded — otherwise
-    every box prints "jts.local" (F1: `jasper-crossover-prescriber status` on
+    every box prints "jts.local" (F1: `jts-tune status` on
     jts3)."""
     identity_file = tmp_path / "identity.env"
     identity_file.write_text(
@@ -83,9 +70,7 @@ def test_read_identity_hostname_recorded_wins_over_the_process_env(
     monkeypatch, tmp_path,
 ):
     """The record is re-read fresh; a process environment is frozen at unit
-    start. After a rename the reconciler rewrites the file, so a daemon that
-    has not restarted must answer with the new name, not the one it booted
-    with."""
+    start."""
     identity_file = tmp_path / "identity.env"
     identity_file.write_text(
         "JASPER_IDENTITY_CONFIGURED_HOSTNAME=jts5.local\n", encoding="utf-8",
@@ -148,7 +133,6 @@ def test_read_identity_never_raises_when_name_read_blows_up(monkeypatch):
     monkeypatch.setattr(identity.speaker_name, "runtime_name", _boom)
     monkeypatch.setattr(identity.speaker_name, "runtime_room", _boom)
     monkeypatch.setattr(identity.speaker_name, "default_room", _boom)
-    monkeypatch.delenv("JASPER_PEER_ROOM", raising=False)
     # Total: degrades to defaults rather than propagating.
     ident = identity.read_identity()
     assert ident.name == identity.speaker_name.DEFAULT_SPEAKER_NAME
@@ -175,7 +159,6 @@ def test_read_identity_total_with_all_sources_genuinely_absent(monkeypatch, tmp_
     )
     monkeypatch.setattr(identity.speaker_name, "default_room", lambda: "")
     monkeypatch.setattr(identity, "PEER_ID_FILE", str(tmp_path / "peer_id"))  # absent
-    monkeypatch.delenv("JASPER_PEER_ROOM", raising=False)
     monkeypatch.delenv("JASPER_HOSTNAME", raising=False)
     monkeypatch.setenv("JASPER_IDENTITY_FILE", str(tmp_path / "identity.env"))  # absent
 

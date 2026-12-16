@@ -73,10 +73,6 @@ source "${REPO_DIR}/deploy/lib/install/build-manifest.sh"
 source "${REPO_DIR}/deploy/lib/install/journald.sh"
 source "${REPO_DIR}/deploy/lib/install/cues.sh"
 source "${REPO_DIR}/deploy/lib/install/doctor.sh"
-# Hash-pinned vendored source for the optional enhanced AEC engine. This file
-# is also parsed by jasper.audio_routes.enhanced_aec; do not duplicate these values here.
-# shellcheck source=jasper_aec3/enhanced-aec-source.env
-source "${REPO_DIR}/jasper_aec3/enhanced-aec-source.env"
 
 CAMILLA_VERSION="v4.1.3"
 CAMILLA_TARBALL="camilladsp-linux-aarch64.tar.gz"
@@ -106,9 +102,9 @@ SHAIRPORT_SYNC_ARCHIVE_URL="https://github.com/jaspercurry/JTS/releases/download
 SHAIRPORT_SYNC_SHA256="c8d860c68723d78aea3d3eef0861bfbd01aa2f52d81c768c4e359ccabf42cbb5"
 # One structured journald line for the installer, tagged so a deploy can be
 # replayed with `journalctl -t jasper-install`. Best-effort: never fails a run.
-# _mem_log and _build_sandbox_log keep their own copies of this call: their
-# libs are sourced standalone (deploy/bin/jasper-contained-build, and tests),
-# where a function install.sh defines does not exist.
+# _mem_log and _build_sandbox_log keep their own copies of this call: tests
+# source their libs standalone, where a function install.sh defines does not
+# exist.
 jasper_install_log() {
     logger -t jasper-install -- "$*" 2>/dev/null || true
 }
@@ -169,34 +165,9 @@ require_root() {
     fi
 }
 
-# The user the Rust daemon builds run as. build_install_jasper_* helpers
-# chown their cargo cache dirs to this user
-# and `sudo -u` the builds — the appliance-standard account, NOT the
-# laptop-side PI_USER deploy transport setting (custom appliance users
-# are out of scope).
-BUILD_USER="pi"
-
-require_build_user() {
-    # Fail fast, BEFORE any host mutation: the Rust builds that chown to and
-    # `sudo -u` this user run only after apt and the renderer stack have
-    # already mutated the host.
-    if getent passwd "${BUILD_USER}" >/dev/null 2>&1; then
-        return 0
-    fi
-    cat >&2 <<EOF
-ERROR: required build user '${BUILD_USER}' does not exist on this host.
-
-install.sh builds the Rust audio daemons (jasper-fanin and jasper-outputd)
-as the appliance-standard '${BUILD_USER}' user. Custom appliance
-users are not supported (PI_USER only covers the deploy/onboarding
-transport). Create the user, then re-run the install:
-
-    sudo adduser --disabled-password --gecos "" ${BUILD_USER}
-
-Failing now, before any packages or services were modified.
-EOF
-    return 1
-}
+# The system user the Rust and C builds run as (created by
+# create_jasper_service_users; its home holds the cargo registry cache).
+BUILD_USER="jasper-build"
 
 install_run_bounded() {
     local seconds="$1" status=0
@@ -212,14 +183,11 @@ install_run_bounded() {
 # `profiles` is full, streambox or both. main() runs every matching row and
 # --dry-run renders every matching row, so the plan cannot drift from the run.
 INSTALL_STEPS=(
-    "build_user|both|require_build_user|require the 'pi' build user the Rust builds run as"
     "build_swap|both|setup_build_swap_if_needed|add temporary high-priority build swap on a low-RAM host"
     "service_users|both|create_jasper_service_users|create the jasper group and the non-root service users"
     "park_build_units|both|park_low_memory_build_units|park audio/runtime daemons before the Rust builds"
     "deps|full|install_deps|apt-get update and the full-tier runtime/build packages"
     "deps|streambox|install_streambox_deps|apt-get update and the streambox renderer/DSP packages"
-    # install_alsa exports DONGLE_CARD, which install_systemd_units reads as
-    # APPLE_DONGLE_SERVICE_CARD.
     "alsa|both|install_alsa|render /etc/asound.conf and apply the snd-aloop options"
     "camilladsp|both|install_camilladsp|fetch and install the pinned CamillaDSP binary"
     "support_files|both|install_jasper_support_files|publish the shared shell libraries under /usr/local/lib/jasper"
@@ -261,11 +229,11 @@ INSTALL_STEPS=(
     "journald|both|install_journald_persistent_storage|enable persistent journald storage"
     "web_polkit|both|install_jasper_web_polkit|install the jasper-web NetworkManager polkit rules"
     "web_writable_dirs|both|widen_jasper_web_writable_dirs|widen /etc/bluetooth and the camilladsp configs for jasper-web"
-    # provision_correction_tls first: the cert files must exist before nginx -t.
-    "correction_tls|both|provision_correction_tls|provision the correction TLS CA and cert files"
     "nginx_site|full|install_nginx_site|install the full-tier nginx route set"
     "nginx_site|streambox|install_streambox_nginx_site|install the streambox nginx route set"
-    "camillagui|full|install_camillagui|install the socket-activated CamillaGUI backend"
+    # After nginx_site: a failed nginx -t restores the previous site conf,
+    # which may still include the :443 server and need its cert files.
+    "retired_tls|both|retire_tls_leftovers|remove the private CA, server cert and :443 config earlier releases made"
     "control_env_modes|both|widen_control_secret_env_modes|widen the config/state files jasper-control reads"
     # ADR-0172: the manifest is the LAST mutation, so reaching it proves every
     # row above succeeded under set -e. The doctor row after it is read-only.
@@ -290,7 +258,7 @@ print_install_plan() {
 ==> JTS install plan (dry run) - profile: $1
 Nothing below is executed. Ahead of the table main() reports the hardware tier
 (refusing a non-arm64 host unless JASPER_ALLOW_UNSUPPORTED_ARCH=1), requires
-root, arms the exit trap, marks the install in progress, and persists the tier
+root and the uv.lock export deploy-to-pi.sh ships, arms the exit trap, marks the install in progress, and persists the tier
 in ${INSTALL_PROFILE_MARKER}. An explicit JASPER_INSTALL_PROFILE selects a
 conversion; an unset profile keeps the persisted tier.
 
@@ -337,11 +305,12 @@ main() {
     fi
 
     echo "==> install.sh starting (profile: ${install_profile})"
-    # Fixed prologue, not table rows: the tier report and the root check are
-    # read-only and must precede every mutation, the trap can only be armed
+    # Fixed prologue, not table rows: the tier report and the root and
+    # requirements checks are read-only and must precede every mutation, the trap can only be armed
     # once root is proven, and the gate the trap clears is set with it.
     hardware_tier_preflight
     require_root
+    require_python_requirements "${install_profile}"
     INSTALL_CURRENT_STEP="prologue"
     trap install_exit_cleanup EXIT
     mark_install_in_progress

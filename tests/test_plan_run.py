@@ -28,7 +28,7 @@ from jasper.active_speaker.crossover_v2 import capture_dispatch
 from jasper.active_speaker.crossover_v2.programs import (
     SessionExcitation, predictive_program_for_spec, program_for_spec,
 )
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.round_inputs import SetTakes, round_inputs, with_records
 from jasper.active_speaker.crossover_v2.round_views.directivity import _pose as directivity_pose
 from jasper.active_speaker.crossover_v2.admission import MAX_EXTRA_ATTEMPTS_PER_POSITION
@@ -65,9 +65,10 @@ from jasper.audio_measurement.program import (
 )
 from jasper.audio_measurement.program_analysis import ProgramAnalysis
 from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S
-from jasper.audio_resources.volume_owner import ClaimKind, volume_owner
+from jasper.camilla.volume_owner import ClaimKind, volume_owner
 from jasper.platform.json_fields import CodedFieldError
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
+from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 from tests.crossover_v2_fixtures import (
     FakeSeams as FlowSeams, _conductor, _loc, _measure_analysis, _phase_program, _verify_analysis, _roles,
 )
@@ -304,9 +305,7 @@ _ALIKE, _KEPT, _DRIFT = REASON_ANCHOR_AMBIGUOUS, TakeVerdict(True), capture_disp
 def test_a_placement_stops_after_two_takes_refused_alike(monkeypatch, verdicts, unmeasured):
     """A take refused for a retake at its level, with the fault of the placement's last
     such refusal and a reading within ``SAME_POSE_DRIFT_DB`` of it (its level reading,
-    else its peak), spends the placement as its spent extras do (ADR-0428). A moved reading, another
-    fault, a level retake or a kept take resets the pair; a replay is free and does not.
-    Each row is the verdict of every take its placement's two configs play."""
+    else its peak), spends the placement as its spent extras do (ADR-0428)."""
     answers = iter(verdicts)
     monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(answers))
 
@@ -515,11 +514,6 @@ def test_run_never_applies_a_tune(monkeypatch, action):
     apply.assert_not_called()
 
 
-def test_request_fingerprint_tracks_the_stated_plan():
-    assert plan_run.request_fingerprint(_walk([0, 20])) == plan_run.request_fingerprint(_walk([0, 20]))
-    assert plan_run.request_fingerprint(_walk([0, 20])) != plan_run.request_fingerprint(_walk([0, 21]))
-
-
 def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
     from pathlib import Path
     from jasper.active_speaker.bundles import open_bundle
@@ -678,8 +672,8 @@ def test_a_set_holds_one_stimulus_shape_and_each_row_its_own_level(first, sets, 
     """The take that announces a run (ADR-0417), and a take that plays louder,
     as the take a raise rides does, measure the shape the run's other takes
     measure, so they share each role's set; each row names the gain its role's
-    sweeps played, never the one its record asked. A take of another shape
-    starts its own sets (ADR-0433)."""
+    sweeps played, never the one its record asked.
+    See ADR-0433."""
     manifest = RunManifest("run", _Store(FakeSeams().records))
     roles = [RoleBand("woofer", 0, FrequencyBand(20, 2000)), RoleBand("tweeter", 1, FrequencyBand(1500, 20000))]
     async def append():
@@ -898,12 +892,7 @@ def _heard_db(segment, sensitivity, targets, room_db=0.0):
 
 
 class _BranchChain:
-    """A fake chain at one spot, or at each bearing ``sensitivity_db`` names. One
-    target alone reads its sensitivity over the peak it played, and the room adds
-    ``room_gain_db`` to a play whose band, as the composer builds it, reaches under
-    150 Hz. A branch take banks its real composed program, so a retake reads what
-    each segment played: each branch alone reads its own drive, and their sum reads
-    both in phase, as a raw rear woofer and the front woofer do in the bass."""
+    """A fake chain at one spot, or at each bearing ``sensitivity_db`` names."""
 
     def __init__(self, manifest, sensitivity_db, *, ceiling_db, play, room_gain_db, caps_db=None):
         self.manifest, self.sensitivity_db, self.ceiling_db = manifest, sensitivity_db, ceiling_db
@@ -968,13 +957,7 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
     """A plan whose recordings pass, admitted by the conductor as a web run's are and
     judged on the level each take read; the microphone is re-placed at take
     ``replace_at``, and the operator presses Redo during each take in
-    ``redo_at``, take 0 being just after the first placement is confirmed. A
-    ``chain`` reads each take from its targets' sensitivities and the room's
-    gain under 150 Hz (:class:`_BranchChain`), its drivers capped at ``caps_db``
-    over 0 dBFS. ``verdicts`` answers a take by
-    its number instead of its assessment, where it returns one. The operator
-    presses Redo just as the planned take ``redo_when_unmeasured`` is left
-    unmeasured, and Stop as take ``stop_at`` is judged."""
+    ``redo_at``, take 0 being just after the first placement is confirmed."""
     fakes, takes, signals = FakeSeams(), count(1), plan_run.RunSignals()
     gate = _RedoOnPlacementGate(signals) if 0 in redo_at else AnsweredGate()
     manifest = RunManifest("run", _Store(fakes.records))
@@ -1085,11 +1068,8 @@ def test_a_near_field_take_its_ceiling_holds_quiet_is_kept_not_retaken():
 
 
 def test_a_speaker_pose_names_its_driver_and_plays_what_the_reference_pose_plays():
-    """A pose of any purpose may name its driver (ADR-0366 §1). A speaker pose
-    at the mark plays exactly what the reference drivers/each pose plays: that
-    driver alone on the protected drivers graph, on MEASURE's band, with no
-    CHECK or timing take, at the level its probe finds (ADR-0365). Its takes
-    bank under its own purpose (#5737 F1)."""
+    """A pose of any purpose may name its driver (ADR-0366 §1).
+    See ADR-0365."""
     runs = []
     for program in ("speaker/mark", "drivers/each"):
         request = ac.request_for_preset(
@@ -1110,9 +1090,7 @@ def test_a_speaker_pose_names_its_driver_and_plays_what_the_reference_pose_plays
 
 def test_a_near_field_round_shows_drivers_of_one_size_that_play_apart(caplog):
     """As on jts3, the rear woofer needs 6 dB more drive than the woofer to read
-    80 dB at each distance. A placement's finding shows in the round's facts and
-    lines from the next pose on; the ended round shows each in its facts, lines
-    and packet lines, and logs each once (#5714)."""
+    80 dB at each distance."""
     request = ac.request_for_preset(Preset("nearfield/each", tuple(
         Pose(0, 0, kind="close", distance_m=mm / 1000, driver=driver)
         for driver in ("woofer", "woofer:rear") for mm in (15, 30)), purposes=("reference",), stimulus=NEAR_FIELD))
@@ -1133,11 +1111,11 @@ def test_a_near_field_round_shows_drivers_of_one_size_that_play_apart(caplog):
 
 
 def test_a_close_driverless_spot_turns_itself_down_once():
-    """rear_behind's spot 0.1 m behind the cabinet reads louder than the mark. It
+    """A spot 0.1 m behind the cabinet reads louder than the mark. It
     plays one probe of its own summed sweep, and its take is turned down to 80 dB;
     the mark before it probes and levels its own set (ADR-0403, ADR-0423)."""
     result, fakes, selected, gate = _run_levelled(
-        ac.request_for_preset(run_preset("rear/express", "rear_behind")), (75.0, 79.0, 92.0, 80.0))
+        ac.request_for_preset(run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES)), (75.0, 79.0, 92.0, 80.0))
 
     assert result.status == "complete"
     assert fakes.play.stimulus_dbfs == [None, -38.0, None, -55.0]
@@ -1168,11 +1146,8 @@ def test_a_branch_take_at_the_mark_sums_6_db_under_its_quieter_branch(front_db, 
                                                                          alone_db):
     """At the mark, each branch plays alone the probe a driver's pose plays, on
     the drivers graph, over its take's band down to the woofer's floor, so it
-    reads the room's gain under 150 Hz as the take does. The take, and the next
-    take of its set, play each branch alone at its own probe's level and their
-    sum 6 dB under the lower one, so a raw rear branch in phase with the front
-    woofer reads at most 80 dB. The take is never levelled by its own reading
-    (ADR-0403 §3, ADR-0407)."""
+    reads the room's gain under 150 Hz as the take does.
+    See ADR-0403, ADR-0407."""
     request = ac.request_for_preset(run_preset("rear/pair", "speaker_mark"))
 
     result, fakes, selected, _ = _run_levelled(request, (), ceiling_db=-12.0, room_gain_db=room_gain_db,
@@ -1212,10 +1187,8 @@ def test_a_re_placed_branch_take_probes_both_branches_again():
     ids=["the rear faces away", "in phase at one level", "a second bearing, the rear 12 dB louder there"])
 def test_each_branch_alone_lands_near_80_db_and_their_sum_at_or_under_it(poses, chain, takes):
     """At the mark a cardioid's rear woofer faces away and reads 18.6 dB under the
-    front for one drive. Each branch plays alone at its own probe's level, so each
-    lands near 80 dB; their sum plays 6 dB under the lower level, so even in phase
-    it reads at most 80 dB. Each placement probes what it plays, so at 80° the
-    rear's alone segment lands there too (ADR-0407; smoke test #6113, bug 6)."""
+    front for one drive.
+    See ADR-0407."""
     request = ac.request_for_preset(run_preset("rear/pair", None if poses else "speaker_mark", poses))
 
     result, fakes, _, _ = _run_levelled(request, (), ceiling_db=-12.0, chain=chain)
@@ -1246,11 +1219,7 @@ _REAR_HELD = {"woofer": 124.6, "woofer:rear": 106.0}
          "a raise lifts nothing over its probe", "a raise of a held peak lifts nothing"])
 def test_a_branch_takes_retake_moves_each_segment_from_what_it_played(chain, caps_db, next_, peak_db, first, second):
     """A branch take's assessment names its new peak, which may be a branch alone.
-    The retake moves each segment from what it played: a cut lowers every segment
-    by what the peak moves, even one its ceiling held; a raise lifts none over its
-    own probe's level, and none when the peak played held at its ceiling (here the
-    rear, capped at −30 dBFS, which then asks for what it played). Each row's next
-    play, sum then each branch (ADR-0407)."""
+    See ADR-0407."""
     request = ac.request_for_preset(run_preset("rear/pair", "speaker_mark"))
     verdict = TakeVerdict(False, fault=REASON_CLIPPED if next_ == "retake_quieter" else REASON_SNR_FLOOR, next=next_,
                           charge="speaker", next_gain_db=peak_db)
@@ -1337,9 +1306,8 @@ def test_a_branch_run_of_two_candidates_shares_its_drivers_probes():
 
 def test_a_cardioid_on_off_trial_behind_the_cabinet_lands_each_graph_at_80_db(monkeypatch, tuning_profile):
     """Behind the cabinet the trial that plays the rear woofer reads 15 dB over
-    the base that mutes it. Each graph's first take there probes and levels
-    itself, so both land at 80 ± 2 dB, under the 85 dB stop, at both behind spots
-    and every repeat (ADR-0406)."""
+    the base that mutes it.
+    See ADR-0406."""
     request = ac.request_for_preset(_repeated(run_preset("rear/express", poses=_BEHIND)), candidates=("base", "trial"))
     report = preflight(request, ready_facts(request, candidates={"trial": _cardioid_trial()}))
     assert not report.blocking
@@ -1398,9 +1366,8 @@ def test_a_branch_set_whose_second_probe_never_lands_plays_no_more_takes():
 
 def test_a_branch_set_whose_first_take_never_lands_carries_both_branches_level():
     """Both probes land, and the take is cut 3 dB for a clip, its new peak the
-    front alone at −27 − 3, and then never lands. The rest of the set plays at the
-    last level solved for it, the sum and each branch alone, never above the last
-    it played (ADR-0403 §3, ADR-0407)."""
+    front alone at −27 − 3, and then never lands.
+    See ADR-0403, ADR-0407."""
     request = ac.request_for_preset(run_preset("rear/pair", "speaker_mark"))
     clipped = TakeVerdict(False, fault=REASON_CLIPPED, next="retake_quieter", charge="speaker", next_gain_db=-30.0)
 
@@ -1419,7 +1386,7 @@ def test_a_branch_set_whose_first_take_never_lands_carries_both_branches_level()
 def test_a_close_set_that_finds_no_level_plays_no_more_takes():
     """The behind spot's probe never reads over the room, so its set found no
     level. The rest of the set does not play (ADR-0361 §3, ADR-0403 §3)."""
-    request = ac.request_for_preset(_repeated(run_preset("rear/express", "rear_behind")))
+    request = ac.request_for_preset(_repeated(run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES)))
 
     result, fakes, _, _ = _run_levelled(request, (75.0, 79.0, 79.0) + (70.0,) * 8,
                                         verdicts=lambda take: _UNHEARD if take >= 4 else None)
@@ -1470,7 +1437,7 @@ def test_a_redo_as_a_set_finds_no_level_plays_the_rest_at_the_level_it_then_land
     """The behind spot's probe is never heard, and the operator presses Redo just
     as that take is left unmeasured. The redone take lands, and the rest of the
     set plays at its level, not skipped as level_unsolved (ADR-0403 §3)."""
-    request = ac.request_for_preset(_repeated(run_preset("rear/express", "rear_behind")))
+    request = ac.request_for_preset(_repeated(run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES)))
 
     result, fakes, _, _ = _run_levelled(request, (75.0, 79.0, 79.0) + (70.0,) * 4 + (92.0, 80.0, 80.0),
                                         verdicts=lambda take: _UNHEARD if 4 <= take <= 7 else None,
@@ -1484,7 +1451,7 @@ def test_a_close_set_whose_first_take_never_lands_plays_on_at_its_last_solved_le
     """A close set's first take that reads loud at every level is left unmeasured
     once its retakes are spent. The rest of its set plays at the last level solved
     for it, never at the take's ceiling (ADR-0403)."""
-    request = ac.request_for_preset(_repeated(run_preset("rear/express", "rear_behind")))
+    request = ac.request_for_preset(_repeated(run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES)))
 
     result, fakes, _, _ = _run_levelled(request, (75.0, 79.0, 79.0, 92.0) + (86.0,) * 3 + (80.0,))
 
@@ -1507,10 +1474,7 @@ class _Fader(FakeVolume):
 class _RunChain:
     """A fake chain: each stimulus reads its peak at the output plus the chain at
     its spot, over a 35 dB room. A probe reads each burst until the first over
-    the 76 dB ramp bound, which stops it (ADR-0365). A scope's gains over the
-    level reference graph back its summed takes off, as composition does, and a
-    graph (scope, candidate), or that graph at one pose kind, in ``graph_db``
-    plays that much louder."""
+    the 76 dB ramp bound, which stops it (ADR-0365)."""
 
     def __init__(self, manifest, play, caps, chain_db, scope_gains=None, graph_db=None):
         self.manifest, self.play, self.caps, self.chain_db = manifest, play, caps, chain_db
@@ -1586,8 +1550,7 @@ async def _run_found(monkeypatch, request, *, caps, chain_db, gate=None, signals
                      scope_gains=None, graph_db=None):
     """A run through a door that finds its fader, on a fake chain; each take that
     does not level itself is accepted. Answers the result, the plays and the
-    fader of each level window, in order. ``events`` logs each fader a window
-    sets and the household level (None) it leaves when it closes."""
+    fader of each level window, in order."""
     windows: list = []
     _found_door(monkeypatch, windows, [] if events is None else events)
     fakes = FakeSeams(volume=_Fader())
@@ -1606,9 +1569,8 @@ def test_a_run_probes_its_first_summed_take_before_check_and_holds_the_fader_it_
         monkeypatch, tweeter_cap, stated, held):
     """A speaker run's first play is its timing take's probe, at the loudest
     cap's fader or the level the plan states when lower, from −60 dBFS at the
-    output, and it banks as that take's first attempt. The run then holds the
-    fader where that take lands 1 dB under 80 dB at the mark, and plays from
-    CHECK (ADR-0403 §4)."""
+    output, and it banks as that take's first attempt.
+    See ADR-0403."""
     request = ac.request_for_preset(run_preset("speaker", "speaker_mark"), level=ac.LevelPolicy(level_db=stated))
     gate = AnsweredGate()
 
@@ -1653,8 +1615,8 @@ def test_a_first_spot_where_every_take_levels_itself_holds_the_probe_fader(monke
 def test_the_run_holds_the_fader_its_timing_probe_solves(monkeypatch, timing_gain, fader, pair):
     """A speaker run probes its timing take, which lands 1 dB under 80 dB, and
     holds the fader that probe solves, whatever the timing graph's scope gain:
-    nothing cuts it (ADR-0432). A trial's A/B pair probes its own graphs there
-    and lands at its own level (ADR-0408)."""
+    nothing cuts it (ADR-0432).
+    See ADR-0408."""
     request = ac.request_for_preset(run_preset("speaker", "speaker_mark"), candidates=("base", "trial") if pair else ())
 
     result, _, windows = asyncio.run(_run_found(
@@ -1681,16 +1643,14 @@ _JTS3_BASS = {"linkwitz_transform": {"source_hz": 112.8, "source_q": 1.23, "targ
 @pytest.mark.parametrize(("box", "over_db"), [
     ("a two-way's room boost", {"banked-base": 6.0, "trial": 6.0}),
     ("a cardioid tune", {"banked-base": 3.32 + _REAR_SUM_DB, "trial": 3.32 + _REAR_SUM_DB}),
-    ("jts3's bass and rear seed", {"banked-base": 14.78 + _REAR_SUM_DB, "trial": _REAR_SUM_DB}),
+    ("jts3's bass and rear recipe", {"banked-base": 14.78 + _REAR_SUM_DB, "trial": _REAR_SUM_DB}),
     ("a trial's bass boost", {"banked-base": 0.0, "trial": 14.2})])
 def test_each_candidate_graph_levels_its_own_set(monkeypatch, program, layout, lands_db, box, over_db):
     """Each candidate graph's summed takes are one set, however much louder one
     graph plays than the other: its first take probes that graph from −60 dBFS at
     the output and lands 1 dB under its run level, 80 ± 2 dB at the mark or 74 ± 2
-    dB at a seat, and its other spots carry that level. So no take of either graph
-    plays over the level a run's probed take lands at, and the trial's declared
-    bass reserve cuts no fader: a run with a timing take holds the fader that
-    take's probe finds, and any other run the probe fader (ADR-0408, ADR-0423, ADR-0432)."""
+    dB at a seat, and its other spots carry that level.
+    See ADR-0408, ADR-0423, ADR-0432."""
     selected = run_preset(program, layout)
     request = ac.request_for_preset(selected, candidates=("base", "trial"), mover=selected.mover or ac.MOVER_HUMAN)
     trial = replace(_cardioid_trial(), role_attenuations_db={"woofer": 0.0, "tweeter": -25.2}, bass_extension=_JTS3_BASS)
@@ -1726,12 +1686,8 @@ def test_each_candidate_graph_levels_its_own_set(monkeypatch, program, layout, l
 ], ids=["buried", "asks-again", "kept"])
 def test_a_run_probe_that_finds_no_level_ends_the_run_before_any_take(monkeypatch, chain_db, assessed, placements,
                                                                       reason):
-    """A probe the room buries at its ceiling ends the run at once (ADR-0422). One
-    that asks for the microphone again does so while its retries last, and the fader
-    is back at the household level before each placement, so it sits at the probe
-    fader only while the probe plays. A probe an assessor keeps ends the run too,
-    since a probe is never kept: nothing plays at a fader no probe found (ADR-0365,
-    ADR-0403 §4)."""
+    """A probe the room buries at its ceiling ends the run at once (ADR-0422).
+    See ADR-0365, ADR-0403."""
     request = ac.request_for_preset(run_preset("speaker", "speaker_mark"), level=ac.LevelPolicy(level_db=0.0))
     events: list = []
 
@@ -1784,9 +1740,7 @@ def test_a_redo_at_a_driver_pose_places_it_again_and_never_ends_the_round():
 def test_a_redo_spends_no_retry_on_the_takes_it_plays_again(monkeypatch, repeats, redo_first):
     """A redo during a pose's last take plays the pose again from its start, and
     each take it plays again is free (#5722): a driver's pose starts over with its
-    retries (ADR-0361). The earlier takes stay banked, but neither kept nor the
-    level the new placement is held to, so a placement that moved the level is not
-    refused as drift. A redo before any take played only asks for the placement again."""
+    retries (ADR-0361)."""
     monkeypatch.setattr(plan_run, "POSITION_HOLD_POLL_S", 0)
     request = ac.request_for_preset(Preset("nearfield/each", (
         Pose(0, 0, repeats=repeats, kind="close", distance_m=0.015, driver="woofer"),),
@@ -1814,9 +1768,7 @@ def test_a_take_at_its_runs_fader_is_retaken_for_drift_within_its_placements_cap
     """A take at its run's fader never levels itself: a repeat more than SAME_POSE_DRIFT_DB
     off its placement's kept takes is retaken at that level, each retake one of the
     placement's two extra takes (ADR-0422), and banks the verdict and level it was judged
-    by (ADR-0383); a second drift to the same reading spends the placement (ADR-0428).
-    A redo spends one, the takes it plays again none, and its new placement's level is
-    no drift (#5722)."""
+    by (ADR-0383); a second drift to the same reading spends the placement (ADR-0428)."""
     request = ac.AngleCaptureRequest((ac.AngleStop(Pose(0, 0), ac.REGIME_PER_DRIVER, purpose="speaker"),) * 3,
                                      program="speaker/mark")
 
@@ -2092,8 +2044,7 @@ def test_schedule_sweeps_repeats_and_retry_progress(monkeypatch, retry, trial):
 def test_a_pose_that_levels_itself_is_timed_as_its_probes_and_its_takes():
     """A driver's pose plays its whole level probe once before its takes, and a
     branch set's first take one probe of each branch; a far-field pose plays no
-    probe (ADR-0365, ADR-0403 §3). Each play counts its whole program and the
-    recorder's post-roll."""
+    probe (ADR-0365, ADR-0403 §3)."""
     band = RoleBand("woofer", 0, FrequencyBand(20, 2000))
     take = build_measure_program({"woofer": -20.0}, (band,), repeat_count=1, sweep_durations={"woofer": 0.2})
     probe = build_level_probe_program(band, (-40.0, -34.0), sweep_band_hz=(20.0, 2000.0), gap_s=0.5,
@@ -2161,8 +2112,8 @@ def test_three_pose_preview_counts_preparation_and_timing(repeats, counts, prepa
 def test_a_take_plays_previews_and_prices_the_sweeps_its_preset_or_pose_states(stated, played_at_one, repeats_at_one):
     """A preset row, or a pose of its layout, states how many sweeps each driver
     plays in one take: each driver of a MEASURE take, or the one driver of a
-    driver's pose. The composer, the page's preview and the dry run's price read
-    that one count (ADR-0434)."""
+    driver's pose.
+    See ADR-0434."""
     roles = tuple(_roles())
     context = SimpleNamespace(roles_bands=roles, driver_caps_dbfs={r.role: 0.0 for r in roles}, fc_hz=2500,
                               driver_sweep_duration_limits_s={r.role: 6.0 for r in roles},
@@ -2203,6 +2154,7 @@ async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, t
     """A refused admission banks its code; one that found an excited output in its
     terminal mute banks that output's own code (#6113)."""
     from tests.test_correction_crossover_v2_wired import _run_door  # lazy: fixture module imports this module
+    from tests.test_crossover_v2_program_transaction import _Capture
 
     admission = ProgramAdmission("verify", "verify", -23, (), (), (ProgramAdmissionRefusal.GRAPH_NOT_PROVEN,),
                                  {"target_id": "woofer:rear", "output_index": 2}) if muted else ProgramAdmission(
@@ -2220,6 +2172,7 @@ async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, t
         })
         monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(
             compose=lambda **kw: prepared, session_volume_plan=SimpleNamespace(assert_ready=Mock()),
+            capture=_Capture(),
         ).run)
     else:
         monkeypatch.setattr(fakes.play, "run", AsyncMock(side_effect=failure))

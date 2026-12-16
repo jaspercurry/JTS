@@ -25,9 +25,9 @@ of RAM; respect its budget (bounded loops, no heavy analysis on-device — use
 ## Non-negotiables (closed list — nothing else is "safety")
 
 1. **Hearing:** `devices.volume_limit` stays `0.0` in every CamillaDSP config,
-   every `CamillaController` graph door refuses a graph it can read whose
-   limit is missing or positive, no patch may write `devices`, and
-   `CamillaController.set_volume_db` clamps positive writes. The
+   every `CamillaController` graph door refuses a graph whose limit is missing
+   or positive and a graph file it cannot read, no patch may write `devices`,
+   and `CamillaController.set_volume_db` clamps positive writes. The
    commissioning SPL stop stays. Never weaken either.
 2. **Hardware damage:** never call `SAVE_CONFIGURATION` on the XVF3800
    (brick hazard); respect declared driver caps in DSP/measurement paths.
@@ -43,7 +43,7 @@ of RAM; respect its budget (bounded loops, no heavy analysis on-device — use
    `sudo -n -u $USER env LC_ALL=C timeout <N> aplay -q -s <F> -D $DEVICE -c 2
    -r 48000 -f S16_LE /dev/zero`; exit 0 only. N, F: renderers.py constants.
 6. **No silent deafness:** a new code path that prevents wake response must
-   play a cue (`jasper/cues/registry.py`). Missing or unplugged microphones
+   play a cue (`jasper/voice/cues/registry.py`). Missing or unplugged microphones
    are silent; preserve status and logs (ADR-0340).
 7. **Paid tests:** `tests/voice_eval/` opens paid realtime-LLM sessions.
    Never loop or auto-retry them; state estimated cost before running.
@@ -107,8 +107,8 @@ A gate claiming "safety" that is not on this list is a nanny — demote it.
 
 - [Repository layout](README.md#repository-layout) owns the code map.
 - `jasper/active_speaker/`, `jasper/audio_measurement/`
-  — the speaker tuning/measurement program (own doctrine:
-  [docs/measurement-loop-doctrine.md](docs/measurement-loop-doctrine.md)).
+  — the speaker tuning/measurement program (own Skill:
+  [jasper/skills/jts-tuning/](jasper/skills/jts-tuning/SKILL.md)).
 - `rust/` — jasper-fanin (mixer), jasper-outputd (final output owner),
   shared crates. `c/jts-ring-ioplug` — ALSA shared-memory ring plugin.
 - `deploy/` — `install.sh` + `lib/install/`, systemd units, nginx confs,
@@ -135,7 +135,7 @@ A gate claiming "safety" that is not on this list is a nanny — demote it.
   sentinel line — a piped/truncated run lies.
 - Deploy: `bash scripts/deploy-to-pi.sh` (flags: `SKIP_INSTALL=1` rsync-only,
   `SKIP_RESTART=1`). Verify: `http://jts.local/system/` shows the new SHA;
-  `sudo /opt/jasper/.venv/bin/jasper-doctor` on the Pi. Runtime Python lives
+  `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` on the Pi. Runtime Python lives
   in `/opt/jasper/`, not the rsync checkout — edits aren't live until install
   re-copies.
 - A post-merge fetch can miss GitHub's ref advance and redeploy stale code —

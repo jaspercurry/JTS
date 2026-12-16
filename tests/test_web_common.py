@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.web._common helpers.
-
-The infrastructure tested here (flash cookies, CSRF tokens, the unified
-HTML response helper, the 303 redirect helper) is exercised through fake
-handlers rather than real http.server instances — keeps the suite fast
-and lets us assert on exactly the header bytes that go on the wire.
-"""
+"""Tests for jasper.web._common helpers."""
 from __future__ import annotations
 from jasper.control import service_restart
 
@@ -351,8 +345,7 @@ def test_guard_mutating_request_returns_false_when_both_invalid():
 def test_guard_mutating_request_accepts_token_via_x_csrf_token_header():
     """For JS-driven POSTs (fetch with no body / JSON body) where a
     hidden form field is awkward, the token can ride on the
-    X-CSRF-Token header. Same constant-time compare against the
-    cookie."""
+    X-CSRF-Token header."""
     token = "z" * 64
     h = _FakeHandler(cookies=f"jts_csrf={token}")
     h.headers["X-CSRF-Token"] = token
@@ -502,16 +495,15 @@ def test_restart_systemd_units_routes_through_broker_no_block(monkeypatch):
 
 
 @pytest.mark.parametrize("broker_ok,expected", [
-    (True, _common.RestartOutcome.RAN),
-    (False, _common.RestartOutcome.REFUSED),
+    (True, service_restart.RestartOutcome.RAN),
+    (False, service_restart.RestartOutcome.REFUSED),
 ])
 def test_restart_systemd_units_reports_a_refused_restart(
     monkeypatch, broker_ok, expected,
 ):
     """A refusal — broker down, unit not allowlisted, polkit denial — has to
     reach the saver, or ~30 wizard saves answer "Saved, restarting" for a
-    restart that never happened. REFUSED must also stay distinct from the
-    deliberate skips below, which are not failures."""
+    restart that never happened."""
     monkeypatch.setattr(
         service_restart, "manage_units", lambda *units, **kwargs: {"ok": broker_ok},
     )
@@ -754,39 +746,6 @@ def test_pair_banner_html_renders_only_when_bonded(monkeypatch):
     monkeypatch.setattr(common, "bonded_follower_active", lambda: True)
     html = common.pair_banner_html()
     assert "stereo pair" in html and "/sound/pair/" in html
-
-
-@pytest.mark.parametrize("verdict, expected", [
-    # Not parked: a solo/leader speaker, OR a config read failure with NO
-    # prior reconciler deny — markers.local_sources_allowed fails open on
-    # that path (tests/test_local_source_markers.py covers which).
-    ((True, None), ""),
-    # An active bonded follower passes through verbatim — the pair-member
-    # case UI copy already names it.
-    ((False, "bonded_follower"), "bonded_follower"),
-    # A config read failure WITH a prior reconciler deny: markers fails
-    # CLOSED and returns the deny's raw blocked_reason (possibly already
-    # "role_transition_in_progress", possibly something more specific);
-    # either way it collapses here so a client never sees the reconciler's
-    # internal blocked_reason vocabulary.
-    ((False, "role_transition_in_progress"), "role_transition_in_progress"),
-    ((False, "some_other_blocked_reason"), "role_transition_in_progress"),
-])
-def test_bonded_follower_park_reason_bounds_to_two_values(monkeypatch, verdict, expected):
-    """/bluetooth/state (issue #3349) needs the WHY, not just the bool
-    bonded_follower_active() already gives — but only as one of two bounded
-    presentation values, never the reconciler's raw blocked_reason
-    vocabulary verbatim.
-
-    A thin presentation mapping over the markers verdict
-    (jasper.local_sources.markers.local_sources_allowed) — patched directly
-    at that seam. The fail-open-without-a-prior-deny vs
-    fail-closed-with-one distinction on an actual config read error is
-    markers' own contract, pinned in tests/test_local_source_markers.py."""
-    import jasper.web._common as common
-
-    monkeypatch.setattr(common, "local_sources_allowed", lambda: verdict)
-    assert common.bonded_follower_park_reason() == expected
 
 
 def test_local_web_host_prefers_mdns_and_rejects_raw_ips():

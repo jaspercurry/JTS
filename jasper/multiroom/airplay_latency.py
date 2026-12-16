@@ -2,40 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bonded-leader AirPlay latency-fit assessment — OBSERVABILITY ONLY.
+"""Bonded-leader AirPlay latency-fit assessment for ``/state`` and the doctor.
 
-This module does not touch the offset derivation (that lives in
-``deploy/bin/jasper-apply-airplay-mode``), the reconciler write path, or
-any audio path. It only answers a question for ``/state`` and
-``jasper-doctor``: *when this speaker is an active bonded leader receiving
-AirPlay, does its hidden downstream delay fit inside the budget the
-AirPlay sender negotiated?*
-
-Why this can fail to fit (the "Stage D" gap deferred):
-
-  - AP2 latency is **sender-authored**: the sender ships a PTP anchor and
-    delays its own on-screen video to match. The receiver compensates its
-    own hidden downstream delay by feeding frames early
-    (``audio_backend_latency_offset_in_seconds``), but realized early-play
-    is capped by the pre-roll the sender's budget provides.
-  - A bonded LEADER plays its own channel through the Snapcast round-trip,
-    inserting ``buffer_ms`` (default 400 ms) on top of the ~150 ms solo
-    pipeline. ``jasper-grouping-reconcile`` folds that into the offset, but
-    if the sender's budget is smaller than ~150 ms + ``buffer_ms`` the
-    offset cannot fully fit and playout lands with bounded residual
-    lip-sync lag.
-
-This surface is deliberately quiet (warns only when the budget genuinely
-does not fit) and cheap (the journal is read only when this speaker is
-actually a bonded leader). The authoritative *reactive* signal is surfaced
-separately through the AirPlay health sampler's event ring
-(:func:`jasper.control.airplay_health.classify_journal_line`).
-
-Pure/IO split mirrors the rest of the multiroom package
-(:func:`jasper.multiroom.state.derive_grouping_runtime` pure +
-``read_unit_active_states`` IO): :func:`assess_fit` is a PURE, total
-function of (buffer_ms, notified_frames); :func:`read_notified_frames` is
-the thin, bounded, fail-soft journal edge (injectable for tests).
+Observability only: it never touches the offset derivation or any audio path.
+AP2 latency is sender-authored, so a bonded leader whose ~150 ms pipeline plus
+``buffer_ms`` exceeds the sender's budget plays with bounded lip-sync lag.
+The journal is read only while this speaker is an active bonded leader.
+See ADR-0118 and ADR-0205.
 """
 from __future__ import annotations
 
@@ -46,8 +19,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import config
-from .config import GroupingConfig
+from jasper.grouping import config
+from jasper.grouping.config import GroupingConfig
 
 # --- shairport / AP2 contract constants ---
 
@@ -285,7 +258,7 @@ def bonded_airplay_latency_snapshot(
     the full fit. Returns None only if the read itself errors, matching the
     per-section nullability of ``/state``. Total: never raises.
 
-    Gated on the SAME :func:`jasper.multiroom.config.is_active_leader` the
+    Gated on the SAME :func:`jasper.grouping.config.is_active_leader` the
     reconciler uses to WRITE the bonded offset (airplay_grouping_env), so the
     surface can never claim "applicable" when the offset is not armed (or
     vice versa).

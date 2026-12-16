@@ -424,9 +424,9 @@ def protection_requirement_present(
 # catching a "high-pass" left at 30 / 80 / 100 Hz.
 #
 # SCOPE: presence + this corner FLOOR only. Whether a preset's *designed* Fc
-# suits its specific driver is ``path_safety``'s
-# ``tweeter_protection_floor_honoured``, against the driver's own declared
-# floor; this absolute corner is the backstop for a driver that declared none.
+# suits its specific driver is the declared-floor gates' job
+# (``camilla_yaml.gates`` and ``crossover_declaration``); this absolute corner
+# is the backstop for a driver that declared none.
 TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ = 400.0
 
 
@@ -628,16 +628,6 @@ def mixer_output_proved(
         if truthy_bool(source.get("inverted")) is not inverted:
             return False
     return not expected
-
-
-def output_unmuted_and_wired(view: GraphView, index: int, *, mute_name: str) -> bool:
-    """True iff output ``index``'s commission-mute is ``mute: False`` (a Gain)
-    **and** wired to channel ``index`` — the per-driver audible-target half."""
-    unmuted = filter_param_matches(
-        view, mute_name, filter_type="Gain", params={"mute": False}
-    )
-    wired = pipeline_contains_chain(view, channels={index}, required_names=(mute_name,))
-    return unmuted and wired
 
 
 def tweeter_guard_present(

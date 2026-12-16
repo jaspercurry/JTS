@@ -2,25 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Numeric-equivalence pins for jasper.playback_state.dsp_numpy.
-
-These kernels replaced live `scipy.signal` calls on the AEC bridge's
-reference path and the assistant's TTS playout path, so "close enough"
-is not a verdict anyone can hear their way to. Bit-exactness is pinned
-against the textbook recursion spelled out in this module, which is the
-kernel's own contract; scipy is a second oracle, for correctness rather than
-for float order, and a drifting one, because it rounds that same recursion
-its own way from release to release, so it is held to float rounding and not
-to the bit. The scipy comparisons run whenever scipy is importable; the
-textbook-recursion, shape, gain, stability and chunk-continuity checks run
-always, because the boxes this ships to have no scipy at all.
-"""
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from jasper.playback_state.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
+from jasper.aec.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
 
 REF_RATE = 48_000
 MIC_RATE = 16_000
@@ -30,7 +17,6 @@ REF_BLOCK = 960
 
 
 def _speechlike(n: int, rate: float, seed: int = 5) -> np.ndarray:
-    """Voiced fundamental + a formant + broadband noise, at int16 scale."""
     t = np.arange(n) / rate
     rng = np.random.default_rng(seed)
     return (
@@ -49,7 +35,6 @@ def _rms(x: np.ndarray) -> float:
 
 
 def _lag_of_peak_correlation(a: np.ndarray, b: np.ndarray) -> int:
-    """Sample lag maximising cross-correlation; 0 means aligned."""
     a = a - a.mean()
     b = b - b.mean()
     corr = np.correlate(a, b, mode="full")
@@ -112,12 +97,7 @@ def test_resample_poly_output_length(up, down, n, expected):
 
 @pytest.mark.parametrize(("up", "down"), [(1, 3), (2, 1), (3, 2)])
 def test_resample_poly_holds_dc_gain(up, down):
-    """Unity passband: resampling must not shift the AEC reference's level.
-
-    0.1%: the interpolating phases do not each carry exactly 1/up of the DC
-    gain, so a constant comes back with a little per-phase ripple. scipy's
-    taps have the same ripple — this pins the level, not the ripple.
-    """
+    """Unity passband: resampling must not shift the AEC reference's level."""
     out = resample_poly(np.full(2_400, 1_000.0), up, down)
 
     interior = out[64:-64]
@@ -160,7 +140,6 @@ def test_butter2_highpass_sos_rejects_a_cutoff_outside_the_band(cutoff):
 
 
 def _df2t(sos, x, zi):
-    """Textbook transposed direct form II, cascaded; each `a0` (column 3) is 1."""
     sections = [[float(v) for v in row] for row in sos]
     state = [[float(v) for v in row] for row in zi]
     out = []
@@ -215,12 +194,7 @@ def test_sosfilt_agrees_with_scipy_to_float_rounding(signal):
 
 
 def test_sosfilt_carries_state_across_chunk_boundaries():
-    """Filtering in chunks must equal filtering the stream whole.
-
-    The AEC reference arrives one UDP datagram at a time; a dropped `zi` would
-    put a settling transient at every block edge, which the AEC3 delay
-    estimator sees as reference noise.
-    """
+    """Filtering in chunks must equal filtering the stream whole."""
     sos = butter2_highpass_sos(125.0, MIC_RATE)
     source = _speechlike(1_280, MIC_RATE)
     zi = np.zeros((sos.shape[0], 2))

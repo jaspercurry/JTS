@@ -2,40 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the polkit rule that authorizes the non-root `jasper-control` service user.
-
-Once jasper-control drops to a non-root user, its in-process restart broker
-(which reboot/poweroff, the /system buttons, system_supervisor's recovery
-reboot, and shairport_supervisor's wedge restart all route through, falling
-back to a direct spawn only when the broker itself is unreachable) and its
-other supervisors (grouping/aec reconciler kicks) can only `systemctl`/reboot
-through polkit. The rule lives at deploy/polkit/49-jasper-control.rules and is
-installed to /etc/polkit-1/rules.d/ by install.sh's
-install_jasper_control_polkit.
-
-These tests pin the invariants that, if broken, silently disable a
-resilience-critical path (a unit the broker accepts gets polkit-denied, or the
-recovery reboot stops firing):
-
-* the rule's MANAGED_UNITS and START_ONLY_UNITS allowlists are **set-equal** to
-  the matching jasper.control.restart_broker constants (the broker docstring
-  promises these never drift — restart_broker.py "derives the polkit rule ...
-  from the same constants");
-* it grants manage-units (scoped per-unit) and the login1 reboot/power-off
-  actions (incl. the -multiple-sessions variants that fire when an operator is
-  SSH'd in — verified on hardware), and DELIBERATELY does NOT grant
-  manage-unit-files (it can't be unit-scoped on this systemd and `systemctl
-  restart` consults it, so a grant would re-open restart-of-any-unit);
-* it keys on `subject.user` ONLY (a sessionless daemon has subject.active ==
-  false, so gating on .active would never fire — the single most likely
-  implementation mistake);
-"""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from jasper.control.restart_broker import MANAGED_UNITS, START_ONLY_UNITS
+from jasper.platform.restart_broker import MANAGED_UNITS, START_ONLY_UNITS
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = ROOT / "deploy/polkit/49-jasper-control.rules"
@@ -57,7 +29,6 @@ def _code_only(text: str) -> str:
 
 
 def _units_in_rule_array(text: str, name: str) -> set[str]:
-    """Extract the units from a JS `var NAME = [ ... ];` array."""
     m = re.search(rf"var {name} = \[(.*?)\];", text, re.DOTALL)
     assert m, f"rule must declare a `var {name} = [...]` array"
     return set(re.findall(r'"([^"]+)"', m.group(1)))
@@ -73,13 +44,13 @@ def test_rule_unit_allowlists_equal_broker_constants():
 
     assert managed_in_rule == set(MANAGED_UNITS), (
         "deploy/polkit/49-jasper-control.rules MANAGED_UNITS drifted from "
-        "jasper.control.restart_broker.MANAGED_UNITS.\n"
+        "jasper.platform.restart_broker.MANAGED_UNITS.\n"
         f"  only in rule:   {sorted(managed_in_rule - set(MANAGED_UNITS))}\n"
         f"  only in broker: {sorted(set(MANAGED_UNITS) - managed_in_rule)}"
     )
     assert start_only_in_rule == set(START_ONLY_UNITS), (
         "deploy/polkit/49-jasper-control.rules START_ONLY_UNITS drifted from "
-        "jasper.control.restart_broker.START_ONLY_UNITS.\n"
+        "jasper.platform.restart_broker.START_ONLY_UNITS.\n"
         f"  only in rule:   {sorted(start_only_in_rule - set(START_ONLY_UNITS))}\n"
         f"  only in broker: {sorted(set(START_ONLY_UNITS) - start_only_in_rule)}"
     )
@@ -121,9 +92,7 @@ def test_rule_does_not_grant_manage_unit_files():
     """manage-unit-files (enable/disable) is DELIBERATELY not granted: it can't
     be unit-scoped (systemd passes NULL details) and `systemctl restart`
     consults it, so granting it re-opens restart-of-any-unit — defeating the
-    manage-units allowlist (hardware-verified on systemd 257). Pin the decision
-    so a future edit can't silently re-add the YES branch. (The action id may be
-    named in an explanatory comment, but must not appear in the executable code.)"""
+    manage-units allowlist (hardware-verified on systemd 257)."""
     code = _code_only(_rule_text())
     assert "manage-unit-files" not in code, (
         "rule must NOT reference manage-unit-files in executable code — granting "
@@ -133,12 +102,8 @@ def test_rule_does_not_grant_manage_unit_files():
 
 def test_source_intent_reconcile_is_start_only_scoped():
     """The /sources enable/disable root helper (jasper-source-intent-reconcile)
-    is granted START-ONLY, mirroring the other fixed helpers. Pinning its exact
-    scope means a future edit that promotes it to general manage-units
-    (stop/restart) — or that reaches for manage-unit-files to persist the toggle
-    — fails CI. It is the AUTHORITY half of the /sources silent-no-op fix: a
-    root oneshot the non-root wizard may only `start`, never a broadened grant."""
-    from jasper.control.restart_broker import MANAGED_UNITS, START_ONLY_UNITS
+    is granted START-ONLY, mirroring the other fixed helpers."""
+    from jasper.platform.restart_broker import MANAGED_UNITS, START_ONLY_UNITS
 
     unit = "jasper-source-intent-reconcile.service"
     assert unit in START_ONLY_UNITS, "helper must be start-only in the broker"

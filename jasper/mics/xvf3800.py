@@ -6,8 +6,6 @@
 
 Chip control library: jasper/xvf/xvf_host.py (JTS-owned USB
 vendor-control helper used for chip-side parameter reads/writes).
-
-The reconciler reads these facts through `python -m jasper.cli.xvf_profile`.
 """
 from __future__ import annotations
 
@@ -18,7 +16,6 @@ from typing import Any, Mapping
 
 from jasper.platform.env_load import parse_bool_value
 from jasper.platform.json_fields import json_fingerprint
-from jasper.mics.profile_ids import PROFILE_DIRECT_MIC, PROFILE_XVF_CHIP_AEC
 
 
 # ---------------------------------------------------------------------
@@ -48,15 +45,9 @@ ALSA_CARD_NAMES = (
 )
 
 # The reconciler-owned env keys that name this mic: which ALSA card the AEC
-# bridge captures, whether its on-chip AEC runs (production and corpus), and
-# which chip-AEC leg is primary. Single-sourced here so every Python reader
-# spells them the way `deploy/bin/jasper-aec-reconcile` writes them (bash
-# stays literal — that script is the cross-language edge;
-# tests/test_xvf3800_profile.py pins the two sides together).
+# bridge captures, and whether its on-chip AEC runs.
 AEC_MIC_DEVICE_ENV = "JASPER_AEC_MIC_DEVICE"
 CHIP_AEC_ENABLED_ENV = "JASPER_AEC_CHIP_AEC_ENABLED"
-CORPUS_CHIP_AEC_ENABLED_ENV = "JASPER_AEC_CORPUS_CHIP_AEC_ENABLED"
-CHIP_AEC_PRIMARY_LEG_ENV = "JASPER_AEC_CHIP_AEC_PRIMARY_LEG"
 
 
 # ---------------------------------------------------------------------
@@ -67,7 +58,7 @@ CHIP_AEC_PRIMARY_LEG_ENV = "JASPER_AEC_CHIP_AEC_PRIMARY_LEG"
 class ChipBeamLeg:
     """One chip-emitted hardware-AEC beam stream.
 
-    token is the frozen JTS wake-leg/corpus identifier. It is not a UI
+    token is the frozen JTS wake-leg identifier. It is not a UI
     label and must not be re-used for a different physical beam plan.
     """
 
@@ -93,7 +84,7 @@ class ChipBeamPlan:
     This is the line between "the chip can produce some processed
     channels" and "JTS is allowed to label/use those channels as a
     production wake profile." Flex linear intentionally has no production
-    plan yet; corpus evidence can add one later without changing the
+    plan yet; hardware evidence can add one later without changing the
     square-board contract.
     """
 
@@ -153,10 +144,6 @@ class RuntimeProfile:
     def chip_aec_supported(self) -> bool:
         return bool(self.chip_beam_plan and self.chip_beam_plan.production_validated)
 
-    @property
-    def recommended_profile(self) -> str:
-        return PROFILE_XVF_CHIP_AEC if self.present else PROFILE_DIRECT_MIC
-
     def as_dict(self) -> dict[str, Any]:
         return {
             "schema_version": 1,
@@ -191,7 +178,6 @@ class RuntimeProfile:
                 if self.chip_beam_plan else None
             ),
             "chip_aec_supported": self.chip_aec_supported,
-            "recommended_profile": self.recommended_profile,
             "reason": self.reason,
         }
 
@@ -215,8 +201,8 @@ class FirmwareUpdateTarget:
     upstream_dir_url: str
     expected_capture_channels: int = RECOMMENDED_CAPTURE_CHANNELS
     #: Provenance the LEGACY square build publishes and the Flex family does
-    #: not: the Flex blobs carry no build-repo hash and their date lives in
-    #: prose (docs/bringup.md). Empty means "this family does not report it" — a
+    #: not: the Flex blobs carry no build-repo hash; their version is only in
+    #: the blob filename. Empty means "this family does not report it" — a
     #: recording's metadata omits the key rather than borrowing another
     #: family's answer (#4361). ``sha256`` above is the provenance every
     #: family does carry.
@@ -274,18 +260,6 @@ CHIP_AEC_REFERENCE_PERIOD_FRAMES = 128
 CHIP_AEC_REFERENCE_BUFFER_FRAMES = 256
 CHIP_AEC_REFERENCE_TRANSFORM = "stereo_mean_boxcar_decimate_dual_mono_v1"
 
-CHIP_AEC_BYPASS_PROFILE_COMMANDS: tuple[tuple[str, list[int | float]], ...] = (
-    ("SHF_BYPASS", [1]),
-    ("AEC_ASROUTONOFF", [0]),
-    ("AEC_FIXEDBEAMSONOFF", [0]),
-    ("AEC_FIXEDBEAMSGATING", [0]),
-    ("AEC_AECEMPHASISONOFF", [0]),
-    ("AEC_FAR_EXTGAIN", [0.0]),
-    ("AUDIO_MGR_OP_L", [8, 0]),
-    ("AUDIO_MGR_OP_R", [8, 0]),
-)
-
-
 def chip_aec_profile_commands(
     plan: ChipBeamPlan,
     *,
@@ -325,12 +299,27 @@ def chip_aec_profile_commands(
     )
 
 
+CHIP_AEC_COMMISSIONED_PARAM = "AUDIO_MGR_SYS_DELAY"
+
+
+def chip_aec_fixed_profile_values(
+    plan: ChipBeamPlan,
+) -> dict[str, list[int | float]]:
+    """Final value of every profile parameter compared as a fixed number."""
+
+    return {
+        name: values
+        for name, values in chip_aec_profile_commands(plan, sys_delay=0)
+        if name != CHIP_AEC_COMMISSIONED_PARAM
+    }
+
+
 def chip_aec_fixed_profile_fingerprint(plan: ChipBeamPlan) -> str:
     """Fingerprint fixed profile + reference facts while excluding SYS_DELAY."""
 
     commands: list[list[object]] = []
     for name, values in chip_aec_profile_commands(plan, sys_delay=0):
-        commands.append([name, ["runtime"]] if name == "AUDIO_MGR_SYS_DELAY" else [name, values])
+        commands.append([name, ["runtime"]] if name == CHIP_AEC_COMMISSIONED_PARAM else [name, values])
     payload = {
         "commands": commands,
         "reference": {
@@ -352,8 +341,8 @@ CHIP_BEAM_PLANS: dict[str, ChipBeamPlan] = {
 }
 
 
-# Recognized USB firmware variants. The 6-ch variants add
-# the raw-mic capture channels needed by the software AEC bridge.
+# Recognized USB firmware variants. Only the 6-ch variants carry the chip
+# AEC beams and raw-mic channels the AEC bridge captures.
 VARIANT_2CH = FirmwareVariant(
     variant_id="xvf3800_legacy_square_2ch",
     display_name="Legacy square/circular XVF3800 USB 2-channel",
@@ -412,15 +401,6 @@ VARIANT_FLEX_CIRCULAR_6CH = FirmwareVariant(
     alsa_card_name=FLEX_CIRCULAR_ALSA_CARD_NAME,
 )
 
-# Required for the reconciler-managed XVF AEC profiles. The bridge opens
-# the 6-channel capture shape for both chip-AEC (fixed beams on ch0/1)
-# and the software-AEC fallback (raw-ish ch1 plus raw mic legs).
-RECOMMENDED_FIRMWARE = VARIANT_6CH
-SUPPORTED_6CH_FIRMWARE = (
-    VARIANT_6CH,
-    VARIANT_FLEX_LINEAR_6CH,
-    VARIANT_FLEX_CIRCULAR_6CH,
-)
 FIRMWARE_VARIANTS = (
     VARIANT_2CH,
     VARIANT_6CH,
@@ -442,7 +422,7 @@ VARIANTS_BY_BLD_MSG = {variant.bld_msg: variant for variant in FIRMWARE_VARIANTS
 # `dfu-util` can write to this interface while the chip is running
 # normally; no button combo or "Safe Mode" entry is required for
 # routine firmware upgrades. Confirmed empirically via `lsusb -v`
-# on both jts and jts2 chips (2026-05-15). The button-combo
+# on two chips. The button-combo
 # procedure on the Seeed wiki is for Safe Mode recovery only —
 # used when the DataPartition is corrupted.
 
@@ -500,20 +480,24 @@ FIRMWARE_UPSTREAM_DIR_URL = (
     "https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY"
     "/tree/master/xmos_firmwares/usb"
 )
+# Download URLs pin an upstream commit because upstream moves files on its
+# default branch.
+FIRMWARE_XVF3800_COMMIT = "4b1ed0aefea83e51c328c735d7d9c3b953afae24"
+FIRMWARE_FLEX_COMMIT = "703d45b34227abd83304237f7b3c8c3dfdd62f9a"
 FIRMWARE_RAW_URL_6CH = (
     "https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY"
-    f"/raw/master/xmos_firmwares/usb/{FIRMWARE_BLOB_6CH}"
+    f"/raw/{FIRMWARE_XVF3800_COMMIT}/xmos_firmwares/usb/{FIRMWARE_BLOB_6CH}"
 )
 FIRMWARE_UPSTREAM_FLEX_DIR_URL = (
     "https://github.com/respeaker/reSpeaker_Flex/tree/main/xmos_firmwares/usb"
 )
 FIRMWARE_RAW_URL_FLEX_LINEAR_6CH = (
     "https://github.com/respeaker/reSpeaker_Flex"
-    f"/raw/main/xmos_firmwares/usb/{FIRMWARE_BLOB_FLEX_LINEAR_6CH}"
+    f"/raw/{FIRMWARE_FLEX_COMMIT}/xmos_firmwares/usb/{FIRMWARE_BLOB_FLEX_LINEAR_6CH}"
 )
 FIRMWARE_RAW_URL_FLEX_CIRCULAR_6CH = (
     "https://github.com/respeaker/reSpeaker_Flex"
-    f"/raw/main/xmos_firmwares/usb/{FIRMWARE_BLOB_FLEX_CIRCULAR_6CH}"
+    f"/raw/{FIRMWARE_FLEX_COMMIT}/xmos_firmwares/usb/{FIRMWARE_BLOB_FLEX_CIRCULAR_6CH}"
 )
 
 
@@ -570,10 +554,8 @@ FIRMWARE_UPDATE_TARGETS_BY_ID = {
 # ALSA assigns new per-channel mixer slots for ch2-5 with defaults
 # of off / 0. `alsactl restore` then persists that silently across
 # reboot, killing the raw mics in spite of correct chip-side state.
-# `deploy/bin/jasper-aec-reconcile::ensure_capture_mixer_open` resets both
-# controls to known-good values before arming the profile-managed six-channel
-# AEC path. The constants below are the only source for that Bash-owned
-# repair, which takes them from `jasper-xvf-profile --env` (ADR-0235).
+# The reconciler's `repair_mixer` resets both controls to known-good values
+# before arming the six-channel AEC path.
 #
 # These names are looked up via `amixer -c <card> cset name='...'`
 # (cset, not get — these controls aren't in any aggregated "simple
@@ -594,10 +576,9 @@ MIXER_VOLUME_MAX = 60  # ALSA units; 0=-60 dB, 60=0 dB on this device
 #   2 = Raw mic 0  (pre-everything — no BF, no NS, no AGC, no HPF)
 #   3-5 = Raw mics 1-3
 #
-# Software-AEC fallback uses channel 1 with SHF_BYPASS=1; chip AEC requires
-# an armed outputd USB-IN reference path.
-# Bypass also disables SHF processing on channels 0/1. The validated chip
-# profile instead forwards its registered fixed beams on those channels.
+# Chip AEC requires an armed outputd USB-IN reference path. SHF_BYPASS=1
+# disables SHF processing on channels 0/1; the validated chip profile
+# instead forwards its registered fixed beams on those channels.
 MIC_CHANNEL_INDEX = 1
 
 
@@ -660,25 +641,6 @@ def firmware_update_target_for_profile(
         return None
     for target in FIRMWARE_UPDATE_TARGETS:
         if variant_id in target.from_variant_ids:
-            return target
-    return None
-
-
-def recommended_firmware_target(variant_id: str) -> FirmwareUpdateTarget | None:
-    """The 6-channel firmware THIS board family runs, from either side of it.
-
-    Unlike :func:`firmware_update_target_for_profile`, which answers "what may
-    this board be flashed to next" and therefore only matches the 2-channel
-    side, this matches an already-flashed 6-channel variant too — the question a
-    recording's provenance asks. ``None`` for a board the registry does not
-    know, whose provenance is then reported as unknown rather than as the
-    legacy square build's (#4361).
-    """
-
-    if not variant_id:
-        return None
-    for target in FIRMWARE_UPDATE_TARGETS:
-        if variant_id in target.from_variant_ids or variant_id == target.to_variant_id:
             return target
     return None
 
@@ -792,10 +754,7 @@ def chip_beam_plan_from_env(env: Mapping[str, str]) -> ChipBeamPlan | None:
         variant is not None and chip_beam_plan_for_variant(variant) is None
     ):
         return None
-    if any(
-        parse_bool_value(env.get(name))
-        for name in (CHIP_AEC_ENABLED_ENV, CORPUS_CHIP_AEC_ENABLED_ENV)
-    ):
+    if parse_bool_value(env.get(CHIP_AEC_ENABLED_ENV)):
         return SQUARE_FIXED_150_210_PLAN
     return None
 
@@ -885,7 +844,7 @@ def capture_channels() -> int | None:
     has Playback first (Channels: 2 for the XVF chip's playback
     endpoint) then Capture (Channels: 6 on 6-ch firmware).
     `grep Channels:` returns the Playback value, not Capture —
-    reading the wrong one silently disables software AEC."""
+    reading the wrong one silently disables chip AEC."""
     return capture_channels_for_card(alsa_card_name())
 
 

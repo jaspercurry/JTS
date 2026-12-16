@@ -32,12 +32,14 @@ class SessionGraph(Protocol):
     def select_scope(
         self, scope: str, candidate_id: str = "",
         branch_channels: Mapping[str, int] | None = None, cleared_layers: tuple[str, ...] = (),
+        side: str = "",
     ) -> None:
         """Select drivers or an exact candidate before install.
 
         ``branch_channels`` is the branch take's own pair — target id to stereo
         program channel — which only a ``candidate_branches`` scope names.
         ``cleared_layers`` are the candidate layers the take plays emptied (ADR-0370).
+        ``side`` is the one side the take plays (ADR-0482).
         """
         raise NotImplementedError
 
@@ -80,9 +82,9 @@ class VolumeClaim(Protocol):
         """The fader reading, but only when it agrees with the declared level.
 
         Returns the reading when it is within
-        :data:`~jasper.platform.volume_latch.READBACK_TOLERANCE_DB` of the
+        :data:`~jasper.camilla.volume_latch.READBACK_TOLERANCE_DB` of the
         acquired level (via
-        :func:`~jasper.platform.volume_latch.fader_matches`), else
+        :func:`~jasper.camilla.volume_latch.fader_matches`), else
         ``None`` — unreadable and preempted both read as ``None``, which
         refuses to bank the capture. Called once per stimulus, not once per
         spec: a claim can be preempted between two positions of one walk.

@@ -10,10 +10,11 @@ import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 
-from jasper.runtime import google_routes
-from jasper.service_state import location_state
-from .. import transit
+from jasper.tools import google_routes
+from jasper.tools import location_state
 from ..transit import citibike
+from ..transit.base import Stop, TransitError, TransitProvider
+from ..transit.registry import covering
 from ..transit.bus import parse_bus_stops
 from jasper.platform.env_load import BASE_ENV_PATH, TRANSIT_ENV_PATH, parse_bool_value, GOOGLE_ROUTES_ENV_PATH
 from jasper.platform.secret_redaction import redact_secrets
@@ -23,16 +24,12 @@ from .chrome import canonical_banner, canonical_header, canonical_page
 logger = logging.getLogger(__name__)
 
 
-# Owned by ..location_state / ..google_routes; transit_setup.py imports
-# these from here rather than redeclaring them. Values: JASPER_TRANSIT_LAT,
-# JASPER_TRANSIT_LON, JASPER_TRANSIT_DISPLAY_NAME — wizard-internal
-# coordinate scaffolding (written by the geocode handlers in
-# transit_setup.py), not an operator-facing .env.example knob.
-LAT_ENV = location_state.TRANSIT_LAT_ENV
-LON_ENV = location_state.TRANSIT_LON_ENV
-DISPLAY_NAME_ENV = location_state.TRANSIT_DISPLAY_NAME_ENV
+# Owned by ..google_routes; transit_setup.py imports these from here.
 TRAVEL_DEFAULT_MODE_ENV = google_routes.TRAVEL_DEFAULT_MODE_ENV
 GOOGLE_ROUTES_API_KEY_ENV = google_routes.GOOGLE_ROUTES_API_KEY_ENV
+
+# The weather page owns the home location; the transit page links there.
+HOME_LOCATION_HREF = "/assistant/weather/?return_to=/assistant/transit/"
 
 
 # Max distance (mi) to a nearest stop before we consider the provider
@@ -42,16 +39,7 @@ GOOGLE_ROUTES_API_KEY_ENV = google_routes.GOOGLE_ROUTES_API_KEY_ENV
 # misleading card.
 MAX_NEAREST_STOP_MILES = 5.0
 
-
-def _coords(state: dict[str, str]) -> tuple[float, float] | None:
-    """Parsed (lat, lon) or None if not geocoded yet."""
-    try:
-        return (
-            float(_value_for(state, LAT_ENV)),
-            float(_value_for(state, LON_ENV)),
-        )
-    except ValueError:
-        return None
+Coords = tuple[float, float]
 
 
 def _bus_key_source(state: dict[str, str]) -> str:
@@ -97,7 +85,7 @@ def _badge_html(configured: bool) -> str:
 
 
 # Page-specific CSS for the picker rows, cluster headings, locked-bus card,
-# geocode result panel, and no-coverage card lives in the static stylesheet
+# home location panel, and no-coverage card lives in the static stylesheet
 # served from /assets/ (cache-busted by build SHA via canonical_page). Shared
 # primitives (cards, fields, buttons, badges, banner, toggle) come from
 # app.css.
@@ -136,70 +124,30 @@ def wrap_transit_page(
     )
 
 
-def _address_section_html(state: dict[str, str], csrf_token: str) -> str:
-    coords = _coords(state)
-    display = _value_for(state, DISPLAY_NAME_ENV)
-    csrf = csrf_field_html(csrf_token)
-
-    if coords is not None:
-        lat, lon = coords
-        # "Found you here" panel with a Re-geocode form, revealed by the
-        # module's Change button (data-action="change-address").
+def _home_section_html(home: location_state.SavedLocation | None) -> str:
+    if home is not None:
         return f"""
 <p class="eyebrow">Where you are</p>
-<div class="address-result" id="address-result">
+<div class="address-result">
   <div class="label">
-    <strong>{html.escape(display) or "(saved location)"}</strong>
-    <span class="coords">{lat:.3f}, {lon:.3f} (~110&nbsp;m precision)</span>
+    <strong>{html.escape(home.display_name) or "(saved location)"}</strong>
+    <span class="coords">{home.lat:.3f}, {home.lon:.3f} (~110&nbsp;m precision)</span>
   </div>
-  <button type="button" class="btn btn--ghost" data-action="change-address">Change…</button>
-</div>
-<form method="post" action="geocode" id="redo-form" hidden>
-  {csrf}
-  <div class="field">
-    <label for="address-redo">New address</label>
-    <input id="address-redo" name="address" type="text"
-           placeholder="123 Main St, Brooklyn NY"
-           autocomplete="street-address">
-    <p class="form-hint">
-      Your address is sent to <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener">OpenStreetMap (Nominatim)</a>
-      to look up coordinates. Only the coordinates (rounded to ~110&nbsp;m) are saved on this speaker.
-      <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener">Policy ↗</a>
-    </p>
-  </div>
-  <div class="form-actions">
-    <button type="submit" class="btn btn--primary">Find nearby stops</button>
-  </div>
-</form>"""
+  <a class="btn btn--ghost" href="{HOME_LOCATION_HREF}">Change…</a>
+</div>"""
 
-    # Cold state — no coords yet. Big address input as the only thing
-    # the user can do.
     return f"""
 <p class="eyebrow">Where you are</p>
-<p class="form-hint">Enter your home address. We'll use it to find nearby transit stops.</p>
-<form method="post" action="geocode">
-  {csrf}
-  <div class="field">
-    <label for="address">Home address</label>
-    <input id="address" name="address" type="text"
-           placeholder="123 Main St, Brooklyn NY"
-           autocomplete="street-address" autofocus>
-    <p class="form-hint">
-      Your address is sent to <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener">OpenStreetMap (Nominatim)</a>
-      to look up coordinates. Only the coordinates (rounded to ~110&nbsp;m) are saved on this speaker — never the address itself.
-      <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener">Policy ↗</a>
-    </p>
-  </div>
-  <div class="form-actions">
-    <button type="submit" class="btn btn--primary">Find nearby stops</button>
-  </div>
-</form>"""
+<p class="form-hint">Set your home location on the Weather page to find nearby transit stops.</p>
+<div class="form-actions">
+  <a class="btn btn--primary" href="{HOME_LOCATION_HREF}">Set home location</a>
+</div>"""
 
 
 def _stop_picker_rows_html(
     *,
     radio_name: str,
-    stops: list[transit.Stop],
+    stops: list[Stop],
     active_id: str,
 ) -> str:
     rows: list[str] = []
@@ -222,19 +170,8 @@ def _stop_picker_rows_html(
 
 
 def _subway_card_html(
-    provider: transit.TransitProvider, state: dict[str, str],
+    provider: TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
-    coords = _coords(state)
-    if coords is None:
-        return f"""
-<section class="info-card provider-card">
-  <div class="provider-card__head">
-    <h2 class="provider-card__title">{html.escape(provider.label)}</h2>
-    <span class="badge badge--idle">awaiting address</span>
-  </div>
-  <p class="provider-card__blurb">Enter your address above to find nearby subway stations.</p>
-</section>"""
-
     stops = provider.find_stops_near(*coords, count=5)
     if not stops or stops[0].distance_mi > MAX_NEAREST_STOP_MILES:
         return f"""
@@ -293,19 +230,8 @@ def _subway_card_html(
 
 
 def _bus_card_html(
-    provider: transit.TransitProvider, state: dict[str, str],
+    provider: TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
-    coords = _coords(state)
-    if coords is None:
-        return f"""
-<section class="info-card provider-card">
-  <div class="provider-card__head">
-    <h2 class="provider-card__title">{html.escape(provider.label)}</h2>
-    <span class="badge badge--idle">awaiting address</span>
-  </div>
-  <p class="provider-card__blurb">Enter your address above to find nearby bus stops.</p>
-</section>"""
-
     key_source = _bus_key_source(state)
 
     if key_source == "none":
@@ -342,10 +268,10 @@ def _bus_card_html(
     # where the value lives.
     credentials = {"JASPER_MTA_BUSTIME_KEY": _value_for(state, "JASPER_MTA_BUSTIME_KEY")}
     error: str | None = None
-    stops: list[transit.Stop] = []
+    stops: list[Stop] = []
     try:
         stops = provider.find_stops_near(*coords, credentials=credentials, count=8)
-    except transit.TransitError as e:
+    except TransitError as e:
         error = str(e)
     except Exception as e:  # noqa: BLE001
         # An httpx error repr carries the full URL with ?key=<BusTime key>;
@@ -357,7 +283,7 @@ def _bus_card_html(
 
     # SIRI-probe each candidate stop in parallel to enumerate the
     # routes ACTUALLY dispatching there. OBA's static `routes` field
-    # lags real-world dispatch (the B70-at-4 Av/39 St case); SIRI is
+    # lags real-world dispatch (the B70-at-7 Av/42 St case); SIRI is
     # ground truth. Fan out across stops to keep the render under the
     # nginx read timeout.
     siri_routes_by_stop: dict[str, tuple[str, ...]] = {}
@@ -434,7 +360,7 @@ def _bus_card_html(
     # cluster, list each direction separately so the user can pick
     # one, the other, or both. Preserve outer ordering (closest-first)
     # by using a dict (insertion-ordered) keyed on name.
-    clusters: dict[str, list[transit.Stop]] = {}
+    clusters: dict[str, list[Stop]] = {}
     for s in stops:
         key = s.name or s.display_name
         clusters.setdefault(key, []).append(s)
@@ -547,7 +473,7 @@ def _bus_card_html(
 
 
 def _citibike_card_html(
-    provider: transit.TransitProvider, state: dict[str, str],
+    provider: TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
     """Citi Bike picker card.
 
@@ -557,22 +483,11 @@ def _citibike_card_html(
     Each station row shows a live snapshot (classic / ebikes / docks)
     so the user can pick informed; the voice tool re-fetches at
     every query so the snapshot is informational only."""
-    coords = _coords(state)
-    if coords is None:
-        return f"""
-<section class="info-card provider-card">
-  <div class="provider-card__head">
-    <h2 class="provider-card__title">{html.escape(provider.label)}</h2>
-    <span class="badge badge--idle">awaiting address</span>
-  </div>
-  <p class="provider-card__blurb">Enter your address above to find nearby Citi Bike stations.</p>
-</section>"""
-
     error: str | None = None
-    stops: list[transit.Stop] = []
+    stops: list[Stop] = []
     try:
         stops = provider.find_stops_near(*coords, count=10)
-    except transit.TransitError as e:
+    except TransitError as e:
         error = str(e)
     except Exception as e:  # noqa: BLE001
         # Citi Bike is keyless (no live secret), but mirror the bus path's
@@ -687,9 +602,7 @@ def _travel_routes_card_html(
     state: dict[str, str],
     routes_state: dict[str, str],
 ) -> str:
-    coords = _coords(state)
-    configured = coords is not None and bool(_routes_key_value(routes_state))
-    badge = _badge_html(configured)
+    badge = _badge_html(bool(_routes_key_value(routes_state)))
     current_mode = _value_for(
         state,
         TRAVEL_DEFAULT_MODE_ENV,
@@ -786,40 +699,16 @@ def _no_coverage_html() -> str:
 </section>"""
 
 
-def _advanced_section_html(state: dict[str, str], csrf_token: str) -> str:
-    """Manual stop IDs / lat-lon. Sits behind a `<details>` so the
-    median user never sees it; power users + recovery from a bad
-    save path can use it without re-doing the address step."""
-    lat, lon = "", ""
-    coords = _coords(state)
-    if coords is not None:
-        lat = f"{coords[0]:.3f}"
-        lon = f"{coords[1]:.3f}"
+def _advanced_section_html(state: dict[str, str]) -> str:
+    """Manual stop IDs. Sits behind a `<details>` so the median user
+    never sees it; power users + recovery from a bad save use it."""
     sub_stop = _value_for(state, "JASPER_SUBWAY_STATION_ID")
     bus_stops_raw = _value_for(state, "JASPER_BUS_STOPS")
     return f"""
-<details class="disclosure advanced-coords">
-  <summary>Advanced — enter coordinates or stop IDs manually</summary>
+<details class="disclosure advanced-stops">
+  <summary>Advanced — enter stop IDs manually</summary>
   <div class="disclosure__body">
-    <p class="form-hint">If you'd rather not geocode an address, paste coordinates from any map app. Three-decimal precision (~110&nbsp;m) is plenty.</p>
-    <form method="post" action="geocode">
-      {csrf_field_html(csrf_token)}
-      <div class="field">
-        <label for="manual_lat">Latitude</label>
-        <input id="manual_lat" name="manual_lat" type="text"
-               placeholder="40.646" value="{html.escape(lat)}">
-      </div>
-      <div class="field">
-        <label for="manual_lon">Longitude</label>
-        <input id="manual_lon" name="manual_lon" type="text"
-               placeholder="-73.994" value="{html.escape(lon)}">
-      </div>
-      <div class="form-actions">
-        <button type="submit" class="btn btn--default">Save coordinates</button>
-      </div>
-    </form>
-
-    <p class="form-hint">Or override the picked stops directly. Useful if your stop didn't show up in the nearest list.</p>
+    <p class="form-hint">Override the picked stops directly. Useful if your stop didn't show up in the nearest list.</p>
     <div class="field">
       <label for="adv_sub_stop">Subway station ID</label>
       <input id="adv_sub_stop" name="nyc_subway_stop" type="text"
@@ -835,97 +724,36 @@ def _advanced_section_html(state: dict[str, str], csrf_token: str) -> str:
       <label for="adv_bus_stops">Bus stops</label>
       <input id="adv_bus_stops" name="nyc_bus_stops" type="text"
              form="save-form"
-             placeholder="MTA_302680|4 Av/39 St eastbound,MTA_302682|4 Av/39 St westbound"
+             placeholder="MTA_100001|7 Av/42 St eastbound,MTA_100002|7 Av/42 St westbound"
              value="{html.escape(bus_stops_raw)}">
-      <p class="form-hint">Comma-separated list. Each entry is <code>id</code> or <code>id|label</code>. Accepts either <code>MTA_302680</code> or just <code>302680</code>. Find IDs on the BusTime bus-stop sign or at <a href="https://bustime.mta.info/" target="_blank" rel="noopener">bustime.mta.info</a>.</p>
+      <p class="form-hint">Comma-separated list. Each entry is <code>id</code> or <code>id|label</code>. Accepts either <code>MTA_100001</code> or just <code>100001</code>. Find IDs on the BusTime bus-stop sign or at <a href="https://bustime.mta.info/" target="_blank" rel="noopener">bustime.mta.info</a>.</p>
     </div>
   </div>
 </details>"""
-
-
-def _cities_section_html(
-    state: dict[str, str], csrf_token: str, coords: tuple[float, float],
-) -> str:
-    """City-pack on/off toggles — the master switch for each city's transit.
-
-    Shows every pack that either COVERS the user's coordinates or is
-    currently ENABLED (so a pack enabled elsewhere can still be turned off).
-    Returns "" when there is nothing to show. A pack being on only makes its
-    providers *eligible*; the provider cards below render only for enabled
-    packs, so this is where a household turns a whole city on or off.
-
-    A covering-but-disabled pack surfaces an "available here" hint — the
-    geocode-driven nudge to turn the detected city on. With a single pack
-    (NYC today) this is one toggle; it scales to one row per future city.
-    """
-    lat, lon = coords
-    enabled_ids = set(transit.enabled_pack_ids(state))
-    rows: list[str] = []
-    for pack in transit.CITY_PACKS:
-        covers = pack.covers(lat, lon)
-        is_on = pack.id in enabled_ids
-        if not covers and not is_on:
-            continue  # irrelevant here and already off — nothing to toggle
-        if covers and is_on:
-            meta = "covers your location"
-        elif covers and not is_on:
-            meta = "available at your location — turn on to use"
-        else:  # on but not covering — surfaced so it can be turned off
-            meta = "not near your saved location"
-        checked = " checked" if is_on else ""
-        rows.append(f"""
-<div class="toggle-row">
-  <span class="toggle-row__text">
-    <span class="name">{html.escape(pack.label)}</span>
-    <span class="meta">{meta}</span>
-  </span>
-  <label class="toggle">
-    <input type="checkbox" name="city_{pack.id}" form="cities-form"{checked}>
-    <span class="track"></span>
-  </label>
-</div>""")
-    if not rows:
-        return ""
-    return f"""
-<form method="post" action="cities" id="cities-form">
-  {csrf_field_html(csrf_token) if csrf_token else ''}
-  <section class="info-card">
-    <p class="eyebrow">Transit cities</p>
-    <p class="form-hint">Turn a city's transit on or off. Only enabled cities answer voice questions and show their settings below.</p>
-    {''.join(rows)}
-    <div class="save-row">
-      <button type="submit" class="btn btn--primary">Save cities and restart voice</button>
-    </div>
-  </section>
-</form>"""
 
 
 def index_html(
     state: dict[str, str],
     csrf_token: str = "",
     *,
+    home: location_state.SavedLocation | None,
     routes_state: dict[str, str] | None = None,
     status_msg: str = "",
     back_href: str = "/assistant/",
 ) -> bytes:
-    coords = _coords(state)
     routes_state = routes_state or {}
 
-    if coords is None:
-        # No coords yet — only the address section is interactive.
+    if home is None:
         body = f"""
 <p class="form-hint">Configure travel and transit settings for the speaker.</p>
-{_address_section_html(state, csrf_token)}
-{_advanced_section_html(state, csrf_token)}"""
+{_home_section_html(home)}"""
         return wrap_transit_page(
             "Transit", body, status_msg=status_msg, back_href=back_href,
         )
 
-    providers_covering = transit.covering(*coords)
+    coords = (home.lat, home.lon)
+    providers_covering = covering(*coords)
     if not providers_covering:
-        # No provider covers these coords. Still render the cities section so
-        # a pack enabled elsewhere (e.g. NYC left on after a move) can be
-        # turned off; it returns "" when there's nothing to toggle.
         save_form = f"""
 <form method="post" action="save" id="save-form">
   {csrf_field_html(csrf_token) if csrf_token else ''}
@@ -939,11 +767,10 @@ def index_html(
 </form>"""
         body = f"""
 <p class="form-hint">Configure travel and transit settings.</p>
-{_address_section_html(state, csrf_token)}
-{_cities_section_html(state, csrf_token, coords)}
+{_home_section_html(home)}
 {save_form}
 {_no_coverage_html()}
-{_advanced_section_html(state, csrf_token)}"""
+{_advanced_section_html(state)}"""
         return wrap_transit_page(
             "Transit", body, status_msg=status_msg, back_href=back_href,
         )
@@ -955,23 +782,16 @@ def index_html(
     # has a dock-capacity readout — that branching
     # here is honest. New providers add a branch; the unknown-id
     # fallback below keeps the page rendering while the contributor
-    # wires up theirs. See jasper/transit/__init__.py for the full
+    # wires up theirs. See jasper/transit/registry.py for the full
     # contribution checklist.
-    enabled_ids = set(transit.enabled_pack_ids(state))
     cards: list[str] = [_travel_routes_card_html(state, routes_state)]
     for p in providers_covering:
-        pack = transit.pack_for_provider(p.id)
-        if pack is not None and pack.id not in enabled_ids:
-            # Covering, but its city is toggled off — gate the card out so
-            # the page is honest (a visible card means its tools register).
-            # The cities section above carries the toggle to turn it back on.
-            continue
         if p.id == "nyc_subway":
-            cards.append(_subway_card_html(p, state))
+            cards.append(_subway_card_html(p, state, coords))
         elif p.id == "nyc_bus":
-            cards.append(_bus_card_html(p, state))
+            cards.append(_bus_card_html(p, state, coords))
         elif p.id == "citibike":
-            cards.append(_citibike_card_html(p, state))
+            cards.append(_citibike_card_html(p, state, coords))
         else:
             cards.append(f"""
 <section class="info-card provider-card">
@@ -982,13 +802,7 @@ def index_html(
   <p class="provider-card__blurb">This provider is in the registry but doesn't have a wizard card yet. Add one to <code>jasper/web/transit_page.py</code>.</p>
 </section>""")
 
-    # The provider-pick save-form only renders when an enabled city has
-    # covering providers. If every covering city is toggled off, `cards` is
-    # empty and the cities section above already explains why there are no
-    # settings to configure.
-    save_form = ""
-    if cards:
-        save_form = f"""
+    save_form = f"""
 <form method="post" action="save" id="save-form">
   {csrf_field_html(csrf_token) if csrf_token else ''}
   <p class="eyebrow">Travel and transit options</p>
@@ -1006,13 +820,11 @@ def index_html(
     body = f"""
 <p class="form-hint">Configure travel-time directions plus NYC subway and bus settings.</p>
 
-{_address_section_html(state, csrf_token)}
-
-{_cities_section_html(state, csrf_token, coords)}
+{_home_section_html(home)}
 
 {save_form}
 
-{_advanced_section_html(state, csrf_token)}
+{_advanced_section_html(state)}
 
 <form method="post" action="clear" id="clear-form" class="clear-form"
       data-confirm="Clear all saved transit settings? Subway and bus tools will stop responding until reconfigured."

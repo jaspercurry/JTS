@@ -2,20 +2,19 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the transit provider registry and the two NYC providers.
-
-The subway provider is data-driven (CSV bundled in the package), so its
-tests are deterministic. The bus provider hits BusTime over HTTP — we
-construct a `_NycBus` instance with an injected `httpx.MockTransport`
-so the test suite stays offline.
-"""
+"""Tests for the transit provider registry and the two NYC providers."""
 from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from jasper import transit
-from jasper.transit import base
+from jasper.tools.registry import ToolRegistry
+from jasper.tools import transit_pack
+from jasper.tools.packs import TOOL_PACKS, register_packs
+from jasper.transit import base, registry
 from jasper.transit.providers import nyc_bus, nyc_subway
 
 
@@ -23,21 +22,21 @@ from jasper.transit.providers import nyc_bus, nyc_subway
 
 
 def test_registry_includes_both_nyc_providers():
-    ids = [p.id for p in transit.REGISTRY]
+    ids = [p.id for p in registry.REGISTRY]
     assert "nyc_subway" in ids
     assert "nyc_bus" in ids
 
 
 def test_by_id_returns_provider_or_none():
-    assert transit.by_id("nyc_subway") is transit.REGISTRY[0]
-    assert transit.by_id("nope") is None
+    assert registry.by_id("nyc_subway") is registry.REGISTRY[0]
+    assert registry.by_id("nope") is None
 
 
 def test_covering_filters_by_bbox():
-    # Sunset Park
-    assert "nyc_subway" in [p.id for p in transit.covering(40.646, -73.994)]
+    # Midtown Manhattan
+    assert "nyc_subway" in [p.id for p in registry.covering(40.76, -73.99)]
     # London
-    assert transit.covering(51.5, -0.1) == ()
+    assert registry.covering(51.5, -0.1) == ()
 
 
 def test_nyc_providers_share_one_city_coverage_box():
@@ -45,7 +44,7 @@ def test_nyc_providers_share_one_city_coverage_box():
 
 
 def test_all_env_keys_dedupes_and_preserves_order():
-    keys = transit.all_env_keys()
+    keys = registry.all_env_keys()
     # No duplicates across providers, even though both touch NYC.
     assert len(keys) == len(set(keys))
     # Subway keys come first because subway is first in REGISTRY.
@@ -69,8 +68,8 @@ def test_haversine_zero_distance():
 
 
 def test_haversine_known_distance():
-    # 9 Av (B12) to Fort Hamilton Pkwy (B13) is ~0.4 miles.
-    d = base.haversine_miles(40.646292, -73.994324, 40.640914, -73.994304)
+    # Times Sq to Penn Station is ~0.4 miles.
+    d = base.haversine_miles(40.755, -73.987, 40.75, -73.99)
     assert 0.3 < d < 0.5
 
 
@@ -85,19 +84,17 @@ def test_nyc_subway_provider_metadata():
     assert "JASPER_SUBWAY_STATION_ID" in p.env_keys
 
 
-def test_nyc_subway_finds_b12_nearest_to_user_home():
-    """Sunset Park, NY — 9 Av (B12) should be the nearest stop by a
-    wide margin to coords near the speaker's home. This is a smoke
-    test against the bundled CSV."""
-    stops = nyc_subway.PROVIDER.find_stops_near(40.646, -73.994, count=3)
+def test_nyc_subway_finds_nearest_stop_to_a_midtown_point():
+    """Smoke test against the bundled CSV."""
+    stops = nyc_subway.PROVIDER.find_stops_near(40.76, -73.99, count=3)
     assert len(stops) == 3
-    assert stops[0].stop_id == "B12"
-    assert stops[0].distance_mi < 0.1  # right on top
+    assert stops[0].stop_id == "A27"
+    assert stops[0].distance_mi < 0.3
     # Sorted by distance ascending.
     assert stops[0].distance_mi <= stops[1].distance_mi <= stops[2].distance_mi
     # Display name includes line + borough.
-    assert "D" in stops[0].display_name
-    assert "Brooklyn" in stops[0].display_name
+    assert "A" in stops[0].display_name
+    assert "Manhattan" in stops[0].display_name
 
 
 def test_nyc_subway_far_from_nyc_returns_distant_stops():
@@ -139,8 +136,8 @@ def test_nyc_bus_provider_metadata():
 
 
 def test_nyc_bus_find_stops_requires_key():
-    with pytest.raises(transit.TransitError, match="API key"):
-        nyc_bus.PROVIDER.find_stops_near(40.65, -73.99, credentials={})
+    with pytest.raises(base.TransitError, match="API key"):
+        nyc_bus.PROVIDER.find_stops_near(40.76, -73.99, credentials={})
 
 
 def test_nyc_bus_find_stops_parses_oba_response():
@@ -153,9 +150,9 @@ def test_nyc_bus_find_stops_parses_oba_response():
             "data": {
                 "stops": [
                     {
-                        "id": "MTA_302680",
-                        "name": "4 AV/39 ST",
-                        "lat": 40.6533, "lon": -73.9994,
+                        "id": "MTA_100001",
+                        "name": "7 AV/42 ST",
+                        "lat": 40.7633, "lon": -73.9894,
                         "direction": "E",
                         "routeIds": ["MTA NYCT_B35", "MTA NYCT_B70"],
                     },
@@ -177,11 +174,11 @@ def test_nyc_bus_find_stops_parses_oba_response():
 
     provider = _bus_with_handler(handler)
     stops = provider.find_stops_near(
-        40.65, -73.999, credentials={"JASPER_MTA_BUSTIME_KEY": "k"}, count=5,
+        40.76, -73.99, credentials={"JASPER_MTA_BUSTIME_KEY": "k"}, count=5,
     )
     assert len(stops) == 2
     near, far = stops
-    assert near.stop_id == "MTA_302680"
+    assert near.stop_id == "MTA_100001"
     assert near.distance_mi < far.distance_mi
     assert near.lines == ("B35", "B70")
     assert "E" in near.display_name  # direction hint included
@@ -189,18 +186,15 @@ def test_nyc_bus_find_stops_parses_oba_response():
 
 def test_nyc_bus_find_stops_parses_routes_as_dict_list():
     """MTA's BusTime production response embeds `routes` as a list of
-    route dicts (not string IDs in a separate references block).
-    Regression for the "unhashable type: dict" crash that surfaced
-    live: dict-shape routes must be parsed by extracting shortName
-    directly, not by route_map lookup."""
+    route dicts (not string IDs in a separate references block)."""
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={
             "data": {
                 "stops": [
                     {
-                        "id": "MTA_302680",
-                        "name": "4 AV/39 ST",
-                        "lat": 40.6533, "lon": -73.9994,
+                        "id": "MTA_100001",
+                        "name": "7 AV/42 ST",
+                        "lat": 40.7633, "lon": -73.9894,
                         "direction": "E",
                         # MTA BusTime production shape: list of dicts,
                         # no separate references block.
@@ -215,7 +209,7 @@ def test_nyc_bus_find_stops_parses_routes_as_dict_list():
 
     provider = _bus_with_handler(handler)
     stops = provider.find_stops_near(
-        40.65, -73.999, credentials={"JASPER_MTA_BUSTIME_KEY": "k"}, count=5,
+        40.76, -73.99, credentials={"JASPER_MTA_BUSTIME_KEY": "k"}, count=5,
     )
     assert len(stops) == 1
     assert stops[0].lines == ("B35", "B70")
@@ -227,9 +221,9 @@ def test_nyc_bus_find_stops_handles_http_error():
         return httpx.Response(503)
 
     provider = _bus_with_handler(handler)
-    with pytest.raises(transit.TransitError, match="BusTime"):
+    with pytest.raises(base.TransitError, match="BusTime"):
         provider.find_stops_near(
-            40.65, -73.99, credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
+            40.76, -73.99, credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
         )
 
 
@@ -284,7 +278,7 @@ def test_nyc_bus_validate_credentials_unknown_key_raises():
 # ---- enumerate_live_routes ------------------------------------------------
 #
 # The motivating use case for v2: OBA's static `routes` field for a stop
-# lagged real-world dispatch (e.g. B70 newly serving 4 Av/39 St didn't
+# lagged real-world dispatch (e.g. B70 newly serving 7 Av/42 St didn't
 # appear in OBA's stop record). SIRI is ground truth — the wizard probes
 # every candidate stop to enumerate the routes actually dispatching there.
 
@@ -308,7 +302,7 @@ def test_enumerate_live_routes_dedups_and_preserves_first_seen_order():
     order of first appearance so the displayed list reads naturally."""
     def handler(request: httpx.Request) -> httpx.Response:
         assert "stop-monitoring.json" in request.url.path
-        assert request.url.params.get("MonitoringRef") == "302680"
+        assert request.url.params.get("MonitoringRef") == "100001"
         assert request.url.params.get("key") == "k"
         return httpx.Response(200, json=_siri_envelope([
             _siri_visit("B70"),
@@ -319,7 +313,7 @@ def test_enumerate_live_routes_dedups_and_preserves_first_seen_order():
 
     provider = _bus_with_handler(handler)
     routes = provider.enumerate_live_routes(
-        "MTA_302680", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
+        "MTA_100001", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
     )
     assert routes == ("B70", "B35")
 
@@ -333,13 +327,13 @@ def test_enumerate_live_routes_strips_MTA_prefix_from_stop_id():
 
     provider = _bus_with_handler(handler)
     provider.enumerate_live_routes(
-        "MTA_302680", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
+        "MTA_100001", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
     )
     provider.enumerate_live_routes(
-        "302680", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
+        "100001", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
     )
     # Both inputs hit SIRI with the bare numeric stop ID.
-    assert seen_refs == ["302680", "302680"]
+    assert seen_refs == ["100001", "100001"]
 
 
 def test_enumerate_live_routes_empty_visits_returns_empty_tuple():
@@ -350,7 +344,7 @@ def test_enumerate_live_routes_empty_visits_returns_empty_tuple():
 
     provider = _bus_with_handler(handler)
     routes = provider.enumerate_live_routes(
-        "MTA_302680", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
+        "MTA_100001", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
     )
     assert routes == ()
 
@@ -379,7 +373,7 @@ def test_enumerate_live_routes_returns_empty_on(response):
 
     provider = _bus_with_handler(handler)
     routes = provider.enumerate_live_routes(
-        "MTA_302680", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
+        "MTA_100001", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
     )
     assert routes == ()
 
@@ -388,9 +382,9 @@ def test_enumerate_live_routes_returns_empty_when_no_credentials():
     """No key passed → don't probe at all. Matches the wizard's
     "key required" lock-state."""
     provider = _bus_with_handler(lambda req: pytest.fail("should not call"))
-    assert provider.enumerate_live_routes("MTA_302680") == ()
+    assert provider.enumerate_live_routes("MTA_100001") == ()
     assert provider.enumerate_live_routes(
-        "MTA_302680", credentials={"JASPER_MTA_BUSTIME_KEY": ""},
+        "MTA_100001", credentials={"JASPER_MTA_BUSTIME_KEY": ""},
     ) == ()
 
 
@@ -416,7 +410,7 @@ def test_enumerate_live_routes_skips_visits_with_blank_line_names():
 
     provider = _bus_with_handler(handler)
     routes = provider.enumerate_live_routes(
-        "MTA_302680", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
+        "MTA_100001", credentials={"JASPER_MTA_BUSTIME_KEY": "k"},
     )
     assert routes == ("B35", "B70")
 
@@ -426,3 +420,99 @@ def test_enumerate_live_routes_skips_visits_with_blank_line_names():
 # Tests for BusClient live in test_bus.py — this one verifies the
 # provider side hasn't regressed: validate_credentials must propagate
 # the error message without caching a False answer.
+
+
+# ---- Runtime: active_transit + the tool-pack switch (ADR-0459) -------------
+
+
+def test_every_registered_provider_has_a_tool_factory():
+    assert set(transit_pack.TRANSIT_TOOL_FACTORIES) == {
+        p.id for p in registry.REGISTRY
+    }
+
+
+@pytest.mark.parametrize(("env", "disabled_packs", "registered"), [
+    ({"JASPER_SUBWAY_STATION_ID": "127"}, frozenset(), True),
+    ({}, frozenset(), False),
+    ({"JASPER_SUBWAY_STATION_ID": "127"}, frozenset({"nyc-transit"}), False),
+])
+def test_transit_tools_follow_provider_config_and_tool_pack(
+    env, disabled_packs, registered,
+):
+    active = transit_pack.active_transit(env)
+    assert active.configured is bool(env)
+    reg = ToolRegistry()
+    pack = next(p for p in TOOL_PACKS if p.name == "transit")
+    register_packs(
+        reg, SimpleNamespace(transit_tools=active.tools),
+        disabled=frozenset(), disabled_packs=disabled_packs,
+        packs=[pack],
+    )
+    assert ("get_subway_arrivals" in reg.tools) is registered
+
+
+def test_active_transit_isolates_a_failing_provider(monkeypatch):
+    # The daemon builds transit before its main try/except: a provider whose
+    # build_client or its tool factory raises must degrade to "no tools for
+    # that provider", not crash the daemon.
+    def _good_tool():
+        return None
+
+    def _tools_boom(client):
+        raise ImportError("tool factory kaboom")
+
+    class _Good:
+        id = "good"
+
+        def build_client(self, env):
+            return object()
+
+    class _BuildBoom:
+        id = "build_boom"
+
+        def build_client(self, env):
+            raise RuntimeError("build kaboom")
+
+    class _ToolsBoom:
+        id = "tools_boom"
+
+        def build_client(self, env):
+            return object()
+
+    monkeypatch.setattr(
+        transit_pack, "REGISTRY", (_BuildBoom(), _ToolsBoom(), _Good()),
+    )
+    monkeypatch.setattr(transit_pack, "TRANSIT_TOOL_FACTORIES", {
+        "good": lambda client: [_good_tool],
+        "build_boom": lambda client: [_good_tool],
+        "tools_boom": _tools_boom,
+    })
+    result = transit_pack.active_transit({})
+    assert result.tools == [_good_tool]
+    assert result.configured is True
+    # _ToolsBoom built a client before its tool factory raised; it is still
+    # owned for cleanup.
+    assert result.provider_ids == ("tools_boom", "good")
+    assert len(result.clients) == 2
+
+
+def test_active_transit_aclose_is_duck_typed_and_failure_safe():
+    closed: list[str] = []
+
+    class _Pooled:
+        async def aclose(self):
+            closed.append("ok")
+
+    class _PerCall:
+        pass
+
+    class _Broken:
+        async def aclose(self):
+            raise RuntimeError("boom")
+
+    result = transit_pack.ActiveTransit(
+        tools=[], configured=False,
+        clients=[_Pooled(), _PerCall(), _Broken()], provider_ids=(),
+    )
+    asyncio.run(result.aclose())
+    assert closed == ["ok"]

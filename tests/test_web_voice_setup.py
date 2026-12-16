@@ -206,9 +206,7 @@ def test_post_unknown_route_404s(tmp_path):
 
 def test_post_save_rejects_bad_csrf(tmp_path):
     """A POST whose form token doesn't match the cookie token is rejected
-    before any save logic runs. Driven through a real ThreadingHTTPServer
-    (the bad-CSRF branch returns straight from reject_csrf, so the
-    no-redirect opener sees the 403)."""
+    before any save logic runs."""
     state_path = tmp_path / "voice_provider.env"
     server = voice_setup.make_server(
         ("127.0.0.1", 0),

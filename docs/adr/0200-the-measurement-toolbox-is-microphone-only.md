@@ -6,7 +6,7 @@
 ## Context
 
 The independent methodology review of the 2026-08-31 flat campaign
-([`historical/flat-campaign-2026-08-31.md`](../historical/flat-campaign-2026-08-31.md))
+(`historical/flat-campaign-2026-08-31.md` (deleted from HEAD; see tag archive/docs-historical-research-2026-12-09))
 recommended an electrical impedance sweep as the first measurement of any
 tuning session: it distinguishes sealed from ported/passive-radiator
 essentially for free, yields the box tuning frequency, and thereby derives

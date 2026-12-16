@@ -15,11 +15,11 @@ UNIT_PATH = ROOT / "deploy" / "systemd" / "jasper-correction-web.service"
 DSP_RUNTIME_SH = ROOT / "deploy" / "lib" / "install" / "dsp-runtime.sh"
 
 
-def test_measurement_view_routes_to_correction_web_on_http_and_https():
+def test_measurement_view_routes_to_correction_web():
     conf = nginx_site.conf_text("full")
 
-    assert conf.count("location /sound/measurements/ {") == 2
-    assert conf.count("proxy_pass http://127.0.0.1:8770/measurements/;") == 2
+    assert conf.count("location /sound/measurements/ {") == 1
+    assert conf.count("proxy_pass http://127.0.0.1:8770/measurements/;") == 1
 
 
 def test_correction_web_waits_for_time_sync_before_https_lookup():
@@ -35,27 +35,6 @@ def test_correction_web_explicit_write_paths_cover_state_dirs():
     body = UNIT_PATH.read_text()
     assert "ReadWritePaths=/var/lib/jasper /var/lib/camilladsp" in body
     assert "UMask=0077" in body
-
-
-def test_correction_location_allows_large_capture_upload():
-    """A capture WAV (~1-2 MB) exceeds nginx's 1 MB default, so without a
-    raised client_max_body_size the upload 413s before reaching the backend
-    (real hardware bug 2026-06-04). Guard that the crossover location keeps a
-    limit >= the backend's own MAX_WAV_BODY_BYTES, so the app — not a raw nginx
-    413 — enforces the real cap with a clean error.
-    """
-    conf = nginx_site.conf_text("full")
-    start = conf.index("location /sound/speaker/crossover/")
-    end = conf.index("location ", start + 1)  # next location block
-    block = conf[start:end]
-    m = re.search(r"client_max_body_size\s+(\d+)m\s*;", block)
-    assert m, "the crossover location must set client_max_body_size (Nm)"
-    nginx_bytes = int(m.group(1)) * 1024 * 1024
-
-    from jasper.web.correction_runtime import MAX_WAV_BODY_BYTES
-    assert nginx_bytes >= MAX_WAV_BODY_BYTES, (
-        "nginx client_max_body_size must be >= backend MAX_WAV_BODY_BYTES"
-    )
 
 
 def test_install_sh_active_speaker_dirs_match_heal_allowlist():

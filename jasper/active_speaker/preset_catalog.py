@@ -44,7 +44,7 @@ def _layout(preset_id: str, name: str, programs: Collection[str], targets: tuple
     if not offered_here(plan, programs=programs, targets=targets):
         return {**entry, "refused": REASON_MEASUREMENT_PROGRAM_NOT_OFFERED}
     try:
-        planned = resolve_plan(RunRequest(program=preset_id, layout=name), targets=lambda: targets)
+        planned = resolve_plan(RunRequest(program=preset_id, layout=name), targets=lambda _side: targets)
     except LateralWalkRefused as exc:
         return {**entry, "refused": exc.reason}
     facts = preview_schedule(planned, prepare_plan_captures(planned, roles_bands=context.roles_bands), context)

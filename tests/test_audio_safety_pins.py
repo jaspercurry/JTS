@@ -2,26 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the loud-output safety literals.
-
-Two hardware-safety claims had no test asserting the actual literals:
-
-1. There is intentionally no fixed max-gain ceiling in the TTS path.
-   Assistant loudness should follow the measured content target and the
-   dynamic peak-aware cap; the old -6 dB source-gain clamp made quiet,
-   peaky voices inaudible against music.
-
-2. ``volume_limit: 0.0`` "in every JTS CamillaDSP YAML". The Python
-   config *emitters* write 0.0 by construction (pinned by
-   ``test_every_emitter_writes_exactly_a_zero_volume_limit``), but the
-   checked-in static configs under ``deploy/camilladsp/`` had no guard
-   beyond a substring check on one file — a positive value edited into
-   ``v1.yml`` would ship. This parses every deploy YAML and fails on a
-   missing or positive ``volume_limit``.
-
-Rust literals are grep-pinned (cargo is not available in every dev
-environment).
-"""
 from __future__ import annotations
 
 import math
@@ -32,7 +12,7 @@ import pytest
 import yaml
 from yaml.nodes import MappingNode, ScalarNode
 
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -60,11 +40,10 @@ REMOVED_TTS_CEILING_SYMBOLS = (REMOVED_TTS_MAX_SYMBOL, REMOVED_TTS_CLAMP_SYMBOL)
 #   definers would leave a reintroduced fixed ceiling free to evade the
 #   ban pin.
 #
-#   CARRY the gain command (1). outputd's TTS bridge held
+#   CARRY the TTS command stream (1). outputd's TTS bridge held
 #   `fallback_gain_db: MAX_TTS_GAIN_DB` until 6304556a4 removed it, and
-#   still owns the live `TtsCommand::GainDb` handler — today a deliberate
-#   no-op with no fallback-gain state behind it, which makes it the
-#   natural place for one to grow back. Local gain math has in fact grown
+#   still dispatches every TTS command, which makes it the natural place
+#   for fallback-gain state to grow back. Local gain math has in fact grown
 #   here before (deep-audit DA-0590: a private `db_to_linear` duplicating
 #   the shared helper).
 #
@@ -225,36 +204,3 @@ def test_static_camilla_volume_limit_pin_rejects_ambiguous_ownership(
 ) -> None:
     with pytest.raises(AssertionError):
         _static_devices_volume_limit(text, label="synthetic.yml")
-
-
-# Assistant-gain floor: the one fixed bound the shared Rust loudness engine
-# applies (sanitize_tts_gain_db floors there, and maps a malformed value there).
-# jasper-doctor restates it to judge fan-in's and outputd's published
-# final_gain_db, so grep-pin the Rust literal to the doctor's copy — a doctor
-# that believes in a floor the engine no longer enforces is exactly how #2345
-# happened, with the doctor asserting a [-60, 0] clamp for two months after the
-# fixed ceiling was deliberately removed (2026-07-01).
-_RUST_SHARED_LOUDNESS = "rust/jasper-tts-protocol/src/loudness.rs"
-
-_MIN_TTS_GAIN_PAT = re.compile(
-    r"pub const MIN_TTS_GAIN_DB:\s*f32\s*=\s*(-?\d+(?:\.\d+)?)\s*;"
-)
-
-
-def test_assistant_gain_floor_matches_rust_and_doctor() -> None:
-    from jasper.cli.doctor import audio_runtime_fanin
-
-    text = (REPO / _RUST_SHARED_LOUDNESS).read_text()
-    match = _MIN_TTS_GAIN_PAT.search(text)
-    assert match, (
-        f"{_RUST_SHARED_LOUDNESS}: const MIN_TTS_GAIN_DB not found (renamed?). "
-        "The doctor's assistant-gain floor is pinned to this literal."
-    )
-    rust_floor = float(match.group(1))
-    assert rust_floor == audio_runtime_fanin._ASSISTANT_GAIN_FLOOR_DB, (
-        f"assistant-gain floor drift: Rust MIN_TTS_GAIN_DB={rust_floor} != "
-        f"doctor _ASSISTANT_GAIN_FLOOR_DB="
-        f"{audio_runtime_fanin._ASSISTANT_GAIN_FLOOR_DB} — keep them in lockstep so "
-        "jasper-doctor judges published final_gain_db against the bound the "
-        "engine actually enforces."
-    )

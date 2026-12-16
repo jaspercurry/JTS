@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.service_state import wake_models
+from jasper.voice import wake_models
 from jasper.cli.doctor import wake
 
 # -------------------------------------------------- openWakeWord assets
@@ -148,78 +148,34 @@ def test_check_openwakeword_model_hashes_an_active_external_model(
 
 
 # ---------------------------------------------------------------------------
-# _assess_wake_legs — configured intent vs runtime-armed legs
-# (the runtime cross-check added with /state.voice.wake_legs)
+# Wake leg — /state.voice.wake_legs says whether jasper-voice armed "on"
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "kwargs, status, reason",
+    "voice, push_to_talk_only, status, reason",
     [
-        # AEC off: nothing to arm.
-        ({"aec_mode": "disabled", "raw": True, "dtln": False,
-          "armed_runtime": None}, "skipped", "REASON_WAKE_LEGS_AEC_MODE_OFF"),
-        # jasper-control down: fall back to configured intent rather than
-        # inventing a leg-skip warning.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": None}, "ok", "REASON_WAKE_LEGS_INTENT_ONLY"),
-        ({"aec_mode": "auto", "raw": True, "dtln": True,
-          "armed_runtime": {"on", "off", "dtln"}}, "ok", "REASON_WAKE_LEGS_MATCH"),
-        # raw is configured on (it maps to the chip-direct "off" token) but the
-        # daemon only opened the primary leg — a startup skip.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": {"on"}}, "warn", "REASON_WAKE_LEGS_MISSING"),
-        # DTLN configured but not armed: model OOM, or the bridge is not
-        # emitting on :9878.
-        ({"aec_mode": "auto", "raw": True, "dtln": True,
-          "armed_runtime": {"on", "off"}}, "warn", "REASON_WAKE_LEGS_MISSING"),
-        # Chip-AEC mutual exclusion: the reconciler clears the raw/DTLN DEVICE
-        # vars while preserving their booleans as wizard intent, so raw=True
-        # coexists with chip_aec=True and the armed set is the primary beam
-        # alone — no "off" leg, no extra beam detectors.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": {"on"}, "chip_aec": True},
-         "ok", "REASON_WAKE_LEGS_MATCH"),
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": {"on"}, "chip_aec": True, "chip_aec_150": True,
-          "chip_aec_210": True},
-         "warn", "REASON_WAKE_LEGS_MISSING"),
-        # Default chip-AEC arms only the primary beam; extra armed beams are
-        # resource burn.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": {"on", "chip_aec_150"}, "chip_aec": True},
-         "warn", "REASON_WAKE_LEGS_UNEXPECTED"),
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": None, "chip_aec": True},
-         "ok", "REASON_WAKE_LEGS_INTENT_ONLY"),
-        # An EMPTY armed set is the design on a push-to-talk-only speaker
-        # (#2205), not a fault: no room mic, a paired remote, therefore zero
-        # armed legs. Pointing an operator at a bridge, firmware, or
-        # wake.leg_skipped would name causes that cannot exist there.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": set(), "push_to_talk_only": True},
-         "skipped", "REASON_WAKE_LEGS_PUSH_TO_TALK_ONLY"),
-        # The control: the same empty set on an ORDINARY speaker (a bridge
-        # that died, a leg that failed to open) still warns.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": set()}, "warn", "REASON_WAKE_LEGS_MISSING"),
+        ({"reachable": True, "wake_legs": ["on"]}, False,
+         "ok", "REASON_WAKE_LEG_ARMED"),
+        # Voice up but deaf: the one leg did not arm.
+        ({"reachable": True, "wake_legs": []}, False,
+         "warn", "REASON_WAKE_LEG_NOT_ARMED"),
+        ({"reachable": False}, False, "skipped", "REASON_WAKE_LEG_UNKNOWN"),
+        # The same empty set is the design on a push-to-talk-only speaker.
+        ({"reachable": True, "wake_legs": []}, True,
+         "skipped", "REASON_WAKE_LEG_PUSH_TO_TALK_ONLY"),
     ],
-    ids=[
-        "aec-disabled",
-        "daemon-unreachable",
-        "runtime-matches",
-        "raw-leg-skipped",
-        "dtln-skipped",
-        "chip-primary-only",
-        "chip-extra-beams-unarmed",
-        "chip-unexpected-beam",
-        "chip-intent-only",
-        "push-to-talk",
-        "empty-armed-set",
-    ],
+    ids=["armed", "not-armed", "voice-unreachable", "push-to-talk"],
 )
-def test_assess_wake_legs_verdicts(kwargs, status, reason):
-    r = wake._assess_wake_legs(**kwargs)
+def test_check_wake_leg_armed_verdicts(
+    monkeypatch, voice, push_to_talk_only, status, reason
+):
+    from jasper.cli.doctor._evidence import StatusRead, evidence
+
+    monkeypatch.setattr(wake, "_push_to_talk_only_speaker", lambda: push_to_talk_only)
+    evidence.seed("control_state", StatusRead({"voice": voice}))
+
+    r = wake.check_wake_leg_armed()
 
     assert r.status == status
     assert r.reason == getattr(wake, reason)
@@ -244,8 +200,8 @@ def test_push_to_talk_only_speaker_needs_both_published_facts(
 ):
     """The derivation ANDs the reconcilers' two published facts — the same
     pairing `configured_wake_legs` requires."""
-    from jasper.audio_control import mic_presence as mic_presence_mod
-    from jasper.audio_control.mic_presence import MicPresence
+    from jasper.voice import mic_presence as mic_presence_mod
+    from jasper.voice.mic_presence import MicPresence
 
     monkeypatch.setattr(
         mic_presence_mod,
@@ -284,7 +240,7 @@ def test_push_to_talk_only_speaker_needs_both_published_facts(
         # No wake legs by design (push-to-talk-only speaker): there is no
         # live wake path to report recency on.
         ({"reachable": True, "last_wake_at": None}, True,
-         "skipped", "REASON_WAKE_LEGS_PUSH_TO_TALK_ONLY"),
+         "skipped", "REASON_WAKE_LEG_PUSH_TO_TALK_ONLY"),
     ],
     ids=["fresh", "stale", "no-wake-since-start", "voice-unreachable", "no-legs"],
 )

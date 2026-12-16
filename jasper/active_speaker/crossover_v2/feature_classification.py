@@ -14,7 +14,6 @@ dropped, never turned into ``ambiguous``.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -42,19 +41,16 @@ __all__ = [
     "UNRESOLVED",
     "VERDICT_MATCH_TOLERANCE_OCTAVES",
     "FeatureVerdict",
-    "defect_boostable_at",
-    "defect_cuttable_at",
     "read_feature_verdicts",
 ]
 
 
-#: The excess-group-delay test's answer. A feature whose excess group delay is
-#: a large fraction of the matched non-minimum-phase scale is a cancellation,
-#: and a filter aimed at one lowers the direct sound and the delayed copy
-#: together. A row carries both ``egd_verdict`` (what the instrument ASSERTS)
-#: and ``egd_verdict_raw`` (what the numbers said before the known-answer
-#: controls gate it) — a different sense of ``_raw`` from the one
-#: :mod:`.evidence_packet` uses.
+#: The excess-group-delay test's answer. A feature whose excess group delay
+#: is a large fraction of the matched non-minimum-phase scale is a
+#: cancellation, and a filter aimed at one lowers the direct sound and the
+#: delayed copy together. A row carries both ``egd_verdict`` (what the
+#: instrument ASSERTS) and ``egd_verdict_raw`` (the numbers before the
+#: known-answer controls gate it).
 EGD_MIN_PHASE = "MIN-PHASE"
 EGD_NON_MIN_PHASE = "NON-MIN-PHASE"
 EGD_AMBIGUOUS = "ambiguous"
@@ -89,25 +85,21 @@ CLASSIFICATIONS = frozenset({
 
 
 #: How far a prescribed centre frequency may sit from the classified feature
-#: it claims to be aimed at, in octaves either side. A sixth of an octave:
-#: the verdicts are read off fractional-octave-smoothed curves, so a centre
-#: is not locatable finer than the smoothing width. It absorbs the
-#: evidence's own locating error and does NOT keep a filter away from its
-#: neighbours — two of a reference record's eight gaps (0.143 and 0.157
-#: octaves) sit inside it, both peak–dip pairs, which is why
-#: :func:`defect_cuttable_at` lets the NEAREST verdict decide. Symmetric in
-#: octaves rather than Hz, like every other frequency tolerance here.
+#: it claims to be aimed at, in octaves either side. A sixth of an octave: the
+#: verdicts are read off fractional-octave-smoothed curves, so a centre is not
+#: locatable finer than the smoothing width. It does NOT keep a filter away
+#: from its neighbours. Symmetric in octaves, like every other frequency
+#: tolerance here.
 VERDICT_MATCH_TOLERANCE_OCTAVES = 1.0 / 6.0
 
 
 #: Every column a classification row carries, in the order the instrument
-#: writes them. :class:`FeatureVerdict` is the seven-key GATE view of it;
-#: the rest is the working the two component verdicts were reached through.
-#: It is also a READER'S allowlist: the evidence packet copies a banked row
-#: field by field through it and publishes the names of anything it held
-#: back, because the artifact may be an operator's own lab result.
-#: ``tests/test_crossover_v2_feature_classifier.py`` pins this tuple against
-#: a real :func:`~.feature_classifier.classify_round` run.
+#: writes them. :class:`FeatureVerdict` is the seven-key GATE view of it; the
+#: rest is the working. It is also a READER'S allowlist: the evidence packet
+#: copies a banked row field by field through it and publishes the names of
+#: anything it held back. ``tests/test_crossover_v2_feature_classifier.py``
+#: pins this tuple against a real :func:`~.feature_classifier.classify_round`
+#: run.
 LAB_ROW_FIELDS: tuple[str, ...] = (
     "hz",
     "classification",
@@ -154,9 +146,8 @@ UNCERTAINTY_SYSTEMATIC = "systematic"
 UNCERTAINTY_KINDS = frozenset({UNCERTAINTY_RANDOM, UNCERTAINTY_SYSTEMATIC})
 
 #: The label for a spread that is real but is NOT one of the two kinds,
-#: because it contains both and the evidence publishing it cannot separate
-#: them. Deliberately not a member of :data:`UNCERTAINTY_KINDS`: a third
-#: member would dress a refusal up as a third answer. A figure carrying it
+#: because it contains both and the evidence cannot separate them.
+#: Deliberately not a member of :data:`UNCERTAINTY_KINDS`. A figure carrying it
 #: is published apart from a block's ``fields`` list, under
 #: ``uncertainty.unseparated``.
 UNCERTAINTY_UNSEPARATED = "unseparated"
@@ -164,9 +155,7 @@ UNCERTAINTY_UNSEPARATED = "unseparated"
 #: Which :data:`LAB_ROW_FIELDS` columns ARE uncertainties, and of what. All
 #: three are microsecond figures qualifying the same row's ``excursion_us``,
 #: and no number here adds one to another. Both random entries are standard
-#: DEVIATIONS, which converge as captures are added rather than falling;
-#: what falls as ``1/sqrt(n)`` is the standard error of the pooled mean,
-#: which this block does not publish ``n`` for.
+#: DEVIATIONS, which converge as captures are added rather than falling.
 LAB_ROW_UNCERTAINTY: dict[str, dict[str, str]] = {
     "excursion_sd_us": {
         "kind": UNCERTAINTY_RANDOM,
@@ -227,10 +216,9 @@ LAB_ROW_NOT_AN_UNCERTAINTY: dict[str, str] = {
 class FeatureVerdict:
     """One classified feature, as a gate reads it.
 
-    A deliberate SUBSET of the lab row — :data:`LAB_ROW_FIELDS` is all of it,
-    and the rest is the working. A gate that read the working would be
-    re-deriving a decision the classifier already made, with none of its
-    controls; the evidence packet publishes it beside this view for an auditor.
+    A deliberate SUBSET of the lab row (:data:`LAB_ROW_FIELDS` is all of it): a
+    gate that read the working would re-derive a decision the classifier
+    already made, without its controls.
     """
 
     #: The feature's centre frequency.
@@ -253,20 +241,11 @@ class FeatureVerdict:
     measured_q: float | None
     #: How far the feature departs from its neighbours, dB, unsigned, when the
     #: artifact carried one — a DIP's own depth. Optional because no row of a
-    #: reference record carries it, which is why nothing gates on it; it rides
-    #: the receipt's ``classification_basis`` for a reader to weigh.
+    #: reference record carries it, which is why nothing gates on it.
     depth_db: float | None
 
-    @property
-    def is_defect_cuttable(self) -> bool:
-        """Is a cut at least the right KIND of instrument for this feature?
-
-        Not "will a cut help" — see this module's docstring and run-log §9.2.
-        """
-        return self.classification == DEFECT_CUTTABLE
-
     def to_dict(self) -> dict[str, Any]:
-        """The verdict as a refusal, a packet block, or a receipt carries it.
+        """The verdict as a packet block carries it.
 
         The frequency key is ``hz`` — the banked artifact's own spelling — so this
         output is itself readable by :func:`read_feature_verdicts`.
@@ -322,79 +301,3 @@ def read_feature_verdicts(raw: Any) -> tuple[FeatureVerdict, ...]:
 
 def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
-
-
-def defect_cuttable_at(
-    verdicts: Sequence[FeatureVerdict],
-    freq_hz: float,
-    *,
-    tolerance_octaves: float = VERDICT_MATCH_TOLERANCE_OCTAVES,
-) -> tuple[FeatureVerdict | None, FeatureVerdict | None]:
-    """The verdict that vouches for a cut at ``freq_hz``, and the nearest one.
-
-    **THE NEAREST VERDICT DECIDES.** ``nearest`` is the closest verdict inside
-    ``tolerance_octaves``, whatever it said, or ``None`` when nothing was
-    classified there; ``vouching`` is that same verdict only when its
-    classification is :data:`DEFECT_CUTTABLE`, never a more agreeable one
-    standing further away. Two of a reference record's eight gaps are
-    narrower than the tolerance and both are peak–dip pairs, so an
-    any-in-radius rule lets a cut aimed at the 4582 Hz minimum-phase dip cite
-    the 4149 Hz peak, and cutting a minimum-phase dip deepens it.
-
-    Both values are returned so a refusal can tell "nothing here was ever
-    classified" from "the feature there is a minimum-phase dip". Ties fail
-    closed, away from cuttable. A non-positive or non-finite ``freq_hz``
-    matches nothing rather than raising.
-    """
-    return _vouching_at(verdicts, freq_hz, tolerance_octaves, DEFECT_CUTTABLE)
-
-
-def defect_boostable_at(
-    verdicts: Sequence[FeatureVerdict],
-    freq_hz: float,
-    *,
-    tolerance_octaves: float = VERDICT_MATCH_TOLERANCE_OCTAVES,
-) -> tuple[FeatureVerdict | None, FeatureVerdict | None]:
-    """The verdict that vouches for a BOOST at ``freq_hz``, and the nearest one.
-
-    :func:`defect_cuttable_at` with :data:`DEFECT_BOOSTABLE` as the eligible
-    class, through the same helper so the two cannot drift: nearest inside
-    ``tolerance_octaves`` decides, a tie fails closed, and a non-positive or
-    non-finite ``freq_hz`` matches nothing. ``vouching`` is necessary and NOT
-    sufficient — :mod:`.driver_prescription` also requires a measured depth,
-    since a boost bounded by none is bounded by policy alone.
-    """
-    return _vouching_at(verdicts, freq_hz, tolerance_octaves, DEFECT_BOOSTABLE)
-
-
-def _vouching_at(
-    verdicts: Sequence[FeatureVerdict],
-    freq_hz: float,
-    tolerance_octaves: float,
-    eligible: str,
-) -> tuple[FeatureVerdict | None, FeatureVerdict | None]:
-    """``(vouching, nearest)`` — the ONE nearest-verdict-decides rule.
-
-    One body rather than two, so the cut bar and the boost bar cannot disagree
-    about which verdict owns a frequency. ``eligible`` is the only difference
-    between them, and it is also what the tie-break moves away from.
-    """
-    target = finite_float(freq_hz)
-    if target is None or target <= 0.0 or tolerance_octaves <= 0.0:
-        return None, None
-    nearest: FeatureVerdict | None = None
-    nearest_distance = math.inf
-    for verdict in verdicts:
-        if verdict.freq_hz <= 0.0:
-            continue
-        distance = abs(math.log2(verdict.freq_hz / target))
-        if distance > tolerance_octaves:
-            continue
-        if nearest is None or distance < nearest_distance:
-            nearest, nearest_distance = verdict, distance
-        elif distance == nearest_distance and nearest.classification == eligible:
-            # The tie-break, and it only ever moves AWAY from eligible.
-            nearest = verdict
-    if nearest is None:
-        return None, None
-    return (nearest if nearest.classification == eligible else None), nearest

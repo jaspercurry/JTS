@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-from jasper.audio_hardware.dac import (
+from jasper.output.dac import (
     APPLE_USB_C_DONGLE,
     DUAL_APPLE_USB_C_DAC_4CH,
     HIFIBERRY_DAC8X,
 )
-from jasper.dsp_control.camilla_config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.active_speaker.playback_route import (
     OutputLayout,
     resolve_output_layout,
@@ -21,7 +21,7 @@ from jasper.active_speaker.playback_route import (
     EXPLICIT_SOURCE,
     MISSING_SOURCE,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
@@ -59,14 +59,7 @@ def _topology(
 
 
 def test_dac8x_resolves_to_the_active_ring() -> None:
-    """#2285 P2 renamed this from ``..._resolves_to_outputd_active_lane``.
-
-    The chooser answers the ACTIVE RING now, unconditionally — the snd-aloop
-    ACTIVE lane stopped being a legal outputd endpoint. The SOURCE token is
-    deliberately unchanged (it names the LANE ROLE, not the transport), which is
-    why that half of the assertion still reads the same and nothing keyed on it
-    needed an edit.
-    """
+    """#2285 P2 renamed this from ``..._resolves_to_outputd_active_lane``."""
     layout = resolve_output_layout(_topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8"))
 
     assert layout.playback_device == RING_ACTIVE_PLAYBACK_DEVICE

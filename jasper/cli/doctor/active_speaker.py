@@ -117,7 +117,7 @@ def check_active_speaker_runtime_graph() -> CheckResult:
     from jasper.active_speaker.environment import active_graph_is_parked, camilla_config_is_parked
     from jasper.active_speaker.graph_selector import parked_muted_exits
     from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
-    from jasper.audio_routes.output_topology import OutputTopologyError
+    from jasper.output.topology import OutputTopologyError
 
     name = "active speaker runtime graph"
     try:
@@ -238,7 +238,7 @@ def _sound_profile_path() -> Path:
 
 @doctor_check()
 def check_sound_profile() -> CheckResult:
-    from jasper.sound.camilla_yaml import is_jts_generated_config
+    from jasper.sound.graph_carrier import loaded_config_carries_sound_profile
     from jasper.sound.profile import (
         SoundProfile,
         SoundProfileRefused,
@@ -269,20 +269,11 @@ def check_sound_profile() -> CheckResult:
     trim = output_trim_db(profile, settings)
 
     active_path = evidence.camilla_config_path()
-    # "Is this a JTS-generated config?" has ONE owner
-    # (:func:`jasper.sound.camilla_yaml.is_jts_generated_config`) — never a
-    # local copy of the name set: since #2572 the reconcile legitimately leaves
-    # a content-identical graph running under whatever it is named instead of
-    # rewriting it to `sound_current.yml`, so a stale copy here would
-    # permanently tell a household its saved profile is missing from a graph
-    # that carries it. `config_dir` is the active config's own parent, the same
-    # way `check_correction_current_config` asks, so the only question left to
-    # the canonical owner is the name.
-    active_generated = is_jts_generated_config(
+    carried = loaded_config_carries_sound_profile(
         active_path,
         config_dir=Path(active_path).parent,
     ) if active_path else False
-    drifted = bool(profile.enabled and filter_count and not active_generated)
+    drifted = bool(profile.enabled and filter_count and not carried)
 
     detail = (
         f"enabled={profile.enabled} curve={profile.curve_id} "
@@ -310,8 +301,8 @@ def check_bass_extension_profile() -> CheckResult:
     except DynamicBassDescriptorError as exc:
         return CheckResult(
             "bass extension profile", "fail",
-            f"saved bass section refused: {exc}. `jasper-crossover-prescriber status` lists the banked tunes "
-            "to `jasper-round apply` (ADR-0381)",
+            f"saved bass section refused: {exc}. `jts-tune status` names the banked tunes "
+            "to `jts-tune apply` (ADR-0381)",
             reason=exc.reason,
         )
     if not bass:
@@ -327,7 +318,7 @@ def check_bass_extension_profile() -> CheckResult:
 
 @doctor_check()
 def check_dsp_apply_state() -> CheckResult:
-    from jasper.dsp_control.dsp_apply import last_dsp_apply_state
+    from jasper.camilla.apply import last_dsp_apply_state
 
     state = last_dsp_apply_state()
     if state is None:

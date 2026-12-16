@@ -4,20 +4,6 @@
 
 """Assistant audio is refused for the whole room-correction measurement
 window (issues #1786, #1898, #1913).
-
-A window is opened and closed by `MeasurementHold.pause_response()` /
-`MeasurementHold.resume()` (the coordinator's MEASURE_PAUSE/RESUME UDS
-commands — see `jasper.runtime.measurement_window.measurement_window()`,
-which the crossover-v2 flow holds open for a whole run via
-`crossover_v2.door.isolation_hold()`). Refusal happens at one
-admission authority asked at two moments: `AssistantOutputGate`
-refuses an episode that has not started, and the `TtsPlayout`
-emission seam refuses the bytes of one that already had — so a task
-that passed an earlier check, including a wake already in flight when
-the pause landed, still cannot reach the capture.
-
-These tests pin that refusal at both moments, the structured code that
-names it, and normal playback once the window closes.
 """
 from __future__ import annotations
 
@@ -32,13 +18,13 @@ import numpy as np
 
 import pytest
 
-from jasper.runtime.tts_playout import TtsPlayout
-from jasper.audio_control.audio_buffer import InputFrame
-from jasper.cues.manager import AudioCueManager
-from jasper.service_state.mic_mute_persistence import read_mic_muted, write_mic_muted
-from jasper.service_state.timers import Timer, TimerScheduler, TimerStore
+from jasper.voice.tts_playout import TtsPlayout
+from jasper.voice.audio_buffer import InputFrame
+from jasper.voice.cues.manager import AudioCueManager
+from jasper.mics.mute_persistence import read_mic_muted, write_mic_muted
+from jasper.tools.timers import Timer, TimerScheduler, TimerStore
 from jasper.voice import daemon_main
-from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
+from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
 from jasper.voice.turn_lifecycle import InputAdmissionClosed
 from tests._async_wait import wait_signalled
 from tests._cue_spy import SpyCues
@@ -51,11 +37,6 @@ def _timer(*, id: str = "t1", label: str | None = "pasta") -> Timer:
 
 
 class _RefusingCues(SpyCues):
-    """A cue manager that raises if asked to play — proves nothing played.
-
-    The rest of the surface is the shared spy's, so a gate that records its
-    refusal on the manager still finds the method there."""
-
     async def play(self, _slug: str) -> bool:
         raise AssertionError("cue must not play during a measurement window")
 
@@ -65,7 +46,7 @@ async def test_play_cue_refuses_during_measurement(caplog) -> None:
     wl = wake_loop_for_tests(cues=_RefusingCues())
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.play_cue("cant_connect")
 
     assert result == "measurement_active"
@@ -101,7 +82,7 @@ async def test_play_supervisor_cue_refuses_during_measurement(
         assert await wl._output_gate.begin_if_idle("admin") is not None
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         result = await wl.play_supervisor_cue("cant_connect")
 
     assert result == "measurement_active"
@@ -179,7 +160,7 @@ async def test_announce_timer_suppressed_during_measurement(caplog) -> None:
     wl = wake_loop_for_tests(cues=_Cues())
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await wl.announce_timer(_timer())
 
     assert event_fields(caplog, "dynamic_text.skipped") == {
@@ -287,11 +268,10 @@ async def test_wake_in_flight_when_pause_lands_cannot_emit(
 ) -> None:
     """issue #1913: the wake owns output before PAUSE and outlives the
     bounded drain, so neither an earlier check nor the drain can stop its
-    audio — only the emission seam can. Zeroing the drain bound makes the
-    ordering exact (episode acquired, then pause, then emit) with no wait."""
+    audio — only the emission seam can."""
 
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.MEASUREMENT_INFLIGHT_DRAIN_SEC", 0.0,
+        "jasper.measurement_window.voice_lease.MEASUREMENT_INFLIGHT_DRAIN_SEC", 0.0,
     )
     tts = _RecordingTts()
     wl = wake_loop_for_tests(tts=tts)
@@ -328,7 +308,7 @@ async def test_measurement_between_frames_discards_old_input_and_resets_history(
     wl._pre_roll.append(old)
     wl._wake_legs.capture_ring_on.append(old)
     wl._acquire_buffer.append(old, captured_at)
-    detector = wl._wake_legs.legs["on"].detector
+    detector = wl._wake_legs.on.detector
     detector.reset = Mock()
     wl._handle_wake_frame = AsyncMock()
 
@@ -339,7 +319,7 @@ async def test_measurement_between_frames_discards_old_input_and_resets_history(
         yield fresh
 
     mic = SimpleNamespace(frames=frames, last_frame=None)
-    wl._mic = wl._wake_legs.legs["on"].mic = mic
+    wl._mic = wl._wake_legs.on.mic = mic
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
     await wl.measurement_hold.resume()
     assert not wl._pre_roll
@@ -348,17 +328,13 @@ async def test_measurement_between_frames_discards_old_input_and_resets_history(
     await wl.run()
     assert len(wl._pre_roll) == 1
     assert wl._pre_roll[0] is fresh
-    wl._handle_wake_frame.assert_awaited_once_with(fresh, leg="on")
+    wl._handle_wake_frame.assert_awaited_once_with(fresh)
     detector.reset.assert_called_once_with()
 
 
 async def test_wake_mid_acquire_is_dropped_when_a_measurement_opens(caplog):
     """A wake that cleared `_check_input_admission` and is queued behind
     paused output admission is abandoned the moment the window opens.
-
-    `AssistantOutputGate.begin_turn` has no bound, so this wake used to sit
-    there for the whole window — deaf and uncued — and then open a turn into
-    the room the sweep had only just finished measuring (issue #4789).
     """
     wl = wake_loop_for_tests(cues=_RefusingCues())
     assert await wl._output_gate.pause_admission() is True
@@ -366,7 +342,7 @@ async def test_wake_mid_acquire_is_dropped_when_a_measurement_opens(caplog):
     await asyncio.sleep(0)
     assert not acquire.done()
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert (await wl.measurement_hold.pause_response())["result"] == "ok"
         with pytest.raises(InputAdmissionClosed) as refused:
             await asyncio.wait_for(acquire, timeout=1.0)
@@ -426,19 +402,13 @@ async def test_turn_episode_is_taken_when_no_measurement_opens():
 async def test_a_daemon_with_no_usable_hold_starts_listening(
     monkeypatch, caplog, hold, reason,
 ):
-    """Every fail-open startup leaves wake alive AND says so.
-
-    A hold with no remaining lease is not adopted at all: its backstop could
-    not be bounded, so gating on it would be a fresh silent-deafness window
-    rather than a recovered one. The event is the only way the degraded case
-    is visible, so it is pinned with the state.
-    """
+    """Every fail-open startup leaves wake alive AND says so."""
     wl = wake_loop_for_tests()
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold", lambda: hold,
+        "jasper.measurement_window.voice_lease.read_measurement_hold", lambda: hold,
     )
 
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.measurement_window"):
         assert await wl.measurement_hold.adopt_live_window() is False
 
     assert event_fields(caplog, "measurement.hold_adopt_skipped")["reason"] == reason
@@ -452,7 +422,7 @@ async def test_a_daemon_restarted_mid_window_comes_up_suspended(monkeypatch):
     coordinator's MEASURE_RESUME still restores wake afterwards."""
     wl = wake_loop_for_tests(cues=_RefusingCues())
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold",
+        "jasper.measurement_window.voice_lease.read_measurement_hold",
         lambda: {"active": True, "owner": "crossover_v2", "expires_in_s": 90.0},
     )
 
@@ -487,7 +457,7 @@ async def test_a_restart_inside_a_hold_adopts_it_before_anything_can_speak(
         return {"active": True, "owner": "crossover_v2", "expires_in_s": 90.0}
 
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold",
+        "jasper.measurement_window.voice_lease.read_measurement_hold",
         _live_hold_answered_after_the_timer_is_due,
     )
     socket_cues: list[str] = []
@@ -523,16 +493,8 @@ async def test_a_restart_inside_a_hold_adopts_it_before_anything_can_speak(
 async def test_an_adopted_backstop_is_clipped_to_the_lease_that_is_left(
     monkeypatch, expires_in_s: float, backstop_s: float,
 ):
-    """A hold adopted at startup auto-clears with its OWN lease, not 120 s.
-
-    install.sh restarts jasper-voice and jasper-control at different points
-    of a deploy, so the hold read at startup can already be finished —
-    teardown sent MEASURE_RESUME and released it. Arming the full
-    MEASUREMENT_AUTOCLEAR_SEC against such a hold would be two silent minutes
-    with no coordinator alive to send RESUME, so the backstop is the smaller
-    of the two.
-    """
-    import jasper.voice.measurement_hold as measurement_hold_mod
+    """A hold adopted at startup auto-clears with its OWN lease, not 120 s."""
+    import jasper.measurement_window.voice_lease as measurement_hold_mod
 
     slept: list[float] = []
     armed = asyncio.Event()
@@ -547,7 +509,7 @@ async def test_an_adopted_backstop_is_clipped_to_the_lease_that_is_left(
         measurement_hold_mod, "_measurement_safety_sleep", recording_safety_sleep,
     )
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold",
+        "jasper.measurement_window.voice_lease.read_measurement_hold",
         lambda: {
             "active": True, "owner": "crossover_v2", "expires_in_s": expires_in_s,
         },
@@ -567,15 +529,8 @@ async def test_an_adopted_backstop_is_clipped_to_the_lease_that_is_left(
 
 
 async def test_an_adopted_renewal_keeps_the_full_backstop(monkeypatch):
-    """The lease clip bounds only the OPENING transition, never a renewal.
-
-    A coordinator MEASURE_PAUSE can renew a hold that is already open (via a
-    normal pause) right before adopt_live_window reads it; adopt then lands
-    on the renewal branch of _pause_detailed. If it applied its own
-    (possibly short) lease clip there, it would replace the coordinator's
-    fresh 120 s backstop with the adopted lease's stale remainder (#4826).
-    """
-    import jasper.voice.measurement_hold as measurement_hold_mod
+    """The lease clip bounds only the OPENING transition, never a renewal."""
+    import jasper.measurement_window.voice_lease as measurement_hold_mod
 
     slept: list[float] = []
     armed = asyncio.Event()
@@ -600,7 +555,7 @@ async def test_an_adopted_renewal_keeps_the_full_backstop(monkeypatch):
 
     armed.clear()
     monkeypatch.setattr(
-        "jasper.voice.measurement_hold.read_measurement_hold",
+        "jasper.measurement_window.voice_lease.read_measurement_hold",
         lambda: {"active": True, "owner": "crossover_v2", "expires_in_s": 7.0},
     )
     assert await wl.measurement_hold.adopt_live_window() is True
@@ -620,19 +575,14 @@ async def test_an_adopted_renewal_keeps_the_full_backstop(monkeypatch):
 async def test_a_window_restores_the_mute_choice_the_user_holds_at_release(
     monkeypatch, tmp_path, muted_before: bool,
 ):
-    """Wake comes back to the USER's mute choice, including one made mid-sweep.
-
-    The persisted mute state is the "was it on before?" record and belongs to
-    the mic switch alone: the window neither reads its own state out of it nor
-    writes to it, so a measurement can never leave the mic switch lying.
-    """
+    """Wake comes back to the USER's mute choice, including one made mid-sweep."""
     writes: list[bool] = []
 
     def spy_write(path: str, muted: bool) -> None:
         writes.append(muted)
         write_mic_muted(path, muted)
 
-    monkeypatch.setattr("jasper.voice_daemon.write_mic_muted", spy_write)
+    monkeypatch.setattr("jasper.voice.wake_loop.write_mic_muted", spy_write)
     wl = wake_loop_for_tests(cues=SpyCues())
     wl._cfg.mic_mute_state_path = str(tmp_path / "mute.env")
     if muted_before:

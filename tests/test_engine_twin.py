@@ -3,34 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The twin serves every shape of setup its 25 importers need.
-
-The twin is budgeted *"as part of the engine, not as a follow-up"* (ruling S4,
-ADR-0228), against proof it can carry the load:
-``tests/crossover_v2_fixtures.py`` is 1,950 lines imported by 26 test files
-totalling 57,079, and 25 of the 26 construct a session through it.
-
-**Why this is a demonstration and not a port.** The honest proof would be one
-of those 26 files rewritten against the twin with its assertions unchanged.
-That cannot be done yet: those files assert on what a session DOES, and the new
-engine's ``measure`` body lands in wave 2 — there is nothing yet for a ported
-assertion to be true about. Faking it by porting a file and weakening its
-assertions would prove the opposite of what it claims. So this walks the twin
-through each USE CLASS the census found instead, and each test below names the
-class it stands for and the importers in it.
-
-The classes, and roughly how the 25 divide across them:
-
-* **UC-1 — a whole session and a walk.** The bulk. Build it, measure, assert on
-  what was banked.
-* **UC-2 — one seam misbehaving.** A failure injected at one place, the rest of
-  the session real.
-* **UC-3 — a seam swapped mid-test**, or a second session built from the first's
-  parts.
-* **UC-4 — declarations only.** No session at all; the file wants the numbers.
-* **UC-5 — read the bank back.** What ``analyze`` will do offline (ruling S3).
-* **UC-6 — behaviour that differs by measurement KIND.** Where the old
-  fixture's swappable check/measure/verify capture factories land, now that
-  ruling S1 has made those one verb with a ``kind`` argument.
+See ADR-0228.
 """
 from __future__ import annotations
 
@@ -231,23 +204,6 @@ def test_uc3_a_declaration_the_signature_does_not_name_is_one_keyword_away():
 # --------------------------------------------------------------------------- #
 
 
-def test_uc4_the_declarations_module_imports_nothing():
-    """The cheap module stays cheap. A test that wants the corner should not
-    pay the engine's import cost — the lesson wave 1a's review learned about
-    ``measure_spec``'s vocabulary, applied to the test surface."""
-    import ast
-    from pathlib import Path
-
-    source = Path(decl.__file__).read_text(encoding="utf-8")
-    imported = [
-        node for node in ast.walk(ast.parse(source))
-        if isinstance(node, (ast.Import, ast.ImportFrom))
-        and not (isinstance(node, ast.ImportFrom) and node.module == "__future__")
-    ]
-
-    assert imported == []
-
-
 def test_uc4_the_declarations_are_internally_consistent():
     """Not a claim about any real driver — a claim that the fixture speaker is
     not self-contradicting, which is the only thing a fixture owes."""
@@ -315,56 +271,3 @@ async def test_uc6_every_kind_is_the_same_verb_through_the_twin(kind: str):
 # --------------------------------------------------------------------------- #
 
 
-def test_the_twin_imports_no_other_test_module_but_its_declarations():
-    """The edge the old fixture has and this one must not inherit.
-
-    ``crossover_v2_fixtures`` imports its preset from
-    ``tests/test_active_speaker_profile.py`` — a 1,950-line fixture library
-    depending on a 493-line TEST file that 39 other files import. The twin owns
-    its declarations instead.
-    """
-    import ast
-    from pathlib import Path
-
-    from tests import engine_twin
-
-    source = Path(engine_twin.__file__).read_text(encoding="utf-8")
-    reached = {
-        node.module for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tests")
-    }
-
-    assert reached == {"tests.engine_declarations"}
-
-
-def test_the_twin_does_not_import_the_fixture_it_replaces():
-    """A twin that reached back into the thing it replaces would keep it alive
-    rather than retire it. The old fixture is NOT deleted here — its importers
-    migrate in waves 2 and 3, and it dies with its last one.
-
-    An AST walk, not a grep: both modules NAME the fixture and the flow in
-    prose, because saying what a module replaces is the docstring's job. What
-    must not exist is an import of either.
-    """
-    import ast
-    from pathlib import Path
-
-    from tests import engine_twin
-
-    forbidden = ("crossover_v2_fixtures", "crossover_v2_flow")
-    for module in (engine_twin, decl):
-        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-        reached: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                reached.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                reached.add(node.module or "")
-                reached.update(
-                    f"{node.module}.{alias.name}" for alias in node.names
-                )
-        offenders = [
-            name for name in reached
-            if any(bad in name for bad in forbidden)
-        ]
-        assert not offenders, (module.__name__, offenders)

@@ -12,13 +12,7 @@ from pathlib import Path
 def fake_systemctl(
     tmp_path: Path, *, name: str = "systemctl", witness: str | None = None
 ) -> tuple[Path, Path]:
-    """Create a successful ``systemctl`` stand-in that records its argv.
-
-    ``witness`` names an environment variable holding a path. When given, every
-    logged line is prefixed ``present=1``/``present=0`` for whether that path
-    existed at call time, which lets a test read the ORDER of a file write
-    against the unit commands rather than only the end state.
-    """
+    """Create a successful ``systemctl`` stand-in that records its argv."""
     log = tmp_path / f"{name}.log"
     executable = tmp_path / name
     probe = (

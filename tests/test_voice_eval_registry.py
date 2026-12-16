@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Offline harness checks. Connections and prompt synthesis are always replaced."""
 from __future__ import annotations
 
 import asyncio
@@ -13,8 +12,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from jasper.fanin.tts_client import confirmed_tts_flush
-from jasper.config import Config
-from jasper.tools import ToolRegistry, dispatch_tool, tool
+from jasper.voice.config import Config
+from jasper.tools.registry import ToolRegistry, dispatch_tool, tool
 from jasper.voice import trace
 from jasper.voice.session import AudioOutChunk, TurnCapture, TurnUsage
 from tests._live_turn_fake import FakeLiveTurn
@@ -35,8 +34,8 @@ _ALL_BACKENDS_ENV = {
     "JASPER_MTA_BUSTIME_KEY": "test-bus-key",
     "JASPER_CITIBIKE_STATIONS": "66dc120f-0aca-11e7-82f6-3863bb44ef7c|Test Dock",
     "GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Test_Key",
-    "JASPER_TRANSIT_LAT": "40.758",
-    "JASPER_TRANSIT_LON": "-73.985",
+    "JASPER_WEATHER_LAT": "40.758",
+    "JASPER_WEATHER_LON": "-73.985",
     "JASPER_HA_URL": "http://homeassistant.local:8123",
     "JASPER_HA_TOKEN": "test-token",
 }
@@ -48,8 +47,8 @@ _BACKEND_ENV_KEYS = (
     "JASPER_MTA_BUSTIME_KEY",
     "JASPER_CITIBIKE_STATIONS",
     "GOOGLE_ROUTES_API_KEY",
-    "JASPER_TRANSIT_LAT",
-    "JASPER_TRANSIT_LON",
+    "JASPER_WEATHER_LAT",
+    "JASPER_WEATHER_LON",
     "JASPER_HA_URL",
     "JASPER_HA_TOKEN",
 )

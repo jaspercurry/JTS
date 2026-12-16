@@ -13,18 +13,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from jasper.audio_control.camilla import CamillaController, CamillaUnavailable, primary_controller
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.client import CamillaController, CamillaUnavailable, primary_controller
+from jasper.camilla.config_contract import (
     DEFAULT_PIPE_SINK_FORMAT,
     VolumeLimitViolation,
     check_volume_limit,
     parse_camilla_devices_config,
     read_camilla_devices_config,
 )
-from jasper.audio_routes.camilla_emit import DEFAULT_VOLUME_LIMIT_DB
-from ...config import Config
+from jasper.camilla.emit import DEFAULT_VOLUME_LIMIT_DB
+from ...voice.config import Config
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as CAMILLA_CONFIGS_DIR
-from jasper.dsp_control.fanin_coupling import RING_PCM_DEVICES, ring_capacity_frames
+from jasper.fanin.coupling import RING_PCM_DEVICES, ring_capacity_frames
 from jasper.platform.service_units import CAMILLA_SERVICE
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -34,7 +34,6 @@ from ._shared import (
     REASON_CAMILLA_CONFIG_UNREADABLE,
     REASON_CAMILLA_STATEFILE_UNREADABLE,
     group_writable_dir,
-    parked_ago,
     service_state_failure,
 )
 
@@ -68,11 +67,6 @@ REASON_RING_CHUNK_NOT_APPLICABLE = "ring_chunk_not_applicable"
 REASON_RING_TARGET_LEVEL_ABOVE_CAPACITY = "ring_target_level_above_capacity"
 REASON_RING_TARGET_LEVEL_ABOVE_CEILING = "ring_target_level_above_ceiling"
 REASON_RING_CHUNK_ABOVE_CAPACITY = "ring_chunk_above_capacity"
-
-REASON_CAMILLA_PARK_RECORD_UNREADABLE = "camilla_park_record_unreadable"
-REASON_CAMILLA_PARK_RECORD_UNINTELLIGIBLE = "camilla_park_record_unintelligible"
-REASON_CAMILLA_PARK_RECORD_STALE = "camilla_park_record_stale"
-REASON_CAMILLA_GRAPH_PARKED = "camilla_graph_parked"
 
 REASON_CAMILLA_STATEFILE_TOPOLOGY_MISMATCH = "camilla_statefile_topology_mismatch"
 REASON_CAMILLA_TOPOLOGY_GATE_UNREADABLE = "camilla_topology_gate_unreadable"
@@ -110,7 +104,10 @@ def check_camilla_service() -> CheckResult:
     return CheckResult(label, "ok", "enabled and active")
 
 
-@doctor_check(label="CamillaDSP websocket", needs_cfg=True, is_async=True)
+@doctor_check(
+    label="CamillaDSP websocket", needs_cfg=True, is_async=True,
+    needs=("check_camilla_service",),
+)
 async def check_camilla_websocket(cfg: Config) -> CheckResult:
     controller: CamillaController | None = None
     try:
@@ -249,12 +246,12 @@ def _expected_playback_format(
     in every reachable config (a ``File`` sink carries no ``device`` key), so
     their order is not load-bearing.
     """
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         DEFAULT_PLAYBACK_FORMAT,
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_PLAYBACK_DEVICE,
-        resolve_ring_wire,
     )
+    from jasper.route.ring_wire import resolve_ring_wire
 
     if playback_type == "File":
         return DEFAULT_PIPE_SINK_FORMAT, "DEFAULT_PIPE_SINK_FORMAT"
@@ -341,7 +338,7 @@ async def check_camilla_live_volume_limit() -> CheckResult:
     Non-negotiable #1's live half. ``check_camilla_volume_limit`` reads the
     persisted file; this one reads ``GetConfig`` back, which is the only
     surface that sees a graph installed by ``set_active_config_raw`` (no parse
-    on upload) or by CamillaGUI (a second writer on the same websocket).
+    on upload).
     """
     label = "CamillaDSP live volume_limit"
     controller: CamillaController | None = None
@@ -420,13 +417,10 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
     CamillaDSP sets ``avail_min`` to its chunksize and ALSA refuses an
     ``avail_min`` above the device's buffer, so a ring config with a chunk over
     the ring's capacity does not degrade: CamillaDSP exits at open, systemd
-    restart-loops it, and the speaker emits nothing. A ring-ended graph takes
-    the whole certified ring geometry now
-    (``resolve_camilla_latency_for_devices``), so this covers the one case that
-    owner cannot reach — a config written by an OLDER build and still on disk.
-
-    Removal condition: delete this check once no supported upgrade path can
-    still carry a pre-ring-geometry config onto a box.
+    restart-loops it, and the speaker emits nothing. A non-ring playback
+    device governs ``resolve_camilla_latency_for_devices``, so a graph with
+    Ring A capture and a DAC playback takes the default chunk, above Ring A's
+    capacity.
     """
     label = "camilla ring chunk"
     config_path = evidence.camilla_config_path()
@@ -522,7 +516,7 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
 def check_audio_runtime_plan() -> CheckResult:
     """Explainable SSOT check for audio latency/coupling knobs."""
 
-    from jasper.audio_control.audio_runtime_plan import build_audio_runtime_plan_from_system
+    from jasper.route.plan import build_audio_runtime_plan_from_system
 
     plan = build_audio_runtime_plan_from_system()
     # Policy vs observation: see AudioRuntimePlan.camilla_emitted. Reported, not
@@ -539,8 +533,7 @@ def check_audio_runtime_plan() -> CheckResult:
             if emitted is not None
             else "camilla_emitted=unread, "
         )
-        + f"outputd={plan.setting('JASPER_OUTPUTD_PERIOD_FRAMES').value}/"
-        f"{plan.setting('JASPER_OUTPUTD_DAC_BUFFER_FRAMES').value}, "
+        + f"outputd_dac_buffer={plan.setting('JASPER_OUTPUTD_DAC_BUFFER_FRAMES').value}, "
         f"fanin={plan.setting('JASPER_FANIN_INPUT_BUFFER_FRAMES').value}"
     )
     if plan.errors:
@@ -561,95 +554,6 @@ def check_audio_runtime_plan() -> CheckResult:
 
 
 @doctor_check(core=True)
-def check_camilla_recover_park() -> CheckResult:
-    """The core DSP graph is not parked by jasper-camilla-recover.
-
-    ``deploy/bin/jasper-camilla-recover`` parks the graph when its one bounded
-    recovery pass cannot bring it back (ADR-0175), and that park is TERMINAL for
-    the boot by design. Severity is ``fail``: the speaker emits NOTHING and no
-    automatic path recovers it. The record's own ``action=``/``re_arm=`` text is
-    surfaced verbatim rather than restated here. A park the unit's
-    ``ExecStartPost=`` already retired is named on the healthy row: the record
-    lives in ``/run``, so a graph that parked and came back would otherwise
-    leave this boot looking untroubled (R15, #4416).
-
-    A record that survives while jasper-camilla is ACTIVE reads as ``warn``
-    (stale), never ``fail``: the removal hook did not fire, but the graph
-    itself is producing sound (mirrors outputd's
-    ``check_outputd_failure_reconcile_park``).
-    """
-    label = "camilla recovery park"
-
-    from ...control import camilla_recover_state
-
-    state = camilla_recover_state.snapshot()
-    status = state.get("status")
-    last_park = state.get("last_park")
-
-    if status == "absent":
-        detail = "no core-graph recovery park this boot"
-        if isinstance(last_park, dict):
-            detail += (
-                f" (parked {parked_ago(last_park.get('parked_at'))}, since "
-                f"retired: {last_park.get('reason') or '?'})"
-            )
-        return CheckResult(label, "ok", detail)
-
-    if status == "unreadable":
-        return CheckResult(
-            label,
-            "warn",
-            f"recovery park record at {state.get('path')} exists but could "
-            f"not be read ({state.get('error')}) — a park cannot be ruled "
-            "out. Check journalctl -u jasper-camilla-recover.",
-            reason=REASON_CAMILLA_PARK_RECORD_UNREADABLE,
-        )
-
-    if status == "unintelligible":
-        return CheckResult(
-            label,
-            "warn",
-            f"recovery park record at {state.get('path')} is present but "
-            "carries no reason (a truncated write) — a park cannot be ruled "
-            "out from it. Check journalctl -u jasper-camilla-recover.",
-            reason=REASON_CAMILLA_PARK_RECORD_UNINTELLIGIBLE,
-        )
-
-    if evidence.unit_active(CAMILLA_SERVICE):
-        return CheckResult(
-            label,
-            "warn",
-            f"recovery park record at {state.get('path')} is stale — "
-            "jasper-camilla is running, so the unit's ExecStartPost removal "
-            "did not fire. Delete it; a later unrelated failure would "
-            "otherwise read as this park.",
-            reason=REASON_CAMILLA_PARK_RECORD_STALE,
-        )
-
-    parts = [
-        f"PARKED — the core DSP graph was stopped after a failed recovery "
-        f"({state.get('reason')})",
-    ]
-    parked_utc = state.get("parked_utc")
-    if parked_utc:
-        parts.append(f"at {parked_utc}")
-    for field, prefix in (
-        ("detail", ""),
-        ("action", "ACTION: "),
-        ("re_arm", "RE-ARM: "),
-    ):
-        value = state.get(field)
-        if value:
-            parts.append(f"{prefix}{value}")
-    return CheckResult(
-        label,
-        "fail",
-        ". ".join(parts),
-        reason=REASON_CAMILLA_GRAPH_PARKED,
-    )
-
-
-@doctor_check(core=True)
 def check_camilla_topology_gate() -> CheckResult:
     """CamillaDSP is not held down by a statefile/topology mismatch.
 
@@ -667,7 +571,7 @@ def check_camilla_topology_gate() -> CheckResult:
     """
     label = "camilla statefile topology"
 
-    from ...control import camilla_topology_gate_state
+    from jasper.camilla import topology_gate_state as camilla_topology_gate_state
 
     state = camilla_topology_gate_state.snapshot()
     status = state.get("status")
@@ -731,7 +635,7 @@ def _topology_gate_allowed_result(label: str) -> CheckResult:
     (see `deploy/bin/jasper-camilla-topology-gate`). The next convergence that
     writes a statefile clears either.
     """
-    from jasper.audio_routes.output_topology_store import (
+    from jasper.output.topology_store import (
         read_topology_fingerprint_stamp,
         statefile_topology_stamp_path,
         statefile_unproved_stamp_path,

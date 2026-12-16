@@ -5,7 +5,7 @@
 """What the cabinet-model scripts owe (ADR-0353): they load against the repo's own evaluators,
 Boundary Lab's exp(-iwt) phasors are read into the repo's exp(+iwt) convention, the seat
 model's wall notch sits where the geometry puts it, and the model check reads gated far-field
-takes against the model at the microphone. The case is two synthetic point sources."""
+takes against the model at the microphone."""
 
 import importlib.util
 import json
@@ -117,8 +117,7 @@ def test_the_model_is_read_through_the_takes_gate(cabinet):
 def test_the_model_check_reads_each_woofer_alone_in_front_and_behind_on_one_anchor(cabinet, monkeypatch, shift_db, moved):
     """measured - model per woofer and side over [gate floor, 600 Hz], from the raw's own 150 Hz
     under a 20 ms gate. One offset, the front woofer's in front at 400-600 Hz, comes off every row:
-    a bump moves its row alone, and a louder rear woofer keeps its level and misses in front. A
-    later near-field view replaces an earlier one's curve for the woofer it has."""
+    a bump moves its row alone, and a louder rear woofer keeps its level and misses in front."""
     _, cab = cabinet
     view = _farfield_view()
     for (driver, side), db in shift_db.items():

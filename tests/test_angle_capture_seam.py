@@ -2,17 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The angle-capture seam: {per-driver | summed} x {angles} x {arm | human}.
-
-1. the angle round trip -- degrees in, degrees back out of the shipped derivation;
-2. the seam's dispatch -- each stop resolves to its pose's prompt and advance policy;
-3. mover parity, and the record/receipt shape the shipped consumers read;
-4. the ELEVATION axis -- the same construction one plane over, its per-mover
-   reach, and the one clause it adds to what a household reads;
-5. the PROGRAM door -- a named table becomes a walk, in the table's order;
-6. CATEGORIZED poses -- a seat or close take says where it was stated from,
-   and every bearing resolves byte-identically to before they existed.
-"""
+"""The angle-capture seam: {per-driver | summed} x {angles} x {arm | human}."""
 
 from __future__ import annotations
 
@@ -27,6 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
+from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 
 from jasper.active_speaker import angle_capture as ac
 from jasper.active_speaker import measurement_programs as mp
@@ -47,10 +38,9 @@ from jasper.active_speaker.crossover_v2.contracts import (
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
 from jasper.active_speaker.crossover_v2.capture_source import CaptureBeginDeferred
 from jasper.active_speaker.crossover_v2.position_gate import PositionGate
-from jasper.audio_measurement import gating
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import RoleBand
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import bundle_measurements
 from jasper.active_speaker.crossover_v2.round_captures import doc_pose_key
 from tests.crossover_v2_banked_round import (
@@ -81,11 +71,7 @@ _ROLES_BANDS = (
 
 
 def test_pose_at_angle_is_the_exact_inverse_of_position_angle_deg() -> None:
-    """Every whole degree the seam accepts survives the round trip.
-
-    The prompt words the move in centimetres, exactly as a hand-walked pose
-    does, and that move reads back as the bearing of the pose it carries.
-    """
+    """Every whole degree the seam accepts survives the round trip."""
     for degrees in range(-ac.MAX_ANGLE_DEG, ac.MAX_ANGLE_DEG + 1):
         prompt = ac.pose_at_angle(mp.Pose(degrees, 0))
         worded = round(prompt.lateral_sign * math.degrees(
@@ -94,16 +80,7 @@ def test_pose_at_angle_is_the_exact_inverse_of_position_angle_deg() -> None:
 
 
 def test_pose_at_angle_reproduces_the_shipped_bearings() -> None:
-    """+-7 deg and +-22 deg land on the shipped walk's own offsets.
-
-    The lateral table states 12 cm and 40 cm and `position_angle_deg` reads
-    +-7 deg and +-22 deg off them; this seam asked in the opposite direction has
-    to arrive at the same place, or the two vocabularies describe different
-    poses. The small excess over 12.0 / 40.0 is the CHORD-VERSUS-ARC gap
-    `position_angle_deg`'s own docstring names: a tape-measured lateral slide
-    cuts the chord, while an angle is the constant-radius arc. Asserting the arc
-    is correct here -- it is the geometry both the arm and a taut string have.
-    """
+    """+-7 deg and +-22 deg land on the shipped walk's own offsets."""
     assert ac.pose_at_angle(mp.Pose(7, 0)).offset_cm == pytest.approx(12.278, abs=0.01)
     assert ac.pose_at_angle(mp.Pose(22, 0)).offset_cm == pytest.approx(40.403, abs=0.01)
     assert ac.pose_at_angle(mp.Pose(-7, 0)).lateral_sign == -1
@@ -112,12 +89,7 @@ def test_pose_at_angle_reproduces_the_shipped_bearings() -> None:
 
 
 def test_pose_role_derives_from_the_shipped_wide_class() -> None:
-    """`role` follows WIDE_OFFSET_MIN_CM rather than a second table.
-
-    Pinned because the shipped cloud table assigns the same way (12/25 cm onax,
-    40/60 cm offax) and a divergence here would make an angle-requested pose
-    answer a different question than the hand-walked pose at the same place.
-    """
+    """`role` follows WIDE_OFFSET_MIN_CM rather than a second table."""
     inside = ac.pose_at_angle(mp.Pose(7, 0))
     outside = ac.pose_at_angle(mp.Pose(22, 0))
     assert inside.offset_cm < capture_plan.WIDE_OFFSET_MIN_CM <= outside.offset_cm
@@ -174,14 +146,7 @@ def test_empty_and_unknown_requests_are_refused() -> None:
 
 
 def test_mover_changes_the_advance_policy_and_nothing_else() -> None:
-    """Same stops by arm and by hand: identical pose, prompt and program.
-
-    "The remote tier is a different OPERATOR, not a different measurement",
-    taken all the way: the ONLY difference between the two walks is how each
-    stop begins. Everything a consumer reads -- the pose, its copy, the
-    program -- is equal, so the two movers' evidence is comparable without a
-    per-mover branch anywhere downstream.
-    """
+    """Same stops by arm and by hand: identical pose, prompt and program."""
     angles = [0, 7, -22]
     by_hand = ac.resolve_request(_stops_at(angles, mover=ac.MOVER_HUMAN, regimes=(ac.REGIME_PER_DRIVER,)))
     by_arm = ac.resolve_request(_stops_at(angles, mover=ac.MOVER_ARM, regimes=(ac.REGIME_PER_DRIVER,)))
@@ -212,13 +177,7 @@ def test_human_mover_taps_and_declares_no_position() -> None:
 
 
 def test_arm_mover_pairs_the_countdown_with_the_position_gate() -> None:
-    """An ARM's auto-advance and its target are emitted TOGETHER.
-
-    A countdown without the gate fires into an arm still in motion. The
-    converse is not a pair: a gate with no countdown is a person holding the
-    tape, released by their own tap -- which is exactly the shape
-    a hand-released session says apart from this one.
-    """
+    """An ARM's auto-advance and its target are emitted TOGETHER."""
     for stop in ac.resolve_request(_stops_at([0, -22], mover=ac.MOVER_ARM)):
         assert stop.screen["auto_advance"] == capture_plan.AUTO_ADVANCE_COUNTDOWN
         assert stop.screen["countdown_s"] == str(capture_plan.AUTO_ADVANCE_COUNTDOWN_S)
@@ -227,11 +186,7 @@ def test_arm_mover_pairs_the_countdown_with_the_position_gate() -> None:
 
 
 def test_the_gate_angle_is_read_back_off_the_pose() -> None:
-    """The number the gate acts on is the number the banked pose carries.
-
-    Not copied from the request: one fact, one source. The round trip is what
-    would otherwise hide a defect between them.
-    """
+    """The number the gate acts on is the number the banked pose carries."""
     for stop in ac.resolve_request(_stops_at([0, 7, -7, 22, -22, 45], mover=ac.MOVER_ARM,
                                               regimes=(ac.REGIME_PER_DRIVER,))):
         assert int(stop.screen[capture_plan.POSITION_DEG_KEY]) == capture_plan.position_angle_deg(
@@ -240,23 +195,14 @@ def test_the_gate_angle_is_read_back_off_the_pose() -> None:
 
 
 def test_a_resolved_stop_banks_in_the_shipped_record_shape() -> None:
-    """A stop's pose feeds `cloud_position_record` unchanged.
-
-    The receipt/banking contract: an angle-requested capture retains the same
-    keys, the same `take_id` convention and the same derived `wide` as a
-    hand-walked one, so one replay path covers both and the attribution stage
-    reads them alike.
-    """
+    """A stop's pose feeds `cloud_position_record` unchanged."""
     stop, = ac.resolve_request(_stops_at([22], regimes=(ac.REGIME_PER_DRIVER,)))
     record = cloud_position_record(
         position_id="angle_01", phase="measure", index=stop.index, attempt=1,
         prompt=stop.prompt.text, wide=stop.prompt.wide, role=stop.prompt.role,
         geometry=capture_plan.position_geometry(stop.prompt),
         captured_at=0.0, session_id="s", gate_window_ms=None,
-        gate_floor_source=None, gate_disclosure=None, gate_moved_rms_db=None,
-        gate_reflection_delay_ms=None,
-        gate_entanglement_floor_hz=None,
-        gate_entanglement_floor_source=gating.ENTANGLEMENT_SOURCE_UNKNOWN,
+        gate_floor_source=None,
         validity_floor_hz=None,
         gating_applied=False, summed_ripple_db=None, glitch_detected=False,
         wav_sha256=None,
@@ -274,12 +220,7 @@ def test_a_resolved_stop_banks_in_the_shipped_record_shape() -> None:
 
 
 def test_a_resolved_stop_is_actually_frozen() -> None:
-    """`frozen=True` means the screen bag too, not just the fields.
-
-    A caller holding a resolved walk must not be able to edit the angle the
-    position gate is waiting for. It still compares equal to a plain dict, so
-    reading it is unchanged.
-    """
+    """`frozen=True` means the screen bag too, not just the fields."""
     stop, = ac.resolve_request(_stops_at([7], mover=ac.MOVER_ARM, regimes=(ac.REGIME_PER_DRIVER,)))
     with pytest.raises(TypeError):
         stop.screen["position_deg"] = "45"  # type: ignore[index]
@@ -289,22 +230,7 @@ def test_a_resolved_stop_is_actually_frozen() -> None:
 
 
 def test_the_arc_removes_the_inverse_square_confound() -> None:
-    """The ratified design's inverse-square argument, and its OPEN question.
-
-    The argument: a 40 cm lateral slide off a 1 m mark puts the microphone
-    107.7 cm out, ~0.64 dB of pure inverse-square level change with no
-    acoustics in it. Stating a pose as an ANGLE is meant to make that confound
-    structural rather than addressed in prose.
-
-    **This docstring used to open "Every stop sits at the SAME radius", and the
-    body below has always said otherwise** — it asserts
-    ``radius == mark / cos(theta)``, which is 1.078 m at 22°, not constant.
-    What the body pins is the TANGENT construction ``pose_at_angle`` actually
-    performs; whether the physical rig swings a constant-radius arc is a
-    hardware fact no test can settle, and the owner's tape measure decides it:
-    `#2932 <https://github.com/jaspercurry/JTS/issues/2932>`_. The assertions
-    are unchanged — only the sentence that contradicted them.
-    """
+    """The ratified design's inverse-square argument, and its OPEN question."""
     for degrees in (0, 7, -7, 22, -22, 45):
         pose = ac.pose_at_angle(mp.Pose(degrees, 0))
         radius_m = math.hypot(pose.offset_cm / 100.0, spatial.MARK_DISTANCE_M)
@@ -323,14 +249,7 @@ def test_the_arc_removes_the_inverse_square_confound() -> None:
 
 @pytest.mark.parametrize("angle_deg", [0, 22, -45])
 def test_elevation_round_trips_and_leaves_the_bearing_alone(angle_deg: int) -> None:
-    """The azimuth's own contract, asserted on the orthogonal axis.
-
-    The two are INDEPENDENT numbers about one pose, so a compound pose reads
-    both back: the elevation through the shipped `position_elevation_deg` and
-    the bearing through `position_angle_deg`, neither disturbed by the other.
-    A raised pose is not `POSITION_ROLE_XOVR` -- that role means a pose
-    commanding no bearing at all, and this one commands one.
-    """
+    """The azimuth's own contract, asserted on the orthogonal axis."""
     for elevation in range(-ac.MAX_ELEVATION_DEG, ac.MAX_ELEVATION_DEG + 1):
         pose = ac.pose_at_angle(mp.Pose(angle_deg, elevation))
         assert capture_plan.position_elevation_deg(pose) == elevation, elevation
@@ -354,13 +273,7 @@ def test_elevation_round_trips_and_leaves_the_bearing_alone(angle_deg: int) -> N
 def test_a_stop_past_a_movers_reach_on_either_axis_refuses_at_staging(
     mover: str, angle_deg: int, elevation_deg: int,
 ) -> None:
-    """Reach is per-mover AND per-axis, judged where the walk is STATED.
-
-    Refused at statement time for the reason `MOVER_MAX_ANGLE_DEG` already
-    gives about the bearing: a live session would publish a target this mover
-    cannot reach and then spend its whole hold budget per stop waiting for a
-    report that cannot come.
-    """
+    """Reach is per-mover AND per-axis, judged where the walk is STATED."""
     with pytest.raises(ac.LateralWalkRefused) as caught:
         ac.AngleCaptureRequest(
             stops=(ac.AngleStop(mp.Pose(angle_deg, elevation_deg), ac.REGIME_PER_DRIVER, purpose="speaker"),),
@@ -374,12 +287,7 @@ def test_a_stop_past_a_movers_reach_on_either_axis_refuses_at_staging(
     [0, 7, -7, ac.MAX_ELEVATION_DEG, -ac.MAX_ELEVATION_DEG],
 )
 def test_a_person_may_be_asked_to_raise_within_reach(elevation_deg: int) -> None:
-    """Everything inside the person's own bound stages AND resolves.
-
-    The bound covers the plan's baseline vertical walk with margin, and the
-    resolved stop's pose carries it, so the number a session gates on is the
-    number the request asked for.
-    """
+    """Everything inside the person's own bound stages AND resolves."""
     request = ac.AngleCaptureRequest(
         stops=(ac.AngleStop(mp.Pose(22, elevation_deg), ac.REGIME_PER_DRIVER, purpose="speaker"),),
         mover=ac.MOVER_HUMAN,
@@ -394,13 +302,7 @@ def test_a_person_may_be_asked_to_raise_within_reach(elevation_deg: int) -> None
 def test_a_pose_at_mark_height_is_the_pose_the_seam_already_shipped(
     angle_deg: int,
 ) -> None:
-    """Elevation 0 changes NOTHING, field for field.
-
-    Additive on the whole pose rather than only on the copy: an operator's
-    horizontal walk composes exactly what it composed before this axis was
-    sayable, so nothing downstream that reads a pose can tell the two apart --
-    and the household is told about a rise it was never asked to make.
-    """
+    """Elevation 0 changes NOTHING, field for field."""
     pose = ac.pose_at_angle(mp.Pose(angle_deg, 0))
 
     assert ac.pose_at_angle(mp.Pose(angle_deg, 0)) == pose
@@ -412,19 +314,7 @@ def test_a_pose_at_mark_height_is_the_pose_the_seam_already_shipped(
 def test_a_raised_pose_gains_exactly_one_elevation_clause(
     elevation_deg: int, word: str,
 ) -> None:
-    """The composed household sentence, asserted whole.
-
-    Prompt copy IS the externally observable behaviour here -- it is the
-    instruction a person follows, and there is no structured field between
-    them and it. The clause EXTENDS the shipped bearing sentence rather than
-    replacing it or adding a second one: a household asked to swing and to
-    rise gets one instruction, not two that could be followed in either order.
-
-    It also states the rise as a LENGTH in the table's own both-units register,
-    because the person holding the microphone has a tape measure and no
-    protractor -- and it names the mark distance the conversion assumes, since
-    the same angle is a different height at any other distance.
-    """
+    """The composed household sentence, asserted whole."""
     flat = ac.pose_at_angle(mp.Pose(22, 0))
     raised = ac.pose_at_angle(mp.Pose(22, elevation_deg))
 
@@ -444,13 +334,7 @@ def test_a_raised_pose_gains_exactly_one_elevation_clause(
 def test_a_rise_on_the_design_axis_does_not_say_LEAVE_the_microphone(
     elevation_deg: int, word: str,
 ) -> None:
-    """A stand-still verb in front of a move instruction is a contradiction.
-
-    The 0° bearing's shipped copy is "LEAVE the microphone on the design axis",
-    which is a whole instruction on its own: do not move it. A pose that also
-    asks for a rise has to state the bearing as something to HOLD instead, or
-    the household is told not to move and then to move in one sentence.
-    """
+    """A stand-still verb in front of a move instruction is a contradiction."""
     assert ac.pose_at_angle(mp.Pose(0, 0)).headline == (
         "Leave the microphone on the design axis (0°)."
     )
@@ -485,12 +369,7 @@ def test_a_behind_prompt_reads_differently_from_the_bearing_at_the_same_azimuth(
 def test_a_program_becomes_its_own_walk_in_table_order(
     program: mp.Preset,
 ) -> None:
-    """The table IS the walk: order, repeats, sweeps, regime and provenance.
-
-    Asserted against the program's own derived counts rather than against
-    transcribed numbers, so the table stays the single owner of the geometry
-    and this test cannot drift from it.
-    """
+    """The table IS the walk: order, repeats, sweeps, regime and provenance."""
     request = ac.request_for_preset(program)
 
     assert len(request.stops) == program.capture_count
@@ -533,19 +412,14 @@ def test_a_program_beyond_the_arms_reach_refuses_at_statement_time() -> None:
         (mp.preset("tournament/express"), ("fp-a", "fp-b")),
         (mp.run_preset("tournament", "tournament_full"), ("fp-a", "fp-b", "fp-c")),
         (mp.run_preset("speaker", "baseline_express"), ("fp-a", "fp-b")),
-        (mp.run_preset("rear/express", "rear_behind"), ("base", "fp-a", "muted")),
+        (mp.run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES), ("base", "fp-a", "muted")),
     ],
     ids=["no-cycle", "one-pose", "three-poses", "with-repeats", "rear-behind"],
 )
 def test_candidates_expand_pose_major_candidate_minor(
     program: mp.Preset, candidates: tuple[str, ...],
 ) -> None:
-    """A cycle costs CAPTURES and never travel.
-
-    The variants at one pose are adjacent stops, so the microphone still moves
-    once per distinct pose and two candidates are only ever compared from the
-    same place.
-    """
+    """A cycle costs CAPTURES and never travel."""
     request = ac.request_for_preset(program, candidates=candidates)
     cycle = candidates or ("base",)
 
@@ -648,12 +522,7 @@ def test_a_retake_or_recovery_needs_a_new_grant_and_rejects_stale_actions():
     "layout", ["seat_cube", "seat_express"],
 )
 def test_a_categorized_program_walks_summed_whatever_the_candidates_say(layout: str) -> None:
-    """The room is measured THROUGH the speaker stage it sits on.
-
-    So a seat pose is a SUMMED capture even with no candidate named, which for
-    a bearing selects per-driver. The category and the head offset ride from
-    the table's pose onto the stop unchanged.
-    """
+    """The room is measured THROUGH the speaker stage it sits on."""
     program = mp.run_preset("room", layout)
     request = ac.request_for_preset(program, candidates=())
 
@@ -672,11 +541,7 @@ def test_a_categorized_program_walks_summed_whatever_the_candidates_say(layout: 
 def test_an_arm_reaches_bearings_at_the_mark_and_nothing_else(
     stop: ac.AngleStop,
 ) -> None:
-    """The arm TURNS at the mark, so no pose stated from anywhere else is its.
-
-    Refused at statement time, in the same words a bearing past its envelope
-    is refused in -- a person walks the same stop without argument.
-    """
+    """The arm TURNS at the mark, so no pose stated from anywhere else is its."""
     with pytest.raises(ac.LateralWalkRefused) as excinfo:
         ac.AngleCaptureRequest(stops=(stop,), mover=ac.MOVER_ARM)
 
@@ -706,17 +571,11 @@ def test_a_pose_refuses_a_kind_it_cannot_state(fields: dict) -> None:
 
 
 def test_a_seat_stop_is_stated_from_the_head_not_the_mark() -> None:
-    """Seven places around one head, each its own sentence and no mark at all.
-
-    A seat pose has no bearing to be at, so ``at_mark`` is false for every one
-    of them and the geometry claims no mark distance -- the take record says
-    where the head was instead.
-    """
+    """Seven places around one head, each its own sentence and no mark at all."""
     program = mp.run_preset("room", "seat_cube")
     stops = ac.resolve_request(ac.request_for_preset(program))
 
     assert len(stops) == len({stop.prompt.text for stop in stops}) == 7
-    assert not any(stop.prompt.at_mark for stop in stops)
     for stop, pose in zip(stops, program.poses):
         geometry = capture_plan.position_geometry(stop.prompt)
         assert (geometry.kind, geometry.degrees, geometry.mark_distance_m) == (
@@ -727,7 +586,7 @@ def test_a_seat_stop_is_stated_from_the_head_not_the_mark() -> None:
 
 @pytest.mark.parametrize("elevation", [0, 10])
 def test_position_gate_names_the_behind_pose_without_changing_the_action_body(elevation):
-    request = ac.request_for_preset(mp.run_preset("rear/pair", "rear_behind"), candidates=("rear-candidate",))
+    request = ac.request_for_preset(mp.run_preset("rear/pair", poses=FRONT_AND_BEHIND_POSES), candidates=("rear-candidate",))
     front, behind = ac.resolve_request(request)
     gate = PositionGate()
     actions = [gate.invitation(SimpleNamespace(screen={**capture_plan.position_screen_keys(stop.prompt),
@@ -828,13 +687,7 @@ def test_shipped_program_geometry_and_full_capture_price(
 def test_the_seat_cube_banks_as_seven_distinct_ungated_seat_takes(
     tmp_path: Path,
 ) -> None:
-    """The cube reaches the bundle as seven takes nothing can confuse.
-
-    The evidence a later reader opens: each take says it is a seat take, says
-    its response kept the room, claims no mark distance, and keys to its own
-    place -- so seven poses at one bearing are seven poses, not one measured
-    seven times.
-    """
+    """The cube reaches the bundle as seven takes nothing can confuse."""
     bundle, = (bank_seat_round(tmp_path) / "bundle").iterdir()
     rows = bundle_measurements(bundle, phase=PHASE_LATERAL)
     takes = [

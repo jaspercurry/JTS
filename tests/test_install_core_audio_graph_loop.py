@@ -16,9 +16,8 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import source_intent_units as units
-from jasper.fanin.coupling_reconcile import ENTRY_LOCK_PATH
+from jasper.route.coupling import ENTRY_LOCK_PATH
 from jasper.local_sources.registry import local_source_audio_refresh_units
-from tests.install_surface import installer_shell_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAGMENT = ROOT / "deploy" / "lib" / "install" / "systemd-units.sh"
@@ -28,7 +27,9 @@ _REAL_INSTALL = shutil.which("install") or "/usr/bin/install"
 EXPECTED_DSTS = (
     "jasper-camilla-topology-gate",
     "jasper-camilla.service",
-    "jasper-camilla-recover.service",
+    "jasper-recover@.service",
+    "jasper-recover.service",
+    "jasper-recover.timer",
     "jasper-camilla-crossover.service",
     "jasper-fanin.service",
     "jasper-fanin-coupling-auto.service",
@@ -45,7 +46,7 @@ EXPECTED_DSTS = (
     "jasper-unpark",
     "jasper-camilla-guard-common.sh",
     "jasper-camilla-pipe-guard",
-    "jasper-camilla-recover",
+    "jasper-recover",
     "jasper-camilla-crossover-guard",
     "jasper-fanin-pitch-neutralize",
 )
@@ -229,14 +230,14 @@ install -m 0644 "{tmp_path / 'missing.service'}" "{new}"
     assert not transaction.exists()
 
 
-def test_usbgadget_forensics_units_both_roll_back_after_later_staging_failure(
+def test_usbsink_units_both_roll_back_after_later_staging_failure(
     tmp_path,
 ):
     systemd_dir = tmp_path / "systemd"
     transaction = tmp_path / "transaction"
     systemd_dir.mkdir()
-    service = systemd_dir / "jasper-usbgadget-forensics.service"
-    path = systemd_dir / "jasper-usbgadget-forensics.path"
+    service = systemd_dir / "jasper-usbgadget.service"
+    path = systemd_dir / "jasper-usbsink.service"
     service.write_text("old service generation\n", encoding="utf-8")
     path.write_text("old path generation\n", encoding="utf-8")
     script = f"""
@@ -278,8 +279,8 @@ install -m 0644 "{tmp_path / 'missing.service'}" \
     assert not (systemd_dir / "later.service").exists()
     assert sorted(item.name for item in systemd_dir.iterdir()) == [
         "NetworkManager.service.d",
-        "jasper-usbgadget-forensics.path",
-        "jasper-usbgadget-forensics.service",
+        "jasper-usbgadget.service",
+        "jasper-usbsink.service",
     ]
     assert list((systemd_dir / "NetworkManager.service.d").iterdir()) == []
     assert not transaction.exists()
@@ -511,7 +512,6 @@ SYSTEMD_DIR="{tmp_path}/systemd"
 STATE_DIR="{tmp_path}/state"
 INSTALL_DIR="{tmp_path}/opt/jasper"
 LOCAL_SBIN_DIR="{tmp_path}/usrlocalsbin"
-APPLE_DONGLE_SERVICE_CARD="auto"
 mkdir -p "$SYSTEMD_DIR" "$STATE_DIR" "$LOCAL_SBIN_DIR"
 {_RM_ESCAPE_GUARD_SHIM.format(tmp_path=tmp_path, rm_log=tmp_path / "rm.log")}
 source "{FRAGMENT}"
@@ -1045,7 +1045,7 @@ trap install_exit_cleanup EXIT
     assert not dropin.exists() and not loaded.exists()
 
 
-_WIZARD_UNITS = ("jasper-web", "jasper-bluetooth-web", "jasper-correction-web", "jasper-system-web", "jasper-chat-web")
+_WIZARD_UNITS = ("jasper-web", "jasper-correction-web")
 _ACCESSORY_PASS = (
     "fn install_run_bounded 65 -- /opt/jasper/.venv/bin/jasper-accessory-reconcile --reason install --restart-hosts"
 )
@@ -1063,9 +1063,8 @@ _TAIL_TO_AEC = (
 _TAIL_AFTER_AEC = (
     "fn reconcile_grouping_state", "fn resolve_fanin_coupling_default", "fn forget_core_graph_park_record",
     "systemctl enable jasper-wifi-guardian.service", "systemctl enable --now jasper-wifi-recover.timer",
-    "systemctl enable jasper-bootloop-guard.service", "fn enable_usb_hcd_recover",
+    "systemctl enable --now jasper-recover.timer", "systemctl enable jasper-bootloop-guard.service", "fn enable_usb_hcd_recover",
     "systemctl enable --now jasper-identity-reconcile.timer", "systemctl start jasper-identity-reconcile.service",
-    "systemctl enable --now jasper-journal-review.timer",
 )
 _RUNTIME_TAILS = {
     "start_streambox_runtime_units": ("fn enable_usbgadget", "systemctl enable jasper-fanin-coupling-auto.service",
@@ -1232,7 +1231,7 @@ _with_unit_install_transaction {stage}
             "_stage_full_unit_files",
             "jasper-voice.service",
             "jasper-input.service",
-            "jasper-enhanced-aec-reconcile.path",
+            "jasper-aec-reconcile.service",
         ),
         (
             "_stage_streambox_unit_files",
@@ -1284,78 +1283,6 @@ def test_a_failed_stage_rolls_the_whole_profile_generation_back(
         or call.startswith(("nmcli ", "udevadm "))
         or call == "fn clear_install_in_progress"
     ], issued
-
-
-@pytest.mark.parametrize("profile,inherited", [("full", True), ("streambox", True), ("streambox", False)])
-@pytest.mark.parametrize("fault", [None, "stage", "reload"])
-def test_turntable_migration_preserves_the_stop_target_until_unit_commit(
-    tmp_path, profile, inherited, fault
-):
-    fragment = tmp_path / "systemd-units.sh"
-    source = FRAGMENT.read_text()
-    for root in ("/etc/", "/usr/local/", "/var/lib/", "/sys/"):
-        source = source.replace(root, f"{tmp_path}{root}")
-    fragment.write_text(source)
-    install_dir = tmp_path / "opt/jasper"
-    old_tool = install_dir / "experiments/usb-turntable/jts_turntable.py"
-    unrelated = install_dir / "experiments/unrelated/keep.txt"
-    new_tool = install_dir / "jasper/turntable/jts_turntable.py"
-    for path in (old_tool, unrelated, new_tool):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("keep\n")
-    for directory in ("usr/local/sbin", "usr/local/bin", "usr/local/lib/jasper"):
-        (tmp_path / directory).mkdir(parents=True)
-    unit = tmp_path / "systemd/jasper-turntable-autostop@.service"
-    rule = tmp_path / "etc/udev/rules.d/99-jasper-turntable-autostop.rules"
-    old_unit = "[Service]\nExecStart=/usr/bin/python3 /opt/jasper/experiments/usb-turntable/jts_turntable.py\n"
-    if inherited:
-        unit.parent.mkdir(parents=True)
-        unit.write_text(old_unit)
-        rule.parent.mkdir(parents=True)
-        rule.write_text("inherited rule\n")
-    shims = f'''
-install_usb_network_files() {{ :; }}
-validate_installed_systemd_units() {{ return 0; }}
-reload_audio_recovery_udev_rules_for_install() {{ :; }}
-activate_usb_network() {{ :; }}
-stage() {{
-    _stage_{profile}_unit_files
-    return {1 if fault == "stage" else 0}
-}}
-systemctl() {{
-    [[ "$1" == daemon-reload ]] || return 0
-    [[ -f "{old_tool}" ]] || return 99
-    if [[ ! -d "{tmp_path}/txn" ]]; then
-        return {1 if fault == "reload" else 0}
-    fi
-}}
-'''
-    script = _stage_rollback_harness(
-        tmp_path, "stage", shims, "activate_staged_unit_files"
-    ).replace(f'source "{FRAGMENT}"', f'source "{fragment}"')
-    result = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, timeout=30,
-        env={**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}",
-             "JTS_STUB_CALLS": str(tmp_path / "install.calls"), "JTS_STUB_FAIL": ""},
-    )
-    assert result.returncode == (1 if fault else 0), result.stderr
-    _assert_no_rm_escaped(tmp_path)
-    assert not (tmp_path / "txn").exists()
-    assert unrelated.read_text() == new_tool.read_text() == "keep\n"
-    if fault:
-        assert old_tool.read_text() == "keep\n"
-    else:
-        assert not old_tool.parent.exists()
-    if fault == "stage":
-        assert unit.exists() is inherited
-        if inherited:
-            assert unit.read_text() == old_unit
-            assert rule.read_text() == "inherited rule\n"
-    else:
-        assert unit.exists() is (inherited or profile == "full")
-        if unit.exists():
-            assert unit.read_bytes() == (ROOT / "deploy/systemd" / unit.name).read_bytes()
-    assert rule.exists() is (inherited or (profile == "full" and fault != "stage"))
 
 
 @pytest.mark.parametrize("profile", ["full", "streambox"])
@@ -1442,7 +1369,7 @@ python3() {{
     if fault == "late":
         assert str(late) in copies
     if fault in ("verify", None):
-        assert str(systemd / "jasper-headphone-monitor.service") in copies
+        assert str(systemd / "jasper-dac-init.service") in copies
     issued = (tmp_path / "activation.log").read_text().splitlines()
     mutations = [call for call in issued if not call.endswith("systemctl daemon-reload")]
     assert all(call.startswith("committed ") for call in mutations), issued
@@ -1568,14 +1495,7 @@ def _destinations(tmp_path: Path, function: str) -> set[str]:
     }
 
 
-def test_only_the_contained_builder_policy_lands_in_the_install_lib_dir(tmp_path):
-    landed = {
-        Path(destination).name
-        for destination in _destinations(tmp_path, "install_jasper_support_files")
-        if destination.startswith("/usr/local/lib/jasper/install/")
-    }
-    assert landed == {"build-sandbox.sh"}
-    assert landed < {path.name for path in installer_shell_paths()}
+def test_support_files_land_with_the_guardian_first(tmp_path):
     support = _destinations(
         tmp_path / "support", "install_jasper_support_files"
     )
@@ -1597,23 +1517,21 @@ def test_a_streambox_stages_a_subset_of_the_full_unit_generation(tmp_path):
     } <= streambox & full
 
 
-@pytest.mark.parametrize("web_source", ["jasper-web", "jasper-web-streambox"])
-def test_shared_web_units_and_recovery_dropins_install_exact_files(tmp_path, web_source):
+def test_shared_web_units_and_recovery_dropins_install_exact_files(tmp_path):
     result = subprocess.run(
         ["bash", "-c", f'''set -euo pipefail
 REPO_DIR="{ROOT}"
 SYSTEMD_DIR="{tmp_path}"
 source "{FRAGMENT}"
-install_web_unit_files {web_source}
+install_web_unit_files
 install_audio_slice_and_dropins
 '''], capture_output=True, text=True, timeout=10,
     )
     assert result.returncode == 0, result.stderr
     for unit in _WIZARD_UNITS:
-        source = web_source if unit == "jasper-web" else unit
         for extension in ("service", "socket"):
             assert (tmp_path / f"{unit}.{extension}").read_bytes() == (
-                ROOT / "deploy" / "systemd" / f"{source}.{extension}"
+                ROOT / "deploy" / "systemd" / f"{unit}.{extension}"
             ).read_bytes()
     for relative in ("jts-audio.slice", "ssh.service.d/oom-protection.conf",
                      "nginx.service.d/jts-recovery.conf"):

@@ -3,9 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """RoleStash — the CamillaDSP role-swap stash ladder shared by
-leader_config and follower_config (#4805 R-132). Each arm binds its own
-instance to its own path; this pins the read/write/clear roundtrip both
-arms rely on."""
+leader_config and follower_config (#4805 R-132)."""
 from __future__ import annotations
 
 import pytest

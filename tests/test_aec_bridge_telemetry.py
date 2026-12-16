@@ -5,13 +5,12 @@
 """Wire + stats pin for `jasper.aec.bridge_telemetry`.
 
 Consumers read the emitted packets (jasper-voice, jasper-usbmic) and the
-counter deltas in the stats file (the wake-corpus recorder, jasper-doctor),
+counter deltas in the stats file (jasper-doctor),
 so one fixed emit sequence pins both surfaces together.
 """
 from __future__ import annotations
 
 import json
-import os
 import struct
 import time
 
@@ -19,19 +18,20 @@ import pytest
 
 from jasper.aec import bridge_telemetry
 from jasper.aec.bridge_telemetry import (
+    BRIDGE_STATS_STALE_SEC,
     DropLogDebouncer,
     LegEmitter,
     TimestampedLegEmitter,
     BridgeStats,
+    bridge_stats_freshness,
 )
 from jasper.cli.doctor import aec as doctor_aec
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     USB_MIC_HEADER_BYTES,
     USB_MIC_HEADER_STRUCT,
     USB_MIC_PACKET_MAGIC,
     USB_MIC_PACKET_VERSION,
 )
-from jasper.wake_corpus import runtime_probe
 from tests._aec_bridge_helpers import IDENTITY
 
 ON_DEST = ("127.0.0.1", 9876)
@@ -43,8 +43,6 @@ FRAMES = [
 
 
 class _FakeSock:
-    """Records sendto payloads; refuses the attempt numbers in `refuse`."""
-
     def __init__(self, refuse: frozenset[int] = frozenset()) -> None:
         self.refuse = refuse
         self.attempts = 0
@@ -89,7 +87,7 @@ def test_emit_sequence_pins_packets_and_stats_snapshot(
         batch=bytearray(),
         stats_key="usb_host_mic",
         stats=stats,
-        frame_samples=IDENTITY.frame_samples,
+        frame_samples=320,
     )
 
     for frame in FRAMES:
@@ -121,89 +119,36 @@ def test_emit_sequence_pins_packets_and_stats_snapshot(
     stats.inc("ref_starved_frames")
     stats.inc_nested("queue_drops", "mic", 3)
     stats.record_reference_frames(4)
-    stats.set_capture_stream(
-        sample_rate_hz=16000, block_frames=320, input_latency_seconds=0.08,
-    )
-    stats.set_leg_engine("dtln", enabled=True, loaded=True)
     stats.set_active_capture_plan(
-        wake_corpus_plan_id="plan-1",
-        expected_legs=("on", "raw0", "dtln"),
-        emitted_legs=["on", "raw0", "dtln"],
-        corpus_flags={"ref": True},
-        beam_plan={"plan_id": "xvf_square_fixed_150_210"},
-        ports={"on": 9876, "raw0": 9879, "dtln": 9878},
-        mic_reference_identity={"ref_source": "outputd_udp"},
         usb_mic_source={"selection": "primary", "mode": "raw0", "leg": "raw0"},
-        mic_fingerprint="mic-a",
-        dac_reference_fingerprint="dac-a",
     )
     stats.set_usb_mic_effective_source(
         mode="chip_aec", leg="chip_aec_150", fallback_active=True,
     )
-    stats.mark_leg_unavailable("dtln", error="no onnx")
-    # Both profiles' windows: AEC3 carries its attenuation, chip AEC carries
-    # None because its beams are cancelled upstream of the bridge.
-    stats.record_rms_window(ref=1_200.4, mic=2_400.6, level_db=-24.1, chip=False)
-    stats.record_rms_window(ref=980.0, mic=2_900.0, level_db=None, chip=True)
+    stats.record_rms_window(ref=1_200.4, mic=2_400.6)
 
     path = tmp_path / "aec_bridge_stats.json"
     stats.write_snapshot(path)
     written = json.loads(path.read_text())
-    assert written["pid"] == os.getpid()
 
     snapshot = stats.snapshot()
-    for volatile in ("pid", "started_epoch_sec", "updated_epoch_sec"):
-        snapshot.pop(volatile)
-        written.pop(volatile)
+    written.pop("updated_epoch_sec")
+    snapshot.pop("updated_epoch_sec")
     assert written == snapshot
 
     assert snapshot == {
         "schema_version": 5,
-        "sample_rate_hz": 16000,
-        "frame_samples": 320,
-        "out_frame_samples": 1280,
         "counters": {
             "frames_processed": 10,
             "ref_starved_frames": 1,
-            "usb_mic_source_fallback_frames": 0,
-            "queue_drops": {
-                "mic": 3, "chip": 0, "raw0": 0, "usb": 0, "ref": 0,
-            },
-            "packets_sent_by_leg": {
-                "on": 1, "usb_host_mic": 10, "off": 0, "dtln": 0, "raw0": 0,
-                "ref": 0, "usb_raw": 0, "usb_webrtc": 0, "usb_dtln": 0,
-                "xvf_raw0_webrtc_aec3": 0, "xvf_raw0_dtln": 0,
-                "chip_aec_150": 0, "chip_aec_210": 0,
-                "aec3_variant_1": 0, "aec3_variant_2": 0, "aec3_variant_3": 0,
-            },
-            "udp_send_drops_by_leg": {
-                "on": 1, "off": 0, "dtln": 0, "raw0": 0, "ref": 0,
-                "usb_raw": 0, "usb_webrtc": 0, "usb_dtln": 0,
-                "xvf_raw0_webrtc_aec3": 0, "xvf_raw0_dtln": 0,
-                "chip_aec_150": 0, "chip_aec_210": 0,
-                "aec3_variant_1": 0, "aec3_variant_2": 0, "aec3_variant_3": 0,
-            },
-        },
-        "leg_engines": {
-            "dtln": {"enabled": True, "loaded": False, "error": "no onnx"},
+            "queue_drops": {"mic": 3, "chip": 0, "raw0": 0, "ref": 0},
+            "packets_sent_by_leg": {"on": 1, "usb_host_mic": 10},
+            "udp_send_drops_by_leg": {"on": 1},
         },
         "rms": {
             "windows": [
-                {
-                    "ref": 1200, "mic": 2401, "level_db": -24.1,
-                    "chip": False, "monotonic_ms": 1234500,
-                },
-                {
-                    "ref": 980, "mic": 2900, "level_db": None,
-                    "chip": True, "monotonic_ms": 1234500,
-                },
+                {"ref": 1200, "mic": 2401, "monotonic_ms": 1234500},
             ],
-        },
-        "capture_stream": {
-            "sample_rate_hz": 16000,
-            "block_frames": 320,
-            "input_latency_seconds": 0.08,
-            "input_latency_frames": 1280,
         },
         "reference_input": {
             "source": "outputd_udp",
@@ -214,24 +159,13 @@ def test_emit_sequence_pins_packets_and_stats_snapshot(
             "process_age_ms": 0,
         },
         "active_capture_plan": {
-            "wake_corpus_plan_id": "plan-1",
-            "expected_legs": ["on", "raw0", "dtln"],
-            "emitted_legs": ["on", "raw0"],
-            "enabled_corpus_flags": {"ref": True},
-            "beam_plan": {"plan_id": "xvf_square_fixed_150_210"},
-            "ports": {"on": 9876, "raw0": 9879},
-            "mic_reference_identity": {"ref_source": "outputd_udp"},
             "usb_mic_source": {
                 "selection": "primary",
                 "mode": "chip_aec",
                 "leg": "chip_aec_150",
                 "fallback_active": True,
             },
-            "mic_fingerprint": "mic-a",
-            "dac_reference_fingerprint": "dac-a",
         },
-        "wake_corpus_plan_id": "plan-1",
-        "emitted_legs": ["on", "raw0"],
     }
 
 
@@ -252,7 +186,7 @@ def test_timestamped_sequence_wraps_and_survives_a_refused_send(
         batch=bytearray(),
         stats_key="usb_host_mic",
         stats=stats,
-        frame_samples=IDENTITY.frame_samples,
+        frame_samples=320,
     )
     emitter._seq = 0xFFFFFFFF
 
@@ -269,22 +203,6 @@ def test_timestamped_sequence_wraps_and_survives_a_refused_send(
     counters = stats.snapshot()["counters"]
     assert counters["udp_send_drops_by_leg"]["usb_host_mic"] == 1
     assert counters["packets_sent_by_leg"]["usb_host_mic"] == 2
-
-
-def test_leg_engine_status_reloads_and_clears_on_reset() -> None:
-    """`leg_engines` is the journal-independent surface jasper-doctor's
-    check_aec_bridge_dtln_engine reads to catch a silent DTLN load failure."""
-    stats = BridgeStats(IDENTITY)
-    stats.set_leg_engine("dtln", enabled=True, loaded=False, error="no onnx")
-    stats.set_leg_engine("dtln", enabled=True, loaded=True)
-
-    assert stats.snapshot()["leg_engines"] == {
-        "dtln": {"enabled": True, "loaded": True, "error": None},
-    }
-
-    stats.reset()
-
-    assert stats.snapshot()["leg_engines"] == {}
 
 
 def test_drop_log_debouncer_aggregates_one_second_windows():
@@ -309,15 +227,9 @@ def _read_via_doctor(path, monkeypatch):
     return doctor_aec._read_bridge_stats_snapshot()
 
 
-def _read_via_wake_corpus(path, monkeypatch):
-    monkeypatch.setenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, str(path))
-    return runtime_probe.read_bridge_stats_snapshot()
-
-
 _READERS = {
     "shared": _read_via_shared,
     "doctor": _read_via_doctor,
-    "wake_corpus": _read_via_wake_corpus,
 }
 
 # `None` means "leave the file missing"; every other value is written as
@@ -325,8 +237,8 @@ _READERS = {
 # Every shape of unreadable snapshot is exercised only via the `shared`
 # reader (`bridge_telemetry.read_bridge_stats`, which delegates to
 # `atomic_io.read_json_mapping`) — that helper's own contract owns those
-# cases now. `doctor` and `wake_corpus` get one case each, to pin that their
-# env-var plumbing still reaches the shared reader.
+# cases now. `doctor` gets one case, to pin that its env-var plumbing still
+# reaches the shared reader.
 _UNREADABLE_CASES = [
     ("missing_file", None),
     ("invalid_utf8", b"\xff\xfe{"),
@@ -339,9 +251,6 @@ _UNREADABLE_PARAMS = [
     for case_id, content in _UNREADABLE_CASES
 ] + [
     pytest.param("doctor", None, id="doctor-missing_file"),
-    pytest.param("wake_corpus", None, id="wake_corpus-missing_file"),
-    # Only the wake-corpus reader additionally requires a `counters` dict.
-    pytest.param("wake_corpus", b'{"x": 1}', id="wake_corpus-no_counters"),
 ]
 
 
@@ -349,8 +258,8 @@ _UNREADABLE_PARAMS = [
 def test_bridge_stats_readers_return_none_on_unreadable_snapshot(
     monkeypatch, tmp_path, reader, content,
 ) -> None:
-    """The shared reader, jasper-doctor, and the wake-corpus recorder each
-    read `/run/jasper/aec_bridge_stats.json` independently; all three must
+    """The shared reader and jasper-doctor each read
+    `/run/jasper/aec_bridge_stats.json` independently; both must
     degrade a missing, undecodable, malformed, or wrongly-shaped snapshot to
     `None` rather than raising, since every caller maps `None` to unknown
     health instead of crashing."""
@@ -361,35 +270,59 @@ def test_bridge_stats_readers_return_none_on_unreadable_snapshot(
     assert _READERS[reader](path, monkeypatch) is None
 
 
-def test_read_bridge_stats_path_arg_overrides_env(monkeypatch, tmp_path) -> None:
-    env_path = tmp_path / "env.json"
-    env_path.write_text(json.dumps({"which": "env"}), encoding="utf-8")
-    arg_path = tmp_path / "arg.json"
-    arg_path.write_text(json.dumps({"which": "arg"}), encoding="utf-8")
-    monkeypatch.setenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, str(env_path))
-
-    assert bridge_telemetry.read_bridge_stats(path=arg_path) == {"which": "arg"}
-
-
-def test_read_bridge_stats_env_overrides_default_and_is_stripped(
-    monkeypatch, tmp_path,
+@pytest.mark.parametrize(
+    ("pass_path", "env_value", "expected"),
+    [
+        (True, "{env}", {"which": "arg"}),
+        (False, "  {env}  ", {"which": "env"}),
+        (False, None, {"which": "default"}),
+    ],
+    ids=("arg-over-env", "stripped-env-over-default", "default"),
+)
+def test_read_bridge_stats_takes_the_arg_then_the_env_then_the_default(
+    monkeypatch, tmp_path, pass_path, env_value, expected,
 ) -> None:
-    env_path = tmp_path / "env.json"
-    env_path.write_text(json.dumps({"which": "env"}), encoding="utf-8")
-    monkeypatch.setattr(
-        bridge_telemetry, "BRIDGE_STATS_PATH", tmp_path / "unused_default.json",
-    )
-    monkeypatch.setenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, f"  {env_path}  ")
+    paths = {}
+    for which in ("arg", "env", "default"):
+        paths[which] = tmp_path / f"{which}.json"
+        paths[which].write_text(json.dumps({"which": which}), encoding="utf-8")
+    monkeypatch.setattr(bridge_telemetry, "BRIDGE_STATS_PATH", paths["default"])
+    if env_value is None:
+        monkeypatch.delenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, raising=False)
+    else:
+        monkeypatch.setenv(
+            bridge_telemetry.BRIDGE_STATS_PATH_ENV, env_value.format(env=paths["env"])
+        )
 
-    assert bridge_telemetry.read_bridge_stats() == {"which": "env"}
+    path = paths["arg"] if pass_path else None
+    assert bridge_telemetry.read_bridge_stats(path=path) == expected
 
 
-def test_read_bridge_stats_round_trips_a_valid_dict(tmp_path) -> None:
-    path = tmp_path / "aec_bridge_stats.json"
-    path.write_text(
-        json.dumps({"counters": {"frames_processed": 3}}), encoding="utf-8",
-    )
+def _stamped(stamp_ms: object) -> dict:
+    return {"reference_input": {"snapshot_monotonic_ms": stamp_ms}}
 
-    assert bridge_telemetry.read_bridge_stats(path=path) == {
-        "counters": {"frames_processed": 3},
-    }
+
+@pytest.mark.parametrize(
+    ("stats", "state", "age_sec"),
+    [
+        (_stamped(100_000), "fresh", 0.0),
+        (_stamped(100_000 - BRIDGE_STATS_STALE_SEC * 1000), "fresh", BRIDGE_STATS_STALE_SEC),
+        (_stamped(99_000 - BRIDGE_STATS_STALE_SEC * 1000), "stale", BRIDGE_STATS_STALE_SEC + 1),
+        (None, "absent", None),
+        ({"updated_epoch_sec": 100.0}, "unreadable", None),
+        (_stamped(None), "unreadable", None),
+        (_stamped(True), "unreadable", None),
+        (_stamped(-1), "unreadable", None),
+        (_stamped(float("nan")), "unreadable", None),
+        (_stamped(10**1000), "unreadable", None),
+        (_stamped(101_000), "unreadable", -1.0),
+    ],
+    ids=[
+        "now", "at-limit", "past-limit", "no-snapshot", "no-monotonic-stamp",
+        "null", "bool", "negative", "nan", "overflow", "future",
+    ],
+)
+def test_bridge_stats_freshness_judges_the_monotonic_stamp(stats, state, age_sec) -> None:
+    freshness = bridge_stats_freshness(stats, now_monotonic_sec=100.0)
+
+    assert (freshness.state, freshness.age_sec) == (state, age_sec)

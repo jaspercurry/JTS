@@ -9,8 +9,8 @@ from __future__ import annotations
 import asyncio
 
 
-from jasper.tools import ToolRegistry, dispatch_tool
-from jasper.service_state.wake_events import WakeEventStore
+from jasper.tools.registry import ToolRegistry, dispatch_tool
+from jasper.voice.wake_events import WakeEventStore
 from tests._async_wait import wait_signalled
 from tests._wake_loop import wake_loop_for_tests
 
@@ -33,7 +33,6 @@ async def test_shared_dispatch_observer_populates_active_wake_event(tmp_path):
         )
 
         async def get_weather() -> dict:
-            """Return a test forecast."""
             return {"temperature": 72}
 
         registry = ToolRegistry()
@@ -133,8 +132,8 @@ async def test_actual_fire_ids_and_delayed_observers_stay_with_their_turn(tmp_pa
     import time
     from contextlib import closing
     from datetime import datetime, timezone
-    from jasper.service_state import wake_events
-    from jasper.playback_state.wake_condition_context import classify_condition
+    from jasper.voice import wake_events
+    from jasper.voice.wake_condition_context import classify_condition
 
     class FrozenDateTime(datetime):
         @classmethod
@@ -145,8 +144,8 @@ async def test_actual_fire_ids_and_delayed_observers_stay_with_their_turn(tmp_pa
     store = WakeEventStore(tmp_path)
     store.open()
     wl = wake_loop_for_tests(wake_event_store=store)
-    fire = dict(leg="on", score=0.9, now_loop=1.0, legs={}, firing_threshold=0.5,
-                fired_legs="on", condition=classify_condition(None, None), mic_muted=False)
+    fire = dict(score=0.9, mic_rms_dbfs=None, firing_threshold=0.5,
+                condition=classify_condition(None, None), mic_muted=False)
     try:
         await store._result(store._execute, "PRAGMA busy_timeout=5000", ())
         with closing(sqlite3.connect(store._db_path, isolation_level=None)) as lock:
@@ -190,7 +189,6 @@ async def test_tool_completion_from_old_event_cannot_stamp_new_event(tmp_path):
             )
         wl = wake_loop_for_tests(wake_event_store=store, current_event_id="A")
         async def slow() -> dict:
-            """Wait for another turn."""
             started.set()
             await release.wait()
             return {"ok": True}
@@ -221,7 +219,7 @@ async def test_wake_admission_and_arbitration_continue_with_sqlite_locked(tmp_pa
     store = WakeEventStore(tmp_path)
     store.open()
     wl = wake_loop_for_tests(wake_event_store=store)
-    wl._wake_legs.legs["on"].detector.score_frame = lambda _frame: 0.95
+    wl._wake_legs.on.detector.score_frame = lambda _frame: 0.95
     arbitrated = asyncio.Event()
     event_id = None
     async def lose(**_kwargs):
@@ -234,7 +232,7 @@ async def test_wake_admission_and_arbitration_continue_with_sqlite_locked(tmp_pa
         await store._result(store._execute, "PRAGMA busy_timeout=5000", ())
         with closing(sqlite3.connect(store._db_path, isolation_level=None)) as lock:
             lock.execute("BEGIN IMMEDIATE")
-            await wl._handle_wake_frame(silent_frame(), leg="on")
+            await wl._handle_wake_frame(silent_frame())
             await wait_signalled(arbitrated, "wake arbitration with SQLite held")
             assert event_id is not None
             lock.execute("ROLLBACK")

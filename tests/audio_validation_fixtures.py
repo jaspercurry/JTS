@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 
-from jasper.audio_hardware import dac
-from jasper.runtime_config.audio_profile_state import MicProbe
+from jasper.output import dac
+from jasper.aec.audio_profile_state import MicProbe
 
 
 NOW = datetime(2026, 6, 1, 16, 0, tzinfo=timezone.utc)
@@ -16,12 +17,6 @@ NOW = datetime(2026, 6, 1, 16, 0, tzinfo=timezone.utc)
 def _active_chip_inputs() -> dict:
     return {
         "now": NOW,
-        "mode_env": {
-            "JASPER_AEC_MODE": "auto",
-            "JASPER_WAKE_LEG_RAW": "1",
-            "JASPER_WAKE_LEG_DTLN": "0",
-            "JASPER_WAKE_LEG_CHIP_AEC": "1",
-        },
         "system_env": {
             "JASPER_MIC_DEVICE": "udp:9876",
             "JASPER_AEC_MIC_DEVICE": "Array",
@@ -71,6 +66,7 @@ def _active_chip_inputs() -> dict:
         "bridge_stats": {
             "schema_version": 1,
             "updated_epoch_sec": NOW.timestamp(),
+            "reference_input": {"snapshot_monotonic_ms": time.monotonic() * 1000},
             "counters": {
                 "frames_processed": 42,
                 "ref_starved_frames": 0,
@@ -120,6 +116,7 @@ def _bridge_sample(
     return {
         "schema_version": 1,
         "updated_epoch_sec": NOW.timestamp(),
+        "reference_input": {"snapshot_monotonic_ms": time.monotonic() * 1000},
         "counters": {
             "frames_processed": frames_processed,
             "ref_starved_frames": ref_starved_frames,

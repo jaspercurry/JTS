@@ -4,53 +4,25 @@
 
 """Home Assistant connection wizard at /assistant/ha/.
 
-Walks the household through three states:
+Three states: no URL configured (mDNS browse of `_home-assistant._tcp.local.`
+next to a manual URL field; cross-subnet networks return zero mDNS hits, so the
+manual path is first-class), URL set but no/invalid token (paste a Long-Lived
+Access Token), and connected.
 
-  1. No URL configured. Surfaces a "Find Home Assistant on this network"
-     button (mDNS browse of `_home-assistant._tcp.local.`) AND a manual
-     URL field side-by-side. Cross-subnet networks return zero mDNS
-     hits — manual fallback is a first-class path, not polish.
-
-  2. URL set, no/invalid token. Token-paste textarea with a deep link
-     to HA's Profile → Security tab (`<HA URL>/profile/security`)
-     where the user creates a Long-Lived Access Token. Validation
-     hits `GET /api/` (cheap) — NOT `/api/conversation/process` (which
-     could cost real money on LLM-backed HA agents).
-
-  3. Connected. Status card with instance name + version, current
-     conversation agent (optional override), "Test connection"
-     affordance, and a "Disconnect" danger button.
+Token validation hits `GET /api/` (cheap), NOT `/api/conversation/process`,
+which could cost real money on LLM-backed HA agents. `POST /ready` is one HA
+call, used by the connected-state JS while polling after a save-restart so HA
+is not hit 3 times a second for 15 s; `POST /verify` is the full 3-call
+validation (`/api/`, `/api/config`, `/api/states`).
 
 Persistence: /var/lib/jasper-intsecrets/home_assistant.env (mode 0640 group
 jasper-intsecrets), sourced into jasper-voice via the EnvironmentFile= chain
-in deploy/systemd/jasper-voice.service. Keys:
+in deploy/systemd/jasper-voice.service. Keys: `JASPER_HA_URL`,
+`JASPER_HA_TOKEN`, `JASPER_HA_AGENT_ID` (optional conversation.* entity),
+`JASPER_HA_RECENT_URLS` (JSON list of the last 3 used URLs).
 
-  JASPER_HA_URL          base URL, e.g. http://homeassistant.local:8123
-  JASPER_HA_TOKEN        Long-Lived Access Token (JWT, ~180-220 chars)
-  JASPER_HA_AGENT_ID     optional conversation.* entity to route through
-  JASPER_HA_RECENT_URLS  JSON-encoded list of last 3 successfully-used
-                         URLs; surfaces as a quick-pick in state 1 for
-                         households who move between networks
-
-Why no OAuth: HA's IndieAuth requires the client_id to be a publicly-
-reachable URL with a `<link rel="redirect_uri">` tag. RFC 8628 device
-flow was accepted (architecture #1299, Jan 2026) but the prerequisite
-PR core#161715 was still open as of May 2026. LLAT paste is the
-documented industry-standard path for headless HA integrations until
-device-flow ships.
-
-URL surface (after nginx strips /assistant/ha/):
-  GET  /              page render (one of three states)
-  POST /discover      mDNS browse, JSON list of found instances
-  POST /ready         lightweight readiness probe (1 HA call) — used
-                       by the connected-state JS during the post-save
-                       restart-poll window so we don't hammer HA with
-                       3 calls per second for 15 seconds
-  POST /verify        full validation (3 HA calls: /api/, /api/config,
-                       /api/states) — used by Test Connection + the
-                       agent-picker populate-on-load
-  POST /save          write env file, restart jasper-voice
-  POST /disconnect    delete env file, restart jasper-voice
+No OAuth: HA's IndieAuth requires the client_id to be a publicly reachable URL
+with a `<link rel="redirect_uri">` tag, so the wizard uses a pasted token.
 """
 from __future__ import annotations
 
@@ -65,22 +37,20 @@ from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
-from jasper.service_state import home_assistant as _ha_mod
+from jasper.tools import home_assistant_client as _ha_mod
 from ..net import mdns
 from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
+from ..control.service_restart import RestartOutcome
 from ._common import (
     RESTART_CLAUSE,
-    RestartOutcome,
     RouteTable,
+    WizardHandler,
     begin_request,
     csrf_field_html,
-    dispatch_get,
-    dispatch_post,
     flash_error,
     form_guarded,
-    header_guarded,
     read_guarded,
     mask_secret,
     send_html_response,
@@ -125,7 +95,7 @@ DISCOVERY_TIMEOUT_SEC = 4.0
 # household ("home", "office", "parents' house") without UI clutter.
 RECENT_URLS_MAX = 3
 
-# Env keys — re-exported from jasper.service_state.home_assistant so the wizard's
+# Env keys — re-exported from jasper.tools.home_assistant_client so the wizard's
 # state-file shape stays in sync with the daemon's config loader.
 ENV_URL = _ha_mod.ENV_URL
 ENV_TOKEN = _ha_mod.ENV_TOKEN
@@ -581,10 +551,8 @@ Home Assistant.</p>
 # their actual HA usage and build a personalized pack of sentence-
 # trigger automations. Generic — assumes nothing about which agent
 # runs it. Two placeholders ({HA_URL_PLACEHOLDER},
-# {HA_TOKEN_PLACEHOLDER}) get substituted client-side: the default
-# "Copy prompt" button keeps them as visible placeholders; the
-# opt-in "Copy with credentials" button substitutes the live URL +
-# token after a confirm dialog. Methodology mirrors what we learned
+# {HA_TOKEN_PLACEHOLDER}) are filled client-side with fill-in-yourself
+# text, never the stored values. Methodology mirrors what we learned
 # pairing through this manually: classify firings by source so the
 # proposal targets real voice intent, not every entity in HA.
 VOICE_PACK_PROMPT = """\
@@ -836,13 +804,11 @@ def _state_connected_html(state: dict[str, str], csrf_token: str = "") -> str:
     and a Disconnect button.
 
     Behaviour (Test connection, agent-picker populate, post-save
-    restart-poll, and the two voice-pack copy buttons) lives in
+    restart-poll, and the voice-pack copy button) lives in
     /assets/home-assistant/js/main.js. The current agent id and the
     voice-pack prompt template ride in the #ha-page-data JSON block so
-    the cacheable module carries no page-specific data; the live URL +
-    token are NEVER rendered into the page DOM — the module fetches them
-    lazily from /credentials-for-copy on the user's click (see that
-    handler's docstring)."""
+    the cacheable module carries no page-specific data. The token is
+    shown masked only; no route returns it."""
     url = state.get(ENV_URL, "")
     token = state.get(ENV_TOKEN, "")
     agent_id = state.get(ENV_AGENT_ID, "")
@@ -892,7 +858,6 @@ to this Home Assistant instance.</p>
   few clarifying questions, and deploy the pack.</p>
   <div class="form-actions">
     <button id="copy-voice-prompt-btn" type="button" class="btn btn--primary">Copy prompt</button>
-    <button id="copy-voice-prompt-creds-btn" type="button" class="btn btn--default">Copy with HA credentials</button>
     <span id="copy-voice-prompt-feedback" class="copy-feedback"></span>
   </div>
   <p class="form-hint"><strong>Recommended:</strong>
@@ -1038,29 +1003,6 @@ def _post_verify(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     ))
 
 
-def _post_credentials_for_copy(
-    cfg: dict[str, Any], handler: BaseHTTPRequestHandler,
-) -> None:
-    """The live HA URL + token for the "Copy with HA credentials" button.
-
-    Fetched on the click rather than rendered into the page, so the token
-    never sits in the DOM where extensions, screenshots, "save page as"
-    and stale tabs can reach it. The response carries a credential, hence
-    the CSRF header guard on its table entry; cross-origin reads are
-    SOP-blocked by the browser."""
-    state = read_env_file(cfg["state_path"])
-    url_val = state.get(ENV_URL, "")
-    token_val = state.get(ENV_TOKEN, "")
-    if not (url_val and token_val):
-        # Defensive — shouldn't happen if the connected-state page
-        # even rendered (it only does when both are set).
-        send_json_response(
-            handler, {"error": "credentials not set"}, status=400,
-        )
-        return
-    send_json_response(handler, {"url": url_val, "token": token_val})
-
-
 def _post_save(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> None:
@@ -1170,7 +1112,7 @@ def _post_disconnect(
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     # The tables live in this closure because they bind each route body to
-    # `cfg`. Three POST guards sit side by side, so each entry wears its own.
+    # `cfg`. Two POST guards sit side by side, so each entry wears its own.
     _GET_ROUTES: RouteTable = {
         "/": functools.partial(_get_index, cfg),
         "/reset": read_guarded(functools.partial(_get_reset, cfg)),
@@ -1179,22 +1121,14 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/discover": read_guarded(functools.partial(_post_discover, cfg)),
         "/ready": read_guarded(functools.partial(_post_ready, cfg)),
         "/verify": read_guarded(functools.partial(_post_verify, cfg)),
-        "/credentials-for-copy": header_guarded(
-            functools.partial(_post_credentials_for_copy, cfg),
-        ),
         "/save": form_guarded(functools.partial(_post_save, cfg)),
         "/disconnect": form_guarded(functools.partial(_post_disconnect, cfg)),
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

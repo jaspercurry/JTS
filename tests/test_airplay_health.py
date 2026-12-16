@@ -19,7 +19,6 @@ from jasper.control.airplay_health import (
     classify_journal_line,
 )
 from jasper.control.camilla_health import CamillaHealth
-from jasper.control.camilla_rate_storm import STORM_EXIT_DEBOUNCE_SEC, CamillaRateStorm
 from jasper.control.fanin_view import FaninView
 
 
@@ -31,7 +30,6 @@ def _fanin_status(
     input_buffer_frames: int = 4096,
     progress_age_ms: int = 0,
     selected_input: str | None = None,
-    ring: dict | None = None,
 ) -> dict:
     airplay_input = {
         "label": "airplay",
@@ -39,8 +37,6 @@ def _fanin_status(
         "frames_read": airplay_frames,
         "xrun_count": airplay_xruns,
     }
-    if ring is not None:
-        airplay_input["ring"] = ring
     return {
         "input_buffer_frames": input_buffer_frames,
         "selected_input": selected_input,
@@ -59,25 +55,15 @@ def _fanin_status(
 
 
 def _sampler(
-    *, fanin_probe=None, camilla_probe=None, rate_storm=None,
+    *, fanin_probe=None, camilla_probe=None,
     time_fn=time.time, **kwargs,
 ) -> AirPlayHealthSampler:
-    """Build a sampler isolated from live Pi maintenance markers.
-
-    Warmup + connect-grace default OFF here so the classification tests
-    below exercise steady-state behaviour at small clock values; the
-    warmup / connect-grace suppression has its own dedicated tests.
-    ``fanin_probe`` feeds the composed :class:`FaninView`; ``camilla_probe``
-    and ``rate_storm`` feed the composed :class:`CamillaHealth`.
-    """
     kwargs.setdefault("maintenance_suppress_path", None)
     kwargs.setdefault("warmup_sec", 0.0)
     kwargs.setdefault("connect_grace_sec", 0.0)
     return AirPlayHealthSampler(
         fanin_view=FaninView(probe=fanin_probe),
-        camilla=CamillaHealth(
-            probe=camilla_probe, rate_storm=rate_storm, time_fn=time_fn,
-        ),
+        camilla=CamillaHealth(probe=camilla_probe, time_fn=time_fn),
         time_fn=time_fn,
         **kwargs,
     )
@@ -106,8 +92,7 @@ def test_offset_too_short_warning_rolls_into_shairport_events() -> None:
     """The bonded-leader tight-regime warning must affect the AirPlay-health
     status, not just sit in the raw event list — i.e. it has to roll into the
     `shairport_events` bucket like its siblings (shairport_oos /
-    shairport_broken_pipe). Without the EVENT_BUCKET_FIELD mapping the event
-    would be invisible to `_status_locked`'s 30 m verdict."""
+    shairport_broken_pipe)."""
     too_short = (
         "The stream latency (0.300000 seconds) is too short to accommodate an "
         "audio backend latency offset of 0.550000 seconds and a backend buffer "
@@ -128,12 +113,7 @@ def test_offset_too_short_warning_moves_status_verdict_end_to_end() -> None:
     """End-to-end pin of the 'moves the status verdict, not just the event list'
     promise: drive the full journal -> classify -> record -> status path and
     assert the AirPlay-health status becomes 'watch' (the 30 m shairport_events
-    verdict), with the audio path otherwise healthy.
-
-    The warning is a bonded-leader lip-sync event that only occurs *while
-    actively streaming*, so the scenario is mpris=playing with a frame-rate
-    baseline established — the condition under which non-fatal warnings
-    surface as 'watch' (idle reads 'inactive'; see _status_locked)."""
+    verdict), with the audio path otherwise healthy."""
     now = [2000.0]
     frames = [0]
 
@@ -232,9 +212,7 @@ def test_deploy_maintenance_suppresses_events_and_advances_journal_cursor(
 def test_journal_scan_widens_after_no_airplay_session_for_5_minutes() -> None:
     """R21 (#4416): an idle box forks journalctl every JOURNAL_INTERVAL_SEC
     forever. Once no session has been seen for JOURNAL_IDLE_THRESHOLD_SEC,
-    SHAIRPORT's scan cadence widens to JOURNAL_IDLE_INTERVAL_SEC. CAMILLA's
-    scan feeds the short-read storm detector, which fires on any source's
-    audio path (not only AirPlay's), so it stays on the base cadence."""
+    SHAIRPORT's scan cadence widens to JOURNAL_IDLE_INTERVAL_SEC."""
     now = [1000.0]
     shairport_calls: list[float] = []
     camilla_calls: list[float] = []
@@ -594,7 +572,7 @@ def test_boot_warmup_suppresses_transient_audio_path_events() -> None:
     assert snap["status"] == "issue"
 
 
-def test_airplay_connect_grace_suppresses_session_establish(tmp_path) -> None:
+def test_airplay_connect_grace_suppresses_session_establish() -> None:
     now = [5000.0]
     mpris = {"playing": False}
     journal: dict[str, list[str]] = {"shairport-sync": [], "jasper-camilla": []}
@@ -604,8 +582,8 @@ def test_airplay_connect_grace_suppresses_session_establish(tmp_path) -> None:
         calls.append((units, since, until))
         return [(unit, line) for unit in units for line in journal[unit]]
 
-    sampler = _storm_sampler(
-        now, reader=reader, tmp_dir=str(tmp_path),
+    sampler = _playing_sampler(
+        now, reader=reader,
         fanin_probe=lambda: _fanin_status(
             airplay_frames=int(now[0] * 48000),
             airplay_xruns=int(now[0] >= 5036.0) + int(now[0] >= 5076.0),
@@ -629,7 +607,6 @@ def test_airplay_connect_grace_suppresses_session_establish(tmp_path) -> None:
         assert snap["summary_5m"]["fanin_airplay_xruns"] == 0
         assert snap["summary_5m"]["camilla_short_reads"] == count
         assert {event["type"] for event in snap["events"]} == {"camilla_short_read"}
-        assert snap["storm"]["active"] is True
         assert snap["status"] == "watch"
     assert calls == [
         (("shairport-sync",), 5000.0, 5000.0),
@@ -637,8 +614,6 @@ def test_airplay_connect_grace_suppresses_session_establish(tmp_path) -> None:
         (("jasper-camilla",), 5000.0, 5031.0),
         (("jasper-camilla",), 5031.0, 5061.0),
     ]
-    assert snap["storm"]["material_per_min"] == 200.0
-    assert snap["storm"]["samples"] == 3
 
     now[0] += 46.0
     sampler._tick()
@@ -657,45 +632,13 @@ def _material_short_read_lines(count: int, frames: int = 970) -> list[str]:
     ]
 
 
-def _storm_sampler(
-    now, *, reader, tmp_dir,
-    storm_exit_debounce_sec: float = STORM_EXIT_DEBOUNCE_SEC, **kw,
-) -> AirPlayHealthSampler:
+def _playing_sampler(now, *, reader, **kw) -> AirPlayHealthSampler:
     cam = {"rate_adjust": 1.0002, "capture_rate": 48125, "buffer_level": 2040}
-    ctx = {
-        "soc_temp_c": 52.0,
-        "cpu_governor": "ondemand",
-        "cpu_freq_khz": 1_500_000,
-        "sec_since_camilla_restart": 600.0,
-        "sec_since_deploy": 7200.0,
-    }
     kw.setdefault("fanin_probe", lambda: _fanin_status(airplay_frames=240000))
     kw.setdefault("mpris_probe", lambda: {"playing": True})
     kw.setdefault("camilla_probe", lambda: dict(cam))
     kw.setdefault("time_fn", lambda: now[0])
-    rate_storm = CamillaRateStorm(
-        exit_debounce_sec=storm_exit_debounce_sec,
-        trajectory_dir=tmp_dir,
-        context_probe=lambda: dict(ctx),
-    )
-    return _sampler(journal_reader=reader, rate_storm=rate_storm, **kw)
-
-
-def _ring(**overrides) -> dict:
-    ring = {
-        "attached": True,
-        "writer_alive": True,
-        "writer_pid": 1,
-        "occupancy": 1,
-        "empty_reads": 1000,
-        "startup_empty_reads": 0,
-        "epoch_resets": 0,
-        "slot_frames": 256,
-        "n_slots": 8,
-        "detach_reason": "none",
-    }
-    ring.update(overrides)
-    return ring
+    return _sampler(journal_reader=reader, **kw)
 
 
 def test_link_counters_read_iface_and_snmp_fields(tmp_path, monkeypatch) -> None:
@@ -794,15 +737,12 @@ def test_link_probe_counter_deltas_become_per_second_rates() -> None:
     assert link["tcp_in_segs_per_sec"] == 50.0
 
 
-def test_link_baseline_resets_on_ring_epoch_change() -> None:
+def test_link_baseline_resets_when_the_source_leaves_airplay() -> None:
     now = [1000.0]
     statuses = [
-        _fanin_status(selected_input="airplay", airplay_frames=0, ring=_ring()),
-        _fanin_status(selected_input="airplay", airplay_frames=5000, ring=_ring()),
-        _fanin_status(
-            selected_input="airplay", airplay_frames=5000,
-            ring=_ring(epoch_resets=1),
-        ),
+        _fanin_status(selected_input="airplay", airplay_frames=0),
+        _fanin_status(selected_input="airplay", airplay_frames=5000),
+        _fanin_status(selected_input="spotify", airplay_frames=5000),
     ]
     rx_bytes = iter([10000, 15000, 15000])
     sampler = _sampler(
@@ -824,20 +764,3 @@ def test_link_baseline_resets_on_ring_epoch_change() -> None:
     now[0] += 5.0
     sampler._tick()
     assert sampler.snapshot()["current"]["link"]["rx_bytes_per_sec_baseline"] is None
-
-
-def test_receiver_is_none_when_pid_comm_does_not_match_shairport() -> None:
-    # writer_pid can outlive shairport-sync (SIGKILL) and be recycled by an
-    # unrelated process; comm must gate before any counter is trusted.
-    sampler = _sampler(
-        fanin_probe=lambda: _fanin_status(selected_input="airplay", ring=_ring()),
-        receiver_probe=lambda pid: {
-            "pid": pid, "comm": "some-recycled-proc",
-            "state": "S", "majflt": 5, "cpu_ticks": 100,
-        },
-        time_fn=lambda: 1000.0,
-    )
-
-    sampler._tick()
-
-    assert sampler.snapshot()["current"]["link"]["receiver"] is None

@@ -1,7 +1,7 @@
 # JTS roadmap
 
 JTS is a working smart speaker. This roadmap lists only active direction.
-Shipped work belongs in [docs/changelog.md](docs/changelog.md). Implementation history
+Implementation history
 belongs in Git, issues, pull requests, and
 [decision records](docs/adr/).
 
@@ -15,7 +15,7 @@ belongs in Git, issues, pull requests, and
 - Run the full operator flow on hardware: establish the measurement level,
   capture the position set, inspect the banked evidence, apply an accepted
   change explicitly, and verify the result. The current procedure is in the
-  [tuning operator runbook](docs/tuning-operator-runbook.md).
+  [tuning Skill](jasper/skills/jts-tuning/SKILL.md).
 - Fix only gaps shown by that run. Keep the captured bundle as evidence and
   keep the hardware constraints and measurement semantics unchanged.
 
@@ -28,7 +28,6 @@ belongs in Git, issues, pull requests, and
 - Continue bass-extension commissioning only after the resumed plan's limiter
   evidence and hardware gates are satisfied. See
   [ADR-0257](docs/adr/0257-bass-extension-resumes-rebased-on-wired-capture-and-validated-in-room-below-the-ceiling.md).
-- Improve wake-word performance with measured corpus work and a custom model.
 
 ## Later
 

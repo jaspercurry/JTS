@@ -5,7 +5,7 @@
 // Renders hostile conversation history through the real chat views.js and
 // reports every way the hostile text escaped text nodes. Transcripts can
 // carry outside text (the Gmail tool feeds email bodies to the model; see
-// jasper/tools/gmail.py), and the chat page also carries the control token.
+// jasper/tools/gmail.py).
 //
 // Usage: node chat_views_xss_test.mjs <views.js>
 

@@ -68,7 +68,7 @@ impl OutputdState {
             "eagain_count",
             self.content_eagain_count.load(Ordering::Relaxed),
         );
-        // Ring B honesty contract (latency/ring-proto-shm): under the shm_ring
+        // Ring B honesty contract: under the shm_ring
         // content source, outputd reads the post-DSP program from an n-slot SHM
         // ping-pong ring, NOT an ALSA capture PCM — so `content.buffer_frames`
         // above is a synthetic period-sized stand-in (neither sink opens a content
@@ -104,9 +104,9 @@ impl OutputdState {
     }
 
     pub(super) fn shm_ring_json(&self, buf: &mut String) {
-        // PROTOTYPE (latency/ring-proto-shm): SHM ping-pong ring reader health.
-        // enabled:false with no further fields when unconfigured (default-off,
-        // zero noise), full metrics when the flag armed it. `occupancy` is the
+        // SHM ping-pong ring reader health. enabled:false with no further
+        // fields when the shm ring is not the content source, full metrics
+        // when it is. `occupancy` is the
         // live W-R depth; empty_reads split startup vs steady like the local
         // pipe; writer_alive/pid/heartbeat_age surface the cross-process writer.
         buf.push_str(r#""shm_ring":{"#);
@@ -249,6 +249,33 @@ impl OutputdState {
         buf.push(',');
     }
 
+    /// How many updates each real-time thread skipped because a non-real-time
+    /// thread held the lock it `try_lock`s. Each skip costs one STATUS
+    /// observation, never audio.
+    pub(super) fn rt_lock_skips_json(&self, buf: &mut String) {
+        buf.push_str(r#""rt_lock_skips":{"#);
+        push_kv_u64(
+            buf,
+            "chip_ref_writes",
+            self.chip_ref_writes_lock_skips.load(Ordering::Relaxed),
+        );
+        buf.push(',');
+        push_kv_u64(
+            buf,
+            "sro_estimator",
+            self.sro_estimator_lock_skips.load(Ordering::Relaxed),
+        );
+        buf.push(',');
+        push_kv_u64(
+            buf,
+            "tts_loudness",
+            self.tts
+                .get()
+                .map_or(0, |(_, m)| m.loudness.publish_skips()),
+        );
+        buf.push_str("},");
+    }
+
     pub(super) fn tts_json(&self, buf: &mut String) {
         // Bonded-member TTS lane — daemon truth for /state +
         // doctor. enabled:false when the lane is off (solo: fanin owns
@@ -299,10 +326,7 @@ impl OutputdState {
                 // through the shared writer so the two /state shapes cannot
                 // drift (pinned by ASSISTANT_LOUDNESS_STATUS_KEYS on both).
                 buf.push_str(r#""assistant_loudness":"#);
-                jasper_tts_protocol::loudness::render_assistant_loudness(
-                    buf,
-                    &m.loudness_snapshot(),
-                );
+                jasper_tts_protocol::loudness::render_assistant_loudness(buf, &m.loudness.read());
             }
             None => {
                 push_kv_bool(buf, "enabled", false);
@@ -337,13 +361,11 @@ impl OutputdState {
 
     pub(super) fn watchdog_json(&self, buf: &mut String, uptime_ms: u64) {
         buf.push_str(r#""watchdog":{"#);
-        let last_progress_ms = self.last_progress_ms.load(Ordering::Relaxed);
-        let age_ms = uptime_ms.saturating_sub(last_progress_ms);
-        push_kv_u64(
-            buf,
-            "pings_sent",
-            self.watchdog_pings_sent.load(Ordering::Relaxed),
-        );
+        let heartbeat = &self.heartbeat;
+        let age_ms = uptime_ms.saturating_sub(heartbeat.last_progress_ms());
+        push_kv_u64(buf, "pings_sent", heartbeat.pings_sent());
+        buf.push(',');
+        push_kv_u64(buf, "pings_skipped", heartbeat.pings_skipped());
         buf.push(',');
         push_kv_u64(buf, "last_progress_age_ms", age_ms);
         buf.push('}');
@@ -773,7 +795,7 @@ impl OutputdState {
         push_kv_u64(
             buf,
             "speaker_reference_channels",
-            crate::types::CHANNELS as u64,
+            jasper_pcm::CHANNELS as u64,
         );
         buf.push(',');
         push_kv_str_opt(buf, "chip_ref_pcm", self.chip_ref_pcm.as_deref());
@@ -861,11 +883,6 @@ impl OutputdState {
         push_kv_str(buf, "verdict", verdict);
         buf.push(',');
         push_kv_str(buf, "verdict_reason", &verdict_reason);
-        buf.push(',');
-        // Observe-only label: the chip-ref writer was armed purely to MEASURE
-        // drift on the DAC playout clock vs nominal (not chip-AEC). Pure
-        // self-description; no audio path reads it.
-        push_kv_bool(buf, "observe", self.chip_ref_observe);
         buf.push(',');
         buf.push_str(r#""latency":{"#);
         push_kv_f64_opt(buf, "dac_presentation_ms", dac_presentation_ms, 3);

@@ -2,21 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Citi Bike transit provider — keyless, GBFS-backed.
+"""Citi Bike transit provider (keyless GBFS): the wizard's nearest-stations adapter.
 
-Implements `TransitProvider` for the wizard at `/assistant/transit/`. The
-GBFS fetcher and runtime client live in `jasper.transit.citibike`; this
-module is the thin wizard adapter that uses the same fetcher to
-present "nearest stations" with a live snapshot of capacity.
-
-Coverage spans NYC (5 boroughs) + Jersey City + Hoboken — one
-network across all three under Lyft's operation. Other GBFS systems
-Lyft also runs (Capital Bikeshare DC, BIXI Montreal, BAY Wheels SF)
-are intentionally NOT collapsed into a single mega-provider: each
-deserves its own bbox, its own provider module, its own wizard card
-so users in those cities get an integration that names their system
-specifically. Adding one means a new module here + a `CityPack` entry in
-`jasper.transit.CITY_PACKS` (the flat `REGISTRY` derives from the packs).
+One network covers NYC, Jersey City and Hoboken. Other GBFS systems from the
+same operator each get their own provider module, not a parameter
+(ADR-0167).
 """
 from __future__ import annotations
 
@@ -25,7 +15,7 @@ from collections.abc import Mapping
 
 from jasper.platform.env_load import parse_bool_value
 from .. import citibike
-from ..base import BoundingBox, Stop, haversine_miles
+from ..base import BoundingBox, ProviderKind, Stop, haversine_miles
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +34,7 @@ CITIBIKE_BBOX = BoundingBox(
 class _CitiBike:
     id = "citibike"
     label = "Citi Bike"
-    kind = "bike"
+    kind: ProviderKind = "bike"
     help_url = "https://citibikenyc.com/system-data"
     bbox = CITIBIKE_BBOX
     env_keys = (
@@ -126,11 +116,6 @@ class _CitiBike:
             env.get("JASPER_CITIBIKE_EBIKE_ONLY"),
         ) is True
         return citibike.CitiBikeClient(saved_stations=stations, ebike_only=ebike_only)
-
-    def make_tools(self, client: object):
-        from ...tools.citibike import make_citibike_tools  # lazy: cycle via transit/__init__ imports this provider
-
-        return make_citibike_tools(client)
 
 
 PROVIDER = _CitiBike()

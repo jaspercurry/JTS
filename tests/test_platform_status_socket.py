@@ -2,13 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the shared STATUS-socket reader.
-
-Exercises `jasper.platform.status_socket` against a tiny in-process
-Unix-socket server that speaks the same `STATUS\\n` → JSON protocol the fan-in
-and outputd control sockets do, so both consumers (the artifact writer and the
-harness) share one verified mechanic.
-"""
 from __future__ import annotations
 
 import json
@@ -20,9 +13,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from jasper.audio_control import audio_validation_probes
-from jasper.cli import system_soak
-from jasper.control import audio_health_sampler
 from jasper.fanin.status import read_fanin_status
 from jasper.platform import status_socket
 from tests._socket_paths import short_socket_path_fixture as _short_sock_path_fixture
@@ -32,8 +22,6 @@ _IMPORTED_FIXTURES = (_short_sock_path_fixture,)
 
 
 def _serve_once(sock_path: str, reply: bytes, *, expect_request: bytes = b"STATUS\n") -> threading.Thread:
-    """Accept one connection on `sock_path`, read the request, send `reply`."""
-
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(sock_path)
     server.listen(1)
@@ -93,14 +81,31 @@ def test_read_status_socket_or_none_returns_object(short_sock_path):
     assert result == payload
 
 
-def test_read_status_socket_or_none_fails_soft_when_absent(tmp_path, caplog):
-    with caplog.at_level("DEBUG"):
-        result = status_socket.read_status_socket_or_none(
-            str(tmp_path / "nope.sock"), timeout=1.0, event="test.socket_unavailable"
+@pytest.mark.parametrize(
+    "case", ["good", "missing", "refused", "timeout", "empty", "bad_json", "not_object"],
+)
+def test_read_outputd_status_returns_the_reply_or_none(monkeypatch, short_sock_path, caplog, case):
+    if case == "refused":
+        unbound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        unbound.bind(short_sock_path)
+        unbound.close()
+    elif case != "missing":
+        fake = FakeStatusSocket(
+            payload={"good": b'{"backend":"alsa"}', "bad_json": b"x", "not_object": b"[]"}.get(case, b""),
+            recv_error=TimeoutError() if case == "timeout" else None,
         )
+        monkeypatch.setattr(socket, "socket", lambda *a, **kw: fake)
 
-    assert result is None
-    assert any(rec.jasper_event == "test.socket_unavailable" for rec in caplog.records)
+    with caplog.at_level("DEBUG"):
+        result = status_socket.read_outputd_status(short_sock_path)
+
+    events = [getattr(rec, "jasper_event", None) for rec in caplog.records]
+    if case == "good":
+        assert result == {"backend": "alsa"}
+        assert events == []
+    else:
+        assert result is None
+        assert events == ["status_socket.unavailable"]
 
 
 def test_canonical_socket_paths_match_daemon_conventions():
@@ -219,18 +224,7 @@ _DRIBBLE_TIMEOUT_SEC = 0.3
 _DRIBBLE_WALL_SLACK_SEC = 2.0
 
 
-def _call_audio_validation(sock_path: Path) -> dict | None:
-    return audio_validation_probes.query_outputd_status(sock_path, timeout=_DRIBBLE_TIMEOUT_SEC)
-
-
 def _run_on_daemon_thread(call, sock_path: Path, *, join_timeout: float):
-    """Run `call(sock_path)` on a daemon thread; return (finished, result).
-
-    A daemon thread rather than a bounded executor: if `call` never returns
-    (the regression this test exists to catch), joining with a timeout lets
-    THIS test fail promptly instead of hanging the whole suite, and the
-    daemon flag means the leaked thread cannot block interpreter exit.
-    """
     box: list[object] = []
     thread = threading.Thread(target=lambda: box.append(call(sock_path)), daemon=True)
     thread.start()
@@ -243,15 +237,11 @@ def _run_on_daemon_thread(call, sock_path: Path, *, join_timeout: float):
 @pytest.mark.parametrize(
     "label, call",
     [
-        ("audio_validation_probes.query_outputd_status", _call_audio_validation),
+        ("status_socket.read_outputd_status", lambda path: status_socket.read_outputd_status(
+            str(path), timeout=_DRIBBLE_TIMEOUT_SEC,
+        )),
         ("fanin.read_fanin_status", lambda path: read_fanin_status(
             str(path), timeout_sec=_DRIBBLE_TIMEOUT_SEC,
-        )),
-        ("audio_health_sampler._read_local_status", lambda path: audio_health_sampler._read_local_status(
-            str(path), timeout_sec=_DRIBBLE_TIMEOUT_SEC,
-        )),
-        ("system_soak._status_socket", lambda path: system_soak._status_socket(
-            str(path), timeout=_DRIBBLE_TIMEOUT_SEC,
         )),
     ],
 )
@@ -270,22 +260,18 @@ def test_converged_caller_bounds_a_dribbling_status_server(label, call):
     assert result is None, f"{label} should fall through to None, not a partial reply"
 
 
-@pytest.mark.parametrize("consumer", [
-    read_fanin_status, audio_health_sampler._read_local_status, system_soak._status_socket,
-])
 @pytest.mark.parametrize("body, expected", [(b"{}", {}), (b"{} ", None), (b"[]", None), (b"x", None)])
-def test_converged_consumers_keep_limits_and_failure_policy(monkeypatch, consumer, body, expected):
+def test_fanin_reader_keeps_limits_and_failure_policy(monkeypatch, body, expected):
     fake = FakeStatusSocket(chunks=[body[:1], body[1:], b""])
     monkeypatch.setattr(socket, "socket", lambda *a, **kw: fake)
 
-    assert consumer("/run/test.sock", max_bytes=2) == expected
+    assert read_fanin_status("/run/test.sock", max_bytes=2) == expected
     assert fake.closed is True
 
 
 @pytest.mark.parametrize("consumer, cap", [
     (read_fanin_status, 64 * 1024),
-    (audio_health_sampler._read_local_status, 1024 * 1024),
-    (system_soak._status_socket, 64 * 1024),
+    (status_socket.read_outputd_status, 1024 * 1024),
     (status_socket.read_status_socket, 1024 * 1024),
 ])
 @pytest.mark.parametrize("extra_bytes", [0, 1])
@@ -300,3 +286,37 @@ def test_status_consumers_keep_default_caps(monkeypatch, consumer, cap, extra_by
     else:
         assert consumer("/run/test.sock") == (None if extra_bytes else {})
     assert fake.closed is True
+
+
+@pytest.mark.parametrize(
+    "status,daemon,state,age_ms",
+    [
+        ({"watchdog": {"last_progress_age_ms": 5000}}, "fanin", "fresh", 5000),
+        ({"watchdog": {"last_progress_age_ms": 5001}}, "fanin", "stale", 5001),
+        ({"watchdog": {"last_progress_age_ms": 3000}}, "outputd", "fresh", 3000),
+        ({"watchdog": {"last_progress_age_ms": 3001}}, "outputd", "stale", 3001),
+        ({"watchdog": {"last_progress_age_ms": -1}}, "outputd", "unreported", None),
+        ({"watchdog": {"last_progress_age_ms": True}}, "fanin", "unreported", None),
+        ({"watchdog": {}}, "fanin", "unreported", None),
+        ({"watchdog": "x"}, "outputd", "unreported", None),
+        ({}, "outputd", "unreported", None),
+    ],
+)
+def test_work_loop_progress_judges_age_against_the_daemon_ceiling(
+    status, daemon, state, age_ms,
+) -> None:
+    progress = status_socket.work_loop_progress(status, daemon)
+    assert (progress.state, progress.age_ms) == (state, age_ms)
+
+
+@pytest.mark.parametrize(
+    "status,state",
+    [
+        ({"backend": "alsa"}, "alsa"),
+        ({"backend": "fake"}, "other"),
+        ({"backend": ""}, "other"),
+        ({}, "unreported"),
+    ],
+)
+def test_outputd_backend_only_alsa_reaches_a_dac(status, state) -> None:
+    assert status_socket.outputd_backend(status).state == state

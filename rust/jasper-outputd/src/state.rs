@@ -21,14 +21,15 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 
 use crate::aec_clock::SroEstimator;
-use crate::alsa_backend::{CompositeStatus, IoCounters, NegotiatedPcm};
+use crate::alsa_backend::composite::CompositeStatus;
+use crate::alsa_backend::{IoCounters, NegotiatedPcm};
 use crate::config::Config;
 use crate::dac_content::DacContentMetrics;
 use crate::tts::TtsMetrics;
 use crate::types::SampleFormat;
 use jasper_daemon::json::{json_string, push_kv_f64, push_kv_str, NEVER_MS};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
-use jasper_daemon::DaemonHooks;
+use jasper_daemon::Heartbeat;
 use jasper_ring::RingMetrics;
 use std::sync::OnceLock;
 
@@ -142,8 +143,8 @@ pub struct OutputdState {
     backend: String,
     sink_mode: String,
     /// The scheduler policy the KERNEL gave this process, latched once at
-    /// startup (`main::sched_policy_name`). The unit asks for
-    /// `CPUSchedulingPolicy=fifo`; a daemon that silently landed on `other`
+    /// startup (`jasper_daemon::sched_policy_name`). The unit asks for
+    /// `CPUSchedulingPolicy=fifo`; a daemon that silently landed on `SCHED_OTHER`
     /// has a jitter budget nobody is holding it to.
     sched_policy: OnceLock<String>,
     /// The DECLARED wire of the post-DSP content hop — the RING's wire, which
@@ -213,10 +214,9 @@ pub struct OutputdState {
     // ring's own health lives in the `shm_ring` block below and the return
     // lane's in `dac_content`.
     content_bridge_mode: String,
-    // PROTOTYPE (latency/ring-proto-shm): SHM ping-pong ring reader health.
-    // `shm_ring_path` is Some iff JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring; the
-    // block is enabled:false with no further fields otherwise (default-off,
-    // zero noise). Counters mirror jasper_ring::RingMetrics.
+    // SHM ping-pong ring reader health. `shm_ring_path` is Some iff the
+    // content source is the shm ring; the block is enabled:false with no
+    // further fields otherwise. Counters mirror jasper_ring::RingMetrics.
     shm_ring_path: Option<String>,
     shm_ring_slots: AtomicU64,
     shm_ring_slot_frames: AtomicU64,
@@ -287,32 +287,19 @@ pub struct OutputdState {
     chip_ref_last_enqueued_reference_sequence: AtomicU64,
     chip_ref_last_written_reference_sequence: AtomicU64,
     // The writer's own recent per-write observations (see
-    // `CHIP_REF_RECENT_WRITES`). Mutex on the same grounds as `sro_estimator`
-    // below: a small fixed struct with one writer (the chip-ref writer thread)
-    // and one reader (the state server), so the lock is uncontended and neither
-    // side allocates while holding it.
-    //
-    // It is NOT the same duty cycle, and that is the part worth stating: the
-    // SRO estimator is fed at ~1 Hz (decimated), this is pushed once per
-    // completed write — 47 Hz at a 1024-frame mix period, 375 Hz at 128, i.e.
-    // 50-375x more often. What keeps that fine is that the critical section is
-    // a 32-byte store into a fixed array with no allocation and no syscall,
-    // and the only contender is a /state read a couple of times a second which
-    // copies out and releases before it formats anything.
+    // `CHIP_REF_RECENT_WRITES`), pushed once per completed write (47 Hz at a
+    // 1024-frame mix period, 375 Hz at 128). The chip-ref writer is a
+    // real-time thread and the state server is not, so the writer only ever
+    // `try_lock`s it and this and `sro_estimator` count what it skipped.
     chip_ref_writes: Mutex<ChipRefWriteRing>,
-    // Observe-only label (chip-AEC Layer 0): true when the reconciler armed
-    // the chip-ref writer purely to MEASURE drift on the DAC playout clock (vs nominal)
-    // (not for production chip-AEC). Set once at construction from config;
-    // changes no behavior — surfaced in the aec_clock block so /state can
-    // self-describe why the chip-ref writer is running.
-    chip_ref_observe: bool,
+    chip_ref_writes_lock_skips: AtomicU64,
     // Passive SRO (sample-rate-offset) drift estimator (chip-AEC Layer 0).
     // Ticked from `mark_chip_ref_write` — i.e. wherever the chip-ref delay is
     // already sampled — reading the already-stored DAC counters. Observe-only:
     // it never warps audio. Mutex (not atomics) because the estimate is a
-    // small struct with a ring buffer; the chip-ref writer is the only writer
-    // and the state server the only reader, so contention is negligible.
+    // small struct with a ring buffer.
     sro_estimator: Mutex<SroEstimator>,
+    sro_estimator_lock_skips: AtomicU64,
     // Last cumulative `chip_ref_frames_written` fed to the SRO estimator.
     // Decimates the ~50 Hz `mark_chip_ref_write` ticks down to ~1 Hz (the rate
     // the estimator's slope window is tuned for).
@@ -333,8 +320,8 @@ pub struct OutputdState {
     total_clipped_samples: AtomicU64,
     last_period_clipped_samples: AtomicU64,
     reference_sequence: AtomicU64,
-    last_progress_ms: AtomicU64,
-    watchdog_pings_sent: AtomicU64,
+    /// Shares `started_at` as its epoch, so progress is in uptime terms.
+    heartbeat: Arc<Heartbeat>,
     // Bonded-member TTS lane. Set once at startup when the
     // socket env is configured; the state server may briefly read
     // enabled:false before run_alsa sets it — harmless.
@@ -382,8 +369,9 @@ impl OutputdState {
     }
 
     pub fn new(config: &Config) -> Self {
+        let started_at = Instant::now();
         Self {
-            started_at: Instant::now(),
+            started_at,
             backend: config.backend.as_str().to_string(),
             sink_mode: config.sink_mode.as_str().to_string(),
             sched_policy: OnceLock::new(),
@@ -420,7 +408,6 @@ impl OutputdState {
             content_buffer_frames: AtomicU64::new(config.period_frames as u64),
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
             content_bridge_mode: config.content_bridge_mode.as_str().to_string(),
-            // PROTOTYPE SHM ring reader health.
             shm_ring_path: config.shm_ring.clone(),
             shm_ring_slots: AtomicU64::new(
                 config
@@ -480,8 +467,9 @@ impl OutputdState {
             chip_ref_last_enqueued_reference_sequence: AtomicU64::new(OPTIONAL_U64_NONE),
             chip_ref_last_written_reference_sequence: AtomicU64::new(OPTIONAL_U64_NONE),
             chip_ref_writes: Mutex::new(ChipRefWriteRing::new()),
-            chip_ref_observe: config.chip_ref_observe,
+            chip_ref_writes_lock_skips: AtomicU64::new(0),
             sro_estimator: Mutex::new(SroEstimator::new()),
+            sro_estimator_lock_skips: AtomicU64::new(0),
             sro_last_fed_chip_ref_frames: AtomicU64::new(0),
             content_frames_read: AtomicU64::new(0),
             content_empty_period_count: AtomicU64::new(0),
@@ -495,8 +483,7 @@ impl OutputdState {
             total_clipped_samples: AtomicU64::new(0),
             last_period_clipped_samples: AtomicU64::new(0),
             reference_sequence: AtomicU64::new(0),
-            last_progress_ms: AtomicU64::new(0),
-            watchdog_pings_sent: AtomicU64::new(0),
+            heartbeat: Arc::new(Heartbeat::starting_at("outputd", started_at)),
             tts: OnceLock::new(),
         }
     }
@@ -576,7 +563,8 @@ impl OutputdState {
             .store(clipped_samples as u64, Ordering::Relaxed);
         self.total_clipped_samples
             .fetch_add(clipped_samples as u64, Ordering::Relaxed);
-        self.last_progress_ms.store(uptime_ms, Ordering::Relaxed);
+        self.heartbeat
+            .record_progress_at(Duration::from_millis(uptime_ms));
     }
 
     /// Publish the live content source's zero-fill run (see
@@ -588,8 +576,9 @@ impl OutputdState {
         self.content_deaf.store(deaf, Ordering::Relaxed);
     }
 
-    pub fn mark_watchdog_ping(&self) {
-        self.watchdog_pings_sent.fetch_add(1, Ordering::Relaxed);
+    /// The watchdog every period path feeds through [`Self::mark_period`].
+    pub fn heartbeat(&self) -> &Arc<Heartbeat> {
+        &self.heartbeat
     }
 
     pub fn mark_dual_apple_status(&self, status: &CompositeStatus) {
@@ -730,14 +719,19 @@ impl OutputdState {
                 // of per-write readings on a box whose writer runs at 47-375 Hz
                 // (see `CHIP_REF_RECENT_WRITES`). Only writes that produced a
                 // delay reading are recorded — a write without one carries no
-                // observation. Uncontended lock, fixed array, no allocation.
-                if let Ok(mut ring) = self.chip_ref_writes.lock() {
-                    ring.push(ChipRefObservation {
+                // observation. A /state read holding the ring costs this one
+                // observation, never a wait.
+                match self.chip_ref_writes.try_lock() {
+                    Ok(mut ring) => ring.push(ChipRefObservation {
                         uptime_ms,
                         delay_frames,
                         frames_written: self.chip_ref_frames_written.load(Ordering::Relaxed),
                         reference_sequence,
-                    });
+                    }),
+                    Err(_) => {
+                        self.chip_ref_writes_lock_skips
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 // Tick the passive SRO estimator here — the chip-ref delay is
                 // freshly sampled. Read the already-stored DAC counters; this
@@ -764,19 +758,27 @@ impl OutputdState {
                     // needs no compare-and-swap. (Single-DAC today; a future
                     // multi-clock-domain composite sink would need a per-child
                     // estimator + tick path, not one shared estimator.)
+                    // A /state read holding the estimator defers the sample to
+                    // the next write: `sro_last_fed` only advances on a feed.
                     let interval = u64::from(chip_ref_rate.max(1));
                     let last_fed = self.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed);
                     if chip_ref_written.saturating_sub(last_fed) >= interval {
-                        self.sro_last_fed_chip_ref_frames
-                            .store(chip_ref_written, Ordering::Relaxed);
-                        if let Ok(mut est) = self.sro_estimator.lock() {
-                            est.update(
-                                dac_written,
-                                dac_delay,
-                                chip_ref_written,
-                                delay_frames,
-                                chip_ref_rate,
-                            );
+                        match self.sro_estimator.try_lock() {
+                            Ok(mut est) => {
+                                self.sro_last_fed_chip_ref_frames
+                                    .store(chip_ref_written, Ordering::Relaxed);
+                                est.update(
+                                    dac_written,
+                                    dac_delay,
+                                    chip_ref_written,
+                                    delay_frames,
+                                    chip_ref_rate,
+                                );
+                            }
+                            Err(_) => {
+                                self.sro_estimator_lock_skips
+                                    .fetch_add(1, Ordering::Relaxed);
+                            }
                         }
                     }
                 }
@@ -807,7 +809,7 @@ impl OutputdState {
             .store(metrics.fifo_periods, Ordering::Relaxed);
     }
 
-    /// PROTOTYPE (latency/ring-proto-shm): publish the SHM ring reader's
+    /// Publish the SHM ring reader's
     /// per-period metrics for `/state.shm_ring`. No-op cost when the ring is
     /// unconfigured (the caller only calls this in the ShmRing arm).
     pub fn mark_shm_ring(&self, metrics: RingMetrics) {
@@ -875,6 +877,7 @@ impl OutputdState {
         buf.push(',');
         push_kv_str(&mut buf, "sched_policy", self.sched_policy());
         buf.push(',');
+        self.rt_lock_skips_json(&mut buf);
 
         self.content_json(&mut buf);
         self.content_bridge_json(&mut buf);
@@ -908,17 +911,13 @@ pub struct StateServer {
 }
 
 impl StateServer {
-    pub fn bind(
-        socket_path: PathBuf,
-        state: Arc<OutputdState>,
-        hooks: DaemonHooks,
-    ) -> Result<Self> {
+    pub fn bind(socket_path: PathBuf, state: Arc<OutputdState>) -> Result<Self> {
         if let Some(parent) = socket_path.parent() {
             std::fs::create_dir_all(parent).with_context(|| {
                 format!("creating outputd state socket parent {}", parent.display())
             })?;
         }
-        let transport = UdsCommandServer::bind(socket_path.clone(), hooks, COMMAND_LIMITS)
+        let transport = UdsCommandServer::bind(socket_path.clone(), "outputd", COMMAND_LIMITS)
             .with_context(|| format!("binding outputd STATUS socket {}", socket_path.display()))?;
         Ok(Self { transport, state })
     }
@@ -998,7 +997,6 @@ fn rate_per_hour(count: u64, uptime_ms: u64) -> f64 {
 pub(crate) mod tests {
     use super::*;
     use crate::config::{BackendMode, Config, ContentBridgeMode, SinkMode};
-    use jasper_tts_protocol::flush::DEFAULT_MAX_PENDING_FRAMES;
 
     pub(crate) fn test_config() -> Config {
         Config {
@@ -1020,19 +1018,15 @@ pub(crate) mod tests {
             shm_ring: None,
             chip_ref_pcm: None,
             chip_ref_sample_rate: 16_000,
-            chip_ref_period_frames: 320,
-            chip_ref_buffer_frames: 4096,
-            chip_ref_observe: false,
-            chip_ref_tee_path: None,
+            chip_ref_period_frames: crate::config::CHIP_REF_PERIOD_FRAMES,
+            chip_ref_buffer_frames: crate::config::CHIP_REF_BUFFER_FRAMES,
             reference_udp_target: None,
             control_socket_path: None,
             dac_content_ring: None,
             dac_content_channel: crate::dac_content::ChannelPick::Stereo,
             dac_content_trim_db: 0.0,
             tts_socket_path: None,
-            tts_max_pending_frames: DEFAULT_MAX_PENDING_FRAMES,
             tts_program_duck_db: -25.0,
-            assistant_loudness: Default::default(),
             active_lane: false,
             ring_active_endpoint: false,
         }
@@ -1051,22 +1045,13 @@ pub(crate) mod tests {
         }
     }
 
-    const TEST_HOOKS: DaemonHooks = DaemonHooks {
-        event_prefix: "outputd",
-        writer_stack_bytes: 0,
-        info: |_| {},
-        warn: |_| {},
-        error: |_| {},
-    };
-
     fn test_state_server(state: Arc<OutputdState>) -> StateServer {
         static NEXT_SOCKET_ID: AtomicU64 = AtomicU64::new(0);
 
         let id = NEXT_SOCKET_ID.fetch_add(1, Ordering::Relaxed);
         // Keep the AF_UNIX path short on macOS (sun_path is only 104 bytes).
         let path = PathBuf::from(format!("/tmp/jts-outputd-{}-{id}.sock", std::process::id()));
-        let server =
-            StateServer::bind(path.clone(), state, TEST_HOOKS).expect("bind test state server");
+        let server = StateServer::bind(path.clone(), state).expect("bind test state server");
         // handle_connection only needs the state; unlink the otherwise-unused
         // listener path immediately so a test panic cannot leave filesystem
         // residue behind. The bound listener remains valid until server drops.
@@ -1145,13 +1130,12 @@ pub(crate) mod tests {
                 shm_ring: Some("/dev/shm/jts-ring/active-content.ring".to_string()),
                 chip_ref_pcm: Some("hw:CARD=Array,DEV=0".to_string()),
                 reference_udp_target: Some("127.0.0.1:18200".to_string()),
-                chip_ref_observe: true,
                 ..dual_test_config()
             },
         ] {
             let state = OutputdState::new(&cfg);
             capture(&state);
-            state.latch_sched_policy("fifo".to_string());
+            state.latch_sched_policy("SCHED_FIFO".to_string());
             state.set_dac_format(SampleFormat::S24_3Le);
             state.set_dac_channels(4);
             state.mark_period(
@@ -1167,7 +1151,6 @@ pub(crate) mod tests {
                 17,
             );
             state.mark_content_fill(19, true);
-            state.mark_watchdog_ping();
             state.mark_dac_delay(257);
             state.mark_shm_ring_wire(SampleFormat::S32Le, 4);
             state.mark_shm_ring(RingMetrics {
@@ -1224,13 +1207,15 @@ pub(crate) mod tests {
             });
             for timestamp in [
                 &state.last_dac_xrun_ms,
-                &state.last_progress_ms,
                 &state.dac_snd_pcm_delay_sample_ms,
                 &state.chip_ref_snd_pcm_delay_sample_ms,
                 &state.chip_ref_last_write_ms,
             ] {
                 timestamp.store(119_000, Ordering::Relaxed);
             }
+            state
+                .heartbeat()
+                .record_progress_at(Duration::from_millis(119_000));
             {
                 let mut ring = state.chip_ref_writes.lock().unwrap();
                 for entry in &mut ring.entries {
@@ -1253,7 +1238,56 @@ pub(crate) mod tests {
             capture(&state);
         }
         assert!(expected.next().is_none());
-        assert_eq!(hash, 17_509_113_329_446_784_856);
+        assert_eq!(hash, 5_156_831_294_688_869_413);
+    }
+
+    /// The scripted snapshots above, pinned byte for byte, are the shapes the
+    /// committed contract the Python STATUS readers check against is derived from.
+    #[test]
+    fn status_contract_is_committed() {
+        let derived = jasper_daemon::json::status_contract(
+            include_str!("../../../tests/fixtures/outputd-snapshots.jsonl").lines(),
+        )
+        .unwrap();
+        assert_eq!(derived, include_str!("../status-contract.json"));
+    }
+
+    /// The real-time chip-ref writer never waits on a lock a /state read holds:
+    /// it skips that update, counts it, and the next write feeds the estimator.
+    #[test]
+    fn a_held_status_lock_costs_the_chip_ref_writer_a_counted_skip_not_a_wait() {
+        let state = OutputdState::new(&test_config());
+        state.mark_dac_delay(257);
+        let write = ChipRefWrite {
+            frames_written: 16_000,
+            delay_frames: Some(83),
+            reference_sequence: 1,
+            underruns: 0,
+            xruns: 0,
+            recoveries: 0,
+            write_failed: false,
+        };
+        {
+            let _ring = state.chip_ref_writes.lock().unwrap();
+            let _estimator = state.sro_estimator.lock().unwrap();
+            state.mark_chip_ref_write(write);
+        }
+        let skips = parse_snapshot_json(&state.snapshot_json())["rt_lock_skips"].clone();
+        assert_eq!(skips["chip_ref_writes"], 1);
+        assert_eq!(skips["sro_estimator"], 1);
+        assert_eq!(
+            state.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed),
+            0
+        );
+
+        state.mark_chip_ref_write(ChipRefWrite {
+            frames_written: 1,
+            ..write
+        });
+        assert_eq!(
+            state.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed),
+            16_001
+        );
     }
 
     #[test]
@@ -1340,8 +1374,8 @@ pub(crate) mod tests {
             r#""chip_ref_transform":"stereo_mean_boxcar_decimate_dual_mono_v1""#,
             r#""chip_ref_pcm":null"#,
             r#""chip_ref_sample_rate":16000"#,
-            r#""chip_ref_period_frames":320"#,
-            r#""chip_ref_buffer_frames":4096"#,
+            r#""chip_ref_period_frames":128"#,
+            r#""chip_ref_buffer_frames":256"#,
             r#""chip_ref_writer":{"desired":false,"enabled":false,"active":false,"status":"disabled""#,
             r#""queue_depth_periods":0"#,
             r#""queued_frames":0"#,
@@ -1386,30 +1420,6 @@ pub(crate) mod tests {
         assert_eq!(deaf["reference_outputs"]["udp_dropped_count"], 1);
     }
 
-    /// Every JSON key the STATUS payload exposes, at any nesting depth.
-    fn snapshot_key_names(state: &OutputdState) -> std::collections::BTreeSet<String> {
-        fn walk(value: &serde_json::Value, names: &mut std::collections::BTreeSet<String>) {
-            match value {
-                serde_json::Value::Object(fields) => {
-                    for (name, child) in fields {
-                        names.insert(name.clone());
-                        walk(child, names);
-                    }
-                }
-                serde_json::Value::Array(items) => {
-                    for item in items {
-                        walk(item, names);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let mut names = std::collections::BTreeSet::new();
-        walk(&parse_snapshot_json(&state.snapshot_json()), &mut names);
-        names
-    }
-
     #[test]
     fn sched_policy_is_unknown_until_main_latches_the_kernels_answer() {
         let state = OutputdState::new(&test_config());
@@ -1419,111 +1429,14 @@ pub(crate) mod tests {
                 .contains(r#""sched_policy":"unknown""#),
             "an unlatched daemon must not claim a policy"
         );
-        state.latch_sched_policy("fifo".to_string());
-        state.latch_sched_policy("other".to_string());
+        state.latch_sched_policy("SCHED_FIFO".to_string());
+        state.latch_sched_policy("SCHED_OTHER".to_string());
         assert!(
-            state.snapshot_json().contains(r#""sched_policy":"fifo""#),
+            state
+                .snapshot_json()
+                .contains(r#""sched_policy":"SCHED_FIFO""#),
             "the first latch is the process's answer"
         );
-    }
-
-    #[test]
-    fn snapshot_json_emits_every_key_the_python_status_consumers_read() {
-        // jasper/runtime/audio_validation.py, jasper/cli/doctor/audio_runtime_outputd.py,
-        // jasper/control/state_aggregate.py (/state) and
-        // jasper/control/audio_health.py (the Audio view) read STATUS through
-        // fail-soft `.get()` chains, so a renamed key never throws — it degrades
-        // to null and quietly blanks a check. Names only: WHERE each key sits is
-        // pinned on the Python side, by
-        // `test_python_status_reads_match_the_rust_emitters_nesting` in
-        // tests/test_wire_contracts.py. Built on the box shape
-        // that emits every optional block (chip-reference writer armed and
-        // observing, UDP reference target set) so no key is missing merely because
-        // its section was not reached.
-        let cfg = Config {
-            chip_ref_pcm: Some("plughw:CARD=Array,DEV=0".to_string()),
-            chip_ref_observe: true,
-            reference_udp_target: Some("127.0.0.1:9891".to_string()),
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
-        state.mark_chip_ref_writer_active(true);
-        state.mark_chip_ref_write(ChipRefWrite {
-            frames_written: 320,
-            delay_frames: Some(400),
-            reference_sequence: 1,
-            ..ChipRefWrite::default()
-        });
-
-        let names = snapshot_key_names(&state);
-        for key in [
-            "backend",
-            "sink_mode",
-            "content",
-            "deaf",
-            "mix",
-            "clipped_samples",
-            "tts",
-            "watchdog",
-            "last_progress_age_ms",
-            "dac",
-            "pcm",
-            "sample_rate",
-            "period_frames",
-            "buffer_frames",
-            "frames_written",
-            "xrun_count",
-            "reference_outputs",
-            "speaker_reference_source",
-            "speaker_reference_active",
-            "speaker_reference_channels",
-            "udp_target",
-            "chip_ref_pcm",
-            "chip_ref_sample_rate",
-            "chip_ref_period_frames",
-            "chip_ref_buffer_frames",
-            "chip_ref_writer",
-            "desired",
-            "enabled",
-            "active",
-            "status",
-            "open_error_count",
-            "retry_count",
-            "queue_depth_periods",
-            "queued_frames",
-            "write_underrun_count",
-            "write_xrun_count",
-            "write_recovery_count",
-            "write_error_count",
-            "dropped_periods_due_to_full_queue",
-            "dropped_periods_due_to_disconnected_writer",
-            "dropped_periods_while_unavailable",
-            "last_write_age_ms",
-            "last_enqueued_reference_sequence",
-            "last_written_reference_sequence",
-            "reference_sequence_lag",
-            "recent_writes",
-            "recent_writes_capacity",
-            "age_ms",
-            "snd_pcm_delay_frames",
-            "snd_pcm_delay_ms",
-            "snd_pcm_delay_sample_age_ms",
-            "aec_clock",
-            "chip_ref_sro_ppm",
-            "sro_estimator_status",
-            "verdict",
-            "verdict_reason",
-            "observe",
-            "latency",
-            "dac_presentation_ms",
-            "playback_queue_ms",
-            "chip_ref_queue_ms",
-        ] {
-            assert!(
-                names.contains(key),
-                "outputd STATUS no longer emits {key:?}; emitted {names:?}"
-            );
-        }
     }
 
     #[test]
@@ -2140,23 +2053,19 @@ pub(crate) mod tests {
 
         let state = OutputdState::new(&test_config());
         let metrics = TtsMetrics::new(96_000);
-        let cell = metrics.loudness_cell();
-        {
-            let mut slot = cell.lock().expect("loudness cell");
-            *slot = TtsLoudnessSnapshot {
-                decision_seen: true,
-                profile_confidence: f64::NAN,
-                requested_gain_db: Some(f64::INFINITY),
-                peak_cap_gain_db: Some(f64::NEG_INFINITY),
-                final_gain_db: Some(f64::NAN),
-                held_assistant: Some(HeldLoudnessReference {
-                    speaker_lufs: f32::NAN,
-                    canonical_db: f32::INFINITY,
-                    calibration_offset_lu: f32::NEG_INFINITY,
-                }),
-                ..TtsLoudnessSnapshot::default()
-            };
-        } // drop before snapshot_json: the reader uses try_lock.
+        metrics.loudness.publish(TtsLoudnessSnapshot {
+            decision_seen: true,
+            profile_confidence: f64::NAN,
+            requested_gain_db: Some(f64::INFINITY),
+            peak_cap_gain_db: Some(f64::NEG_INFINITY),
+            final_gain_db: Some(f64::NAN),
+            held_assistant: Some(HeldLoudnessReference {
+                speaker_lufs: f32::NAN,
+                canonical_db: f32::INFINITY,
+                calibration_offset_lu: f32::NEG_INFINITY,
+            }),
+            ..TtsLoudnessSnapshot::default()
+        });
         state.set_tts("/run/jasper-outputd/tts.sock".to_string(), metrics);
 
         let j = state.snapshot_json();
@@ -2415,8 +2324,6 @@ pub(crate) mod tests {
             r#""aec_clock":{"chip_ref_sro_ppm":null"#,
             r#""sro_estimator_status":"observing""#,
             r#""verdict":"fallback""#,
-            // Observe mode is off in test_config (default).
-            r#""observe":false"#,
             r#""latency":{"dac_presentation_ms":null"#,
             // test_config dac_buffer_frames=3072 / 48000 → 64 ms.
             r#""playback_queue_ms":64.000"#,
@@ -2424,28 +2331,6 @@ pub(crate) mod tests {
         ] {
             assert!(j.contains(needle), "missing {needle} in {j}");
         }
-    }
-
-    #[test]
-    fn snapshot_json_aec_clock_observe_reflects_config() {
-        // The `observe` label is a pure passthrough of config.chip_ref_observe
-        // (set by the reconciler when it armed the chip-ref writer for drift
-        // MEASUREMENT on the DAC playout clock (vs nominal)). It changes no behavior; this
-        // pins both polarities so the wire contract can't silently drop it.
-        let off = OutputdState::new(&test_config());
-        assert!(
-            off.snapshot_json().contains(r#""observe":false"#),
-            "observe must be false when config.chip_ref_observe is off"
-        );
-        let cfg_on = Config {
-            chip_ref_observe: true,
-            ..test_config()
-        };
-        let on = OutputdState::new(&cfg_on);
-        assert!(
-            on.snapshot_json().contains(r#""observe":true"#),
-            "observe must be true when config.chip_ref_observe is on"
-        );
     }
 
     #[test]

@@ -2,11 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The grouping snapcast-provisioning opt-in (jasper.multiroom.provision).
-
-Pins: idempotent no-op when present; apt-install + distro-unit neutralise +
-status on success; TOTAL fail-soft (apt nonzero / apt raises / installed-but-
-still-missing all resolve to a recorded ``failed`` status, never an exception)."""
 from __future__ import annotations
 
 import json
@@ -20,15 +15,13 @@ from tests._log_events import event_fields
 
 
 def _which(present):
-    """A shutil.which stub: resolves only the names in ``present`` (a set)."""
     return lambda name: f"/usr/bin/{name}" if name in present else None
 
 
 class _Runner:
     """A subprocess.run stub recording argv. ``apt-get install`` returns
     ``apt_rc`` (or raises ``apt_raise``); when it succeeds it flips ``installed``
-    so a post-install which() sees the binaries. ``apt-get update`` returns 0 (or
-    raises ``update_raise``). systemctl calls return ``systemctl_rc``."""
+    so a post-install which() sees the binaries."""
 
     def __init__(
         self, *, installed, apt_rc=0, apt_raise=None, update_raise=None,

@@ -4,27 +4,17 @@
 
 """systemd watchdog heartbeat with progress-sentinel guard.
 
-This is Tier 1 of the JTS resilience ladder. Pairs with
-`Type=notify` + `WatchdogSec=N` in the daemon's systemd unit:
+The watchdog rung of the resilience ladder (ADR-0487). Pairs with
+`Type=notify` + `WatchdogSec=N` in the daemon's unit: the work loop calls
+`Heartbeat.bump()` per unit of useful work, and a background thread notifies
+`WATCHDOG=1` every `interval_sec` ONLY if `now - last_progress` is under
+`stale_threshold_sec`. A wedged loop stops the pats, `WatchdogSec=` expires and
+`Restart=` brings the daemon back (see deploy/systemd/jasper-aec-bridge.service).
 
-  - The daemon's work loop calls `Heartbeat.bump()` every time it
-    successfully completes one unit of useful work (a processed mic
-    frame, a wake-loop iteration, etc.).
-  - A background heartbeat thread wakes every `interval_sec` and
-    notifies systemd `WATCHDOG=1` ONLY if `now - last_progress` is
-    under `stale_threshold_sec`. If the loop wedges (PortAudio blocked
-    in a syscall, Python deadlock, etc.), the heartbeat stops patting,
-    systemd's `WatchdogSec=` timer expires, and the unit's `Restart=`
-    policy brings the daemon back with a fresh process (see
-    deploy/systemd/jasper-aec-bridge.service).
-
-The heartbeat thread only reads the sentinel, so it adds no GIL
-contention to the work loop.
-
-A wedge inside a blocking C call can hold the GIL indefinitely, so
-Python's own signal handler never runs and SIGTERM does nothing --
-only the watchdog timer's own recovery path gets the daemon back; see
-the Tier 1+2 block in deploy/systemd/jasper-aec-bridge.service.
+A wedge inside a blocking C call can hold the GIL indefinitely, so Python's own
+signal handler never runs and SIGTERM does nothing; only the watchdog timer's
+recovery path gets the daemon back (see the watchdog comment block in that
+unit).
 """
 from __future__ import annotations
 

@@ -5,41 +5,6 @@
 """Each daemon named below registers a canonical main_volume target, and
 since wave 5b the process fader OWNER with it —
 ``install_env_canonical_target_provider`` installs both from one call.
-
-`CamillaController._graph_mutation` ducks the main fader across a swap and
-releases it to ``min(canonical, current + own depth)``. With no canonical
-target registered, that release falls back to the entry snapshot — which
-ignores a volume change that lands inside the swap's duck window — and the
-fader strands tens of dB quiet.
-
-Every swap that ducks uses the canonical target, with no exception. The
-crossover-v2 measurement path used to declare its own reference (#2929); wave
-6d stopped that swap ducking, and 6e removed the parameter — so this guard now
-covers every ducking swap in the tree rather than all-but-one.
-
-**Two reasons live in this table.** Most rows are here because the daemon
-SWAPS the graph and its swap duck needs a canonical release target. Some are
-here because the daemon WRITES the fader through the process owner, which the
-same call registers. A future reader trimming this table by asking 'does this
-daemon swap?' would delete those rows and break those CLIs.
-
-This is a lost-edit guard in the sense of `test_web_main_imports.py`: the
-registration is one line at the top of a daemon's `main()`, deleting it
-compiles fine, and nothing else in the process would notice. It also caught a
-real miss — the registration first landed only in `jasper/web/__main__.py`,
-while correction and crossover applies run in the separate
-`jasper-correction-web` process (`jasper.web.correction_setup:main`).
-
-**What this file does NOT establish.** `_ENTRY_POINTS` is hand-maintained and
-nothing checks it against pyproject's `console_scripts` or the `ExecStart`
-lines under `deploy/`, so it asserts only that the daemons LISTED register —
-never that the list is every daemon that swaps. The frozen set below does not
-close that gap either: it catches a mutator call appearing in a NEW module, but
-a new CALLER of an already-frozen module is invisible to it. Both misses have
-happened here — `jasper-active-speaker` swaps through
-`commission_wiring.commission_load_config`, a module already in the frozen set,
-and was found by review rather than by either guard. Adding a provenance check
-is the tightening these two tables still want.
 """
 from __future__ import annotations
 
@@ -78,12 +43,7 @@ _ENTRY_POINTS = {
     "jasper/multiroom/reconcile.py": "main",
     # `jasper-fanin-coupling-reconcile` — `reconcile_current_dsp` reloads the
     # profile config (jasper/sound/runtime.py).
-    "jasper/fanin/coupling_reconcile.py": "main",
-    # `jasper-active-speaker` — commissioning applies the candidate graph
-    # inline. Its mutator call lives in `commission_wiring.py`, so the frozen
-    # set below sees nothing new when a caller like this one is added; only
-    # this table catches it.
-    "jasper/cli/active_speaker.py": "main",
+    "jasper/cli/fanin_coupling_reconcile.py": "main",
     # `jasper-aec-commission` — an OWNER-reason row rather than a graph-swap
     # one, and the one that shows why the reason matters: it swaps nothing,
     # but its `prepare_volume`/`restore_volume` pair writes the fader through
@@ -91,31 +51,24 @@ _ENTRY_POINTS = {
     # `volume_owner()` answers None and that helper refuses, so this row is
     # load-bearing for a different reason than the swap rows above it.
     "jasper/cli/aec_commission.py": "main",
-    # `jasper-audition` — swaps the running graph down to the baseline layer
-    # and back (jasper/active_speaker/audition.py). Unlike every other
-    # row here it swaps UNDER live household audio, so it is the one that most
-    # needs the duck release to land on the real target rather than a stale
-    # entry snapshot. See ADR-0193.
-    "jasper/cli/audition.py": "main",
 }
 
 # Modules holding a call to one of `CamillaController`'s four graph mutators.
 # Frozen so that adding a swap somewhere new fails here until someone has said
 # which daemon hosts it and whether that daemon registers a target.
 _GRAPH_SWAP_MODULES = {
-    # The audition door: a runtime-only swap to a reduced DSP layer and back,
-    # hosted by `jasper-audition` (jasper/cli/audition.py, in _ENTRY_POINTS
-    # above). It never repoints the durable config path — that is what makes a
-    # restart revert it — so its mutator is `set_active_config_raw` only.
+    # The rear compare: a runtime-only swap and back, hosted by `python -m
+    # jasper.web` (in _ENTRY_POINTS above). It never repoints the durable config
+    # path — that is what makes a restart revert it — so its mutator is
+    # `set_active_config_raw` only.
     "jasper/active_speaker/audition.py",
-    "jasper/active_speaker/commission_wiring.py",
     # Wave 6b: the measurement swap moved OUT of ``crossover_v2_flow.py`` and
     # into the session graph. Same daemon (jasper-correction-web, entry
     # ``jasper/web/correction_crossover_v2.py`` below), same registration
     # requirement — one module swapped for another, not a new host.
     "jasper/active_speaker/crossover_v2/session_graph.py",
     "jasper/active_speaker/runtime_convergence.py",
-    "jasper/audio_control/camilla.py",
+    "jasper/camilla/client.py",
     "jasper/multiroom/active_leader_config.py",
     "jasper/multiroom/follower_config.py",
     "jasper/multiroom/leader_config.py",
@@ -187,17 +140,10 @@ def test_graph_swap_call_sites_stay_in_known_modules() -> None:
 
 
 def test_the_env_registration_installs_the_process_fader_owner() -> None:
-    """One call registers BOTH, so the two cannot drift apart.
-
-    The AST tests above pin which daemons call the registrar. This pins what
-    the registrar does: a process that swaps the graph needs a canonical
-    target AND — now that the fader has one owner — an owner to arbitrate the
-    writers that have no coordinator to be injected from. Making it one call is
-    what keeps every existing call site correct with no edit of its own.
-    """
-    from jasper.audio_control import camilla
-    from jasper.audio_resources import volume_owner
-    from jasper.audio_control.volume_process import install_env_canonical_target_provider
+    """One call registers BOTH, so the two cannot drift apart."""
+    from jasper.camilla import client as camilla
+    from jasper.camilla import volume_owner
+    from jasper.volume.volume_process import install_env_canonical_target_provider
 
     assert volume_owner.volume_owner() is None
 

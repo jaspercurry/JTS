@@ -31,7 +31,7 @@ from jasper.active_speaker.declaration_vocabulary import (
 )
 from jasper.platform.json_fields import CodedFieldError
 from jasper.active_speaker.driver_pad import DriverPadError
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 from jasper.active_speaker.installation import installation_evidence, normalise_installation
 from jasper.active_speaker.layout import build_speaker_layout
 from tests.active_speaker_fixtures import current_research, mono_output_topology, research_design_draft
@@ -54,7 +54,6 @@ def test_installation_round_trips_without_changing_driver_authority(tmp_path):
     assert loaded['manual_settings']['drivers'][0]['installation'] == facts
     assert declared_driver_spacing_m(loaded) == pytest.approx(.15)
     assert saved['driver_safety_profile'] == before['driver_safety_profile']
-    assert saved['permissions'] == before['permissions']
     evidence = installation_evidence(loaded)
     assert evidence['drivers'][0]['amplifier_estimate']['ideal_btl_rms_voltage_ceiling_v'] == pytest.approx(25.4558, abs=.0001)
     assert evidence['drivers'][0]['acoustic_limit']['status'] == 'not_estimated'
@@ -151,16 +150,11 @@ def test_design_draft_persists_research_without_authorizing_audio(tmp_path: Path
     assert payload["status"] == "ready_for_review"
     assert payload["summary"]["driver_count"] == 2
     assert payload["summary"]["crossover_candidate_count"] == 1
-    assert payload["summary"]["missing_research_roles"] == []
     assert payload["driver_research"]["drivers"][1]["gain_offset_db"] == -18.5
     assert (
         payload["driver_research"]["drivers"][1]["gain_offset_db_provenance"]
         == "research_estimate"
     )
-    assert payload["permissions"]["may_not_load_camilla"] is True
-    assert payload["permissions"]["may_not_emit_audio"] is True
-    assert payload["safety"]["no_audio"] is True
-    assert payload["safety"]["applies_filters"] is False
     assert loaded["status"] == "ready_for_review"
     assert raw["operator_inputs"]["tweeter"] == "Eminence F110M-8"
 
@@ -221,23 +215,6 @@ def test_the_store_is_published_group_readable_so_the_wizard_can_read_it(
     # And the durable accept-seam write keeps the same contract.
     save_design_draft(_topology(), path=path, durable=True)
     assert path.stat().st_mode & 0o777 == 0o640
-
-
-def test_driver_research_cannot_weaken_human_review_requirements():
-    raw = _research()
-    raw["human_review"] = {
-        "must_verify_wiring": False,
-        "must_start_quiet": False,
-        "needs_measurement_before_final": False,
-    }
-
-    payload = research_design_draft(_topology(), raw)
-
-    assert payload["driver_research"]["human_review"] == {
-        "must_verify_wiring": True,
-        "must_start_quiet": True,
-        "needs_measurement_before_final": True,
-    }
 
 
 def test_driver_research_notes_remain_bounded():
@@ -357,7 +334,7 @@ def test_manual_crossover_settings_can_replace_ai_research():
     assert payload["driver_research"] is None
     assert payload["summary"]["manual_driver_count"] == 2
     assert payload["summary"]["manual_crossover_candidate_count"] == 1
-    assert payload["summary"]["missing_driver_info_roles"] == []
+    assert payload["summary"]["missing_driver_info_target_ids"] == []
     assert payload["summary"]["missing_crossover_candidate_pairs"] == []
     assert "driver_research_missing" in {issue["code"] for issue in payload["issues"]}
     assert (
@@ -397,7 +374,7 @@ def test_design_draft_without_research_is_honest_needs_research():
 
     assert payload["status"] == "needs_research"
     assert payload["driver_research"] is None
-    assert payload["summary"]["missing_driver_info_roles"] == ["woofer", "tweeter"]
+    assert payload["summary"]["missing_driver_info_target_ids"] == ["mono:woofer", "mono:tweeter"]
     assert "driver_research_missing" in {issue["code"] for issue in payload["issues"]}
 
 
@@ -756,7 +733,7 @@ def test_existing_draft_fixtures_stay_byte_identical_without_polarity_delay():
     assert "delay_target_role" not in candidate
 
 
-# --- declared acoustic-center spacings (#1864, #6227) ----------------------
+# --- declared acoustic-center spacing (#1864) ----------------------
 
 
 def test_declared_driver_spacing_m_fails_soft_on_absent_or_malformed():
@@ -771,14 +748,13 @@ def test_declared_driver_spacing_m_fails_soft_on_absent_or_malformed():
         ) is None
 
 
-@pytest.mark.parametrize("field", ["driver_spacing_mm", "rear_woofer_spacing_mm"])
-def test_declared_driver_spacing_mm_must_be_positive(field):
+def test_declared_driver_spacing_mm_must_be_positive():
     cardioid = build_speaker_layout(_topology(), {"layout": "mono", "crossover": "active", "channels": 3, "cardioid": True})
-    payload = build_design_draft(cardioid, manual_settings={field: 150})
-    assert declared_driver_spacing_m(payload, field) == pytest.approx(0.15)
+    payload = build_design_draft(cardioid, manual_settings={"driver_spacing_mm": 150})
+    assert declared_driver_spacing_m(payload) == pytest.approx(0.15)
 
     with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        build_design_draft(cardioid, manual_settings={field: 0})
+        build_design_draft(cardioid, manual_settings={"driver_spacing_mm": 0})
     assert caught.value.code == "field_not_positive"
 
 

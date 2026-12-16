@@ -53,9 +53,6 @@ class ControlHandlerMixin(BaseHTTPRequestHandler):
         """
         raise NotImplementedError
 
-    def _guard_control_token(self) -> bool:
-        raise NotImplementedError
-
     def _maybe_forward_pair_action_to_leader(self) -> bool:
         raise NotImplementedError
 

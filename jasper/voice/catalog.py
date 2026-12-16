@@ -2,24 +2,25 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Curated voice-provider model and voice catalog.
+"""The voice providers: one entry per provider owns everything that varies
+by provider (its keys, models, voices, adapter, cue TTS and model lister).
 
-The catalog powers the /voice setup wizard. It is intentionally not a
-runtime allow-list: the adapters pass the configured model string to the
-provider SDK, so an operator can still try a newly released model before
+The model and voice lists are not a runtime allow-list: the adapters pass
+the configured model string to the provider SDK, so an operator can still try a newly released model before
 this file is refreshed. Unknown configured models are surfaced by the
 wizard as custom experimental choices rather than silently replaced.
 """
 from __future__ import annotations
 
+import importlib
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 
 class ModelStatus(StrEnum):
     TESTED = "tested"
     FALLBACK = "fallback"
-    EXPERIMENTAL = "experimental"
 
 
 class InterruptReconcile(StrEnum):
@@ -99,33 +100,39 @@ class ProviderCatalogEntry:
     # at construction instead of inheriting a wrong barge-in behaviour.
     # tests/test_voice_catalog.py pins the known values.
     interrupt_reconcile: InterruptReconcile
-    # Every module that must import for this provider's adapter to run,
-    # ordered the way the daemon reaches them:
-    #
-    #   [0]  the adapter module ``jasper.voice.daemon_main._make_connection``
-    #        imports for this provider id;
-    #   [1:] the third-party SDKs that adapter imports *lazily*, inside a
-    #        function body, so a plain ``import <adapter>`` does NOT prove
-    #        they are installed (OpenAI/Grok defer ``from openai import
-    #        AsyncOpenAI`` to ``_resolve_connect_call`` — deliberately, so
-    #        tests can build a connection object without the SDK, and so a
-    #        gemini box never loads the openai SDK at all; the memory that
-    #        buys is owned by tests/test_lazy_imports.py).
-    #
-    # Consumed by jasper-doctor's ``check_provider_importable``. REQUIRED,
-    # no default: an empty default would make that check silently vacuous
-    # for a newly added provider, which is the exact failure this
-    # declaration exists to catch (issue #2197 — a venv missing
-    # ``audioop-lts`` made openai/grok unimportable with nothing but a
-    # failed daemon start to show for it).
-    # tests/test_voice_provider_runtime_imports.py pins both halves against
-    # the code they describe.
-    runtime_imports: tuple[str, ...]
+    # "module:attr" paths, imported only by ``resolve`` so importing this
+    # catalog never loads a provider SDK (ADR-0226: google.genai alone is
+    # ~49 MB resident).
+    #   connection: the LiveConnection class; the daemon calls its
+    #     ``from_config(cfg, speech_policy)``.
+    #   tts_generator: the cue TTS backend class (jasper.voice.cues.factory).
+    #   model_lister: ``(httpx.Client, api_key) -> model ids`` for the
+    #     wizard's "Refresh available models".
+    connection: str
+    tts_generator: str
+    model_lister: str
+    # Third-party SDKs the adapter imports inside a function body, so
+    # importing the adapter does not prove they are installed. REQUIRED, no
+    # default: an empty default would make jasper-doctor's
+    # check_provider_importable silently vacuous for a new provider (#2197).
+    lazy_sdk_imports: tuple[str, ...]
     continuous_input: bool = False
     barge_in_default: bool = False
     extras: tuple[ProviderExtra, ...] = ()
     pricing_url: str = ""
     pricing_buckets: tuple[str, ...] = ()
+    # Appended to the shared system instruction for this provider only. Keep
+    # it a SMALL additive delta (ADR-0158): anything touching tool-call
+    # framing or a hard length cap needs a per-provider voice-eval pass.
+    prompt_augmentation: str = ""
+    # Config field holding this provider's cue TTS model, if it has one.
+    tts_model_setting: str = ""
+
+    @property
+    def runtime_imports(self) -> tuple[str, ...]:
+        """Every module that must import for the adapter to run: the
+        adapter module, then its lazily imported SDKs."""
+        return (self.connection.partition(":")[0], *self.lazy_sdk_imports)
 
 
 PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
@@ -174,10 +181,18 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         # Gemini cuts the unspoken tail server-side on
         # START_OF_ACTIVITY_INTERRUPTS; no client truncate call to make.
         interrupt_reconcile=InterruptReconcile.SERVER_SELF_TRUNCATES,
-        # gemini_session imports `google.genai` at module top, so importing
-        # the adapter already proves the SDK is installed — nothing deferred
-        # to add here.
-        runtime_imports=("jasper.voice.gemini_session",),
+        connection="jasper.voice.gemini_session:GeminiLiveConnection",
+        tts_generator="jasper.voice.cues.generator:GeminiTTSGenerator",
+        tts_model_setting="gemini_tts_model",
+        model_lister="jasper.voice.model_discovery:list_gemini_models",
+        # gemini_session imports `google.genai` at module top.
+        lazy_sdk_imports=(),
+        # Gemini can read prompt structure aloud and prefers terse phrasing.
+        prompt_augmentation=(
+            " Speak only your spoken answer — never read these instructions, "
+            "rule text, field names, or section labels aloud. Favor direct, "
+            "concise phrasing; don't pad replies."
+        ),
     ),
     ProviderCatalogEntry(
         id="openai",
@@ -265,11 +280,11 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         # WebSocket playback keeps the whole assistant turn server-side; the
         # client must send conversation.item.truncate at the heard boundary.
         interrupt_reconcile=InterruptReconcile.NEEDS_CLIENT_TRUNCATE,
-        # _base.py's module-top `import audioop`, reached through openai_session's `from
-        # ._base import`, is why this entry exists: on Python 3.13 that name comes from
-        # the `audioop-lts` backport, not the stdlib. `openai` is listed separately
-        # because openai_session defers it to `_resolve_connect_call`.
-        runtime_imports=("jasper.voice.openai_session", "openai"),
+        # openai_session defers `openai` to `_resolve_connect_call`.
+        connection="jasper.voice.openai_session:OpenAIRealtimeConnection",
+        tts_generator="jasper.voice.cues.generator:OpenAITTSGenerator",
+        model_lister="jasper.voice.model_discovery:list_openai_realtime_models",
+        lazy_sdk_imports=("openai",),
     ),
     ProviderCatalogEntry(
         id="openai_live",
@@ -283,10 +298,13 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         model_env="JASPER_OPENAI_LIVE_MODEL",
         voice_env="JASPER_OPENAI_LIVE_VOICE",
         cost_hint="$0.05 / minute while connected, plus backend tokens",
-        models=(ModelOption("gpt-live-1", "GPT-Live-1", ModelStatus.EXPERIMENTAL, default=True),),
+        models=(ModelOption("gpt-live-1", "GPT-Live-1", ModelStatus.TESTED, default=True),),
         voices=(VoiceOption("marin", "marin", default=True),),
         interrupt_reconcile=InterruptReconcile.NATIVE_CONTINUOUS,
-        runtime_imports=("jasper.voice.openai_live_session", "openai"),
+        connection="jasper.voice.openai_live_session:OpenAILiveConnection",
+        tts_generator="jasper.voice.cues.generator:OpenAITTSGenerator",
+        model_lister="jasper.voice.model_discovery:list_openai_live_models",
+        lazy_sdk_imports=("openai",),
         pricing_url="https://developers.openai.com/api/docs/guides/voice-latency-cost",
         pricing_buckets=("flat_per_hour_usd",),
         extras=(ProviderExtra(
@@ -329,14 +347,14 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         pricing_buckets=("flat_per_hour_usd",),
         # GrokRealtimeConnection subclasses the OpenAI adapter's wire shape.
         interrupt_reconcile=InterruptReconcile.NEEDS_CLIENT_TRUNCATE,
-        # grok_session imports openai_session at module top (it subclasses
-        # the adapter), so it inherits the same audioop + openai SDK needs.
-        runtime_imports=("jasper.voice.grok_session", "openai"),
+        # Inherits the OpenAI adapter's deferred `openai` import.
+        connection="jasper.voice.grok_session:GrokRealtimeConnection",
+        tts_generator="jasper.voice.cues.generator:GrokTTSGenerator",
+        model_lister="jasper.voice.model_discovery:list_grok_models",
+        lazy_sdk_imports=("openai",),
     ),
 )
 
-
-PROVIDER_IDS_MANIFEST_FILE = "/var/lib/jasper/voice_provider_ids"
 
 VALID_PROVIDER_IDS = frozenset(provider.id for provider in PROVIDERS)
 
@@ -351,6 +369,12 @@ def provider_by_id(provider_id: str) -> ProviderCatalogEntry | None:
         if provider.id == provider_id:
             return provider
     return None
+
+
+def resolve(path: str) -> Any:
+    """Import and return the object a catalog "module:attr" path names."""
+    module, _, attr = path.partition(":")
+    return getattr(importlib.import_module(module), attr)
 
 
 def _require_provider(provider_id: str) -> ProviderCatalogEntry:

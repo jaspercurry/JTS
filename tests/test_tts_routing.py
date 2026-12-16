@@ -2,17 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pre-DSP vs post-DSP TTS-route classification (issue #1547).
-
-Outputd interprets ``VOLUME_CONTEXT`` (a first-class post-DSP consumer), so
-the producer must publish the same wire message to a CONFIRMED post-DSP member.
-These tests pin the classifier logic that both the coordinator publisher and
-the voice daemon's PREPARE_ASSISTANT gate share.
-"""
+"""Pre-DSP vs post-DSP TTS-route classification (issue #1547)."""
 
 import pytest
 
-from jasper.service_state.tts_routing import (
+from jasper.fanin.tts_routing import (
     resolve_tts_routing_snapshot,
     resolved_tts_socket_feeds_post_dsp_outputd,
     resolved_tts_socket_feeds_pre_dsp_fanin,

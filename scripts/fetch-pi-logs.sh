@@ -115,7 +115,6 @@ units=(
     jasper-aec-reconcile
     jasper-audio-hardware-reconcile
     jasper-dac-init
-    jasper-headphone-monitor
     librespot
     shairport-sync
     nqptp
@@ -241,7 +240,7 @@ echo "== previous boot operator breadcrumbs =="
 journalctl -b -1 --no-pager --output=short-iso 2>/dev/null \
     | grep -Ei 'sshd.*Accepted|sshd.*session opened|sshd.*session closed|sshd.*Received disconnect|sshd.*Disconnected|sudo\[[0-9]+\]:.*COMMAND=' \
     | grep -Evi 'sshd-session\[[0-9]+\]: Connection closed by 127\.0\.0\.1' \
-    | grep -Ei 'sshd|COMMAND=(/opt/jasper/\.venv/bin/python -|/usr/bin/python3? -|python3? -|(/usr/bin/)?systemd-run .*--unit=jts-diagnostic-|bash /home/pi/jts/deploy/install\.sh|/usr/bin/cat /var/lib/jasper/build\.txt)' \
+    | grep -Ei 'sshd|COMMAND=(/opt/jasper/\.venv/bin/python -|/usr/bin/python3? -|python3? -|(/usr/bin/)?systemd-run .*--unit=jts-diagnostic-|bash /[^ ]+/jts/deploy/install\.sh|/usr/bin/cat /var/lib/jasper/build\.txt)' \
     | sed -E 's#(COMMAND=(/usr/bin/)?systemd-run .*-- /usr/bin/bash -lc ).*#\1<diagnostic-command-redacted>#' \
     | tail -200
 true
@@ -299,13 +298,6 @@ for sock in sys.argv[1:]:
     print(json.dumps(read_status_socket_or_none(sock), indent=2, sort_keys=True))
     print()
 PY
-# The rate-storm forensic artifact (jasper/control/camilla_rate_storm.py writes it
-# and nothing else reads it) — newest capture only, tail-bounded.
-newest_storm="$(ls -1t /var/lib/jasper/rate-storms/storm-*.csv 2>/dev/null | head -1)"
-if [ -n "$newest_storm" ]; then
-    echo "== ${newest_storm} (tail) =="
-    sudo -n tail -200 "$newest_storm" 2>&1
-fi
 true
 REMOTE
 
@@ -342,11 +334,7 @@ ssh_remote "sudo cat /var/lib/camilladsp/outputd-statefile.yml 2>/dev/null" \
     > "$OUT/camilladsp-statefile-${TS}.yml" 2>/dev/null || true
 ln -sf "camilladsp-statefile-${TS}.yml" "$OUT/camilladsp-statefile-latest.yml" 2>/dev/null || true
 
-# /etc/asound.conf since 2026-05-23 (PR #223) — moved from
-# /root/.asoundrc so non-root renderer users (shairport-sync, pi)
-# can resolve user-space PCM names. Fall back to /root/.asoundrc
-# if we're talking to a pre-PR-#223 Pi.
-ssh_remote "cat /etc/asound.conf 2>/dev/null || sudo cat /root/.asoundrc 2>/dev/null" \
+ssh_remote "cat /etc/asound.conf 2>/dev/null" \
     > "$OUT/asoundrc-${TS}.txt" 2>/dev/null || true
 ln -sf "asoundrc-${TS}.txt" "$OUT/asoundrc-latest.txt" 2>/dev/null || true
 

@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import jasper.runtime_config.assistant_loudness as assistant_loudness
-import jasper.cues.generator as cue_generator
-from jasper.runtime_config.assistant_loudness import (
+import jasper.voice.assistant_loudness as assistant_loudness
+import jasper.voice.cues.generator as cue_generator
+from jasper.voice.assistant_loudness import (
     AssistantSourceMeter,
     CALIBRATION_TEXT,
     LoudnessMeasurement,
@@ -21,7 +21,6 @@ from jasper.runtime_config.assistant_loudness import (
     load_profile,
     measure_pcm_24k_mono,
     profile_for_outputd,
-    tts_envelope_lufs_for_level,
     update_profile_from_measurement,
     upsample_2x,
 )
@@ -29,13 +28,6 @@ from jasper.runtime_config.assistant_loudness import (
 
 def _profile_path(tmp_path):
     return tmp_path / "assistant_loudness_profiles.json"
-
-
-def test_tts_envelope_tracks_user_level():
-    assert tts_envelope_lufs_for_level(0) == -54.0
-    assert tts_envelope_lufs_for_level(50) == -41.0
-    assert tts_envelope_lufs_for_level(100) == -28.0
-    assert tts_envelope_lufs_for_level("bad") == -41.0
 
 
 def test_bs1770_impulse_matches_rust_runtime_golden():
@@ -184,10 +176,10 @@ def test_ensure_seed_profile_passes_bounded_retry_options(tmp_path, monkeypatch)
         "_build_active_seed_backend",
         fake_build_backend,
     )
+    settings = {"model": "gpt-realtime-2", "voice": "marin"}
     cfg = SimpleNamespace(
         voice_provider="openai",
-        openai_model="gpt-realtime-2",
-        openai_voice="marin",
+        provider_setting=lambda _provider, field: settings[field],
     )
 
     profile = ensure_seed_profile(
@@ -207,7 +199,7 @@ def test_ensure_seed_profile_passes_bounded_retry_options(tmp_path, monkeypatch)
 
 
 def test_active_seed_backend_reuses_cue_provider_dispatch(monkeypatch):
-    from jasper.cues import factory
+    from jasper.voice.cues import factory
 
     sentinel = object()
     observed = {}
@@ -323,15 +315,7 @@ def test_grok_tts_generator_honors_single_attempt(monkeypatch):
 # 0 Hz is DC; 9 kHz sits just under the 24 kHz source's usable band.
 @pytest.mark.parametrize("hz", [0.0, 200.0, 1000.0, 3400.0, 9000.0])
 def test_upsample_2x_reconstructs_the_band_limited_source(hz):
-    """The invented samples land on the source waveform, not beside it.
-
-    A linear-phase interpolator passes the source through on one output
-    phase and invents the samples between them. Both halves are checked
-    here, without scipy, because a streambox has no scipy to fall back
-    on: zero-order hold, linear interpolation or a dead filter phase all
-    reproduce the source samples correctly and only get the in-between
-    samples wrong.
-    """
+    """The invented samples land on the source waveform, not beside it."""
     np = pytest.importorskip("numpy")
     n, amplitude = 2400, 8000.0
     sample = np.arange(n)

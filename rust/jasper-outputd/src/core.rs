@@ -7,7 +7,7 @@
 //! for tests and safe developer runs.
 
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::assistant_source::{
     AssistantSource, DrainedPlayback, FakeDacSink, SegmentPlayback, SegmentWrite,
@@ -15,12 +15,12 @@ use crate::assistant_source::{
 use crate::fake::FakeContentSource;
 use crate::ledger::{PlayoutEvent, PlayoutLedger, SegmentId, DEFAULT_TERMINAL_SEGMENT_RETENTION};
 use crate::mixer::{mix_saturating, sanitize_tts_gain_db};
-use crate::types::{
-    narrow_period, AssistantProfile, AudioFormat, ProgramSample, SegmentKind, CHANNELS, SAMPLE_RATE,
-};
+use crate::tts::LoudnessCell;
+use crate::types::{narrow_period, AssistantProfile, AudioFormat, SegmentKind};
+use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::loudness::{
     linear_to_db, AssistantGainDecision, AssistantLoudness, AssistantLoudnessConfig,
-    HeldLoudnessReference, MixStage, TtsLoudnessSnapshot,
+    HeldLoudnessReference, MixStage,
 };
 use jasper_tts_protocol::VolumeContext;
 
@@ -55,7 +55,7 @@ pub struct OutputCore {
     drained_pending_end: Vec<(SegmentId, Option<SegmentPlayback>)>,
     /// Shared STATUS snapshot cell (the daemon's TtsMetrics), published each
     /// period. `None` on the fake/developer path.
-    loudness_sink: Option<Arc<Mutex<TtsLoudnessSnapshot>>>,
+    loudness_sink: Option<Arc<LoudnessCell>>,
     /// Count of stale/invalid VolumeContext updates the engine rejected,
     /// surfaced in the snapshot like fan-in's `volume_context_rejected`.
     volume_context_rejected: u64,
@@ -409,21 +409,18 @@ impl OutputCore {
 
     /// Arm the shared STATUS snapshot cell (from the daemon's `TtsMetrics`).
     /// Once set, the audio loop publishes the loudness snapshot each period.
-    pub fn set_loudness_sink(&mut self, sink: Arc<Mutex<TtsLoudnessSnapshot>>) {
+    pub fn set_loudness_sink(&mut self, sink: Arc<LoudnessCell>) {
         self.loudness_sink = Some(sink);
     }
 
     /// Publish the current engine snapshot into the shared STATUS cell. Called
-    /// once per period; `try_lock` so the audio loop never blocks on a state
-    /// read. No-op when no sink is armed (fake/developer path).
+    /// once per period. No-op when no sink is armed (fake/developer path).
     fn publish_loudness_snapshot(&self) {
-        let Some(sink) = &self.loudness_sink else {
-            return;
-        };
-        if let Ok(mut slot) = sink.try_lock() {
-            *slot = self
-                .loudness
-                .loudness_snapshot(self.volume_context_rejected);
+        if let Some(sink) = &self.loudness_sink {
+            sink.publish(
+                self.loudness
+                    .loudness_snapshot(self.volume_context_rejected),
+            );
         }
     }
 
@@ -526,7 +523,7 @@ impl OutputCore {
 }
 
 fn log_assistant_loudness_decision(kind: SegmentKind, decision: &AssistantGainDecision) {
-    eprintln!(
+    log::info!(
         "event=outputd.assistant_loudness kind={} provider={} model={} voice={} calibrated={} confidence={:.2} baseline_lufs={:.1} target_lufs={:.1} source_lufs={:.1} source_peak_dbfs={:.1} requested_gain_db={:.1} peak_cap_gain_db={:.1} final_gain_db={:.1} reason={}",
         kind.as_str(),
         decision.provider.as_deref().unwrap_or("-"),
@@ -551,7 +548,7 @@ mod tests {
 
     /// One S16 sample at the program spine's scale.
     fn w(value: i16) -> ProgramSample {
-        jasper_resampler::widen_i16_to_i32(value)
+        jasper_pcm::widen_i16_to_i32(value)
     }
 
     fn stereo(value: i16, frames: usize) -> Vec<ProgramSample> {
@@ -665,7 +662,7 @@ mod tests {
     /// bytes, sample for sample, with no assistant audio.
     ///
     /// Together with
-    /// `jasper_resampler::s16_widened_then_narrowed_is_bit_identical` (the
+    /// `jasper_pcm::s16_widened_then_narrowed_is_bit_identical` (the
     /// primitive round trip) this is the whole argument that the i32 spine ships
     /// byte-identically on the S16-edge fleet: every stage between the two
     /// conversions is exercised here, and the conversions themselves are exact.

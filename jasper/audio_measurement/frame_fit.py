@@ -14,9 +14,8 @@ notch levers the slope (measured on the product path, a 25 dB notch at a band ed
 injected −0.800 dB/octave frame to +0.226).
 
 A call site keeps its REPORTED grade byte-identical and adds the frame-removed one beside it;
-what it GATES on is its own decision (owner ruling #2521 —
-:func:`jasper.active_speaker.delta_probe.classify_delta_probe` re-asks its rollback question
-with the frame removed; ``program_analysis._analyze_verify`` still gates on the raw number).
+what it GATES on is its own decision (owner ruling #2521; ``program_analysis._analyze_verify``
+gates on the raw number).
 """
 from __future__ import annotations
 

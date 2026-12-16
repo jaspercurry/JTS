@@ -2,13 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CI routing policy: the fail-closed lane predicate and its registries.
-
-This is the file `scripts/ci-classify.py --routing-policy-pytest-targets`
-names, so it runs in the workflow's `python-policy` preflight and in
-`scripts/test-fast` before any broader work.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -68,10 +61,9 @@ _PACKAGE_MD = "jasper/mics/README.md"
         ("docs", "pull_request", (_DOC,)),
         ("docs", "pull_request", ("docs/bass-extension-waves/protocol.md",)),
         ("docs", "pull_request", ("README.md", "AGENTS.md", ".github/CONTRIBUTING.md")),
-        ("docs", "pull_request", ("docs/changelog.md", ".github/CODE_OF_CONDUCT.md")),
+        ("docs", "pull_request", ("docs/README.md", ".github/CODE_OF_CONDUCT.md")),
         ("docs", "pull_request", (".github/PULL_REQUEST_TEMPLATE.md",)),
-        ("docs", "pull_request", ("docs/doc-map.toml",)),
-        ("docs", "pull_request", (_DOC, "tests/test_docs_impact.py")),
+        ("docs", "pull_request", (_DOC, "tests/test_docs_linkcheck.py")),
         (
             "docs",
             "pull_request",
@@ -81,7 +73,6 @@ _PACKAGE_MD = "jasper/mics/README.md"
         ("full", "pull_request", ()),
         ("full", "pull_request", ("mystery/new-surface.txt",)),
         ("full", "pull_request", ("tests/test_landing_page_html.py",)),
-        ("full", "pull_request", ("tests/test_docs_impact.py",)),
         ("full", "pull_request", (_PAGE, "README.md")),
         ("full", "pull_request", (_PAGE, "jasper/control/server.py")),
         ("full", "pull_request", (_PAGE, "mystery/new-surface.txt")),
@@ -352,7 +343,7 @@ def _reads_landing(parts: tuple[str, ...]) -> bool:
 def _reads_a_document(parts: tuple[str, ...]) -> bool:
     if not parts:
         return False
-    return parts[-1].endswith(".md") or parts[-2:] == ("docs", "doc-map.toml")
+    return parts[-1].endswith(".md")
 
 
 @pytest.mark.parametrize(
@@ -363,7 +354,6 @@ def _reads_a_document(parts: tuple[str, ...]) -> bool:
         ('open(ROOT / Path("deploy/index.html"))', True, False),
         ('(ROOT / "docs" / "HANDOFF-x.md").read_text()', False, True),
         ('list((ROOT / "docs").rglob("HANDOFF-*.md"))', False, True),
-        ('(ROOT / "docs" / "doc-map.toml").read_text()', False, True),
         ('NOTE = "deploy/index.html"', False, False),
         ('NOTE = "docs/HANDOFF-x.md"', False, False),
     ],
@@ -403,11 +393,7 @@ def test_docs_bundle_registers_every_discoverable_doc_reading_test() -> None:
 
 
 def test_hand_registered_readers_are_exactly_what_discovery_cannot_see() -> None:
-    """Set EQUALITY, both directions, so neither side can rot silently.
-
-    An undiscoverable entry cannot be added with no recorded reason, and a
-    note cannot outlive the refactor that made its entry discoverable.
-    """
+    """Set EQUALITY, both directions, so neither side can rot silently."""
 
     discovered = set(_scan(_reads_a_document, _DOC_READ_CALLS))
     registered = set(ci_classifier.DOCS_TEST_FILES)
@@ -448,7 +434,6 @@ def test_the_prose_registries_still_name_things_that_exist() -> None:
 
     for path in ci_classifier.DOCS_PROSE_FILES:
         assert (ROOT / path).is_file(), path
-    assert (ROOT / "docs" / "doc-map.toml").is_file()
     assert list((ROOT / "docs").rglob("*.md")), "no prose left under docs/"
 
 
@@ -547,11 +532,7 @@ def test_every_workflow_run_script_parses() -> None:
 
 
 def test_every_workflow_cancels_superseded_pull_request_runs() -> None:
-    """A superseded run must not keep occupying a finite runner slot.
-
-    Asserted as an invariant, not an exact expression: `main` pushes must run
-    to completion, so cancellation stays scoped to pull requests.
-    """
+    """A superseded run must not keep occupying a finite runner slot."""
 
     workflows = sorted(
         path

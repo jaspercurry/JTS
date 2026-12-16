@@ -45,11 +45,11 @@ _EXPECTED_XVF_COMMANDS_BY_CALLER = {
         "AUDIO_MGR_SYS_DELAY",
         "SHF_BYPASS",
     },
-    "jasper/cli/aec_init.py": {"BLD_REPO_HASH", "SHF_BYPASS"},
+    "jasper/aec/chip_init.py": {"BLD_REPO_HASH", "SHF_BYPASS"},
     "jasper/cli/aec_commission.py": {
         "AEC_AECCONVERGED", "AUDIO_MGR_OP_L", "AUDIO_MGR_OP_R", "SHF_BYPASS",
     },
-    "jasper/audio_control/audio_validation_hardware_checks.py": {
+    "jasper/audio_validation/hardware_checks.py": {
         "AEC_AECCONVERGED",
         "AEC_ASROUTONOFF",
         "AEC_FIXEDBEAMSGATING",
@@ -147,10 +147,7 @@ def _caller_command_literals(relpath: str) -> set[str]:
 def _profile_writes() -> tuple[tuple[str, list[int | float]], ...]:
     from jasper.mics import xvf3800
 
-    return (
-        *xvf3800.chip_aec_profile_commands(xvf3800.SQUARE_FIXED_150_210_PLAN),
-        *xvf3800.CHIP_AEC_BYPASS_PROFILE_COMMANDS,
-    )
+    return xvf3800.chip_aec_profile_commands(xvf3800.SQUARE_FIXED_150_210_PLAN)
 
 
 def test_find_auto_discovers_legacy_and_flex_runtime_pids(monkeypatch) -> None:
@@ -369,9 +366,7 @@ def test_reboot_once_is_exactly_one_out_transfer_without_readback() -> None:
 def test_control_timeout_stays_under_systemd_unit_start_default() -> None:
     """jasper-aec-init is a boot-blocking Type=oneshot with no
     TimeoutStartSec override, so systemd's ~90 s DefaultTimeoutStartSec
-    bounds unit start. A single wedged control transfer must not outlast
-    that (the old 100 s default could). Keep a comfortable margin — these
-    are millisecond-scale vendor control transfers, not DFU flashes."""
+    bounds unit start."""
     systemd_default_start_ms = 90_000
     assert xvf_host.DEFAULT_TIMEOUT_MS < systemd_default_start_ms
     # Margin: at least ~2× headroom below the systemd ceiling.

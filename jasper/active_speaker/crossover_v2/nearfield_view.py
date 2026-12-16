@@ -7,8 +7,8 @@ band, and their distance self-test: a pure view of banked evidence (ADR-0346,
 ADR-0360).
 
 Each kept take banks its first sweep's curve with the other sweeps nested
-beside it. The first sweep against the others shows an amplifier waking late
-(#5684); the last two sweeps against each other give the band's SNR. Per
+beside it. The first sweep against the others shows an amplifier waking late;
+the last two sweeps against each other give the band's SNR. Per
 driver, placements key by distance and pose kind, so a take in front and one
 behind stay apart, and the level step between two distances of one kind is
 held to a rigid piston of the declared cone.
@@ -41,10 +41,10 @@ from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
 from .position_cycle import curve_band, take_curve
 from .spatial import MARK_DISTANCE_M
 
-#: Where the distance step is read: above a port, below cone breakup (#5684),
-#: and inside both placements' trusted bands (ADR-0366).
+#: Where the distance step is read: above a port, below cone breakup, and
+#: inside both placements' trusted bands (ADR-0366).
 STEP_BAND_HZ = (35.0, 400.0)
-#: The piston runs 0.15-0.3 dB short of jts3's measured 15 -> 30 mm step (#5684).
+#: The piston runs 0.15-0.3 dB short of jts3's measured 15 -> 30 mm step.
 STEP_TOLERANCE_DB = 0.4
 
 
@@ -131,9 +131,10 @@ def nearfield_view(
     reads: list[tuple[np.ndarray, np.ndarray, tuple[float, float]]] = []
     take_bands: list[TrustedBand] = []
     raw_rows: list[tuple[np.ndarray, np.ndarray] | None] = []
-    placed: dict[str, dict[tuple[float, str], list[int]]] = {}
+    #: By driver and the side its pose named, so two cabinets never pool (ADR-0482).
+    placed: dict[tuple[str, str], dict[tuple[float, str], list[int]]] = {}
     for take in takes:
-        driver, stated_m = ((take.get("pose") or {}).get(key) for key in ("driver", "distance_m"))
+        driver, stated_m, side = ((take.get("pose") or {}).get(key) for key in ("driver", "distance_m", "side"))
         # The pose names the window: ungated at the cone, gated past it (ADR-0366 §3).
         window = WINDOW_UNGATED if at_driver_near_field(driver or "", stated_m) else WINDOW_GATED
         if not (take.get("selected") and driver and (curve := take_curve(take, driver, window))):
@@ -145,15 +146,16 @@ def nearfield_view(
         trusted = curve_band(take, curve)
         graph, fader_db = played_graphs.get(take["take_id"]), (take.get("level") or {}).get("level_db")
         path_db = None if graph is None or fader_db is None else played_path_db(graph, freqs)
-        # The first sweep can catch an amplifier still waking (#5684).
+        # The first sweep can catch an amplifier still waking.
         raw_rows.append(None if path_db is None else
                         (freqs, (sweeps[1:] if len(sweeps) > 1 else sweeps) - fader_db - path_db))
-        row = {"take_id": take["take_id"], "driver": driver, "distance_mm": round(distance_m * 1000.0, 1),
+        row = {"take_id": take["take_id"], "driver": driver, **({"side": side} if side else {}),
+               "distance_mm": round(distance_m * 1000.0, 1),
                "kind": take["pose"].get("kind"), "gate": _gate(curve),
                "level_db_spl": ((take.get("verdict") or {}).get("evidence") or {}).get("level_db_spl"),
                "bands": [band for edges in NEAR_FIELD_BANDS_HZ
                          if (band := _band(freqs, sweeps, edges, swept, trusted)) is not None]}
-        placed.setdefault(driver, {}).setdefault((row["distance_mm"], row["kind"]), []).append(len(rows))
+        placed.setdefault((driver, side or ""), {}).setdefault((row["distance_mm"], row["kind"]), []).append(len(rows))
         rows.append(row)
         reads.append((freqs, sweeps, swept))
         take_bands.append(trusted)
@@ -165,7 +167,7 @@ def nearfield_view(
         return power_mean_db(np.asarray(heard)) if heard else None
 
     drivers = []
-    for driver, at in sorted(placed.items()):
+    for (driver, side), at in sorted(placed.items()):
         diameter = radiating_diameter_mm_by_target.get(driver)
         placements = []
         for (distance_mm, kind), indexes in sorted(at.items()):
@@ -198,7 +200,8 @@ def nearfield_view(
                           "step_db": measured, "piston_db": piston,
                           "verdict": "not_evaluated" if piston is None or measured is None else
                           "pass" if abs(measured - piston) <= STEP_TOLERANCE_DB else "fail"})
-        drivers.append({"driver": driver, "radiating_diameter_mm": diameter, "placements": placements,
+        drivers.append({"driver": driver, **({"side": side} if side else {}),
+                        "radiating_diameter_mm": diameter, "placements": placements,
                         "steps": steps})
     return {
         "parameters": {"ladder": "near_field", "trusted_snr_db": DRIVER.snr_warn_db,

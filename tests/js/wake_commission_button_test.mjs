@@ -45,14 +45,14 @@ globalThis.__postJSON = async (path, body) => {
   return response();
 };
 
-const { applyProfileStatus, applyState, postProfile, postLayer, postUsbMic, pollDetection } = await loadEsm(
+const { applyEchoStatus, applyState, postUsbMic, pollDetection } = await loadEsm(
   repoPath("deploy/assets/wake/js/main.js"),
   {
     stripImports: true,
     guardNoImports: true,
     prelude: aliasGlobals(["jtsConfirm", "jtsAlert", "getJSON", "postJSON"]),
     truncateBefore: "\n// Model-picker form:",
-    exportNames: ["applyProfileStatus", "applyState", "postProfile", "postLayer", "postUsbMic", "pollDetection"],
+    exportNames: ["applyEchoStatus", "applyState", "postUsbMic", "pollDetection"],
   },
 );
 
@@ -65,16 +65,16 @@ const view = (mic, commission = {}) => ({
 });
 
 // --- visibility follows the hardware fact, not a recommended remedy --------
-applyProfileStatus(view({ chip_aec_capable: true }));
+applyEchoStatus(view({ chip_aec_capable: true }));
 assert.equal(button.hidden, false);
-applyProfileStatus(view({ chip_aec_capable: false }));
+applyEchoStatus(view({ chip_aec_capable: false }));
 assert.equal(button.hidden, true);
-applyProfileStatus(view({}));
+applyEchoStatus(view({}));
 assert.equal(button.hidden, true);
 
 // --- progress + verdict lines ---------------------------------------------
 const lineFor = (commission) => {
-  applyProfileStatus(view({ chip_aec_capable: true }, commission));
+  applyEchoStatus(view({ chip_aec_capable: true }, commission));
   return detail.hidden ? "" : detail.textContent;
 };
 
@@ -92,14 +92,14 @@ assert.equal(button.disabled, false);
 // A failure carries the backend's own reason rather than a fixed string.
 assert.match(lines[2], /no reference/);
 
-applyProfileStatus(view({ chip_aec_capable: true }, { running: true }));
+applyEchoStatus(view({ chip_aec_capable: true }, { running: true }));
 assert.equal(button.disabled, true);
 
 assert.equal(lineFor({}), "");
 
 // A box with no capable array shows neither the button nor a verdict about
 // a run it cannot start.
-applyProfileStatus(view({ chip_aec_capable: false }, { state: "passed" }));
+applyEchoStatus(view({ chip_aec_capable: false }, { state: "passed" }));
 assert.equal(detail.hidden, true);
 
 // --- a dismissed confirm starts no run ------------------------------------
@@ -115,8 +115,6 @@ assert.equal(posts.length, 1);
 assert.equal(posts[0].path, "commission");
 
 const cases = [
-  ["profile", { profile: "direct_mic" }, () => postProfile("direct_mic"), "profile"],
-  ["layer/raw", { enabled: true }, () => postLayer("raw", true), "layer-raw"],
   ["usb-mic", { enabled: true }, () => postUsbMic(true), "usb-mic-toggle"],
   ["sensitivity", { value: 0.7 }, () => node("sensitivity-save").click(), "sensitivity-save"],
 ];
@@ -131,25 +129,18 @@ for (const [path, body, act, id] of cases) {
     const task = act();
     assert.deepEqual(posts.at(-1), { path, body });
     if (path === "usb-mic" || path === "sensitivity") assert.equal(node(id).disabled, true);
-    if (path === "profile" || path === "layer/raw") {
-      const before = getCalls;
-      await pollDetection();
-      assert.equal(getCalls, before);
-    }
     applyState({});
-    if (path === "layer/raw" || path === "usb-mic") assert.equal(node(id).checked, true);
+    if (path === "usb-mic") assert.equal(node(id).checked, true);
     if (fails) reject(new Error("test failure"));
-    else resolve({ mic_settings: { fusion: { toggles: [{ id: "raw", checked: true, enabled: true }] } },
-      usb_mic: { enabled: true, toggle_enabled: true } });
+    else resolve({ usb_mic: { enabled: true, toggle_enabled: true } });
     await task;
     assert.equal(alerts.length, alertCount + Number(fails));
-    if (path === "layer/raw" || path === "usb-mic") assert.equal(node(id).checked, !fails);
+    if (path === "usb-mic") assert.equal(node(id).checked, !fails);
     if (path === "sensitivity") assert.equal(node(id).classList.contains("is-dirty"), fails);
   }
 }
 now += 3000;
 await pollDetection();
 assert.equal(getCalls, 1);
-assert.ok(timers.some(({ ms }) => ms === 250));
 assert.ok(timers.some(({ ms }) => ms === 500));
 console.log(JSON.stringify({ ok: true, requests: cases.length * 2 }));

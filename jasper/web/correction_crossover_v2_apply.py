@@ -8,7 +8,7 @@ from jasper.web import correction_crossover_v2_state as v2state
 
 import logging
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Callable, Mapping
 
 from jasper.active_speaker import applied_tune, baseline_apply, baseline_profile, baseline_record
 from jasper.active_speaker.graph import bass_extension
@@ -17,7 +17,7 @@ from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
 from jasper.active_speaker.crossover_declaration import (
     CrossoverBelowDeclaredFloor, assert_crossover_honours_declared_floor, declaration_change_for_candidate,
 )
-from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, candidate_on_declaration
 from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph, load_tuning_declaration
@@ -25,10 +25,10 @@ from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.program_headroom import written_headroom_db
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
-from jasper.dsp_control.dsp_apply import DspApplyError, dsp_writer_lock, validate_camilla_config
-from jasper.platform.json_fields import sha256_text
+from jasper.camilla.apply import DspApplyError, dsp_writer_lock, validate_camilla_config
+from jasper.platform.json_fields import sha256_text, utc_now_iso
 from jasper.platform.log_event import log_event
-from jasper.audio_routes.output_topology_store import load_output_topology
+from jasper.output.topology_store import load_output_topology
 from jasper.sound import settings as sound_settings
 from .sound_design_draft import apply_measured_crossover_geometry
 
@@ -37,15 +37,28 @@ logger = logging.getLogger(__name__)
 async def apply_candidate(
     candidate: MeasuredCrossoverCandidate | str | None = None, *,
     camilla_factory: Callable[[], Any],
-    on_candidate_verified: Callable[[], Awaitable[None]] | None = None,
+    validate_before_load: bool = False,
+    undo: bool = False,
 ) -> dict[str, Any]:
-    from_saved_draft = candidate is None
+    """Compose, prove, load and record ``candidate``: a banked fingerprint, a candidate, or None for the saved
+    draft. ``undo`` applies the record's ``previous`` tune again, on the timing it played with."""
+    from_saved_draft = candidate is None and not undo
     expected = candidate if isinstance(candidate, str) else ""
     prepared: dict[str, Any] = {}
     async with dsp_writer_lock(baseline_config_path().parent, source="active_speaker_baseline_apply"):
         try:
+            restored = baseline_profile.applied_previous(baseline_profile.load_baseline_profile_state()) if undo else None
+            if undo and restored is None:
+                raise CrossoverV2Refused("Nothing was applied before this tune.", code=baseline_profile.REASON_NO_PREVIOUS_TUNE)
+            if restored is not None:
+                candidate = expected = str(restored["tune"])
             if isinstance(candidate, str):
-                banked = find_banked_candidate(candidate)
+                try:
+                    banked = find_banked_candidate(candidate)
+                except CandidateBankRefusal as exc:
+                    if restored is None or exc.code != "not_found":
+                        raise
+                    raise CandidateBankRefusal(REASON_SAVED_TUNE_UNAVAILABLE, "the tune applied before cannot be read") from exc
                 selected = banked.candidate
             else:
                 banked, selected = None, candidate
@@ -72,12 +85,14 @@ async def apply_candidate(
                 raise CrossoverV2Refused("graph safety proof failed", code="baseline_graph_safety_proof_failed",
                                          issues=proof.issues)
             target = baseline_candidate_config_path(text)
+            # One instant stamps the record and its measured timing.
+            applied_at = utc_now_iso()
             prepared = baseline_record.prepare_applied_baseline_profile(banked or bank_candidate(selected), declaration=declaration, design_draft=draft,
-                config_path=target, config_sha256=sha,
-                saved_timing=(incumbent or {}).get("timing"))
+                config_path=target, config_sha256=sha, applied_at=applied_at,
+                saved_timing=(restored if restored is not None else incumbent or {}).get("timing"))
             prepared.update(issues=list(selected.analysis.get("issues") or []),
                             candidate_fingerprint=baseline_profile.baseline_candidate_fingerprint(prepared))
-            if from_saved_draft or on_candidate_verified is not None:
+            if from_saved_draft or validate_before_load:
                 atomic_write_text(target, text, mode=CONFIG_FILE_MODE)
                 if not validate_camilla_config(target).ok_to_apply:
                     raise CrossoverV2Refused("invalid configuration", code="baseline_config_validation_failed")
@@ -85,12 +100,11 @@ async def apply_candidate(
             offset = written_headroom_db(_persisted_text(incumbent)) - written_headroom_db(text)
             summary = v2durable.candidate_summary(selected, topology_pinned=True)
             change = declaration_change_for_candidate(source_preset=selected.source_preset, design_draft=draft)
-            if on_candidate_verified is not None:
-                await on_candidate_verified()
             load_config, get_current_config_path = v2state.baseline_apply_seams(camilla_factory())
             baseline_apply.apply_started(topology, prepared)
             async with baseline_apply.load_composed_graph(text, source="active_speaker_baseline_apply", profile=prepared,
-                    load_config=load_config, get_current_config_path=get_current_config_path) as (applied, profile):
+                    load_config=load_config, get_current_config_path=get_current_config_path,
+                    applied_at=applied_at) as (applied, profile):
                 with v2state.v2_state_locked(timeout_s=v2state.POST_COMMIT_STATE_LOCK_TIMEOUT_S):
                     v2state.observe_apply_success(summary)
                 update: dict[str, Any] = {"status": "unchanged"}
@@ -105,6 +119,10 @@ async def apply_candidate(
                 result = await baseline_apply.apply_result(topology, profile, apply_state=applied)
             log_event(logger, "correction.crossover_v2_apply", status="applied", candidate_fingerprint=expected, config_sha256=sha,
                       expected_post_apply_offset_db=round(offset, 3))
+            if update["status"] == "failed":
+                result = {**result, "status": "needs_attention", "code": "declaration_update_failed",
+                          "issues": [{"code": "declaration_update_failed", "message": "The crossover is applied to the "
+                                      "speaker, but the speaker setup could not record it."}, *result["issues"]]}
             return {**result, "declaration_update": update, "expected_post_apply_offset_db": round(offset, 3)}
         except (CandidateBankRefusal, CrossoverV2Refused, MeasurementGraphRefused,
                 MeasuredCrossoverCandidateError, ActiveSpeakerConfigError, CrossoverBelowDeclaredFloor) as exc:
@@ -131,4 +149,4 @@ def _persisted_text(profile: Mapping[str, Any] | None) -> str | None:
 
 def handle_v2_apply(raw: Mapping[str, Any], run_async: Any, camilla_factory: Any) -> dict[str, Any]:
     return run_async(apply_candidate(str(raw.get("expected_candidate_fingerprint") or "").strip(),
-                                    camilla_factory=camilla_factory))
+                                    camilla_factory=camilla_factory, undo=raw.get("undo") is True))

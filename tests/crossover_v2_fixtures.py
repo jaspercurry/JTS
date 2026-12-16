@@ -3,23 +3,22 @@
 
 from __future__ import annotations
 
-from jasper.audio_routes import output_topology_store as output_topology_mod
+from jasper.output import topology_store as output_topology_mod
 from jasper.active_speaker import angle_capture as ac
 from jasper.active_speaker.plan_run import prepare_plan_captures
 
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
-import asyncio
 import sys
 import pytest
 from jasper.active_speaker import commission_wiring
 from jasper.active_speaker import design_draft
 from jasper.active_speaker import excitation_safety_plan as excitation_safety_plan_mod
 from jasper.active_speaker.tone_plan import load_active_speaker_preset
-from jasper.audio_hardware.dac import HIFIBERRY_DAC8X
+from jasper.output.dac import HIFIBERRY_DAC8X
 from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
@@ -48,7 +47,7 @@ from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
     PHASE_MEASURE,
 )
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams, V2RecordPublishers
+from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
 from jasper.active_speaker.crossover_v2.capture_plan import (
     build_inline_session_spec,
 )
@@ -141,13 +140,9 @@ def _in_room_summed_db() -> np.ndarray:
     return -2.0 * octaves - 3.0 * np.exp(-0.5 * (octaves / 0.8) ** 2)
 
 
-_FIXTURE_TRUSTED_BAND_HZ = (float(_SUMMED_FREQS_HZ[0]), float(_SUMMED_FREQS_HZ[-1]))
-
-
 def _driver_response(
     role: str, window_ms: float, *, summed_db: np.ndarray | None = None,
     floor_source: str | None = None,
-    trusted_band_hz: tuple[float, float] | None = _FIXTURE_TRUSTED_BAND_HZ,
 ) -> DriverResponse:
     if summed_db is not None:
         magnitude_db = np.asarray(summed_db, dtype=float)
@@ -160,13 +155,6 @@ def _driver_response(
         gating={
             "applied": True, "window_ms": window_ms,
             **({"floor_source": floor_source} if floor_source else {}),
-            **(
-                {"pre_post_gate_delta": {
-                    "eval_band_hz": [float(trusted_band_hz[0]),
-                                     float(trusted_band_hz[1])],
-                }}
-                if trusted_band_hz is not None else {}
-            ),
         },
         snr=None, validity_floor_hz=None,
     )
@@ -257,7 +245,6 @@ def _measure_analysis(
         ),
         alignment=alignment if alignment is not None else _alignment(),
         candidate=CrossoverCandidate(
-            trim_db={"woofer": -3.1, "tweeter": 0.0},
             polarity="normal", delay_us=150.0,
             predicted_ripple_db=predicted_ripple_db, confidence=0.8,
         ),
@@ -287,7 +274,6 @@ def _verify_analysis(
     n_graded_bins=120,
     integrity=_INTEGRITY_FROM_LOCATIONS,
     verify_absolute=None,
-    trusted_band_hz: tuple[float, float] | None = _FIXTURE_TRUSTED_BAND_HZ,
 ) -> ProgramAnalysis:
     locations = (
         _loc(
@@ -308,7 +294,6 @@ def _verify_analysis(
         glitch_detected=bool(integrity is not None and integrity.glitched),
         summed_response=_driver_response(
             "summed", gate_ms, summed_db=summed_db, floor_source=floor_source,
-            trusted_band_hz=trusted_band_hz,
         ),
         summed_ripple_db=1.1,
         verify_tracking={
@@ -335,7 +320,6 @@ class FakeSeams:
     measure: Any = _measure_analysis
     verify: Any = _verify_analysis
     analyzed: list = field(default_factory=list)
-    published_checks: list = field(default_factory=list)
 
     def seams(self) -> V2FlowSeams:
         def analyze(program, result, priors, geometry, *, phase=None):
@@ -345,12 +329,7 @@ class FakeSeams:
             }[program.phase]
             return factory(program)
 
-        return V2FlowSeams(
-            analyze=analyze,
-            records=V2RecordPublishers(
-                check=lambda plan, ambient: self.published_checks.append(plan),
-            ),
-        )
+        return V2FlowSeams(analyze=analyze)
 
 
 def _fixture_applied_profile(
@@ -637,18 +616,6 @@ def _way1_measure_analysis(program) -> ProgramAnalysis:
     )
 
 
-def _absolute(max_db, *, band=(1000.0, 4000.0), worst_db=None, worst_hz=1700.0):
-    """A kernel ``verify_absolute`` record, in the shape the analyzer emits."""
-    return {
-        "band_hz": [band[0], band[1]],
-        "rms_db": max_db / 2.0,
-        "max_db": max_db,
-        "worst_db": -max_db if worst_db is None else worst_db,
-        "worst_hz": worst_hz,
-        "n_bins": 16384,
-    }
-
-
 CAPTURE_RATE = 48_000
 
 CAPTURE_AZIMUTHS_DEG = (-22.0, -7.0, 0.0, 7.0, 22.0)
@@ -670,7 +637,7 @@ def bank_capture_round(
     """One take per impulse response, banked as a record that names its
     recording and keeps its impulse as ``kept_role``'s (ADR-0354), origin at
     sample 0: ``None`` keeps none, and a driver role keeps no summed one, as a
-    MEASURE take does. No recording is written, so a reader that opens one fails."""
+    MEASURE take does."""
     bundle = root / "bundle" / "b0"
     records = bundle / CAPTURE_RECORDS
     records.mkdir(parents=True)
@@ -971,7 +938,7 @@ def _inline_body():
 
 def _stage_1(monkeypatch) -> tuple[Any, dict[str, Any]]:
     prepared = v2host.prepare_v2_session(
-        _inline_body(), status=_status(), run_async=asyncio.run, camilla_factory=None
+        _inline_body(), status=_status(), camilla_factory=None
     )
     return _open_prepared(monkeypatch, prepared)
 
@@ -1005,15 +972,6 @@ class _RecordingCheckStore:
 
     def identify_artifact(self, relpath: str) -> Any:
         return SimpleNamespace(fingerprint="fp-check-pin")
-
-
-def _regradable_fixture() -> tuple[Any, Any, Any]:
-    import numpy as np
-
-    freqs = np.logspace(math.log10(100.0), math.log10(20_000.0), 2048)
-    commanded = np.full_like(freqs, 6.0)
-    error = np.where((freqs >= 2_000.0) & (freqs <= 3_000.0), 6.0, 0.0)
-    return freqs, commanded, error
 
 
 _PERSISTED_TOP_LEVEL_KEYS = {

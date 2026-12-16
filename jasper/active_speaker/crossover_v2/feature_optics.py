@@ -5,9 +5,9 @@
 """How a feature is read off a magnitude curve — the optics every reader shares.
 
 It sits below :mod:`.feature_classifier` and :mod:`.gate_sweep` so both read
-a feature the same way and the import graph stays acyclic (#2662). Every
-constant here is a frame choice, so :func:`~.gate_sweep.frame_descriptor`
-publishes them beside every result.
+a feature the same way and the import graph stays acyclic. Every constant here
+is a frame choice, so :func:`~.gate_sweep.frame_descriptor` publishes them
+beside every result.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ __all__ = [
 #: ~1/6-octave feature essentially intact; a half-octave baseline would eat it.
 DETREND_FRACTION = 1
 
-#: A wider centre search walked onto a neighbouring feature (P1).
+#: A wider centre search walked onto a neighbouring feature.
 CENTRE_SEARCH_OCT = 1.0 / 6.0
 
 #: Width used when a feature never returns to half amplitude inside its

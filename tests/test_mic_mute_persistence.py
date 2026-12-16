@@ -2,15 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.service_state.mic_mute_persistence.
-
-Covers:
-- read of a missing file returns False (failure mode = unmuted)
-- round-trip write/read for both True and False
-- atomic write doesn't leave .tmp files behind on success
-- malformed / unknown values fall back to False
-- write_mic_muted doesn't raise when the directory is unwritable
-"""
 from __future__ import annotations
 
 import os
@@ -18,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.service_state.mic_mute_persistence import (
+from jasper.mics.mute_persistence import (
     DEFAULT_PATH,
     read_mic_muted,
     write_mic_muted,
@@ -142,7 +133,7 @@ def test_write_failure_is_logged_not_raised(tmp_path, caplog, monkeypatch):
     # log a warning rather than propagate — the mute toggle must
     # not crash when /var/lib/jasper is unwritable for whatever
     # reason.
-    import jasper.service_state.mic_mute_persistence as mod
+    import jasper.mics.mute_persistence as mod
 
     def boom(*args, **kwargs):
         raise OSError("simulated permission denied")

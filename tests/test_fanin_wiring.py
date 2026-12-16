@@ -2,23 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Config-shape tests for the fan-in audio topology.
-
-These read deploy-time files directly and lock down the production
-renderer graph:
-
-    renderer/test private lanes -> jasper-fanin -> SHM ring
-
-They do not exercise ALSA itself; hardware validation lives on the Pi
-through jasper-doctor and the AirPlay/renderer smoke tests.
-"""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from jasper.service_state.audio_runtime_settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
-from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
+from jasper.route.settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
+from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 from tests.install_surface import installer_text
 from tests.shairport_template_helpers import (
     SHAIRPORT_TEMPLATE,
@@ -31,7 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 # The airplay aloop lane's geometry at 48 kHz: fan-in reads one period at a
 # time, so a period is the delay grain, and snd-aloop locks the writer's
 # buffer to the capture side fan-in opens, so that buffer is the depth.
-# 256 is jasper-fanin's own JASPER_FANIN_PERIOD_FRAMES default
+# 256 is jasper-fanin's compiled PERIOD_FRAMES
 # (rust/jasper-fanin/src/config.rs); no Python surface owns it.
 _LANE_GRAIN_SEC = 256 / 48_000
 _LANE_DEPTH_SEC = DEFAULT_FANIN_INPUT_BUFFER_FRAMES / 48_000
@@ -59,12 +49,6 @@ def _line_value(text: str, key: str) -> str:
         if line.startswith(prefix):
             return line[len(prefix):]
     return ""
-
-
-def test_asoundrc_has_no_legacy_renderer_dmix():
-    rc = _non_comment((REPO / "deploy" / "alsa" / "asoundrc.jasper").read_text())
-    assert not re.search(r"^pcm\.jasper_renderer_mix\s*\{", rc, re.MULTILINE)
-    assert not re.search(r"^pcm\.jasper_renderer_in\s*\{", rc, re.MULTILINE)
 
 
 def test_asoundrc_declares_the_private_renderer_substreams():
@@ -95,13 +79,7 @@ def test_asoundrc_declares_the_private_renderer_substreams():
 
 
 def test_asoundrc_declares_no_snd_aloop_central_hop():
-    """ADR-0100: the SHM ring is fan-in's ONLY publish path.
-
-    The summed program never reaches an snd-aloop substream, so the dsnoop tap
-    CamillaDSP used to capture (``jasper_capture``) and its plug alias
-    (``jasper_ref``) are DELETED, not merely unread. Re-declaring either would
-    offer a second central transport to a graph that must have exactly one.
-    """
+    """ADR-0100: the SHM ring is fan-in's ONLY publish path."""
     rc = _non_comment((REPO / "deploy" / "alsa" / "asoundrc.jasper").read_text())
     # Positive control FIRST: the assertions below are ABSENCES, so an empty or
     # comment-only read would satisfy all of them vacuously. Proving the reader
@@ -123,7 +101,6 @@ def test_renderer_units_use_private_lanes():
     assert "--device ${JASPER_LIBRESPOT_DEVICE}" in librespot
     assert 'Environment="JASPER_LIBRESPOT_DEVICE=librespot_substream"' in librespot
     assert "audio_topology.env" not in librespot
-    assert "jasper_renderer_in" not in librespot
 
     bluealsa = (
         REPO / "deploy" / "systemd" / "bluealsa-aplay.service.d"
@@ -136,7 +113,6 @@ def test_renderer_units_use_private_lanes():
     assert "--pcm=${JASPER_BLUEALSA_DEVICE}" in bluealsa
     assert 'Environment="JASPER_BLUEALSA_DEVICE=bluealsa_substream"' in bluealsa
     assert "audio_topology.env" not in bluealsa
-    assert "jasper_renderer_in" not in bluealsa
 
     # USB is NOT a loopback-writing renderer: the usbsink unit is a process-free
     # readiness marker and fan-in DIRECT-captures the gadget. Pin the deletion.
@@ -162,12 +138,7 @@ def test_renderer_units_soft_depend_on_fanin():
 
 
 def test_shairport_orders_after_outputd_for_live_latency_offset():
-    """AirPlay's rendered offset should usually see outputd STATUS at boot.
-
-    The renderer still falls back if outputd parks, but ordering shairport
-    after outputd lets jasper-apply-airplay-mode use outputd's live
-    snd_pcm_delay in the normal boot path.
-    """
+    """AirPlay's rendered offset should usually see outputd STATUS at boot."""
     text = (REPO / "deploy" / "systemd" / "shairport-sync.service").read_text()
     assert "jasper-outputd.service" in _line_value(text, "After")
     assert "jasper-outputd.service" in _line_value(text, "Wants")
@@ -181,10 +152,7 @@ def test_shairport_template_keeps_renderer_placeholder():
 
 def test_shairport_drift_tolerance_clears_the_lane_delay_grain():
     """shairport corrects when the error exceeds a per-packet random
-    threshold uniform in [1x, 2x] drift_tolerance. The lane's delay only
-    moves in one-period grains, so 2x the tolerance must exceed one grain
-    or quantization alone parks the corrector in its always-correct
-    regime. The discrete resync path must stay clear of that band."""
+    threshold uniform in [1x, 2x] drift_tolerance."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
     drift = float(template_value(conf, "drift_tolerance_in_seconds"))
     resync = float(template_value(conf, "resync_threshold_in_seconds"))

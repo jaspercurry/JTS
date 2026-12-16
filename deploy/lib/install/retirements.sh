@@ -4,10 +4,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Reader-less library copies from earlier installs. REMOVAL CONDITION: every
-# box has taken one install after this lands. build-sandbox.sh remains live:
-# deploy/bin/jasper-contained-build sources it alone.
+# Reader-less files and directories from earlier installs. REMOVAL
+# CONDITION: every box has taken one install after this lands.
 JASPER_RETIRED_FILES=(
+    "/etc/systemd/system/jasper-dongle-recover.service"
+    "/etc/systemd/system/jasper-headphone-monitor.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-headphone-monitor.service"
+    "/usr/local/bin/jasper-headphone-monitor"
+    "/etc/systemd/system/jasper-usbgadget-forensics.path"
+    "/etc/systemd/system/jasper-usbgadget-forensics.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-usbgadget-forensics.path"
+    "/var/lib/jasper/usb_gadget_forensics.env"
     "/usr/local/lib/jasper/install/env-migrations.sh"
     "/usr/local/lib/jasper/install/first-party-runtime.sh"
     "/usr/local/lib/jasper/install/memory-resilience.sh"
@@ -21,8 +28,100 @@ JASPER_RETIRED_FILES=(
     "/usr/local/lib/jasper/install/web-assets.sh"
     "/usr/local/lib/jasper/jasper-core-graph-park-units.sh"
     "/usr/local/lib/jasper/jasper-apple-dongle.sh"
+    "/var/lib/jasper/wake_corpus_bridge.env"
+    "/var/lib/jasper/control_token"
+    "/etc/systemd/system/jasper-journal-review.service"
+    "/etc/systemd/system/jasper-journal-review.timer"
+    "/etc/systemd/system/timers.target.wants/jasper-journal-review.timer"
+    "/usr/local/sbin/jasper-journal-review"
+    "/var/lib/jasper/journal-review.state.json"
+    "/usr/local/lib/jasper/install"
+    "/usr/local/sbin/jasper-contained-build"
+    "/opt/jasper/jasper_aec3"
+    "/opt/jasper/.cache/jasper_aec3.installed.fingerprint"
+    "/var/lib/jasper/dtln"
+    "/var/lib/jasper/aec3_sweep_variants.json"
+    "/etc/systemd/system/jasper-enhanced-aec-install.service"
+    "/etc/systemd/system/jasper-enhanced-aec-reconcile.path"
+    "/etc/systemd/system/multi-user.target.wants/jasper-enhanced-aec-install.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-enhanced-aec-reconcile.path"
+    "/var/lib/jasper/enhanced-aec-intent.json"
+    "/var/lib/jasper/enhanced-aec-install.json"
+    "/var/lib/jasper/.enhanced-aec-state.lock"
+    "/var/lib/jasper-enhanced-aec"
+    "/opt/jasper/.cache/enhanced-aec"
+    "/opt/jasper/.cache/webrtc-aec3-v2"
+    "/var/lib/jasper/wifi_guardian.env"
+    "/etc/systemd/system/camillagui.socket"
+    "/etc/systemd/system/camillagui.service"
+    "/etc/systemd/system/camillagui-proxy.service"
+    "/etc/systemd/system/sockets.target.wants/camillagui.socket"
+    "/opt/camillagui"
+    "/etc/camillagui"
+    "/var/lib/camillagui"
+    "/var/log/camillagui.log"
+    "/etc/systemd/system/jasper-camilla-recover.service"
+    "/usr/local/sbin/jasper-camilla-recover"
+    "/etc/systemd/system/jasper-system-web.service"
+    "/etc/systemd/system/jasper-system-web.socket"
+    "/etc/systemd/system/sockets.target.wants/jasper-system-web.socket"
+    "/etc/systemd/system/jasper-chat-web.service"
+    "/etc/systemd/system/jasper-chat-web.socket"
+    "/etc/systemd/system/sockets.target.wants/jasper-chat-web.socket"
+    "/etc/systemd/system/jasper-bluetooth-web.service"
+    "/etc/systemd/system/jasper-bluetooth-web.socket"
+    "/etc/systemd/system/sockets.target.wants/jasper-bluetooth-web.socket"
+    /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
+    /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
+)
+
+# Units of earlier installs. Each is stopped and disabled before its file is
+# removed, so none stays running or failed. REMOVAL CONDITION: every box has
+# taken one install after this lands.
+JASPER_RETIRED_UNITS=(
+    "jasper-dongle-recover.service"
+    "jasper-headphone-monitor.service"
+    "jasper-usbgadget-forensics.path"
+    "jasper-usbgadget-forensics.service"
+    "jasper-enhanced-aec-reconcile.path"
+    "jasper-enhanced-aec-install.service"
+    "jasper-journal-review.timer"
+    "jasper-journal-review.service"
+    "camillagui.socket"
+    "camillagui-proxy.service"
+    "camillagui.service"
+    "jasper-camilla-recover.service"
+    # Folded into jasper-web; each socket must release its port before
+    # install_systemd_units restarts jasper-web.socket.
+    "jasper-system-web.socket"
+    "jasper-system-web.service"
+    "jasper-chat-web.socket"
+    "jasper-chat-web.service"
+    "jasper-bluetooth-web.socket"
+    "jasper-bluetooth-web.service"
 )
 
 retire_leftovers() {
-    rm -f -- "${JASPER_RETIRED_FILES[@]}" || true
+    local unit
+    for unit in "${JASPER_RETIRED_UNITS[@]}"; do
+        systemctl disable --now "${unit}" >/dev/null 2>&1 || true
+        systemctl reset-failed "${unit}" 2>/dev/null || true
+    done
+    rm -rf -- "${JASPER_RETIRED_FILES[@]}" || true
+}
+
+# The private CA, server cert and :443 server of the deleted browser-mic
+# measurement pages. REMOVAL CONDITION: every box has taken one install after
+# this lands.
+JASPER_RETIRED_TLS_PATHS=(
+    "/etc/nginx/snippets/jts-tls-server.conf"
+    "/etc/nginx/ssl/jts.local.crt"
+    "/etc/nginx/ssl/jts.local.key"
+    "/usr/share/jasper-web/jts-root-ca.crt"
+    "/var/lib/jasper/ca"
+)
+
+retire_tls_leftovers() {
+    rm -rf -- "${JASPER_RETIRED_TLS_PATHS[@]}"
+    rmdir /etc/nginx/ssl 2>/dev/null || true
 }

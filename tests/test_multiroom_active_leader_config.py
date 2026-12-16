@@ -3,15 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Active-LEADER CamillaDSP apply/restore arm (distributed-active Stage B / Slice
-5). Pins the fail-closed GATE (build + RE-PROVE BOTH camilla#1's program bake AND
-camilla#2's driver-domain graph — either failing refuses the bond), the bake
-apply + stash, the crossover statefile re-seed (the never-flat guarantee for an
-armed camilla#2), and the unbond restore (always an ACTIVE graph, never passive,
-re-using the shared follower_config ladder)."""
+5)."""
 from __future__ import annotations
 
 from jasper.platform import atomic_io
-from jasper.audio_routes import output_topology_store as output_topology_mod
+from jasper.output import topology_store as output_topology_mod
 from tests.active_speaker_fixtures import declared_profile_fixture
 
 from tests.active_speaker_fixtures import compile_applied_fixture, isolated_candidate_bank as isolated_candidate_bank
@@ -34,12 +30,12 @@ import jasper.active_speaker.baseline_profile as baseline_profile_mod
 import jasper.active_speaker.design_draft as design_draft_mod
 from jasper.active_speaker.graph import bass_extension
 from jasper.active_speaker import graph_selector, graph_types
-import jasper.dsp_control.dsp_apply as dsp_apply_mod
+import jasper.camilla.apply as dsp_apply_mod
 import jasper.sound.profile as sound_profile_mod
 import jasper.sound.settings as sound_settings_mod
 from jasper.multiroom import active_leader_config as alc
 from jasper.multiroom import follower_config as fc
-from jasper.multiroom.config import GroupingConfig
+from jasper.grouping.config import GroupingConfig
 from jasper.sound.profile import SoundProfile
 from tests.test_bass_extension_dynamic import _descriptor
 
@@ -53,7 +49,7 @@ from tests.test_active_speaker_baseline_profile import (
     _valid_config,
 )
 from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.audio_routes.output_topology import OutputTopologyError
+from jasper.output.topology import OutputTopologyError
 
 
 @pytest.fixture(autouse=True)
@@ -149,14 +145,12 @@ def _fake_apply_dsp_config():
 def test_precheck_emits_reproves_both_configs(monkeypatch, tmp_path) -> None:
     """Happy path: precheck builds camilla#2's driver-domain graph AND camilla#1's
     program bake, RE-PROVES BOTH with the real classifier, and returns both
-    paths. The driver-domain config captures the grouping ring and carries
-    NO leader-baked program domain; the bake is a File sink writing the snapfifo
-    (NOT a DAC)."""
-    from jasper.multiroom.grouping_ring import (
+    paths."""
+    from jasper.route.grouping_ring import (
         GROUPING_RING_FORMAT,
         GROUPING_RING_PCM,
     )
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     topology = _dual_apple_topology()
     draft = _draft(topology)
@@ -209,8 +203,9 @@ def test_leader_bake_captures_ring_a_and_keeps_the_snapfifo_sink(
 ) -> None:
     """The bake captures Ring A at the box's resolved wire format — and its sink
     is STILL the snapfifo `File`, never Ring B."""
-    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, resolve_ring_wire
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.fanin.coupling import RING_CAPTURE_DEVICE
+    from jasper.route.ring_wire import resolve_ring_wire
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     topology = _dual_apple_topology()
     draft = _draft(topology)
@@ -480,10 +475,7 @@ def test_precheck_bad_channel_fails_closed_as_leader_error(monkeypatch, tmp_path
 
 def test_precheck_fails_closed_when_snapcast_missing(monkeypatch, tmp_path) -> None:
     """JTS5 incident (2026-06-23): an active leader hosts the wire (snapserver) +
-    plays its own channel (snapclient). With EITHER binary absent there is no FIFO
-    reader for camilla#1's bake, so the bake can't release the DAC and arming
-    camilla#2 onto the DAC would fight camilla#1 and exhaust its recovery
-    budget. Refuse the bond UP FRONT (stay solo-active)."""
+    plays its own channel (snapclient)."""
     topology = _dual_apple_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)

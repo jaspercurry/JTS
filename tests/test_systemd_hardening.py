@@ -19,7 +19,7 @@ exceptions are explicit, not silent.
 
 from __future__ import annotations
 
-import shlex
+import re
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -27,13 +27,10 @@ import pytest
 from jasper.platform import source_intent_units as units
 from jasper.accessories import reconcile as accessory_reconcile
 from jasper.accessories import status as accessory_status
-from jasper.audio_hardware.dac import APPLE_DONGLE_USB_ID
-from jasper.cli.doctor import drift as doctor_drift
+from jasper.output.dac import APPLE_DONGLE_USB_ID
+from jasper.aec import chip_init as aec_init
 from jasper.multiroom import reconcile as multiroom_reconcile
 from tests.systemd_unit_helpers import (
-    exec_argv_for,
-    never_stays_complete,
-    pulled_ordered_dependencies,
     seconds_for,
     value_for,
     values_for,
@@ -60,13 +57,10 @@ ACCESSORY_RECONCILERS = {
 
 # Per-unit TimeoutStartSec overrides; anything absent expects the 60s default.
 RECONCILE_ONESHOT_TIMEOUTS = {
-    # activate_managed_chip_aec starts jasper-aec-init BLOCKING, so aec-init's
-    # whole runtime is spent inside this budget: <=10s _find_device, <=10s+5s
-    # outputd env-ordering settle, <=30s reference-queue collection. A kill
-    # mid-pass leaves the box deaf with the alignment status stuck at `checking`
-    # (no trap, persistent voice-input-absent marker). The derivation itself is
-    # pinned by tests/test_aec_init.py against the aec_init constants.
-    "jasper-aec-reconcile": "120",
+    # activate_chip runs jasper-aec-init BLOCKING up to twice per pass. The
+    # derivation is pinned by tests/test_aec_init.py against the aec_init
+    # constants and aec-init's own TimeoutStartSec.
+    "jasper-aec-reconcile": "210",
     # The arithmetic now lives in code, as
     # jasper.platform.source_intent_units.COUPLING_AUTO_ENUMERATED_WORST_SEC, and the
     # unit ships that plus a stated headroom. The unit's hand-kept tally drifted
@@ -78,10 +72,6 @@ RECONCILE_ONESHOT_TIMEOUTS = {
         int(multiroom_reconcile._RECONCILE_SYSTEMD_TIMEOUT_SEC)
     ),
     "jasper-source-intent-reconcile": str(int(units.RECONCILE_SYSTEMD_TIMEOUT_SECONDS)),
-    # The udev dongle recovery blocks on a chain of `systemctl start` clients;
-    # the arithmetic is derived and pinned by
-    # test_dongle_recover_timeout_covers_its_whole_blocking_start_chain below.
-    "jasper-dongle-recover": "550",
 }
 
 RECONCILE_ONESHOTS = {
@@ -99,7 +89,6 @@ RECONCILE_ONESHOTS = {
     "jasper-source-intent-reconcile": (
         ROOT / "deploy/systemd/jasper-source-intent-reconcile.service"
     ),
-    "jasper-dongle-recover": ROOT / "deploy/systemd/jasper-dongle-recover.service",
 }
 
 # Directives every Tier-A unit must carry (key -> required value, or None = any value).
@@ -297,24 +286,6 @@ def test_hotplug_burst_reconcilers_disable_start_rate_limit(unit, path):
     )
 
 
-def test_dongle_recover_reset_failed_covers_camillas_hard_dependency():
-    """jasper-camilla.service Requires=jasper-audio-hardware-reconcile.service,
-    so if the reconcile unit is parked failed, the unguarded
-    `systemctl start jasper-camilla.service` two lines below fails on its
-    dependency and the recovery unit locks itself out."""
-    unit_path = RECONCILE_ONESHOTS["jasper-dongle-recover"]
-    text = unit_path.read_text(encoding="utf-8")
-    reset_failed_argvs = [
-        argv
-        for argv in exec_argv_for(text, "ExecStart")
-        if argv
-        and PurePosixPath(argv[0]).name == "systemctl"
-        and argv[1:2] == ["reset-failed"]
-    ]
-    assert reset_failed_argvs, "expected one `systemctl reset-failed` ExecStart="
-    assert "jasper-audio-hardware-reconcile.service" in reset_failed_argvs[0]
-
-
 def test_grouping_timeout_covers_every_bounded_owner_handoff_step():
     """The outer oneshot must outlast its complete sequential child budget."""
     required_before_margin = (
@@ -346,96 +317,6 @@ def test_accessory_parallel_budget_matches_owner_and_caller_barriers():
     assert (
         units._OWNER_UNIT_ACTION_TIMEOUT_SEC[units._ACCESSORY_RECONCILE_UNIT]
         == owner_timeout + 5.0
-    )
-
-
-def _units_started_by(unit_text: str) -> list[str]:
-    """Unit names an ExecStart chain blocks on, in the order it starts them."""
-    started: list[str] = []
-    for argv in exec_argv_for(unit_text, "ExecStart"):
-        if not argv or PurePosixPath(argv[0]).name != "systemctl":
-            continue
-        if "--no-block" in argv:
-            continue
-        words = [word for word in argv[1:] if not word.startswith("-")]
-        if not words or words[0] != "start":
-            continue
-        for name in words[1:]:
-            assert (SYSTEMD_UNIT_DIR / name).is_file(), (
-                f"`{shlex.join(argv)}` starts {name}, which ships no unit file under "
-                "deploy/systemd/, so its start budget cannot be derived here"
-            )
-            started.append(name)
-    return started
-
-
-def _blocking_start_cost_sec(name: str, active: set[str]) -> float:
-    """Worst-case seconds a blocking `systemctl start <name>` holds its client.
-
-    PID 1 completes the start job only once the named unit *and* every unit it
-    pulls with Wants=/Requires=/BindsTo= while ordering itself After= them have
-    reported terminal, recursively -- the rule jasper.audio_routes.source_intent already
-    models for the USB gadget and AirPlay. Each unit's own ceiling is its
-    declared TimeoutStartSec, or the manager default when it declares none;
-    Type= does not shorten that, because an ExecStartPre= can hang a Type=simple
-    unit for the whole window (jasper-camilla.service has one).
-
-    ``active`` carries what earlier lines already started: those cost nothing on
-    a later line, except a Type=oneshot without RemainAfterExit, which is
-    inactive between runs and so is re-queued and charged every time. Mutually
-    unordered dependencies are summed rather than maxed, so this is a ceiling
-    rather than an expected wait.
-    """
-    total = 0.0
-    queue, charged = [name], set()
-    while queue:
-        current = queue.pop()
-        if current in charged:
-            continue
-        charged.add(current)
-        path = SYSTEMD_UNIT_DIR / current
-        if not path.is_file():
-            assert current.endswith(".target"), (
-                f"{name} pulls {current}, which ships no unit file and is not a "
-                "passive target, so its start budget cannot be derived here"
-            )
-            continue
-        text = path.read_text(encoding="utf-8")
-        if current not in active or never_stays_complete(text):
-            total += seconds_for(
-                text,
-                "TimeoutStartSec",
-                units._SYSTEMD_DEFAULT_TIMEOUT_START_SEC,
-            )
-        active.add(current)
-        queue.extend(pulled_ordered_dependencies(text))
-    return total
-
-
-def test_dongle_recover_timeout_covers_its_whole_blocking_start_chain():
-    """The udev recovery is a chain of BLOCKING systemctl clients, so its own
-    budget has to outlast the sum of theirs. Too small and PID 1 SIGTERMs the
-    client while the jobs it queued keep running: the unit reports failed for a
-    recovery that in fact completed. Pinned as the RELATIONSHIP, so raising an
-    inner unit's TimeoutStartSec, or adding a leg, re-derives the outer bound
-    instead of silently re-opening the gap.
-    """
-    unit_path = RECONCILE_ONESHOTS["jasper-dongle-recover"]
-    text = unit_path.read_text(encoding="utf-8")
-
-    started = _units_started_by(text)
-    assert started, "the recovery must still drive its legs through systemctl start"
-
-    active: set[str] = set()
-    per_leg = [_blocking_start_cost_sec(name, active) for name in started]
-    inner_budget = sum(per_leg)
-    assert inner_budget > 0
-
-    outer_budget = seconds_for(text, "TimeoutStartSec")
-    assert outer_budget > inner_budget, (
-        outer_budget,
-        inner_budget,
-        list(zip(started, per_leg)),
     )
 
 
@@ -471,9 +352,10 @@ DROPPED = {
     # client secret/token tree in /var/lib/jasper-secrets (mux/control/input are
     # NOT in it — exact-set assertion below is the exclusion guard). 4b:
     # `jasper-intsecrets` grants HA + Spotify integration secrets to
-    # voice/control/mux/web (input excluded). `audio` = ALSA.
+    # voice/control/mux/web (input excluded). `audio` = ALSA, and for mux the
+    # bluealsa D-Bus policy grant.
     "jasper-voice": ("jasper-voice", {"audio", "jasper-secrets", "jasper-intsecrets"}),
-    "jasper-mux": ("jasper-mux", {"jasper-intsecrets"}),
+    "jasper-mux": ("jasper-mux", {"audio", "jasper-intsecrets"}),
     # NOT `bluetooth`, even though ADR-0225 folded the accessory mic adapter
     # into this process: an unresolvable group name fails the unit 216/GROUP,
     # and this one carries the volume and push-to-talk buttons. The adapter
@@ -725,79 +607,6 @@ def test_secrets_compartment_phase4b():
     assert int_dir not in input_rwpaths
 
 
-def test_streambox_spotify_uses_intsecrets_compartment():
-    """The streambox profile serves /spotify/ too, so its web unit must use the
-    same Phase 4b compartment as the full profile. This guards against
-    split-brain saves where the shared wizard writes /var/lib/jasper-intsecrets
-    but the profile-specific unit still sources the retired /var/lib/jasper
-    path."""
-    int_spotify = "/var/lib/jasper-intsecrets/spotify_credentials.env"
-    int_dir = "/var/lib/jasper-intsecrets"
-    old_spotify = "/var/lib/jasper/spotify_credentials.env"
-
-    streambox = ROOT / "deploy/systemd/jasper-web-streambox.service"
-    directives = list(_directives(streambox))
-    envfiles = " ".join(v for k, v in directives if k == "EnvironmentFile")
-    rwpaths = " ".join(v for k, v in directives if k == "ReadWritePaths")
-
-    assert int_spotify in envfiles
-    assert old_spotify not in envfiles
-    assert int_dir in rwpaths
-
-
-# The one env file the streambox web unit may omit: /assistant/wake/ is a WAKE_DETECTION
-# wizard and this board class never gets that capability.
-STREAMBOX_EXEMPT_ENVFILES = {"/var/lib/jasper/wake_model.env"}
-
-
-def test_streambox_web_unit_sources_every_env_its_wizards_write():
-    """Same process, same wizards, same files — derived from the full unit.
-
-    A streambox runs every wizard but the wake-side ones, /voice, /google,
-    /transit and /weather included. A wizard whose env file the unit does not
-    source renders operator defaults for its env-backed fields after a save
-    that appeared to work. Only the wake-side file is exempt.
-    """
-
-    def envfiles(path):
-        return {v.lstrip("-") for k, v in _directives(path) if k == "EnvironmentFile"}
-
-    full = envfiles(TIER_A["jasper-web"])
-    streambox = envfiles(ROOT / "deploy/systemd/jasper-web-streambox.service")
-
-    assert full - STREAMBOX_EXEMPT_ENVFILES <= streambox, (
-        "streambox jasper-web is missing env files the full unit sources: "
-        f"{sorted(full - STREAMBOX_EXEMPT_ENVFILES - streambox)}"
-    )
-    assert not (streambox & STREAMBOX_EXEMPT_ENVFILES), (
-        "streambox jasper-web sources a wake-side env file"
-    )
-
-    # It writes the compartment through the /voice + /google wizards, so it
-    # needs the same write grant the full unit carries.
-    rw = " ".join(
-        v
-        for k, v in _directives(ROOT / "deploy/systemd/jasper-web-streambox.service")
-        if k == "ReadWritePaths"
-    )
-    assert "/var/lib/jasper-secrets" in rw
-
-
-def test_streambox_web_unit_stays_root_until_validated():
-    """The streambox web unit intentionally stays root — it's a Pi class
-    (Pi Zero 2 W) the drop could not be hardware-validated on. install.sh installs
-    the web polkit rule + group-writable dirs in BOTH profiles, so dropping it is
-    a one-line `User=`/`Group=` edit here once validated. Guard against an
-    accidental half-drop (a User= without the validation) by pinning the
-    deferral — when it's deliberately dropped, this test is updated in the same PR."""
-    streambox = ROOT / "deploy/systemd/jasper-web-streambox.service"
-    assert streambox.is_file(), f"missing {streambox}"
-    assert not any(k == "User" for k, _ in _directives(streambox)), (
-        "deploy/systemd/jasper-web-streambox.service gained User= — the streambox web "
-        "drop needs streambox-hardware validation first."
-    )
-
-
 # --------------------------------------------------------------------------
 # Remaining scope - Tier-B / adjacent privileged support units.
 #
@@ -813,7 +622,6 @@ DEFERRED_PRIVILEGED_SUPPORT_UNITS = {
     "jasper-audio-hardware-reconcile": (
         ROOT / "deploy/systemd/jasper-audio-hardware-reconcile.service"
     ),
-    "jasper-dongle-recover": ROOT / "deploy/systemd/jasper-dongle-recover.service",
     "jasper-wifi-guardian": ROOT / "deploy/systemd/jasper-wifi-guardian.service",
     "jasper-wifi-recover": ROOT / "deploy/systemd/jasper-wifi-recover.service",
     "jasper-wifi-scan-repair": (
@@ -842,9 +650,6 @@ DEFERRED_PRIVILEGED_SUPPORT_UNITS = {
 APPLE_DONGLE_UDEV_RULE = ROOT / "deploy/udev/99-jasper-apple-dongle.rules"
 TIER_B_DAC_MIXER_UNITS = {
     "jasper-dac-init": ROOT / "deploy/systemd/jasper-dac-init.service",
-    "jasper-headphone-monitor": (
-        ROOT / "deploy/systemd/jasper-headphone-monitor.service"
-    ),
 }
 
 
@@ -1043,10 +848,10 @@ def test_usb_network_plan_unit_allows_netlink_for_if_nameindex():
     """RestrictAddressFamilies must allow AF_NETLINK, or the gate dies with
     errno 97 on real hardware.
 
-    `jasper-usb-network-plan.service` runs `jasper.device_probe.usb_network promote`,
+    `jasper-usb-network-plan.service` runs `jasper.net.usb_network promote`,
     which calls `observe_ipv4_cidr()` before promoting the plan (to avoid
     clobbering a live legacy USB address mid-session). `observe_ipv4_cidr`
-    calls `socket.if_nameindex()` (jasper/device_probe/usb_network.py) to check whether
+    calls `socket.if_nameindex()` (jasper/net/usb_network.py) to check whether
     `usb0` exists yet. On Linux/glibc, `if_nameindex()` opens an AF_NETLINK
     socket internally to do that enumeration — invisible at the call site,
     unlike an explicit `socket.socket(AF_NETLINK, ...)`. Without AF_NETLINK
@@ -1074,7 +879,7 @@ def test_usb_network_plan_unit_allows_netlink_for_if_nameindex():
 
 @pytest.mark.parametrize("unit,path", sorted(TIER_B_DAC_MIXER_UNITS.items()))
 def test_dac_mixer_units_run_as_recon_user(unit, path):
-    """Tier-B DAC mixer slice: the service/daemon pin paths are non-root.
+    """Tier-B DAC mixer slice: the boot pin is non-root.
 
     The matching installer contract is below. The udev RUN+= fast path is tested
     separately because it deliberately remains root-owned for immediate hotplug
@@ -1120,9 +925,9 @@ def test_apple_dongle_udev_mixer_fast_path_remains_root_exception():
 
     `jasper-dac-init.service` is not the only root-owned Headphone=100% writer:
     the Apple dongle udev rule also runs amixer on sound-card add, and udev
-    RUN+= executes as root. The service and monitor paths now run as
-    jasper-recon, but this root fast path stays explicit until a fixed helper or
-    systemd oneshot replacement is hardware-validated against real replug.
+    RUN+= executes as root. The boot pin runs as jasper-recon, but this root
+    fast path stays explicit until a fixed helper or systemd oneshot
+    replacement is hardware-validated against real replug.
     """
     vendor, product = APPLE_DONGLE_USB_ID.split(":")
     text = APPLE_DONGLE_UDEV_RULE.read_text(encoding="utf-8")
@@ -1198,7 +1003,6 @@ _SHARED_STATE_WRITERS = {
     "jasper-mux": TIER_A["jasper-mux"],
     "jasper-control": TIER_A["jasper-control"],
     "jasper-web": TIER_A["jasper-web"],
-    "jasper-web-streambox": ROOT / "deploy/systemd/jasper-web-streambox.service",
 }
 
 
@@ -1244,118 +1048,63 @@ def test_single_statedirectory_owner():
 
 
 # ----------------------------------------------------------------------
-# 7 — one RESTART_POLICY table over the reboot-ladder unit set (R22, #4416)
+# 7 — code that relies on a unit value agrees with the unit file
 # ----------------------------------------------------------------------
 
-# The set test_bootloop_guard_script.py's own grep derives (every shipped
-# unit carrying a StartLimitAction= line, reboot or not — jasper-camilla is
-# the one deliberate exception, StartLimitAction=none). Kept equal to
-# doctor/drift.py's _UNIT_DIRECTIVES["StartLimitAction"] keys below: an
-# added/removed reboot-ladder member that forgets the doctor drift table
-# (or vice versa) is exactly the recurrence this guard exists for.
-#
-# StartLimitAction itself is NOT duplicated here — doctor/drift.py's
-# _UNIT_DIRECTIVES["StartLimitAction"] is the one owner of its expected
-# values; test_restart_policy_matches_the_shipped_unit_file reads from it.
-RESTART_POLICY: dict[str, dict[str, object]] = {
-    "jasper-outputd": {
-        "Restart": "on-failure",
-        "RestartSec": "5",
-        "StartLimitIntervalSec": "300",
-        "StartLimitBurst": "5",
-        "SuccessExitStatus": (),
-        "RestartPreventExitStatus": ("78",),
-        "TimeoutStopSec": "5s",
-    },
-    "jasper-camilla": {
-        "Restart": "always",
-        "RestartSec": "2",
-        "StartLimitIntervalSec": "60",
-        "StartLimitBurst": "5",
-        "SuccessExitStatus": (),
-        "RestartPreventExitStatus": (),
-        "TimeoutStopSec": None,
-    },
-    "jasper-aec-bridge": {
-        "Restart": "on-failure",
-        "RestartSec": "5",
-        "StartLimitIntervalSec": "300",
-        "StartLimitBurst": "4",
-        "SuccessExitStatus": ("66", "78"),
-        "RestartPreventExitStatus": ("66", "78"),
-        "TimeoutStopSec": "5s",
-    },
-    "jasper-voice": {
-        "Restart": "on-failure",
-        "RestartSec": "5",
-        "StartLimitIntervalSec": "300",
-        "StartLimitBurst": "20",
-        "SuccessExitStatus": ("66", "78"),
-        "RestartPreventExitStatus": ("66", "78"),
-        "TimeoutStopSec": "14s",
-    },
-    "jasper-control": {
-        "Restart": "on-failure",
-        "RestartSec": "5",
-        "StartLimitIntervalSec": "300",
-        "StartLimitBurst": "4",
-        "SuccessExitStatus": ("78",),
-        "RestartPreventExitStatus": ("78",),
-        "TimeoutStopSec": "10s",
-    },
-    "jasper-fanin": {
-        "Restart": "on-failure",
-        "RestartSec": "5",
-        "StartLimitIntervalSec": "300",
-        "StartLimitBurst": "5",
-        "SuccessExitStatus": (),
-        "RestartPreventExitStatus": ("78",),
-        "TimeoutStopSec": "5s",
-    },
-}
 
-_RESTART_POLICY_SCALAR_DIRECTIVES = (
-    "Restart",
-    "RestartSec",
-    "StartLimitIntervalSec",
-    "StartLimitBurst",
-    "TimeoutStopSec",
-)
-_RESTART_POLICY_LIST_DIRECTIVES = ("SuccessExitStatus", "RestartPreventExitStatus")
-
-
-def test_restart_policy_covers_exactly_the_doctor_drift_table():
-    """A unit added to (or dropped from) the reboot ladder without updating
-    doctor/drift.py's StartLimitAction row would otherwise silently stop (or
-    wrongly start) being drift-checked."""
-    assert set(RESTART_POLICY) == set(doctor_drift._UNIT_DIRECTIVES["StartLimitAction"])
-
-
-@pytest.mark.parametrize("unit_name", sorted(RESTART_POLICY))
-def test_restart_policy_matches_the_shipped_unit_file(unit_name):
-    """Pins Restart=/RestartSec=/the StartLimit* triad/the exit-status pair/
-    TimeoutStopSec= for every reboot-ladder unit (plus jasper-camilla, its
-    deliberate off-ladder sibling) in one table, replacing the same checks
-    scattered one-off across each unit's own systemd test file."""
-    expected = RESTART_POLICY[unit_name]
-    unit = (SYSTEMD_UNIT_DIR / f"{unit_name}.service").read_text(encoding="utf-8")
-    for directive in _RESTART_POLICY_SCALAR_DIRECTIVES:
-        assert value_for(unit, directive) == expected[directive], (
-            unit_name,
-            directive,
-            expected[directive],
-        )
-    for directive in _RESTART_POLICY_LIST_DIRECTIVES:
-        assert values_for(unit, directive) == expected[directive], (
-            unit_name,
-            directive,
-            expected[directive],
-        )
-    expected_start_limit_action = doctor_drift._UNIT_DIRECTIVES["StartLimitAction"][
-        unit_name
-    ]
-    assert value_for(unit, "StartLimitAction") == expected_start_limit_action, (
-        unit_name,
-        "StartLimitAction",
-        expected_start_limit_action,
+def _stop_sec(unit: str) -> float:
+    return seconds_for(
+        (SYSTEMD_UNIT_DIR / unit).read_text(encoding="utf-8"), "TimeoutStopSec"
     )
+
+
+@pytest.mark.parametrize(
+    "budget, spent",
+    [
+        pytest.param(
+            # park_output_audio stops voice and outputd blocking, inside the
+            # hardware reconciler's own start budget.
+            lambda: seconds_for(
+                (SYSTEMD_UNIT_DIR / "jasper-audio-hardware-reconcile.service").read_text(),
+                "TimeoutStartSec",
+            ),
+            lambda: _stop_sec("jasper-voice.service") + _stop_sec("jasper-outputd.service"),
+            id="hardware-reconcile-outlasts-the-voice-and-outputd-stops",
+        ),
+        pytest.param(
+            # aec-init's settle wait covers one outputd restart's stop.
+            lambda: aec_init.OUTPUTD_ENV_SETTLE_SEC,
+            lambda: _stop_sec("jasper-outputd.service"),
+            id="aec-init-settle-outlasts-the-outputd-stop",
+        ),
+    ],
+)
+def test_code_budgets_outlast_the_unit_stop_timeouts(budget, spent):
+    assert budget() > spent()
+
+
+def _shipped_oom_scores() -> dict[str, int]:
+    """Unit name -> OOMScoreAdjust, from every unit file and drop-in we ship."""
+    scores: dict[str, int] = {}
+    paths = [*SYSTEMD_UNIT_DIR.glob("*.service"), *SYSTEMD_UNIT_DIR.glob("*.service.d/*.conf")]
+    for path in paths:
+        raw = value_for(path.read_text(encoding="utf-8"), "OOMScoreAdjust")
+        if raw is None:
+            continue
+        name = path.parent.name.removesuffix(".service.d") if path.suffix == ".conf" else path.stem
+        assert re.fullmatch(r"-?\d+", raw) and -1000 <= int(raw) <= 1000, (name, raw)
+        scores[name] = int(raw)
+    return scores
+
+
+def test_oom_scores_keep_the_audio_path_last_to_die():
+    """The kernel kills the highest score first: the DAC owner last, then the
+    DSP, the mixer and the mic path; a wizard web page before any daemon.
+    The unit files own the numbers (ADR-0487); this pins only their order."""
+    scores = _shipped_oom_scores()
+    ladder = ["jasper-outputd", "jasper-camilla", "jasper-fanin", "jasper-aec-bridge"]
+    rest = [scores[u] for u in scores if u not in ladder]
+    assert [scores[u] for u in ladder] == sorted({scores[u] for u in ladder})
+    assert rest and scores["jasper-aec-bridge"] < min(rest)
+    web = [u for u in scores if re.fullmatch(r"jasper-(.+-)?web(-.+)?", u)]
+    assert web and all(scores[u] > 0 for u in web), {u: scores[u] for u in web}

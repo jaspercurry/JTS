@@ -18,27 +18,26 @@ SHIPPED_RING_CONF_D = (
 )
 
 from jasper.platform import source_intent_units as units
-from jasper.service_state.audio_runtime_settings import RuntimeEnvAction
+from jasper.route.settings import RuntimeEnvAction
 from jasper.platform.env_file import read_value
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
-from jasper.fanin.coupling_reconcile import (
+from jasper.cli import fanin_coupling_reconcile
+from jasper.route.coupling import (
     CAMILLA_PARKED_DETAIL,
     SPEAKER_PARKED_REFUSAL,
-    _write_env_actions,
     reconcile_coupling,
 )
+from jasper.route.fanin_env_actions import _write_env_actions
 from jasper.platform.env_load import FANIN_ENV_PATH, OUTPUTD_ENV_PATH
-from jasper.fanin.ring_readiness import ring_edge_width_ready
-from jasper.dsp_control.fanin_coupling import (
+from jasper.route.ring_readiness import ring_edge_width_ready
+from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
     DEFAULT_FANIN_RING_SLOTS,
-    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
-    OUTPUTD_RING_PATH_ENV_VAR,
 )
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import event_fields, event_records
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology_store import save_output_topology
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +56,7 @@ def isolate_base_jasper_env(tmp_path, monkeypatch):
     jasper_env = tmp_path / "jasper.env"
     jasper_env.write_text("", encoding="utf-8")
     monkeypatch.setattr("jasper.platform.env_load.BASE_ENV_PATH", str(jasper_env))
-    monkeypatch.setattr("jasper.fanin.ring_readiness.BASE_ENV_PATH", str(jasper_env))
+    monkeypatch.setattr("jasper.route.ring_readiness.BASE_ENV_PATH", str(jasper_env))
     # ...and of its /var/lib state. ``resolve_ring_wire`` reads the box's declared
     # ring wire off the SAME jasper.env -> fanin.env chain jasper-fanin resolves,
     # so a real /var/lib/jasper/fanin.env on the host running the suite (a Pi, or
@@ -67,11 +66,15 @@ def isolate_base_jasper_env(tmp_path, monkeypatch):
     fanin_env = tmp_path / "isolated-fanin.env"
     fanin_env.write_text("", encoding="utf-8")
     monkeypatch.setattr("jasper.platform.env_load.FANIN_ENV_PATH", str(fanin_env))
-    monkeypatch.setattr("jasper.fanin.ring_readiness.FANIN_ENV_PATH", str(fanin_env))
+    monkeypatch.setattr("jasper.route.ring_readiness.FANIN_ENV_PATH", str(fanin_env))
     # Keep every main() invocation's entry flock inside the test tmp dir — never
     # the real /run path — so parallel test workers can't contend on one file.
     monkeypatch.setattr(
-        "jasper.fanin.coupling_reconcile.ENTRY_LOCK_PATH",
+        "jasper.route.coupling.ENTRY_LOCK_PATH",
+        str(tmp_path / "entry.lock"),
+    )
+    monkeypatch.setattr(
+        "jasper.cli.fanin_coupling_reconcile.ENTRY_LOCK_PATH",
         str(tmp_path / "entry.lock"),
     )
     topology_path = tmp_path / "output_topology.json"
@@ -146,19 +149,14 @@ def _write(path: Path, text: str) -> Path:
 def _reconcile(
     *,
     fanin_env: Path,
-    outputd_env: Path,
     restart_outputd,
     restart_fanin,
     reconcile_camilla,
     **kwargs,
 ):
-    # Keep tests hermetic: never let the default hardware-reconcile kick reach
-    # the real restart broker. Kick-behaviour tests inject their own.
-    kwargs.setdefault("kick_hardware_reconcile", lambda: (True, ""))
     return reconcile_coupling(
         reason="t",
         env_path=fanin_env,
-        outputd_env_path=outputd_env,
         restart_outputd=restart_outputd,
         restart_fanin=restart_fanin,
         reconcile_camilla=reconcile_camilla,
@@ -166,98 +164,33 @@ def _reconcile(
     )
 
 
-def test_convergence_preserves_coexisting_keys(
-    tmp_path, _ring_assets_present
-):
-    fanin_env = _write(
-        tmp_path / "fanin.env",
-        "JASPER_FANIN_INPUT_BUFFER_FRAMES=4096\n# operator note\n",
-    )
-    outputd_env = _write(
-        tmp_path / "outputd.env",
-        "JASPER_CAMILLA_CHUNKSIZE=256\n",
-    )
-    _, ro, rf, rc = _recorder()
+def test_env_write_waits_out_a_concurrent_bash_holder(tmp_path):
+    """ADR-0235 G8: the per-file lock closes the cross-language race."""
+    env_file = _write(tmp_path / "fanin.env", "SEED=1\n")
 
-    _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-    )
-
-    fanin_body = fanin_env.read_text(encoding="utf-8")
-    outputd_body = outputd_env.read_text(encoding="utf-8")
-    assert "JASPER_FANIN_INPUT_BUFFER_FRAMES=4096" in fanin_body
-    assert "# operator note" in fanin_body
-    assert "JASPER_CAMILLA_CHUNKSIZE=256" in outputd_body
-
-
-def test_env_write_failure_aborts_before_daemon_ops(tmp_path, monkeypatch):
-    fanin_env = tmp_path / "fanin.env"
-    outputd_env = tmp_path / "outputd.env"
-    calls, ro, rf, rc = _recorder()
-
-    def boom(*a, **k):
-        raise OSError("disk full")
-
-    # The publish moved into the shared locked writer; patch it where it lives.
-    monkeypatch.setattr("jasper.platform.atomic_io.atomic_write_text", boom)
-    res = _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-    )
-
-    assert res.ok is False and res.changed is False and calls == []
-
-
-def test_outputd_env_write_waits_out_a_concurrent_bash_holder(tmp_path):
-    """ADR-0235 G8: the per-file lock closes the cross-language race.
-
-    Before this fix, ``_write_env_actions``'s predecessor published through
-    ``atomic_write_text`` serialized only by the process-local
-    ``ENTRY_LOCK_PATH`` — not the per-file ``<dir>/.<basename>.lock`` both the
-    bash writer (``deploy/lib/jasper-env-file.sh``'s ``jasper_env_lock_path``)
-    and ``atomic_io.env_lock_path`` compute. A bash holder publishing between
-    this reconciler's read and its write would have been silently discarded
-    by the blind overwrite. Mirrors test_env_file_lib.py's
-    ``test_env_file_set_waits_out_a_concurrent_holder`` for the bash side.
-    """
-    outputd_env = _write(tmp_path / "outputd.env", "SEED=1\n")
-
-    with spawn_lock_holder(outputd_env, hold_seconds=0.5, write_back="HOLDER=1\n"):
+    with spawn_lock_holder(env_file, hold_seconds=0.5, write_back="HOLDER=1\n"):
         new_text, changed = _write_env_actions(
-            outputd_env,
+            env_file,
             lambda _text: (RuntimeEnvAction("set", "WRITER", "2"),),
         )
 
     expected = "SEED=1\nHOLDER=1\nWRITER=2\n"
     assert changed is True
     assert new_text == expected
-    assert outputd_env.read_text(encoding="utf-8") == expected
+    assert env_file.read_text(encoding="utf-8") == expected
 
 
-def test_outputd_env_write_gives_up_after_the_bound_wait(tmp_path, monkeypatch):
-    """A lock held past the bound raises rather than blocking forever.
-
-    ``advisory_file_lock``'s own default (``LOCK_EX``, no ``LOCK_NB``) blocks
-    forever; the shared env writer behind ``_write_env_actions`` passes an
-    explicit bound for exactly this reason.
-    """
+def test_env_write_gives_up_after_the_bound_wait(tmp_path, monkeypatch):
+    """A lock held past the bound raises rather than blocking forever."""
     from jasper.platform import atomic_io
-    from jasper.fanin import coupling_reconcile as cr
 
     monkeypatch.setattr(atomic_io, "ENV_FILE_LOCK_TIMEOUT_SECONDS", 0.2)
-    outputd_env = _write(tmp_path / "outputd.env", "SEED=1\n")
+    env_file = _write(tmp_path / "fanin.env", "SEED=1\n")
 
-    with spawn_lock_holder(outputd_env, hold_seconds=2.0):
+    with spawn_lock_holder(env_file, hold_seconds=2.0):
         with pytest.raises(TimeoutError):
-            cr._write_env_actions(
-                outputd_env,
+            _write_env_actions(
+                env_file,
                 lambda _text: (RuntimeEnvAction("set", "WRITER", "2"),),
             )
 
@@ -268,7 +201,7 @@ def test_default_env_paths_are_reconciler_owned_envs():
 
 
 def test_cli_main_hydrates_env_files_before_reconciling(monkeypatch):
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     order: list[str] = []
     monkeypatch.setattr(
@@ -279,8 +212,8 @@ def test_cli_main_hydrates_env_files_before_reconciling(monkeypatch):
         order.append("reconcile")
         return cr.CouplingResult(ok=True, changed=False)
 
-    monkeypatch.setattr(cr, "reconcile_coupling", fake_reconcile)
-    rc = cr.main([COUPLING_SHM_RING])
+    monkeypatch.setattr(fanin_coupling_reconcile, "reconcile_coupling", fake_reconcile)
+    rc = fanin_coupling_reconcile.main([COUPLING_SHM_RING])
     assert rc == 0
     assert order == ["hydrate", "reconcile"]
 
@@ -294,12 +227,12 @@ def test_cli_main_configures_info_logging(monkeypatch, capsys):
     41886ab8, 2026-07-11)."""
     import logging
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
     from jasper.platform.log_event import log_event
 
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_coupling",
         lambda *a, **k: cr.CouplingResult(ok=True, changed=False),
     )
@@ -309,7 +242,7 @@ def test_cli_main_configures_info_logging(monkeypatch, capsys):
     # capture plugin's own root handlers would make basicConfig a silent no-op.)
     root.handlers.clear()
     try:
-        assert cr.main([COUPLING_SHM_RING]) == 0
+        assert fanin_coupling_reconcile.main([COUPLING_SHM_RING]) == 0
         assert root.handlers, "main() must configure a root handler (basicConfig)"
         assert root.getEffectiveLevel() <= logging.INFO
         # The exact line that was silently dropped pre-fix now reaches a handler.
@@ -334,7 +267,7 @@ def test_cli_main_configures_info_logging(monkeypatch, capsys):
 def test_production_confirm_uses_nonforcing_camilla_fast_path(monkeypatch):
     """Unchanged source passes may verify DSP drift, never force a reload."""
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
     from jasper.sound import runtime
 
     observed = []
@@ -353,22 +286,12 @@ def test_production_confirm_uses_nonforcing_camilla_fast_path(monkeypatch):
 
 
 def _rung_over_a_real_camilla_down_reconcile(box, tmp_path, monkeypatch, **rung_kwargs):
-    """Run the REAL reconcile on a REAL camilla-down box, into the REAL rung.
-
-    Nothing about the reconcile is canned: a real carrier, a real re-emit, a
-    real statefile, and the real controller factory refusing the connection. The
-    only redirection is the two paths, into ``tmp_path``. That matters because
-    the defect this pins is a payload SHAPE crossing a module boundary — a
-    hand-written payload could assert the shape I expect rather than the shape
-    the reconcile actually produces.
-
-    Returns ``(ok, detail, payload)``.
-    """
+    """Run the REAL reconcile on a REAL camilla-down box, into the REAL rung."""
 
     from jasper.sound.profile import SoundProfile, save_profile
     from jasper.sound.runtime import reconcile_current_dsp as real_reconcile
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
     from jasper.sound import runtime
     from tests.test_reconcile_camilla_down import _DownCamilla
 
@@ -401,20 +324,7 @@ def _rung_over_a_real_camilla_down_reconcile(box, tmp_path, monkeypatch, **rung_
 def test_a_camilla_down_reconcile_never_satisfies_the_camilla_rung(
     box_name, reason, force, tmp_path, monkeypatch
 ):
-    """THE BLOCKER PIN: this rung's contract is "re-emit AND LOAD".
-
-    Since #2664 the reconcile SUCCEEDS with CamillaDSP down — it converges the
-    graph the box will boot, which is right for a deploy. This rung must not read
-    that as a load. Before #2664 it was protected for free (the reconcile raised
-    and the except turned it into a failure); the guard restores that outcome
-    deliberately.
-
-    Both box shapes are covered because they take DIFFERENT acceptance branches
-    and the first fix only narrowed the third one: a commissioned roleful box and
-    a flat box both answer ``reconciled`` and hit the common branch, so guarding
-    only the anchor branch would have left the entire production fleet accepting
-    a dead daemon while the mid-commission special case stayed protected.
-    """
+    """THE BLOCKER PIN: this rung's contract is "re-emit AND LOAD"."""
 
     from tests.test_reconcile_camilla_down import _flat_streambox, _roleful_box
 
@@ -439,17 +349,10 @@ def test_a_camilla_down_reconcile_never_satisfies_the_camilla_rung(
 def test_the_camilla_rung_answers_a_down_daemon_the_same_way_it_used_to(
     tmp_path, monkeypatch
 ):
-    """The pre-#2664 control for the guard above.
+    """The pre-#2664 control for the guard above."""
 
-    Before this PR a down daemon reached the rung as a RAISE, which the blanket
-    except turned into ``(False, "camilla reconcile raised: …")``. The guard's
-    whole claim is that it RESTORES that outcome rather than inventing one, so
-    the old shape is asserted here beside the new one: both directions refuse,
-    and only the wording differs.
-    """
-
-    from jasper.audio_control.camilla import CamillaUnavailable
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.camilla.client import CamillaUnavailable
+    from jasper.route import coupling as cr
     from jasper.sound import runtime
 
     async def raising_reconcile(**_kwargs):
@@ -465,7 +368,7 @@ def test_the_camilla_rung_answers_a_down_daemon_the_same_way_it_used_to(
 def _arm_reconcile_returning(monkeypatch, payload: dict):
     """Drive the arm ladder's camilla rung over a canned reconcile payload."""
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
     from jasper.sound import runtime
 
     async def fake_reconcile_current_dsp(**_kwargs):
@@ -488,9 +391,7 @@ def test_the_camilla_rung_accepts_the_parked_graph_only_as_the_runtime_pick(
     monkeypatch, tmp_path, transport, statefile_names_parked, accepted
 ):
     """A reset box holds the all-muted parked graph: the pass converges instead
-    of failing jasper-fanin-coupling-auto (#6113). Not when the statefile has
-    moved on to another graph (a stuck, silent box), and never off the
-    statefile transport, where nothing was loaded."""
+    of failing jasper-fanin-coupling-auto (#6113)."""
     parked = tmp_path / "active_speaker_parked.yml"
     parked.write_text(emit_active_speaker_parked_config(output_count=3), encoding="utf-8")
     other = tmp_path / "outputd-cutover.yml"
@@ -516,7 +417,7 @@ def test_the_camilla_rung_accepts_the_parked_graph_only_as_the_runtime_pick(
 
 
 def _staged_anchor_skip(transport: str) -> dict:
-    from jasper.fanin.coupling_reconcile import CARRIER_TRANSIENT_ACTIVE_REFUSAL
+    from jasper.route.coupling import CARRIER_TRANSIENT_ACTIVE_REFUSAL
 
     return {
         "status": "skipped",
@@ -530,20 +431,7 @@ def _staged_anchor_skip(transport: str) -> dict:
 def test_the_camilla_rung_will_not_claim_a_converged_anchor_off_the_statefile(
     monkeypatch,
 ):
-    """The consequence next door: ``transport`` gates the arm ladder's acceptance.
-
-    ``jasper.fanin.coupling_reconcile._reconcile_camilla`` accepts ONE skipped
-    reconcile in the arm direction — a mid-commission roleful box parked on its
-    all-muted staged anchor — and proves convergence from
-    ``payload["current_config_path"]``. Its own comment says why that is sound:
-    the value is "the DAEMON's own answer … not the statefile's", because a
-    statefile moved mid-arm would otherwise report a converged anchor while
-    CamillaDSP still writes the lane the ring replaced (#2364).
-
-    Since #2664 that payload can carry the STATEFILE's answer instead — exactly
-    the weaker reader the acceptance excludes. Without a guard the arm ladder
-    would report a converged anchor about a CamillaDSP that is not running.
-    """
+    """The consequence next door: ``transport`` gates the arm ladder's acceptance."""
 
     ok, detail = _arm_reconcile_returning(
         monkeypatch, _staged_anchor_skip("statefile")
@@ -552,14 +440,9 @@ def test_the_camilla_rung_will_not_claim_a_converged_anchor_off_the_statefile(
 
 
 def test_the_camilla_rung_still_accepts_the_anchor_over_the_websocket(monkeypatch):
-    """The positive control for the guard above.
+    """The positive control for the guard above."""
 
-    Same payload, same on-disk anchor, only the reader differs. Without this the
-    guard could have been an unconditional refusal — which would break every
-    mid-commission arm rather than only the one it is meant to exclude.
-    """
-
-    from jasper.fanin.coupling_reconcile import CAMILLA_ANCHOR_CONVERGED_DETAIL
+    from jasper.route.coupling import CAMILLA_ANCHOR_CONVERGED_DETAIL
 
     ok, detail = _arm_reconcile_returning(
         monkeypatch, _staged_anchor_skip("websocket")
@@ -569,7 +452,7 @@ def test_the_camilla_rung_still_accepts_the_anchor_over_the_websocket(monkeypatc
 
 
 def test_cli_auto_dispatches_to_reconcile_auto(monkeypatch, capsys):
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     seen = {}
@@ -583,27 +466,23 @@ def test_cli_auto_dispatches_to_reconcile_auto(monkeypatch, capsys):
             reason="USB combo resolved from canonical source intent",
         )
 
-    monkeypatch.setattr(cr, "reconcile_auto", fake_auto)
-    rc = cr.main(["--auto"])
+    monkeypatch.setattr(fanin_coupling_reconcile, "reconcile_auto", fake_auto)
+    rc = fanin_coupling_reconcile.main(["--auto"])
     assert rc == 0
     out = capsys.readouterr().out
     assert "coupling auto:" in out and "ok=True" in out
 
 
 def test_cli_auto_and_explicit_are_mutually_exclusive(monkeypatch):
-    from jasper.fanin import coupling_reconcile as cr
-
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     with pytest.raises(SystemExit):
-        cr.main([COUPLING_SHM_RING, "--auto"])
+        fanin_coupling_reconcile.main([COUPLING_SHM_RING, "--auto"])
 
 
 def test_cli_requires_a_choice_or_auto(monkeypatch):
-    from jasper.fanin import coupling_reconcile as cr
-
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     with pytest.raises(SystemExit):
-        cr.main([])
+        fanin_coupling_reconcile.main([])
 
 
 # ------------------------------------------------------------ entry flock
@@ -615,7 +494,7 @@ def test_cli_requires_a_choice_or_auto(monkeypatch):
 def test_entry_lock_acquires_and_stamps_pid(tmp_path):
     import os
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     lock = cr._acquire_entry_lock(tmp_path / "l.lock", timeout_seconds=0.5)
     assert lock.outcome == "acquired" and lock.fh is not None
@@ -631,7 +510,7 @@ def test_entry_lock_bounded_wait_then_contended(tmp_path):
     import os
     import time as _time
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     held = cr._acquire_entry_lock(tmp_path / "l.lock", timeout_seconds=0.5)
     assert held.outcome == "acquired"
@@ -651,9 +530,9 @@ def test_entry_lock_fails_open_when_unopenable(tmp_path, caplog):
     brick reconciles: fail-open at WARNING, no lock held."""
     import logging
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
-    with caplog.at_level(logging.WARNING, logger="jasper.fanin.coupling_reconcile"):
+    with caplog.at_level(logging.WARNING, logger="jasper.route.coupling"):
         lock = cr._acquire_entry_lock(
             tmp_path / "missing-dir" / "l.lock", timeout_seconds=0.1
         )
@@ -665,13 +544,11 @@ def test_entry_lock_fails_open_when_unopenable(tmp_path, caplog):
 def test_cli_proceeds_unserialized_when_lock_unavailable(monkeypatch, tmp_path):
     """The fail-open SAFETY PROPERTY at the level it actually lives: an
     unopenable lock file must NOT brick the reconcile — main() runs the verb
-    unserialized (returning its real result), never fails closed. Pins
-    _acquire_entry_lock's 'must not brick reconciles' claim end-to-end through
-    main(), not just at the helper."""
-    from jasper.fanin import coupling_reconcile as cr
+    unserialized (returning its real result), never fails closed."""
+    from jasper.route import coupling as cr
 
     # A lock path whose parent dir does not exist -> os.open raises -> unavailable.
-    monkeypatch.setattr(cr, "ENTRY_LOCK_PATH", str(tmp_path / "no-such-dir" / "l.lock"))
+    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(tmp_path / "no-such-dir" / "l.lock"))
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     ran = {"auto": 0}
 
@@ -684,9 +561,9 @@ def test_cli_proceeds_unserialized_when_lock_unavailable(monkeypatch, tmp_path):
             reason="",
         )
 
-    monkeypatch.setattr(cr, "reconcile_auto", fake_auto)
+    monkeypatch.setattr(fanin_coupling_reconcile, "reconcile_auto", fake_auto)
 
-    rc = cr.main(["--auto"])
+    rc = fanin_coupling_reconcile.main(["--auto"])
 
     assert rc == 0  # verb ran and succeeded despite no lock
     assert ran["auto"] == 1
@@ -697,10 +574,10 @@ def test_cli_verbs_run_under_entry_lock(monkeypatch, tmp_path, argv):
     """Apply verbs hold the coupling flock for the pass, then release it."""
     import fcntl
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     lock_path = tmp_path / "entry.lock"
-    monkeypatch.setattr(cr, "ENTRY_LOCK_PATH", str(lock_path))
+    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(lock_path))
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
 
     observed: dict[str, bool] = {}
@@ -730,10 +607,10 @@ def test_cli_verbs_run_under_entry_lock(monkeypatch, tmp_path, argv):
             changed=False,
         )
 
-    monkeypatch.setattr(cr, "reconcile_auto", fake_auto)
-    monkeypatch.setattr(cr, "reconcile_coupling", fake_reconcile)
+    monkeypatch.setattr(fanin_coupling_reconcile, "reconcile_auto", fake_auto)
+    monkeypatch.setattr(fanin_coupling_reconcile, "reconcile_coupling", fake_reconcile)
 
-    rc = cr.main(argv)
+    rc = fanin_coupling_reconcile.main(argv)
     assert rc == 0
     assert observed == {"held": True}
     # ...and released after the pass, its pid stamp cleared: a fresh acquire
@@ -754,23 +631,24 @@ def test_cli_entry_lock_contention_stops_before_the_verb(
     """#5868: a verb that loses the lock race stops BEFORE any env write or
     daemon op. `--auto` exits 0, so its oneshot never lands `failed` while the
     holder converges the box; the operator verb fails for the person watching."""
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
+    from jasper.cli import fanin_coupling_reconcile
 
     lock_path = tmp_path / "entry.lock"
-    monkeypatch.setattr(cr, "ENTRY_LOCK_PATH", str(lock_path))
-    monkeypatch.setattr(cr, "ENTRY_LOCK_TIMEOUT_SECONDS", 0.2)
-    monkeypatch.setattr(cr, "ENTRY_LOCK_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(lock_path))
+    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_POLL_SECONDS", 0.05)
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     for verb in ("reconcile_auto", "reconcile_coupling"):
         monkeypatch.setattr(
-            cr, verb, lambda *a, **k: pytest.fail("verb ran despite lock contention")
+            fanin_coupling_reconcile, verb, lambda *a, **k: pytest.fail("verb ran despite lock contention")
         )
 
     held = cr._acquire_entry_lock(lock_path, timeout_seconds=0.5)
     assert held.outcome == "acquired"
     try:
-        with caplog.at_level(logging.WARNING, logger="jasper.fanin.coupling_reconcile"):
-            assert cr.main(argv) == exit_code
+        with caplog.at_level(logging.WARNING, logger="jasper.route.coupling"):
+            assert fanin_coupling_reconcile.main(argv) == exit_code
     finally:
         held.fh.close()
 
@@ -785,45 +663,14 @@ def test_cli_entry_lock_contention_stops_before_the_verb(
 
 @pytest.fixture
 def _ring_assets_present(monkeypatch):
-    """Fixture wrapper over :func:`force_ring_gates_pass`.
-
-    The body is a plain function so a sibling suite can build its OWN fixture on
-    it: importing a fixture into another module registers it there but shadows
-    the import with the test's parameter of the same name, which is a lint error
-    and reads as an accident. One implementation, two fixtures.
-    """
+    """Fixture wrapper over :func:`force_ring_gates_pass`."""
     force_ring_gates_pass(monkeypatch)
 
 
 def force_ring_gates_pass(monkeypatch):
-    """Force the shm_ring activation gates to pass (assets + wire capability).
-
-    Tests about the ARM SPINE (order, camilla-failure rollback, disarm) stub
-    ring-asset presence and the ioplug wire-capability record so they exercise
-    the daemon path without a real conf.d/ioplug on the test host. The
-    stale-ring-file guard is also stubbed to a no-op so the spine tests don't
-    touch /dev/shm.
-
-    ``RING_CONF_D`` points at the SHIPPED conf.d rather than a synthetic one:
-    the four-ends wire gate reads both PCM blocks, and the file this repo
-    actually installs is the honest fixture for "a box on the shipped wire".
-    Claiming assets are present while leaving the path at a location that does
-    not exist would make the spine tests exercise a torn-conf.d refusal instead
-    of the spine.
-
-    THE IOPLUG CAPABILITY GATE IS STUBBED HERE TOO, and it did not need to be
-    until the ring wire's default went wide. While the shipped wire was the
-    plugin's own, ``ring_wire_caps_ready`` short-circuited to ok on every box and
-    these spine tests never reached a record. Now an undeclared box needs the
-    ``wire_format`` capability, and a dev host has neither the ``.so`` nor a
-    provenance record — so every arm here would refuse for a reason that is
-    correct and is not what these tests are about. What is stubbed is
-    ``ring_ioplug_wire_supported`` (the RECORD compare), not
-    ``ring_wire_caps_ready`` itself, so the gate still resolves the box's wire
-    and still refuses an illegal declaration inside these tests.
-    """
-    import jasper.audio_control.ring_assets as ra
-    import jasper.fanin.coupling_reconcile as cr
+    """Force the shm_ring activation gates to pass (assets + wire capability)."""
+    import jasper.route.ring_assets as ra
+    import jasper.route.coupling as cr
 
     monkeypatch.setattr(
         ra,
@@ -850,15 +697,8 @@ def _stub_ring_ioplug_wire_supported(monkeypatch) -> None:
     """The one stub `force_ring_gates_pass` carries, for a test that builds its
     OWN inline `ring_asset_presence` / `RING_CONF_D` stubs instead of using the
     `_ring_assets_present` fixture.
-
-    Since the ring wire's resolver default went wide, every UNDECLARED box now
-    needs the ioplug's `wire_format` capability (`ring_wire_capabilities`), and a
-    dev host carries no provenance record — so the real `ring_wire_caps_ready`
-    refuses before these tests ever reach the axis (geometry, slots, ...) they
-    are actually isolating. Vouching for whatever wire is asked keeps that gate
-    out of their way, same as it is for the spine tests above.
     """
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(
         ra,
@@ -871,32 +711,14 @@ def _stub_ring_ioplug_wire_supported(monkeypatch) -> None:
     )
 
 
-def test_convergence_writes_the_coherent_pair_in_order(tmp_path, _ring_assets_present):
-    fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(tmp_path / "outputd.env", "")
-    calls, ro, rf, rc = _recorder()
-    result = _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-    )
-    assert result.ok
-    # Ordered spine: outputd (Ring B reader) -> fanin (Ring A writer) -> camilla.
-    assert calls == ["outputd", "fanin", "camilla:shm_ring"]
-    outputd_text = outputd_env.read_text()
-    assert read_value(outputd_text, OUTPUTD_CONTENT_BRIDGE_ENV_VAR) == "shm_ring"
-
-
 # --- D5 (wide-output-path program): ring wire-width preflight ----------------
 
 
 def _break_ring_kwargs_override(monkeypatch, *, playback_format: str | None):
     """Simulate an emitted format that differs from the program wire."""
-    import jasper.dsp_control.fanin_coupling as coupling
+    import jasper.route.ring_wire as ring_wire
 
-    real = coupling.capture_kwargs_for_coupling
+    real = ring_wire.capture_kwargs_for_coupling
 
     def broken():
         kwargs = dict(real())
@@ -908,12 +730,12 @@ def _break_ring_kwargs_override(monkeypatch, *, playback_format: str | None):
             kwargs["playback_format"] = playback_format
         return kwargs
 
-    monkeypatch.setattr(coupling, "capture_kwargs_for_coupling", broken)
+    monkeypatch.setattr(ring_wire, "capture_kwargs_for_coupling", broken)
 
 
 def test_ring_edge_width_ready_passes_on_the_fixed_wide_wire():
     """The fixed program wire agrees at every declaring end."""
-    from jasper.dsp_control.fanin_coupling import RING_WIRE_FORMAT_WIDE
+    from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 
     ok, detail = ring_edge_width_ready()
     assert ok is True
@@ -957,80 +779,6 @@ def _ring_conf(
     return conf
 
 
-def test_arm_converges_the_content_format_before_any_restart(
-    tmp_path, _ring_assets_present
-):
-    """jts4's first-arm reboot, pinned as an ORDER.
-
-    ``JASPER_OUTPUTD_CONTENT_FORMAT`` is written only by
-    jasper-audio-hardware-reconcile, so on a first arm nothing had re-derived it
-    from the new coupling by the time the spine restarted outputd: outputd came
-    up still asking for the loopback lane's S32_LE while CamillaDSP's ioplug
-    attached the ring at S16_LE, which is an attach_fatal — jasper-camilla
-    crash-looped into StartLimitAction=reboot and rebooted the speaker
-    (2026-08-14). The converge must therefore precede EVERY restart, not merely
-    happen somewhere in the arm.
-
-    Asserted as a full ordered list rather than an index comparison: the spine's
-    own order — outputd, then fan-in, then CamillaDSP — is itself validated (the
-    reader is up before the writer, and Camilla attaches the ring last), so a
-    converge that displaced one of those would be a different bug.
-    """
-    fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(tmp_path / "outputd.env", "")
-    calls, ro, rf, rc = _recorder()
-
-    def kick():
-        calls.append("converge-content-format")
-        return (True, "")
-
-    result = _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-        kick_hardware_reconcile=kick,
-    )
-
-    assert result.ok is True, result.detail
-    assert calls == [
-        "converge-content-format",
-        "outputd",
-        "fanin",
-        "camilla:shm_ring",
-    ]
-
-
-def test_converge_refuses_the_spine_when_the_content_format_converge_fails(
-    tmp_path, _ring_assets_present
-):
-    """Fail-CLOSED: no converge, no spine — and specifically, no outputd restart.
-
-    Restarting outputd after a failed converge is exactly the reboot path above,
-    so the refusal must land BEFORE the spine. There is nowhere to fall back to,
-    so the box parks with a reason naming the key and the remedy.
-    """
-    fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(tmp_path / "outputd.env", "")
-    calls, ro, rf, rc = _recorder()
-
-    result = _reconcile(
-        fanin_env=fanin_env,
-        outputd_env=outputd_env,
-        restart_outputd=ro,
-        restart_fanin=rf,
-        reconcile_camilla=rc,
-        kick_hardware_reconcile=lambda: (False, "unit failed"),
-    )
-
-    assert result.ok is False
-    assert "JASPER_OUTPUTD_CONTENT_FORMAT" in result.detail
-    assert "jasper-audio-hardware-reconcile" in result.detail
-    # No daemon is bounced at all: the refusal lands ahead of the spine.
-    assert calls == []
-
-
 @pytest.mark.parametrize("slot_source", ["base", "fanin"])
 def test_convergence_preserves_slot_settings(tmp_path, monkeypatch, _ring_assets_present, slot_source):
     import os
@@ -1040,13 +788,11 @@ def test_convergence_preserves_slot_settings(tmp_path, monkeypatch, _ring_assets
     fanin_text = "# fan-in config\n" + (f"{key}=8\n" if slot_source == "fanin" else "")
     base_env = _write(tmp_path / "jasper.env", base_text)
     fanin_env = _write(tmp_path / "fanin.env", fanin_text)
-    outputd_env = _write(tmp_path / "outputd.env", _coherent_shm_ring_outputd_text())
     monkeypatch.setenv(key, "8")
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
         fanin_env=fanin_env,
-        outputd_env=outputd_env,
         restart_outputd=ro,
         restart_fanin=rf,
         reconcile_camilla=rc,
@@ -1061,7 +807,7 @@ def test_convergence_preserves_slot_settings(tmp_path, monkeypatch, _ring_assets
 
 
 def test_convergence_keeps_matching_operator_ring_slots(tmp_path, monkeypatch):
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(
         ra, "ring_asset_presence", lambda **kw: ra.RingAssetPresence(True, True, True)
@@ -1072,19 +818,17 @@ def test_convergence_keeps_matching_operator_ring_slots(tmp_path, monkeypatch):
     _stub_ring_ioplug_wire_supported(monkeypatch)
 
     fanin_env = _write(tmp_path / "fanin.env", "JASPER_FANIN_RING_SLOTS=4\n")
-    outputd_env = _write(tmp_path / "outputd.env", "JASPER_OUTPUTD_PERIOD_FRAMES=128\n")
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
         fanin_env=fanin_env,
-        outputd_env=outputd_env,
         restart_outputd=ro,
         restart_fanin=rf,
         reconcile_camilla=rc,
     )
 
     assert result.ok is True, result.detail
-    assert calls == ["outputd", "fanin", "camilla:shm_ring"]
+    assert calls == ["camilla:shm_ring"]
     # The matching operator override is preserved.
     assert read_value(fanin_env.read_text(), "JASPER_FANIN_RING_SLOTS") == "4"
 
@@ -1096,7 +840,7 @@ def test_convergence_deletes_a_stale_on_disk_ring_before_the_spine(tmp_path, mon
     # file is left untouched.
     import struct
 
-    import jasper.audio_control.ring_assets as ra
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(
         ra, "ring_asset_presence", lambda **kw: ra.RingAssetPresence(True, True, True)
@@ -1131,59 +875,28 @@ def test_convergence_deletes_a_stale_on_disk_ring_before_the_spine(tmp_path, mon
     _write_ring(content, 2)
 
     fanin_env = _write(tmp_path / "fanin.env", "")
-    outputd_env = _write(tmp_path / "outputd.env", "JASPER_OUTPUTD_PERIOD_FRAMES=128\n")
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
         fanin_env=fanin_env,
-        outputd_env=outputd_env,
         restart_outputd=ro,
         restart_fanin=rf,
         reconcile_camilla=rc,
     )
 
     assert result.ok is True, result.detail
+    # Ordered spine: outputd (Ring B reader) -> fanin (Ring A writer) -> camilla.
+    assert calls == ["outputd", "fanin", "camilla:shm_ring"]
     assert not program.exists(), "stale mismatched Ring A must be deleted before arm"
     assert content.exists(), "coherent Ring B must be left untouched"
-
-
-def _coherent_shm_ring_outputd_text(*, period_frames: int = 128) -> str:
-    """outputd.env text already at the coherent shm_ring set (Ring B bridge).
-
-    Carries the bridge ``_outputd_actions`` writes and the Ring B path the
-    hardware reconcile writes on an unarmed box, so a reconcile with the
-    fanin.env already at shm_ring sees ``changed=False`` and takes the CONFIRM
-    path — the branch the defect-A CONFIRM-path fix exercises.
-
-    ALSO carries ``JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE`` — the key
-    ``jasper-audio-hardware-reconcile`` (the key's single writer) would have
-    already re-derived on a genuinely armed box. Without it, ``ring_edge_width_ready``
-    reads outputd's declaration as its own stale default (``S16_LE`` — see
-    ``OUTPUTD_DEFAULT_CONTENT_FORMAT`` in fanin_coupling.py, which does NOT
-    follow the ring wire resolver by design), which now disagrees with the
-    resolved wire's wide default and refuses every CONFIRM-path test here for a
-    reason unrelated to whatever axis (slots/period) it is isolating.
-    """
-    from jasper.dsp_control.fanin_coupling import (
-        DEFAULT_OUTPUTD_RING_PATH,
-        OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
-        OUTPUTD_CONTENT_BRIDGE_SHM_RING,
-    )
-
-    return (
-        f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={OUTPUTD_CONTENT_BRIDGE_SHM_RING}\n"
-        f"{OUTPUTD_RING_PATH_ENV_VAR}={DEFAULT_OUTPUTD_RING_PATH}\n"
-        f"JASPER_OUTPUTD_PERIOD_FRAMES={period_frames}\n"
-        "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n"
-    )
 
 
 def test_confirm_shm_ring_coherent_stays_lightweight(tmp_path, monkeypatch):
     # The other side of the CONFIRM-path fix: a COHERENT already-armed shm_ring box
     # must NOT bounce fan-in/outputd on every reconcile tick — only re-load camilla.
     # This pins that the escalation is gated on POSITIVE incoherence evidence, so a
-    # healthy box keeps the cheap confirm rather than always running _converge_ring.
-    import jasper.audio_control.ring_assets as ra
+    # healthy box keeps the cheap confirm rather than always running the spine.
+    import jasper.route.ring_assets as ra
 
     monkeypatch.setattr(
         ra, "ring_asset_presence", lambda **kw: ra.RingAssetPresence(True, True, True)
@@ -1221,12 +934,10 @@ def test_confirm_shm_ring_coherent_stays_lightweight(tmp_path, monkeypatch):
     fanin_env = _write(
         tmp_path / "fanin.env", "JASPER_FANIN_RING_SLOTS=4\n"
     )
-    outputd_env = _write(tmp_path / "outputd.env", _coherent_shm_ring_outputd_text())
     calls, ro, rf, rc = _recorder()
 
     result = _reconcile(
         fanin_env=fanin_env,
-        outputd_env=outputd_env,
         restart_outputd=ro,
         restart_fanin=rf,
         reconcile_camilla=rc,
@@ -1245,8 +956,8 @@ def test_confirm_shm_ring_coherent_stays_lightweight(tmp_path, monkeypatch):
 def test_default_kick_targets_audio_hardware_reconcile_via_broker_start(monkeypatch):
     """Pin the default kick's broker contract: blocking ``start`` of the
     audio-hardware reconcile oneshot (mirrors output_topology_reset's kick)."""
-    import jasper.fanin.coupling_reconcile as cr
-    from jasper.control import restart_broker
+    import jasper.route.coupling as cr
+    from jasper.platform import restart_broker
 
     seen: dict[str, object] = {}
 
@@ -1283,15 +994,8 @@ def _unit_directives(name: str) -> list[tuple[str, str]]:
 
 
 def test_camilla_start_requeues_the_hardware_reconciler_by_construction():
-    """The dependency that dominates the start bound is structural, not a fluke.
-
-    jasper-camilla pulls the hardware reconciler AND is After= it, and that
-    reconciler is a Type=oneshot whose RemainAfterExit is unset — so it is
-    inactive between runs and every camilla start re-queues it in full. The
-    pull is Wants=, not Requires= (#4416 R8): a Wants= is still queued and
-    still awaited through After=, so the bound is unchanged.
-    """
-    import jasper.fanin.coupling_reconcile as cr
+    """The dependency that dominates the start bound is structural, not a fluke."""
+    import jasper.route.coupling as cr
 
     camilla = _unit_directives("jasper-camilla.service")
     pulled = {
@@ -1330,16 +1034,8 @@ def test_camilla_start_bound_matches_its_enumerated_terms():
 
 
 def test_camilla_dependency_path_follows_the_shipped_ordering_edges():
-    """The dependency term is the critical path, and the edges decide it.
-
-    All three units camilla pulls are terms — an earlier revision excluded fan-in
-    and outputd on a premise that is false three ways in this file. They are not
-    simply max()'d either: jasper-audio-hardware-reconcile declares
-    ``Before=jasper-outputd.service``, so those two run in series while fan-in
-    runs alongside. Read the edges from the shipped units so an added ordering
-    edge that lengthens the path fails here instead of under-bounding the call.
-    """
-    import jasper.fanin.coupling_reconcile as cr
+    """The dependency term is the critical path, and the edges decide it."""
+    import jasper.route.coupling as cr
 
     camilla = _unit_directives("jasper-camilla.service")
     pulled = {
@@ -1390,8 +1086,8 @@ def test_camilla_dependency_path_follows_the_shipped_ordering_edges():
 
 def test_camilla_start_uses_the_derived_bound_through_the_broker(monkeypatch):
     """Pin the broker contract for the resume that was timing out."""
-    import jasper.fanin.coupling_reconcile as cr
-    from jasper.control import restart_broker
+    import jasper.route.coupling as cr
+    from jasper.platform import restart_broker
 
     seen: dict[str, object] = {}
 
@@ -1424,8 +1120,8 @@ def test_a_camilla_start_that_returned_zero_is_read_back(
     """systemd answers 0 for a start its own ExecCondition SKIPPED (ADR-0283),
     so the broker's ok is not evidence CamillaDSP came up. The reconciler reads
     the unit back and names the gate's record when it did not."""
-    import jasper.fanin.coupling_reconcile as cr
-    from jasper.control import restart_broker
+    import jasper.route.coupling as cr
+    from jasper.platform import restart_broker
 
     monkeypatch.setattr(
         restart_broker, "manage_units", lambda *_u, **_k: {"ok": True},
@@ -1456,8 +1152,8 @@ def test_a_camilla_start_on_a_box_without_the_unit_stays_unknown(monkeypatch):
     """No systemctl answer, or a manager that never heard of jasper-camilla, is
     unknown — and unknown must not turn a working start into a reported
     failure."""
-    import jasper.fanin.coupling_reconcile as cr
-    from jasper.control import restart_broker
+    import jasper.route.coupling as cr
+    from jasper.platform import restart_broker
 
     monkeypatch.setattr(
         restart_broker, "manage_units", lambda *_u, **_k: {"ok": True},
@@ -1471,8 +1167,8 @@ def test_a_camilla_start_on_a_box_without_the_unit_stays_unknown(monkeypatch):
 
 def test_camilla_stop_keeps_its_bound_because_a_stop_pulls_nothing(monkeypatch):
     """A stop re-queues no dependency, so the start's dominant term is absent."""
-    import jasper.fanin.coupling_reconcile as cr
-    from jasper.control import restart_broker
+    import jasper.route.coupling as cr
+    from jasper.platform import restart_broker
 
     seen: dict[str, object] = {}
 
@@ -1489,12 +1185,7 @@ def test_camilla_stop_keeps_its_bound_because_a_stop_pulls_nothing(monkeypatch):
 
 
 def test_coupling_auto_unit_ceiling_matches_the_derived_enumeration():
-    """The shipped ceiling is the enumeration plus its stated headroom.
-
-    The unit carried a hand-kept tally that drifted twice (#1252, #2175, #2285
-    P7); it now cites this derivation instead, so this test is what keeps the
-    two in step.
-    """
+    """The shipped ceiling is the enumeration plus its stated headroom."""
     assert units.COUPLING_AUTO_TIMEOUT_START_SEC == (
         units.COUPLING_AUTO_ENUMERATED_WORST_SEC + units._COUPLING_AUTO_CEILING_HEADROOM_SEC
     )
@@ -1521,13 +1212,7 @@ def test_coupling_auto_enumeration_carries_the_camilla_resume():
 
 
 def test_coupling_auto_ceiling_is_sized_for_a_live_broker():
-    """The broker-dead figure is disclosed, never an input to the ceiling.
-
-    A client bound shorter than a succeeding operation lies (the #2790 class);
-    a ceiling that kills an already-degraded, unusually slow pass tells the
-    truth. So the ceiling covers the broker-ALIVE legal worst and the
-    broker-dead worst stays a disclosed residual.
-    """
+    """The broker-dead figure is disclosed, never an input to the ceiling."""
     assert units.COUPLING_AUTO_BROKER_DEAD_WORST_SEC > (
         units.COUPLING_AUTO_ENUMERATED_WORST_SEC
     )
@@ -1541,7 +1226,7 @@ def test_coupling_auto_ceiling_is_sized_for_a_live_broker():
 
 
 def test_camilla_start_consumes_a_crash_budget_but_stop_does_not():
-    import jasper.fanin.coupling_reconcile as cr
+    import jasper.route.coupling as cr
 
     assert cr.CAMILLA_UNIT in cr._CRASH_BUDGET_UNITS
     assert "start" in cr._START_BUDGET_VERBS
@@ -1551,8 +1236,8 @@ def test_camilla_start_consumes_a_crash_budget_but_stop_does_not():
 def test_audio_hardware_reconcile_unit_is_broker_start_permitted():
     """Guard the allowlist lockstep (the jts 2026-06-27 fan-in class): the unit
     the disarm kick starts must stay ``start``-permitted in the broker."""
-    import jasper.fanin.coupling_reconcile as cr
-    from jasper.control import restart_broker
+    import jasper.route.coupling as cr
+    from jasper.platform import restart_broker
 
     assert restart_broker._unit_allowed_for_verb(
         cr.AUDIO_HARDWARE_RECONCILE_UNIT, "start"
@@ -1563,22 +1248,20 @@ def test_shm_ring_is_the_only_coupling_the_cli_accepts(
     tmp_path, monkeypatch, _ring_assets_present
 ):
     """The one transport is the one argument; the retired token is rejected."""
-    import jasper.fanin.coupling_reconcile as cr
-
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     calls: list[dict] = []
 
     def fake_reconcile(**kw):
         calls.append(kw)
-        from jasper.fanin.coupling_reconcile import CouplingResult
+        from jasper.route.coupling import CouplingResult
 
         return CouplingResult(ok=True, changed=True)
 
-    monkeypatch.setattr(cr, "reconcile_coupling", fake_reconcile)
-    assert cr.main([COUPLING_SHM_RING]) == 0
+    monkeypatch.setattr(fanin_coupling_reconcile, "reconcile_coupling", fake_reconcile)
+    assert fanin_coupling_reconcile.main([COUPLING_SHM_RING]) == 0
     assert len(calls) == 1
     with pytest.raises(SystemExit):
-        cr.main(["loopback"])
+        fanin_coupling_reconcile.main(["loopback"])
 
 
 # ---------------------------------------------------------------------------
@@ -1587,9 +1270,8 @@ def test_shm_ring_is_the_only_coupling_the_cli_accepts(
 # While a fan-in-written ring/pipe coupling is live, a bare fan-in *process*
 # restart detaches the ring writer; camilladsp's ioplug capture reader busy-spins
 # and the SCHED_FIFO+LimitRTTIME unit is hard SIGKILLed ~213 ms later, cascading
-# into OnFailure=jasper-camilla-recover. _restart_fanin_coordinated pauses camilla
-# (clean SIGTERM) first and resumes it after fan-in is back — mirroring the
-# fan-in -> camilla order jasper-camilla-recover proves works.
+# into a failed camilla. _restart_fanin_coordinated pauses camilla (clean
+# SIGTERM) first and resumes it after fan-in is back.
 # ---------------------------------------------------------------------------
 
 
@@ -1613,7 +1295,7 @@ def _coord_ops(*, fanin_ok=True, stop_ok=True, start_ok=True):
 
 
 def _coordinated(calls_ops, **kw):
-    from jasper.fanin.coupling_reconcile import _restart_fanin_coordinated
+    from jasper.route.coupling import _restart_fanin_coordinated
 
     _calls, do_restart, do_stop, do_start = calls_ops
     return _restart_fanin_coordinated(
@@ -1671,7 +1353,7 @@ def test_coordinated_fanin_failure_still_resumes_camilla():
 
 def test_coordinated_resume_failure_is_surfaced():
     """A failed camilla RESUME is surfaced (ok=False, detail) so the operator/doctor
-    sees the DSP is down; OnFailure=jasper-camilla-recover remains the backstop."""
+    sees the DSP is down; jasper-recover remains the backstop."""
     ops = _coord_ops(start_ok=False)
     r = _coordinated(ops)
     assert r.ok is False
@@ -1683,10 +1365,8 @@ def test_coordinated_resume_failure_is_surfaced():
 def test_camilla_stop_start_are_broker_authorized():
     """Contract pin (AGENTS.md 'pin promises with tests'): the coordinated restart
     stops+starts jasper-camilla through the broker, so pin that the broker + polkit
-    already authorize exactly that. If someone drops jasper-camilla from MANAGED_UNITS
-    or removes the stop/start verbs, THIS fails loudly instead of silently re-opening
-    the RTTIME-SIGKILL cascade on jts.local. No NEW grant was needed for this PR."""
-    from jasper.control import restart_broker as rb
+    already authorize exactly that."""
+    from jasper.platform import restart_broker as rb
 
     assert "jasper-camilla.service" in rb.MANAGED_UNITS
     assert "stop" in rb.ALLOWED_VERBS
@@ -1699,15 +1379,7 @@ def test_camilla_stop_start_are_broker_authorized():
 
 
 class _FakeSystemd:
-    """The slice of PID 1 this defect lives in: a per-unit start rate limit.
-
-    Models ``StartLimitIntervalSec`` / ``StartLimitBurst`` / ``StartLimitAction``
-    as systemd implements them for the units this reconciler bounces: every
-    start-consuming action spends a slot, ``reset-failed`` zeroes the counter,
-    and exhausting the burst inside the window fires the action (for
-    jasper-fanin: reboot). Numbers are read from the shipped unit so a retune
-    of the real budget retunes this reproduction with it.
-    """
+    """The slice of PID 1 this defect lives in: a per-unit start rate limit."""
 
     def __init__(self, unit: str, *, burst: int) -> None:
         self.unit = unit
@@ -1742,16 +1414,8 @@ def _fanin_start_limit() -> tuple[int, str]:
 
 def test_repeated_config_applies_never_reach_fanin_start_limit_reboot(monkeypatch):
     """#2175 reproduction: a household member toggling a source must never
-    reboot the speaker.
-
-    Every source transaction asks this owner to converge, and a desired-On USB
-    source that cannot compose re-arms/disarms fan-in on each pass — so a burst
-    of toggles becomes a burst of DELIBERATE fan-in restarts. Against the real
-    unit's budget (StartLimitBurst inside StartLimitIntervalSec, escalating to
-    StartLimitAction=reboot) that is exactly what rebooted a Zero 2 W. The
-    reset-failed that precedes each deliberate restart is what keeps the count
-    from accumulating."""
-    import jasper.fanin.coupling_reconcile as cr
+    reboot the speaker."""
+    import jasper.route.coupling as cr
 
     burst, action = _fanin_start_limit()
     assert action == "reboot", (
@@ -1759,7 +1423,7 @@ def test_repeated_config_applies_never_reach_fanin_start_limit_reboot(monkeypatc
         f"no longer declares StartLimitAction=reboot, revisit it (got {action!r})"
     )
     fake = _FakeSystemd(cr.FANIN_UNIT, burst=burst)
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units",
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units",
                         fake.manage_units)
 
     for _ in range(burst * 2):
@@ -1771,21 +1435,8 @@ def test_repeated_config_applies_never_reach_fanin_start_limit_reboot(monkeypatc
 
 
 def test_fake_systemd_models_start_limit_escalation():
-    """POSITIVE CONTROL for the fixture, NOT evidence about production code.
-
-    This exercises only ``_FakeSystemd`` — no reconciler code runs — so it
-    proves exactly one thing: the fake CAN reach ``rebooted``, which is what
-    makes the ``assert fake.rebooted is False`` above a real assertion instead
-    of a vacuous one. It documents the modelled budget (start-consuming verbs
-    spend a slot; exceeding the burst fires the action) and would stay green if
-    the production guard were reverted.
-
-    The production-scope evidence lives in
-    :func:`test_start_budget_reset_covers_only_crash_budget_daemon_starts`,
-    which pins that the reset precedes a start-consuming verb on a crash-budget
-    daemon and nothing else.
-    """
-    import jasper.fanin.coupling_reconcile as cr
+    """POSITIVE CONTROL for the fixture, NOT evidence about production code."""
+    import jasper.route.coupling as cr
 
     burst, _action = _fanin_start_limit()
     fake = _FakeSystemd(cr.FANIN_UNIT, burst=burst)
@@ -1797,12 +1448,9 @@ def test_fake_systemd_models_start_limit_escalation():
 
 
 def test_start_budget_reset_covers_only_crash_budget_daemon_starts(monkeypatch):
-    """Scope pin. The reset precedes a start-consuming verb on a long-running
-    daemon that carries a crash budget — not a stop (which spends no start
-    slot), and not the oneshot owners this module kicks (they have no crash
-    budget, and are START_ONLY in the broker, which denies ``reset-failed``)."""
-    import jasper.fanin.coupling_reconcile as cr
-    from jasper.control import restart_broker as rb
+    """Scope pin."""
+    import jasper.route.coupling as cr
+    from jasper.platform import restart_broker as rb
 
     calls: list[tuple[str, str]] = []
 
@@ -1810,7 +1458,7 @@ def test_start_budget_reset_covers_only_crash_budget_daemon_starts(monkeypatch):
         calls.append((units[0], verb))
         return {"ok": True}
 
-    monkeypatch.setattr("jasper.control.restart_broker.manage_units", fake_manage)
+    monkeypatch.setattr("jasper.platform.restart_broker.manage_units", fake_manage)
 
     cr._restart_outputd(reason="t")
     cr._stop_camilla(reason="t")
@@ -1834,8 +1482,8 @@ def test_crash_budget_units_are_broker_reset_failed_permitted():
     """Allowlist lockstep (the jts 2026-06-27 fan-in class): every unit whose
     start budget this module clears must stay ``reset-failed``-permitted in the
     broker, or the defence silently degrades to a warning per restart."""
-    import jasper.fanin.coupling_reconcile as cr
-    from jasper.control import restart_broker as rb
+    import jasper.route.coupling as cr
+    from jasper.platform import restart_broker as rb
 
     assert "reset-failed" in rb.ALLOWED_VERBS
     for unit in cr._CRASH_BUDGET_UNITS:

@@ -184,7 +184,7 @@ def test_household_secret_present_readable_ok_gate_enforced(tmp_path: Path):
 def test_household_secret_absent_is_skipped(tmp_path, monkeypatch):
     """Absent secret = not paired, nothing to verify (skipped). This path
     returns before any systemctl call, so it is fully hardware-free."""
-    from jasper.control import household_credential
+    from jasper.multiroom import household_credential
 
     monkeypatch.setattr(
         household_credential, "SECRET_FILE", str(tmp_path / "nope"), raising=True
@@ -332,10 +332,7 @@ _EXPECTED_MANIFEST_UNITS = frozenset(
     {
         "jasper-control",
         "jasper-web",
-        "jasper-chat-web",
         "jasper-correction-web",
-        "jasper-bluetooth-web",
-        "jasper-system-web",
         "jasper-mux",
         "jasper-voice",
         "jasper-input",

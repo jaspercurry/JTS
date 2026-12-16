@@ -2,22 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Sweep + deconvolution math: synthetic-IR roundtrips.
-
-These tests validate the load-bearing audio math: if the sweep we
-generate, deconvolved against a known synthetic IR, doesn't recover
-the IR back, the entire room-correction loop is broken at the
-foundation. The rest of the pipeline (PEQ design, YAML emit,
-CamillaDSP reload) is downstream of these.
-
-Key invariants:
-  - synchronized_swept_sine produces the right length / amplitude /
-    monotonic instantaneous frequency.
-  - deconvolve(captured, sweep) recovers a delta IR within a sample
-    of the right offset, when captured = sweep convolved with delta.
-  - deconvolve recovers a known-magnitude bell-shaped IR's magnitude
-    response within ~1 dB at the peak.
-"""
+"""Sweep + deconvolution math: synthetic-IR roundtrips."""
 from __future__ import annotations
 
 import logging
@@ -73,7 +58,7 @@ def test_synchronized_sweep_metadata_matches_realized_generator_plan():
 
 def test_synchronized_sweep_metadata_does_not_allocate_pcm(monkeypatch):
     monkeypatch.setattr(
-        sweep.np,
+        np,
         "arange",
         lambda *_args, **_kwargs: pytest.fail("metadata planning allocated PCM"),
     )
@@ -247,9 +232,7 @@ def test_cap_capture_length_truncates_floors_and_disables(caplog):
 
 def test_deconv_caps_overlong_capture(caplog):
     """A capture far longer than the cap is truncated before the FFT,
-    so an oversized upload can't drive a multi-GB FFT working set. The
-    recovered IR is identical to deconvolving the pre-truncated capture,
-    and the truncation is logged (never silent)."""
+    so an oversized upload can't drive a multi-GB FFT working set."""
     sr = 8000
     sig, _ = sweep.synchronized_swept_sine(
         f1=20.0, f2=3500.0, duration_approx_s=1.0, sample_rate=sr,
@@ -351,3 +334,18 @@ def test_deconv_does_not_amplify_unexcited_noise(silent):
     assert np.max(spectrum[frequencies >= 5000]) < 0.001
     if silent:
         assert np.count_nonzero(recovered) == 0
+
+
+def test_deconv_of_a_full_range_sweep_reads_flat_across_its_band():
+    """A log sweep's power falls as 1/f; the default floor must stay under it
+    up to the top of the widest band the product sweeps."""
+    stimulus, _ = sweep.synchronized_swept_sine(
+        f1=20, f2=23000, duration_approx_s=6, sample_rate=48000,
+    )
+    recovered = deconv.regularized_deconvolution_full(
+        np.pad(stimulus, (0, 48000)), stimulus, 48000,
+    )
+    frequencies = np.fft.rfftfreq(recovered.size, 1 / 48000)
+    magnitude_db = 20 * np.log10(np.abs(np.fft.rfft(recovered)))
+    band = (frequencies >= 24) & (frequencies <= 22500)
+    assert np.max(np.abs(magnitude_db[band])) < 0.05

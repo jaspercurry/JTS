@@ -5,9 +5,10 @@
 """Lock down jasper-aec-bridge.service's corpus env-file chain."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from jasper.service_state import aec_ready
+from jasper.aec import ready as aec_ready
 from tests.systemd_unit_helpers import (
     value_for as _value_for,
     values_for as _values_for,
@@ -20,15 +21,7 @@ RECONCILER_PATH = REPO / "deploy" / "bin" / "jasper-aec-reconcile"
 INSTALL_UNITS_PATH = REPO / "deploy" / "lib" / "install" / "systemd-units.sh"
 
 def test_bridge_camilla_dependency_is_startup_only_not_lifecycle_coupled() -> None:
-    """Regression guard for #1264.
-
-    A USB combo change deliberately pauses Camilla around a fan-in restart.
-    The bridge's current inputs are the XVF mic plus outputd's final-reference
-    UDP stream (or the pre-Camilla ALSA diagnostic fallback), so stopping it
-    with Camilla only removes voice's UDP mic producer and causes a 30-second
-    voice watchdog ABRT. Keep Camilla as soft startup ordering, while
-    jasper-aec-reconcile remains the bridge lifecycle owner.
-    """
+    """Regression guard for #1264."""
     unit = UNIT_PATH.read_text()
     assert "jasper-camilla.service" in _values_for(unit, "After")
     assert "jasper-camilla.service" in _values_for(unit, "Wants")
@@ -39,12 +32,10 @@ def test_bridge_camilla_dependency_is_startup_only_not_lifecycle_coupled() -> No
 def test_bridge_does_not_elect_process_wide_rt_to_avoid_rttime_startup_kill() -> None:
     """Regression guard for the 2026-06-27 jts finding: the G6 attempt elected a
     process-wide SCHED_FIFO policy plus a 200 ms RTTIME cap, but the bridge's
-    CPU-heavy startup (DTLN / WebRTC-AEC3 model load runs >200 ms) hit the RTTIME
+    CPU-heavy startup (a model load then ran >200 ms) hit the RTTIME
     hard limit while scheduled FIFO and was SIGKILLed (status=9/KILL) in a crash
     loop. jts3 has no XVF mic, so process-wide bridge RT was never exercised
-    pre-merge. The bridge must run SCHED_OTHER (it keeps Nice=-10 + realtime IO).
-    A future RT election must set the policy on the steady-state audio thread
-    AFTER model load, never process-wide via systemd."""
+    pre-merge."""
     unit = UNIT_PATH.read_text()
     assert _value_for(unit, "CPUSchedulingPolicy") is None, (
         "the AEC bridge must NOT set a process-wide RT policy — FIFO RTTIME-kills "
@@ -58,11 +49,10 @@ def test_bridge_does_not_elect_process_wide_rt_to_avoid_rttime_startup_kill() ->
     assert _value_for(unit, "Nice") == "-10"
 
 
-def test_bridge_sources_wake_corpus_env_after_system_env() -> None:
-    """The recorder UI writes optional corpus-output flags under
-    /var/lib/jasper because jasper-web cannot write /etc. The bridge
-    must source that file after /etc/jasper/jasper.env so UI-enabled
-    corpus outputs take effect on restart.
+def test_bridge_sources_usb_mic_env_after_system_env() -> None:
+    """The web UI writes USB-mic export intent under /var/lib/jasper
+    because jasper-web cannot write /etc; the bridge sources it after
+    /etc/jasper/jasper.env so the household choice wins.
     """
     unit = UNIT_PATH.read_text()
     env_files = [
@@ -73,23 +63,13 @@ def test_bridge_sources_wake_corpus_env_after_system_env() -> None:
 
     assert "-/etc/jasper/jasper.env" in env_files
     assert "-/var/lib/jasper/usb_mic.env" in env_files
-    assert "-/var/lib/jasper/wake_corpus_bridge.env" in env_files
-    assert (
-        env_files.index("-/etc/jasper/jasper.env")
-        < env_files.index("-/var/lib/jasper/usb_mic.env")
-        < env_files.index("-/var/lib/jasper/wake_corpus_bridge.env")
+    assert env_files.index("-/etc/jasper/jasper.env") < env_files.index(
+        "-/var/lib/jasper/usb_mic.env"
     )
 
 
 def test_bridge_gates_on_the_reconciler_published_ready_marker() -> None:
-    """ADR-0224. The verdict is a file the reconciler publishes, read by PID 1
-    for the cost of a stat — not an ExecCondition= that re-runs the reconciler
-    (and ~38 MB of CPython) inside every start job, spending a StartLimitBurst
-    slot on its way to StartLimitAction=reboot.
-
-    The path literal is duplicated across the unit, the bash writer and the
-    Python readers; this is the drift pin.
-    """
+    """ADR-0224."""
     unit = UNIT_PATH.read_text()
     marker = aec_ready.DEFAULT_AEC_BRIDGE_READY_MARKER
 
@@ -107,8 +87,10 @@ def test_bridge_gates_on_the_reconciler_published_ready_marker() -> None:
     assert f"rm -f {marker}" in INSTALL_UNITS_PATH.read_text()
 
 
-# The permanent-fault exit codes (66/78 as SuccessExitStatus AND
-# RestartPreventExitStatus, so a config/no-mic fault parks instead of
-# spending the StartLimitAction=reboot budget) and RestartSec=5 are pinned
-# for every reboot-ladder unit, this one included, by
-# tests/test_systemd_hardening.py's RESTART_POLICY table (R22, #4416).
+def test_permanent_faults_park_without_spending_the_burst() -> None:
+    """main() parks on EX_CONFIG and EX_NOINPUT; the unit treats both as a
+    clean, unrestarted exit, so a mic absence stays silent (ADR-0340)."""
+    unit = UNIT_PATH.read_text()
+    for code in (os.EX_CONFIG, os.EX_NOINPUT):
+        assert str(code) in _values_for(unit, "SuccessExitStatus")
+        assert str(code) in _values_for(unit, "RestartPreventExitStatus")

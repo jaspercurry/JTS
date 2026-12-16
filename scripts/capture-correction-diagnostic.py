@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-import sounddevice as sd
 from scipy.io import wavfile
 
 from jasper.platform.paths import DEFAULT_CAMILLA2_STATEFILE, DEFAULT_CAMILLA_STATEFILE
@@ -67,6 +66,8 @@ def _fetch_json(url: str, timeout: float = 2.0) -> dict[str, Any]:
 
 
 def _find_input_device(label: str) -> tuple[int, dict[str, Any]]:
+    import sounddevice as sd  # lazy: import runs Pa_Initialize, needs a sound server
+
     candidates: list[tuple[int, dict[str, Any]]] = []
     needle = label.casefold()
     for index, info in enumerate(sd.query_devices()):
@@ -167,6 +168,7 @@ def main() -> int:
         help="optional SSH target used to archive persisted gain/DSP files during playback",
     )
     args = parser.parse_args()
+    import sounddevice as sd  # lazy: import runs Pa_Initialize, needs a sound server
 
     stamp = datetime.now().astimezone().strftime("%Y%m%dT%H%M%S%z")
     speaker_name = urllib.parse.urlsplit(args.speaker).hostname or "speaker"

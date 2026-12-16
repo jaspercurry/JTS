@@ -4,13 +4,6 @@
 
 """Test scripts/_lib.sh `verify_or_record_peer_id` — the deploy-target
 identity guard.
-
-mDNS names are transport, not identity: after an Avahi collision rename
-or a re-image, PI_HOST can resolve to a different speaker than the
-checkout means. deploy-to-pi.sh records the target's stable peer_id
-into .env.local on first contact (TOFU) and aborts BEFORE rsync on a
-later mismatch. This pins the helper's outcome tokens and return codes,
-sourced under bash with the paths pointed at tmp_path.
 """
 from __future__ import annotations
 

@@ -12,7 +12,7 @@ import pytest
 
 from jasper.cli.doctor import _evidence, grouping
 from jasper.multiroom.tts_route import VOICE_PARK_ENV
-from jasper.service_state.tts_routing import (
+from jasper.fanin.tts_routing import (
     FANIN_TTS_SOCKET,
     OUTPUTD_TTS_SOCKET,
     VOICE_TTS_SOCKET_ENV,
@@ -23,7 +23,7 @@ from .doctor_test_support import (
     _make_unit_states_fake,
     _registered_check_names,
 )
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.output.topology_store import save_output_topology
 
 _LEADER = dict(enabled=True, role="leader", channel="left", bond_id="x")
 _FOLLOWER = dict(
@@ -36,11 +36,8 @@ _FOLLOWER = dict(
 
 
 def _patch_grouping(monkeypatch, cfg, *, unit_states=None):
-    """Stub the grouping check's IO. ``unit_states`` maps a unit name to its
-    ``systemctl is-active`` word; unlisted units default to "inactive" — the
-    plan carries the dumb-follower park/restore intents, so positional stdout
-    lines are brittle against the unit list growing."""
-    import jasper.multiroom.config as mr_config
+    """Stub the grouping check's IO."""
+    import jasper.grouping.config as mr_config
 
     overrides = {u: {"active_state": s} for u, s in (unit_states or {}).items()}
     monkeypatch.setattr(mr_config, "load_config", lambda *a, **k: cfg)
@@ -59,15 +56,13 @@ def _patch_grouping(monkeypatch, cfg, *, unit_states=None):
 @pytest.mark.parametrize(
     "cfg_kwargs, installed, status, reason",
     [
-        # Grouping off means snapcast is deliberately not installed.
-        ({"enabled": False}, False, "ok", grouping.REASON_GROUPING_OFF),
         (_LEADER, True, "ok", ""),
         # The JTS5 root state (2026-06-23): grouping enabled, binaries still
         # absent because provisioning failed or was skipped. The FAIL carries
         # the install command so that cannot stay invisible.
         (_LEADER, False, "fail", grouping.REASON_SNAPCAST_BINARY_MISSING),
     ],
-    ids=["grouping-off", "present", "missing"],
+    ids=["present", "missing"],
 )
 def test_check_grouping_snapcast_installed_verdicts(
     monkeypatch, cfg_kwargs, installed, status, reason
@@ -108,7 +103,6 @@ _LINKER_ERROR = (
 @pytest.mark.parametrize(
     "cfg_kwargs, installed, run, status, reason",
     [
-        ({"enabled": False}, False, None, "ok", grouping.REASON_GROUPING_OFF),
         (
             _LEADER, False, None, "skipped",
             grouping.REASON_SNAPCAST_NOT_INSTALLED,
@@ -145,7 +139,6 @@ _LINKER_ERROR = (
          grouping.REASON_SNAPCAST_VERSION_MISMATCH),
     ],
     ids=[
-        "grouping-off",
         "not-installed",
         "probe-raises",
         "nonzero-exit",
@@ -209,7 +202,7 @@ def test_check_grouping_snapcast_version_stdout_wins_over_stderr(monkeypatch):
 def test_check_grouping_household_credential_verdicts(
     monkeypatch, tmp_path, cfg_kwargs, secret_present, status, reason
 ):
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     secret = tmp_path / "household_secret"
     if secret_present:
@@ -297,7 +290,7 @@ def test_check_grouping_leader_pipe_folds_in_airplay_latency_fit(
 def _active_leader_topology(monkeypatch, tmp_path):
     """An ACTIVE-LEADER context: a roleful/protected output topology plus a
     bonded-leader grouping config. Leaves `grouping.run` patchable."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     from tests.active_speaker_fixtures import _active_topology
 
     topology_path = tmp_path / "output_topology.json"
@@ -390,15 +383,6 @@ def test_check_crossover_unit_active_leader_verdicts(
 # ------------------------------------------------------------- check_grouping
 
 
-def test_check_grouping_off_is_ok(monkeypatch):
-    _patch_grouping(monkeypatch, _grouping_cfg(enabled=False))
-
-    r = grouping.check_grouping()
-
-    assert r.status == "ok"
-    assert r.reason == grouping.REASON_GROUPING_OFF
-
-
 def test_check_grouping_invalid_config_warns(monkeypatch):
     cfg = _grouping_cfg(
         enabled=True,
@@ -412,6 +396,19 @@ def test_check_grouping_invalid_config_warns(monkeypatch):
 
     assert r.status == "warn"
     assert r.reason == grouping.REASON_CONFIG_INVALID
+
+
+def test_check_grouping_healthy_row_reason_is_a_string(monkeypatch):
+    # The report schema types `reason` as a string on every row.
+    _patch_grouping(monkeypatch, _grouping_cfg(**_FOLLOWER))
+    monkeypatch.setattr(
+        grouping, "_grouping_runtime",
+        lambda _cfg: {"health": "ok", "detail": "up", "pair_lock": {"status": "off"}},
+    )
+
+    r = grouping.check_grouping()
+
+    assert (r.status, r.reason) == ("ok", "")
 
 
 def test_check_grouping_leader_reads_degraded_when_config_not_piped(
@@ -495,7 +492,7 @@ def _solo_tts_lane(monkeypatch, voice_env_path):
     """Run the TTS-lane check on a solo box, with the systemctl surface
     limited to the unit's inline `Environment=` directive — all it can ever
     report, since it never reads `EnvironmentFile=` layers."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
 
     # Imported BEFORE the patch below: it copies env_load's constant at import
     # time, so importing it inside the patched window would bake in the tmp path.
@@ -508,6 +505,69 @@ def _solo_tts_lane(monkeypatch, voice_env_path):
         [f"{VOICE_TTS_SOCKET_ENV}={FANIN_TTS_SOCKET}"],
     )
     return grouping.check_grouping_tts_lane()
+
+
+@pytest.mark.parametrize(
+    "file_text, enabled, active, state",
+    [
+        (None, False, "inactive", "off"),
+        ("JASPER_GROUPING=off\n", False, "inactive", "off"),
+        ("JASPER_GROUPING=on\n", True, "inactive", "on"),
+        ("JASPER_GROUPING=off\n", False, "active", "on"),
+        ("DIR", False, "inactive", "unknown"),
+    ],
+    ids=["missing", "off", "on", "off-but-unit-active", "unreadable"],
+)
+def test_grouping_gate_says_off_only_on_positive_evidence(
+    monkeypatch, tmp_path, file_text, enabled, active, state,
+):
+    env = tmp_path / "grouping.env"
+    if file_text == "DIR":
+        env.mkdir()
+    elif file_text is not None:
+        env.write_text(file_text)
+    monkeypatch.setattr(grouping, "GROUPING_ENV_FILE", str(env))
+    _patch_grouping(
+        monkeypatch, _grouping_cfg(**_LEADER) if enabled else _grouping_cfg(),
+        unit_states={"jasper-snapclient.service": active},
+    )
+    verdict = grouping.grouping_gate()
+    assert verdict.state == state
+    if state != "on":
+        assert verdict.evidence["gate"] == "grouping"
+        assert verdict.evidence["file_status"] == (
+            "unreadable" if state == "unknown" else "missing" if file_text is None else "loaded"
+        )
+
+
+def test_grouping_off_still_reports_a_leftover_park_flag_in_the_built_report(
+    monkeypatch, tmp_path,
+):
+    """The TTS-lane check sits in the gate's ``runs_when_off``: a solo box with a
+    stale VOICE_PARK=1 is a deaf speaker, not a calm "grouping off"."""
+    from jasper.cli.doctor import _harness
+
+    voice_env = tmp_path / "grouping-voice.env"
+    voice_env.write_text(f"{VOICE_PARK_ENV}=1\n")
+    monkeypatch.setattr(grouping, "GROUPING_ENV_FILE", str(tmp_path / "absent.env"))
+    _patch_grouping(monkeypatch, _grouping_cfg())
+    import jasper.multiroom.reconcile  # noqa: F401
+    monkeypatch.setattr("jasper.platform.env_load.VOICE_GROUPING_ENV_FILE", str(voice_env))
+    _evidence.evidence.seed(
+        "prop:Environment:jasper-voice",
+        [f"{VOICE_TTS_SOCKET_ENV}={FANIN_TTS_SOCKET}"],
+    )
+    built = {
+        c.id: c for c in _harness._build_doctor_checks(SimpleNamespace(), "full")
+        if c.module == "grouping"
+    }
+    assert set(built) == {
+        "check_grouping_module", "check_grouping_ring_device", "check_grouping_tts_lane",
+    }
+    gate_row = built["check_grouping_module"].check()
+    assert (gate_row.status, gate_row.reason) == ("skipped", grouping.REASON_GROUPING_OFF)
+    lane = built["check_grouping_tts_lane"].check()
+    assert (lane.status, lane.reason) == ("warn", grouping.REASON_TTS_PARK_FLAG_DRIFT)
 
 
 @pytest.mark.parametrize(
@@ -543,9 +603,7 @@ def test_check_grouping_tts_lane_warns_when_the_authority_is_unreadable(
     monkeypatch, tmp_path
 ):
     """An unreadable grouping-voice.env must not fail soft into the inline env:
-    that reprints the #2387 false green. A path that raises OSError on read
-    stands in for the deployed case (mode 600 root, doctor as jasper-control)
-    without depending on the test user's privileges."""
+    that reprints the #2387 false green."""
     unreadable = tmp_path / "grouping-voice.env"
     unreadable.mkdir()
 

@@ -2,34 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Byte-identity golden for ``emit_sound_config``.
-
-PR-2 extracts the program-domain room-PEQ → preference →
-headroom assembly out of ``jasper.sound.camilla_yaml`` into the neutral
-``jasper.audio_routes.camilla_stereo_prefix.build_stereo_prefix``. The refactor must be
-**behavior-neutral**: every existing case must emit the SAME BYTES.
-
-These goldens pin the full emitted YAML for a representative set of
-profiles covering every prefix branch (flat, simple boost + preamp,
-custom PEQ + room cuts, room boost → headroom, leader-bake L/R + delays,
-bonded-leader pipe sink). The expected outputs were captured from the
-pre-refactor emitter and live as fixtures under
-``tests/fixtures/stereo_prefix_golden/``.
-
-Regenerate (only after a *deliberate*, reviewed output change):
-
-    .venv/bin/pytest tests/test_sound_camilla_yaml_golden.py --regenerate-goldens
-
-The run fails on purpose after writing, so a regeneration is never a green
-run; review ``git diff`` and re-run without the flag. A plain ``pytest`` run
-never regenerates — it only compares.
-
-Regeneration lives inside pytest and nowhere else: a ``python tests/<file>``
-run puts ``tests/`` first on ``sys.path`` and imports whichever ``jasper`` the
-venv's editable install points at — another checkout, on whatever branch it
-happens to be on — with none of conftest's isolation. pytest imports the tree's
-own package (``tests/__init__.py`` makes the repo root the import root).
-"""
+"""Byte-identity golden for ``emit_sound_config``."""
 
 from __future__ import annotations
 

@@ -7,46 +7,50 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import replace
+from pathlib import Path
 from typing import Any, Literal
 
-from jasper.audio_measurement.evidence_identity import json_fingerprint
-from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED
-from jasper.audio_routes.output_topology import OutputTopology
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.output.topology import OutputTopology
+from jasper.output.topology_store import load_output_topology_strict
+from jasper.platform.id_prefix import ids_named
 
 from .camilla_yaml import ProgramHeadroomExhausted
-from .candidate_bank import BankedCandidate, CandidateBankRefusal, find_banked_candidate, publish_authored_candidate, load_applied_candidate
-from .baseline_profile import (
-    load_applied_baseline_profile_state,
+from .candidate_bank import (
+    BankedCandidate, CandidateBankRefusal, find_banked_candidate, load_applied_candidate, named_candidate_fingerprint,
+    publish_authored_candidate,
 )
-from .crossover_v2.alignment_prescription import alignment_to_candidate_fields
-from .crossover_v2.room_prescription import ROOM_MEDIAN_FIELD
+from .applied_identity import layer_fingerprints
+from .baseline_profile import load_applied_baseline_profile_state
+from .baseline_record import recomposition_snapshot_for
+from .crossover_v2.refusal_copy import REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_SAVED_TUNE_UNAVAILABLE
 from .crossover_v2.topology_prescription import apply_topology_pin
 from .crossover_preview import build_crossover_preview
+from .design_draft import load_design_draft
 from .commission_wiring import resolve_commission_preset
 from .graph_safety import view_from_emitted_text
 from .measured_crossover_candidate import (
+    ROOM_MEDIAN_FIELD,
     MeasuredCrossoverAlignment,
     MeasuredCrossoverCandidate,
-    MeasuredCrossoverCandidateError,
     candidate_room_peqs,
     compile_candidate_config,
-    driver_corrections,
     prove_candidate_config,
 )
 
 from .level_trim import declared_driver_gains
 from ._common import MeasurementGraphRefused
+from .measurement_emit import load_tuning_declaration
 from .measurement_programs import PRESCRIPTION_SECTIONS, PROGRAM_ROWS, PURPOSE_SPEAKER
-from .profile import ActiveSpeakerPreset, required_driver_roles
+from .profile import required_driver_roles
 from .program_headroom import graph_headroom_db
+from .state_paths import baseline_profile_state_path
 
 COMPOSITION_KIND = "jts_candidate_composition"
 #: What an emitter refusal that names no code of its own is refused as.
 COMPOSITION_INVALID = "composition_invalid"
 DECLARED_CROSSOVER_PROGRAM_ID = "jts_declared_crossover"
 AlignmentSource = Literal["document", "cleared", "saved", "measured", "base"]
+BaseSource = Literal["applied", "declared"]
 _SPEAKER_SECTIONS = frozenset(section.name for row in PROGRAM_ROWS if row.purpose == PURPOSE_SPEAKER
                               for section in row.sections)
 
@@ -83,9 +87,9 @@ def candidate_from_applied_profile(
     topology: OutputTopology | None, applied_profile: Mapping[str, Any],
     *, find_candidate: Callable[[str], BankedCandidate] | None = None,
 ) -> MeasuredCrossoverCandidate:
-    """Look up the applied candidate, migrating pre-bank records once."""
+    """Look up the applied candidate in the candidate bank."""
     if applied_profile.get("status") != "applied":
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", "there is no applied candidate")
+        raise CandidateBankRefusal(REASON_SAVED_TUNE_UNAVAILABLE, "there is no applied candidate")
     if find_candidate is None and applied_profile.get("candidate_artifact_path"):
         return load_applied_candidate(
             (applied_profile.get("source") or {}).get("measured_candidate_fingerprint", ""),
@@ -93,16 +97,14 @@ def candidate_from_applied_profile(
         ).candidate
     find_candidate = find_candidate or find_banked_candidate
     fingerprint = (applied_profile.get("source") or {}).get("measured_candidate_fingerprint")
-    if fingerprint:
-        try:
-            return find_candidate(fingerprint).candidate
-        except CandidateBankRefusal as exc:
-            if exc.code != "not_found":
-                raise
+    if not fingerprint:
+        raise CandidateBankRefusal(REASON_SAVED_TUNE_UNAVAILABLE, "the applied tune names no candidate")
     try:
-        return _migrate_applied_candidate(applied_profile, find_candidate)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", str(exc)) from exc
+        return find_candidate(fingerprint).candidate
+    except CandidateBankRefusal as exc:
+        if exc.code != "not_found":
+            raise
+        raise CandidateBankRefusal(REASON_SAVED_TUNE_UNAVAILABLE, "the applied candidate is not banked") from exc
 
 
 def candidate_from_design_draft(
@@ -118,66 +120,69 @@ def candidate_from_design_draft(
     )
 
 
-def _migrate_applied_candidate(
-    applied_profile: Mapping[str, Any], find_candidate: Callable[[str], BankedCandidate],
-) -> MeasuredCrossoverCandidate:
-    snapshot = applied_profile.get("recomposition_snapshot")
-    if not isinstance(snapshot, Mapping) or snapshot.get("schema_version") != 1:
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", "saved candidate inputs are missing")
-    preset = ActiveSpeakerPreset.from_mapping(snapshot.get("preset"))
-    corrections = snapshot.get("corrections")
-    if not isinstance(corrections, Mapping) or set(corrections) != set(required_driver_roles(preset.way_count)):
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", "saved driver corrections are missing")
-    candidate = MeasuredCrossoverCandidate(
-        program_id="jts_saved_tune",
-        analysis={"measurement_status": "unmeasured", "saved_snapshot_sha256": json_fingerprint(snapshot)},
-        source_preset=preset,
-        role_attenuations_db={role: values["gain_db"] for role, values in corrections.items()},
-        linearization={
-            role: _linearization_entry(filters, role=role, roles=corrections)
-            for role, filters in snapshot.get("linearization", {}).items()
-        },
-        blend_correction=snapshot.get("blend_correction", ()),
-        room_correction=snapshot.get("room_correction", applied_profile.get("room_correction", {})),
-        bass_extension=snapshot.get("bass_extension", {}),
-        rear_calibration=snapshot.get("rear_calibration", {}),
-    )
-    if driver_corrections(candidate) != corrections:
-        # The current candidate model can refine one region; verify its inverse
-        # through the same correction reducer instead of inventing another one.
-        for role, values in corrections.items():
-            for polarity in ("keep", "invert"):
-                try:
-                    aligned = replace(candidate, alignment=MeasuredCrossoverAlignment(
-                        values["delay_ms"] * 1000, role, polarity,
-                    ))
-                except MeasuredCrossoverCandidateError:
-                    continue
-                if driver_corrections(aligned) == corrections:
-                    candidate = aligned
-                    break
-            if driver_corrections(candidate) == corrections:
-                break
-        else:
-            raise CandidateBankRefusal("composition_saved_tune_unrepresentable", "saved driver corrections cannot be represented")
+def _declared(topology: OutputTopology) -> tuple[MeasuredCrossoverCandidate, dict[str, Any]]:
+    """The declared tune and the design draft it is made from."""
+    draft = load_design_draft(topology=topology)
+    return candidate_from_design_draft(topology, draft), draft
+
+
+def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any], BaseSource]:
+    """The base of a tuning call that names none: the applied tune, else the declared tune, which ``bank`` banks
+    as a run does; with the applied state it was read from, empty for the declared tune. See ADR-0465.
+
+    An applied tune that does not load refuses as :data:`REASON_SAVED_TUNE_UNAVAILABLE`: ``apply --reset all`` plays
+    the declared tune in its place."""
+    code = REASON_MEASUREMENT_BASELINE_UNAVAILABLE
     try:
-        return find_candidate(candidate.fingerprint).candidate
+        topology, state = load_output_topology_strict(), load_applied_baseline_profile_state()
+        if state is not None:
+            code = REASON_SAVED_TUNE_UNAVAILABLE
+            applied = candidate_from_applied_profile(topology, state)
+            return BankedCandidate(applied, "", "", baseline_profile_state_path()), state, "applied"
+        return declared_tune(topology, bank=bank), {}, "declared"
+    except (CandidateBankRefusal, OSError, ValueError) as exc:
+        raise MeasurementGraphRefused(code, str(exc)) from exc
+
+
+def declared_tune(topology: OutputTopology, *, bank: bool = True) -> BankedCandidate:
+    """The declared tune, banked as a run banks it unless not ``bank`` (ADR-0465)."""
+    declared, _ = _declared(topology)
+    return publish_authored_candidate(declared) if bank else BankedCandidate(declared, "", "", Path())
+
+
+def named_base(typed: str, *, root: Path | None = None, bank: bool = True) -> BankedCandidate:
+    """The base a call names: a banked tune by its fingerprint or a unique start of it, else the declared tune by
+    the id ``status`` shows for it, banked or not (banked here unless not ``bank``, as a run banks it). See
+    ADR-0465."""
+    try:
+        return find_banked_candidate(named_candidate_fingerprint(typed, root=root), root=root)
     except CandidateBankRefusal as exc:
         if exc.code != "not_found":
             raise
-        return publish_authored_candidate(candidate).candidate
+        try:
+            declared, _, source = tuning_base(bank=False)
+        except MeasurementGraphRefused:
+            raise exc from None
+        if source != "declared" or not ids_named(typed.strip(), [declared.fingerprint]):
+            raise
+        return publish_authored_candidate(declared.candidate, root=root) if bank else declared
 
 
 def baseline_candidate_id() -> str:
-    from .design_draft import load_design_draft  # lazy: design draft imports candidate parts
+    return tuning_base()[0].fingerprint
 
+
+def declared_layer_fingerprints() -> dict[str, str]:
+    """The layer fingerprints an apply of the declared tune would record, or none when it cannot be made: what a
+    round measured with nothing applied played (ADR-0465 §4)."""
     try:
-        topology, applied = load_output_topology_strict(), load_applied_baseline_profile_state()
-        if applied is None:
-            return publish_authored_candidate(candidate_from_design_draft(topology, load_design_draft(topology=topology))).fingerprint
-        return candidate_from_applied_profile(topology, applied).fingerprint
-    except (CandidateBankRefusal, OSError, ValueError) as exc:
-        raise MeasurementGraphRefused("measurement_baseline_unavailable", str(exc)) from exc
+        topology = load_output_topology_strict()
+        declared, draft = _declared(topology)
+        snapshot = recomposition_snapshot_for(declared, design_draft=draft,
+                                              declaration=load_tuning_declaration(topology, design_draft=draft))
+    except (CandidateBankRefusal, OSError, ValueError):
+        return {}
+    return layer_fingerprints({"recomposition_snapshot": snapshot})
 
 
 def resolve_alignment(
@@ -185,6 +190,9 @@ def resolve_alignment(
     saved: Mapping[str, Any] | None, read: Mapping[str, Any],
 ) -> tuple[MeasuredCrossoverAlignment, AlignmentSource]:
     """Resolve timing once for the trial graph and apply record. See ADR-0319."""
+    from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED  # lazy: import cost
+    from .crossover_v2.alignment_prescription import alignment_to_candidate_fields  # lazy: import cost
+
     if "alignment" in selected:
         pin = selected["alignment"]
         if not pin:
@@ -214,6 +222,9 @@ def compose_candidate(
 
     ``trusted_floor_hz`` is the floor of the round the document was judged on;
     a document that names no speaker section keeps its base's (ADR-0424)."""
+    from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED  # lazy: import cost
+    from .crossover_v2.alignment_prescription import alignment_to_candidate_fields  # lazy: import cost
+
     selected = dict(sections or {})
     evidence = dict(evidence or {})
     if "topology" in selected and not selected["topology"]:
@@ -224,12 +235,8 @@ def compose_candidate(
     preset, _ = apply_topology_pin(selected.get("topology"), preset=preset, fc_hz=None)
     if "driver" in selected:
         driver = selected["driver"] or {}
-        if driver:
-            trims.update(driver["role_attenuations_db"])
-            linearization = {**linearization, **driver["linearization"]} if driver["linearization"] else {}
-        else:
-            trims = {role: 0.0 for role in trims}
-            linearization = {}
+        trims.update(driver.get("role_attenuations_db") or {})
+        linearization = {**linearization, **driver["linearization"]} if driver.get("linearization") else {}
     linearization = {
         role: _linearization_entry(entry["filters"], role=role, roles=trims)
         for role, entry in linearization.items()

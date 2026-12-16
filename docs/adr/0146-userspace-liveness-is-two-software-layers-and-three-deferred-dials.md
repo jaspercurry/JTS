@@ -20,7 +20,7 @@ This is structurally inherent to single-process patting, not a misconfiguration
 still open). The fix has to live above the kernel watchdog.
 
 Five options were surveyed (archived in
-[`historical/tier5-watchdog-options-2026-05.md`](../historical/tier5-watchdog-options-2026-05.md)).
+`historical/tier5-watchdog-options-2026-05.md` (deleted from HEAD; see tag archive/docs-historical-research-2026-12-09)).
 
 ## Decision
 

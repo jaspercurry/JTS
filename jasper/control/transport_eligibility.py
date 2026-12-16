@@ -2,58 +2,26 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The four named parks of the one-audio-transport rule.
+"""The four named parks of the one-audio-transport rule: the one answer to *which park*.
 
-ADR-0100 makes ``shm_ring`` the only central transport and says a topology the
-ring cannot serve **parks loudly**, naming its tracked issue.
-[ADR-0178](../../docs/adr/0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md)
-names the four shapes and why each is a class; this module is the one place
-that answers *which* park a box is in, so the operator and household
-surfaces cannot disagree about it (the shape ``camilla_recover_state``
-already uses for its own out-of-band record).
-
-**Where a park shows.** jasper-doctor FAILs, ``/state`` carries the verdict,
-and the ``/system`` page renders one row per park —
-[ADR-0187](../../docs/adr/0187-park-presentation-is-the-system-screen-only.md):
-no banner, a browser learns about a park on the system screen and nowhere
-else. That ADR supersedes ADR-0178's presentation clause only; its classes
-and bars stand. The household audio card still speaks for a live park,
-because that box is silent and the household must be told.
-
-**Eligibility is read, never restated.** ``ring_channels_for_topology`` /
-``active_ring_channels_for_topology`` in
-:mod:`jasper.active_speaker.output_contract` own the question "can a ring
-carry this topology, and how wide"; this module only NAMES the refusal they
-already return. A predicate here that re-derived ring eligibility would be the
-second implementation that drifts.
-
-**Freshness.** Topology and env are re-read per call, never sourced from
-``os.environ``: jasper-control is not restarted when a bond forms or a
-reconciler rewrites ``outputd.env``, so a value captured at import would be
-permanently wrong.
-
-**Three signals that are not parks.** :func:`snapshot`'s ``unproven_endpoint``
-names the coverage seam ADR-0184 records — a box whose wide-ring width
-resolves with no armed endpoint and no class to name it. ``converge_refused``
-names the shape past it: the marker IS armed and the program still never
-reached the endpoint. ``endpoint_armed_without_active_modes`` names the seam's
-mirror ([ADR-0189](../../docs/adr/0189-an-armed-endpoint-under-no-active-modes-discloses-on-non-composite-sinks.md)):
-the marker is armed under no active modes, on a sink that is not composite.
-None carries an issue or a remedy, which is exactly why ADR-0178 refuses them
-a class, and all stop at the operator surfaces.
+Ring eligibility is read from ``jasper.active_speaker.output_contract``, never
+re-derived here. Topology and env are re-read per call, never from
+``os.environ``: jasper-control does not restart when a bond forms or
+``outputd.env`` changes. See ADR-0100, ADR-0178 and ADR-0187; the three
+non-park signals are ADR-0184 and ADR-0189.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping
 
-from ..audio_hardware.dac import by_id as _dac_by_id
+from ..output.dac import by_id as _dac_by_id
 from jasper.platform.env_load import outputd_reconciled_env
-from jasper.audio_routes.output_hardware import load_state as _load_output_hardware_state
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.output.classify import load_state as _load_output_hardware_state
+from jasper.output.topology_store import load_output_topology_strict
 
 if TYPE_CHECKING:
-    from jasper.audio_routes.output_topology import OutputTopology
+    from jasper.output.topology import OutputTopology
 
 #: Park class tokens. Structured, matched by tests and by the web surface;
 #: the human prose beside them is presentation. See ADR-0178 for what each
@@ -70,10 +38,11 @@ ISSUE_COMPOSITE_ON_RING = "#2982"
 ISSUE_MONO_ON_RING = "#3117"
 ISSUE_GROUPED_ON_RING = "#3118"
 
-#: The recorded remedy for a marker/bridge contradiction: the grouping writer
-#: clears the bridge on its own next pass, so the operator runs one command.
+#: The recorded remedy for a marker/bridge contradiction: the outputd.env
+#: writer removes the bridge line on its next pass, so the operator runs one
+#: command.
 BRIDGE_BESIDE_MARKER_REMEDY = (
-    "sudo systemctl start jasper-grouping-reconcile.service"
+    "sudo systemctl start jasper-audio-hardware-reconcile.service"
 )
 
 #: The operator remedy for an unconverged ACTIVE endpoint.
@@ -184,7 +153,7 @@ def _endpoint_graph_refusal() -> str | None:
 
     The shape ADR-0178's four classes and ADR-0184's seam all miss: a box the
     ring CAN serve, whose endpoint marker IS armed, whose program was never
-    moved onto that endpoint. :mod:`jasper.fanin.converge` refuses such a box
+    moved onto that endpoint. :mod:`jasper.control.fanin_converge` refuses such a box
     on every unattended pass and — by its own contract — leaves it exactly as
     it found it, but the refusal is a journald line and nothing else: no
     statefile, no env key, no ``/state`` field. So the box reads ``parked:
@@ -201,7 +170,7 @@ def _endpoint_graph_refusal() -> str | None:
     and the surfaces that own that shape (``active_speaker_parked``,
     ``camilla_recover``) are already loud about it.
     """
-    from ..fanin.ring_readiness import (  # lazy: import cost, ring_readiness stays out of jasper-doctor; test patch boundary (tests/test_transport_eligibility.py)
+    from ..route.ring_readiness import (  # lazy: import cost, ring_readiness stays out of jasper-doctor; test patch boundary (tests/test_transport_eligibility.py)
         graph_at_active_ring_endpoint,
         read_loaded_camilla_graph,
     )
@@ -233,7 +202,7 @@ def _assess(
         ring_channels_for_topology,
         topology_sink_is_composite,
     )
-    from jasper.dsp_control.fanin_coupling import (  # lazy: test patch boundary (tests/_armed_transport.py)
+    from jasper.fanin.coupling import (  # lazy: test patch boundary (tests/test_ring_active_endpoint.py)
         dac_content_marker_contradicted,
         ring_active_endpoint_armed,
     )
@@ -315,10 +284,9 @@ def _assess(
     # OUTPUTD'S OWN REFUSAL, MIRRORED. The marker beside a DECLARED bridge is
     # the pair `Config::from_env` bails EX_CONFIG on, which the unit's
     # `RestartPreventExitStatus=78` turns into a parked daemon — silent, while
-    # every writer reports the bond formed. Reachable because
-    # `jasper-fanin-coupling-auto` writes the bridge into the FIRST env layer on
-    # every pass, so a member whose grouping layer failed to clear it lands
-    # here (ADR-0220).
+    # every writer reports the bond formed. Reachable only while outputd.env
+    # still carries the retired bridge line, which the hardware reconcile
+    # removes (ADR-0220).
     if dac_content_marker_contradicted(env):
         parks.append(
             TransportPark(

@@ -2,19 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the conversation-capture integration in jasper.voice_daemon.
-
-ConversationCapture's own gating, lazy-open, reopen and retention
-behavior is covered by tests/test_conversation_capture.py. These pin
-the WakeLoop-level wiring that can't be exercised without a full
-WakeLoop: `_end_turn_inner`'s single write path via `turn.capture()`.
-"""
-
 from __future__ import annotations
 
 import json
 
-from jasper.runtime.conversation_history import (
+from jasper.voice.conversation_history import (
     CAPTURE_ENABLED_ENV,
     ConversationStore,
     DB_PATH_ENV,

@@ -5,27 +5,23 @@
 """Doctor checks: JTS-managed ``dtoverlay=`` lines in boot config, vs. what
 they should currently say.
 
-Every other hardware check sees only what the reconciler last *observed* on
-the bus, and a removed ``dtoverlay=`` line does not change that observation
-until the next reboot (#2575) — so a box can run for days on a DAC the kernel
-will not re-attach. ``check_i2s_dac_overlay_persists`` reads the saved
-topology's declared DAC and warns ahead of that reboot instead of after it.
-
-``check_i2s_hat_block_orphaned`` covers the opposite drift: JTS's managed I2S
-HAT block staying in config.txt after the HAT it was written for is gone
+A removed ``dtoverlay=`` line does not change the reconciler's observation
+until the next reboot (#2575), so ``check_i2s_dac_overlay_persists`` warns
+ahead of that reboot. ``check_i2s_hat_block_orphaned`` covers the opposite
+drift: the managed I2S HAT block left in config.txt after its HAT is gone
 (#4027 R3).
 """
 from __future__ import annotations
 
-from ...audio_hardware.config_txt import boot_config_path, overlay_declared_anywhere
-from ...audio_hardware.dac import by_id, family_profiles
-from ...audio_hardware.i2s_hat import (
+from ...output.config_txt import boot_config_path, overlay_declared_anywhere
+from ...output.dac import by_id, family_profiles
+from ...output.i2s_hat import (
     configured_i2s_overlays,
     i2s_hat_managed,
     managed_i2s_hat_block_present,
 )
 from ...control.transport_eligibility import I2S_DAC_OVERLAY_CHECK_NAME as CHECK_NAME
-from jasper.audio_routes.output_topology import OutputTopologyError
+from jasper.output.topology import OutputTopologyError
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult

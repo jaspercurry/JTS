@@ -222,20 +222,20 @@ re-link via the wizard.
 
 **Implementation pointers:**
 
-- `jasper.service_state.spotify_router.build_clients` — returns a `BuildResult`
+- `jasper.local_sources.spotify_router.build_clients` — returns a `BuildResult`
   with `clients`, per-account `statuses` (`ACCOUNT_OK`,
   `ACCOUNT_NEEDS_OAUTH`, `ACCOUNT_REVOKED`, `ACCOUNT_ERROR`), and
   the registry's `default_name`. `_classify_oauth_error` inspects
   the `SpotifyOauthError.error` attribute first (and falls back to
   text substring search) so the classification survives spotipy
   format changes.
-- `jasper.service_state.spotify_router.Router.refresh_if_empty()` — lazy rebuild
+- `jasper.local_sources.spotify_router.Router.refresh_if_empty()` — lazy rebuild
   on first voice command after the clients dict went empty.
   Rate-limited to once per `_REFRESH_MIN_INTERVAL_SEC` (30s) to
   avoid hammering Spotify's `/api/token` on a persistently-revoked
   account. Transient rebuild failures (exception raised) do NOT
   advance the cooldown — only completed builds do.
-- `jasper.service_state.spotify_router.Router.empty_reason()` — classifies why
+- `jasper.local_sources.spotify_router.Router.empty_reason()` — classifies why
   `clients` is empty (`"revoked"`, `"needs_oauth"`, `"no_accounts"`,
   or `""` when non-empty). Tool layer reads this to pick the right
   user-facing message.
@@ -243,12 +243,13 @@ re-link via the wizard.
   health probe, calls `build_clients` and caches the result for 60s.
   Cache is busted on every mutation (OAuth callback, account remove,
   credentials reset, credentials change).
-- `jasper.control.volume_ops.build_spotify_router_or_none` — control-side
-  best-effort router for accessory/web volume and transport. Empty builds are cached
-  for 30s, keyed by the account-cache file mtimes, so a persistently revoked
-  account does not hit Spotify's token endpoint on every `/state`/`/volume`
-  poll but an OAuth re-link takes effect as soon as the cache file changes.
-- `jasper.service_state.accounts.build_cache_handler` — spotipy cache adapter used by
+- `jasper.control.volume_ops.spotify_router_or_none` — control-side
+  router for accessory/web volume and transport: one per daemon, built
+  through `build_router_or_none` like mux's and voice's. While no account
+  works it returns None, and `Router.refresh_if_empty` retries at most every
+  30s, so a revoked account does not hit Spotify's token endpoint on every
+  `/volume` call.
+- `jasper.local_sources.spotify_accounts.build_cache_handler` — spotipy cache adapter used by
   every Spotify OAuth client. It publishes refreshed token JSON via a
   tempfile + `os.replace` at mode `0640`, instead of spotipy's stock
   in-place writer, so any `jasper-intsecrets` member can replace an
@@ -261,7 +262,7 @@ re-link via the wizard.
 2. `journalctl -u jasper-voice | grep -E "spotify|event=spotify"` —
    look for `event=spotify.startup_empty` or
    `router: lazy rebuild produced no clients` lines.
-3. `sudo /opt/jasper/.venv/bin/python -c "from jasper.config import Config; from jasper.voice.daemon_main import _build_router; r = _build_router(Config.from_env()); print('clients:', list(r.clients.keys()) if r else 'no router'); print('statuses:', [(s.name, s.state) for s in (r.statuses if r else [])])"` for the live state.
+3. `sudo /opt/jasper/.venv/bin/python -c "from jasper.voice.config import Config; from jasper.voice.daemon_main import _build_router; r = _build_router(Config.from_env()); print('clients:', list(r.clients.keys()) if r else 'no router'); print('statuses:', [(s.name, s.state) for s in (r.statuses if r else [])])"` for the live state.
 
 `sudo systemctl restart jasper-voice` should NOT be the first
 debugging step — the wizard already restarts on link, and the lazy
@@ -402,7 +403,7 @@ plain HTTP was a deliberate trade.
 What this means for upgrading installs:
 
 - The Spotify wizard and callback use plain HTTP; this flow needs no
-  local certificate. Both nginx profiles also include a TLS listener.
+  local certificate.
 - The wizard's `spotify_credentials.env` schema changed from
   `SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET` to
   `SPOTIFY_CLIENT_ID + SPOTIFY_OAUTH_MODE`. The wizard re-prompts
@@ -444,12 +445,11 @@ Code:
 jaspercurry/spotify-oauth-callback    GitHub Pages bounce page (separate
                                        public repo, static, hostname-agnostic
                                        via `?host=` query param)
-jasper/service_state/accounts.py                    Registry / Account
-jasper/service_state/spotify_router.py              Router.resolve_for_transport / Router.active /
+jasper/local_sources/spotify_accounts.py            Registry / Account
+jasper/local_sources/spotify_router.py              Router.resolve_for_transport / Router.active /
                                        build_clients (PKCE)
-jasper/service_state/spotify_routing.py             resolve_target (cold-start device picker, normalise)
+jasper/local_sources/spotify_routing.py             resolve_target (cold-start device picker, normalise)
 jasper/web/spotify_setup.py           jasper-web HTTP service (PKCE wizard)
-jasper/cli/spotify_auth.py            CLI bootstrap (PKCE)
 jasper/tools/transport.py             AirPlay / Spotify / Bluetooth / no-source dispatch
 jasper/tools/spotify.py               spotify_play / spotify_queue (router-aware)
 deploy/nginx/jts-routes-common.conf   /spotify/ + /assistant/voice/ proxy

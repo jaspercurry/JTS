@@ -4,75 +4,21 @@
 
 """Microphone + wake page at /assistant/wake/.
 
-The page is backend-driven. `jasper-control` owns the microphone/AEC
-truth, including the user-facing `mic_settings` view model layered over
-the storage/runtime profile ids. Browser JavaScript renders that model
-and posts intent back through the existing proxy routes; it does not
-decide what hardware can safely run.
+The page is backend-driven. `jasper-control` owns the microphone/AEC truth,
+including the user-facing `mic_settings` view model layered over the
+storage/runtime profile ids. Browser JavaScript renders that model and posts
+intent back through the proxy routes; it does not decide what hardware can
+safely run.
 
-Four stacked sections, one page:
+The model picker and the sensitivity slider write the same
+/var/lib/jasper/wake_model.env, so a model save preserves any
+JASPER_WAKE_THRESHOLD the slider wrote, and vice versa. wake_model.env is mode
+0644 (path + a number, not a secret) and jasper-voice sources it AFTER
+/etc/jasper/jasper.env so wizard-written values win.
 
-  1. **Microphone** — compact read-only hardware/capability summary
-     hydrated from `/aec.mic_settings.mic`.
-
-  2. **Echo cancellation** — task-oriented profile choices:
-     best available, hardware echo cancellation, software echo
-     cancellation, or direct mic. These still write the canonical
-     `JASPER_AUDIO_INPUT_PROFILE` ids behind the scenes.
-
-  3. **Wake word** — wake model picker + sensitivity. This is separate
-     from echo processing; changing the wake word should not require the
-     household to reason about AEC engines.
-
-  4. **Advanced wake fusion** — collapsed diagnostics/corpus controls
-     for raw, DTLN, chip beam scoring, and DAC validation mode. These are
-     intentionally not first-run controls.
-
-Both sections write the same /var/lib/jasper/wake_model.env so a
-model save preserves any JASPER_WAKE_THRESHOLD the slider wrote, and
-vice versa. Restarts ride a shared mechanism: layer toggles go through
-jasper-control's reconciler (which restarts jasper-aec-bridge +
-jasper-voice as needed); sensitivity and model saves kick
-jasper-voice directly.
-
-Persistence: wake_model.env at mode 0644 (path + a number, not a
-secret). The jasper-voice systemd unit sources it AFTER
-/etc/jasper/jasper.env so wizard-written values win over operator-
-managed defaults — same pattern as voice_provider.env.
-
-Presentation runs on the canonical design system: the page renders
-through ``canonical_page`` + ``canonical_header`` (app.css from
-/assets/), and its behaviour lives in the ES module at
-deploy/assets/wake/js/main.js (loaded as ``type="module"``). The
-page-specific layer-row / slider / model-picker visuals are in
-deploy/assets/wake/wake.css. There is no inline ``<script>``.
-
-URL surface (after nginx strips the /assistant/wake/ prefix):
-  GET  /                page render
-  GET  /detection.json  proxy jasper-control /aec — includes the
-                        backend-owned mic_settings view model
-  POST /firmware/update proxy jasper-control /aec/firmware/update — start
-                        a required mic firmware update job
-  POST /commission      proxy jasper-control /aec/commission — start the
-                        audible chip-AEC re-measurement oneshot
-  POST /profile         body {profile: str} — set canonical input profile
-  POST /usb-mic         body {enabled: bool} — expose/remove the cleaned mic
-                        as the UAC2 host-input direction
-  POST /usb-mic-leg     body {leg: str} — choose the server-advertised source
-                        sent to the computer microphone
-  POST /layer/raw       body {enabled: bool} — set chip-direct leg
-  POST /layer/dtln      body {enabled: bool} — set DTLN leg
-  POST /layer/chip_aec_150 body {enabled: bool} — set optional 150° chip
-                        beam wake detector
-  POST /layer/chip_aec_210 body {enabled: bool} — set optional 210° chip
-                        beam wake detector
-  POST /sensitivity     body {value: float}  — set wake threshold
-  POST /save            write wake_model.env + restart voice daemon
-
-The /layer/* and /sensitivity routes proxy to jasper-control's
-/aec/{leg,threshold} on 127.0.0.1:8780. Wizard-side URLs use
-the user-facing vocabulary (layers, sensitivity) so the surface
-reads as a coherent wake page rather than leaking the AEC internals.
+Behaviour lives in deploy/assets/wake/js/main.js; there is no inline
+``<script>``. The sensitivity route proxies jasper-control /aec/threshold on
+127.0.0.1:8780.
 """
 from __future__ import annotations
 
@@ -85,29 +31,22 @@ from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
-from jasper.runtime.audio_input_view import profile_choice_specs, valid_profile_ids
 from jasper.platform.log_event import log_event
-from jasper.service_state import wake_models
+from jasper.voice import wake_models
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH
 from ._common import (
     pair_banner_html,
     DEFAULT_CONTROL_BASE,
     RESTART_CLAUSE,
-    RouteFn,
+    WizardHandler,
     begin_request,
     csrf_field_html,
-    dispatch_get,
-    dispatch_post,
     form_guarded,
-    forward_control_token_headers,
     header_guarded,
     json_body,
     proxy_get,
     proxy_post,
-    read_json_body,
-    resolve_samples,
-    route_path,
     send_html_response,
     send_proxy_json,
     send_see_other,
@@ -151,62 +90,8 @@ def _active_model(state: dict[str, str]) -> str:
 # ----------------------------------------------------------------------
 
 
-# Layer rows render with `disabled` initially — the /detection.json poll
-# fires on page load and hydrates real state. Browsers don't fire change
-# events while disabled, so the user can't toggle into a bad first-paint
-# state. Each tuple is (key sent over the wire, displayed label, short
-# description, cost string).
-_FUSION_LAYERS = (
-    (
-        "raw",
-        "Direct/raw wake stream",
-        "Parallel raw mic wake scoring for software-AEC experiments.",
-        "~5 MB · negligible",
-    ),
-    (
-        "dtln",
-        "DTLN neural AEC",
-        "Neural cleanup as an optional wake stream. Recommended only on 2 GB Pi.",
-        "~75 MB · ~25% core",
-    ),
-    (
-        "chip_aec_150",
-        "Extra chip beam 150°",
-        "Optional wake scoring on the XVF3800 150° hardware-AEC beam.",
-        "~30 MB · light",
-    ),
-    (
-        "chip_aec_210",
-        "Extra chip beam 210°",
-        "Optional wake scoring on the XVF3800 210° hardware-AEC beam.",
-        "~30 MB · light",
-    ),
-)
-
-
-_ECHO_PROFILES = profile_choice_specs(section="echo")
-
-
-def _profile_rows_html(rowspec: tuple[Any, ...]) -> str:
-    rows: list[str] = []
-    for spec in rowspec:
-        key = spec.profile
-        rows.append(f"""
-    <label class="profile-row is-disabled" id="profile-row-{key}" data-profile="{key}">
-      <input type="radio" name="profile-choice" id="profile-{key}"
-             value="{key}" disabled>
-      <span class="profile-copy">
-        <span class="profile-name" id="profile-name-{key}">{html.escape(spec.label)}</span>
-        <span class="profile-desc" id="profile-desc-{key}">{html.escape(spec.description)}</span>
-      </span>
-      <span class="badge badge--idle" id="profile-badge-{key}">{html.escape(spec.badge)}</span>
-      <span class="profile-choice-status" id="profile-status-{key}">—</span>
-    </label>""")
-    return "".join(rows)
-
-
 def _echo_card_html() -> str:
-    return f"""
+    return """
 <section class="section echo-card">
   <div class="section__head">
     <h2 class="section__title">Echo cancellation</h2>
@@ -231,41 +116,7 @@ def _echo_card_html() -> str:
       <button class="btn btn--primary" type="button"
               id="firmware-update-button" disabled>Download and update firmware</button>
     </div>
-    {_profile_rows_html(_ECHO_PROFILES)}
-    <div class="mic-status-warning" id="echo-status-warning" hidden></div>
   </div>
-</section>"""
-
-
-def _advanced_fusion_html() -> str:
-    """Render collapsed expert fusion/validation controls."""
-    rows: list[str] = []
-    for key, name, desc, meta in _FUSION_LAYERS:
-        rows.append(f"""
-  <div class="layer-row" id="layer-row-{key}">
-    <div class="layer-body">
-      <div class="layer-name" id="layer-name-{key}">{html.escape(name)}</div>
-      <div class="layer-desc" id="layer-desc-{key}">{html.escape(desc)}</div>
-      <div class="layer-meta" id="layer-meta-{key}">{html.escape(meta)}</div>
-      <div class="layer-status" id="layer-status-{key}">—</div>
-    </div>
-    {toggle_html(f"layer-{key}", disabled=True)}
-  </div>""")
-    return f"""
-<section class="section advanced-fusion-card">
-  <details class="disclosure">
-    <summary>Advanced wake fusion</summary>
-    <div class="disclosure__body">
-  <div class="info-card">
-    <p class="info-card__note">
-      Expert controls for corpus tests and nonstandard wake streams.
-      Changes switch the input profile to custom.
-    </p>
-    <div class="fusion-summary" id="fusion-summary">checking…</div>
-    {''.join(rows)}
-  </div>
-    </div>
-  </details>
 </section>"""
 
 
@@ -273,9 +124,8 @@ def _mic_status_card_html() -> str:
     """Render the compact mic/topology card and related USB export switch.
 
     Values are placeholders until deploy/assets/wake/js/main.js hydrates
-    them from /detection.json. Detection/profile controls stay in the
-    echo/fusion rows below; the USB export action lives beside the physical
-    microphone prerequisites it depends on.
+    them from /detection.json. The USB export action lives beside the
+    physical microphone prerequisites it depends on.
     """
     return f"""
 <section class="section mic-status-card">
@@ -299,10 +149,6 @@ def _mic_status_card_html() -> str:
       <div class="mic-status-item mic-status-item--wide">
         <div class="mic-status-label">Session audio</div>
         <div class="mic-status-value" id="mic-status-session-source">checking…</div>
-      </div>
-      <div class="mic-status-item mic-status-item--wide">
-        <div class="mic-status-label">Wake legs</div>
-        <div class="mic-status-value" id="mic-status-wake-legs">checking…</div>
       </div>
       <div class="mic-status-item mic-status-item--wide">
         <div class="mic-status-label">Wake phrase</div>
@@ -444,8 +290,8 @@ def _privacy_disclosure_html() -> str:
       under <code>/var/lib/jasper/wake-events/</code> for reliability review.
     </p>
     <p>
-      Nothing leaves the speaker automatically. Review or export with
-      <code>jasper-wake-review</code> and <code>scripts/fetch-wake-events.sh</code>.
+      Nothing leaves the speaker automatically. Export with
+      <code>scripts/fetch-wake-events.sh</code>.
       <code>scripts/reset-wake-events.sh</code> archives before resetting;
       delete old archives manually when you want erasure.
     </p>
@@ -502,8 +348,6 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
 
     {_privacy_disclosure_html()}
   </section>
-
-  {_advanced_fusion_html()}
 </main>
 <script type="module" src="/assets/wake/js/main.js"></script>
 """
@@ -515,19 +359,16 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
 
 
 # ----------------------------------------------------------------------
-# Detection-card request handlers — proxy to jasper-control with the
-# wizard's user-facing vocabulary (leg name, sensitivity) rewritten
-# to jasper-control's internal vocabulary (aec/leg, aec/threshold) at
-# the proxy layer.
+# Detection-card request handlers — proxy to jasper-control.
 # ----------------------------------------------------------------------
 
-# Maximum JSON body length accepted on /layer/* and /sensitivity. Real
+# Maximum JSON body length accepted on the JSON POST routes. Real
 # payloads are ~20 B ({"enabled": true} / {"value": 0.5}); anything
 # bigger is malformed or abusive and rejected before we proxy upstream.
-_LAYER_BODY_LIMIT = 4096
+_JSON_BODY_LIMIT = 4096
 
 # /aec/usb-mic, /aec/usb-mic-leg and /aec/commission each kick a unit through
-# jasper.control.restart_broker.reset_then_manage: up to two broker round
+# jasper.platform.restart_broker.reset_then_manage: up to two broker round
 # trips (a reset-failed leg, then the verb leg), each waiting its own exec
 # bound plus the broker's client socket margin
 # (source_intent_units._CLIENT_SOCKET_MARGIN_SEC, 5 s) rather than the bare exec
@@ -536,20 +377,6 @@ _LAYER_BODY_LIMIT = 4096
 # 2 * (2 + 5) = 14 s; this proxy timeout must clear that or a merely-slow
 # broker leg becomes a 502 after the kick is already enqueued.
 _AEC_BROKER_KICK_PROXY_TIMEOUT_SEC = 15.0
-
-
-def _apply_layer(
-    layer: str, enabled: bool, *, control_base: str,
-) -> tuple[int, bytes]:
-    """Translate a /layer/<name> POST into jasper-control's /aec/leg
-    call. Returns (status, body) for proxying."""
-    if layer in _VALID_LAYERS:
-        return proxy_post(
-            "/aec/leg",
-            control_base=control_base, timeout=5.0,
-            body=json.dumps({"leg": layer, "enabled": enabled}).encode(),
-        )
-    return 400, b'{"error":"unknown layer"}'
 
 
 def _apply_sensitivity(
@@ -565,21 +392,10 @@ def _apply_sensitivity(
     )
 
 
-def _apply_profile(profile: str, *, control_base: str) -> tuple[int, bytes]:
-    """Forward a /profile POST to jasper-control's /aec/profile."""
-    return proxy_post(
-        "/aec/profile",
-        control_base=control_base,
-        timeout=5.0,
-        body=json.dumps({"profile": profile}).encode(),
-    )
-
-
 def _apply_usb_mic(
     enabled: bool,
     *,
     control_base: str,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Forward the computer-microphone switch to jasper-control."""
 
@@ -588,7 +404,6 @@ def _apply_usb_mic(
         control_base=control_base,
         timeout=_AEC_BROKER_KICK_PROXY_TIMEOUT_SEC,
         body=json.dumps({"enabled": enabled}).encode(),
-        headers=headers,
     )
 
 
@@ -596,7 +411,6 @@ def _apply_usb_mic_leg(
     leg: str,
     *,
     control_base: str,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Forward a server-provided computer-microphone source choice."""
 
@@ -605,14 +419,12 @@ def _apply_usb_mic_leg(
         control_base=control_base,
         timeout=_AEC_BROKER_KICK_PROXY_TIMEOUT_SEC,
         body=json.dumps({"leg": leg}).encode(),
-        headers=headers,
     )
 
 
 def _start_firmware_update(
     *,
     control_base: str,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Forward the mic firmware-update action to jasper-control."""
     return proxy_post(
@@ -620,14 +432,12 @@ def _start_firmware_update(
         control_base=control_base,
         timeout=5.0,
         body=b"{}",
-        headers=headers,
     )
 
 
 def _start_commission(
     *,
     control_base: str,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Forward the chip-AEC re-measurement action to jasper-control."""
     return proxy_post(
@@ -635,17 +445,12 @@ def _start_commission(
         control_base=control_base,
         timeout=_AEC_BROKER_KICK_PROXY_TIMEOUT_SEC,
         body=b"{}",
-        headers=headers,
     )
 
 
 # ----------------------------------------------------------------------
 # HTTP handler.
 # ----------------------------------------------------------------------
-
-
-_VALID_LAYERS = ("raw", "dtln", "chip_aec_150", "chip_aec_210")
-_VALID_PROFILES = valid_profile_ids()
 
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
@@ -667,63 +472,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
 
     @header_guarded
     @json_body
-    def _post_layer(
-        handler: BaseHTTPRequestHandler, body: dict[str, Any],
-    ) -> None:
-        # The prefix route reaches this body through the same bare
-        # handler_fn(handler) shape the table holds, so the leg name is
-        # re-derived here; do_POST has already rejected an unknown one.
-        layer = route_path(handler.path)[len("/layer/"):]
-        enabled = body.get("enabled")
-        if not isinstance(enabled, bool):
-            send_proxy_json(
-                handler,
-                b'{"error":"enabled must be a boolean"}',
-                status=400,
-            )
-            return
-        log_event(
-            logger,
-            "wake.layer",
-            layer=layer,
-            enabled=enabled,
-            client=handler.address_string(),
-        )
-        status, resp = _apply_layer(
-            layer, enabled, control_base=cfg["control_base"],
-        )
-        send_proxy_json(handler, resp, status=status)
-
-    @header_guarded
-    @json_body
-    def _post_profile(
-        handler: BaseHTTPRequestHandler, body: dict[str, Any],
-    ) -> None:
-        profile = body.get("profile")
-        if not isinstance(profile, str) or profile not in _VALID_PROFILES:
-            send_proxy_json(
-                handler,
-                b'{"error":"profile is not supported"}',
-                status=400,
-            )
-            return
-        log_event(
-            logger,
-            "wake.profile",
-            profile=profile,
-            client=handler.address_string(),
-        )
-        status, resp = _apply_profile(
-            profile, control_base=cfg["control_base"],
-        )
-        send_proxy_json(handler, resp, status=status)
-
-    @header_guarded
-    @json_body
     def _post_sensitivity(
         handler: BaseHTTPRequestHandler, body: dict[str, Any],
     ) -> None:
-        value = body.get("value")
+        value = body.get("value", "")
         try:
             value = float(value)
         except (TypeError, ValueError):
@@ -773,7 +525,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         status, resp = _apply_usb_mic(
             enabled,
             control_base=cfg["control_base"],
-            headers=forward_control_token_headers(handler),
         )
         send_proxy_json(handler, resp, status=status)
 
@@ -800,7 +551,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         status, resp = _apply_usb_mic_leg(
             leg,
             control_base=cfg["control_base"],
-            headers=forward_control_token_headers(handler),
         )
         send_proxy_json(handler, resp, status=status)
 
@@ -808,7 +558,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     def _post_firmware_update(handler: BaseHTTPRequestHandler) -> None:
         status, body = _start_firmware_update(
             control_base=cfg["control_base"],
-            headers=forward_control_token_headers(handler),
         )
         send_proxy_json(handler, body, status=status)
 
@@ -817,7 +566,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         log_event(logger, "wake.commission", client=handler.address_string())
         status, body = _start_commission(
             control_base=cfg["control_base"],
-            headers=forward_control_token_headers(handler),
         )
         send_proxy_json(handler, body, status=status)
 
@@ -850,7 +598,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         )
 
     _POST_ROUTES = {
-        "/profile": _post_profile,
         "/sensitivity": _post_sensitivity,
         "/usb-mic": _post_usb_mic,
         "/usb-mic-leg": _post_usb_mic_leg,
@@ -859,37 +606,11 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/save": _post_save,
     }
 
-    @resolve_samples({"/layer/raw": _post_layer})
-    def _resolve_layer(path: str) -> RouteFn | None:
-        """`/layer/<name>` is prefix-matched, so it rides the seam's
-        resolve hook rather than an exact table key."""
-        if path.startswith("/layer/") and path[len("/layer/"):] in _VALID_LAYERS:
-            return _post_layer
-        return None
-
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        def _read_json(self) -> dict[str, Any] | None:
-            """The adapter `@json_body` calls: the parsed body, or None
-            after answering the client the same 400 the route bodies used
-            to send by hand."""
-            body, err = read_json_body(self, max_bytes=_LAYER_BODY_LIMIT)
-            if err is not None:
-                send_proxy_json(
-                    self, json.dumps({"error": err}).encode(), status=400,
-                )
-                return None
-            return body
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(
-                self, _POST_ROUTES, guard="per-body", resolve=_resolve_layer,
-            )
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
+        max_json_bytes = _JSON_BODY_LIMIT
 
     return Handler
 

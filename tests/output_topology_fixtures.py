@@ -4,14 +4,16 @@
 
 """Shared topology declarations and observed hardware inputs."""
 
-from jasper.audio_routes.output_hardware import (
+from jasper.output.dac import (
+    APPLE_USB_C_DONGLE_ID,
+    DUAL_APPLE_USB_C_DAC_4CH_ID,
+)
+from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
 )
-from jasper.audio_routes.output_topology import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_ACTIVE_DEVICE_ID,
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
@@ -116,15 +118,15 @@ def _fingerprint_topology() -> OutputTopology:
 
 def _dual_apple_hardware() -> dict:
     hardware = {
-        "device_id": DUAL_APPLE_ACTIVE_DEVICE_ID,
+        "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
         "device_label": "Dual Apple USB-C DAC 4-channel pair",
         "physical_output_count": 4,
         "child_devices": [
             {
                 "child_id": "left_dac",
-                "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                "device_id": APPLE_USB_C_DONGLE_ID,
                 "device_label": "Apple USB-C audio adapter",
-                "serial": "DWH53530FHL2FN3AC",
+                "serial": "DWH00000000000001",
                 "card_id": "A",
                 "usb_path": "usb1/1-2",
                 "controller": "xhci-hcd.0",
@@ -132,9 +134,9 @@ def _dual_apple_hardware() -> dict:
             },
             {
                 "child_id": "right_dac",
-                "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                "device_id": APPLE_USB_C_DONGLE_ID,
                 "device_label": "Apple USB-C audio adapter",
-                "serial": "DWH53530FLL2FN3A3",
+                "serial": "DWH00000000000002",
                 "card_id": "A_1",
                 "usb_path": "usb1/1-1",
                 "controller": "xhci-hcd.0",
@@ -147,24 +149,15 @@ def _dual_apple_hardware() -> dict:
 
 def _dual_apple_observation(
     *,
-    serial_a: str = "DWH53530FHL2FN3AC",
-    serial_b: str = "DWH53530FLL2FN3A3",
-    port_b: str = "usb1/1-1",
     same_bus: bool = True,
 ) -> OutputHardwareState:
-    """Classify the two attached Apple dongles the saved fixture pins.
-
-    ``port_b`` moves the second dongle to another port on the SAME USB bus, so
-    the classifier still calls the pair ready — that is the case a re-pin's
-    port anchor must reject on its own merits rather than inheriting a refusal
-    from ``same_bus=False`` (which the classifier already blocks).
-    """
+    """Classify the two attached Apple dongles the saved fixture pins."""
 
     return classify_output_cards([
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
-            serial=serial_a,
+            device_id=APPLE_USB_C_DONGLE_ID,
+            serial="DWH00000000000001",
             usb_path="usb1/1-2",
             busnum="1",
             controller="xhci-hcd.0",
@@ -172,9 +165,9 @@ def _dual_apple_observation(
         ),
         OutputCardFact(
             card_id="A_1",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
-            serial=serial_b,
-            usb_path=port_b if same_bus else "usb3/3-1",
+            device_id=APPLE_USB_C_DONGLE_ID,
+            serial="DWH00000000000002",
+            usb_path="usb1/1-1" if same_bus else "usb3/3-1",
             busnum="1" if same_bus else "3",
             controller="xhci-hcd.0" if same_bus else "xhci-hcd.1",
             endpoint_sync="SYNC",

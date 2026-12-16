@@ -40,9 +40,9 @@ from jasper.active_speaker.plan_run import RunSignals
 from jasper.active_speaker.angle_capture import AngleCaptureRequest, AngleStop, request_for_preset
 from jasper.active_speaker.measurement_programs import Pose, run_preset
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, RunManifest
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
-from jasper.active_speaker.crossover_v2.program_transaction import ProgramPlaybackTransaction
+from jasper.active_speaker.crossover_v2.program_transaction import ProgramPlaybackTransaction, StimulusCaptureStopped
 from jasper.active_speaker import plan_run
 from tests.test_active_speaker_measurement_door import box as box
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
@@ -67,6 +67,7 @@ from jasper.audio_measurement.wired_capture import (
     WiredMicDevice,
     WiredMicMissing,
     WiredRecorder,
+    WiredSplCeilingExceeded,
     WiredSplMonitor,
     decode_wav_to_mono,
     encode_wav_s32,
@@ -85,6 +86,7 @@ from jasper.web.correction_runtime import refusal_envelope
 from tests.wired_capture_fixtures import FakePcm
 from tests._log_events import event_field_maps
 from tests.crossover_v2_banked_round import bank_executor_take
+from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 from tests.crossover_v2_fixtures import (
     HOUSEHOLD_DB, FakeSeams as FlowSeams, _check_analysis, _conductor, _measure_analysis, _phase_program, _pilot_obs,
     _verify_analysis, _verify_pilot,
@@ -349,24 +351,18 @@ def _capture_half(tmp_path, *, factory=None, script=None):
     return v2wired.WiredStimulusCapture(
         device=_device(),
         bundle_dir=tmp_path,
+        spl_monitor=WiredSplMonitor(_Sensitivity(), 85, 0),
         recorder_factory=factory or _factory,
     )
 
 
 @pytest.mark.parametrize("watched", [False, True])
 async def test_the_capture_half_records_across_the_play_and_places_the_bytes(tmp_path, watched):
-    """One transaction, one answer: the path names bytes that exist.
-
-    The ordering is the pre-roll guarantee and the reason play and capture are
-    not two seams here — a recorder armed after the first sample has already
-    lost the part of the answer the analysis needs most.
-    """
+    """One transaction, one answer: the path names bytes that exist."""
     order: list[str] = []
     half = _capture_half(tmp_path, script=[
         (RATE // 2, [(2 ** 26, 0)] * (RATE // 2)), (1024, [(2 ** 27, 0)] * 1024),
     ] if watched else None)
-    if watched:
-        half = replace(half, spl_monitor=WiredSplMonitor(_Sensitivity(), 85, 0))
 
     async def _play() -> None:
         order.append("played")
@@ -390,12 +386,7 @@ async def test_the_capture_half_records_across_the_play_and_places_the_bytes(tmp
 async def test_a_recorder_that_will_not_roll_refuses_before_any_excitation(
     tmp_path,
 ):
-    """`StimulusCaptureError` BEFORE the play, so nothing was emitted.
-
-    Wrapped rather than let through as its own `WiredCaptureError`: the play
-    transaction classifies an escaping `OSError` as a failed emission, which
-    would report a play that never happened.
-    """
+    """`StimulusCaptureError` BEFORE the play, so nothing was emitted."""
     played: list[str] = []
 
     def _dead_factory(rate, budget_s):
@@ -425,11 +416,6 @@ async def test_the_plays_own_failure_reaches_the_transaction_unchanged(
 ):
     """A half that re-wrapped it would report a lost recording for a failed
     emission, and the transaction's whole classification would move here.
-
-    An ``OSError`` on purpose: it is a type the half DOES wrap for its own
-    faults, so a half that put the play inside that same guard would pass every
-    weaker pin and fail this one. The live device is still released — an escape
-    that left the recorder holding ALSA would wedge the next stimulus.
     """
     opened: list = []
 
@@ -456,12 +442,7 @@ async def test_the_plays_own_failure_reaches_the_transaction_unchanged(
 async def test_a_capture_that_cannot_be_placed_says_so_after_the_play(
     tmp_path,
 ):
-    """The other side of the play: the room heard it and the bytes were lost.
-
-    The transaction reads `played` off its own flag, so this becomes a banked
-    record with an empty path and `stimulus_not_captured` on it — never a
-    silent empty one.
-    """
+    """The other side of the play: the room heard it and the bytes were lost."""
     played: list[str] = []
     # A bundle root that is a FILE: the capture's own `mkdir` then raises where
     # a full disk would, without needing one.
@@ -482,6 +463,7 @@ async def test_a_capture_that_cannot_be_placed_says_so_after_the_play(
 @pytest.mark.parametrize("answer", [WiredCaptureAnswer(wav=b"heard", program={"stimulus_id": "played"}), None])
 async def test_the_capture_half_records_into_this_sessions_bundle(source, answer):
     store = SimpleNamespace(bundle_dir="/var/lib/jasper/bundle")
+    monitor = WiredSplMonitor(_Sensitivity(), 85, 0)
     banked = []
 
     async def bank(record):
@@ -489,8 +471,8 @@ async def test_the_capture_half_records_into_this_sessions_bundle(source, answer
         return "record-id"
 
     half = (
-        v2host._wired_stimulus_capture(_device(), store)
-        if source == "wizard" else core_capture.WiredStimulusCapture(_device(), Path(store.bundle_dir))
+        v2host._wired_stimulus_capture(_device(), store, spl_monitor=monitor)
+        if source == "wizard" else core_capture.WiredStimulusCapture(_device(), Path(store.bundle_dir), monitor)
     )
 
     assert isinstance(half, v2wired.WiredStimulusCapture)
@@ -527,7 +509,8 @@ async def test_cancelling_recorder_start_drains_and_aborts_before_return(tmp_pat
         def abort(self):
             events.append("aborted")
     half = core_capture.WiredStimulusCapture(
-        device=_device(), bundle_dir=tmp_path, recorder_factory=lambda *args: Recorder(),
+        device=_device(), bundle_dir=tmp_path, spl_monitor=WiredSplMonitor(_Sensitivity(), 85, 0),
+        recorder_factory=lambda *args: Recorder(),
     )
     async def play():
         events.append("played")
@@ -610,7 +593,7 @@ def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypa
     from jasper.active_speaker import plan_run
     from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
 
-    import jasper.dsp_control.dsp_apply as dsp_apply
+    import jasper.camilla.apply as dsp_apply
 
     apply_route, apply_dsp = Mock(), AsyncMock()
     monkeypatch.setattr("jasper.web.correction_crossover_v2_apply.handle_v2_apply", apply_route)
@@ -675,24 +658,49 @@ def test_plan_host_controls_drain_the_session(monkeypatch, tmp_path, box, signal
     assert manifest.finalized
 
 
-@pytest.mark.parametrize("reason, detail, code", [
-    ("unregistered_capture_reason", "", "internal_error"),
-    ("unregistered_capture_reason", "capture=4", "internal_error"),
-    ("retries_spent", "", "retries_spent"),
+@pytest.mark.parametrize("run, stored", [
+    ({"status": "partial", "fault": refusal_copy.REASON_COMPLETE_REQUESTED}, refusal_copy.REASON_COMPLETE_REQUESTED),
+    ({"status": "partial", "fault": refusal_copy.REASON_LOCATE_FAILED}, refusal_copy.REASON_LOCATE_FAILED),
+    ({"status": "complete", "fault": None}, None),
 ])
-def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, detail, code):
+def test_an_unfinished_round_keeps_the_fault_its_end_page_shows(monkeypatch, tmp_path, box, run, stored):
+    """A page opened after the capture slot empties reads the stored fault; a good round clears it."""
+    gate = SimpleNamespace(published=lambda: {"run": run})
+    runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
+    manifest.reason = "complete_requested" if stored == refusal_copy.REASON_COMPLETE_REQUESTED else ""
+    monkeypatch.setattr(plan_run, "run_plan", AsyncMock(return_value=manifest))
+    saved = []
+    monkeypatch.setattr(v2state, "persist_conductor_state", lambda conductor, **kw: saved.append(kw["failure_code"]))
+    asyncio.run(runner(session))
+    assert saved == [stored]
+
+
+_SPL = WiredSplCeilingExceeded(87.1, 85.0)
+_SPL_STOP = StimulusCaptureStopped(_SPL.code, str(_SPL), None)
+
+
+@pytest.mark.parametrize("reason, detail, code, kept", [
+    ("unregistered_capture_reason", "capture=4", "internal_error", ("capture=4",)),
+    ("spl_ceiling_exceeded", refusal_copy.exception_detail(_SPL_STOP), "spl_ceiling_exceeded",
+     (f"{_SPL.observed_db_spl:.1f}", f"{_SPL.ceiling_db_spl:.1f}")),
+])
+def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, detail, code, kept):
+    """A person reads the code's sentence, then what the run recorded, never a class name; the stored
+    failure keeps the run's detail as it was."""
     runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
     manifest.reason, manifest.detail = reason, detail
     monkeypatch.setattr(plan_run, "run_plan", AsyncMock(return_value=manifest))
     failures = []
-    monkeypatch.setattr(v2state, "persist_terminal_failure", lambda conductor, code, **kw: failures.append(code))
+    monkeypatch.setattr(v2state, "persist_terminal_failure",
+                        lambda conductor, code, **kw: failures.append((code, kw["detail"])))
     with pytest.raises(refusal_copy.CrossoverV2Refused) as caught:
         asyncio.run(runner(session))
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == code
-    copy = detail or refusal_copy.REASON_REGISTRY[code].message
-    assert envelope["error"] == (copy if code == reason else f"{reason}: {copy}")
-    assert failures == [code]
+    assert envelope["error"].startswith(refusal_copy.REASON_REGISTRY[code].message)
+    assert type(_SPL_STOP).__name__ not in envelope["error"]
+    assert all(value in envelope["error"] for value in kept)
+    assert failures == [(code, detail)]
 
 
 @pytest.mark.parametrize("code", ["voice_status_unavailable", "voice_pause_failed", "voice_lease_lost"])
@@ -702,7 +710,7 @@ def test_a_run_the_voice_pause_ends_names_its_own_fault_not_an_internal_error(mo
     sentence and action on the page and in the failure it keeps, never the
     internal-error copy, and with the fader at the household level (#5925,
     comment 5921678274)."""
-    from jasper.runtime import measurement_window as coordinator
+    from jasper.measurement_window import window as coordinator
     from tests.test_active_speaker_measurement_door import REAL_WINDOW
     from tests.test_plan_run import AnsweredGate
 
@@ -753,7 +761,8 @@ async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, 
     monkeypatch.setattr(v2state, "persist_terminal_failure", terminal)
     failure = Mock(side_effect=ValueError("x"))
     if step == "compose":
-        monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(compose=failure, session_volume_plan=None).run)
+        monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(
+            compose=failure, session_volume_plan=None, capture=_capture_half(tmp_path)).run)
     elif step == "analysis":
         monkeypatch.setattr(plan_run, "assess", failure)
     else:
@@ -921,10 +930,8 @@ async def test_a_short_measure_take_is_kept_unless_it_is_the_last_at_the_mark(
         tmp_path, box, preset, where, measured, kept):
     """Each MEASURE take reads the tweeter's alignment SNR short at the plan's gains, so
     each plays there or 3.3 dB louder on the tweeter (each case's bearing and whether it
-    played the raise). At the mark a short take asks the raise: it is kept when a later
-    take there plays it, and the last take at the mark replays at it (ADR-0345). Off the
-    mark a short take is kept and asks no raise, so the next take plays the plan, at the
-    mark too. A kept take shares each driver's set with the takes after it (ADR-0433)."""
+    played the raise).
+    See ADR-0345, ADR-0433."""
     request = request_for_preset(run_preset(preset, **where), level=LevelPolicy(level_db=-20))
     plays, sets = await _run_short_tweeter(tmp_path, box, request)
 
@@ -1234,8 +1241,8 @@ def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sen
 def test_each_banked_curve_carries_the_band_its_window_trusts(monkeypatch, caplog, pose, readable, high):
     """Each banked curve carries the band its window trusts, from its take's
     pose, the declared cone of the drivers that played and the declared room:
-    a gated curve's floor is the gate's, and an ungated curve has none. An
-    unreadable room banks the curves without one and says so (ADR-0366 §3)."""
+    a gated curve's floor is the gate's, and an ungated curve has none.
+    See ADR-0366."""
     records = SimpleNamespace(enrich=None, after_bank=None)
     conductor = _conductor(FlowSeams(), index_phase_map={1: "verify"})
 
@@ -1434,20 +1441,20 @@ _TAKE_RECORD_KEYS = frozenset({
 })
 
 
-@pytest.mark.parametrize("name,layout,candidates,phase,kind,targets", [
+@pytest.mark.parametrize("name,poses,candidates,phase,kind,targets", [
     ("speaker/mark", None, (), "measure", "bearing", []),
     ("nearfield/each", None, (), "lateral", "close", ["woofer"]),
     ("room/seat", None, ("speaker-candidate",), "lateral", "seat", []),
-    ("rear/pair", "rear_behind", ("speaker-candidate",), "lateral", "behind", ["woofer"]),
+    ("rear/pair", FRONT_AND_BEHIND_POSES, ("speaker-candidate",), "lateral", "behind", ["woofer"]),
     ("speaker/mark", None, (), "check", "bearing", []),
     ("speaker/mark", None, (), "timing", "bearing", []),
 ], ids=["speaker", "reference", "room", "rear", "check", "timing"])
-def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, layout, candidates, phase, kind, targets):
+def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, poses, candidates, phase, kind, targets):
     """A take of every purpose banks the same keys, naming its run, preset,
     layout, pose, targets and its stop's purpose, a CHECK take its speaker
-    program's; a CHECK take banks no curves (ADR-0383, #2902). Every row of the
-    run manifest points at its take's record and holds nothing else (ADR-0395)."""
-    preset = run_preset(name, layout)
+    program's; a CHECK take banks no curves (ADR-0383, #2902).
+    See ADR-0395."""
+    preset = run_preset(name, poses=poses)
     request = request_for_preset(preset, mover=preset.mover or "human", candidates=candidates)
     planned = next(capture for capture in plan_run.prepare_plan_captures(request, roles_bands=_roles())
                    if (capture.spec.program_phase, capture.stop.pose.kind) == (phase, kind))

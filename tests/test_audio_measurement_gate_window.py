@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The gate window's SHAPE, pinned independently of who applies it.
-
-``build_gate_window`` was extracted so a forced-span caller (the gate ladder
-in :mod:`~jasper.active_speaker.crossover_v2.gate_sweep`) and the shipped
-gate cannot drift apart. These tests pin the shape itself and the property
-that matters at the seam: the extraction changed nothing about what
-``gate_impulse_response`` applies.
-"""
+"""The gate window's SHAPE, pinned independently of who applies it."""
 
 from __future__ import annotations
 
@@ -28,13 +21,7 @@ RATE = 48_000
 def _synthetic_ir(
     *, peak_idx: int = 480, reflection_idx: int = 720, length: int = 4800
 ) -> np.ndarray:
-    """Direct arrival, a baffle-scale early copy, a reflection, and a tail.
-
-    The early copy sits 0.25 ms after the peak — inside the window and below
-    :data:`~jasper.audio_measurement.gating.SEARCH_T_MIN_MS`, so it is never
-    gated out — which is what gives the gated spectrum structure for a
-    numeric pin to be about.
-    """
+    """Direct arrival, a baffle-scale early copy, a reflection, and a tail."""
     ir = np.zeros(length, dtype=np.float32)
     ir[peak_idx] = 1.0
     ir[peak_idx + 12] = 0.35
@@ -109,20 +96,15 @@ def test_gate_impulse_response_applies_exactly_the_factory_window() -> None:
 
 
 def test_gated_spectrum_of_a_known_ir_is_pinned() -> None:
-    """A regression pin on the numbers, not only on the shape.
-
-    Two tones through the same gate: the deconvolved-IR magnitudes a caller
-    reads are stated here so a change to the window's construction has to
-    move a published number rather than pass unnoticed.
-    """
+    """A regression pin on the numbers, not only on the shape."""
     ir = _synthetic_ir()
     gated, fragment = gate_impulse_response(ir, RATE)
     spectrum = np.fft.rfft(gated.astype(np.float64), n=1 << 16)
     freqs = np.fft.rfftfreq(1 << 16, d=1.0 / RATE)
     db = 20.0 * np.log10(np.abs(spectrum))
 
-    assert fragment["window_ms"] == pytest.approx(4.9167, abs=1e-3)
-    assert fragment["floor_source"] == "measured_reflection"
-    for hz, expected_db in ((1000.0, 2.2552), (5000.0, 0.8998)):
+    assert fragment["window_ms"] == pytest.approx(7.0, abs=1e-3)
+    assert fragment["floor_source"] == "search_span_bound"
+    for hz, expected_db in ((1000.0, 3.6097), (5000.0, 2.8721)):
         index = int(np.argmin(np.abs(freqs - hz)))
         assert db[index] == pytest.approx(expected_db, abs=5e-3)

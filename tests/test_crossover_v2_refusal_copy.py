@@ -14,7 +14,7 @@ import pytest
 
 import jasper
 from jasper.active_speaker.angle_capture import WALK_REFUSAL_REASONS
-from jasper.active_speaker import crossover_v2_flow as flow, measured_crossover_candidate, wizard_client
+from jasper.active_speaker import measured_crossover_candidate, wizard_client
 from jasper.active_speaker.commissioning_evidence_store import CommissioningEvidenceStoreErrorCode
 from jasper.active_speaker.crossover_v2 import (
     _prescription_common, corner_admissibility, evidence_packet, intervention, refusal_copy, take_reading,
@@ -24,73 +24,10 @@ from jasper.active_speaker.crossover_v2.room_views import incumbent_room
 from jasper.active_speaker.measurement_programs import DRIVER_NOT_OFFERED, LAYOUT_NOT_OFFERED, POSES_NAME_A_LAYOUT
 from jasper.audio_measurement import evidence_reasons
 from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS
-from jasper.cli import _refusal, audition, mic_calibration
-from jasper.cli import round as round_cli
+from jasper.cli import _refusal, mic_calibration
+from jasper.cli import tune_run
 from jasper.cli.round_views._common import refused_by_name
 from jasper.web.correction_runtime import refusal_envelope
-
-MOVED_NAMES: dict[str, tuple[str, ...]] = {
-    "refusal_copy": (
-        "NON_RETRIABLE_CODES",
-        "PhaseVerdict",
-        "REASON_AGC_BEHAVIORAL_FAIL",
-        "REASON_ANCHOR_AMBIGUOUS",
-        "REASON_APPLY_FAILED",
-        "REASON_CHANNEL_MAP_MISMATCH",
-        "REASON_CLIPPED",
-        "REASON_DELAY_EXCEEDS_SEARCH_WINDOW",
-        "REASON_DRIFT_BASELINES_DISAGREE",
-        "REASON_INTERNAL_ERROR",
-        "REASON_LOCATE_FAILED",
-        "REASON_NOISY_ROOM_LINEARITY",
-        "REASON_PILOT_LEVEL_COLLAPSE",
-        "REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID",
-        "REASON_PROGRAM_UNPLAYABLE",
-        "REASON_PROTECTION_NOT_SEPARABLE",
-        "REASON_PROTECTION_SWEEP_TOO_LOW",
-        "REASON_REGISTRY",
-        "REASON_SNR_FLOOR",
-        "REASON_USER_STOPPED",
-        "REASON_VOLUME_UNRESOLVED",
-        "ReasonSpec",
-        "RetryableReasonCopy",
-        "TEMPLATE_FIX_AND_RETRY",
-        "TEMPLATE_HARD_STOP",
-        "TEMPLATE_SESSION_RESTART",
-        "TEMPLATE_SILENT_AUTO_RETRY",
-        "TEMPLATE_VOLUME_RECOVERY",
-        "_retriable_reason",
-        "reason_message",
-    ),
-    "capture_dispatch": (
-        "_sweep_schedule_diag_fields",
-        "_sweep_schedule_ok",
-    ),
-}
-
-
-def test_the_flow_defines_none_of_the_moved_names_itself():
-    src = pathlib.Path(flow.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(src)
-    moved = {s for names in MOVED_NAMES.values() for s in names}
-
-    redefined: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if node.name in moved:
-                redefined.append(node.name)
-        elif isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id in moved:
-                    redefined.append(target.id)
-        elif isinstance(node, ast.AnnAssign):
-            if isinstance(node.target, ast.Name) and node.target.id in moved:
-                redefined.append(node.target.id)
-
-    assert redefined == [], (
-        "the flow re-declares names the crossover_v2 package owns: "
-        f"{sorted(redefined)}"
-    )
 
 
 @pytest.mark.parametrize("code", sorted(WALK_REFUSAL_REASONS | {
@@ -129,7 +66,7 @@ def test_the_web_envelope_carries_a_rows_own_action_and_never_its_templates(code
 
 
 def test_every_registry_row_offers_a_next_action_except_a_silent_auto_retry():
-    """``jasper-round`` prints a run's fault under any registry code, so a row with no action of its own
+    """``jts-tune`` prints a run's fault under any registry code, so a row with no action of its own
     needs its template's. A silent auto-retry retries by itself, and no CLI prints it."""
     assert {code for code, spec in refusal_copy.REASON_REGISTRY.items()
             if not spec.next_action and spec.template != refusal_copy.TEMPLATE_SILENT_AUTO_RETRY} == set()
@@ -213,16 +150,15 @@ _BASE_SET = {"set_id": "a", "base": True, "capture_basis": {}}
 
 #: Codes a gap or a refusal forwards through a variable: no raise site names them, so the scan below cannot see them.
 _FORWARDED_CODES = {
-    evidence_packet.NO_CANDIDATE_TAKES, evidence_packet.REPEAT_FLOOR_UNMEASURED,
-    evidence_packet.REPEAT_FLOOR_UNREADABLE, evidence_packet.REPEAT_FLOOR_UNUSABLE,
+    evidence_packet.NO_CANDIDATE_TAKES,
     offline_reads.FIELD_MALFORMED, offline_reads.SOURCE_UNREADABLE, intervention.NonFiniteTrimError.refusal_reason,
     # A run with no base set, and one with two.
     *(incumbent_room(None, {"sets": sets})[1] for sets in ([], [_BASE_SET, {**_BASE_SET, "set_id": "b"}])),
     # The evidence store's codes reach ``RoundViewsError`` as ``exc.code.value``, the bass descriptor's reach
-    # ``refuse`` as ``exc.reason``, and a pinned corner's two reach the topology refusal as ``reason``.
+    # ``refuse`` as ``exc.reason``, and a pinned corner's floor reaches the topology refusal as ``reason``.
     *(code.value for code in CommissioningEvidenceStoreErrorCode), *DYNAMIC_BASS_REFUSAL_REASONS,
-    corner_admissibility.FC_REJECT_BELOW_DECLARED_FLOOR, corner_admissibility.FC_REJECT_ABOVE_LOWER_DRIVER_BAND,
-    # ``jasper-round``'s three plan refusals carry their code as a class attribute, and its wizard client
+    corner_admissibility.FC_REJECT_BELOW_DECLARED_FLOOR,
+    # The three plan refusals carry their code as a class attribute, and the wizard client
     # answers with each ``REASON_*`` it names.
     LAYOUT_NOT_OFFERED, POSES_NAME_A_LAYOUT, DRIVER_NOT_OFFERED,
     *(value for name, value in vars(wizard_client).items() if name.startswith("REASON_")),
@@ -231,8 +167,8 @@ _FORWARDED_CODES = {
 }
 #: Each helper that names a code in a gap or a refusal: the position of the argument that carries it, and the keywords
 #: that do. ``refuse`` is what each judge's ``*PrescriptionRefused`` aliases raise, and ``_refuse`` what the candidate's
-#: field checks raise; ``failed`` and ``refused`` are every CLI's refusal record, and ``_wizard_failure`` is
-#: ``jasper-round``'s when the wizard named no code. An exception class needs no row here:
+#: field checks raise; ``failed`` and ``refused`` are every CLI's refusal record, and ``speaker_refused``
+#: (through ``jts-tune``'s ``_refused``) theirs for the speaker's refusal when the wizard named no code. An exception class needs no row here:
 #: :func:`_classes_a_cli_catches` finds it by its constructor.
 _CODE_ARGUMENTS: dict[Callable[..., object], tuple[int | None, tuple[str, ...]]] = {
     **dict.fromkeys((
@@ -240,7 +176,7 @@ _CODE_ARGUMENTS: dict[Callable[..., object], tuple[int | None, tuple[str, ...]]]
     ), (0, ())),
     refusal_copy.CrossoverV2Refused: (None, ("code",)),
     _refusal.failed: (1, ("reason", "code")), _refusal.refused: (0, ("reason", "code")),
-    round_cli._wizard_failure: (1, ()),
+    _refusal.speaker_refused: (1, ()), tune_run._refused: (1, ()),
 }
 
 
@@ -324,17 +260,14 @@ def test_every_code_a_gap_or_refusal_names_has_registry_copy_and_a_next_action()
     """Guards a recurrence: the scan behind #5928 found dozens of codes raised through the gap
     shape, the evidence exception, the prescription refusals, the round bank or a CLI's
     ``failed()`` and ``refused()`` with no registry row, so a reader got a code with neither
-    copy nor a next action. A code that reaches a gap or a refusal through a variable is listed
-    above. An exception class is found by its constructor when a ``jasper/cli`` module names it in
-    an ``except``; a class a CLI reaches only through a base class is not seen. Each code the scan
-    reads keeps an action of its own: a template's action is for a fault a run reports at run time."""
+    copy nor a next action."""
     raised = _codes_raised_by_name()
     assert {"gate_sweep_mixed_graphs", evidence_reasons.TAKE_CURVES_NOT_BANKED, "alignment_no_crossover_region",
-            "driver_filter_malformed", "prescription_polarity_invalid", "composition_base_required",
-            "already_banked", "baseline_config_validation_failed", "walk_refused", "not_root",
-            mic_calibration.REFUSE_NONE_REGISTERED, audition.NOT_RESTORED,
-            # Each class found by its constructor, and ``jasper-round``'s wizard fallbacks.
-            "audition_restore_failed", "authored_status_required", "candidate_malformed", "key_unset",
+            "driver_filter_malformed", "prescription_polarity_invalid",
+            "already_banked", "baseline_config_validation_failed", "not_root",
+            mic_calibration.REFUSE_NONE_REGISTERED,
+            # Each class found by its constructor, and the wizard client's fallbacks.
+            "authored_status_required", "candidate_malformed", "key_unset",
             "not_downloaded", "round_set_unknown", "run_refused",
             # The candidate's field checks: a literal, a module constant, and a gate.
             "delay_us_invalid", "room_correction_invalid", "tweeter_unprotected",

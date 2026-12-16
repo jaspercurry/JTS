@@ -4,16 +4,10 @@
 
 """Canonical structured-log emitter for JTS `event=` lines.
 
-This module renders the grep-friendly ``event=<domain>.<action> k=v`` shape,
-quotes logfmt field values, and escapes control characters onto one line. It
-also offers an opt-in JSON sink
-(``JASPER_LOG_JSON=1``) for machine consumers that would rather parse
-one object per line than logfmt.
-
-Stdlib-only, tiny, and built on the ``logging`` module the codebase
-already uses — ``log_event(logger, "domain.action", key=value)``
-emits through the caller's own logger so handler levels, the flight
-recorder, and journald routing all keep working unchanged.
+Renders the grep-friendly ``event=<domain>.<action> k=v`` shape, with an
+opt-in JSON sink (``JASPER_LOG_JSON=1``). Stdlib-only; it emits through the
+caller's own logger so handler levels, the flight recorder and journald
+routing keep working.
 """
 from __future__ import annotations
 
@@ -70,7 +64,7 @@ def json_mode_enabled(env: dict[str, str] | None = None) -> bool:
     Read per call (one dict lookup) rather than cached at import so a
     test — or an operator flipping the env for one daemon — gets the
     live value without import-order surprises. Mirrors the lazy read
-    in ``jasper.runtime.flight_recorder``. The set is the truthy half of
+    in ``jasper.platform.flight_recorder``. The set is the truthy half of
     ``jasper.platform.env_load.parse_bool_value``, spelled here to stay stdlib-only.
     """
     source = os.environ if env is None else env
@@ -173,7 +167,7 @@ def log_event(
     # `jasper_event` carries the event name as a record attribute. The
     # rendered message interpolates every field value, so it does not
     # identify the call site; handlers that group records by origin
-    # (jasper.runtime.flight_recorder) need the name separately.
+    # (jasper.platform.flight_recorder) need the name separately.
     extra = {"jasper_event": name}
     # Only thread exc_info when asked, so the common (non-exception)
     # path is exactly `logger.log(level, message)` — same LogRecord

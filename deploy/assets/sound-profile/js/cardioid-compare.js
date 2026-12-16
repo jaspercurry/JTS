@@ -14,6 +14,10 @@ const unavailableReasons = {
   cache_miss: 'not computed yet',
   level_error: 'the level could not be computed'
 };
+const basisLabels = {
+  cabinet_width_m: 'width', cabinet_height_m: 'height', cabinet_depth_m: 'depth',
+  toe_in_degrees: 'toe-in', sides: 'number of cardioid sides'
+};
 
 export function initCardioidCompare(nowPlaying) {
   if (!nowPlaying) return;
@@ -41,6 +45,7 @@ export function initCardioidCompare(nowPlaying) {
     if (card.hidden) { card.replaceChildren(); return; }
     const {state, tune, level_match: match, expires_in_s: expires} = block;
     const active = state === 'on' || state === 'off';
+    const stale = tune.rear_basis_stale;
     const date = tune.applied_at && new Date(tune.applied_at).toLocaleDateString('en-US', {
       month: 'short', day: 'numeric', timeZone: 'UTC'
     });
@@ -50,7 +55,7 @@ export function initCardioidCompare(nowPlaying) {
       onclick: () => select(value)
     }, label);
     const status = [];
-    if (state === 'off') status.push('Rear woofer muted.');
+    if (state === 'off') status.push('Rear muted.');
     if (match.status === 'matched') {
       const bankedDate = match.banked_at && new Date(match.banked_at).toLocaleDateString('en-US', {
         year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'
@@ -67,7 +72,9 @@ export function initCardioidCompare(nowPlaying) {
       h('div.segmented', {role: 'group', 'attr:aria-label': 'Cardioid'},
         button('on', 'On', 'segmented__btn'), button('off', 'Off', 'segmented__btn')),
       h('p.form-hint', {role: 'status'}, status.join(' ')),
-      h('p.form-hint', {}, 'The rear woofer also changes the bass in front of the speaker, so Off changes the bass tone too.'),
+      h('p.form-hint', {}, 'The rear also changes the bass in front, so Off changes the bass tone too.'),
+      ...(stale ? [h('p.banner.banner--info', {}, `The cabinet's declared ${stale.changed.map(c => basisLabels[c.field] || c.field).join(', ')} `
+        + 'changed since this rear tune was fitted. Ask your tuning agent to run fit rear again; no microphone is needed.')] : []),
       ...(active ? [button('normal', 'Done', 'btn btn--ghost')] : [])
     );
   }

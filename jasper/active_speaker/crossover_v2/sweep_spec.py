@@ -6,9 +6,8 @@
 
 A spec carries the session-spanning
 :class:`~jasper.playback_state.capture_protocol.CapturePlan` the wired walk
-follows. It is validated strictly and loudly at the boundary, and re-validated
-at session open before a tone can play. The plan shape itself is owned by
-:mod:`jasper.playback_state.capture_protocol`.
+follows (the plan shape is owned there). It is validated at the boundary and
+re-validated at session open before a tone can play.
 """
 from __future__ import annotations
 
@@ -27,17 +26,13 @@ from jasper.playback_state.capture_protocol import (
 @dataclass(frozen=True)
 class DefaultSetupCalibration:
     """A household's remembered measurement-mic calibration, as an OPTIONAL
-    hint — never binding.
+    hint, never binding.
 
     ``mode`` is how the ORIGINAL calibration was established (``"serial"`` or
-    ``"upload"``). There is no ``"none"``: a household record is only written
-    after a calibration successfully established, so the hint is either present
-    and actionable or absent entirely.
-
-    ``resolvable`` is a SEPARATE, freshly-checked flag from the fact that the
-    hint exists: ``calibration_id`` is re-resolved against the calibration store
-    at hint-build time and the flag is set only when THAT resolves cleanly,
-    rather than trusting the earlier resolve that built the other fields.
+    ``"upload"``); there is no ``"none"``, since a household record is only
+    written after a calibration established. ``resolvable`` is a freshly-checked
+    flag: ``calibration_id`` is re-resolved against the calibration store at
+    hint-build time and the flag is set only when THAT resolves cleanly.
     """
 
     mode: str
@@ -49,17 +44,13 @@ class DefaultSetupCalibration:
 
 # schema_version 1 is the pre-entries shape; 2 is additive (per-capture
 # heterogeneity). A plan's schema_version and its `entries` presence are kept in
-# strict lockstep by `_validate_capture_plan_entries`, so a reader never has to
-# re-derive one from the other.
+# strict lockstep by `_validate_capture_plan_entries`.
 CAPTURE_PLAN_SCHEMA_VERSIONS = (1, 2)
 CAPTURE_PLAN_ENTRIES_SCHEMA_VERSION = 2
-# Per-entry presentation copy is OPAQUE — the schema bounds its size and
-# value types, never its keys/vocabulary — but a size ceiling keeps a spec
-# from carrying an oversized payload.
+# Per-entry presentation copy is OPAQUE (the schema bounds its size and value
+# types, never its keys); a size ceiling keeps a spec from carrying an
+# oversized payload.
 MAX_CAPTURE_PLAN_ENTRY_SCREEN_BYTES = 4096
-
-
-# --- The spec -----------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -72,9 +63,6 @@ class CaptureSpec:
         """Strict, loud validation. Returns self so callers can chain."""
         _validate_capture_plan(self.capture_plan)
         return self
-
-
-# --- Validation helpers -------------------------------------------------------
 
 
 def _validate_capture_plan(capture_plan: CapturePlan) -> None:
@@ -104,8 +92,8 @@ def _validate_capture_plan_entries(capture_plan: CapturePlan) -> None:
     """Reciprocal contract: schema_version 2 <=> entries present.
 
     A plan that carries entries must cover every index ``0..capture_target-1``
-    exactly once — contiguous, unique — so the session runner can always resolve
-    "the entry for capture N" with no gaps.
+    exactly once, so the session runner can always resolve "the entry for
+    capture N".
     """
     entries = capture_plan.entries
     if entries is None:

@@ -1,15 +1,13 @@
 # Active Crossover Builder: product and architecture reference
 
-For a tuning session, `jasper-crossover-prescriber status` gives the reading
-order in its `reading_order` field. This document explains the crossover's
+For a tuning session, start with `jts-tune docs skill` (the tuning
+Skill, ADR-0463). This document explains the crossover's
 product boundary and measurement reasoning.
-[Measurement loop doctrine](measurement-loop-doctrine.md) owns authority;
-[tuning methodology](tuning-methodology.md) is optional science guidance.
 The [ADR index](adr/README.md) records stable scope, and command help owns the
 supported calls and inputs.
 
 The old commissioning capture host and summed-graph lane are retired
-([ADR-0197](adr/0197-the-commissioning-capture-stack-is-deleted.md),
+([ADR-0288](adr/0288-the-v1-commissioning-lane-is-deleted.md),
 [ADR-0230](adr/0230-the-summed-graph-commissioning-lane-is-deleted.md)). Their
 records and readers do not establish a current capture route. The wired
 crossover path replaces the phone relay
@@ -165,12 +163,10 @@ For a window of length T seconds, `1/T` is the nominal validity floor;
 numbers are not interchangeable. A capture's actual floor can exceed the
 nominal lower edge of a grading table.
 
-A detected reflection and a window capped at the search bound are different
-observations even if they produce the same window length. Keep `floor_source`,
-the early-feature ledger, and the pre/post-gate comparison visible. An early
-horn or baffle feature should not be assumed to be a room reflection. The
-historical P1a consult table and its tested detector parameters now live in
-[gating.py](../jasper/audio_measurement/gating.py); code owns those values.
+The window ends at the first bounce the declared rig geometry predicts, or at
+7 ms with no room declared; JTS does not search the impulse for a reflection.
+[gating.py](../jasper/audio_measurement/gating.py) owns those values. An early
+horn or baffle feature inside the window stays in the reading.
 
 Data below a gate's useful band cannot support a direct-sound flatness claim.
 That narrows the claim; it does not require an automatic near-field splice or
@@ -211,8 +207,7 @@ bounds, offset, and residuals. Missing coverage is not extrapolated silently.
 The result is magnitude evidence only. Do not synthesize usable inter-driver
 phase from the model, infer shared-clock timing, or call it an isolated natural
 driver response when the played electrical filters remain included. The
-[original research](research/2026-06-19-active-crossover-calibration/README.md)
-and sources below retain the scientific basis.
+sources below retain the scientific basis.
 
 ### Review, apply, and acoustic checks
 
@@ -238,7 +233,8 @@ analysis and candidate tools own their outputs outside the capture lifetime.
 
 Measurement access uses `TuningSession.measure` through
 [program_playback.py](../jasper/active_speaker/program_playback.py), with fresh
-program admission and verified WAV playback. The live transaction records
+program admission and playback: the rendered WAV is read once, checked against
+its recorded identity, admitted, and those same bytes are played. The live transaction records
 emission and cleanup observations.
 
 ### Slice 0: measurement-validity substrate
@@ -258,8 +254,8 @@ captured; a successful calculation is not proof of successful cleanup.
 
 ### Runtime surface
 
-Use the current command's status and returned artifact paths. The runbook's
-entry contract and generated menu describe the public route.
+Use the current command's status and returned artifact paths. The
+[tuning Skill](../jasper/skills/jts-tuning/SKILL.md) and `jts-tune --help` describe the public route.
 
 ### Structured events
 
@@ -277,8 +273,6 @@ the operator needs to take. A failed restore must not be presented as success.
 
 ## Research basis
 
-The internal research packet that motivated this design is
-[`docs/research/2026-06-19-active-crossover-calibration/`](research/2026-06-19-active-crossover-calibration/README.md).
 Primary technical references include Linkwitz's discussion of acoustic
 crossover behavior and polar response, AES work on noncoincident-driver phase
 and listening-window optimization, KLIPPEL transfer-function/directivity

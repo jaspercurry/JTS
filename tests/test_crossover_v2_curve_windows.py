@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 
 import numpy as np
@@ -30,8 +29,6 @@ from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
 from jasper.active_speaker.round_packet import _packet_takes
 from jasper.active_speaker.round_verdicts import common_measured_band
 from jasper.active_speaker.speaker_fit import design_clouds
-from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.cli.round_views.bass_alignment import _take_fits
 from tests.run_manifest_fixture import write_manifest
 from tests.test_crossover_v2_position_cycle import _bank, _record
 
@@ -116,18 +113,6 @@ def _directivity(takes: list[dict], role: str) -> str | None:
     return _by_floor(document["parameters"]["band_hz"][0])
 
 
-def _bass_take_window(order: tuple[str, ...], root: Path) -> str:
-    """The window ``bass-alignment --take`` reads of a bass take that banked
-    both windows: the take banked no band, so its refusal names the curve."""
-    take = {**_banked(order), "measurement_purpose": "bass"}
-    _bank(root, [take])
-    write_manifest(root, program="bass", groups=[{"set_id": "bass", "capture_basis": {"role": "summed"},
-                                                  "takes": [take]}])
-    with pytest.raises(EvidenceUnavailable) as refused:
-        _take_fits(root, argparse.Namespace(set="bass", take=take["take_id"], band_hz=[25.0, 300.0]))
-    return refused.value.detail["window"]
-
-
 _ROW = Measurement("p", "sess-1", "", PHASE_LATERAL, 0, 0, "", None, "", "", "bearing")
 
 #: Each changed reader, as the window it read from one take: room and rear
@@ -148,7 +133,6 @@ READERS = {
     "design_cloud": (_cloud_windows, "gated"),
     "directivity": (lambda order, root: _directivity([_banked(order, index=1), _banked(order, index=2)], "woofer"),
                     "gated"),
-    "bass_alignment_take": (_bass_take_window, "ungated"),
     "round_packet": (lambda order, root: "gated" if _packet_takes({
         "set_id": "s", "capture_basis": {"role": "woofer"}, "takes": [_banked(order)]})[0]["gate_window_ms"]
         else "ungated", "gated"),
@@ -200,11 +184,7 @@ MIXED_READERS = {
 @pytest.mark.parametrize("reader", MIXED_READERS)
 def test_each_role_is_read_through_the_window_its_reader_names(tmp_path, reader):
     """A take whose gate windowed the woofer but found no window for the
-    tweeter banks woofer [gated, ungated] and tweeter [ungated]. A reader of
-    the take's own window reads each role through that role's own; a speaker
-    reader names the gated window, so it reads no tweeter, and a pair of both
-    drivers finds none; the page draws every window each role banked, each
-    named by its window."""
+    tweeter banks woofer [gated, ungated] and tweeter [ungated]."""
     take = _banked(("gated", "ungated"), gate_missed=("tweeter",))
     read, expected = MIXED_READERS[reader]
 

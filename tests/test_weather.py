@@ -7,8 +7,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
-import jasper.service_state.weather as weather_module
-from jasper.service_state.weather import (
+import jasper.tools.weather_client as weather_module
+from jasper.tools.weather_client import (
     FORECAST_TTL_SECONDS,
     GEOCODE_CACHE_MAX,
     RAIN_PROBABILITY_THRESHOLD,
@@ -75,11 +75,7 @@ def _hourly_block(
     prob: int = 10,
 ) -> dict:
     """Build a parallel-arrays hourly block starting at <date>T<HH>:00,
-    `count` entries long, with predictable values for assertions.
-    `code` and `prob` are constant across the block by default, which
-    makes hourly-vs-daily aggregates internally consistent — pass an
-    explicit hourly dict to `_open_meteo_response` for tests that
-    need varying values across the day."""
+    `count` entries long, with predictable values for assertions."""
     times = [f"{date}T{(start_hour + i) % 24:02d}:00" for i in range(count)]
     return {
         "time": times,
@@ -259,8 +255,7 @@ def test_build_summary_daily_next_14d_caps_at_returned_length():
 def test_build_summary_today_reflects_remaining_hours_not_whole_day():
     """Open-Meteo's daily.precipitation_probability_max and weather_code
     aggregate over the WHOLE day, so morning rain that's already passed
-    keeps showing up in `today` all afternoon. Verify today's summary
-    reflects only the remaining hours from the current local time."""
+    keeps showing up in `today` all afternoon."""
     # Today has rain from 04:00–08:00 (70%, code 63), then clears.
     # Current time is 14:30 — rain is in the past.
     today_hours = {
@@ -438,37 +433,6 @@ def _mock_transport(handler) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
-async def test_get_weather_uses_default_location_when_empty():
-    captured_geocode_query = []
-    captured_forecast_query = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "geocoding-api" in str(request.url):
-            captured_geocode_query.append(request.url.params["name"])
-            return httpx.Response(200, json={
-                "results": [{
-                    "name": "Toronto", "admin1": "Ontario",
-                    "latitude": 43.7, "longitude": -79.4,
-                }],
-            })
-        captured_forecast_query.append(dict(request.url.params))
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=18.5, cur_code=2,
-            today_high=22, today_low=14, today_code=2, today_prob=10,
-        ))
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_location="Toronto", units="celsius", http=http)
-    try:
-        result = await weather.get_weather()  # no location given
-        assert "error" not in result
-        assert result["location"] == "Toronto, Ontario"
-        assert captured_geocode_query == ["Toronto"]
-        assert "latitude" in captured_forecast_query[0]
-    finally:
-        await http.aclose()
-
-
 async def test_get_weather_uses_default_coordinates_without_geocoding():
     geocode_calls = 0
     captured_forecast_query = []
@@ -486,21 +450,20 @@ async def test_get_weather_uses_default_coordinates_without_geocoding():
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
     weather = WeatherClient(
-        default_location="11232",
         units="fahrenheit",
-        default_lat=40.653,
-        default_lon=-74.007,
-        default_name="Sunset Park, Brooklyn",
+        default_lat=40.76,
+        default_lon=-73.99,
+        default_name="Midtown, Manhattan",
         http=http,
     )
     try:
         result = await weather.get_weather()
         assert "error" not in result
-        assert result["location"] == "Sunset Park, Brooklyn"
+        assert result["location"] == "Midtown, Manhattan"
         assert result["units"] == "°F"
         assert geocode_calls == 0
-        assert captured_forecast_query[0]["latitude"] == "40.653"
-        assert captured_forecast_query[0]["longitude"] == "-74.007"
+        assert captured_forecast_query[0]["latitude"] == "40.76"
+        assert captured_forecast_query[0]["longitude"] == "-73.99"
     finally:
         await http.aclose()
 
@@ -520,7 +483,9 @@ async def test_get_weather_explicit_location_overrides_default():
         ))
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_location="Toronto", http=http)
+    weather = WeatherClient(
+        default_lat=43.7, default_lon=-79.4, default_name="Toronto", http=http,
+    )
     try:
         result = await weather.get_weather(location="Paris")
         assert result["location"] == "Paris, France"
@@ -628,7 +593,7 @@ async def test_get_weather_parses_spoken_location_qualifiers(
         ))
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_location="Toronto", http=http)
+    weather = WeatherClient(http=http)
     try:
         result = await weather.get_weather(location=query)
         assert "error" not in result
@@ -665,11 +630,10 @@ async def test_get_weather_caches_geocode():
         ))
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_location="Toronto", http=http)
+    weather = WeatherClient(http=http)
     try:
-        await weather.get_weather()
-        await weather.get_weather()
-        await weather.get_weather()
+        for _ in range(3):
+            await weather.get_weather(location="Toronto")
         # First call geocodes; subsequent calls hit cache.
         assert geocode_calls == 1
     finally:
@@ -677,7 +641,7 @@ async def test_get_weather_caches_geocode():
 
 
 async def test_get_weather_no_default_no_arg_returns_error():
-    weather = WeatherClient(default_location="", http=httpx.AsyncClient())
+    weather = WeatherClient(http=httpx.AsyncClient())
     try:
         result = await weather.get_weather()
         assert "error" in result
@@ -688,7 +652,6 @@ async def test_get_weather_no_default_no_arg_returns_error():
 
 async def test_get_weather_no_default_error_includes_setup_url():
     weather = WeatherClient(
-        default_location="",
         http=httpx.AsyncClient(),
         setup_url="jts4.local/assistant/weather/",
     )
@@ -732,15 +695,15 @@ async def test_get_weather_retries_transient_forecast_timeout_once():
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
     weather = WeatherClient(
-        default_lat=40.653,
-        default_lon=-74.007,
-        default_name="Sunset Park, Brooklyn",
+        default_lat=40.76,
+        default_lon=-73.99,
+        default_name="Midtown, Manhattan",
         http=http,
     )
     try:
         result = await weather.get_weather()
         assert "error" not in result
-        assert result["location"] == "Sunset Park, Brooklyn"
+        assert result["location"] == "Midtown, Manhattan"
         assert forecast_calls == 2
     finally:
         await http.aclose()
@@ -755,7 +718,7 @@ async def test_get_weather_timeout_error_includes_class_and_spoken_error():
         raise httpx.ReadTimeout("")
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_lat=40.653, default_lon=-74.007, http=http)
+    weather = WeatherClient(default_lat=40.76, default_lon=-73.99, http=http)
     try:
         result = await weather.get_weather()
         assert result["error"] == "weather lookup failed: ReadTimeout"
@@ -770,7 +733,7 @@ async def test_get_weather_bad_json_returns_spoken_error(caplog):
         return httpx.Response(200, content=b"not json")
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_lat=40.653, default_lon=-74.007, http=http)
+    weather = WeatherClient(default_lat=40.76, default_lon=-73.99, http=http)
     try:
         caplog.set_level("WARNING", logger="jasper.weather")
         result = await weather.get_weather()
@@ -785,24 +748,14 @@ def test_wmo_descriptions_complete():
     """Sanity check: the codes that appear in RAINY_CODES are all in
     WMO_DESCRIPTIONS (otherwise will_rain would say yes but the model
     would describe the condition as 'unknown')."""
-    from jasper.service_state.weather import RAINY_CODES
+    from jasper.tools.weather_client import RAINY_CODES
     for code in RAINY_CODES:
         assert code in WMO_DESCRIPTIONS, f"code {code} missing from descriptions"
 
 
 def test_get_weather_tool_routes_rain_timing_to_next_rain_window():
     """Regression for the bug where the model would answer 'when will
-    it rain' with only the start time. PR #182 added the precomputed
-    next_rain_window field + tool docstring guidance, but missed
-    updating SYSTEM_INSTRUCTION's get_weather block, which still only
-    mentioned precipitation_probability + will_rain. The model
-    followed the system instruction and skipped the end time.
-
-    Post-Path-B (2026-05-23): the system
-    instruction holds only cross-tool meta-rules. Per-tool conditional
-    rules (including the rain-timing routing for get_weather) live in
-    the tool's model-facing description. This test pins the guidance so
-    the regression can't slip back in."""
+    it rain' with only the start time."""
     import re
     from jasper.tools.weather import make_weather_tools
 
@@ -902,8 +855,8 @@ async def test_forecast_cache_serves_second_call_within_ttl(monkeypatch):
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
     weather = WeatherClient(
-        default_lat=40.653, default_lon=-74.007,
-        default_name="Sunset Park, Brooklyn", http=http,
+        default_lat=40.76, default_lon=-73.99,
+        default_name="Midtown, Manhattan", http=http,
     )
     try:
         first = await weather.get_weather()
@@ -934,8 +887,8 @@ async def test_forecast_cache_refetches_after_ttl(monkeypatch):
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
     weather = WeatherClient(
-        default_lat=40.653, default_lon=-74.007,
-        default_name="Sunset Park, Brooklyn", http=http,
+        default_lat=40.76, default_lon=-73.99,
+        default_name="Midtown, Manhattan", http=http,
     )
     try:
         await weather.get_weather()

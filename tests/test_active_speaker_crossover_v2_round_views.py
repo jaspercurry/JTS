@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +26,9 @@ from jasper.active_speaker.crossover_v2.round_views import (
 from jasper.active_speaker.crossover_v2.gate_sweep import REFUSE_SINGLE_POSE
 from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CAPTURE_UNREADABLE, REFUSE_NO_CAPTURES
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
-from jasper.active_speaker.repeat_floor import derive_repeat_floor
-from jasper.active_speaker.round_packet import store_banked_evidence
+from jasper.cli import tune
 
-from tests.crossover_v2_banked_round import bank_measure_round
+from tests.crossover_v2_banked_round import bank_measure_round, store_banked_evidence
 from tests.crossover_v2_fixtures import CAPTURE_RECORDS, bank_capture_round
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
 # The gate sweep's own pose IRs, reused rather than copied, so a deconvolved
@@ -44,7 +44,7 @@ GRID = np.geomspace(280.0, 16000.0, 90)
 
 
 def _make_round_dir(tmp_path: Path, name: str, *, take: bool = False) -> Path:
-    """One banked round directory, in the tree ``bank-crossover-round.sh``
+    """One banked round directory, in the tree ``round_bank.bank_round``
     produces: ``<round-dir>/bundle/<session>/evidence/v1/artifacts/crossover_v2/<capture>/``.
     ``take`` banks one design-axis take with its summed curve."""
     round_dir = tmp_path / name
@@ -85,13 +85,7 @@ def _make_round_dir(tmp_path: Path, name: str, *, take: bool = False) -> Path:
 def test_a_round_loads_from_its_banked_tree_or_from_the_live_bundle(
     tmp_path, live
 ):
-    """The SAME round, read the two ways it can be pointed at (#3498, #2882).
-
-    A banked tree is the live bundle one level deeper plus three frozen
-    siblings, so both readings must produce the same views — and the one thing
-    that cannot be re-derived from the paths, which of the two shapes was
-    found, is disclosed rather than inferred.
-    """
+    """The SAME round, read the two ways it can be pointed at (#3498, #2882)."""
     round_dir = _make_round_dir(tmp_path, "r1")
     session_dir = round_dir / "bundle" / "sess1"
 
@@ -100,32 +94,6 @@ def test_a_round_loads_from_its_banked_tree_or_from_the_live_bundle(
     assert loaded.inputs.banked is not live
     assert loaded.inputs.session_dir == session_dir
     assert loaded.session_dir == session_dir
-
-
-def test_a_live_bundle_takes_the_flow_state_only_when_it_names_that_session(
-    tmp_path, monkeypatch
-):
-    """One flow state on the speaker, a dozen retained session directories.
-
-    Every live bundle resolves to the SAME state file, so an older retained
-    session handed the current one would be graded on another round's verify
-    curve, verdicts and ordinal — wrong numbers rather than missing ones. The
-    two ids are compared in the namespace they share: the state's own
-    ``session_id`` against the capture directory the bundle filed its round
-    artifacts under.
-    """
-    mine = _make_round_dir(tmp_path, "r1") / "bundle" / "sess1"
-    other = _make_round_dir(tmp_path, "r2") / "bundle" / "sess1"
-    capture = other / "evidence/v1/artifacts/crossover_v2"
-    (capture / "cap1").rename(capture / "cap2")
-    state = tmp_path / "flow-state.json"
-    state.write_text(json.dumps({"session_id": "cap2"}))
-    monkeypatch.setattr(round_inputs_mod, "STATE_DEFAULT_PATH", state)
-
-    assert round_inputs_mod.round_inputs(other).state_path == state
-    stale = round_inputs_mod.round_inputs(mine)
-    assert stale.state_path is None
-    assert stale.state_reason == round_inputs_mod.STATE_SESSION_UNKNOWN
 
 
 def test_a_directory_of_neither_shape_refuses(tmp_path):
@@ -144,33 +112,15 @@ def test_load_banked_round_refuses_multiple_bundle_sessions(tmp_path):
         load_banked_round(round_dir)
 
 
-def test_load_banked_round_reads_a_repeat_floor_banked_beside_it(tmp_path):
-    """The side file reaches the packet the bank builds exactly as
-    applied-profile.json does: present, the accuracy budget's repeat-floor
-    component is available."""
-    round_dir = _make_round_dir(tmp_path, "r1")
-    component = "in_capture_repeat_floor"
-    absent = load_banked_round(round_dir)
-    assert absent.packet["accuracy_budget"]["components"][component]["status"] == "unavailable"
-
-    # The record the REAL deriver banks from two repeats, never a hand-typed one.
-    floor = derive_repeat_floor(samples={"residual_db": [0.0, 0.2]}, rounds=[{}, {}])
-    (round_dir / "repeat-floor.json").write_text(json.dumps({**floor, "aggregate_metric": "residual_db"}))
-    store_banked_evidence(round_dir)
-    present = load_banked_round(round_dir)
-    assert present.packet["accuracy_budget"]["components"][component]["status"] == "available"
-
-
 # --------------------------------------------------------------------------- #
-# CLI wiring — jasper-round-views
+# CLI wiring — jts-tune view
 # --------------------------------------------------------------------------- #
 
 
 def test_cli_frequency_writes_the_shared_web_contract(tmp_path):
-    from jasper.cli.round_views import main
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
-    rc = main(["frequency", str(round_dir)])
+    rc = tune.main(["view", "frequency", "--round", str(round_dir)])
 
     assert rc == 0
     payload = json.loads((round_dir / "frequency_view.json").read_text())
@@ -179,7 +129,6 @@ def test_cli_frequency_writes_the_shared_web_contract(tmp_path):
 
 
 def test_cli_frequency_accepts_a_standalone_analysis_document(tmp_path):
-    from jasper.cli.round_views import main
 
     source = tmp_path / "analysis.json"
     source.write_text(json.dumps({
@@ -191,7 +140,7 @@ def test_cli_frequency_accepts_a_standalone_analysis_document(tmp_path):
         },
     }))
 
-    assert main(["frequency", str(source)]) == 0
+    assert tune.main(["view", "frequency", "--round", str(source)]) == 0
     payload = json.loads((tmp_path / "frequency_view.json").read_text())
     assert payload["runs"][0]["id"] == "analysis"
     assert payload["runs"][0]["series"][0]["kind"] == "analysis"
@@ -203,14 +152,14 @@ def test_cli_frequency_rejects_a_json_document_without_curves(tmp_path, capsys):
     source = tmp_path / "notes.json"
     source.write_text(json.dumps({"notes": "not a measurement"}))
 
-    assert cli.main(["frequency", str(source)]) == cli.EXIT_UNREADABLE
+    assert tune.main(["view", "frequency", "--round", str(source)]) == cli.EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
 
 
 def test_cli_reports_the_unreadable_exit_on_an_unreadable_round(tmp_path, capsys):
     from jasper.cli import round_views as cli
 
-    rc = cli.main(["catalog", str(tmp_path / "nope")])
+    rc = tune.main(["view", "--round", str(tmp_path / "nope")])
     assert rc == cli.EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
 
@@ -223,8 +172,8 @@ def test_cli_reports_the_write_exit_when_the_view_cannot_be_written(tmp_path, ca
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
 
-    rc = cli.main([
-        "frequency", str(round_dir), "--out", str(tmp_path / "no-such-dir" / "o.json"),
+    rc = tune.main(["view", 
+        "frequency", "--round", str(round_dir), "--out", str(tmp_path / "no-such-dir" / "o.json"),
     ])
 
     assert rc == cli.EXIT_WRITE_FAILED
@@ -234,13 +183,7 @@ def test_cli_reports_the_write_exit_when_the_view_cannot_be_written(tmp_path, ca
 def test_a_payload_the_strict_writer_rejects_is_not_a_filesystem_problem(
     tmp_path, capsys, monkeypatch
 ):
-    """The WRITE stage claims ``OSError`` and nothing else.
-
-    The strict writer also rejects a payload carrying ``NaN``, and that is the
-    run's doing, not the filesystem's. Sending that operator to check
-    permissions sends them to the wrong place, so it falls to the refusal arm
-    instead.
-    """
+    """The WRITE stage claims ``OSError`` and nothing else."""
     from jasper.cli import round_views as cli
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
@@ -250,7 +193,7 @@ def test_a_payload_the_strict_writer_rejects_is_not_a_filesystem_problem(
 
     monkeypatch.setattr(cli._common, "write_report", _strict)
 
-    rc = cli.main(["frequency", str(round_dir)])
+    rc = tune.main(["view", "frequency", "--round", str(round_dir)])
 
     assert rc == cli.EXIT_REFUSED
     assert json.loads(capsys.readouterr().out)["status"] == "refused"
@@ -259,15 +202,7 @@ def test_a_payload_the_strict_writer_rejects_is_not_a_filesystem_problem(
 def test_where_a_view_pointed_at_a_session_bundle_files_its_artifact(
     tmp_path, monkeypatch
 ):
-    """Two bundles, two homes, and neither is inside the bundle itself.
-
-    A bundle a round was banked AROUND files beside that round: the
-    bundle-taking verbs can only be pointed at the bundle, and filing beside
-    the caller would leave every artifact where ``catalog`` never looks. A
-    bundle no round holds is the daemon's own directory, and defaulting inside
-    it made the ordinary invocation — grade the round I just ran — depend on
-    writing into the web host's tree (#3498).
-    """
+    """Two bundles, two homes, and neither is inside the bundle itself."""
     round_dir = _make_round_dir(tmp_path, "r1")
     banked_bundle = round_dir / "bundle" / "sess1"
     # The on-speaker shape: /var/lib/jasper/active_speaker/sessions/<id>.
@@ -305,7 +240,7 @@ def test_a_view_answers_on_stdout_and_leaves_the_curves_in_its_artifact(tmp_path
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
 
-    assert cli.main(["frequency", str(round_dir)]) == cli.EXIT_OK
+    assert tune.main(["view", "frequency", "--round", str(round_dir)]) == cli.EXIT_OK
 
     answer = json.loads(capsys.readouterr().out)
     assert answer["view"] == "frequency"
@@ -387,7 +322,7 @@ def test_cli_gate_sweep_writes_its_report_beside_the_round(gate_sweep_round, set
     expected = {**sweep_round(gate_sweep_round, rungs_ms=[5, 20], take_ids=ids),
                 "schema": cli.ARTIFACT_BY_VIEW["sweep --scope round"].schema}
     flags = ["--set", set_id] if set_id else []
-    rc = cli.main(["sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20", *flags])
+    rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20", *flags])
     assert rc == cli.EXIT_OK
     path = gate_sweep_round / (f"gate_sweep-{set_id}.json" if set_id else "gate_sweep.json")
     assert path.read_bytes() == (render_report(expected) + "\n").encode()
@@ -400,8 +335,8 @@ def test_cli_gate_sweep_out_puts_the_report_where_it_is_told(
     from jasper.cli import round_views as cli
 
     elsewhere = tmp_path / "sweep.json"
-    rc = cli.main(
-        ["sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20",
+    rc = tune.main(
+        ["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20",
          "--out", str(elsewhere)]
     )
 
@@ -415,8 +350,8 @@ def test_cli_gate_sweep_out_puts_the_report_where_it_is_told(
 def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
     from jasper.cli import round_views as cli
 
-    rc = cli.main(
-        ["sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20",
+    rc = tune.main(
+        ["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20",
          "--at-hz", "800"]
     )
 
@@ -428,17 +363,26 @@ def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
     assert feature["requested_hz"] == 800.0
 
 
-def test_cli_gate_sweep_refusal_names_the_missing_input(tmp_path, capsys):
-    """The ladder's own refusal reaches the operator under ITS reason, not the
-    stage bucket: which input was missing is the answer."""
+@pytest.mark.parametrize("view, argv", [("sweep", []), ("sweep", ["--scope", "round"]), ("sweep", ["--scope", "take"]),
+                                        ("sweep", ["--scope", "take", "--take", "t"]), ("impulse", []),
+                                        ("group-delay", []), ("decay", []), ("compare", []),
+                                        ("compare", ["--b-round", "<captured>"]),
+                                        ("compare", ["--b-round", "<captured>", "--a-take", "x"])])
+def test_a_view_of_a_round_with_no_capture_refuses_that_first_and_leads_to_its_facts(tmp_path, capsys, view, argv):
+    """A round with no capture to read refuses that first, before any scope, set or take is asked for, under ITS
+    reason, and leads to the round's facts, which read its takes' curves."""
     from jasper.cli import round_views as cli
 
     root = bank_measure_round(tmp_path)
-    assert cli.main(["sweep", "--scope", "round", str(root)]) == cli.EXIT_REFUSED
+    captured = bank_capture_round(tmp_path / "b", [_pose_ir(0, late_copy_ms=8.0)]) if "<captured>" in argv else None
+    argv = [str(captured) if one == "<captured>" else one for one in argv]
+    assert tune.main(["view", view, "--round", str(root), *argv]) == cli.EXIT_REFUSED
 
     payload = json.loads(capsys.readouterr().out)
-    assert payload["status"] == "refused"
-    assert payload["reason"] == REFUSE_NO_CAPTURES
+    assert (payload["status"], payload["code"]) == ("refused", REFUSE_NO_CAPTURES)
+    # Two rounds named: the facts of which one is not said, so the refusal keeps its own next call.
+    if captured is None:
+        assert [shlex.split(one["call"])[2:] for one in payload["next"]] == [["facts", "--round", root.name]]
 
 
 @pytest.mark.parametrize("bad", [1, 2])
@@ -455,7 +399,7 @@ def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys,
         {"capture_id": record.stem, "sidecar": record.name, "reason": REFUSE_CAPTURE_UNREADABLE}
         for record in records
     ]
-    rc = cli.main(["sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20"])
+    rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20"])
 
     payload = json.loads(capsys.readouterr().out)
     if bad == 1:
@@ -465,21 +409,9 @@ def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys,
         assert json.loads(artifact.read_text())["omitted"] == omitted
     else:
         assert rc == cli.EXIT_REFUSED
-        assert payload["reason"] == REFUSE_SINGLE_POSE
-        assert json.loads(payload["detail"])["omitted"] == omitted
-
-
-@pytest.mark.parametrize(
-    ("evidence", "published"),
-    [({"b": 2, "a": 1}, '{"a": 1, "b": 2}'), ("a sentence", "a sentence")],
-)
-def test_a_named_refusal_publishes_the_evidence_it_was_given(evidence, published, capsys):
-    """Fields publish as sorted JSON; a refusal carrying only its own sentence
-    publishes that sentence, never a JSON-quoted string of it."""
-    from jasper.cli import round_views as cli
-
-    assert cli.refused_by_name("a_slug", evidence) == cli.EXIT_REFUSED
-    assert json.loads(capsys.readouterr().out)["detail"] == published
+        assert payload["code"] == REFUSE_SINGLE_POSE
+        assert [shlex.split(one["call"])[2:] for one in payload["next"]] == [["facts", "--round", gate_sweep_round.name]]
+        assert payload["evidence"]["omitted"] == omitted
 
 
 @pytest.mark.parametrize(
@@ -490,7 +422,7 @@ def test_cli_gate_sweep_an_unusable_request_is_the_unreadable_exit(
     gate_sweep_round, capsys, argv
 ):
     from jasper.cli import round_views as cli
-    rc = cli.main(["sweep", "--scope", "round", str(gate_sweep_round), *argv])
+    rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), *argv])
 
     assert rc == cli.EXIT_UNREADABLE
     assert not (
@@ -498,7 +430,7 @@ def test_cli_gate_sweep_an_unusable_request_is_the_unreadable_exit(
     ).exists()
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "unreadable"
-    assert payload["reason"] == cli.REASON_UNREADABLE
+    assert payload["code"] == cli.REASON_UNREADABLE
 
 
 def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, capsys):
@@ -508,15 +440,15 @@ def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, ca
     blocker = gate_sweep_round / "not-a-dir"
     blocker.write_text("")
 
-    rc = cli.main(
-        ["sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20",
+    rc = tune.main(
+        ["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20",
          "--out", str(blocker / "x.json")]
     )
 
     assert rc == cli.EXIT_WRITE_FAILED
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "unwritable"
-    assert payload["reason"] == cli.REASON_UNWRITABLE
+    assert payload["code"] == cli.REASON_UNWRITABLE
 
 
 # --------------------------------------------------------------------------- #
@@ -527,17 +459,13 @@ def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, ca
 def test_cli_candidates_publishes_the_ladders_named_refusal(tmp_path, capsys):
     """The engine raises BY NAME and this verb publishes that name, not the
     stage bucket a caught ``Exception`` would fall into.
-
-    The numbers, and what the refusal carries, are pinned on
-    ``candidate_ladder`` itself; the success shape is pinned once for every
-    view by ``tests/test_cli_exit_vocabulary.py``'s roster.
     """
     from jasper.cli import round_views as cli
 
-    assert cli.main(
-        ["candidates", str(bank_measure_round(tmp_path))]
+    assert tune.main(
+        ["view", "candidates", "--round", str(bank_measure_round(tmp_path))]
     ) == cli.EXIT_REFUSED
 
     record = json.loads(capsys.readouterr().out)
     assert record["status"] == "refused"
-    assert record["reason"] == REFUSE_NO_LADDER
+    assert record["code"] == REFUSE_NO_LADDER

@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The S16 earcon bake stays stable; the S32 bake preserves sub-S16 detail."""
-
 from __future__ import annotations
 
 import hashlib
@@ -11,7 +9,7 @@ import hashlib
 import numpy as np
 import pytest
 
-from jasper.runtime_config.assistant_loudness import SPINE_SCALE, measure_pcm_24k_mono
+from jasper.voice.assistant_loudness import SPINE_SCALE, measure_pcm_24k_mono
 from jasper.voice.earcons import (
     generate_listening_chirp,
     generate_mute_click,
@@ -142,12 +140,7 @@ def test_the_synthetic_profile_carries_the_width_through_to_the_measurement():
 
 
 def test_measuring_a_wide_buffer_as_narrow_is_visibly_wrong():
-    """The `wide=` flag is load-bearing, not cosmetic.
-
-    Reading S32 bytes as S16 does not merely rescale — it reinterprets each
-    sample as two — so the guard is that the mis-read answer is far off, which
-    is what makes forgetting the flag a loud failure rather than a quiet one.
-    """
+    """The `wide=` flag is load-bearing, not cosmetic."""
     wide = generate_listening_chirp(going_on=True, wide=True)
     correct = measure_pcm_24k_mono(wide, wide=True)
     misread = measure_pcm_24k_mono(wide)

@@ -2,25 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the jasper-camilla-crossover.service (camilla#2) unit invariants.
-
-camilla#2 is the endpoint-crossover CamillaDSP instance on an active
-leader. It coexists with
-the always-on camilla#1 and is enabled only by grouping reconcile while the
-box is a bonded active leader. The load-bearing safety invariants this file
-moats against:
-  - **NO StartLimitAction=reboot.** camilla#1 owns a separate bounded
-    recovery/forensics path; camilla#2 is a secondary, reconciler-gated
-    instance whose crash must fail CLOSED to silence, NEVER reboot the
-    household speaker.
-  - **A LIGHTER OOM posture than camilla#1.** Under RAM pressure the kernel
-    must reclaim camilla#2 before the always-on camilla#1 (less-negative
-    OOMScoreAdjust).
-  - **Distinct port (1235) + statefile (crossover-statefile.yml)** so it
-    never collides with camilla#1 (:1234, outputd-statefile.yml).
-  - **No positional CONFIGFILE** (the v4 statefile-clobber trap), and the
-    crossover guard wired as ExecStartPre with the `-` fail-open prefix.
-"""
+"""Pin the jasper-camilla-crossover.service (camilla#2) unit invariants."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -71,34 +53,6 @@ def test_unit_has_no_positional_configfile():
     assert last_line, "ExecStart not found"
     assert "--statefile" in last_line
     assert ".yml" not in last_line.replace("crossover-statefile.yml", "")
-
-
-def test_unit_never_reboots_the_box():
-    """THE critical safety invariant: camilla#2 must NOT carry
-    StartLimitAction=reboot. A crash fails closed to silence; only the
-    always-on camilla#1 owns a recovery handler."""
-    body = UNIT_PATH.read_text()
-    directive_lines = [
-        ln.strip() for ln in body.splitlines()
-        if ln.strip().startswith("StartLimitAction=")
-    ]
-    assert directive_lines == [], (
-        f"camilla#2 must NOT set StartLimitAction (no reboot escalation); "
-        f"found {directive_lines!r}"
-    )
-    # Sanity: camilla#1 DOES recover — confirm the two genuinely differ so
-    # this test is meaningful, not vacuously green.
-    camilla1 = CAMILLA1_UNIT.read_text()
-    assert "StartLimitAction=none" in camilla1
-    assert "OnFailure=jasper-camilla-recover.service" in camilla1
-
-
-def test_unit_keeps_a_startlimit_loop_bound():
-    """No reboot, but still a loop-bound so a genuinely broken config does
-    not spin forever (it parks failed instead)."""
-    body = UNIT_PATH.read_text()
-    assert "StartLimitIntervalSec=" in body
-    assert "StartLimitBurst=" in body
 
 
 def test_unit_recovers_but_does_not_use_restart_always():

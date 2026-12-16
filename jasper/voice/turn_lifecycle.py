@@ -4,17 +4,8 @@
 
 """jasper-voice's turn: how one opens, what is open, and how it ends.
 
-Owns the in-flight turn — the provider turn object, the wake/session
-state, the usage session id, the background response tasks — and the
-whole teardown: cancel the background work, record the outcome to usage
-and wake telemetry, release the provider session off the closure path,
-journal a no-answer turn and cue it.
-
-`WakeLoop` builds one at construction time, writes the owned attributes
-directly when the loop causes the change, and reads them for
-`session_status`. The loop-side reads it needs are injected as
-late-bound callables so a test rebinding `WakeLoop._play_cue` still
-intercepts the teardown cue.
+Loop-side reads are injected as late-bound callables, so a test that rebinds
+``WakeLoop._play_cue`` still intercepts the teardown cue.
 """
 
 from __future__ import annotations
@@ -29,7 +20,7 @@ from typing import NoReturn
 
 from jasper.platform.log_event import log_event
 
-from jasper.service_state.usage import SpendCap, UsageStore
+from jasper.voice.usage import SpendCap, UsageStore
 from ._tasks import (
     await_cleanup_owned, cancel_tracked_tasks, capture_cleanup_error, run_cleanup_phases,
 )
@@ -55,7 +46,7 @@ from .turn_playback import (
 from .turn_timeline import TurnTimeline
 from .wake_telemetry import WakeTelemetry
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 NO_ANSWER_CUE_SUPPRESSED_REASONS = frozenset({
     "mic_muted",
@@ -487,11 +478,9 @@ class TurnLifecycle:
     async def finish_response(self, reason: str) -> None:
         if self.ending or self.turn is None:
             return
-        if reason == "spend_cap_reached":
-            await self.end(reason)
-            await self._play_cue(reason)
-            return
         await self.end(reason)
+        if reason == "spend_cap_reached":
+            await self._play_cue(reason)
 
     def endpointer_label(self) -> str:
         """Which mechanism closes the current turn's user input.
@@ -649,9 +638,7 @@ class TurnLifecycle:
             await self._telemetry.record_session_vad(
                 session_vad_eid,
                 max_silero_aec=self.input.max_silero_aec or None,
-                max_silero_raw=self.input.max_silero_raw or None,
                 silero_aec_armed_at_ms=self.input.silero_aec_armed_at_ms,
-                silero_raw_armed_at_ms=self.input.silero_raw_armed_at_ms,
                 endpointer=self.corpus_endpointer_label(
                     user_speech_seen=self.input.speech_seen,
                 ),

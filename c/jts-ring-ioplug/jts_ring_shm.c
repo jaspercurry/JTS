@@ -731,11 +731,10 @@ static void reader_take_mapping(jts_ring_reader_t *out, ring_mapping_t *mapping)
 // -EBUSY), and -2 when the lock file itself could not be opened.
 //
 // WHY A LOCK AND NOT JUST THE HEARTBEAT. `writer_heartbeat_ns` is stamped on
-// PUBLISH paths only, so a writer that holds its PCM open but stops writing —
-// a PAUSED renderer, which is the single most ordinary state a music source is
-// in — goes heartbeat-stale after JTS_RING_WRITER_LIVENESS_TIMEOUT_NS and its
-// ring becomes takeable while it still owns the device. Then an `aplay -D`
-// probe (or a second renderer) would attach, bump the epoch, and interleave
+// PUBLISH paths only, so a writer that holds its PCM open but stops writing (a
+// PAUSED writer) goes heartbeat-stale after JTS_RING_WRITER_LIVENESS_TIMEOUT_NS
+// and its ring becomes takeable while it still owns the device. Then an
+// `aplay -D` probe (or a second writer) would attach, bump the epoch, and interleave
 // slots into a stream the paused writer resumes into. A callback-driven
 // heartbeat does not fix that either: ALSA stops calling `pointer` on a stream
 // nobody is writing, which is exactly the state at issue.
@@ -774,7 +773,7 @@ static int acquire_writer_lock(const char *path) {
     // exactly as acquire_open_lock does. This matters more here than there: an
     // out-of-unit first creator (the doctor's sudo aplay probe, an operator
     // shell) carries no UMask=0007, so without this the lock file lands 0640
-    // under a different uid, the renderer takes EACCES forever after, and the
+    // under a different uid, the writer takes EACCES forever after, and the
     // -2 fail-open below becomes PERMANENT for that lane — the sticky bit stops
     // it deleting the file, so only a reboot clears it. A non-owner peer may see
     // EPERM on an already-correct file; that is not a failure.
@@ -786,7 +785,7 @@ static int acquire_writer_lock(const char *path) {
     }
     // BOUNDED WAIT, not fail-fast. Two different situations reach this lock and
     // they want opposite answers:
-    //   - a LIVE incumbent (the renderer holding its ring while it plays) must
+    //   - a LIVE incumbent (the writer holding its ring while it plays) must
     //     REFUSE a competing opener — that is the whole C-S2 exclusivity
     //     property, and it is what the doctor's `aplay -D` probe must hit;
     //   - TRANSIENT concurrent openers (two processes racing through
@@ -805,7 +804,7 @@ static int acquire_writer_lock(const char *path) {
     //
     // The transient case resolves inside the window because hold durations here
     // are binary, not a spectrum: a create-or-attach race holds the lock for a
-    // few syscalls, and a playing renderer holds it for the life of the stream.
+    // few syscalls, and a playing writer holds it for the life of the stream.
     // Nothing in between exists, which is what makes one threshold separate
     // them cleanly.
     //
@@ -882,7 +881,7 @@ static void release_writer_lock(int *lock_fd) {
 // True iff a live FOREIGN writer already owns the ring (the SPSC guard's writer
 // half). Exact mirror of foreign_reader_is_live below: pid stamped, pid != ours,
 // heartbeat fresh. A dead/stale foreign writer (pid set but heartbeat older than
-// the window — a crashed renderer, or a ring left behind by a previous boot) does
+// the window — a crashed writer, or a ring left behind by a previous boot) does
 // NOT block us.
 //
 // The `pid == ours` exemption below is now DEFENSIVE ONLY, not the load-bearing
@@ -927,14 +926,13 @@ int jts_ring_writer_open(const char *path, const jts_ring_geometry_t *expected,
     // ring. Done AFTER the mmap but BEFORE any stamp, so a rejected open leaves
     // writer_epoch / writer_pid / write_seq exactly as the incumbent left them.
     //
-    // WHY THIS EXISTS AT ALL, given the reader half shipped alone. Until U3 / P6
-    // every ring writer was a single controlled daemon (jasper-fanin on Ring A,
-    // one CamillaDSP on Ring B), so a second writer was unreachable and the
-    // asymmetry was harmless. A RENDERER-ingress ring is different in kind: its
+    // WHY THIS EXISTS. Program rings have one controlled writer (jasper-fanin
+    // on Ring A, one CamillaDSP on Ring B), so a second writer is unreachable
+    // there. A RENDERER-ingress ring is different in kind: its
     // writer is a renderer whose device name is public, resolvable by every user
     // on the box, and DELIBERATELY probed — jasper-doctor's
     // `check_renderer_device_resolvable` runs `aplay -D <device>` as the renderer
-    // user on every install (the PR #214 class), and an operator debugging a lane
+    // user on every install, and an operator debugging a lane
     // will do the same by hand. On an snd-aloop lane that second open returns
     // EBUSY and the doctor accepts it as proof the incumbent owns the lane. With
     // no guard here the ring's second open would SUCCEED, and two writers
@@ -977,7 +975,7 @@ int jts_ring_writer_open(const char *path, const jts_ring_geometry_t *expected,
         // is the reachable shape). We proceed on the secondary heartbeat guard
         // alone, which means this ring has silently lost fd-scoped exclusivity:
         // a second writer can now attach beside a PAUSED incumbent. That is a
-        // deliberate choice — refusing here would take a renderer down over a
+        // deliberate choice — refusing here would take a writer down over a
         // lock file — but a box in that state must be visible, because the
         // sticky bit stops us deleting the file and only a reboot clears tmpfs.
         fprintf(stderr,

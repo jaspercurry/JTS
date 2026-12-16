@@ -115,8 +115,6 @@ echo 'chip SHF_BYPASS:'
 sudo /opt/jasper/.venv/bin/python -m jasper.xvf.xvf_host SHF_BYPASS 2>&1 | grep SHF_BYPASS
 echo 'bridge:'
 systemctl is-active jasper-aec-bridge.service
-echo 'aec_mode.env:'
-sudo cat /var/lib/jasper/aec_mode.env 2>/dev/null || echo '(default auto)'
 ")
 
 cat <<HEADER

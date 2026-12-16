@@ -2,31 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The wired capture engine's promises (#2662 W2b).
-
-What is pinned, and why each pin exists:
-
-* **Registry-anchored device resolution** — only a curated calibration-registry
-  USB id with a capture stream resolves; a voice array (the real XVF3800 id)
-  must NEVER select the wired source, and a playback-only device must not
-  either.
-* **Counter exactness** — the four frame-ledger counters come from real read
-  accounting: an injected overrun changes ``capture_gaps``/``capture_gap_frames``
-  by exactly the injected amount, and the clean path balances the ledger.
-  These are the counters the host's screening ladder grades, so they are
-  mutation-sensitive by design (drop the accounting and a test here names it).
-* **Zero-run thresholds** — the browser's ≥128-exact-zeros dropout detector,
-  re-homed: 127 is not a run, 128 is, offsets/lengths are exact, and the
-  record cap keeps the count exact past it.
-* **Format honesty** — S32 in, 32-bit PCM WAV out, byte-exact (no dither, no
-  truncation, no resample anywhere in the engine).
-* **The pre-roll guarantee** — ``start()`` does not return until real audio
-  arrived, and fails loudly (before any excitation could play) when none does.
-* **The ONE answer mint** — every wired take in the product (the wizard's plan
-  walk, the engine's play seam) becomes a
-  ``WiredCaptureAnswer`` here, so the device block, the calibration reference
-  and the integrity counters cannot differ by which door recorded it.
-"""
+"""The wired capture engine's promises (#2662 W2b)."""
 from __future__ import annotations
 
 import asyncio
@@ -46,8 +22,12 @@ import pytest
 from jasper.active_speaker.crossover_v2.capture_source import (
     INTEGRITY_COUNTER_KEYS,
 )
-from jasper.active_speaker.crossover_v2.program_transaction import StimulusCaptureStopped
-from jasper.active_speaker.crossover_v2 import wired_stimulus
+from jasper.active_speaker.crossover_v2.contracts import MEASURE_KIND_BASELINE
+from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+from jasper.active_speaker.crossover_v2.program_transaction import (
+    ProgramForStimulus, ProgramPlaybackTransaction, StimulusCaptureStopped,
+)
+from jasper.active_speaker.crossover_v2 import program_transaction, wired_stimulus
 from jasper.active_speaker.crossover_v2.wired_stimulus import WiredStimulusCapture
 from jasper.active_speaker.profile import ramp_bound_db_spl
 from jasper.audio_measurement.calibration import MicSensitivity
@@ -189,9 +169,7 @@ def _record(script, *, max_capture_s=10.0, clock_ns=time.monotonic_ns, tail_s=0.
 class _PacedMic:
     """A mic whose clock runs with its audio. A step ``(samples, late_s)`` returns an int32
     ``(frames, channels)`` block once it was captured, and ``late_s`` later still (a reader held
-    off the GIL while ALSA's ring filled); a negative int is the overrun that caused. Each
-    scripted read blocks ``wall_s`` of real time first. After the script it trickles silence,
-    one 1 ms read per 20 ms, so a test can stop the reader between reads."""
+    off the GIL while ALSA's ring filled); a negative int is the overrun that caused."""
 
     def __init__(self, script, *, wall_s=0.0):
         self.now_ns = 0
@@ -459,6 +437,29 @@ async def test_a_loud_read_waiting_at_a_reader_exit_stops_the_take_as_the_spl_st
     assert float(event_fields(caplog, "active_speaker.measurement_spl_ceiling_stop")["observed_db_spl"]) > 85
 
 
+@pytest.mark.parametrize("path", ["capture", "transaction"])
+async def test_no_stimulus_plays_without_the_spl_stop(monkeypatch, tmp_path, path):
+    """Non-negotiable 1: an explicit ``None`` stop fails before any sound."""
+    played = []
+
+    async def play(*_args, **_kwargs):
+        played.append(True)
+
+    program = SimpleNamespace(sample_rate_hz=RATE, total_samples=RATE, phase="measure")
+    if path == "capture":
+        take = WiredStimulusCapture(device=None, bundle_dir=tmp_path, spl_monitor=None)  # type: ignore[arg-type]
+        run = take.around(play, program=program)
+    else:
+        monkeypatch.setattr(program_transaction, "play_program", play)
+        take = ProgramPlaybackTransaction(compose=lambda **_: ProgramForStimulus(program, {}),
+                                          session_volume_plan=None, capture=None)  # type: ignore[arg-type]
+        run = take.run(spec=MeasureSpec(kind=MEASURE_KIND_BASELINE), position_deg=0, prompt="",
+                       level_db=-20.0, stimulus_dbfs=None)
+    with pytest.raises(AttributeError):
+        await run
+    assert played == []
+
+
 @pytest.mark.parametrize("probe, failure, played", [
     (True, None, False), (False, None, True), (True, WiredSplCeilingExceeded(86.0, 85.0), False)])
 async def test_a_level_probe_ends_at_its_ramp_bound_and_the_spl_stop_still_stops_it(
@@ -508,6 +509,8 @@ async def test_a_take_banks_how_the_playback_route_counters_moved(monkeypatch, t
                       {"fanin": {"inputs": moved}, "outputd": {"shm_ring": {"reader_resyncs": 2}}}])
 
     class Recorder:
+        failure = None
+
         def start(self):
             pass
 
@@ -519,8 +522,8 @@ async def test_a_take_banks_how_the_playback_route_counters_moved(monkeypatch, t
 
     monkeypatch.setattr(wired_stimulus, "mint_wired_answer", lambda *_, **__: WiredCaptureAnswer(wav=b"", wav_path="a.wav"))
     monkeypatch.setattr(wired_stimulus, "place_wired_answer", lambda _dir, answer, **_: answer)
-    capture = WiredStimulusCapture(device=None, bundle_dir=tmp_path, recorder_factory=lambda *_: Recorder(),
-                                   read_route_health=lambda: next(snapshots))
+    capture = WiredStimulusCapture(device=None, bundle_dir=tmp_path, spl_monitor=WiredSplMonitor(_Sensitivity(), 85.0, 0),
+                                   recorder_factory=lambda *_: Recorder(), read_route_health=lambda: next(snapshots))
 
     async def play():
         pass
@@ -647,8 +650,7 @@ _ALSAAudioError = type("ALSAAudioError", (Exception,), {})
 class _Umik2Mixer:
     """The UMIK-2's simple controls as pyalsaaudio reads them on jts3: ``Mic``,0 stereo and
     ``Mic``,1 mono, capture volume 0..50 (-50..0 dB) with a capture switch, beside a
-    read-only clock flag. A write the card refuses still shows on the writing handle,
-    whose cache keeps the asked value, as ALSA's does."""
+    read-only clock flag."""
 
     def __init__(self, level=50, on=True, *, takes_writes=True, capture=True, reachable=True):
         self.state = {("Mic", 0): ([level] * 2, [on] * 2), ("Mic", 1): ([level], [on])} if capture else {}
@@ -1056,12 +1058,7 @@ def _umik2() -> WiredMicDevice:
     ids=["stored", "unresolvable", "no-record"],
 )
 def test_the_answer_carries_a_stored_calibration_reference_or_none(hint, expected):
-    """The seam's reference shape, and the two ways there is none.
-
-    A door with no household session in reach — the CLI doors — resolves no
-    hint at all and mints with no ``setup``, which is the same
-    annotated-uncalibrated path the unresolvable hint lands on.
-    """
+    """The seam's reference shape, and the two ways there is none."""
     assert setup_from_hint(hint) == expected
     answer = mint_wired_answer(
         _record([(32, [(7, 3)] * 32)]),

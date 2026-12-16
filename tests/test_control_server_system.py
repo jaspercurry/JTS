@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Route tests for ``jasper.control.handlers.system``.
-
-/healthz, /state (and the ``state_aggregate`` composition behind it),
-/system/snapshot, /system/diagnostics, and the /system/* actions.
-``jasper.control.single_flight.SingleFlightTTLCache``'s own pure unit
-tests live in ``test_control_single_flight.py``.
-"""
+"""Route tests for ``jasper.control.handlers.system``."""
 
 from __future__ import annotations
 
@@ -21,17 +15,16 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 import pytest
 
 from jasper.accessories import status as accessory_status
-from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
+from jasper.measurement_window.window import MEASUREMENT_FANIN_LABEL
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
-from jasper.control import state_aggregate, usb_gadget_forensics
+from jasper.control import state_aggregate
 from jasper.control.server import _make_handler
 
 from tests._cue_spy import SpyCues
@@ -59,11 +52,7 @@ _IMPORTED_FIXTURES = (
 
 @pytest.fixture
 def diagnostics_snapshot(monkeypatch, tmp_path):
-    """Point /system/diagnostics at a private snapshot with no run in flight.
-
-    The refresh window is process-global state, so every diagnostics test
-    starts from "nothing running" or its own start would be swallowed.
-    """
+    """Point /system/diagnostics at a private snapshot with no run in flight."""
     import jasper.control.handlers.system as system_routes
 
     path = tmp_path / "doctor-result.json"
@@ -87,38 +76,30 @@ class _FakeProc:
 
 
 def _record_systemctl(
-    monkeypatch, proc: type = _FakeProc, *, active_state: str = "activating",
-) -> list[list[str]]:
-    """Record every `systemctl` call, answering the diagnostics oneshot's
-    ActiveState probe with ``active_state``."""
-    from jasper.control.handlers import system as system_routes
+    monkeypatch, *, start_ok: bool = True, active_state: str | None = "activating",
+) -> list[tuple[str, list[str], float, bool]]:
+    """Record the diagnostics oneshot's broker starts, answering its
+    `is-active` probe with ``active_state`` (``None``: systemctl unreachable)."""
+    from jasper.platform import systemd_probe
 
-    started: list[list[str]] = []
-
-    def fake_run(cmd: list[str], *_args: object, **_kwargs: object) -> object:
-        started.append(cmd)
-        if "--property=ActiveState" in cmd:
-            return SimpleNamespace(returncode=0, stdout=active_state, stderr="")
-        return proc()
-
-    monkeypatch.setattr(system_routes.subprocess, "run", fake_run)
-    return started
+    monkeypatch.setattr(
+        systemd_probe, "unit_state",
+        lambda query, _unit, **_kw: systemd_probe.UnitState(query=query, word=active_state),
+    )
+    return _record_broker(monkeypatch, ok=start_ok)
 
 
-def _starts(recorded: list[list[str]]) -> list[list[str]]:
-    return [cmd for cmd in recorded if "start" in cmd]
+def _starts(recorded: list[tuple[str, list[str], float, bool]]) -> list[tuple]:
+    return [call for call in recorded if call[0] == "start"]
+
+
+_DOCTOR_START = ("start", ["jasper-doctor-json.service"], 5.0, True)
 
 
 def test_diagnostics_serves_the_cached_oneshot_and_runs_no_doctor(
     server_with_coordinator, monkeypatch, diagnostics_snapshot,
 ):
-    """A fresh snapshot is served verbatim and nothing runs the doctor here.
-
-    jasper-control is non-root; the report is the ROOT
-    jasper-doctor-json.service oneshot's. A doctor run from this process —
-    in-process or by spawning the binary — reports ~7 permission failures as
-    real ones.
-    """
+    """A fresh snapshot is served verbatim and nothing runs the doctor here."""
     from jasper.cli import doctor as doctor_mod
     from jasper.cli.doctor import _harness as doctor_harness
     from jasper.control.handlers import system as system_routes
@@ -210,13 +191,14 @@ def test_diagnostics_refresh_starts_only_while_none_is_in_flight(
 
     assert status == 200
     assert body["refreshing"] is expected_refreshing
-    assert _starts(started) == expected_starts * [[
-        "systemctl", "--no-block", "start", "jasper-doctor-json.service",
-    ]]
+    assert _starts(started) == expected_starts * [_DOCTOR_START]
 
 
-def test_a_run_that_died_without_writing_reopens_the_refresh_window(
+# An unreadable probe (no word) holds the window rather than restart per request.
+@pytest.mark.parametrize("active_state, expected_starts", [("failed", 1), (None, 0), ("", 0)])
+def test_refresh_window_follows_systemds_answer_for_the_oneshot(
     server_with_coordinator, monkeypatch, diagnostics_snapshot,
+    active_state: str | None, expected_starts: int,
 ):
     """A oneshot OOM-killed or crashed before it wrote leaves no snapshot, so
     the elapsed-time test alone would hold the window for its full ceiling with
@@ -227,16 +209,14 @@ def test_a_run_that_died_without_writing_reopens_the_refresh_window(
     monkeypatch.setattr(
         srv_mod, "_diagnostics_refresh_started_at", time.monotonic() - 5.0,
     )
-    started = _record_systemctl(monkeypatch, active_state="failed")
+    started = _record_systemctl(monkeypatch, active_state=active_state)
 
     base, _ = server_with_coordinator
     status, body = _get(f"{base}/system/diagnostics")
 
     assert status == 200
     assert body["refreshing"] is True
-    assert _starts(started) == [[
-        "systemctl", "--no-block", "start", "jasper-doctor-json.service",
-    ]]
+    assert _starts(started) == expected_starts * [_DOCTOR_START]
 
 
 @pytest.mark.parametrize("from_report", [True, False])
@@ -244,9 +224,7 @@ def test_diagnostics_age_comes_from_the_doctors_own_clock(
     server_with_coordinator, monkeypatch, diagnostics_snapshot, from_report: bool,
 ):
     """The doctor stamps `generated_at_epoch` when the run STARTED writing;
-    mtime is only the fallback for a report that carries no stamp. Mixing the
-    two made `cache_age_seconds` and `stale` disagree with the stamp the same
-    payload reports."""
+    mtime is only the fallback for a report that carries no stamp."""
     payload: dict = {"fails": 0, "warns": 0, "results": []}
     if not from_report:
         payload["generated_at_epoch"] = None
@@ -285,12 +263,7 @@ def test_diagnostics_stale_cache_refresh_failure_is_visible(
         age_seconds=120.0,
     )
 
-    class FailedProc:
-        returncode = 1
-        stdout = ""
-        stderr = "Interactive authentication required."
-
-    _record_systemctl(monkeypatch, FailedProc)
+    _record_systemctl(monkeypatch, start_ok=False)
 
     base, _ = server_with_coordinator
     status, body = _get(f"{base}/system/diagnostics")
@@ -332,12 +305,7 @@ def test_diagnostics_fail_row_when_refresh_start_fails(
     diagnostics table without making the dashboard request itself a 502."""
     from jasper.platform.doctor_contract import REASON_SNAPSHOT_UNAVAILABLE
 
-    class FailedProc:
-        returncode = 1
-        stdout = ""
-        stderr = "Interactive authentication required."
-
-    _record_systemctl(monkeypatch, FailedProc)
+    _record_systemctl(monkeypatch, start_ok=False)
 
     base, _ = server_with_coordinator
     status, body = _get(f"{base}/system/diagnostics")
@@ -383,7 +351,7 @@ def test_system_audio_quality_applies_and_try_restarts_renderers(
     # `intent_saved` is the refusal's consolation prize ("we kept your
     # choice, the restart did not happen"). On an ok it reads as a hedge.
     assert "intent_saved" not in body
-    from jasper.local_sources import local_source_audio_refresh_units
+    from jasper.local_sources.registry import local_source_audio_refresh_units
 
     assert calls == [
         ("try-restart", [unit], 5.0, True)
@@ -493,76 +461,6 @@ def test_system_usb_latency_saves_the_mode_then_starts_the_coupling_unit(
         )
 
 
-def test_usb_forensics_persists_intent_and_queues_fixed_action(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    from jasper.control import usb_gadget_forensics as forensics
-
-    enabled = tmp_path / "forensics.env"
-    runtime = tmp_path / "run"
-    runtime.mkdir()
-    monkeypatch.setattr(forensics, "ENABLED_FILE", str(enabled))
-    monkeypatch.setattr(forensics, "RUNTIME_DIR", str(runtime))
-    base, _ = server_with_coordinator
-
-    status, body = _post(
-        f"{base}/usb-forensics", {"action": "set_enabled", "enabled": True},
-    )
-    assert status == 200
-    assert body["enabled"] is True
-    assert "JASPER_USB_GADGET_FORENSICS=1" in enabled.read_text()
-
-    (runtime / "status.json").write_text(json.dumps({
-        "running": True, "last_sample_at": time.time(), "sample_count": 2,
-    }))
-    status, body = _post(f"{base}/usb-forensics", {"action": "capture"})
-    assert status == 202
-    assert body["running"] is True
-    assert body["pending_action"] == "capture"
-    assert (runtime / "request.capture").exists()
-
-
-@pytest.mark.parametrize(
-    "elapsed_sec, expect_running",
-    [
-        # A legally slow repair (deploy/usbsink/jasper-usbgadget-snapshot's
-        # REPAIR_RESTART_TIMEOUT_SEC-bounded restart plus its two
-        # jasper_usbgadget_refresh_consumers try-restarts) blocks status.json
-        # from being rewritten for up to REPAIR_WORST_CASE_SEC. That must
-        # still read "running", not false-alarm.
-        (usb_gadget_forensics.REPAIR_WORST_CASE_SEC - 10.0, True),
-        # Genuine staleness beyond the widened window must still be caught.
-        (usb_gadget_forensics.REPAIR_WORST_CASE_SEC + 40.0, False),
-    ],
-)
-def test_usb_forensics_freshness_tolerates_a_slow_repair(
-    monkeypatch, tmp_path, elapsed_sec, expect_running,
-):
-    monkeypatch.setattr(usb_gadget_forensics, "ENABLED_FILE", str(tmp_path / "forensics.env"))
-    (tmp_path / "forensics.env").write_text("JASPER_USB_GADGET_FORENSICS=1\n")
-    runtime = tmp_path / "run"
-    runtime.mkdir()
-    monkeypatch.setattr(usb_gadget_forensics, "RUNTIME_DIR", str(runtime))
-    (runtime / "status.json").write_text(json.dumps({
-        "running": True,
-        "sample_interval_sec": 10,
-        "last_sample_at": time.time() - elapsed_sec,
-    }))
-
-    assert usb_gadget_forensics.snapshot()["running"] is expect_running
-
-
-def test_usb_forensics_rejects_malformed_toggle(
-    server_with_coordinator,
-):
-    base, _ = server_with_coordinator
-    status, body = _post(
-        f"{base}/usb-forensics", {"action": "set_enabled", "enabled": "yes"},
-    )
-    assert status == 400
-    assert body["error"] == "enabled must be a boolean"
-
-
 @pytest.mark.parametrize("verb", ["reboot", "poweroff"])
 def test_system_action_reboot_audits_and_asks_the_broker(
     monkeypatch,
@@ -574,8 +472,7 @@ def test_system_action_reboot_audits_and_asks_the_broker(
     (so a dashboard-triggered reboot/poweroff is distinguishable from a
     watchdog/crash reset when debugging "the speaker restarted on its own")
     and reaches systemd only through the restart broker — never its own
-    subprocess. The box goes down before any verdict, so the answer is 202
-    accepted, never a claim that the action happened."""
+    subprocess."""
     import logging
 
     base, _ = server_with_coordinator
@@ -589,6 +486,8 @@ def test_system_action_reboot_audits_and_asks_the_broker(
     assert body["status"] == "accepted"
     assert broker_calls == [(verb, [], 5.0, True)]
     assert event_fields(caplog, "system.action")["action"] == verb
+    pending = json.loads(Path(os.environ["JASPER_REBOOT_RECORD_DIR"], "reboot_record.json").read_text())
+    assert (pending["cause"], pending["detail"]) == ("requested", verb)
 
 
 @pytest.mark.parametrize("verb", ["reboot", "poweroff"])
@@ -600,7 +499,7 @@ def test_system_action_reboot_survives_a_dead_broker(
     """The broker's socket bind is deliberately non-fatal, so the dashboard
     reboot/poweroff must not hard-depend on it: with the socket unreachable
     jasper-control still spawns the action itself and answers 202."""
-    import jasper.control.restart_broker as rb
+    import jasper.platform.restart_broker as rb
 
     base, _ = server_with_coordinator
     popens: list[list[str]] = []
@@ -688,6 +587,49 @@ def test_system_snapshot_shares_the_samplers_health_and_reads_outputd_once() -> 
         thread.join(timeout=2)
 
 
+@pytest.mark.parametrize(
+    ("module", "reader", "section"),
+    [
+        ("jasper.control.system_metrics", "read_build_info", "build"),
+        ("jasper.control.transport_eligibility", "snapshot", "transport_park"),
+        (
+            "jasper.control.state_aggregate",
+            "active_speaker_output_safety_snapshot",
+            "active_speaker_output_safety",
+        ),
+        ("jasper.voice.provider_state", "read_active_provider", "voice_provider"),
+        ("jasper.control.state_aggregate", "speaker_name_section", "speaker_name"),
+    ],
+)
+def test_system_snapshot_one_failing_section_does_not_drop_the_payload(
+    monkeypatch, module: str, reader: str, section: str,
+) -> None:
+    def fail(*_args, **_kwargs):
+        raise IndexError("boom")
+
+    monkeypatch.setattr(f"{module}.{reader}", fail)
+    handler = _make_handler(
+        "127.0.0.1",
+        1234,
+        "/nonexistent.sock",
+        sampler=None,
+        audio_health_sampler=None,
+        ha_status_cache=FakeHaStatus(),
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _get(f"http://127.0.0.1:{server.server_port}/system/snapshot")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert status == 200
+    assert body[section] is None
+    assert "home_assistant" in body
+
+
 # --- routes ---
 
 
@@ -723,10 +665,7 @@ def test_sound_runtime_status_flags_base_config_mismatch() -> None:
 def test_state_returns_snapshot_with_fail_soft_sections(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
-    """GET /state aggregates across daemons. In a unit test no daemon
-    is reachable (no camilla, no shairport, no voice UDS), so each
-    section comes back as null/None — but the response is still 200
-    with a stable top-level shape."""
+    """GET /state aggregates across daemons."""
     base, _ = server_with_coordinator
 
     state_path = tmp_path / "speaker_volume.json"
@@ -819,13 +758,7 @@ def test_state_wire_key_set_is_the_pinned_set(
     server_with_coordinator, monkeypatch, tmp_path, refuse_spawns,
 ):
     """What a client receives is what tests/test_wire_contracts.py pins.
-
-    The aggregate builds every top-level key, so a key bolted on in the
-    handler instead would reach consumers unpinned — the nesting-drift class
-    the key-set pin exists for. The second case refuses every spawn primitive:
-    no per-request process may be load-bearing for the payload (ADR-0233
-    rule 2), so a probe that forks and lets the failure escape takes it to
-    502. Retire with the key-set pin.
+    See ADR-0233.
     """
     if refuse_spawns:
         def refuse(*_args, **_kwargs):
@@ -848,13 +781,7 @@ def test_state_wire_key_set_is_the_pinned_set(
 async def test_state_section_read_past_the_deadline_reports_unavailable(
     monkeypatch, tmp_path,
 ):
-    """One deadline bounds the whole payload, not just the daemon fan-out.
-
-    A section read that never returns used to park the compute, and with it
-    every /state client behind the single-flight cache. It now costs that
-    section only: the key stays, its value is the same null every other
-    fail-soft section serves. Retire with the deadline in get_state.
-    """
+    """One deadline bounds the whole payload, not just the daemon fan-out."""
     from tests.test_wire_contracts import _state_payload
 
     released = threading.Event()
@@ -912,9 +839,7 @@ async def test_state_active_source_follows_the_one_source_rule(
 ):
     """One active_source on the wire (ADR-0233 rule 2). A voice session leads,
     then the audio-health sampler's verdict unless its sample is stale
-    (`status: unknown`). Then the volume path's rule
-    (`renderer.audible_source`): mux's answer when it names a source or idle,
-    else the facts `/state` already holds, in `renderer.PROBE_ORDER`.
+    (`status: unknown`).
     """
     from tests.test_wire_contracts import _state_payload
 
@@ -971,10 +896,8 @@ def test_state_voice_wake_legs_flows_from_session_status(
 ):
     """Regression for the curated-vs-passthrough drop: /state.voice is
     hand-built in get_state, so a session_status field (here wake_legs —
-    the runtime-armed legs jasper-doctor cross-checks against configured
-    intent) only reaches /state if it's explicitly pulled through. Before
-    that pull-through, wake_legs lived in session_status but was absent
-    from /state.voice, silently disabling the doctor's runtime check."""
+    the armed wake leg jasper-doctor reads) only reaches /state if it's
+    explicitly pulled through."""
     base, _ = server_with_coordinator
     import jasper.control.server as srv_mod
 
@@ -983,14 +906,14 @@ def test_state_voice_wake_legs_flows_from_session_status(
             "state": "WAKE", "input_ended": False, "spend_allowed": True,
             "connection_paused": False, "mic_muted": False,
             "duck_active": False, "music_dbfs": -32.0,
-            "wake_legs": ["on", "off", "dtln"],
+            "wake_legs": ["on"],
         }
     monkeypatch.setattr(srv_mod, "_voice_socket_command", fake_status)
 
     status, body = _get(f"{base}/state")
     assert status == 200
     assert body["voice"]["reachable"] is True
-    assert body["voice"]["wake_legs"] == ["on", "off", "dtln"]
+    assert body["voice"]["wake_legs"] == ["on"]
     # Same pull-through, for the per-turn latency deltas.
     assert "last_turn_ms" in body["voice"]
 
@@ -1070,14 +993,9 @@ def test_state_voice_push_to_talk_only_flows_from_session_status(
     push_to_talk_only: jasper-voice's session_status reports whether this
     box has no room mic of its own (every turn opened by an accessory
     button), and /state.voice must pull the field through — jasper-doctor's
-    `Wake legs` check does not read it: the doctor re-derives the same fact
+    `Wake leg` check does not read it: the doctor re-derives the same fact
     from the published env + accessory file to report `n/a` instead of a
-    permanent yellow on such a box. Pinned here at the aggregator seam
-    specifically: get_state hand-curates /state.voice field-by-field, so a
-    key silently dropped from that dict literal is invisible to daemon-side
-    coverage of session_status() (tests/test_voice_daemon_wake_triple_stream.py)
-    and to source-level checks that the key is merely present somewhere in
-    the module."""
+    permanent yellow on such a box."""
     base, _ = server_with_coordinator
     import jasper.control.server as srv_mod
 
@@ -1172,7 +1090,7 @@ class FakeCamillaMetrics:
 def test_state_audio_metrics_sanitize_non_finite_values(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
-    import jasper.audio_control.camilla as camilla_mod
+    import jasper.camilla.client as camilla_mod
 
     base, _ = server_with_coordinator
     state_path = tmp_path / "speaker_volume.json"
@@ -1206,14 +1124,8 @@ def test_state_audio_metrics_sanitize_non_finite_values(
 def test_state_audio_metrics_publish_every_playback_channel(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
-    """#2668: a 4-output active-crossover box must publish four levels.
-
-    The fixture is the live reading taken off CamillaDSP's websocket during
-    the §8.7 dummy-load sweep, mid-woofer-ramp: outputs 0/2 are the two
-    woofers at the audible floor, 1/3 the two tweeters at digital silence.
-    Publishing only the front pair hides an entire speaker.
-    """
-    import jasper.audio_control.camilla as camilla_mod
+    """#2668: a 4-output active-crossover box must publish four levels."""
+    import jasper.camilla.client as camilla_mod
 
     base, _ = server_with_coordinator
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "speaker_volume.json"))
@@ -1367,7 +1279,7 @@ def test_state_camilla_probe_times_out_fail_soft(
     stalled) must not hang /state: the camilla probe self-bounds and its
     section reports null, while the rest of the aggregate still resolves
     — the same fail-soft contract its sibling probes already honor."""
-    import jasper.audio_control.camilla as camilla_mod
+    import jasper.camilla.client as camilla_mod
     import jasper.control.state_aggregate as sa
 
     class HangingCamilla:
@@ -1410,8 +1322,8 @@ async def test_state_aggregate_budget_fails_loud_on_runaway_probe(
     """If a probe blows past its own ceiling, the aggregate liveness
     budget converts the hang into a logged failure (the handler turns it
     into a 502) rather than parking a bounded worker forever — so an
-    overload can't manufacture a T5.2 reboot via a wedged /state."""
-    import jasper.audio_control.camilla as camilla_mod
+    overload can't manufacture a system-supervisor reboot via a wedged /state."""
+    import jasper.camilla.client as camilla_mod
     import jasper.control.state_aggregate as sa
 
     class HangingCamilla:
@@ -1464,7 +1376,7 @@ def test_state_home_assistant_unconfigured(server_with_coordinator, monkeypatch)
 def test_state_home_assistant_connected(server_with_coordinator, monkeypatch):
     """Configured + reachable: /system/snapshot.home_assistant carries
     instance_name + version from the injected child-cache status provider."""
-    import jasper.service_state.home_assistant as ha_mod
+    import jasper.tools.home_assistant_client as ha_mod
     base, _ = server_with_coordinator
 
     async def should_not_run():
@@ -1477,7 +1389,7 @@ def test_state_home_assistant_connected(server_with_coordinator, monkeypatch):
             "configured": True,
             "connected": True,
             "url": "http://homeassistant.local:8123",
-            "instance_name": "Brooklyn House",
+            "instance_name": "Home",
             "version": "2026.5.1",
             "error": None,
         }),
@@ -1488,7 +1400,7 @@ def test_state_home_assistant_connected(server_with_coordinator, monkeypatch):
     ha = body["home_assistant"]
     assert ha["configured"] is True
     assert ha["connected"] is True
-    assert ha["instance_name"] == "Brooklyn House"
+    assert ha["instance_name"] == "Home"
     assert ha["version"] == "2026.5.1"
 
 
@@ -1546,7 +1458,7 @@ def test_system_restart_audio_uses_local_source_registry(
     monkeypatch, server_with_coordinator,
 ):
     """restart-audio restarts core audio but only try-restarts local sources."""
-    from jasper.local_sources import local_source_audio_refresh_units
+    from jasper.local_sources.registry import local_source_audio_refresh_units
 
     calls = _record_broker(monkeypatch)
     base, _fake = server_with_coordinator
@@ -1570,11 +1482,7 @@ def test_restart_audio_carries_the_topology_gate_refusal_into_its_202(
     monkeypatch, server_with_coordinator, tmp_path,
 ):
     """A 202 is "systemd took the job", not "the speaker plays".
-
-    jasper-camilla's ExecCondition refuses a graph proved against a different
-    topology (ADR-0283), and a refusal survives a restart — so pressing the
-    button again cannot clear it and a bare 202 sends the household chasing
-    audio that will not come back. The record rides along.
+    See ADR-0283.
     """
     record = tmp_path / "gate.state"
     record.write_text(
@@ -1622,10 +1530,8 @@ def test_system_restart_audio_reports_each_renderer_on_its_own(
     monkeypatch, server_with_coordinator, rc, expected_status, group,
 ):
     """A renderer this box never installed (rc 5) is skipped, not a failure;
-    a renderer that really refused fails alone. Either way the core restart
-    that already went through stays in `accepted_units` — a partial success
-    reported as a total failure sends the household chasing working audio."""
-    from jasper.local_sources import local_source_audio_refresh_units
+    a renderer that really refused fails alone."""
+    from jasper.local_sources.registry import local_source_audio_refresh_units
 
     odd_one = local_source_audio_refresh_units()[0]
     _record_broker(monkeypatch, unit_rc={odd_one: rc})

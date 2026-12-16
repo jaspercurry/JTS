@@ -17,9 +17,6 @@
 //!     (`frames_read` / `rms_dbfs`). mux's latest-source-wins arbitration
 //!     primitive for the USB lane — the only USB-silencing mechanism now that
 //!     fan-in owns the sole USB audio path and its mix-mute.
-//!   `TAP_ARM {json}\n` / `TAP_DISARM\n` → arm / disarm the DIRECT-capture
-//!     impulse tap (the route-latency lab harness); both reply with a
-//!     plaintext line, not a snapshot.
 //!
 //! Other input is rejected with `{"error": "unknown command"}`.
 //!
@@ -36,8 +33,7 @@
 //!
 //! - **Hand-built fixed STATUS shape.** `snapshot_json` keeps the stable object
 //!   shape allocation-light while all variable string values go through the
-//!   crate's one `serde_json`-backed string serializer. The dependency already
-//!   exists for `impulse_tap.rs` arm-body parsing.
+//!   crate's one `serde_json`-backed string serializer.
 //!
 //! - **Shared atomic counters.** The mixer's `frames_written`,
 //!   per-input `frames_read`, `xrun_count` are already
@@ -60,19 +56,17 @@ use jasper_daemon::json::{
     event_age_ms, json_string, push_kv_bool, push_kv_f64, push_kv_str, push_kv_u64, push_kv_u64_opt,
 };
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
+use jasper_daemon::Heartbeat;
 
-use crate::impulse_tap::{TapConfig, TapState};
 use crate::lane_resampler::LaneResamplerObservability;
 use crate::lane_resampler::LatencyMode;
 use crate::mixer::ring_output::RingObservability;
 use crate::mixer::{event_stamp_ms, DirectObservability, LaneSource, Mixer};
 use crate::tts::TtsMetrics;
-use crate::watchdog::Heartbeat;
 
-/// What one control exchange may cost fan-in's single server thread. The cap is
-/// sized by the LONGEST command fan-in accepts — `TAP_ARM {json}`, whose body
-/// carries up to six knobs plus a `/run/jasper-fanin/` artifact path — with room
-/// to spare; the timeout defends against a client that connects and then never
+/// What one control exchange may cost fan-in's single server thread. The cap
+/// leaves room to spare over the longest command (`SELECT`/`MUTE` + a lane
+/// label); the timeout defends against a client that connects and then never
 /// finishes a line.
 const COMMAND_LIMITS: CommandLimits = CommandLimits {
     max_command_bytes: 1024,
@@ -88,8 +82,9 @@ pub struct StateServer {
     inputs: Vec<InputSnapshotSource>,
     /// Output state (shared with the mixer).
     output_frames_written: Arc<AtomicU64>,
-    /// `sched_getscheduler(0)` as `main` sampled it before this server spawned.
-    sched_policy: i32,
+    /// [`jasper_daemon::sched_policy_name`] as `main` sampled it before this
+    /// server spawned.
+    sched_policy: String,
     /// Ring A observability. Cloned from the mixer so STATUS reads the same
     /// atomics the work loop writes.
     ring: RingObservability,
@@ -101,17 +96,6 @@ pub struct StateServer {
     period_frames: u32,
     input_buffer_frames: u32,
     tts_metrics: Option<TtsMetrics>,
-    /// Shared impulse-tap state (armed + counters + knobs), cloned from the
-    /// mixer's `DirectTapHook` (C4). Served on `TAP_ARM`/`TAP_DISARM`/STATUS.
-    tap: Arc<TapState>,
-    /// Last-armed tap config, published on `TAP_ARM` for the writer thread and
-    /// read on STATUS (C4).
-    tap_config: Arc<Mutex<TapConfig>>,
-    /// The tap's fixed sample rate (48 kHz) — passed to `TapState::arm` to
-    /// resolve the refractory window into frames. Distinct from `sample_rate`
-    /// (the fan-in mix rate); the direct gadget capture is a fixed 48 kHz
-    /// endpoint.
-    tap_sample_rate: u32,
     /// The combo-mode host-clock STATUS fragment (C7). Rendered once per tick by
     /// the `fanin-host-clock` thread into this shared string, embedded verbatim
     /// in `snapshot_json`. Always present (initialized to the disabled block by
@@ -168,8 +152,8 @@ pub struct StateServerConfig {
     /// thread. Always present so STATUS carries a definite top-level
     /// `host_clock` key.
     pub host_clock_fragment: Arc<Mutex<String>>,
-    /// `sched_getscheduler(0)`, sampled by `main` at startup.
-    pub sched_policy: i32,
+    /// [`jasper_daemon::sched_policy_name`], sampled by `main` at startup.
+    pub sched_policy: String,
 }
 
 impl StateServer {
@@ -214,11 +198,6 @@ impl StateServer {
             period_frames,
             input_buffer_frames,
             tts_metrics,
-            tap: mixer.direct_tap_state(),
-            tap_config: mixer.direct_tap_config(),
-            // The direct gadget capture is a fixed 48 kHz endpoint; the tap's
-            // refractory window resolves against that, not the mix rate.
-            tap_sample_rate: 48_000,
             host_clock_fragment,
         }
     }
@@ -239,8 +218,12 @@ impl StateServer {
             }
         }
 
-        let server = UdsCommandServer::bind(self.socket_path.clone(), crate::HOOKS, COMMAND_LIMITS)
-            .with_context(|| format!("binding UDS socket at {}", self.socket_path.display()))?;
+        let server = UdsCommandServer::bind(
+            self.socket_path.clone(),
+            crate::EVENT_PREFIX,
+            COMMAND_LIMITS,
+        )
+        .with_context(|| format!("binding UDS socket at {}", self.socket_path.display()))?;
         server.serve(shutdown, |command| self.response_for_command(command));
         Ok(())
     }
@@ -266,12 +249,6 @@ impl StateServer {
             cmd if cmd.starts_with("UNMUTE ") => {
                 let label = cmd.trim_start_matches("UNMUTE ").trim();
                 self.mute_input_json(label, false)
-            }
-            "TAP_DISARM" => self.tap_disarm_command(),
-            cmd if cmd.starts_with("TAP_ARM ") => {
-                // Everything after the verb is the arm JSON body (rest of line).
-                let body = cmd.trim_start_matches("TAP_ARM ").trim();
-                self.tap_arm_command(body)
             }
             other => format!(
                 r#"{{"error":"unknown command","received":{}}}"#,
@@ -340,66 +317,6 @@ impl StateServer {
         }
     }
 
-    /// Handle `TAP_ARM {json}` (C4). Parses the remainder of the line with the
-    /// bridge's `TapConfig::from_arm_body` (same keys, same validation/ceilings,
-    /// same `/run/jasper-fanin/` path constraint), truncates the JSONL file
-    /// synchronously so the reply only claims success once the file is a clean
-    /// slate, publishes the config for the writer thread, then flips armed via
-    /// `TapState::arm` (armed-before-generation ordering preserved). Reply is a
-    /// plaintext line — `OK armed path=<path>` or `ERR <reason>` — not a
-    /// snapshot.
-    ///
-    /// The state-server thread touches only shared atomics/the config mutex here,
-    /// never the mixer-owned detector.
-    fn tap_arm_command(&self, body: &str) -> String {
-        let Some(cfg) = TapConfig::from_arm_body(body) else {
-            return "ERR bad arm params".to_string();
-        };
-        // Truncate the JSONL synchronously so a fresh arm always starts clean.
-        if let Err(e) = truncate_tap_file(&cfg.path) {
-            warn!(
-                "event=fanin.tap_arm_error detail={} path={}",
-                e,
-                cfg.path.display()
-            );
-            return format!("ERR cannot open path {}", cfg.path.display());
-        }
-        // Publish config for the writer thread first, then flip armed.
-        {
-            let mut guard = self
-                .tap_config
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *guard = cfg.clone();
-        }
-        self.tap.arm(&cfg, self.tap_sample_rate, epoch_millis());
-        info!(
-            "event=fanin.tap_armed threshold={:.3} hysteresis={:.3} refractory_ms={} max_events={} auto_disarm_min={} path={}",
-            cfg.threshold,
-            cfg.hysteresis,
-            cfg.refractory_ms,
-            cfg.max_events,
-            cfg.auto_disarm_min,
-            cfg.path.display(),
-        );
-        format!("OK armed path={}", cfg.path.display())
-    }
-
-    /// Handle `TAP_DISARM` (C4). Idempotent; reply names the per-arm counters.
-    fn tap_disarm_command(&self) -> String {
-        self.tap.disarm();
-        let written = self.tap.events_written();
-        let dropped = self.tap.events_dropped();
-        info!(
-            "event=fanin.tap_disarmed events_written={} events_dropped={}",
-            written, dropped,
-        );
-        format!(
-            "OK disarmed events_written={} events_dropped={}",
-            written, dropped,
-        )
-    }
-
     /// Build the JSON snapshot. Reads each atomic with Relaxed
     /// ordering — same as the writes in the work loop. Across
     /// threads we accept a few-millisecond skew; an operator viewing
@@ -458,33 +375,13 @@ impl StateServer {
         // What the work loop is actually scheduled as, sampled by the loop
         // itself — the unit asks for SCHED_FIFO, and losing it is silent
         // otherwise.
-        push_kv_str(
-            &mut buf,
-            "sched_policy",
-            &sched_policy_name(self.sched_policy),
-        );
+        push_kv_str(&mut buf, "sched_policy", &self.sched_policy);
         buf.push(',');
 
         self.push_output_json(&mut buf);
         buf.push(',');
 
         self.push_tts_json(&mut buf);
-        buf.push(',');
-
-        // tap object (C4) — always present. The impulse tap over the USB DIRECT
-        // ingress: armed state, per-arm counters, the live threshold/refractory,
-        // the JSONL path. `armed:false` (the default) is the byte-stable shape
-        // for the common case. Rendered from the bridge's `status_fragment`
-        // verbatim so the two surfaces agree.
-        let tap_cfg = {
-            let guard = self
-                .tap_config
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.clone()
-        };
-        buf.push_str(r#""tap":"#);
-        buf.push_str(&self.tap.status_fragment(&tap_cfg));
         buf.push(',');
 
         // host_clock object (C7) — always present, additive. In combo mode
@@ -744,7 +641,7 @@ impl StateServer {
                 push_kv_u64(buf, "retries", d.retries.load(Ordering::Relaxed));
                 buf.push(',');
                 // reopen_pending = a device open is QUEUED on the
-                // `fanin-direct-opener` thread (#2533). The open no longer runs in
+                // `fanin-direct-opener` thread (#2533). The open does not run in
                 // the render loop, so this is how one in progress is visible;
                 // stuck-true alongside a climbing `retries` means the open itself
                 // is hanging (this lane goes silent, the speaker does not glitch).
@@ -762,7 +659,7 @@ impl StateServer {
                 // manual fan-in restart.
                 push_kv_u64(buf, "reopens", d.reopens.load(Ordering::Relaxed));
                 buf.push(',');
-                // Liveness-probe forced reopens (C, defect 2026-07-06): the twin
+                // Liveness-probe forced reopens: the twin
                 // counter for a rebuild caught by the ~1 s `snd_pcm_status` ioctl
                 // finding the open handle dead (ENODEV / Disconnected) while
                 // `avail_update`'s frozen mmap still returned Ok(0) — the signal that
@@ -850,7 +747,7 @@ impl StateServer {
         // demotions), `drop_no_reader` a dead/absent reader (normal reload
         // transient). `stall_active` / `last_stall_ms` surface a live/recent stall
         // episode. `clockless_paces` is the mixer's own — see
-        // `mixer::ring_output::RingCounters`. `stall_log_dropped` counts a stall event that
+        // `mixer::ring_output::RingCounters`. `stall_log_dropped` counts a stall or lane event that
         // never reached `fanin-ring-log` (issue #4787/#4809 R-023): the mixer
         // thread never blocks or formats to log one, so a lost line shows up
         // only here.
@@ -1000,41 +897,6 @@ impl StateServer {
             }
         }
         buf.push('}');
-    }
-}
-
-/// Scheduling-policy name for STATUS and the startup log line; the raw integer
-/// for a policy neither the unit nor this daemon expects (SCHED_BATCH/IDLE/
-/// DEADLINE), "unknown" for `sched_getscheduler`'s -1 error return.
-pub(crate) fn sched_policy_name(policy: i32) -> String {
-    match policy {
-        libc::SCHED_FIFO => "SCHED_FIFO".to_string(),
-        libc::SCHED_RR => "SCHED_RR".to_string(),
-        libc::SCHED_OTHER => "SCHED_OTHER".to_string(),
-        -1 => "unknown".to_string(),
-        other => other.to_string(),
-    }
-}
-
-// ---- tap helpers -----------------------------------------------------
-
-/// Truncate (or create) the tap JSONL artifact under its tmpfs dir on arm, so
-/// the reply reflects a clean slate. The writer thread holds the append handle
-/// after this; here we only create the parent + zero the file. Mirrors the
-/// bridge's `truncate_tap_file`.
-fn truncate_tap_file(path: &std::path::Path) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(path, b"")
-}
-
-/// Wall-clock ms since the epoch — used only for the tap's observability-only
-/// `auto_disarm_at_epoch_ms` (enforcement uses the writer's monotonic clock).
-fn epoch_millis() -> u64 {
-    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => d.as_millis() as u64,
-        Err(_) => 0,
     }
 }
 
@@ -1224,7 +1086,7 @@ mod tests {
                 },
             ],
             output_frames_written: Arc::new(AtomicU64::new(98765)),
-            sched_policy: libc::SCHED_FIFO,
+            sched_policy: "SCHED_FIFO".to_string(),
             ring: RingObservability {
                 nominal_clock: Arc::new(AtomicBool::new(false)),
                 path: "/dev/shm/jts-ring/program.ring".to_string(),
@@ -1241,44 +1103,30 @@ mod tests {
                 stall_log_dropped: Arc::new(AtomicU64::new(2)),
             },
             selected_input_index: Arc::new(AtomicI32::new(-2)),
-            heartbeat: Arc::new(Heartbeat::new()),
+            heartbeat: Arc::new(Heartbeat::new("test")),
             sample_rate: 48000,
             period_frames: 256,
             input_buffer_frames: 4096,
             tts_metrics: Some(TtsMetrics::new(96_000)),
-            tap: Arc::new(TapState::default()),
-            tap_config: Arc::new(Mutex::new(TapConfig::default())),
-            tap_sample_rate: 48_000,
             // The disabled host-clock fragment — the common (feature-off) shape
-            // STATUS always carries. `crate::host_clock::initial_fragment` on a
+            // STATUS always carries. `crate::usb_clock::initial_fragment` on a
             // disabled config renders exactly this.
-            host_clock_fragment: Arc::new(Mutex::new(crate::host_clock::initial_fragment(
-                crate::host_clock::build_config(false, 300),
+            host_clock_fragment: Arc::new(Mutex::new(crate::usb_clock::initial_fragment(
+                crate::usb_clock::build_config(false),
             ))),
         }
     }
 
+    /// The fixture's every lane shape, unselected and selected, is what the
+    /// committed contract the Python STATUS readers check against is derived from.
     #[test]
-    fn snapshot_json_contains_expected_top_level_keys() {
+    fn status_contract_is_committed() {
         let server = make_test_server();
-        let j = server.snapshot_json();
-        for key in &[
-            "uptime_seconds",
-            "selection_mode",
-            "selected_input",
-            "inputs",
-            "sched_policy",
-            "output",
-            "tts",
-            "watchdog",
-        ] {
-            assert!(
-                j.contains(&format!(r#""{}":"#, key)),
-                "missing top-level key {} in snapshot: {}",
-                key,
-                j,
-            );
-        }
+        let unselected = server.snapshot_json();
+        let selected = server.select_input_json("airplay");
+        let derived =
+            jasper_daemon::json::status_contract([unselected.as_str(), selected.as_str()]).unwrap();
+        assert_eq!(derived, include_str!("../status-contract.json"));
     }
 
     #[test]
@@ -1298,8 +1146,6 @@ mod tests {
         );
         assert_eq!(hc["ladder"].as_str(), Some("disabled"));
         assert!(hc["probe"]["final_response_ratio"].is_null());
-        // Sibling of tap, not nested inside it.
-        assert!(parsed["tap"].is_object());
     }
 
     #[test]
@@ -1308,8 +1154,8 @@ mod tests {
         // it verbatim (the state-server only READS the shared string). Simulate
         // by swapping the fragment for an armed-config render.
         let mut server = make_test_server();
-        server.host_clock_fragment = Arc::new(Mutex::new(crate::host_clock::initial_fragment(
-            crate::host_clock::build_config(true, 300),
+        server.host_clock_fragment = Arc::new(Mutex::new(crate::usb_clock::initial_fragment(
+            crate::usb_clock::build_config(true),
         )));
         let j = server.snapshot_json();
         let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
@@ -1837,7 +1683,7 @@ mod tests {
         assert!(j.contains(r#""retries":0"#), "direct retries counter: {j}");
         // Zombie-handle forced-reopen counter (C) — additive to the direct block.
         assert!(j.contains(r#""reopens":0"#), "direct reopens counter: {j}");
-        // Card-generation forced-reopen counter (C, defect 2026-07-06) — the twin
+        // Card-generation forced-reopen counter — the twin
         // counter, additive alongside `reopens`.
         assert!(
             j.contains(r#""card_gen_reopens":0"#),
@@ -1878,84 +1724,18 @@ mod tests {
         assert_eq!(spotify["source"].as_str(), Some("lane"));
     }
 
-    // ---- C4: top-level tap{} fragment + TAP_ARM / TAP_DISARM ---------------
-
     #[test]
-    fn snapshot_json_tap_fragment_always_present_and_disarmed_by_default() {
+    fn retired_tap_verbs_are_refused_as_unknown_and_status_has_no_tap() {
+        // An older client may still send the deleted tap verbs during an
+        // install window; they must get the ordinary unknown-command error.
         let server = make_test_server();
-        let j = server.snapshot_json();
-        assert!(
-            j.contains(r#""tap":{"#),
-            "tap fragment must be present: {j}"
-        );
-        let parsed: serde_json::Value = serde_json::from_str(&j).unwrap();
-        assert_eq!(parsed["tap"]["armed"].as_bool(), Some(false));
-        assert_eq!(parsed["tap"]["events_written"].as_u64(), Some(0));
-        assert_eq!(
-            parsed["tap"]["path"].as_str(),
-            Some("/run/jasper-fanin/impulse-tap.jsonl")
-        );
-    }
-
-    #[test]
-    fn tap_arm_command_arms_and_reports_path() {
-        let server = make_test_server();
-        // Use a tmp path inside a real dir so the synchronous truncate succeeds
-        // in the test sandbox (the arm-body path constraint is /run/jasper-fanin
-        // only, which the test env may not have — so we assert the OK/ERR shape
-        // via the default path when the dir exists, else the ERR path).
-        let resp = server.tap_arm_command(r#"{"threshold":0.2,"refractory_ms":250}"#);
-        // Either the file truncated (OK armed) or the dir was absent (ERR cannot
-        // open path) — both are valid plaintext replies; assert the shape.
-        assert!(
-            resp.starts_with("OK armed path=") || resp.starts_with("ERR cannot open path"),
-            "unexpected arm reply: {resp}"
-        );
-        if resp.starts_with("OK armed") {
-            // On success the tap is armed and STATUS reflects it.
-            assert!(server.tap.armed());
-            let parsed: serde_json::Value = serde_json::from_str(&server.snapshot_json()).unwrap();
-            assert_eq!(parsed["tap"]["armed"].as_bool(), Some(true));
-            assert!((parsed["tap"]["threshold"].as_f64().unwrap() - 0.2).abs() < 1e-3);
+        for verb in [&b"TAP_DISARM\n"[..], &b"TAP_ARM {}\n"[..]] {
+            let reply: serde_json::Value =
+                serde_json::from_str(&exchange(&server, verb)).expect("JSON reply");
+            assert_eq!(reply["error"].as_str(), Some("unknown command"));
         }
-    }
-
-    #[test]
-    fn tap_arm_command_rejects_bad_params() {
-        let server = make_test_server();
-        // A zero threshold is rejected by from_arm_body -> ERR, never arms.
-        let resp = server.tap_arm_command(r#"{"threshold":0}"#);
-        assert_eq!(resp, "ERR bad arm params");
-        assert!(!server.tap.armed());
-        // A path outside /run/jasper-fanin is rejected too.
-        let resp = server.tap_arm_command(r#"{"path":"/etc/passwd"}"#);
-        assert_eq!(resp, "ERR bad arm params");
-        assert!(!server.tap.armed());
-    }
-
-    #[test]
-    fn tap_disarm_command_reports_counters_and_is_idempotent() {
-        let server = make_test_server();
-        // Arm directly (bypassing the file truncate) then disarm.
-        server
-            .tap
-            .arm(&TapConfig::default(), server.tap_sample_rate, 0);
-        server.tap.note_written();
-        server.tap.note_written();
-        server.tap.note_dropped();
-        let resp = server.tap_disarm_command();
-        assert_eq!(resp, "OK disarmed events_written=2 events_dropped=1");
-        assert!(!server.tap.armed());
-        // Idempotent — a second disarm still replies OK with the counters intact.
-        let resp = server.tap_disarm_command();
-        assert_eq!(resp, "OK disarmed events_written=2 events_dropped=1");
-    }
-
-    #[test]
-    fn tap_verbs_via_handle_connection_reply_plaintext() {
-        let server = make_test_server();
-        // TAP_DISARM over the socket → plaintext OK line (not a JSON snapshot).
-        let response = exchange(&server, b"TAP_DISARM\n");
-        assert!(response.starts_with("OK disarmed"), "got: {response}");
+        let status: serde_json::Value =
+            serde_json::from_str(&server.snapshot_json()).expect("STATUS parses");
+        assert!(status.get("tap").is_none());
     }
 }

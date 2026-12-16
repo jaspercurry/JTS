@@ -233,15 +233,6 @@ while IFS= read -r changed; do
         *) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
       esac
       ;;
-    wake_training/*)
-      # wake_training/ lives outside jasper/ (laptop-side training tooling,
-      # not shipped) so the jasper/*/*.py arm below never sees it — without
-      # this arm an edit here selects zero tests, same failure mode the
-      # rust/ arm exists to close.
-      add_test_if_present "tests/test_build_wake_feature_bank.py"
-      add_test_if_present "tests/test_build_wake_negative_feature_bank.py"
-      add_test_if_present "tests/test_wake_training_feature_bank.py"
-      ;;
     .env.example)
       # No jasper/*.py path component, so name the literal path across
       # every test file that names it.
@@ -309,7 +300,7 @@ while IFS= read -r changed; do
       # module. The conventions only reach tests whose own filename carries
       # the package/parent/module word, so a module that other files pin
       # through an import -- jasper/web/chrome.py, pinned by
-      # tests/test_control_token.py -- routes to none of them.
+      # tests/test_web_landing.py -- routes to none of them.
       add_tests_importing "${module}" || echo "==> no test imports ${changed}"
       ;;
     jasper/*.py)
@@ -388,7 +379,7 @@ while IFS= read -r changed; do
       # lane, so a Rust edit that trips them fails immediately.
       add_test_if_present "tests/test_rust_runtime_panic_freedom.py"
       add_test_if_present "tests/test_outputd_wiring.py"
-      add_test_if_present "tests/test_usbsink_impulse_tap_contract.py"
+      add_test_if_present "tests/test_route_health_counter_contract.py"
       ;;
   esac
 done < "${changed_file_tmp}"
@@ -497,8 +488,9 @@ printf '%s\n' \
   tests/test_dependency_groups.py tests/test_lint_contracts.py \
   tests/test_deploy_wiring_guards.py tests/test_shell_awk_environ_convention.py \
   tests/test_shell_env_source_convention.py \
-  tests/test_docs_impact.py tests/test_audio_measurement_boundary_ssot.py \
-  tests/test_runtime_import_closure.py >> "${selected_test_tmp}"
+  tests/test_audio_measurement_boundary_ssot.py \
+  tests/test_runtime_import_closure.py tests/test_log_event_conventions.py \
+  >> "${selected_test_tmp}"
 
 sort -u "${selected_test_tmp}" -o "${selected_test_tmp}"
 echo "==> pytest selected tests and always-on fast guards"

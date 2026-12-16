@@ -11,9 +11,10 @@ from jasper.accessories.constants import WIIM_REMOTE_2_MIC_DEVICE
 from jasper.accessories import reconcile
 from jasper.accessories import status as accessory_status
 from jasper.accessories.mic_env import ADAPTER_PLAN_HEADER, adapter_plan_path
+from jasper.bluetooth import accessory_request
 from tests.systemd_unit_helpers import value_for as _value_for
 from tests._log_events import event_field_maps, event_fields
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "jasper-input.service"
@@ -170,10 +171,8 @@ def test_an_unchanged_plan_restarts_the_adapter_host_only_when_asked(
 ):
     """With the plan unchanged nothing is applied — but the host is still
     observed, because that is the pass on which a bridge that died after the
-    last change would otherwise stay dead and unreported. The install asks for
-    the restart that loads its new code, and that pass withdraws the armed
-    source, restarts the host, and re-arms only once the adapter answers
-    (ADR-0372), without bouncing voice."""
+    last change would otherwise stay dead and unreported.
+    See ADR-0372."""
     env_file = tmp_path / "accessory-mics.env"
     _publish_steady_state(env_file)
     calls = []
@@ -476,26 +475,26 @@ def test_a_request_is_published_readably_and_claimed_exactly_once(tmp_path):
     ordinary group/other bits like anyone else."""
     request = tmp_path / "accessory-reconcile.request"
 
-    reconcile.request_reconcile("bluetooth-pair", path=str(request))
+    accessory_request.request_reconcile("bluetooth-pair", path=str(request))
 
     assert request.read_text(encoding="utf-8") == "bluetooth-pair"
     assert request.stat().st_mode & 0o777 == 0o664
 
-    assert reconcile.claim_reconcile_request(str(request)) == "bluetooth-pair"
+    assert accessory_request.claim_reconcile_request(str(request)) == "bluetooth-pair"
     assert list(tmp_path.iterdir()) == []
 
 
 def test_claiming_nothing_is_not_an_error(tmp_path):
-    assert reconcile.claim_reconcile_request(str(tmp_path / "absent")) is None
+    assert accessory_request.claim_reconcile_request(str(tmp_path / "absent")) is None
 
 
 def test_a_request_written_during_a_pass_survives_its_claim(tmp_path):
     """The whole point of claiming by rename. A requester whose change landed
     after the pass read BlueZ must get its own pass, not this one's verdict."""
     request = tmp_path / "accessory-reconcile.request"
-    reconcile.request_reconcile("source-intent", path=str(request))
+    accessory_request.request_reconcile("source-intent", path=str(request))
 
-    real_replace = reconcile.os.replace
+    real_replace = accessory_request.os.replace
 
     def replace_then_race(src, dst):
         real_replace(src, dst)
@@ -503,15 +502,15 @@ def test_a_request_written_during_a_pass_survives_its_claim(tmp_path):
         # Keyed on the claim's own source: os.replace is global here, and
         # request_reconcile publishes through it too (tmp -> request).
         if str(src) == str(request):
-            reconcile.request_reconcile("bluetooth-forget", path=str(request))
+            accessory_request.request_reconcile("bluetooth-forget", path=str(request))
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(reconcile.os, "replace", replace_then_race)
-        assert reconcile.claim_reconcile_request(str(request)) == "source-intent"
+        patch.setattr(accessory_request.os, "replace", replace_then_race)
+        assert accessory_request.claim_reconcile_request(str(request)) == "source-intent"
 
     assert request.exists(), "the racing request did not survive the claim"
     assert request.read_text(encoding="utf-8") == "bluetooth-forget"
-    assert reconcile.claim_reconcile_request(str(request)) == "bluetooth-forget"
+    assert accessory_request.claim_reconcile_request(str(request)) == "bluetooth-forget"
 
 
 @pytest.mark.parametrize(
@@ -532,7 +531,7 @@ def test_main_prefers_a_claimed_reason_over_the_fallback_argument(
     waiting names its own requester and must win — on both failure branches,
     since the soft one is the common outcome and the one that still exits 0."""
     request = tmp_path / "accessory-reconcile.request"
-    reconcile.request_reconcile("bluetooth-forget", path=str(request))
+    accessory_request.request_reconcile("bluetooth-forget", path=str(request))
 
     def fail_run(awaitable):
         awaitable.close()
@@ -696,13 +695,7 @@ def test_refresh_voice_input_starts_an_enabled_gate_owner():
 
 
 def test_refresh_voice_input_never_starts_a_parked_gate_owner(caplog):
-    """The un-park hazard. ``park_streambox_brain_units`` runs
-    ``disable --now`` on jasper-aec-reconcile but does NOT touch this
-    reconciler, so a converted full->streambox box keeps the unit FILE while we
-    keep running. ``systemctl start`` on a disabled-but-installed unit
-    SUCCEEDS, and the gate owner's ``restart_voice`` runs
-    ``systemctl enable jasper-voice.service`` — persistently re-arming the voice
-    brain on a Zero-class box whose profile exists to keep it off."""
+    """The un-park hazard."""
     calls = []
     systemctl = _gate_owner_systemctl(
         calls, load_state="loaded", unit_file_state="disabled",
@@ -765,13 +758,7 @@ def test_refresh_voice_input_falls_back_when_gate_owner_is_absent(caplog):
 
 def test_refresh_voice_input_uses_try_restart_so_it_never_starts_stopped_voice():
     """Plain `restart` would START a voice daemon the household or the
-    streambox profile deliberately stopped; `try-restart` cannot.
-
-    The no-op property is systemd's, measured on jts4 2026-08-07: rc=0 with
-    `ExecMainStartTimestamp` unchanged against a loaded-`inactive` unit AND a
-    deliberately-`failed` one, while a plain `start` on the same unit re-ran
-    it. What this test pins is the half that lives here — that we spend the
-    `try-restart` verb and never `restart`."""
+    streambox profile deliberately stopped; `try-restart` cannot."""
     for load_state, unit_file_state in (("not-found", ""), ("loaded", "disabled")):
         calls = []
         systemctl = _gate_owner_systemctl(
@@ -985,7 +972,7 @@ def test_the_path_unit_watches_the_request_file_this_module_publishes():
     )
 
     assert _value_for(body, "PathExists") == (
-        reconcile.DEFAULT_RECONCILE_REQUEST_FILE
+        accessory_request.DEFAULT_RECONCILE_REQUEST_FILE
     )
     assert _value_for(body, "Unit") == "jasper-accessory-reconcile.service"
     assert _value_for(body, "WantedBy") == "multi-user.target"
@@ -1021,8 +1008,7 @@ def test_accessory_units_never_pull_bluetooth_service_up():
 def test_nothing_can_start_the_deleted_adapter_daemon_again():
     """The fold is only done once no install step stages the old unit and no
     console script backs it: either survivor would ship a daemon that races the
-    folded task for the same GATT report and the same UDP mic source. The
-    installer's retirement block is the one place the name may still appear."""
+    folded task for the same GATT report and the same UDP mic source."""
     deleted = "jasper-wiim-remote-mic"
     assert not (ROOT / f"deploy/systemd/{deleted}.service").exists()
     assert deleted not in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -1043,11 +1029,6 @@ def test_a_published_source_with_a_dead_host_is_not_a_clean_pass(
     """try-restart succeeds against a stopped or failed unit, so on its own it
     would report a microphone that will never stream — and voice, /state and
     the doctor all read that report as an accessory mic being present.
-
-    Both parametrizations matter, and the second is the one that bites: a host
-    past its start limit stays `failed` across every later pass, and on those
-    passes the published file is unchanged, so an observation gated on "the
-    file changed" would never look again.
     """
     env_file = tmp_path / "accessory-mics.env"
     if already_published:
@@ -1140,12 +1121,7 @@ def test_a_source_is_armed_only_while_its_adapter_runs(
     monkeypatch, tmp_path: Path, caplog, before, paired, link, profile,
     armed_after,
 ):
-    """Withdraw, instruct the host, then arm (ADR-0372). No source is armed
-    while the host restarts — not even one an earlier single-file install
-    armed — and afterwards a planned source is armed only if its adapter
-    answered BlueZ; otherwise the pass fails loudly. A streambox runs voice
-    exactly while a source is armed; elsewhere voice converges only when the
-    armed file ends up different."""
+    """Withdraw, instruct the host, then arm (ADR-0372)."""
     env_file = tmp_path / "accessory-mics.env"
     plan_file = Path(adapter_plan_path(str(env_file)))
     if before == "steady":

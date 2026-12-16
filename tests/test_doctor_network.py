@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor network domain.
-
-Covers the Wi-Fi lane (active connection, regdom, guardian stash, link-local
-IPv6, avahi, flap-recovery timer), speaker identity coherence, and the USB
-management network (usb0, its NetworkManager profile, the device-activated
-dnsmasq unit, and a loopback probe of the fallback management URL). The
-composite-gadget *function* composition is jasper/cli/doctor/usbsink.py's
-concern, pinned in test_doctor_usbsink.py.
-"""
+"""Unit tests for the jasper-doctor network domain."""
 from __future__ import annotations
 
 import shutil
@@ -22,10 +14,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from jasper.cli.doctor import _evidence
+from jasper.cli.doctor import CheckResult, _evidence
 from jasper.cli.doctor import network as doctor_network
 from jasper.cli.doctor import web
-from jasper.device_probe.usb_network import (
+from jasper.net.usb_network import (
     IPv4Observation,
     IPv4ObservationState,
     UsbNetworkPlanError,
@@ -67,10 +59,7 @@ def _completed(
 
 
 def _nmcli_active_run(stdout: str):
-    """Build a fake `run` returning ``stdout`` for any nmcli invocation.
-
-    Records the argv it was called with so tests can assert the field
-    order requested from nmcli."""
+    """Build a fake `run` returning ``stdout`` for any nmcli invocation."""
     calls: list[list[str]] = []
 
     def fake_run(argv, *a, **kw):
@@ -84,8 +73,7 @@ def _nmcli_active_run(stdout: str):
 def test_active_wifi_connection_requests_the_colon_safe_field_order(monkeypatch):
     """The variable-content NAME field must be requested LAST, so the
     fixed-format TYPE/DEVICE tokens parse unambiguously ahead of an SSID that
-    contains its own colon. The parse itself is pinned on the shared function
-    (tests/test_wifi_guardian_persistence.py)."""
+    contains its own colon."""
     fake_run = _nmcli_active_run("802-11-wireless:wlan0:Home\\:2.4G\n")
     monkeypatch.setattr(doctor_network, "run", fake_run)
 
@@ -144,11 +132,6 @@ def _mock_nmcli_proc(stdout: str = "", returncode: int = 0):
 def _patch_doctor_nmcli(monkeypatch, response_stack):
     """Patch shutil.which to return a path and doctor_network.run to return
     the next CompletedProcess in response_stack for each call.
-
-    Each entry can be either a string (treated as stdout, rc=0) or
-    a CompletedProcess. The check makes 0-2 run() calls depending
-    on the path; over-long stacks are fine, under-long stacks fail
-    the call with returncode=1.
     """
     monkeypatch.setattr(
         shutil,
@@ -236,73 +219,6 @@ def test_check_avahi_jasper_control_fails_on_timeout_without_service(
 
     assert r.status == "fail"
     assert r.reason == doctor_network.REASON_AVAHI_BROWSE_TIMEOUT
-
-
-# ------------------------------------------ check_hostname_avahi_consistency
-
-
-def _patch_avahi_resolve(
-    monkeypatch, *, sys_hostname="jts", resolve=("jts.local 192.168.1.9", 0),
-    own_ips="192.168.1.9", have_binary=True,
-):
-    monkeypatch.setattr(
-        doctor_network.shutil,
-        "which",
-        lambda name: "/usr/bin/avahi-resolve-host-name" if have_binary else None,
-    )
-
-    def fake_run(cmd, timeout=5.0):
-        if cmd[:2] == ["hostname", "-s"]:
-            return _completed(cmd, stdout=sys_hostname)
-        if cmd[:2] == ["hostname", "-I"]:
-            return _completed(cmd, stdout=own_ips)
-        stdout, returncode = resolve
-        return _completed(cmd, returncode=returncode, stdout=stdout)
-
-    monkeypatch.setattr(doctor_network, "run", fake_run)
-
-
-@pytest.mark.parametrize(
-    "kwargs, status, reason",
-    [
-        ({}, "ok", ""),
-        ({"sys_hostname": ""}, "skipped", "REASON_HOSTNAME_UNREADABLE"),
-        ({"have_binary": False}, "skipped", "REASON_AVAHI_RESOLVE_MISSING"),
-        ({"resolve": ("", 1)}, "warn", "REASON_AVAHI_RESOLVE_FAILED"),
-        (
-            {"resolve": ("jts.local", 0)},
-            "warn",
-            "REASON_AVAHI_RESOLVE_UNEXPECTED_OUTPUT",
-        ),
-        (
-            {"own_ips": "192.168.1.40"},
-            "fail",
-            "REASON_HOSTNAME_COLLISION",
-        ),
-    ],
-    ids=[
-        "resolves-to-us", "no-hostname", "no-avahi-utils", "resolve-failed",
-        "unparseable-output", "another-box-owns-the-name",
-    ],
-)
-def test_check_hostname_avahi_consistency_verdicts(
-    monkeypatch, kwargs, status, reason
-):
-    """Two boxes on one name breaks `<hostname>.local` for the whole
-    household, so the collision fails; the arms that resolved nothing at all
-    (no hostname, no avahi-utils — nothing to observe) skip, while a daemon
-    that answered — whether with rc=0 and unparseable stdout, or unable to
-    resolve our own name — warns: data arrived, it just isn't the answer we
-    wanted (check_avahi_daemon only catches not-found/inactive, not this)."""
-    _patch_avahi_resolve(monkeypatch, **kwargs)
-
-    r = doctor_network.check_hostname_avahi_consistency()
-
-    assert r.status == status
-    assert r.reason == (getattr(doctor_network, reason) if reason else "")
-
-
-# ----- check_wifi_recover_timer (Wi-Fi flap recovery timer health) -----
 
 
 # ------------------------------------------------- check_identity_coherence
@@ -433,12 +349,12 @@ def _available_usb_role(monkeypatch, tmp_path):
 
 
 # ----------------------------------------------------------------------
-# check_usbnet_address_plan
+# _usbnet_address_plan
 # ----------------------------------------------------------------------
 
 
 def test_usbnet_address_plan_valid_and_consistent_is_ok():
-    result = doctor_network.check_usbnet_address_plan()
+    result = doctor_network._usbnet_address_plan()
 
     assert result.status == "ok"
     assert result.reason == ""
@@ -451,7 +367,7 @@ def test_usbnet_address_plan_missing_fails_without_blocking_wifi(monkeypatch):
         lambda: (_ for _ in ()).throw(UsbNetworkPlanError("missing")),
     )
 
-    result = doctor_network.check_usbnet_address_plan()
+    result = doctor_network._usbnet_address_plan()
 
     assert result.status == "fail"
     assert result.reason == doctor_network.REASON_USBNET_PLAN_INVALID
@@ -466,7 +382,7 @@ def test_usbnet_address_plan_attests_current_pi_identity(monkeypatch):
         ),
     )
 
-    result = doctor_network.check_usbnet_address_plan()
+    result = doctor_network._usbnet_address_plan()
 
     assert result.status == "fail"
     assert result.reason == doctor_network.REASON_USBNET_PLAN_INVALID
@@ -477,7 +393,7 @@ def test_usbnet_address_plan_projection_drift_fails(monkeypatch, tmp_path):
     drifted.write_text("wrong generation\n")
     monkeypatch.setattr(doctor_network, "DEFAULT_NM_PATH", drifted)
 
-    result = doctor_network.check_usbnet_address_plan()
+    result = doctor_network._usbnet_address_plan()
 
     assert result.status == "fail"
     assert result.reason == doctor_network.REASON_USBNET_PLAN_PROJECTION_DRIFT
@@ -488,7 +404,7 @@ def test_usbnet_address_plan_pending_migration_is_ok(monkeypatch, tmp_path):
     pending.write_text("pending\n")
     monkeypatch.setattr(doctor_network, "DEFAULT_PENDING_PATH", pending)
 
-    result = doctor_network.check_usbnet_address_plan()
+    result = doctor_network._usbnet_address_plan()
 
     assert result.status == "ok"
     assert result.reason == doctor_network.REASON_USBNET_PLAN_PENDING
@@ -509,7 +425,7 @@ def _stub_run(monkeypatch, table):
 
 
 # ----------------------------------------------------------------------
-# check_usbnet_interface
+# _usbnet_interface
 # ----------------------------------------------------------------------
 
 
@@ -518,7 +434,7 @@ def test_usbnet_interface_kill_switched_no_iface_is_ok(monkeypatch, tmp_path):
     monkeypatch.setattr(
         doctor_network, "USBNET_SYS_CLASS_NET", tmp_path / "sys-class-net",
     )
-    r = doctor_network.check_usbnet_interface()
+    r = doctor_network._usbnet_interface()
     assert r.status == "ok"
     assert r.reason == doctor_network.REASON_USBNET_KILLSWITCHED
 
@@ -530,7 +446,7 @@ def test_usbnet_interface_kill_switched_but_iface_present_is_warn(monkeypatch, t
     net_root = tmp_path / "sys-class-net"
     (net_root / "usb0").mkdir(parents=True)
     monkeypatch.setattr(doctor_network, "USBNET_SYS_CLASS_NET", net_root)
-    r = doctor_network.check_usbnet_interface()
+    r = doctor_network._usbnet_interface()
     assert r.status == "warn"
     assert r.reason == doctor_network.REASON_USBNET_IFACE_KILLSWITCH_DRIFT
 
@@ -547,7 +463,7 @@ def test_usbnet_interface_no_udc_pre_reboot_is_ok(monkeypatch, tmp_path):
     udc_dir = tmp_path / "udc"
     udc_dir.mkdir()
     monkeypatch.setenv("JASPER_UDC_CLASS_DIR", str(udc_dir))
-    r = doctor_network.check_usbnet_interface()
+    r = doctor_network._usbnet_interface()
     assert r.status == "skipped"
     assert r.reason == doctor_network.REASON_USBNET_NO_UDC
 
@@ -555,8 +471,7 @@ def test_usbnet_interface_no_udc_pre_reboot_is_ok(monkeypatch, tmp_path):
 def test_usbnet_interface_absent_with_udc_is_fail(monkeypatch, tmp_path):
     """usb0 absent while a UDC IS present and the network is wanted means the
     gadget composed+bind FAILED — u_ether registers usb0 at bind time, so a
-    bound NCM gadget always has usb0. This is a real failure (the fallback
-    management network is down), not 'nothing plugged in' (review core-3)."""
+    bound NCM gadget always has usb0."""
     monkeypatch.setenv("JASPER_USB_NETWORK", "enabled")
     monkeypatch.setattr(
         doctor_network, "USBNET_SYS_CLASS_NET", tmp_path / "sys-class-net",
@@ -564,7 +479,7 @@ def test_usbnet_interface_absent_with_udc_is_fail(monkeypatch, tmp_path):
     udc_dir = tmp_path / "udc"
     (udc_dir / "3f980000.usb").mkdir(parents=True)
     monkeypatch.setenv("JASPER_UDC_CLASS_DIR", str(udc_dir))
-    r = doctor_network.check_usbnet_interface()
+    r = doctor_network._usbnet_interface()
     assert r.status == "fail"
     assert r.reason == doctor_network.REASON_USBNET_BIND_FAILED
 
@@ -585,7 +500,7 @@ def test_usbnet_interface_intentional_host_role_is_ok(monkeypatch, tmp_path):
         ),
     )
 
-    result = doctor_network.check_usbnet_interface()
+    result = doctor_network._usbnet_interface()
 
     assert result.status == "skipped"
     assert result.reason == doctor_network.REASON_USBNET_NOT_APPLICABLE
@@ -607,7 +522,7 @@ def test_usbnet_interface_role_change_pending_is_ok(monkeypatch, tmp_path):
         ),
     )
 
-    r = doctor_network.check_usbnet_interface()
+    r = doctor_network._usbnet_interface()
     assert r.status == "ok"
     assert r.reason == doctor_network.REASON_USBNET_ROLE_CHANGE_PENDING
 
@@ -657,7 +572,7 @@ def test_usbnet_interface_pending_rows_are_ok(
         ),
     )
 
-    r = doctor_network.check_usbnet_interface()
+    r = doctor_network._usbnet_interface()
     assert r.status == "ok"
     assert r.reason == getattr(doctor_network, expected_reason)
 
@@ -682,7 +597,7 @@ def test_usbnet_interface_present_with_address_is_ok(monkeypatch, tmp_path, carr
             stderr="",
         ),
     })
-    r = doctor_network.check_usbnet_interface()
+    r = doctor_network._usbnet_interface()
     assert r.status == "ok"
     assert r.reason == reason
 
@@ -698,7 +613,7 @@ def test_usbnet_interface_present_missing_address_is_fail(monkeypatch, tmp_path)
             [], 0, stdout="3: usb0    <no address>\\n", stderr="",
         ),
     })
-    r = doctor_network.check_usbnet_interface()
+    r = doctor_network._usbnet_interface()
     assert r.status == "fail"
     assert r.reason == doctor_network.REASON_USBNET_ADDR_MISSING
 
@@ -716,13 +631,13 @@ def test_usbnet_interface_ip_command_failure_is_warn(monkeypatch, tmp_path):
             [], 1, stdout="", stderr="Device \"usb0\" does not exist.",
         ),
     })
-    r = doctor_network.check_usbnet_interface()
+    r = doctor_network._usbnet_interface()
     assert r.status == "warn"
     assert r.reason == doctor_network.REASON_USBNET_ADDR_PROBE_FAILED
 
 
 # ----------------------------------------------------------------------
-# check_usbnet_nm_profile
+# _usbnet_nm_profile
 # ----------------------------------------------------------------------
 
 
@@ -730,7 +645,7 @@ def test_usbnet_nm_profile_skips_no_iface(monkeypatch, tmp_path):
     monkeypatch.setattr(
         doctor_network, "USBNET_SYS_CLASS_NET", tmp_path / "sys-class-net",
     )
-    r = doctor_network.check_usbnet_nm_profile()
+    r = doctor_network._usbnet_nm_profile()
     assert r.status == "skipped"
     assert r.reason == doctor_network.REASON_USBNET_NOT_APPLICABLE
 
@@ -740,7 +655,7 @@ def test_usbnet_nm_profile_skips_no_nmcli(monkeypatch, tmp_path):
     (net_root / "usb0").mkdir(parents=True)
     monkeypatch.setattr(doctor_network, "USBNET_SYS_CLASS_NET", net_root)
     monkeypatch.setattr(doctor_network.shutil, "which", lambda name: None)
-    r = doctor_network.check_usbnet_nm_profile()
+    r = doctor_network._usbnet_nm_profile()
     assert r.status == "skipped"
     assert r.reason == doctor_network.REASON_USBNET_SKIPPED_NO_NMCLI
 
@@ -763,7 +678,7 @@ def test_usbnet_nm_profile_active_matches_is_ok(monkeypatch, tmp_path):
             stderr="",
         ),
     })
-    r = doctor_network.check_usbnet_nm_profile()
+    r = doctor_network._usbnet_nm_profile()
     assert r.status == "ok"
     assert r.reason == ""
 
@@ -775,7 +690,7 @@ def test_usbnet_nm_profile_no_active_connection_on_usb0_is_fail(monkeypatch, tmp
             [], 0, stdout="802-11-wireless:wlan0:Home WiFi\n", stderr="",
         ),
     })
-    r = doctor_network.check_usbnet_nm_profile()
+    r = doctor_network._usbnet_nm_profile()
     assert r.status == "fail"
     assert r.reason == doctor_network.REASON_USBNET_NM_PROFILE_MISSING
 
@@ -789,7 +704,7 @@ def test_usbnet_nm_profile_wrong_profile_on_usb0_is_fail(monkeypatch, tmp_path):
             [], 0, stdout="tun:usb0:netplan-usb0-legacy\n", stderr="",
         ),
     })
-    r = doctor_network.check_usbnet_nm_profile()
+    r = doctor_network._usbnet_nm_profile()
     assert r.status == "fail"
     assert r.reason == doctor_network.REASON_USBNET_NM_PROFILE_MISMATCH
 
@@ -801,7 +716,7 @@ def test_usbnet_nm_profile_nmcli_failure_is_warn(monkeypatch, tmp_path):
             [], 1, stdout="", stderr="nmcli: command failed",
         ),
     })
-    r = doctor_network.check_usbnet_nm_profile()
+    r = doctor_network._usbnet_nm_profile()
     assert r.status == "warn"
     assert r.reason == doctor_network.REASON_USBNET_NM_QUERY_FAILED
 
@@ -813,19 +728,19 @@ def test_usbnet_nm_profile_colon_bearing_name_mismatches(monkeypatch, tmp_path):
             [], 0, stdout="tun:usb0:legacy\\:profile\n", stderr="",
         ),
     })
-    r = doctor_network.check_usbnet_nm_profile()
+    r = doctor_network._usbnet_nm_profile()
     assert r.status == "fail"
     assert r.reason == doctor_network.REASON_USBNET_NM_PROFILE_MISMATCH
 
 
 # ----------------------------------------------------------------------
-# check_usbnet_dhcp_unit
+# _usbnet_dhcp_unit
 # ----------------------------------------------------------------------
 
 
 def test_usbnet_dhcp_unit_skips_no_systemctl(monkeypatch):
     monkeypatch.setattr(doctor_network.shutil, "which", lambda name: None)
-    r = doctor_network.check_usbnet_dhcp_unit()
+    r = doctor_network._usbnet_dhcp_unit()
     assert r.status == "skipped"
     assert r.reason == doctor_network.REASON_USBNET_SKIPPED_NO_SYSTEMCTL
 
@@ -837,7 +752,7 @@ def test_usbnet_dhcp_unit_skips_not_installed(monkeypatch):
     _seed_unit_states(**{
         doctor_network.USBNET_DHCP_UNIT: {"load_state": "not-found"},
     })
-    r = doctor_network.check_usbnet_dhcp_unit()
+    r = doctor_network._usbnet_dhcp_unit()
     assert r.status == "skipped"
     assert r.reason == doctor_network.REASON_USBNET_DHCP_NOT_INSTALLED
 
@@ -854,7 +769,7 @@ def test_usbnet_dhcp_unit_active_with_iface_present_is_ok(monkeypatch, tmp_path)
             "load_state": "loaded", "active_state": "active",
         },
     })
-    r = doctor_network.check_usbnet_dhcp_unit()
+    r = doctor_network._usbnet_dhcp_unit()
     assert r.status == "ok"
     assert r.reason == ""
 
@@ -873,7 +788,7 @@ def test_usbnet_dhcp_unit_inactive_with_iface_absent_is_ok(monkeypatch, tmp_path
             "load_state": "loaded", "active_state": "inactive",
         },
     })
-    r = doctor_network.check_usbnet_dhcp_unit()
+    r = doctor_network._usbnet_dhcp_unit()
     assert r.status == "ok"
     assert r.reason == doctor_network.REASON_USBNET_DHCP_IDLE
 
@@ -892,7 +807,7 @@ def test_usbnet_dhcp_unit_iface_present_but_unit_inactive_is_fail(monkeypatch, t
             "load_state": "loaded", "active_state": "inactive",
         },
     })
-    r = doctor_network.check_usbnet_dhcp_unit()
+    r = doctor_network._usbnet_dhcp_unit()
     assert r.status == "fail"
     assert r.reason == doctor_network.REASON_USBNET_DHCP_NOT_SERVING
 
@@ -912,13 +827,13 @@ def test_usbnet_dhcp_unit_iface_absent_but_unit_active_is_warn(monkeypatch, tmp_
             "load_state": "loaded", "active_state": "active",
         },
     })
-    r = doctor_network.check_usbnet_dhcp_unit()
+    r = doctor_network._usbnet_dhcp_unit()
     assert r.status == "warn"
     assert r.reason == doctor_network.REASON_USBNET_DHCP_TEARDOWN_DRIFT
 
 
 # ----------------------------------------------------------------------
-# check_usbnet_management_probe
+# _usbnet_management_probe
 # ----------------------------------------------------------------------
 
 
@@ -926,7 +841,7 @@ def test_usbnet_probe_skips_no_iface(monkeypatch, tmp_path):
     monkeypatch.setattr(
         doctor_network, "USBNET_SYS_CLASS_NET", tmp_path / "sys-class-net",
     )
-    r = doctor_network.check_usbnet_management_probe()
+    r = doctor_network._usbnet_management_probe()
     assert r.status == "skipped"
     assert r.reason == doctor_network.REASON_USBNET_NOT_APPLICABLE
 
@@ -936,7 +851,7 @@ def test_usbnet_probe_skips_no_nginx_site(monkeypatch, tmp_path):
     (net_root / "usb0").mkdir(parents=True)
     monkeypatch.setattr(doctor_network, "USBNET_SYS_CLASS_NET", net_root)
     monkeypatch.setattr(web, "NGINX_SITE", tmp_path / "absent.conf")
-    r = doctor_network.check_usbnet_management_probe()
+    r = doctor_network._usbnet_management_probe()
     assert r.status == "skipped"
     assert r.reason == doctor_network.REASON_USBNET_NGINX_NOT_INSTALLED
 
@@ -955,7 +870,7 @@ def _iface_and_nginx(monkeypatch, tmp_path):
     [
         (web.check_management_surface, "127.0.0.1",
          web.REASON_MANAGEMENT_HTTP_ERROR, web.REASON_MANAGEMENT_NO_ANSWER),
-        (doctor_network.check_usbnet_management_probe, PLAN.device_address,
+        (doctor_network._usbnet_management_probe, PLAN.device_address,
          doctor_network.REASON_USBNET_PROBE_HTTP_ERROR,
          doctor_network.REASON_USBNET_PROBE_NO_ANSWER),
     ],
@@ -1013,7 +928,7 @@ def test_usbnet_probe_ipv4_inspection_error_fails_loudly(monkeypatch, tmp_path):
         ),
     )
 
-    result = doctor_network.check_usbnet_management_probe()
+    result = doctor_network._usbnet_management_probe()
 
     assert result.status == "fail"
     assert result.reason == doctor_network.REASON_USBNET_PROBE_IPV4_UNREADABLE
@@ -1027,15 +942,15 @@ def test_usbnet_probe_existing_interface_without_ipv4_fails(monkeypatch, tmp_pat
         lambda _iface: IPv4Observation(IPv4ObservationState.NO_ADDRESS),
     )
 
-    result = doctor_network.check_usbnet_management_probe()
+    result = doctor_network._usbnet_management_probe()
 
     assert result.status == "fail"
     assert result.reason == doctor_network.REASON_USBNET_PROBE_NO_ADDRESS
 
 
 # ===========================================================================
-# check_wifi_regdom / check_wifi_guardian / check_wifi_link_local_ipv6 /
-# check_wifi_recover_timer — one seed/patch setup per behavior, returning the
+# check_wifi_regdom / check_wifi_guardian / check_wifi_link_local_ipv6 —
+# one seed/patch setup per behavior, returning the
 # CheckResult, with one status+reason (/ detail substring) assertion tail
 # (AGENTS.md: one altitude per behavior, prefer one parametrized test over an
 # example cluster). Test ids equal the old per-behavior function names so
@@ -1175,29 +1090,6 @@ def _wifi_case_link_local_ipv6_warns_link_local_missing(monkeypatch, tmp_path):
     return doctor_network.check_wifi_link_local_ipv6()
 
 
-def _wifi_case_recover_timer_enabled_ok(monkeypatch, tmp_path):
-    monkeypatch.setattr(doctor_network.shutil, "which", lambda _x: "/usr/bin/systemctl")
-    _seed_unit_states(**{"jasper-wifi-recover.timer": {"load_state": "loaded", "unit_file_state": "enabled"}})
-    return doctor_network.check_wifi_recover_timer()
-
-
-def _wifi_case_recover_timer_disabled_warns(monkeypatch, tmp_path):
-    monkeypatch.setattr(doctor_network.shutil, "which", lambda _x: "/usr/bin/systemctl")
-    _seed_unit_states(**{"jasper-wifi-recover.timer": {"load_state": "loaded", "unit_file_state": "disabled"}})
-    return doctor_network.check_wifi_recover_timer()
-
-
-def _wifi_case_recover_timer_not_installed_skips(monkeypatch, tmp_path):
-    monkeypatch.setattr(doctor_network.shutil, "which", lambda _x: "/usr/bin/systemctl")
-    _seed_unit_states(**{"jasper-wifi-recover.timer": {"load_state": "not-found"}})
-    return doctor_network.check_wifi_recover_timer()
-
-
-def _wifi_case_recover_timer_no_systemctl_skips(monkeypatch, tmp_path):
-    monkeypatch.setattr(doctor_network.shutil, "which", lambda _x: None)
-    return doctor_network.check_wifi_recover_timer()
-
-
 _N = doctor_network
 
 
@@ -1219,10 +1111,6 @@ _N = doctor_network
         pytest.param(_wifi_case_link_local_ipv6_ok, "ok", "", id="test_check_wifi_link_local_ipv6_ok"),
         pytest.param(_wifi_case_link_local_ipv6_warns_ignores_ipv6, "warn", _N.REASON_IPV6_METHOD_DISABLED, id="test_check_wifi_link_local_ipv6_warns_when_profile_ignores_ipv6"),
         pytest.param(_wifi_case_link_local_ipv6_warns_link_local_missing, "warn", _N.REASON_IPV6_LINK_LOCAL_MISSING, id="test_check_wifi_link_local_ipv6_warns_when_link_local_missing"),
-        pytest.param(_wifi_case_recover_timer_enabled_ok, "ok", "", id="test_check_wifi_recover_timer_enabled_ok"),
-        pytest.param(_wifi_case_recover_timer_disabled_warns, "warn", _N.REASON_RECOVER_TIMER_DISABLED, id="test_check_wifi_recover_timer_disabled_warns"),
-        pytest.param(_wifi_case_recover_timer_not_installed_skips, "skipped", _N.REASON_RECOVER_TIMER_NOT_INSTALLED, id="test_check_wifi_recover_timer_not_installed_skips"),
-        pytest.param(_wifi_case_recover_timer_no_systemctl_skips, "skipped", _N.REASON_RECOVER_TIMER_SKIPPED_NO_SYSTEMCTL, id="test_check_wifi_recover_timer_no_systemctl_skips"),
     ],
 )
 def test_check_wifi_status(monkeypatch, tmp_path, setup, expected_status, expected_reason):
@@ -1230,3 +1118,44 @@ def test_check_wifi_status(monkeypatch, tmp_path, setup, expected_status, expect
 
     assert r.status == expected_status
     assert r.reason == expected_reason
+
+
+@pytest.mark.parametrize(
+    "statuses, reported",
+    [
+        (("ok", "skipped", "skipped", "ok", "skipped"), 1),
+        (("ok", "ok", "warn", "fail", "ok"), 3),
+        (("ok", "ok", "warn", "ok", "ok"), 2),
+        (("ok", "raise", "warn", "ok", "ok"), 1),
+    ],
+    ids=["usb0-absent", "first-fail-wins", "warn-without-fail", "raise-fails-one-stage"],
+)
+def test_usb_management_network_is_one_row_for_its_worst_stage(
+    monkeypatch, statuses, reported,
+):
+    def stage(i, status):
+        bad = status in ("warn", "fail")
+
+        def run_stage():
+            if status == "raise":
+                raise OSError("boom")
+            return CheckResult(f"stage{i}", status, "d", reason=f"r{i}" if bad else "")
+
+        run_stage.__name__ = f"stage{i}"
+        return run_stage
+
+    monkeypatch.setattr(
+        doctor_network, "_USBNET_STAGES",
+        tuple(stage(i, s) for i, s in enumerate(statuses)),
+    )
+    r = doctor_network.check_usb_management_network()
+    raised = statuses[reported] == "raise"
+    assert r.status == ("fail" if raised else statuses[reported])
+    assert r.reason == (
+        doctor_network.REASON_USBNET_STAGE_RAISED if raised
+        else f"r{reported}" if r.status in ("warn", "fail") else ""
+    )
+    expected = {f"stage{i}": ("fail" if s == "raise" else s) for i, s in enumerate(statuses)}
+    if raised:
+        expected[f"stage{reported}.error"] = "OSError"
+    assert r.evidence == expected

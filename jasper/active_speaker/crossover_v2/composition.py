@@ -14,6 +14,8 @@ constructs the same engine and must not pull the web host in.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
 import logging
 from dataclasses import replace
 from functools import partial
@@ -23,8 +25,8 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
 from jasper.platform.log_event import log_event
-from jasper.platform.speaker_layout import measurement_target_id
-from jasper.audio_control.camilla import CamillaConfigRejected
+from jasper.output.speaker_layout import measurement_target_id
+from jasper.camilla.client import CamillaConfigRejected
 
 from .._common import MeasurementGraphRefused
 from .journey import PHASE_CHECK
@@ -75,7 +77,7 @@ def bind_engine_seams(
     volume_claim: VolumeClaim,
     session_volume_plan: Any,
     compose_stimulus: Compose,
-    capture_stimulus: StimulusCapture | None = None,
+    capture_stimulus: StimulusCapture,
 ) -> EngineSeams:
     """Bind the engine's graph, volume, records and playback owners."""
     play: PlaybackTransaction = ProgramPlaybackTransaction(
@@ -96,9 +98,9 @@ async def confirm_graph_is_live(cam: Any, submitted_yaml: str) -> None:
 
     Submitted TEXT cannot be compared against ``GetConfig``: a readback is a
     default-filled, normalized SUPERSET, so ``ReadConfig`` canonicalizes first
-    and strict equality applies to that. Evidence, and what was NOT measured:
-    ``docs/historical/crossover-measurement-v2-campaign-record.md``,
-    "Confirming a program graph is live".
+    and strict equality applies to that. A read-only probe on CamillaDSP 4.1.3
+    measured ``ReadConfig`` output equal to the ``GetConfig`` readback for
+    identical content; the ``SetConfig`` round trip itself was not measured.
     """
 
     try:
@@ -120,7 +122,6 @@ async def confirm_graph_is_live(cam: Any, submitted_yaml: str) -> None:
 def bind_program_playback_seams(
     cam: Any,
     *,
-    bundle_dir: str,
     artifact: Any,
     config_dir: str,
     program: "ExcitationProgram",
@@ -135,16 +136,18 @@ def bind_program_playback_seams(
     graph_evidence: Mapping[str, Any] | None = None,
     phase: str = "",
     before_play: Callable[[Any, Any, str], Awaitable[None]] | None = None,
+    side: str = "",
 ) -> dict[str, Any]:
     """The real CamillaController-backed seams for :func:`play_program`.
 
     Returns the keyword mapping ``play_program(program,
     session_volume_plan=..., **bind_program_playback_seams(...))`` consumes.
     ``writer_lock`` is held across the play so no other DSP writer can replace
-    the measurement graph mid-capture; ``readmit`` re-reads the WAV bytes fresh
-    rather than trusting the composed program.
+    the measurement graph mid-capture. ``readmit`` reads the WAV once and admits
+    those bytes rather than the composed program; ``play_wav`` plays only bytes
+    an allowed admission read.
     """
-    from jasper.dsp_control.dsp_apply import dsp_writer_lock  # lazy: test_crossover_v2_program_transaction patches dsp_apply.dsp_writer_lock
+    from jasper.camilla.apply import dsp_writer_lock  # lazy: test_crossover_v2_program_transaction patches dsp_apply.dsp_writer_lock
 
     from ..program_admission import (  # lazy: test_crossover_v2_program_transaction patches program_admission
         readmit_program_from_wav,
@@ -155,30 +158,50 @@ def bind_program_playback_seams(
     if not graph_yaml:
         raise ValueError("playback requires its installed measurement graph")
 
+    admitted: bytes | None = None
+
     async def _play_wav() -> Any:
+        wav = admitted
+        if wav is None:
+            raise ProgramPlaybackError("program bytes were not admitted")
         await confirm_graph_is_live(cam, graph_yaml)
         if before_play is not None:
             await before_play(program, artifact, phase or program.phase)
-        play = partial(verified_program_aplay, bundle_dir, artifact, timeout_s=timeout_s)
+        play = partial(verified_program_aplay, wav, wav_path, timeout_s=timeout_s)
         observer = playback_observer.get()
         return await observer(program, play) if observer else await play()
 
-    async def _readmit() -> Any:
+    def _admit() -> tuple[bytes, Any]:
+        wav = Path(wav_path).read_bytes()
+        # Capture provenance records ``artifact.sha256`` as the stimulus played.
+        read_sha256 = hashlib.sha256(wav).hexdigest()
+        if artifact is not None and read_sha256 != artifact.sha256:
+            log_event(
+                logger, "active_speaker.program_playback", level=logging.WARNING,
+                result="refused", reason="wav_identity_mismatch", stimulus_id=program.stimulus_id,
+                recorded_sha256=artifact.sha256[:12], read_sha256=read_sha256[:12],
+            )
+            raise ProgramPlaybackError("program WAV bytes differ from their recorded identity")
         arguments = dict(
             topology=topology,
             safety_profile=safety_profile,
             role_targets=role_targets,
             session_volume_db=session_volume_db,
+            side=side,
         )
-        readmit: Callable[[], Any]
         if not summed:
-            readmit = partial(readmit_program_from_wav, program, wav_path, **arguments)
-        else:
-            readmit = partial(
-                readmit_summed_program_from_wav, program, wav_path,
-                graph_yaml=graph_yaml, graph_evidence=graph_evidence, **arguments,
-            )
-        return await asyncio.to_thread(readmit)
+            return wav, readmit_program_from_wav(program, io.BytesIO(wav), graph_yaml=graph_yaml, **arguments)
+        return wav, readmit_summed_program_from_wav(
+            program, io.BytesIO(wav),
+            graph_yaml=graph_yaml, graph_evidence=graph_evidence, **arguments,
+        )
+
+    async def _readmit() -> Any:
+        nonlocal admitted
+        admitted = None
+        wav, admission = await asyncio.to_thread(_admit)
+        admitted = wav if admission.allowed else None
+        return admission
 
     return {
         "play_wav": _play_wav,
@@ -250,13 +273,14 @@ def bind_program_composer(
 
         artifact = await asyncio.to_thread(render)
         return ProgramForStimulus(program, bind_program_playback_seams(
-            cam_factory(), bundle_dir=str(bundle_dir), artifact=artifact,
+            cam_factory(), artifact=artifact,
             config_dir=config_dir, program=program, wav_path=str(wav_path),
             topology=topology, safety_profile=safety_profile,
             role_targets=role_targets, session_volume_db=level_db,
             graph_yaml=expected_graph, summed=spec.graph_scope != GRAPH_SCOPE_DRIVERS,
             graph_evidence=evidence,
             phase=phase, before_play=partial(before_play, spec) if before_play else None,
+            side=spec.side,
         ))
 
     return compose

@@ -12,15 +12,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from jasper.audio_control import camilla
-from jasper.dsp_control import dsp_apply
-from jasper.control import restart_broker
+from jasper.camilla import client as camilla
+from jasper.camilla import apply as dsp_apply
+from jasper.platform import restart_broker
 from jasper.sound import runtime as sound_runtime
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
 from jasper.active_speaker.baseline_reemit import reemit_applied_baseline
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
 from jasper.active_speaker.graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
-from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.graph_selector import (
@@ -33,8 +33,8 @@ from jasper.active_speaker.graph_selector import (
     safe_graph_for_current_topology,
 )
 from jasper.active_speaker.state_paths import baseline_profile_state_path
-from jasper.audio_routes.output_topology import OutputTopology, topology_config_fingerprint
-from jasper.audio_routes.output_topology_store import load_output_topology_strict, stamp_statefile_convergence
+from jasper.output.topology import OutputTopology, topology_config_fingerprint
+from jasper.output.topology_store import load_output_topology_strict, stamp_statefile_convergence
 from jasper.platform.service_units import OUTPUTD_SERVICE
 
 logger = logging.getLogger(__name__)
@@ -237,34 +237,24 @@ async def _converge_committed_topology(
     prior_config_path: str | None,
     profile_path: str | Path | None,
     config_dir: str | Path | None,
-    stay_parked: bool = False,
-    parked_reason: str | None = None,
 ) -> RuntimeConvergenceResult:
-    if stay_parked:
-        decision = parked_safe_graph_decision(
-            topology,
-            reason=parked_reason or (
-                "parked after a topology change that invalidated runtime evidence"
-            ),
+    decision = safe_graph_for_current_topology(
+        topology,
+        current_config_path=prior_config_path,
+    )
+    try:
+        decision = compose_selected_flat_graph(
+            decision,
+            topology=topology,
+            profile_path=profile_path,
+            config_dir=config_dir,
         )
-    else:
-        decision = safe_graph_for_current_topology(
-            topology,
-            current_config_path=prior_config_path,
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        return RuntimeConvergenceResult(
+            decision,
+            False,
+            f"{type(exc).__name__}: {exc}",
         )
-        try:
-            decision = compose_selected_flat_graph(
-                decision,
-                topology=topology,
-                profile_path=profile_path,
-                config_dir=config_dir,
-            )
-        except (OSError, RuntimeError, ValueError, TypeError) as exc:
-            return RuntimeConvergenceResult(
-                decision,
-                False,
-                f"{type(exc).__name__}: {exc}",
-            )
     if not decision.ok or not decision.selected_config_path:
         return RuntimeConvergenceResult(decision, False, decision.reason)
     # Temporary pre-commit park is raw-only, but committed unconfigured intent
@@ -313,10 +303,8 @@ def park_and_commit_topology(
     controller_factory: Callable[[], Any] | None = None,
     profile_path: str | Path | None = None,
     config_dir: str | Path | None = None,
-    stay_parked: bool = False,
-    parked_reason: str | None = None,
 ) -> TopologyRuntimeMutationResult:
-    """Park changed intent before commit; re-pins stay parked until Apply."""
+    """Park changed intent before commit."""
 
     return asyncio.run(
         _park_and_commit_topology(
@@ -327,8 +315,6 @@ def park_and_commit_topology(
             controller_factory=controller_factory,
             profile_path=profile_path,
             config_dir=config_dir,
-            stay_parked=stay_parked,
-            parked_reason=parked_reason,
         )
     )
 
@@ -341,8 +327,6 @@ async def _park_and_commit_topology(
     controller_factory: Callable[[], Any] | None,
     profile_path: str | Path | None,
     config_dir: str | Path | None,
-    stay_parked: bool = False,
-    parked_reason: str | None = None,
 ) -> TopologyRuntimeMutationResult:
     controller = _controller(controller_factory)
     lock_path = getattr(
@@ -387,8 +371,6 @@ async def _park_and_commit_topology(
             prior_config_path=prior_path,
             profile_path=profile_path,
             config_dir=config_dir,
-            stay_parked=stay_parked,
-            parked_reason=parked_reason,
         )
         return TopologyRuntimeMutationResult(parked, convergence)
 

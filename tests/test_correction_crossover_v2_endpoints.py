@@ -1,20 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""W5a endpoint binding: the v2 host, its status projection, and the conductor.
-
-Integration tests drive :mod:`jasper.web.correction_crossover_v2`'s apply,
-recovery and evidence-retention handlers and
-:mod:`jasper.web.correction_crossover_v2_status`'s projection against a REAL
-``CrossoverV2Session`` conductor and REAL evidence store — no network, no
-phone driver, no wire protocol.
-
-Route registration + CSRF ordering ride the existing exact-surface contract
-test (tests/test_web_correction_setup.py::test_known_post_routes_reach_csrf_guard,
-which drives every ``_POST_ROUTES`` entry — now including the three
-``/crossover/v2/*`` routes — to the CSRF guard); this file adds the
-flow-selector refusals the dispatch relies on.
-"""
+"""W5a endpoint binding: the v2 host, its status projection, and the conductor."""
 
 from __future__ import annotations
 
@@ -45,7 +32,7 @@ from unittest.mock import AsyncMock
 import numpy as np
 import pytest
 
-from jasper.active_speaker.bundles import CAPTURE_KIND_SEQUENTIAL, open_bundle
+from jasper.active_speaker.bundles import open_bundle
 from jasper.platform.atomic_io import env_lock_path, flock_held
 from jasper.active_speaker.crossover_v2.door import IsolationHold, level_window
 from jasper.active_speaker.session_volume_plan import SessionVolumeOpenResult, SessionVolumeRestoreResult
@@ -55,9 +42,12 @@ from tests.active_speaker_fixtures import empty_protection, mono_output_topology
 from jasper.audio_measurement.calibration import CalibrationCurve
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import V2ConductorContext
+from jasper.active_speaker import design_draft
+from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
+from jasper.output import topology_store as output_topology_store
+from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
-    PHASE_LATERAL,
     PHASE_MEASURE,
     PHASE_VERIFY,
 )
@@ -65,18 +55,14 @@ from jasper.active_speaker.crossover_v2.capture_plan import (
     POSITION_BATCH_CONFIG_KEY,
     POSITION_BATCH_SIZE_KEY,
     POSITION_BATCH_START_KEY,
-    V2_FIRST_BEGIN_TIMEOUT_S,
-    v2_first_begin_timeout_s,
 )
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams, V2RecordPublishers
+from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
 from jasper.active_speaker.run_request import RunRequest, resolve_plan
 from jasper.active_speaker import crossover_envelope_v2 as v2projection, plan_run
 from jasper.active_speaker import baseline_profile
 
-import jasper.playback_state.capture_protocol as capture_protocol
-from jasper.playback_state.capture_protocol import MAX_TTL_S
 from jasper.web import correction_crossover_v2 as v2host
-from jasper.web import correction_capture, correction_crossover_backend, correction_runtime, correction_setup
+from jasper.web import correction_crossover_backend, correction_runtime, correction_setup
 from jasper.web import correction_crossover_v2_apply as v2apply
 from jasper.active_speaker.crossover_v2.conductor_context import ensure_crossover_preview_ready
 from jasper.web import correction_crossover_v2_status as v2status
@@ -92,7 +78,7 @@ from tests.crossover_v2_fixtures import (
     _preset,
     _roles,
 )
-from jasper.audio_routes.output_topology_store import save_output_topology, load_output_topology
+from jasper.output.topology_store import save_output_topology, load_output_topology
 
 
 @pytest.fixture(autouse=True)
@@ -112,11 +98,7 @@ def _bg_run_async(coro, *, timeout=None):
 
 
 def _own_the_fader(monkeypatch, cam) -> None:
-    """Seat a real ``VolumeOwner`` over ``cam`` for the drain paths.
-
-    After W5-c1 the plan reaches the fader through the owner, so a drain test
-    without one exercises the fail-closed no-owner door instead of the drain.
-    """
+    """Seat a real ``VolumeOwner`` over ``cam`` for the drain paths."""
     seat_process_volume_owner(
         monkeypatch,
         lambda db: cam.set_volume_db(db, best_effort=True),
@@ -150,17 +132,7 @@ def _live_measurement_session(
     *,
     ceiling_s: float = 10.0,
 ):
-    """A plan holding a LIVE rank-1 claim over a real owner, as a drain finds it.
-
-    Every out-of-runner drain scenario needs the same four things standing up
-    together — a real ``VolumeOwner`` over a fake fader, a genuinely held
-    ``MeasurementVolumeClaim``, an opened plan, and that plan installed as the
-    host's — because a double that merely LOOKS held exercises the no-claim
-    door instead of the drain.
-
-    Returns ``(plan, cam, claim, clock)``; ``clock`` is a one-element list the
-    caller advances to walk past the ceiling.
-    """
+    """A plan holding a LIVE rank-1 claim over a real owner, as a drain finds it."""
     from jasper.active_speaker.crossover_v2.volume_claim import (
         MeasurementVolumeClaim,
         OwnerVolumeDoor,
@@ -169,7 +141,7 @@ def _live_measurement_session(
         SessionVolumeOpenResult,
         SessionVolumePlan,
     )
-    from jasper.audio_resources.volume_owner import volume_owner
+    from jasper.camilla.volume_owner import volume_owner
 
     clock = [1000.0]
     plan = SessionVolumePlan(
@@ -208,118 +180,10 @@ def _apply(raw, run_async, camilla_factory, *, status=None):
     return v2apply.handle_v2_apply(raw, run_async, camilla_factory)
 
 
-def test_the_first_begin_budget_defaults_to_the_constant(monkeypatch):
-    """Unset env ⇒ the shipped 300 s, read off the constant itself."""
-    monkeypatch.delenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", raising=False)
-    assert v2_first_begin_timeout_s() == V2_FIRST_BEGIN_TIMEOUT_S == 300.0
-
-
-def test_the_first_begin_budget_takes_an_in_range_override(monkeypatch):
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", "900")
-    assert v2_first_begin_timeout_s() == 900.0
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "",           # present but empty — an operator who blanked the line
-        "   ",
-        "soon",       # unparseable
-        "29.9",       # below the 30 s floor
-        "99999",      # above the ceiling
-    ],
-)
-def test_a_bad_first_begin_value_falls_back_to_the_default(monkeypatch, raw):
-    """A jasper.env typo can never shorten or brick the first-begin window.
-
-    Same fall-back idiom as every other ``bounded_env_float`` knob — the value
-    is dropped silently, not raised, because the alternative is a commissioning
-    flow that refuses to start over a stray character.
-    """
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", raw)
-    assert v2_first_begin_timeout_s() == V2_FIRST_BEGIN_TIMEOUT_S
-
-
-def test_the_first_begin_ceiling_is_the_session_ceiling(monkeypatch):
-    """The ceiling IS ``MAX_TTL_S``, not a copy of it that agrees today.
-
-    ``.env.example`` tells an operator the 3600 s bound is the longest link the
-    the transport grants, so nothing above it can mean anything on any stage.
-    That sentence is only true while the reader derives its ceiling from
-    ``MAX_TTL_S`` — a hard-coded twin would pass every other test in this file
-    and make the disclosure a lie the day either number moved.
-
-    So the last two lines MOVE THE OWNER rather than trusting the numbers to
-    agree. The reader takes ``MAX_TTL_S`` through a function-local import, so
-    the lookup happens per call and a patched owner is genuinely what it reads —
-    which is the whole justification for that import being function-local
-    instead of joining the top-level one. A twin answers the default here.
-    """
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", str(MAX_TTL_S))
-    assert v2_first_begin_timeout_s() == float(MAX_TTL_S)
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", str(MAX_TTL_S + 1))
-    assert v2_first_begin_timeout_s() == V2_FIRST_BEGIN_TIMEOUT_S
-
-    monkeypatch.setattr(capture_protocol, "MAX_TTL_S", 7200)
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", "7000")
-    assert v2_first_begin_timeout_s() == 7000.0  # a twin would answer 300.0
-
-
-def test_the_env_example_ceiling_prose_tracks_max_ttl_s():
-    """The operator-facing 3600 is prose, so only a test can keep it honest.
-
-    ``.env.example`` states the ceiling twice — once as the advertised range and
-    once as the sentence naming what the bound IS. Prose cannot be derived the
-    way the reader's ``hi=`` is, so those are the two copies an OPERATOR reads,
-    and the only ones this change leaves unguarded by the derivation itself.
-
-    Deliberately a containment check, not a parse: the wording is free to be
-    rewritten, the NUMBER is not free to disagree with its owner. **Scope, said
-    plainly rather than implied:** this catches the block going stale as a whole
-    — the case that actually happens, since ``MAX_TTL_S`` moving leaves both
-    copies behind at once. It does NOT catch someone updating one copy and not
-    the other, because a live number anywhere in the block satisfies it. That
-    gap is left open rather than closed with a positional parse, which would
-    pin the wording this test deliberately leaves free, and which needs two
-    independent things to go wrong before it bites.
-
-    **What the residual gap costs, stated straight rather than softened.** If
-    ``MAX_TTL_S`` ever SHRINKS — it mirrors a separately released artifact, and
-    a mirror tracks down as well as up — this guard fires, and a half-update
-    that fixes only the advertised range leaves the other sentence quoting the
-    old, HIGHER bound. An operator who believes it sets a value above the real
-    ceiling, and nothing clamps that: ``bounded_env_float`` DROPS an
-    out-of-range value and silently answers the 300 s default, which is the
-    very failure this knob exists to prevent. (The Worker's clamp is on
-    ``ttl_s`` mint requests and does not reach this knob.) Accepted because the
-    likely direction — the owner growing, both copies left behind — is the one
-    the assertion below catches outright.
-    """
-    text = (Path(__file__).resolve().parents[1] / ".env.example").read_text()
-    start = text.index("# JASPER_V2_FIRST_BEGIN_TIMEOUT_S")
-    block = text[start:text.index("\nJASPER_V2_FIRST_BEGIN_TIMEOUT_S=", start)]
-    assert str(MAX_TTL_S) in block, (
-        "the .env.example ceiling prose no longer names MAX_TTL_S's value; "
-        "an operator is being told a stale bound"
-    )
-
-
 def test_position_retention_survives_a_retake_through_the_real_evidence_store(
     tmp_path,
 ):
-    """The retention seam against the REAL, write-once store — not a lambda.
-
-    Round-1 review blocker B3: every other test substitutes a recorder for
-    the retention seam, so nothing exercised the store's write-once contract.
-    Against the real one, two takes of a retaken position used to collide on a
-    single path: the second write was refused (fail-soft, so the session
-    survived) and the ONLY surviving sidecar described the REPLACED take — its
-    wav, its prompt — while the curve actually in the cloud had no record at
-    all. That inverts the forensic honesty the retention bump was paid for.
-
-    What this pins: both takes persist, under distinguishable paths, each
-    describing itself.
-    """
+    """The retention seam against the REAL, write-once store — not a lambda."""
     from jasper.active_speaker.bundles import open_bundle
     from jasper.active_speaker.commissioning_evidence_store import (
         CommissioningEvidenceStore,
@@ -396,14 +260,7 @@ def test_position_retention_survives_a_retake_through_the_real_evidence_store(
 def test_retained_position_is_recorded_in_the_bundle_it_was_written_into(
     tmp_path,
 ):
-    """A retained take is findable from the bundle's own metadata.
-
-    Before this, the seam wrote the WAV straight to the bundle-relative path
-    it minted and registered it nowhere: ``info.json`` reported
-    ``summed_captures: []`` and ``artifact_manifest.json`` listed only
-    ``info.json`` itself, so a bundle carrying tens of MB of real audio did
-    not describe any of it.
-    """
+    """A retained take's WAV is entered in the bundle's artifact manifest."""
     from jasper.active_speaker.bundles import open_bundle
     from jasper.active_speaker.commissioning_evidence_store import (
         CommissioningEvidenceStore,
@@ -437,23 +294,12 @@ def test_retained_position_is_recorded_in_the_bundle_it_was_written_into(
     )
 
     assert bank_id, "the record must bank, or the WAV assertions below are vacuous"
-    entries = json.loads((bundle_dir / "info.json").read_text())["summed_captures"]
-    assert len(entries) == 1
-    entry = entries[0]
-    assert entry["group"] == f"{PHASE_VERIFY}_04_a04"
-    assert (bundle_dir / entry["artifact_path"]).read_bytes() == take
-    assert (bundle_dir / entry["capture_json_path"]).is_file()
-
     manifest = json.loads((bundle_dir / "artifact_manifest.json").read_text())
-    recorded = {
-        artifact["path"]: artifact for artifact in manifest["artifacts"]
-    }
-    assert entry["artifact_path"] in recorded
-    assert entry["capture_json_path"] in recorded
-    assert recorded[entry["artifact_path"]]["byte_size"] == len(take)
-    assert recorded[entry["artifact_path"]]["sha256"] == hashlib.sha256(
-        take
-    ).hexdigest()
+    wav, = (artifact for artifact in manifest["artifacts"]
+            if artifact["kind"] == "jts_active_speaker_capture_wav")
+    assert (bundle_dir / wav["path"]).read_bytes() == take
+    assert wav["byte_size"] == len(take)
+    assert wav["sha256"] == hashlib.sha256(take).hexdigest()
 
 
 def _bundle_store(tmp_path):
@@ -476,68 +322,10 @@ def _bundle_store(tmp_path):
     )
 
 
-@pytest.mark.parametrize(
-    ("phase", "expected_kind"),
-    [
-        (PHASE_CHECK, CAPTURE_KIND_SEQUENTIAL),
-        (PHASE_MEASURE, CAPTURE_KIND_SEQUENTIAL),
-        (PHASE_LATERAL, CAPTURE_KIND_SEQUENTIAL),
-        (PHASE_VERIFY, "summed"),
-    ],
-)
-def test_a_banked_take_records_the_kind_its_phase_actually_played(
-    tmp_path: Path, phase: str, expected_kind: str,
-) -> None:
-    """CHECK, MEASURE and LATERAL play ONE recording that steps through every
-    driver in turn, which is neither a single driver nor a simultaneous sum.
-    They were banked as ``summed`` only because the taxonomy had no third
-    value; now they are banked as what they are. A lateral pose's drivers take
-    belongs with the other two: it plays MEASURE's composer, the same stimulus
-    under a third name. VERIFY really does play one summed sweep and keeps the
-    old label.
-    """
-
-    store = _bundle_store(tmp_path)
-    bundle_dir = Path(store.bundle_dir)
-    bank = retained_take_writer(store, "cap_kind_session", asyncio.run)
-
-    class _Result:
-        wav = b"take-bytes"
-
-    # A lateral pose names its prompted spot ``pose_id``; every other phase
-    # calls it ``position_id``. The two vocabularies
-    # ``crossover_v2_banked_round._take_identity`` keeps apart, so the lateral
-    # row drives the shape a pose really banks.
-    id_key = "pose_id" if phase == PHASE_LATERAL else "position_id"
-    bank(
-        _Result(),
-        {
-            id_key: f"{phase}_00",
-            "phase": phase,
-            "index": 0,
-            "attempt": 1,
-            "take_id": f"{phase}_00_a01",
-            "measure_kind": "",
-            "prompt": "",
-            "wide": False,
-            "captured_at": 1.0,
-            "session_id": "cap_kind_session",
-            "wav_sha256": "d" * 64,
-        },
-    )
-
-    info = json.loads((bundle_dir / "info.json").read_text())
-    # Every kind here shares one list — the recorded kind is the only thing
-    # that tells the three apart, which is why it is written at all.
-    assert [e["kind"] for e in info["summed_captures"]] == [expected_kind]
-
-
 def test_an_old_state_file_with_retired_blocks_loads_and_drops_them(monkeypatch):
     """A state file from an older build carries ``cloud``,
     ``evidence.cloud_artifacts`` and ``evidence.household_findings``, and the
-    stored journey (``accepted_phases``, ``applied``). It still loads
-    everywhere, no surface reports or grades those stale blocks, and the next
-    persist does not carry them. A new run carries no candidate."""
+    stored journey (``accepted_phases``, ``applied``)."""
     from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
 
     passing_group = {
@@ -599,7 +387,6 @@ def _rearm_conductor(session_id: str, *, index_phase_map: dict) -> Any:
         session_volume_db=SESSION_VOLUME_DB,
         seams=V2FlowSeams(
             analyze=lambda *a, **k: None,
-            records=V2RecordPublishers(check=lambda *a, **k: None),
         ),
         driver_spacing_m=0.15,
         index_phase_map=index_phase_map,
@@ -608,24 +395,7 @@ def _rearm_conductor(session_id: str, *, index_phase_map: dict) -> Any:
 
 
 def test_a_persisted_state_write_drops_the_retired_fc_selection():
-    """``fc_selection`` is versioned-ABSENT, not versioned-null (ticket 2.4).
-
-    Stage 2 used to copy a measuring session's Fc recommendation forward across
-    the seam, because a stage-2 conductor never had one and would otherwise
-    persist ``None`` over a live recommendation the household was mid-decision
-    on. The selector that produced recommendations is retired, so there is no
-    live value to protect and no product read path that reads one (the offline
-    archaeology scripts still do, deliberately): the carry-forward
-    went with it.
-
-    What replaces it is the honest shape. A persist writes no ``fc_selection``
-    key at ALL — not the key set to ``None``, which would read as "a comparison
-    that produced nothing", and not a copy of a legacy value, which would carry
-    a retired verdict into a record whose version has no such field. A round
-    banked under the old build keeps its payload right up until the next write
-    ages it out, and no reader touches it either way
-    (``test_a_legacy_fc_selection_is_inert_and_never_refuses``).
-    """
+    """``fc_selection`` is versioned-ABSENT, not versioned-null (ticket 2.4)."""
     legacy = {
         "verdict": "recommend_alternative", "configured_hz": 2000.0,
         "recommended_hz": 1750.0, "margin_db": 1.4, "evaluated": 6,
@@ -666,7 +436,6 @@ def _rearm_conductor_for_persist(session_id: str, index_phase_map: dict, **kwarg
         session_volume_db=SESSION_VOLUME_DB,
         seams=V2FlowSeams(
             analyze=lambda *a, **k: None,
-            records=V2RecordPublishers(check=lambda *a, **k: None),
         ),
         driver_spacing_m=0.15,
         index_phase_map=index_phase_map,
@@ -682,7 +451,7 @@ def test_prepare_refuses_when_volume_needs_recovery():
     v2volume.set_volume_plan_for_tests(_NeedsRecovery())
     with pytest.raises(refusal_copy.CrossoverV2Refused) as excinfo:
         v2host.prepare_v2_session(
-            _inline_body(), status={}, run_async=None, camilla_factory=None
+            _inline_body(), status={}, camilla_factory=None
         )
     assert excinfo.value.code == refusal_copy.REASON_VOLUME_UNRESOLVED
     assert correction_runtime.refusal_envelope(excinfo.value)["next_action"]["id"] == "recover_volume"
@@ -693,7 +462,7 @@ def test_prepare_refuses_when_volume_needs_recovery():
 def test_session_requires_a_request(body):
     from jasper.web.correction_runtime import refusal_envelope
     with pytest.raises(refusal_copy.CrossoverV2Refused) as caught:
-        v2host.prepare_v2_session(body, status={}, run_async=None, camilla_factory=None)
+        v2host.prepare_v2_session(body, status={}, camilla_factory=None)
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == "program_plan_shape_invalid"
     assert envelope["next_action"]
@@ -713,7 +482,7 @@ def test_session_open_refuses_the_preflight_candidate_code(monkeypatch):
     monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(plan))
     with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
         v2host.prepare_v2_session({"request": {"program": "room", "candidates": ["unbanked"]}},
-                                  status={}, run_async=None, camilla_factory=None)
+                                  status={}, camilla_factory=None)
     assert exc.value.code == "not_found"
     assert refusal_copy_for(exc.value.code)[1]
 
@@ -738,25 +507,30 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
         lambda *_: pytest.fail("bundle opened before protection preflight"),
     )
     with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
-        v2host.prepare_v2_session(_inline_body(), status={}, run_async=None, camilla_factory=None)
+        v2host.prepare_v2_session(_inline_body(), status={}, camilla_factory=None)
+    assert refused.value.code == "driver_protection_invalid"
+    assert correction_runtime.refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
+
+
+def test_prepare_refuses_two_sides_with_different_floors_before_bundle(monkeypatch):
+    """ADR-0477: through the real context, before the bundle opens and before anything plays."""
+    class _Ready:
+        needs_recovery = False
+
+    topology, view, status = stereo_declaration(floors=(3500.0, 2500.0))
+    v2volume.set_volume_plan_for_tests(_Ready())
+    monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
+    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
+    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
+    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda *_: pytest.fail("bundle opened"))
+    with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+        v2host.prepare_v2_session(_inline_body(), status=status, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
     assert correction_runtime.refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
 
 
 def test_save_v2_state_refuses_a_non_finite_number_and_writes_nothing():
-    """#2839: the writer fails, not the packet.
-
-    The crossover-v2 evidence packet copies fields out of this state verbatim
-    and fingerprints them, and ``evidence_identity.json_fingerprint`` refuses a
-    non-finite number — so a NaN banked here costs the round its WHOLE evidence
-    packet, at a reader, hours after the code that produced it returned.
-    ``allow_nan=False`` moves the failure to this writer, where that code is
-    still on the stack.
-
-    Nothing half-written, and that is structural rather than lucky:
-    ``json.dumps`` raises while evaluating an ARGUMENT, so ``atomic_write_text``
-    is never entered and the prior state is still on disk afterwards.
-    """
+    """#2839: the writer fails, not the packet."""
     v2state.save_v2_state({"session_id": "cap_ok"})
     good = v2state.load_v2_state()
 
@@ -849,13 +623,7 @@ def test_production_analyze_threads_geometry_and_resolved_calibration(monkeypatc
 
 
 def test_production_analyze_threads_the_pages_frame_report(monkeypatch):
-    """#2094: this seam is the ONLY place both halves of the frame ledger exist.
-
-    The page's account arrives on the capture's authenticated event channel and
-    the received count comes out of the WAV this function just decoded, so if
-    the report does not cross here it never gets compared to anything — which
-    is precisely the state the 2026-08-03 forensics found.
-    """
+    """#2094: this seam is the ONLY place both halves of the frame ledger exist."""
     from jasper.audio_measurement import program_analysis as pa_mod
     from jasper.audio_measurement.program import build_verify_program
     from jasper.audio_measurement.program_analysis import (
@@ -1125,7 +893,7 @@ def test_setup_calibration_observation_is_redacted_safe():
         {"calibration": {"mode": "stored", "calibration_id": "cal-1"}}
     ) == ("stored", "cal-1")
     assert v2evidence._setup_calibration_observation(
-        {"calibration": {"mode": "serial", "serial": "810-8494"}}
+        {"calibration": {"mode": "serial", "serial": "000-0001"}}
     ) == ("serial", "")
 
 
@@ -1152,16 +920,17 @@ def _seed_household_mic(tmp_path, monkeypatch):
     )
 
     record = store_calibration(
+        sign_convention="correction",
         text="20 -1\n100 0\n1000 1\n",
         provider="minidsp",
         model="minidsp_umik2",
         label="miniDSP UMIK-2",
         source="https://vendor.example/cal.txt",
-        serial="810-8494",
+        serial="000-0001",
         root=cal_root,
     )
     write_household_mic(
-        household_mic_from_calibration(record, serial="810-8494"),
+        household_mic_from_calibration(record, serial="000-0001"),
         path=household_path,
     )
     return record
@@ -1251,11 +1020,7 @@ def test_plan_flow_stored_calibration_refuses_on_device_mismatch(
 ):
     """The 2026-07-20 incident, through the full production seam: the
     household's UMIK-2 calibration is the resolvable stored default, but THIS
-    capture's phone-reported device is a Dayton iMM-6C. The real
-    ``resolve_setup_calibration`` seam must refuse to apply it — the
-    analysis still runs (never blocked), annotated uncalibrated, with BOTH
-    the existing ``crossover_v2_uncalibrated_capture`` WARN and the NEW
-    distinct mismatch event."""
+    capture's phone-reported device is a Dayton iMM-6C."""
     import logging as _logging
 
     from jasper.audio_measurement import program_analysis as pa_mod
@@ -1323,14 +1088,8 @@ def test_the_status_block_is_the_stored_failure_and_the_recovery_flag():
     assert v2status.crossover_v2_status_block() == {"failure": {"code": "clipped"}, "needs_recovery": True}
 
 
-def _linearization_summary(linearization=None, *, outcome=None, analysis=None):
-    """``_candidate_summary`` of a measured candidate — the projection itself.
-
-    This is the hop from ``MeasuredCrossoverCandidate`` into the session-scoped
-    wizard payload. The envelope suite's own ``_candidate_summary`` is a test
-    fixture that starts on the far side of it, so nothing over there can see
-    this projection at all.
-    """
+def _linearization_summary(linearization=None, *, analysis=None):
+    """``_candidate_summary`` of a measured candidate — the projection itself."""
     from jasper.active_speaker.measured_crossover_candidate import (
         MeasuredCrossoverCandidate,
     )
@@ -1338,8 +1097,6 @@ def _linearization_summary(linearization=None, *, outcome=None, analysis=None):
     extra = {}
     if linearization is not None:
         extra["linearization"] = linearization
-    if outcome is not None:
-        extra["linearization_outcome"] = outcome
     return v2durable.candidate_summary(
         MeasuredCrossoverCandidate(
             program_id="prog-abc",
@@ -1347,7 +1104,7 @@ def _linearization_summary(linearization=None, *, outcome=None, analysis=None):
             or {
                 "alignment_confidence": 0.9,
                 "predicted_ripple_db": 1.1,
-                "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4},
+                "trim_db": {"woofer": 0.0, "tweeter": -12.4},
             },
             source_preset=_preset(),
             role_attenuations_db={"woofer": 0.0, "tweeter": -2.0},
@@ -1364,7 +1121,7 @@ _VERDICTS_WITHOUT_NUMBERS = {
 
 
 @pytest.mark.parametrize(
-    ("linearization", "outcome", "expected", "absent"),
+    ("linearization", "expected", "absent"),
     (
         # Gauge fix items 2/3: only the octave dict is threaded — the rest of
         # ``LinearizationFit.to_dict()``'s cargo stays out of this
@@ -1392,16 +1149,14 @@ _VERDICTS_WITHOUT_NUMBERS = {
                     },
                 },
             },
-            "fitted",
             {
-                "linearization_outcome": "fitted",
                 "linearization_octaves": {
                     "woofer": {"8000": -0.3, "12000": -1.1, "16000": -2.8},
                     "tweeter": {"8000": -0.1, "12000": -3.2, "16000": -9.4},
                 },
             },
             ("filters", "residual_rms_db"),
-            id="outcome-and-octaves",
+            id="octaves",
         ),
         # #2638: the number and the verdict travel together or not at all. A
         # stopband octave reads large and POSITIVE, and without its label it
@@ -1417,7 +1172,6 @@ _VERDICTS_WITHOUT_NUMBERS = {
                     },
                 },
             },
-            "fitted",
             {
                 "linearization_octaves": {"woofer": {"8000": -0.3, "16000": 23.0}},
                 "linearization_octave_reasons": {
@@ -1442,7 +1196,6 @@ _VERDICTS_WITHOUT_NUMBERS = {
                 },
                 "tweeter": _VERDICTS_WITHOUT_NUMBERS,
             },
-            "fitted",
             {
                 "linearization_octaves": {"woofer": {"8000": -0.3}},
                 "linearization_octave_reasons": {
@@ -1466,7 +1219,6 @@ _VERDICTS_WITHOUT_NUMBERS = {
                     "driver_class": "unknown",
                 },
             },
-            "fitted",
             {"linearization_driver_class": {"woofer": "unknown"}},
             (),
             id="declared-driver-class",
@@ -1475,16 +1227,13 @@ _VERDICTS_WITHOUT_NUMBERS = {
         # class with no octave row to sit beside is never displayed.
         pytest.param(
             {"tweeter": {**_VERDICTS_WITHOUT_NUMBERS, "driver_class": "soft_dome"}},
-            "fitted",
             {"linearization_driver_class": {}},
             (),
             id="no-numbers-persists-no-driver-class",
         ),
         pytest.param(
             None,
-            None,
             {
-                "linearization_outcome": "",
                 "linearization_octaves": {},
                 "linearization_octave_reasons": {},
                 "linearization_driver_class": {},
@@ -1495,31 +1244,13 @@ _VERDICTS_WITHOUT_NUMBERS = {
     ),
 )
 def test_candidate_summary_carries_the_linearization_disclosures(
-    linearization, outcome, expected, absent,
+    linearization, expected, absent,
 ):
-    summary = _linearization_summary(linearization, outcome=outcome)
+    summary = _linearization_summary(linearization)
     for key, value in expected.items():
         assert summary[key] == value, key
     for key in absent:
         assert key not in summary
-
-
-def test_candidate_summary_carries_whether_the_polarity_was_pinned():
-    """Persist whether the operator pinned polarity, including pre-field candidates."""
-    pinned = _linearization_summary(analysis={
-        "alignment_confidence": 0.9,
-        "alignment_objective": "explicit_prescription_committed",
-        "polarity_pinned": True,
-    })
-    assert pinned["polarity_pinned"] is True
-
-    # The same objective WITHOUT the bit — the discriminator the objective
-    # cannot supply, which is the whole reason this key exists.
-    unpinned = _linearization_summary(analysis={
-        "alignment_confidence": 0.9,
-        "alignment_objective": "explicit_prescription_committed",
-    })
-    assert unpinned["polarity_pinned"] is False
 
 
 def test_candidate_summary_none_candidate_returns_none():
@@ -1571,12 +1302,7 @@ def test_a_raising_ceiling_drain_still_reports_the_expired_ceiling(monkeypatch):
 
 
 def test_recover_on_a_deferral_reports_no_recovery(monkeypatch):
-    """Arm 3 of G2: a deferral is not a recovery, and must not be sold as one.
-
-    ``succeeded`` gates the household's ``recovered`` banner, so counting
-    DEFERRED as success told the household its volume was restored while a
-    live session still held the fader.
-    """
+    """Arm 3 of G2: a deferral is not a recovery, and must not be sold as one."""
     _plan, cam, _claim, _clock = _live_measurement_session(monkeypatch)
 
     succeeded, recovery = v2volume.recover_session_volume(_bg_run_async, lambda: cam)
@@ -1751,7 +1477,7 @@ def _run6_measured_candidate(preset):
         ),
         analysis={"epsilon_ppm": 29.924, "predicted_ripple_db": 29.6952,
               "alignment_confidence": 0.82,
-              "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4}},
+              "trim_db": {"woofer": 0.0, "tweeter": -12.4}},
         source_preset=preset,
         role_attenuations_db={"tweeter": -13.0327, "woofer": 0.0},
         alignment=MeasuredCrossoverAlignment(
@@ -1761,14 +1487,7 @@ def _run6_measured_candidate(preset):
 
 
 def _emitted_crossover_filters(cam) -> dict[str, tuple[float, int]]:
-    """``{Linkwitz-Riley filter type: (freq, order)}`` from the graph that LOADED.
-
-    Read out of the CamillaDSP config the fake controller was actually handed
-    — the far end of the chain this seam keeps honest: declaration written,
-    preset recomposed from it, YAML emitted, config loaded. Asserting only
-    what ``/sound`` declares proves the first link and takes the other three
-    on trust, and "the two agree by construction" is a claim about all four.
-    """
+    """``{Linkwitz-Riley filter type: (freq, order)}`` from the graph that LOADED."""
     import yaml
 
     config = yaml.safe_load(Path(cam.path).read_text())
@@ -1783,13 +1502,7 @@ def _emitted_crossover_filters(cam) -> dict[str, tuple[float, int]]:
 
 
 def _apply_issue_ids(payload) -> set[str]:
-    """Every issue id an apply payload names, in either shape it names them.
-
-    ``handle_v2_apply`` hands a blocker back as the singular ``issue`` and the
-    seam's own list as ``issues``. An assertion that reads only one of the two
-    can pass because it looked in the wrong place, which is exactly the
-    reassurance a "this guard did NOT fire" test must not give.
-    """
+    """Every issue id an apply payload names, in either shape it names them."""
     named = [payload.get("issue")] + list(payload.get("issues") or [])
     return {
         str(item.get("id") or item.get("code") or "")
@@ -1801,25 +1514,7 @@ def _apply_issue_ids(payload) -> set[str]:
 def _seed_alternative_apply(
     monkeypatch, tmp_path, *, selected_hz=2750.0, selected_order=None,
 ):
-    """A configured draft plus the exact alternative candidate under review.
-
-    **The alternative moves UP, and it has to.** This fixture's tweeter
-    declares a protective high-pass floor, and ``handle_v2_apply`` re-checks
-    that floor against the candidate BEFORE it writes the declaration. Raising
-    a corner can never cross a floor, so 2750 Hz is legal wherever the fixture
-    happens to put that floor and stays well under the woofer's 5000 Hz usable
-    ceiling. Lowering one walks straight at it: a downward seed would be a
-    fixture whose legality is an accident of a number declared in another
-    file, and where it is illegal, every test built on it proves nothing
-    except that the refusal fires. The downward case gets its own test
-    (:func:`test_a_below_floor_apply_is_refused_before_sound_is_written`).
-
-    ``selected_order`` moves the declared SLOPE instead of, or as well as, the
-    corner. Sound declares a crossover as three fields and one writer owns all
-    three, so a candidate measured at a different order asks the declaration
-    to change exactly as a retuned corner does. ``None`` keeps the configured
-    order (4, i.e. 24 dB/octave).
-    """
+    """A configured draft plus the exact alternative candidate under review."""
     from jasper.active_speaker.design_draft import build_design_draft
     from tests.test_active_speaker_baseline_profile import _draft
 
@@ -1914,22 +1609,6 @@ def test_a_below_floor_apply_is_refused_before_sound_is_written(
 ):
     """A refused apply must displace NOTHING — and the only way to promise
     that is to refuse before the durable write, not after it.
-
-    The apply saves the Sound declaration first because the seam's whole-preset
-    equality guard demands the declaration already carry the candidate's
-    crossover. So the L0 emit gate, which refuses this same below-floor
-    condition, can only refuse once ``/sound`` has already been moved: the
-    graph is correctly rejected and the household is left with a declaration
-    naming a crossover the speaker is not playing and cannot be made to play.
-    The failure this pins is that ordering, not the refusal — a boundary check
-    that ran one line later would still raise, and would still be broken.
-
-    **1500 Hz is chosen, not tidied.** It sits below any declared floor this
-    fixture's tweeter has carried, so the pin survives the floor moving in the
-    file that owns it; a value nearer the configured 2500 Hz corner would stop
-    being below the floor the next time that number is retuned, and this test
-    would then pass by measuring nothing. Nothing here asserts what the floor
-    IS — only that a refusal names one and says how to clear it.
     """
     from jasper.active_speaker.design_draft import load_design_draft
 
@@ -1969,14 +1648,6 @@ def test_a_persisted_fc_selection_no_longer_decides_what_sound_is_told(
 ):
     """The apply is fed by the CANDIDATE, never by a record that claims
     something about it.
-
-    A persisted ``fc_selection`` is advisory evidence the review screen renders
-    — and while it was the gate, the two could disagree: a stale
-    ``recommend_alternative`` from an earlier sweep made an apply write a
-    crossover into ``/sound`` that the candidate about to be emitted was never
-    measured at. Here the candidate crosses exactly where Sound already
-    declares, so the honest answer is "write nothing", and a fully-formed
-    contrary record must not change it.
     """
     from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
     from jasper.active_speaker.design_draft import load_design_draft
@@ -2024,19 +1695,7 @@ def test_a_persisted_fc_selection_no_longer_decides_what_sound_is_told(
 def test_a_slope_only_change_reaches_the_declaration_and_leaves_fc_alone(
     monkeypatch, tmp_path,
 ):
-    """A candidate measured at a different SLOPE moves ``/sound`` too.
-
-    The declaration states three fields and the seam's staleness guard is a
-    whole-preset equality, so a candidate measured at 12 dB/octave against a
-    draft declaring 24 is exactly as unapplyable as one measured at a different
-    corner. While the writer carried only the frequency, this apply could ONLY
-    be refused ``measured_candidate_preset_mismatch``: nothing could make the
-    declaration come to agree with it.
-
-    The corner is asserted UNCHANGED beside the slope, for the opposite
-    hazard — a writer that moves a field the change never named leaves the
-    same disagreement, pointing the other way.
-    """
+    """A candidate measured at a different SLOPE moves ``/sound`` too."""
     from jasper.active_speaker.design_draft import load_design_draft
 
     # Same corner, half the slope: order 2 is 12 dB/octave, against the 24
@@ -2107,7 +1766,6 @@ def _boosting_candidate(preset, *, boost_db: float):
                 ],
             },
         },
-        linearization_outcome="fitted",
     )
 
 
@@ -2130,23 +1788,7 @@ def _open_session_volume_plan(*, household_db: float, measurement_db: float = -2
 def test_apply_declares_its_level_move_and_never_touches_the_volume(
     monkeypatch, tmp_path,
 ):
-    """#1811, through the REAL apply seam.
-
-    The applied graph absorbs its correction's boost as a pre-split common
-    attenuation, so the same commanded volume drives the speaker quieter the
-    instant the config swaps. That absorption is the excitation-safety property
-    (``camilla_yaml``: the boosted band lands "at or under unity no matter how
-    deep the correction"), so the apply must **declare** the move for the
-    analysis and must **not** compensate it at the main volume — compensating
-    would put the boosted band over the driver's excitation cap by the
-    branch's own boost.
-
-    Three things must hold:
-
-    * the declared offset is the emitter's OWN delta (here −6 dB, read off the
-      applied profile, not a constant);
-    * the commanded session volume is completely untouched.
-    """
+    """#1811, through the REAL apply seam."""
     _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     candidate = _boosting_candidate(preset, boost_db=6.0)
     plan = _open_session_volume_plan(household_db=-6.0)
@@ -2222,13 +1864,6 @@ def test_every_host_owned_apply_key_survives_persist_conductor_state():
     literal, so any key whose value comes from the apply path — which the
     conductor neither produces nor reads — is erased unless a carry-forward
     line exists for it.
-
-    The host-owned set is derived MECHANICALLY rather than listed: a key is
-    host-owned when the apply path gives it a value and a persist driven by
-    the conductor ALONE (empty prior, nothing to carry) cannot regenerate one.
-    A new such key fails this test the moment it is written, without anyone
-    having to remember to extend a list. The run's own next persist is what
-    this crosses: a new run starts a fresh document.
     """
     # (1) What a persist can rebuild from the conductor alone, with an empty
     # prior so nothing can be carried forward.
@@ -2377,32 +2012,6 @@ def test_a_post_commit_write_outwaits_a_holder_a_request_gives_up_on(monkeypatch
     assert v2state.load_v2_state() != before
 
 
-def test_a_pre_pr6b_candidate_payload_still_applies(monkeypatch, tmp_path):
-    _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
-    candidate = _run6_measured_candidate(preset)
-
-    pre_pr6b_payload = dict(candidate.to_dict())
-    assert "exclusion_evidence" in pre_pr6b_payload
-    del pre_pr6b_payload["exclusion_evidence"]  # the pre-PR-6b persisted shape
-
-    v2state.save_v2_state({
-        "session_id": "cap_run6",
-        "candidate": {"fingerprint": candidate.fingerprint},
-    })
-
-    payload = _apply(
-        {
-            "expected_candidate_fingerprint": candidate.fingerprint,
-            "candidate": pre_pr6b_payload,
-        },
-        _bg_run_async,
-        _FakeApplyCam,
-    )
-
-    assert payload["status"] == "applied", payload.get("issues")
-    assert v2state.load_v2_state()["candidate"]["fingerprint"] == candidate.fingerprint
-
-
 def _prior_measured_candidate(preset):
     """The household's pre-existing applied crossover — deliberately a
     DIFFERENT measured candidate from the run-8 shape below, so a passing
@@ -2416,7 +2025,7 @@ def _prior_measured_candidate(preset):
         program_id="prog-prior-1",
         analysis={"epsilon_ppm": 5.0, "predicted_ripple_db": 1.2,
               "alignment_confidence": 0.82,
-              "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4}},
+              "trim_db": {"woofer": 0.0, "tweeter": -12.4}},
         source_preset=preset,
         role_attenuations_db={"tweeter": -2.0, "woofer": 0.0},
         alignment=MeasuredCrossoverAlignment(
@@ -2496,13 +2105,8 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
     # test_correction_crossover_reset.py's real-clear pattern). The other
     # measurement-journey artifacts route to tmp_path too so the real clear
     # never touches /var/lib/jasper.
-    for env_name in (
-        "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH",
-        "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE",
-        "JASPER_ACTIVE_SPEAKER_COMMISSION_LOAD_STATE",
-        "JASPER_ACTIVE_SPEAKER_COMMISSION_RAMP_STATE",
-    ):
-        monkeypatch.setenv(env_name, str(tmp_path / f"{env_name.lower()}.json"))
+    env_name = "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH"
+    monkeypatch.setenv(env_name, str(tmp_path / f"{env_name.lower()}.json"))
     monkeypatch.setattr(reset_flow, "handle_status", lambda *, capture=None: ({}, 200))
     monkeypatch.setattr(
         "jasper.web.correction_crossover_flow._build_envelope_logged",
@@ -2545,82 +2149,6 @@ def test_v2_session_start_refuses_by_name_when_draft_cannot_produce_a_ready_prev
 
     with pytest.raises(refusal_copy.CrossoverV2Refused, match="not ready for measurement"):
         ensure_crossover_preview_ready()
-
-
-class _RecordingEvidenceStore:
-    """Minimal stand-in for the commissioning evidence store."""
-
-    session_id = "bundle-session"
-
-    def __init__(self) -> None:
-        self.published: list[tuple[str, dict]] = []
-
-    def publish_json_artifact(self, relpath, payload):
-        self.published.append((relpath, payload))
-        return SimpleNamespace(fingerprint="fp-check", byte_size=0)
-
-    def identify_artifact(self, relpath):
-        return SimpleNamespace(relative_path=relpath, fingerprint="fp-check")
-
-
-def test_check_evidence_artifact_carries_the_per_role_level_solve():
-    """`check.json` is the session's durable record of what MEASURE was about
-    to be played at. The solved gains alone are not self-explaining, so the
-    artifact carries the derivation beside them — which limit chose each
-    driver's level, and the ambient band it was solved against."""
-    from jasper.audio_measurement.program_analysis import GainPlan
-    from jasper.audio_measurement.program_analysis.model import RoleGainSolve
-
-    store = _RecordingEvidenceStore()
-    publish_check, refs = v2evidence.bind_evidence_publishers(
-        store, "capture-session", asyncio.run
-    )
-    plan = GainPlan(
-        gain_db={"woofer": -19.0, "tweeter": -31.0},
-        predicted_peak_dbfs=-19.0,
-        snr_floor_ok=True,
-        role_solves={
-            "tweeter": RoleGainSolve(
-                role="tweeter", gain_db=-31.0, flat_target_gain_db=-13.0,
-                bound_by="room_snr", band_hz=(1500.0, 20000.0),
-                ambient_dbfs=-72.0, required_snr_db=41.0,
-                required_capture_dbfs=-31.0,
-            ),
-        },
-    )
-    publish_check(plan, {"bands": [{"band_id": "mid", "level_dbfs": -72.0}]})
-
-    assert refs["check_artifact"] == "fp-check"
-    (relpath, raw_payload), = store.published
-    assert relpath == "crossover_v2/capture-session/check.json"
-    # Round-trips as JSON — the evidence store re-opens what it writes.
-    payload = json.loads(json.dumps(raw_payload))
-    assert payload["gain_plan_db"] == {"woofer": -19.0, "tweeter": -31.0}
-    tweeter = payload["role_solves"]["tweeter"]
-    assert tweeter["bound_by"] == "room_snr"
-    assert tweeter["reduction_db"] == pytest.approx(18.0)
-    assert tweeter["ambient_dbfs"] == pytest.approx(-72.0)
-    assert tweeter["band_hz"] == [1500.0, 20000.0]
-
-
-def test_check_evidence_artifact_tolerates_a_plan_without_solves():
-    """A legacy plan carries no ``role_solves``; the artifact publishes an
-    empty map rather than failing — and an empty map is "no derivation
-    published", never a claim that nothing moved."""
-    from jasper.audio_measurement.program_analysis import GainPlan
-
-    store = _RecordingEvidenceStore()
-    publish_check, _refs = v2evidence.bind_evidence_publishers(
-        store, "capture-session", asyncio.run
-    )
-    publish_check(
-        GainPlan(
-            gain_db={"woofer": -11.0}, predicted_peak_dbfs=-11.0, snr_floor_ok=True,
-        ),
-        {"bands": []},
-    )
-    (_relpath, payload), = store.published
-    assert payload["role_solves"] == {}
 
 
 def _bank_candidate(monkeypatch, tmp_path, candidate) -> None:
@@ -2702,15 +2230,7 @@ def test_apply_refuses_a_banked_candidate_after_pruning(monkeypatch, tmp_path):
 
 
 def test_the_ceiling_defers_under_a_live_claim_and_offers_no_recovery(monkeypatch):
-    """B1 at the host: the wall-clock ceiling fires on a LIVE session.
-
-    ``_enforce_session_volume_ceiling`` exists for the slow-but-alive
-    positioner, so it runs on the request thread while a ``TuningSession``
-    still holds the claim. The owner records the household level behind that
-    claim and lands it on release, so this must read as DEFERRED — zero fader
-    writes, nothing latched, and no recovery screen for a household whose
-    session is simply still running.
-    """
+    """B1 at the host: the wall-clock ceiling fires on a LIVE session."""
     plan, cam, _claim, clock = _live_measurement_session(monkeypatch)
     clock[0] += 3600.0  # walked away, well past the ceiling
     writes_before = cam.vol
@@ -2769,7 +2289,6 @@ def test_a_session_request_its_door_refuses_answers_its_code(monkeypatch, body, 
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
     v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _: body)
-    monkeypatch.setattr(correction_capture, "_crossover_blocking_phase", lambda: None)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {})
     replies = []
     handler = SimpleNamespace(path="/crossover/v2/session", idle_hold=contextlib.nullcontext,
@@ -2819,7 +2338,7 @@ def _inline_prepared(monkeypatch, tmp_path, body=None):
     v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
     store = _bundle_store(tmp_path)
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _: (store, store.session_id))
-    return v2host.prepare_v2_session(body or _inline_body(), status={}, run_async=_bg_run_async, camilla_factory=None), store
+    return v2host.prepare_v2_session(body or _inline_body(), status={}, camilla_factory=None), store
 
 
 def test_a_branch_pair_this_box_never_declared_refuses_by_name(monkeypatch, tmp_path):
@@ -2864,17 +2383,48 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
     body = {"request": {"program": "room/seat", "layout": "room_quick"}, **word}
 
     if code is None:
-        prepared = v2host.prepare_v2_session(body, status={}, run_async=_bg_run_async, camilla_factory=None)
+        prepared = v2host.prepare_v2_session(body, status={}, camilla_factory=None)
         assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION and opened
         return
     with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
-        v2host.prepare_v2_session(body, status={}, run_async=_bg_run_async, camilla_factory=None)
+        v2host.prepare_v2_session(body, status={}, camilla_factory=None)
     assert (exc.value.code, exc.value.next_action) == (code, REASON_REGISTRY[code].next_action)
     assert not opened
 
 
+def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monkeypatch, tmp_path):
+    """ADR-0465: the plan reads the declared tune without a write; the door banks it, so the run finds it by id."""
+    from jasper.active_speaker import preflight_live
+    from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
+    from jasper.active_speaker.candidate_parts import tuning_base
+    from jasper.output.topology_store import save_output_topology
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.test_preflight import ready_facts
+
+    save_output_topology(mono_output_topology(), tmp_path / "output_topology.json")
+    (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
+    for name, path in (("JASPER_OUTPUT_TOPOLOGY_PATH", "output_topology.json"),
+                       ("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", "sessions"),
+                       ("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", "applied.json"),
+                       ("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", "draft.json")):
+        monkeypatch.setenv(name, str(tmp_path / path))
+    declared = tuning_base(bank=False)[0]
+    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
+        plan, declared_target_ids=tuple(kwargs["context"].role_targets), roles_bands=kwargs["context"].roles_bands,
+        candidates={declared.fingerprint: declared.candidate}))
+    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
+    v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
+    store = _bundle_store(tmp_path / "bundle")
+    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _: (store, store.session_id))
+    with pytest.raises(CandidateBankRefusal):
+        find_banked_candidate(declared.fingerprint)
+    v2host.prepare_v2_session({"request": {**_inline_body()["request"], "candidates": ["base", declared.fingerprint]}},
+                              status={}, camilla_factory=None)
+    assert find_banked_candidate(declared.fingerprint).candidate == declared.candidate
+
+
 @pytest.mark.parametrize("prior_capture", [None, {"status": "complete", "kind": "crossover_v2:session"}])
-def test_inline_session_creation_persists_the_plan_and_holds_nothing(monkeypatch, tmp_path, prior_capture):
+def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capture):
     from jasper.web import correction_capture
 
     monkeypatch.setattr(correction_capture, "_capture_slot", prior_capture)
@@ -2882,7 +2432,7 @@ def test_inline_session_creation_persists_the_plan_and_holds_nothing(monkeypatch
     monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", lambda: pytest.fail("live mic admission before join"))
     monkeypatch.setattr("jasper.active_speaker.crossover_v2.door._measurement_claim", lambda: pytest.fail("claim before join"))
     before = v2state.load_v2_state()
-    prepared, store = _inline_prepared(monkeypatch, tmp_path)
+    prepared, _ = _inline_prepared(monkeypatch, tmp_path)
     kind = correction_capture.CaptureKind(
         label=prepared.label, open=prepared.open, run_and_consume=prepared.run_and_consume,
         position_gate=prepared.position_gate, session_id=prepared.session_id,
@@ -2906,9 +2456,7 @@ def test_inline_session_creation_persists_the_plan_and_holds_nothing(monkeypatch
     })
     assert env["round_lines"]
     assert env["capture"]["join"] == result["join"]
-    plan = store.reopen_json_artifact(store.identify_artifact(f"evidence/v1/artifacts/crossover_v2/{prepared.session_id}/plan.json"))
-    resolved = resolve_plan(RunRequest.from_mapping(_inline_body()["request"]), targets=lambda: ())
-    assert plan == json.loads(json.dumps(resolved.to_dict()))
+    plan = resolve_plan(RunRequest.from_mapping(_inline_body()["request"]), targets=lambda side: ()).to_dict()
     # A saved level sets no level: the run finds its own (ADR-0403 §4).
     assert (plan["level"]["level_db"], plan["level_source"]) == (None, "program_default")
     assert v2state.load_v2_state() == before
@@ -2932,7 +2480,7 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     from tests.test_correction_crossover_v2_wired import _device
     from tests.test_preflight import ready_facts
 
-    prepared, store = _inline_prepared(monkeypatch, tmp_path)
+    prepared, _ = _inline_prepared(monkeypatch, tmp_path)
     _own_the_fader(monkeypatch, _FakeVolCam(-30))
     from jasper.active_speaker.session_volume_plan import SessionVolumePlan
 
@@ -2950,8 +2498,6 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     opened = prepared.open()
     assert opened.pi_session.session_id == prepared.session_id
     assert not bound["door"].is_open
-    assert json.loads(json.dumps(bound["request"].to_dict())) == store.reopen_json_artifact(
-        store.identify_artifact(f"evidence/v1/artifacts/crossover_v2/{prepared.session_id}/plan.json"))
     assert prepared.join_spec.capture_plan.capture_target == len(bound["captures"])
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 
@@ -3140,7 +2686,7 @@ def test_document_apply_keeps_timing_only_when_alignment_is_inherited(monkeypatc
     profile_path.write_text(json.dumps(profile))
     base = candidate_from_applied_profile(topology, load_applied_baseline_profile_state())
     sections = {"driver": {}, **({"alignment": {}} if clear_alignment else {})}
-    document = {"kind": "jts_prescription", "schema": 1, "base": "saved",
+    document = {"kind": "jts_prescription", "schema": 1,
                 "sections": sections, "rationale": "Reset driver tuning."}
     candidate = judge_prescription_document(
         document, base=BankedCandidate(base, "", "", profile_path),
@@ -3178,7 +2724,7 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
             exc.code = None
             raise exc
         if fault == "malformed":
-            monkeypatch.setattr("jasper.active_speaker.measurement_emit.confirmed_protection_sections", refuse)
+            monkeypatch.setattr("jasper.active_speaker.branch_chain.confirmed_protection_sections", refuse)
         else:
             monkeypatch.setattr(v2apply, "compile_tuning_graph", refuse)
     if fault in {"live_floor", "identity"}:
@@ -3258,11 +2804,7 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
 
 def test_apply_proves_the_snapshot_it_persists(monkeypatch, tmp_path):
     """The pre-apply proof reads the section set the applied record writes.
-
-    Both snapshots come from one builder. Hand-assembling the proof's copy
-    dropped ``rear_calibration`` and refused every banked cardioid candidate
-    against a plain role chain (ADR-0322); no graph the route emits differs
-    between the two, so the proof's own input is what this pins.
+    See ADR-0322.
     """
     from jasper.active_speaker import baseline_profile
     from jasper.active_speaker.graph import bass_extension
@@ -3308,9 +2850,6 @@ def test_apply_record_preserves_domain_and_measured_level_evidence(monkeypatch, 
     assert applied["level_match"]["applied"] is measured
     if measured:
         assert {role: entry["gain_db"] for role, entry in applied["corrections"].items()} == candidate.role_attenuations_db
-        assert set(applied["corrections_source"].values()) == {"measured"}
-        assert set(applied["gain_provenance"].values()) == {"measured"}
-        assert all(set(fields.values()) == {baseline_profile.PROVENANCE_MEASURED} for fields in applied["corrections_provenance"].values())
     assert result["status"] == "applied"
 
 
@@ -3343,7 +2882,8 @@ def test_declaration_record_failure_does_not_hide_a_successful_apply(monkeypatch
     monkeypatch.setattr(v2apply, "apply_measured_crossover_geometry", refuse)
     cam = _FakeApplyCam()
     result = _apply({"expected_candidate_fingerprint": candidate.fingerprint, "candidate": candidate.to_dict()}, _bg_run_async, lambda: cam)
-    assert result["status"] == "applied"
+    assert (result["status"], result["code"]) == ("needs_attention", "declaration_update_failed")
+    assert result["apply"]["result"] == "success"
     assert result["apply"]["active_config_path"] == cam.path
     assert result["declaration_update"]["status"] == "failed"
     assert result["declaration_update"]["code"] == "ValueError"

@@ -25,7 +25,6 @@ from jasper.platform.json_fields import finite_float
 
 from ..measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT
 from ..commissioning_evidence_store import EVIDENCE_ROOT
-from .contracts import BANKED_TAKE_GLOB
 from .position_cycle import OWN_WINDOW, program_window, take_curve
 from .record_index import measurement_documents, played_graph_fingerprint, take_pose_kind
 from .round_inputs import (
@@ -33,13 +32,12 @@ from .round_inputs import (
 )
 from .take_impulses import IMPULSES_KEY, TakeImpulse, TakeImpulsesUnreadable, impulse_for, take_impulses
 
-# --- refusals: every one names the input that was missing --------------------
 
 REFUSE_NO_CAPTURES = "round_no_captures"
 REFUSE_RADIATED_BAND_MISSING = "round_radiated_band_missing"
 REFUSE_CAPTURE_UNREADABLE = "round_capture_unreadable"
 #: A role was asked of a take whose kept impulses, and branch diagnostic if it
-#: has one (#5632), hold none for that role: a MEASURE take keeps no summed one.
+#: has one, hold none for that role: a MEASURE take keeps no summed one.
 REFUSE_ROLE_NOT_RECORDED = "round_role_not_recorded"
 
 
@@ -61,6 +59,7 @@ class PoseCapture:
     pose_kind: str
     seat_offset_m: tuple[float, ...] | None = None
     pose_driver: str = ""
+    pose_side: str = ""
     candidate_id: str = ""
     graph_fingerprint: str = ""
     capture_sha256: str = ""
@@ -73,18 +72,18 @@ class PoseCapture:
 
     @property
     def pose_key(self) -> str:
-        """The FULL declared pose. Never a seat index (#3503)."""
+        """The FULL declared pose. Never a seat index."""
         return _pose_key(
             self.azimuth_deg, self.vertical_deg, self.mark_distance_m,
-            self.pose_kind, self.seat_offset_m, self.pose_driver,
+            self.pose_kind, self.seat_offset_m, self.pose_driver, self.pose_side,
         )
 
 
 def doc_pose_key(doc: Mapping[str, Any]) -> str:
     """The pose a take record declares, keyed as :attr:`PoseCapture.pose_key`.
 
-    Readable before the capture is read, so a reader that filters poses on
-    the record can still name the ones it passed over (#3503).
+    Readable before the capture is read, so a reader that filters poses on the
+    record can still name the ones it passed over.
     """
     return _pose_key(
         finite_float(doc.get("position_deg")),
@@ -92,12 +91,20 @@ def doc_pose_key(doc: Mapping[str, Any]) -> str:
         finite_float(doc.get("mark_distance_m")),
         *_doc_pose_category(doc),
         _doc_pose_driver(doc),
+        _doc_pose_side(doc),
     )
 
 
 def _doc_pose_driver(doc: Mapping[str, Any]) -> str:
     driver = doc.get("pose_driver")
     return driver if isinstance(driver, str) else ""
+
+
+def _doc_pose_side(doc: Mapping[str, Any]) -> str:
+    """The side the take's pose named; empty when it played every side (ADR-0482)."""
+    pose = doc.get("pose")
+    side = pose.get("side") if isinstance(pose, Mapping) else None
+    return side if isinstance(side, str) else ""
 
 
 def _doc_pose_category(doc: Mapping[str, Any]) -> tuple[str, tuple[float, ...] | None]:
@@ -119,11 +126,12 @@ def _pose_key(
     kind: str,
     seat_offset_m: tuple[float, ...] | None = None,
     driver: str = "",
+    side: str = "",
 ) -> str:
     key = "az{}_el{}_d{}".format(
         _pose_field(azimuth_deg), _pose_field(vertical_deg), _pose_field(mark_distance_m)
     )
-    # A bearing keys exactly as it did before poses had a kind (#3503).
+    # A bearing keys as it did before poses had a kind.
     if kind != POSE_KIND_BEARING:
         key = f"{kind}_{key}"
     if seat_offset_m is not None:
@@ -131,6 +139,9 @@ def _pose_key(
     # The base key rounds distance to the centimetre; a driver's pose keys its millimetres (ADR-0360).
     if driver:
         key += f"_{driver}_{'na' if mark_distance_m is None else f'{mark_distance_m * 1000:g}'}mm"
+    # A take of one side is that side's, never pooled with the other's (ADR-0482).
+    if side:
+        key += f"_{side}"
     return key
 
 
@@ -158,9 +169,8 @@ def radiated_band_of(doc: Mapping[str, Any]) -> tuple[float, float] | None:
     """The band this capture's DUT actually radiates, from its own curves.
 
     Public because :mod:`.feature_classifier` asks the same question of the
-    records it loads itself. Absent yields ``None`` rather than a default
-    span: the un-intersected band priced a tweeter from 357 Hz where it has no
-    output and over-reported by 3x (#1969).
+    records it loads itself. Absent yields ``None``, not a default span: the
+    un-intersected band priced a tweeter from 357 Hz where it has no output.
     """
     los: list[float] = []
     his: list[float] = []
@@ -235,13 +245,12 @@ def discover_captures(
 ) -> tuple[PoseCapture, ...]:
     """Read a round or bundle through its take records.
 
-    ``select`` runs first, on the record alone, so a capture no reader asked
-    for is never checked or read; an empty filtered result is valid. Each
-    selected record reads the impulse it kept for ``role``. One that fails is
-    never analyzed: it is appended to ``omitted`` as ``capture_id``,
-    ``sidecar`` and ``reason``, and the rest answer. Raises
-    :class:`EvidenceUnavailable` for missing or conflicting round input, and
-    under the first failure's reason when every selected capture failed.
+    ``select`` runs first, on the record alone, so an unrequested capture is
+    never checked or read; an empty filtered result is valid. A selected record
+    whose kept impulse for ``role`` fails is never analyzed: it is appended to
+    ``omitted`` as ``capture_id``, ``sidecar`` and ``reason``, and the rest
+    answer. Raises :class:`EvidenceUnavailable` for missing or conflicting round
+    input, and under the first failure's reason when every capture failed.
     """
     captures, skipped = _discover_captures(round_dir, select=select, roles=(role,))
     if omitted is not None:
@@ -259,10 +268,7 @@ def _discover_captures(
 ) -> tuple[tuple[PoseCapture, ...], list[_Omission]]:
     round_dir, documents = _capture_documents(Path(round_dir))
     if not documents:
-        raise EvidenceUnavailable(
-            REFUSE_NO_CAPTURES,
-            {"round_dir": str(round_dir), "looked_for": f"{EVIDENCE_ROOT}/artifacts/{BANKED_TAKE_GLOB}"},
-        )
+        raise EvidenceUnavailable(REFUSE_NO_CAPTURES, {"captures": 0})
     captures: list[PoseCapture] = []
     skipped: list[_Omission] = []
     for sidecar, wav, doc, fault in documents:
@@ -327,6 +333,7 @@ def record_captures(
             pose_kind=pose_kind,
             seat_offset_m=seat_offset_m,
             pose_driver=_doc_pose_driver(doc),
+            pose_side=_doc_pose_side(doc),
             candidate_id=str(doc.get("candidate_id") or ""),
             graph_fingerprint=played_graph_fingerprint(doc),
             capture_sha256=capture_sha256,
@@ -389,8 +396,7 @@ def _capture_response(
         }) from exc
 
 
-# Published names the shared selector raises; the close-reference view that
-# named them retired (ADR-0366 §5).
+# Published names the shared selector raises (ADR-0366 §5).
 REFUSE_CLOSE_REFERENCE_UNREADABLE_ROUND = "close_reference_unreadable_round"
 REFUSE_CLOSE_REFERENCE_NO_CAPTURE = "close_reference_no_capture"
 
@@ -402,10 +408,9 @@ def select_capture(
     """The one capture a single-capture reader takes out of ``round_dir``.
 
     ``capture_id`` selects by the capture's own id or its WAV stem. Raises
-    :class:`EvidenceUnavailable` rather than guessing. The choice is made on
-    each record, so the takes the reader discards are never checked or read;
-    a chosen one that fails lands in ``omitted`` as :func:`discover_captures`
-    says.
+    :class:`EvidenceUnavailable` rather than guessing. Chosen on each record, so
+    discarded takes are never checked or read; a chosen one that fails lands in
+    ``omitted`` as :func:`discover_captures` says.
     """
     return select_capture_roles(round_dir, capture_id=capture_id, roles=(role,), omitted=omitted)[role]
 

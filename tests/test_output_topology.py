@@ -8,14 +8,14 @@ from dataclasses import replace
 
 import pytest
 
-from jasper.audio_routes import output_topology as output_topology_mod
-from jasper.audio_routes import output_topology_evaluation
-from jasper.audio_hardware import dac
-from jasper.audio_routes.output_hardware import (
-    DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+from jasper.output import topology as output_topology_mod
+from jasper.output import topology_evaluation as output_topology_evaluation
+from jasper.output import dac
+from jasper.output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
+from jasper.output.classify import (
     OutputHardwareState,
 )
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     DEFAULT_PAIRING_INTENT,
     OUTPUT_TOPOLOGY_KIND,
     PAIRING_INTENTS,
@@ -28,7 +28,7 @@ from jasper.audio_routes.output_topology import (
     topology_is_subless_passive_mains,
     unknown_output_hardware,
 )
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import (
     new_topology_draft,
     topology_hardware_from_state,
 )
@@ -90,11 +90,7 @@ def test_topology_accepts_omitted_or_empty_routing(omitted: bool) -> None:
 
 
 def test_passive_shape_predicates_separate_subless_from_with_sub() -> None:
-    """The ONE owner of "these mains carry no inter-driver crossover".
-
-    ``topology_is_subless_passive_mains`` and the with-sub shape are built on
-    it; the setup ladder terminates for the subless one only.
-    """
+    """The ONE owner of "these mains carry no inter-driver crossover"."""
 
     mono = _topology(groups=[_passive_main("mono", "mono", 0)])
     stereo = _topology(groups=[
@@ -232,12 +228,6 @@ def test_dual_apple_hardware_requires_exact_four_physical_outputs() -> None:
 
 
 def _verified_channel(role: str, index: int) -> dict:
-    """A channel with every non-cross-child gate already satisfied.
-
-    Lets the cross-child tests below assert on that ONE verdict without the
-    identity/protection warnings and blockers standing in for it.
-    """
-
     channel = {
         "role": role,
         "physical_output_index": index,
@@ -263,13 +253,7 @@ def _two_way_group(group_id: str, kind: str, label: str, woofer: int, tweeter: i
 
 
 def test_cross_child_speaker_group_is_named_and_disclosed_not_blocked() -> None:
-    """A crossover straddling two child DACs is disclosed, never refused.
-
-    Fidelity concern, not hearing safety: both dongles drive, so per the
-    never-nanny ruling the topology still reaches ``verified`` and the save is
-    not refused. The verdict names the group and the children as DATA so a
-    caller does not have to parse the message.
-    """
+    """A crossover straddling two child DACs is disclosed, never refused."""
 
     topology = _topology(
         hardware=_dual_apple_hardware(),
@@ -346,12 +330,7 @@ def test_subwoofer_group_inside_one_child_has_no_cross_child_verdict() -> None:
 
 
 def test_single_child_hardware_never_reports_a_cross_child_verdict() -> None:
-    """No child devices, or only one, means there is no boundary to cross.
-
-    A plain DAC8x lists no children at all; the one-child case pins the
-    boundary of the predicate so a future single-child composite cannot start
-    reporting a split against itself.
-    """
+    """No child devices, or only one, means there is no boundary to cross."""
 
     dac8x = _topology(
         groups=[_two_way_group("mono", "mono", "Mono", woofer=0, tweeter=4)],
@@ -597,13 +576,7 @@ def test_sub_crossover_fc_out_of_range_is_loud_blocker(fc: float) -> None:
 def test_a_reworded_warning_cannot_move_the_config_fingerprint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The #2500 contract: the fingerprint reads no evaluation output.
-
-    `to_dict()` embeds the evaluation's `status` and `safety` on every caller,
-    so hashing it made a warning's PROSE — which determines no filter — rotate
-    every persisted anchor. This asserts the drift source moves and the
-    fingerprint does not.
-    """
+    """The #2500 contract: the fingerprint reads no evaluation output."""
     topology = _fingerprint_topology()
     before = topology_config_fingerprint(topology)
     real = output_topology_mod.evaluate_output_topology
@@ -669,6 +642,6 @@ def test_output_labels_use_registry_with_unknown_fallback(profile) -> None:
 def test_dual_apple_projection_keeps_the_four_declared_lanes() -> None:
     hardware = topology_hardware_from_state(_dual_apple_observation())
 
-    assert hardware["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+    assert hardware["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert hardware["child_devices"][0]["physical_output_indexes"] == [0, 1]
     assert hardware["child_devices"][1]["physical_output_indexes"] == [2, 3]

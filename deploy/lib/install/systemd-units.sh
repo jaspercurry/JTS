@@ -17,17 +17,14 @@ source "${REPO_DIR}/deploy/lib/jasper-core-graph-park-units.sh"
 
 WIZARD_UNITS=(
     jasper-web
-    jasper-bluetooth-web
     jasper-correction-web
-    jasper-system-web
-    jasper-chat-web
 )
 
 OUTPUTD_FAILURE_PARK_RECORD="/run/jasper-outputd-failure-reconcile.park"
 
 # The core-graph park owns its restart window against the fan-in coupling
 # reconciler (#5470). The pass holds this entry lock across the broker
-# restarts it is blocked on (jasper.fanin.coupling_reconcile.ENTRY_LOCK_PATH),
+# restarts it is blocked on (jasper.route.coupling.ENTRY_LOCK_PATH),
 # so taking it drains them. The drop-in refuses new manual starts of the
 # oneshot, whose Wants= start the graph daemons before its CLI reaches the
 # lock; a runtime mask cannot, because the unit's /etc fragment outranks /run.
@@ -76,30 +73,26 @@ install_jasper_support_files() {
         "0755 deploy/bin/jasper-wifi-guardian /usr/local/sbin/jasper-wifi-guardian" \
         "0644 deploy/lib/jasper-asound-render.sh /usr/local/lib/jasper/jasper-asound-render.sh" \
         "0644 deploy/lib/jasper-env-file.sh /usr/local/lib/jasper/jasper-env-file.sh"
-    # deploy/bin/jasper-contained-build is the only reader of this directory,
-    # and it sources build-sandbox.sh alone.
-    install -d -m 0755 /usr/local/lib/jasper/install
-    _install_file_rows \
-        "0644 deploy/lib/install/build-sandbox.sh /usr/local/lib/jasper/install/build-sandbox.sh" \
-        "0755 deploy/bin/jasper-contained-build /usr/local/sbin/jasper-contained-build"
 }
 
 # Core copies attempt every row before reporting failure; daemon-reload still runs.
 JASPER_CORE_AUDIO_GRAPH_INSTALL_ROWS=(
-    # jasper-unpark lands before BOTH units whose ExecStartPost= names it,
-    # jasper-camilla.service and jasper-outputd.service below: `-` makes a
-    # missing script a silent no-op, not a start failure, so a deploy
-    # interrupted between this row and either unit's leaves that park record
-    # un-retired — and jasper-camilla-recover checks the record before every
-    # OnFailure= pass, suppressing recovery while a stale one stands.
+    # jasper-unpark lands before jasper-outputd.service, whose ExecStartPost=
+    # names it: `-` makes a missing script a silent no-op, so an interrupted
+    # deploy would leave that park record un-retired.
     "0755 deploy/bin/jasper-unpark /usr/local/sbin/jasper-unpark"
+    # The recover hook lands before jasper-camilla.service, whose OnFailure=
+    # names it.
+    "0755 deploy/bin/jasper-recover /usr/local/sbin/jasper-recover"
+    "0644 deploy/systemd/jasper-recover@.service ${SYSTEMD_DIR}/jasper-recover@.service"
+    "0644 deploy/systemd/jasper-recover.service ${SYSTEMD_DIR}/jasper-recover.service"
+    "0644 deploy/systemd/jasper-recover.timer ${SYSTEMD_DIR}/jasper-recover.timer"
     # The gate lands before the unit that names it, for the same reason the
     # hardware reconciler's script does: a systemd exec failure (203) is in the
     # ExecCondition SKIP band, so a deploy interrupted between these two rows
     # would silently stop starting CamillaDSP.
     "0755 deploy/bin/jasper-camilla-topology-gate /usr/local/sbin/jasper-camilla-topology-gate"
     "0644 deploy/systemd/jasper-camilla.service ${SYSTEMD_DIR}/jasper-camilla.service"
-    "0644 deploy/systemd/jasper-camilla-recover.service ${SYSTEMD_DIR}/jasper-camilla-recover.service"
     "0644 deploy/systemd/jasper-camilla-crossover.service ${SYSTEMD_DIR}/jasper-camilla-crossover.service"
     "0644 deploy/systemd/jasper-fanin.service ${SYSTEMD_DIR}/jasper-fanin.service"
     "0644 deploy/systemd/jasper-fanin-coupling-auto.service ${SYSTEMD_DIR}/jasper-fanin-coupling-auto.service"
@@ -117,7 +110,6 @@ JASPER_CORE_AUDIO_GRAPH_INSTALL_ROWS=(
     "0755 deploy/bin/jasper-output-hardware-hotplug /usr/local/sbin/jasper-output-hardware-hotplug"
     "0755 deploy/bin/jasper-outputd-failure-reconcile /usr/local/sbin/jasper-outputd-failure-reconcile"
     "0755 deploy/bin/jasper-camilla-pipe-guard /usr/local/sbin/jasper-camilla-pipe-guard"
-    "0755 deploy/bin/jasper-camilla-recover /usr/local/sbin/jasper-camilla-recover"
     "0755 deploy/bin/jasper-camilla-crossover-guard /usr/local/sbin/jasper-camilla-crossover-guard"
     "0755 deploy/bin/jasper-fanin-pitch-neutralize /usr/local/sbin/jasper-fanin-pitch-neutralize"
 )
@@ -290,15 +282,11 @@ install_voice_unit_files() {
 
 
 install_web_unit_files() {
-    local web_unit="$1" unit source_unit extension
+    local unit extension
     for unit in "${WIZARD_UNITS[@]}"; do
-        source_unit="${unit}"
-        if [[ "${unit}" == jasper-web ]]; then
-            source_unit="${web_unit}"
-        fi
         for extension in service socket; do
             install -m 0644 \
-                "${REPO_DIR}/deploy/systemd/${source_unit}.${extension}" \
+                "${REPO_DIR}/deploy/systemd/${unit}.${extension}" \
                 "${SYSTEMD_DIR}/${unit}.${extension}"
         done
     done
@@ -353,10 +341,7 @@ install_resilience_identity_unit_files() {
     # Land the helper before its unit to avoid exec failure during an interrupted install.
     _install_file_rows \
         "0755 deploy/bin/jasper-usb-hcd-recover /usr/local/sbin/jasper-usb-hcd-recover" \
-        "0644 deploy/systemd/jasper-usb-hcd-recover.service ${SYSTEMD_DIR}/jasper-usb-hcd-recover.service" \
-        "0644 deploy/systemd/jasper-journal-review.service ${SYSTEMD_DIR}/jasper-journal-review.service" \
-        "0644 deploy/systemd/jasper-journal-review.timer ${SYSTEMD_DIR}/jasper-journal-review.timer" \
-        "0755 deploy/bin/journal-review.sh /usr/local/sbin/jasper-journal-review"
+        "0644 deploy/systemd/jasper-usb-hcd-recover.service ${SYSTEMD_DIR}/jasper-usb-hcd-recover.service"
 }
 
 # USB host-controller recovery: a long-lived kernel-log follow that re-binds a
@@ -375,14 +360,8 @@ enable_usb_hcd_recover() {
 }
 
 install_usbsink_unit_files() {
-    # Root-owned, bounded USB incident artifacts. Creating it here makes the
-    # opt-in sampler's narrow ReadWritePaths= contract valid even when the
-    # gadget has never bound (and therefore never emitted a startup snapshot).
-    install -d -m 0750 /var/lib/jasper/usb-gadget-incidents
     _install_file_rows \
-        "0644 deploy/systemd/jasper-usbgadget.service ${SYSTEMD_DIR}/jasper-usbgadget.service" \
-        "0644 deploy/systemd/jasper-usbgadget-forensics.service ${SYSTEMD_DIR}/jasper-usbgadget-forensics.service" \
-        "0644 deploy/systemd/jasper-usbgadget-forensics.path ${SYSTEMD_DIR}/jasper-usbgadget-forensics.path"
+        "0644 deploy/systemd/jasper-usbgadget.service ${SYSTEMD_DIR}/jasper-usbgadget.service"
     # Kick-only (no [Install]): jasper-usbgadget's name-patch ExecStartPre
     # starts it with `systemctl --no-block` so the 10.3 s depmod runs in its
     # own cgroup instead of the gadget's 5 s start budget (#2176).
@@ -446,7 +425,7 @@ install_usb_network_files() {
     _snapshot_unit_install_destination "${pending_path}"
     local plan_output
     if ! plan_output="$(PYTHONPATH="${REPO_DIR}" "${plan_python}" \
-            -m jasper.device_probe.usb_network converge \
+            -m jasper.net.usb_network converge \
             --plan "${plan_path}" \
             --nm "${nm_path}" \
             --dnsmasq "${dnsmasq_path}" \
@@ -522,17 +501,10 @@ enable_usbgadget() {
     # unless live fan-in reports the DIRECT lane armed — so a stale endpoint
     # from an old release is withdrawn by the converge below, and a converged
     # one is left exactly where it is.
-    #
-    # The path watcher is always cheap/inert; the sampler starts only while the
-    # persistent operator marker exists. try-restart picks up helper updates on
-    # deploy without turning a disabled sampler on.
     systemctl enable jasper-usb-network-plan.service >/dev/null 2>&1 || {
         echo "  ERROR: could not enable USB network address-plan boot gate" >&2
         return 1
     }
-    systemctl enable --now jasper-usbgadget-forensics.path >/dev/null 2>&1 || \
-        echo "  WARN: could not arm opt-in USB gadget forensics watcher"
-    systemctl try-restart jasper-usbgadget-forensics.service >/dev/null 2>&1 || true
 
     # NOTE the failure branch below only fires on a REAL failure (modprobe
     # failure, gadget-up exit >=255, masked unit): the ExecCondition
@@ -603,8 +575,6 @@ activate_staged_unit_files() {
         fi
     done
     systemctl daemon-reload
-    # Remove after all pre-package turntable installs have been upgraded.
-    rm -rf -- "${INSTALL_DIR:?}/experiments/usb-turntable"
     reload_audio_recovery_udev_rules_for_install
     activate_usb_network
 }
@@ -640,9 +610,6 @@ install_renderer_source_unit_files() {
 }
 
 install_audio_output_recovery_unit_files() {
-    install -m 0644 \
-        "${REPO_DIR}/deploy/systemd/jasper-dongle-recover.service" \
-        "${SYSTEMD_DIR}/jasper-dongle-recover.service"
     # No hardware stage may limit or boost: dynamic volume belongs to
     # CamillaDSP, or to the source's own slider.
     install -m 0755 \
@@ -651,21 +618,6 @@ install_audio_output_recovery_unit_files() {
     install -m 0644 \
         "${REPO_DIR}/deploy/systemd/jasper-dac-init.service" \
         "${SYSTEMD_DIR}/jasper-dac-init.service"
-    install -m 0755 \
-        "${REPO_DIR}/deploy/bin/jasper-headphone-monitor" \
-        /usr/local/bin/jasper-headphone-monitor
-    # APPLE_DONGLE_SERVICE_CARD is always "auto": the monitor resolves the card
-    # on every start, so a card id sampled during a re-enumeration cannot be
-    # frozen into its unit. Render into the caller's transaction directory and
-    # promote with `install`, so the result is snapshot-able like every other
-    # destination (install_transaction_dir is a _with_unit_install_transaction
-    # local, reached here by dynamic scoping).
-    sed -e "s/__APPLE_DONGLE_CARD__/${APPLE_DONGLE_SERVICE_CARD}/g" \
-        "${REPO_DIR}/deploy/systemd/jasper-headphone-monitor.service" \
-        > "${install_transaction_dir}/jasper-headphone-monitor.service"
-    install -m 0644 \
-        "${install_transaction_dir}/jasper-headphone-monitor.service" \
-        "${SYSTEMD_DIR}/jasper-headphone-monitor.service"
     install -d -m 0755 /etc/udev/rules.d
     # Two upstream defects make this rule necessary: Trixie's alsa-utils
     # 1.2.14-1 ships a /usr/lib/udev/rules.d/90-alsa-restore.rules whose GOTO
@@ -710,9 +662,7 @@ install_nginx_recovery_dropin() {
     # nginx is the package-owned management front door. This drop-in gives it
     # Restart=always + OOMScoreAdjust=-450 so a transient OOM cannot leave
     # http://<speaker>.local dark until someone SSHes in. Both install profiles
-    # must call this: the doctor's installed-settings drift check expects -450 on nginx
-    # regardless of profile, and without Restart=always an OOM-killed nginx
-    # stays down.
+    # must call this: without Restart=always an OOM-killed nginx stays down.
     install -d -m 0755 "${SYSTEMD_DIR}/nginx.service.d"
     install -m 0644 \
         "${REPO_DIR}/deploy/systemd/nginx.service.d/jts-recovery.conf" \
@@ -861,19 +811,6 @@ restart_core_camilla_after_dsp_reconcile() {
     systemctl "${verb}" jasper-camilla.service 2>/dev/null || true
 }
 
-restart_headphone_monitor_after_deploy() {
-    # jasper-headphone-monitor is Restart=always: once running, it keeps
-    # executing the OLD deploy/bin/jasper-headphone-monitor in memory until
-    # something restarts it, unlike a oneshot/ExecStartPre helper that
-    # re-execs fresh on its owner's next start. try-restart is the same
-    # no-op-when-inactive primitive used above for jasper-camilla: a no-op
-    # on the streambox profile (unit disabled/never started there) and a
-    # restart in place wherever jasper-audio-hardware-reconcile has it
-    # running. Deploy-time only — the reconcile pass itself must never call
-    # this (would burn StartLimitBurst on every udev/reconcile pass).
-    systemctl try-restart jasper-headphone-monitor.service 2>/dev/null || true
-}
-
 # Stop fan-in before outputd removes its downstream pacer.
 JASPER_CORE_GRAPH_RESTART_TARGETS=(
     jasper-fanin.service
@@ -906,7 +843,7 @@ JASPER_LOW_MEMORY_BUILD_PARK_UNITS=(
     jasper-camilla.service
     jasper-camilla-crossover.service
     jasper-control.service
-    jasper-system-web.service
+    jasper-web.service
     jasper-input.service
     jasper-accessory-reconcile.service
     jasper-aec-init.service
@@ -1184,9 +1121,7 @@ park_streambox_brain_units() {
     local brain_unit
     for brain_unit in \
         jasper-voice.service jasper-aec-bridge.service jasper-aec-init.service \
-        jasper-aec-reconcile.service jasper-usbmic.service \
-        jasper-enhanced-aec-install.service jasper-enhanced-aec-reconcile.path \
-        camillagui.socket camillagui.service camillagui-proxy.service; do
+        jasper-aec-reconcile.service jasper-usbmic.service; do
         systemctl disable --now "${brain_unit}" >/dev/null 2>&1 || true
     done
     # Both markers' only writer (jasper-aec-reconcile) is parked above, so
@@ -1217,36 +1152,6 @@ reapply_source_intent() {
     _load_reconcile_pass_bounds || return 1
     # Only the source coordinator starts desired-on sources after renderer
     # refreshes. Its owner-derived outer bound covers the unit and lock wait.
-    # A short-lived pre-merge build used JASPER_SOURCE_INTENT_BLUETOOTH. That
-    # name lives inside an older release's strict owned namespace, so leaving it
-    # behind would make a rollback reject the whole intent file. Migrate it to
-    # the deliberately rollback-ignorable key before either reconciler reads.
-    # Delete once grep JASPER_SOURCE_INTENT_BLUETOOTH /var/lib/jasper/source_intent.env is empty on every box, spares included.
-    if [[ -e "${STATE_DIR}/source_intent.env" || -L "${STATE_DIR}/source_intent.env" ]]; then
-        /opt/jasper/.venv/bin/python - "${STATE_DIR}/source_intent.env" <<'PY'
-import sys
-
-from jasper.platform.atomic_io import locked_transform_env_file
-
-path = sys.argv[1]
-legacy_key = "JASPER_SOURCE_INTENT_BLUETOOTH"
-canonical_key = "JASPER_BLUETOOTH_SOURCE_INTENT"
-
-def migrate(state: dict[str, str]) -> dict[str, str]:
-    legacy_value = state.pop(legacy_key, None)
-    if legacy_value is not None and canonical_key not in state:
-        state[canonical_key] = legacy_value
-    return state
-
-locked_transform_env_file(
-    path,
-    migrate,
-    mode=0o660,
-    max_bytes=64 * 1024,
-    lock_timeout_sec=2.0,
-)
-PY
-    fi
     # Remove the old acknowledgement immediately, then again under the
     # coordinator lock. The long lock wait drains any legitimate in-flight
     # pass; a failed/timeout path removes
@@ -1264,7 +1169,7 @@ PY
 }
 
 restart_jasper_control_and_input() {
-    # StartLimitAction=reboot: a spent burst would reboot the Pi mid-install.
+    # A spent burst would refuse this restart mid-install.
     systemctl reset-failed jasper-control.service 2>/dev/null || true
     systemctl restart jasper-control.service || \
         echo "  WARN: jasper-control restart failed; /system/ will 502. Check logs with: journalctl -u jasper-control -e"
@@ -1311,7 +1216,6 @@ _start_core_graph_units() {
     ensure_outputd_camilla_statefile
     reconcile_sound_dsp_state
     restart_core_camilla_after_dsp_reconcile
-    restart_headphone_monitor_after_deploy
     release_fanin_coupling_fence
 }
 
@@ -1325,7 +1229,7 @@ reconcile_aec_state() {
     # aec_mode.env has one BASH writer: ensure_mode_file in the run below.
     local aec_bridge_marker="/run/jasper-aec-reconcile/aec-bridge-ready"
     systemctl enable jasper-aec-reconcile.service
-    if ! install_run_bounded 125 -- /usr/local/sbin/jasper-aec-reconcile --reason install; then
+    if ! install_run_bounded 215 -- /usr/local/sbin/jasper-aec-reconcile --reason install; then
         echo "  WARN: AEC/mic reconcile failed. Check logs with: journalctl -u jasper-aec-reconcile -e"
         JASPER_CORE_GRAPH_TAIL_DEGRADED=1
         if [[ -e "$aec_bridge_marker" ]]; then
@@ -1408,6 +1312,7 @@ _converge_runtime_units() {
     # seeds after this function returns.
     systemctl enable jasper-wifi-guardian.service
     systemctl enable --now jasper-wifi-recover.timer
+    systemctl enable --now jasper-recover.timer
     # Disarms StartLimitAction=reboot through runtime drop-ins only while boots loop.
     systemctl enable jasper-bootloop-guard.service
     enable_usb_hcd_recover
@@ -1416,8 +1321,6 @@ _converge_runtime_units() {
     systemctl enable --now jasper-identity-reconcile.timer
     systemctl start jasper-identity-reconcile.service || \
         echo "  (identity reconcile failed — non-fatal; doctor will flag)"
-    systemctl enable --now jasper-journal-review.timer || \
-        echo "  (journal-review timer not enabled — non-fatal)"
 }
 
 start_streambox_runtime_units() {
@@ -1470,7 +1373,7 @@ mask_distro_background_units() {
 }
 
 _stage_streambox_unit_files() {
-    install_web_unit_files jasper-web-streambox
+    install_web_unit_files
     install_resilience_identity_unit_files
     install_usbsink_unit_files
     install_grouping_unit_files
@@ -1479,10 +1382,6 @@ _stage_streambox_unit_files() {
     install_hid_accessory_unit_files
     install_voice_unit_files
     install_audio_output_recovery_unit_files
-    if [[ -f "${SYSTEMD_DIR}/jasper-turntable-autostop@.service" ]]; then
-        _install_file_rows \
-            "0644 deploy/systemd/jasper-turntable-autostop@.service ${SYSTEMD_DIR}/jasper-turntable-autostop@.service"
-    fi
 }
 
 install_streambox_systemd_units() {
@@ -1498,12 +1397,8 @@ install_streambox_systemd_units() {
 }
 
 _stage_full_unit_files() {
-    # The enhanced-AEC installed marker authorizes loading native code. Keep
-    # its containing directory outside group-writable StateDirectory=jasper so
-    # a non-root service in the shared `jasper` group cannot replace the proof.
-    install -d -m 0755 -o root -g root /var/lib/jasper-enhanced-aec
     install_voice_unit_files
-    install_web_unit_files jasper-web
+    install_web_unit_files
     install_hid_accessory_unit_files
     # AEC bridge + boot-time chip init + reconciler. The reconciler is
     # the policy layer that keeps JASPER_MIC_DEVICE, AEC services, and
@@ -1517,12 +1412,6 @@ _stage_full_unit_files() {
     install -m 0644 \
         "${REPO_DIR}/deploy/systemd/jasper-aec-reconcile.service" \
         "${SYSTEMD_DIR}/jasper-aec-reconcile.service"
-    install -m 0644 \
-        "${REPO_DIR}/deploy/systemd/jasper-enhanced-aec-install.service" \
-        "${SYSTEMD_DIR}/jasper-enhanced-aec-install.service"
-    install -m 0644 \
-        "${REPO_DIR}/deploy/systemd/jasper-enhanced-aec-reconcile.path" \
-        "${SYSTEMD_DIR}/jasper-enhanced-aec-reconcile.path"
     install -m 0755 \
         "${REPO_DIR}/deploy/bin/jasper-aec-reconcile" \
         /usr/local/sbin/jasper-aec-reconcile
@@ -1541,17 +1430,9 @@ _stage_full_unit_files() {
     install_grouping_unit_files
 
     install_audio_output_recovery_unit_files
-    # Microphone-rig guard: a CH340 tty hot-plug starts one
-    # bounded identity-check-and-stop attempt. It is never enabled or polled.
-    install -m 0644 \
-        "${REPO_DIR}/deploy/systemd/jasper-turntable-autostop@.service" \
-        "${SYSTEMD_DIR}/jasper-turntable-autostop@.service"
     install -m 0644 \
         "${REPO_DIR}/deploy/udev/99-jasper-aec-reconcile.rules" \
         /etc/udev/rules.d/99-jasper-aec-reconcile.rules
-    install -m 0644 \
-        "${REPO_DIR}/deploy/udev/99-jasper-turntable-autostop.rules" \
-        /etc/udev/rules.d/99-jasper-turntable-autostop.rules
 
     install_renderer_source_unit_files
 
@@ -1610,16 +1491,6 @@ install_systemd_units() {
         # loop also covers, so the order is safe.
         systemctl restart "${unit}.socket" 2>/dev/null || true
     done
-
-    # Boot retries durable opt-in once. The path unit handles later successful
-    # deploys asynchronously after build.txt is published; neither is awaited
-    # by install.sh, so an enhancement failure cannot fail the core deploy.
-    systemctl enable jasper-enhanced-aec-install.service \
-        >/dev/null 2>&1 || \
-        echo "  WARN: enhanced-AEC boot retry could not be enabled"
-    systemctl enable --now jasper-enhanced-aec-reconcile.path \
-        >/dev/null 2>&1 || \
-        echo "  WARN: enhanced-AEC deploy reconcile path could not start"
 
     _start_core_graph_units jasper-camilla.service jasper-fanin.service \
         jasper-outputd.service \

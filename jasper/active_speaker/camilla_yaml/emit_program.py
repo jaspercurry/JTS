@@ -11,14 +11,14 @@ from typing import Any, Collection, Mapping, Sequence
 
 import yaml
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CAPTURE_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_SAMPLE_RATE,
     resolve_enable_rate_adjust,
 )
-from jasper.audio_routes.camilla_emit import emit_devices_block
-from jasper.dsp_control.fanin_coupling import DEFAULT_PLAYBACK_FORMAT
+from jasper.camilla.emit import emit_devices_block
+from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 from jasper.platform.log_event import log_event
 
 from ..camilla_names import output_commission_mute_name, program_protection_name
@@ -151,6 +151,7 @@ def emit_active_speaker_program_config(
     enable_rate_adjust: bool | None = None,
     parked_target_ids: Collection[str] = (),
     out_path: str | Path | None = None,
+    outputs: Collection[int] | None = None,
 ) -> str:
     """Emit the static channel-routed program graph for CHECK/MEASURE playback.
 
@@ -160,7 +161,8 @@ def emit_active_speaker_program_config(
     carries the caller-supplied confirmed role protection plus the per-driver
     limiter, keeps the software volume ceiling non-positive, and stays static
     (no reload mid-program). It omits configured crossover, delay,
-    linearization, bass, Room and preference filters.
+    linearization, bass, Room and preference filters. ``outputs``, when
+    given, are the only physical outputs that play (ADR-0484).
 
     Two fail-closed gates run before the graph can leave: a build-time proof
     that the tweeter protection high-pass corner clears the program floor (its
@@ -249,7 +251,7 @@ def emit_active_speaker_program_config(
         filter_mode=filter_mode,
         protection_sections_by_role=protection_sections_by_role,
     )
-    mixer_yaml = _emit_role_routed_mixer(preset, role_channels)
+    mixer_yaml = _emit_role_routed_mixer(preset, role_channels, outputs)
     pipeline_yaml = _emit_commissioning_pipeline(
         preset,
         filter_mode=filter_mode,

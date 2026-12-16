@@ -7,7 +7,9 @@ cards in `jasper/data/model_pricing.json`, with configured overrides. Grok uses
 adapter-marked billable activity duration. Unknown models remain unpriced.
 Prompt synthesis also costs money when its audio is not cached.
 
-Run an explicitly selected scenario from the checkout with the configured
+Plain `pytest` never collects this folder (`norecursedirs` in `pyproject.toml`);
+name the path on the command line, for example
+`pytest tests/voice_eval/regression/test_time.py`. Run an explicitly selected scenario from the checkout with the configured
 provider credentials and tool settings. `JASPER_VOICE_EVAL_SKIP_PLAYBACK=1`
 skips scenarios that change playback. Home Assistant scenarios can perform
 real actions. The `harness` fixture reuses one connection on the session event

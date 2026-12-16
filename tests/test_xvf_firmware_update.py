@@ -7,9 +7,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import signal
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 
@@ -308,3 +310,9 @@ def test_failed_flash_after_service_stop_reconciles_before_raising(
         "restart",
         xvf_firmware_update.RECONCILE_UNIT,
     ) in calls
+
+
+@pytest.mark.parametrize("target", xvf3800.FIRMWARE_UPDATE_TARGETS, ids=lambda t: t.target_id)
+def test_firmware_url_pins_an_immutable_commit(target) -> None:
+    ref = urlparse(target.url).path.split("/raw/", 1)[1].split("/", 1)[0]
+    assert re.fullmatch(r"[0-9a-f]{40}", ref)

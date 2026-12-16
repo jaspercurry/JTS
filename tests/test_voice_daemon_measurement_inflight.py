@@ -2,24 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""MEASURE_PAUSE's in-flight drain, and the output-episode ownership it trusts.
-
-`MeasurementHold.pause_response()` closes output admission, arms the window
-and its auto-clear backstop, then waits — bounded by
-`MEASUREMENT_INFLIGHT_DRAIN_SEC` and the aggregate setup budget — for the
-episode that was already playing (issue #1898). A drain that runs out keeps
-`result=ok` and adds `drained=false`: an OLD coordinator, which branches on
-`result` alone and awaits the reply with `VOICE_MEASURE_PAUSE_TIMEOUT_SEC`,
-can meet a NEW daemon mid-deploy and must still renew and send
-MEASURE_RESUME.
-
-The drain is only as good as episode ownership, so the cancellation pins for
-cues, mute clicks and turn begins live here too: an episode is released only
-once its accepted PCM has physically drained and its duck is restored.
-
-The #1786 refusals live in tests/test_voice_daemon_measurement_gate.py; the
-gate's own drain primitive in tests/test_voice_output_gate.py.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -36,19 +18,18 @@ import numpy as np
 import pytest
 
 from jasper.fanin import tts_client as client_mod
-import jasper.runtime.tts_playout as tts_mod
-import jasper.voice.measurement_hold as measurement_hold_mod
-from jasper.cues import AudioCueManager
-from jasper.cues.registry import find
-from jasper.runtime.measurement_window import (
+import jasper.voice.tts_playout as tts_mod
+import jasper.measurement_window.voice_lease as measurement_hold_mod
+from jasper.voice.cues.manager import AudioCueManager
+from jasper.voice.cues.registry import find
+from jasper.measurement_window.window import (
     MEASUREMENT_LEASE_REFRESH_SEC,
-    MEASUREMENT_LEASE_RETRY_SEC,
     VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
     _voice_uds_command,
 )
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.control_socket import serve
-from jasper.voice.measurement_hold import (
+from jasper.measurement_window.voice_lease import (
     MEASUREMENT_AUTOCLEAR_SEC,
     MEASUREMENT_INFLIGHT_DRAIN_SEC,
     MEASUREMENT_PAUSE_REPLY_MARGIN_SEC,
@@ -59,7 +40,7 @@ from jasper.voice.measurement_hold import (
 )
 from jasper.voice.output_gate import AssistantOutputGate
 from jasper.voice.turn_lifecycle import State
-from jasper.voice_daemon import FanInDucker, WakeLoop
+from jasper.voice.wake_loop import FanInDucker, WakeLoop
 
 from ._async_wait import settle, wait_signalled
 from ._cue_spy import SpyCues
@@ -82,8 +63,6 @@ class _Abort(BaseException):
 
 
 class _Hold:
-    """An awaitable step that announces it started, then waits for release."""
-
     def __init__(self, what: str) -> None:
         self.what = what
         self.started = asyncio.Event()
@@ -95,11 +74,7 @@ class _Hold:
 
 
 class _SpyGate(AssistantOutputGate):
-    """The real gate, observable: drain entry, admission resumes, releases.
-
-    `hold_drain` parks the drain until cancelled, so a cancellation pin never
-    races the real drain's own timeout.
-    """
+    """The real gate, observable: drain entry, admission resumes, releases."""
 
     def __init__(self, *, hold_drain: bool = False) -> None:
         super().__init__()
@@ -153,8 +128,6 @@ class _StuckGate:
 
 
 class _Content:
-    """Content-activity double counting what a turn's begin and cleanup call."""
-
     music_dbfs = None
 
     def __init__(self) -> None:
@@ -176,17 +149,11 @@ class _Content:
 
 
 class _Volume:
-    """Records voice sessions; runs `on_measurement` for each guard change."""
-
     def __init__(self, on_measurement=None) -> None:
         self._on_measurement = on_measurement
-        self.session_calls: list[bool] = []
 
     def get_listening_level(self) -> int:
         return 50
-
-    def note_voice_session(self, active: bool, **_kwargs) -> None:
-        self.session_calls.append(active)
 
     async def note_measurement_active(self, active: bool) -> None:
         if self._on_measurement is not None:
@@ -224,8 +191,6 @@ class _Ducker:
 
 
 class _SpeakingCues(SpyCues):
-    """Spy whose dynamic text reaches the playout as cue PCM."""
-
     def __init__(self, tts: TtsPlayout) -> None:
         super().__init__()
         self._tts = tts
@@ -238,12 +203,6 @@ class _SpeakingCues(SpyCues):
 
 
 class _RemoteDuck:
-    """Fan-in's PROGRAM_DUCK verb on a worker thread, as the socket write runs.
-
-    Each command blocks until its `release` is set, so a test can cancel the
-    caller mid-command; `on_outcome` is what the ON command then reports.
-    """
-
     def __init__(self, on_outcome: str, *, hold: bool = True) -> None:
         self._loop = asyncio.get_running_loop()
         self._on_outcome = on_outcome
@@ -315,7 +274,6 @@ def _count_failed_begin_cleanups(wl: WakeLoop, monkeypatch) -> list[None]:
 
 
 def _assert_turn_released(wl: WakeLoop, gate: _SpyGate) -> None:
-    """A failed or cancelled begin left nothing owned, released exactly once."""
     assert gate.end_calls == 1
     assert not gate.is_active
     assert wl._turns.output_episode is None
@@ -375,10 +333,8 @@ async def test_pause_reply_waits_inside_the_drain_for_the_inflight_episode(
     """Ordering is load-bearing: admission, the measurement flag (read by
     every #1786 entry point and the mic-frame gate) and the crash backstop
     are all armed BEFORE the drain, so nothing new can start and a crash
-    mid-drain still self-heals. The drain waits the episode out and never
-    revokes it — a wake-blocking cue already speaking finishes — and an OLD
-    coordinator's read timeout outlasts the held reply."""
-    caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
+    mid-drain still self-heals."""
+    caplog.set_level(logging.INFO, logger="jasper.voice")
     gate = _SpyGate()
     cues = SpyCues()
     wl = wake_loop_for_tests(output_gate=gate, cues=cues)
@@ -417,8 +373,7 @@ async def test_drain_timeout_stays_ok_inside_one_setup_budget(
     drain_bound: float,
 ) -> None:
     """Volume guard, meter and drain share one budget, and a drain that runs
-    out is additive `drained=false` evidence: an OLD coordinator sees only
-    `result=ok`, so it still renews and sends MEASURE_RESUME."""
+    out leaves the pause armed with `drained=false` until MEASURE_RESUME."""
     clock = FakeClock()
     monkeypatch.setattr(measurement_hold_mod, "measurement_monotonic", clock.monotonic)
 
@@ -804,13 +759,8 @@ async def test_renewal_timeout_releases_lock_for_auto_clear(monkeypatch, caplog)
 
 
 def test_aggregate_pause_budget_fits_under_coordinator_read_timeout() -> None:
-    """OLD coordinator + NEW daemon: install.sh restarts jasper-voice and
-    jasper-web at different points of a deploy, so a coordinator pinned to
-    the timeout it shipped with can be awaiting a daemon that holds the reply
-    through a drain. A coordinator that gives up believes voice was never
-    paused, skips MEASURE_RESUME, and leaves the speaker gated until the
-    auto-clear — so the budget fits under that timeout with room for
-    connect/write/scheduling on a loaded Pi."""
+    """The coordinator awaits the reply with VOICE_MEASURE_PAUSE_TIMEOUT_SEC
+    while the daemon may hold it through a drain."""
     assert MEASUREMENT_PAUSE_REPLY_MARGIN_SEC > 0
     assert (
         MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC
@@ -831,18 +781,10 @@ def test_aggregate_pause_budget_fits_under_coordinator_read_timeout() -> None:
 def test_lease_refresh_fits_under_the_daemon_measurement_auto_clear() -> None:
     """The coordinator keeps a long window alive by re-sending MEASURE_PAUSE
     every MEASUREMENT_LEASE_REFRESH_SEC; the daemon's crash backstop clears a
-    window it has not heard about in MEASUREMENT_AUTOCLEAR_SEC. Invert that
-    and a healthy sweep un-gates itself mid-capture.
-
-    The budget is a whole failed-renewal cycle: the failed attempt waits up to
-    VOICE_MEASURE_PAUSE_TIMEOUT_SEC before the loop switches to the retry
-    interval, and the retry waits that long again (`_refresh_voice_lease` in
-    measurement_window.py)."""
-    assert 0 < MEASUREMENT_LEASE_REFRESH_SEC < MEASUREMENT_AUTOCLEAR_SEC
+    window it has not heard about in MEASUREMENT_AUTOCLEAR_SEC."""
+    assert 0 < MEASUREMENT_LEASE_REFRESH_SEC
     assert (
-        MEASUREMENT_LEASE_REFRESH_SEC
-        + 2 * VOICE_MEASURE_PAUSE_TIMEOUT_SEC
-        + MEASUREMENT_LEASE_RETRY_SEC
+        MEASUREMENT_LEASE_REFRESH_SEC + VOICE_MEASURE_PAUSE_TIMEOUT_SEC
         < MEASUREMENT_AUTOCLEAR_SEC
     )
 
@@ -1136,7 +1078,6 @@ async def test_cancelled_begin_turn_owns_full_cleanup_through_fanin_off(
     beginning = asyncio.create_task(wl._begin_turn(pre_roll=False))
     try:
         await wait_signalled(remote.started[True], "turn PROGRAM_DUCK_ON", producer=beginning)
-        assert volume.session_calls == [True]
         assert content.pause_calls == 1
         assert tts.meter_pauses == 1
         await _cancel_through_remote_duck(beginning, remote, ducker, gate, "turn")
@@ -1148,7 +1089,6 @@ async def test_cancelled_begin_turn_owns_full_cleanup_through_fanin_off(
     assert len(tts.prepares) == 1
     assert (tts.meter_pauses, tts.meter_resumes) == (1, 1)
     assert (content.refresh_calls, content.pause_calls, content.resume_calls) == (0, 1, 1)
-    assert volume.session_calls == [True, False]
     assert (usage.open_calls, usage.close_calls) == (1, 1)
     assert turn.release_calls == 1
 
@@ -1316,7 +1256,6 @@ async def test_cancelled_listening_feedback_prepare_owns_cleanup(
     assert (content.pause_calls, content.resume_calls) == (1, 1)
     assert acquire_finished.is_set()
     assert turn.release_calls == int(acquired)
-    assert volume.session_calls == [False]
 
 
 @pytest.mark.parametrize("listening_feedback", [False, True])
@@ -1456,7 +1395,7 @@ async def test_failed_begin_cleanup_runs_every_phase_after_phase_failure(
     wl._wake_legs.refractory_until = -1.0
     wl._turns.begin_inner = failed_inner
 
-    caplog.set_level(logging.WARNING, logger="jasper.voice_daemon")
+    caplog.set_level(logging.WARNING, logger="jasper.voice")
     with pytest.raises(RuntimeError) as caught:
         await wl._begin_turn(pre_roll=False)
 
@@ -1467,7 +1406,6 @@ async def test_failed_begin_cleanup_runs_every_phase_after_phase_failure(
     assert wl._wake_legs.refractory_until > 0.0
     assert turn.release_calls == 1
     assert ducker.restore_calls == 1
-    assert volume.session_calls == [False]
     assert content.resume_calls == 1
     assert tts.meter_resumes == 1
     assert usage.close_calls == 1

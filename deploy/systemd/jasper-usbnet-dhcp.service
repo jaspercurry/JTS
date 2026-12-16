@@ -16,6 +16,8 @@ Description=Jasper USB management network DHCP (scoped dnsmasq on usb0)
 BindsTo=sys-subsystem-net-devices-usb0.device
 After=sys-subsystem-net-devices-usb0.device NetworkManager.service
 ConditionPathExists=/etc/jasper/usbnet-dnsmasq.conf
+StartLimitIntervalSec=600
+StartLimitBurst=20
 
 [Service]
 Type=simple
@@ -23,7 +25,7 @@ Type=simple
 # daemonizes by default). Conf carries interface/range/no-forwarding policy.
 ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/jasper/usbnet-dnsmasq.conf
 Restart=on-failure
-RestartSec=2s
+RestartSec=5
 # Lease file lives here (tmpfs-backed, cleared on stop).
 RuntimeDirectory=jasper-usbnet
 RuntimeDirectoryMode=0755

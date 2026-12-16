@@ -14,18 +14,18 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Optional
-from jasper.playback_state.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
+from jasper.local_sources.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
 from ...bluetooth.rfkill import read_bluetooth_rfkill_state
-from ...config import Config
-from jasper.playback_state.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
-from jasper.playback_state.music_sources import MUSIC_SOURCES, Source
-from jasper.audio_routes.source_intent import source_intent_enabled
+from ...voice.config import Config
+from jasper.local_sources.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
+from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
+from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.service_units import LIBRESPOT_SERVICE
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
-    REASON_HOSTNAME_UNREADABLE,
     REASON_SOURCE_INTENT_INVALID,
+    REASON_SOURCE_OFF,
     CheckResult,
     PROBE_FRAMES,
     exception_detail,
@@ -35,26 +35,18 @@ from ._shared import (
     systemctl_unavailable_result,
 )
 
-REASON_SOURCE_OFF = "source_off"
+REASON_HOSTNAME_UNREADABLE = "hostname_unreadable"
 REASON_SOURCE_OFF_DRIFT = "source_off_drift"
 REASON_BLUETOOTH_RADIO_UNVERIFIABLE = "bluetooth_radio_unverifiable"
 REASON_BLUETOOTH_RADIO_NOT_READY = "bluetooth_radio_not_ready"
 
 REASON_LIBRESPOT_BINARY_MISSING = "librespot_binary_missing"
-REASON_LIBRESPOT_NOT_ACTIVE = "librespot_not_active"
 
 REASON_SHAIRPORT_BINARY_MISSING = "shairport_binary_missing"
 REASON_SHAIRPORT_NOT_AP2 = "shairport_not_ap2"
-REASON_SHAIRPORT_NOT_ACTIVE = "shairport_not_active"
-
-REASON_NQPTP_NOT_ACTIVE = "nqptp_not_active"
 
 REASON_AIRPLAY_ADVERT_BROWSE_MISSING = "airplay_advert_browse_missing"
 REASON_AIRPLAY_ADVERT_NOT_RESOLVED = "airplay_advert_not_resolved"
-
-REASON_MUX_NOT_ACTIVE = "mux_not_active"
-
-REASON_BLUEALSA_NOT_ACTIVE = "bluealsa_not_active"
 
 REASON_BT_PAIRING_AGENT_NOT_RUNNING = "bt_pairing_agent_not_running"
 REASON_BT_PAIRING_WRONG_AGENT = "bt_pairing_wrong_agent"
@@ -75,10 +67,6 @@ REASON_SPOTIFY_DEVICE_NOT_VISIBLE = "spotify_device_not_visible"
 
 REASON_SHAIRPORT_CONF_MISSING = "shairport_conf_missing"
 REASON_SHAIRPORT_CONF_UNREADABLE = "shairport_conf_unreadable"
-REASON_SHAIRPORT_NO_OUTPUT_DEVICE = "shairport_no_output_device"
-REASON_SHAIRPORT_LEGACY_DMIX = "shairport_legacy_dmix"
-REASON_SHAIRPORT_LEGACY_PLUGHW = "shairport_legacy_plughw"
-REASON_SHAIRPORT_RAW_HW_LOOPBACK = "shairport_raw_hw_loopback"
 REASON_SHAIRPORT_DEVICE_UNRECOGNIZED = "shairport_device_unrecognized"
 REASON_SHAIRPORT_ALOOP_OK = "shairport_aloop_ok"
 
@@ -264,18 +252,16 @@ def _desired_bluetooth_radio_failure(label: str) -> CheckResult | None:
     )
 
 
-@doctor_check(label=LIBRESPOT_SERVICE, needs_cfg=True)
-def check_librespot_running(cfg: Config) -> CheckResult:
-    """Verify librespot is installed and the systemd unit is active.
-
-    librespot has no local control HTTP, so health is systemd state
-    plus binary presence."""
-    parked = parked_follower_result(LIBRESPOT_SERVICE)
+@doctor_check()
+def check_librespot_binary() -> CheckResult:
+    """librespot is installed. Its unit's liveness is ``units.LIBRESPOT``."""
+    label = "librespot binary"
+    parked = parked_follower_result(label)
     if parked is not None:
         return parked
     intentional_off = _intentional_source_off(
         Source.SPOTIFY,
-        LIBRESPOT_SERVICE,
+        label,
         units=(LIBRESPOT_SERVICE,),
     )
     if intentional_off is not None:
@@ -283,32 +269,19 @@ def check_librespot_running(cfg: Config) -> CheckResult:
     bin_path = "/usr/bin/librespot"
     if not os.path.isfile(bin_path):
         return CheckResult(
-            "librespot binary", "fail",
+            label, "fail",
             f"{bin_path} not present; redeploy "
             "(bash scripts/deploy-to-pi.sh) installs it",
             reason=REASON_LIBRESPOT_BINARY_MISSING,
         )
-    state = (evidence.unit_state(LIBRESPOT_SERVICE) or {}).get(
-        "active_state",
-    ) or "unknown"
-    if state != "active":
-        return CheckResult(
-            LIBRESPOT_SERVICE, "fail",
-            f"systemctl is-active = '{state}'. Check: "
-            "systemctl status librespot",
-            reason=REASON_LIBRESPOT_NOT_ACTIVE,
-        )
-    return CheckResult(
-        LIBRESPOT_SERVICE, "ok",
-        f"{bin_path} active (state file: {cfg.librespot_state_path})",
-    )
+    return CheckResult(label, "ok", f"{bin_path} present")
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_shairport_sync_ap2() -> CheckResult:
-    """Verify shairport-sync is installed with AirPlay 2 support
-    AND the systemd unit is active. The Debian Trixie apt package
-    is AP1-only; the installer's source build emits a binary whose
-    `-V` output contains 'AirPlay2'."""
+    """Verify shairport-sync is installed with AirPlay 2 support. The Debian
+    Trixie apt package is AP1-only; the installer's source build emits a
+    binary whose `-V` output contains 'AirPlay2'. Its unit's liveness is
+    ``units.SHAIRPORT``."""
     parked = parked_follower_result("shairport-sync AP2")
     if parked is not None:
         return parked
@@ -334,43 +307,7 @@ def check_shairport_sync_ap2() -> CheckResult:
             "is AP1-only; redeploy (bash scripts/deploy-to-pi.sh) rebuilds it.",
             reason=REASON_SHAIRPORT_NOT_AP2,
         )
-    state = (evidence.unit_state("shairport-sync.service") or {}).get(
-        "active_state",
-    ) or "unknown"
-    if state != "active":
-        return CheckResult(
-            "shairport-sync AP2", "fail",
-            f"binary OK but systemd state={state}. "
-            f"Check: journalctl -u shairport-sync",
-            reason=REASON_SHAIRPORT_NOT_ACTIVE,
-        )
     return CheckResult("shairport-sync AP2", "ok", out)
-
-@doctor_check()
-def check_nqptp_running() -> CheckResult:
-    """nqptp is required for AirPlay 2 timing. Without it,
-    shairport-sync's AP2 path silently fails to handshake."""
-    parked = parked_follower_result("nqptp.service")
-    if parked is not None:
-        return parked
-    intentional_off = _intentional_source_off(
-        Source.AIRPLAY,
-        "nqptp.service",
-        units=("shairport-sync.service", "nqptp.service"),
-    )
-    if intentional_off is not None:
-        return intentional_off
-    state = (evidence.unit_state("nqptp.service") or {}).get(
-        "active_state",
-    ) or "unknown"
-    if state == "active":
-        return CheckResult("nqptp", "ok", "active (UDP 319/320)")
-    return CheckResult(
-        "nqptp", "fail",
-        f"state={state}. shairport-sync AP2 will not handshake "
-        f"without nqptp running.",
-        reason=REASON_NQPTP_NOT_ACTIVE,
-    )
 
 def _airplay_advert_resolved(avahi_browse_stdout: str, own_host: str) -> bool:
     """True iff a resolved (``=``) row's host-name field (7th, semicolon
@@ -383,7 +320,7 @@ def _airplay_advert_resolved(avahi_browse_stdout: str, own_host: str) -> bool:
             return True
     return False
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_airplay_advert_resolves() -> CheckResult:
     """Verify avahi actually resolves this speaker's own `_airplay._tcp`
     advert, not just its PTR record.
@@ -438,66 +375,29 @@ def check_airplay_advert_resolves() -> CheckResult:
         reason=REASON_AIRPLAY_ADVERT_NOT_RESOLVED,
     )
 
-@doctor_check(core=True)
-def check_jasper_mux() -> CheckResult:
-    """jasper-mux arbitrates which renderer plays when. Without it,
-    source selection and guarded handoff stop working; if fan-in has
-    restarted into its safe NONE state, music may stay silent."""
-    parked = parked_follower_result("jasper-mux")
-    if parked is not None:
-        return parked
-    unit_state = evidence.unit_state("jasper-mux.service")
-    if unit_state is None:
-        return systemctl_unavailable_result("jasper-mux")
-    state = unit_state.get("active_state") or "unknown"
-    if state == "active":
-        return CheckResult(
-            "jasper-mux", "ok",
-            "active (source selection + latest-source-wins)",
-        )
-    return CheckResult(
-        "jasper-mux", "fail",
-        f"state={state}. Source selection and guarded handoff are "
-        f"unavailable; fan-in may remain silent until mux is restarted.",
-        reason=REASON_MUX_NOT_ACTIVE,
-    )
-
-@doctor_check()
-def check_bluealsa() -> CheckResult:
-    """bluealsa daemon registers the A2DP profile with bluez;
-    bluealsa-aplay forwards incoming A2DP audio to ALSA. Both
-    must be active for "phone-as-Bluetooth-source → speaker"
-    to work end-to-end."""
-    parked = parked_follower_result("bluealsa")
+@doctor_check(probe=True)
+def check_bluetooth_radio() -> CheckResult:
+    """With Bluetooth on, the radio is unblocked and BlueZ is powered; with it
+    off, the radio and the Bluetooth units are off too. The bluealsa units'
+    liveness is ``units.BLUEALSA``."""
+    label = "Bluetooth radio"
+    parked = parked_follower_result(label)
     if parked is not None:
         return parked
     intentional_off = _intentional_source_off(
         Source.BLUETOOTH,
-        "bluealsa",
+        label,
         units=("bluealsa.service", "bluealsa-aplay.service", "bt-agent.service"),
         check_bluetooth_radio=True,
     )
     if intentional_off is not None:
         return intentional_off
-    radio_failure = _desired_bluetooth_radio_failure("bluealsa")
+    radio_failure = _desired_bluetooth_radio_failure(label)
     if radio_failure is not None:
         return radio_failure
-    s1 = (evidence.unit_state("bluealsa.service") or {}).get(
-        "active_state",
-    ) or "unknown"
-    s2 = (evidence.unit_state("bluealsa-aplay.service") or {}).get(
-        "active_state",
-    ) or "unknown"
-    if s1 == "active" and s2 == "active":
-        return CheckResult("bluealsa", "ok", "daemon + aplay active")
-    return CheckResult(
-        "bluealsa", "fail",
-        f"bluealsa={s1}, bluealsa-aplay={s2}. "
-        f"Check: journalctl -u bluealsa",
-        reason=REASON_BLUEALSA_NOT_ACTIVE,
-    )
+    return CheckResult(label, "ok", "unblocked and powered")
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_bluetooth_pairing_policy() -> CheckResult:
     """Verify the JTS no-code pairing agent is installed and idle-closed."""
     parked = parked_follower_result("Bluetooth pairing policy")
@@ -592,19 +492,14 @@ def check_bluetooth_pairing_policy() -> CheckResult:
 
 @doctor_check(label="Spotify auth", needs_cfg=True)
 def check_spotify_cache(cfg: Config) -> CheckResult:
-    """Verify Spotify is authenticated. Prefers the multi-account
-    registry (per-household-member accounts, the modern path) over the
-    legacy single-account cache. Reports OK if either has a usable
-    refresh token. The earlier "cache missing" warning was a false
-    positive on installs using only the multi-account setup."""
+    """Verify a registered Spotify account has a token cache."""
     if not cfg.spotify_enabled:
         return CheckResult(
             "Spotify auth", "skipped", "not configured",
             reason=REASON_SPOTIFY_NOT_CONFIGURED,
         )
-    # Modern path: per-account registry at spotify_accounts_path.
     try:
-        from jasper.service_state.accounts import Registry
+        from jasper.local_sources.spotify_accounts import Registry
         registry = Registry.load(cfg.spotify_accounts_path)
     except Exception:  # noqa: BLE001
         registry = None
@@ -628,20 +523,14 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
             f"caches/. Visit {cfg.spotify_setup_url} to re-link.",
             reason=REASON_SPOTIFY_CACHE_MISSING,
         )
-    # Fall back to legacy single-account cache for installs that
-    # haven't migrated to the multi-account registry.
-    p = Path(cfg.spotify_cache_path)
-    if not p.exists():
-        return CheckResult(
-            "Spotify auth", "ok",
-            f"no accounts registered ({cfg.spotify_accounts_path}) and "
-            f"no legacy cache at {p}. Visit {cfg.spotify_setup_url} to "
-            f"link an account.",
-            reason=REASON_SPOTIFY_CACHE_MISSING,
-        )
-    return CheckResult("Spotify auth", "ok", f"legacy cache at {p}")
+    return CheckResult(
+        "Spotify auth", "ok",
+        f"no accounts registered ({cfg.spotify_accounts_path}). "
+        f"Visit {cfg.spotify_setup_url} to link an account.",
+        reason=REASON_SPOTIFY_CACHE_MISSING,
+    )
 
-@doctor_check(label="Spotify Connect device", needs_cfg=True)
+@doctor_check(label="Spotify Connect device", needs_cfg=True, probe=True)
 def check_spotify_connect_device(cfg: Config) -> CheckResult:
     """Verify the on-Pi librespot endpoint is visible to at least one
     configured Spotify account, with a broadcast name matching the
@@ -682,8 +571,8 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
 
     # Build clients and probe each account's sp.devices() for a match.
     try:
-        from jasper.service_state.accounts import Registry
-        from jasper.service_state.spotify_router import build_clients
+        from jasper.local_sources.spotify_accounts import Registry
+        from jasper.local_sources.spotify_router import build_clients
         accounts = Registry.load(cfg.spotify_accounts_path)
         result = build_clients(
             accounts,
@@ -754,20 +643,11 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
     )
 
 @doctor_check()
-def check_shairport_sync_loopback_plughw() -> CheckResult:
-    """Verify the deployed shairport-sync.conf uses a multi-writer-safe
-    renderer device.
-
-    Canonical is `shairport_substream` — AirPlay's private snd-aloop fan-in
-    lane, declared in `deploy/alsa/asoundrc.jasper`.
-
-    A stale `jasper_renderer_in` value means shairport is still pointed at
-    the retired renderer-side dmix path. Legacy `plughw:Loopback,0,0` and
-    raw `hw:Loopback,0,0` are both stale now; the raw form is additionally
-    broken because it bypasses ALSA's plug layer.
-
-    Check runs against the DEPLOYED file (not the repo) so it catches
-    both kinds of drift: branch not yet merged, and manual on-Pi edits."""
+def check_shairport_output_device() -> CheckResult:
+    """The DEPLOYED shairport-sync.conf renders to `shairport_substream`,
+    AirPlay's private snd-aloop fan-in lane (`deploy/alsa/asoundrc.jasper`).
+    Reads the deployed file, so it catches both an unmerged branch and a
+    manual on-Pi edit."""
     label = "shairport-sync.conf: output_device"
     p = Path("/etc/shairport-sync.conf")
     if not p.exists():
@@ -783,21 +663,12 @@ def check_shairport_sync_loopback_plughw() -> CheckResult:
             label, "warn", f"can't read {p}: {e}",
             reason=REASON_SHAIRPORT_CONF_UNREADABLE,
         )
-    # Look for an active (non-comment) output_device line. Comments in
-    # shairport-sync.conf use //; libconfig syntax. We tolerate the
-    # value being quoted or unquoted, single or double quotes.
-    active_lines = [
-        ln.strip() for ln in text.splitlines()
-        if ln.strip().startswith("output_device")
-    ]
-    if not active_lines:
-        return CheckResult(
-            label, "warn",
-            "no `output_device` directive found in alsa block; relying "
-            "on shairport-sync's default (probably wrong).",
-            reason=REASON_SHAIRPORT_NO_OUTPUT_DEVICE,
-        )
-    line = active_lines[0]
+    # libconfig comments start with //, so a stripped line that starts with
+    # the key is an active directive.
+    line = next(
+        (ln.strip() for ln in text.splitlines() if ln.strip().startswith("output_device")),
+        "",
+    )
     expected_device = "shairport_substream"
     if expected_device in line:
         return CheckResult(
@@ -805,35 +676,10 @@ def check_shairport_sync_loopback_plughw() -> CheckResult:
             f"{expected_device} (fan-in private AirPlay lane)",
             reason=REASON_SHAIRPORT_ALOOP_OK,
         )
-    if "jasper_renderer_in" in line:
-        return CheckResult(
-            label, "fail",
-            "jasper_renderer_in — stale retired dmix path. Re-run "
-            f"deploy/install.sh so shairport renders to {expected_device}.",
-            reason=REASON_SHAIRPORT_LEGACY_DMIX,
-        )
-    if 'plughw:Loopback' in line:
-        return CheckResult(
-            label, "fail",
-            "plughw:Loopback,0,0 — stale pre-fan-in wiring. Redeploy "
-            f"to render {expected_device}.",
-            reason=REASON_SHAIRPORT_LEGACY_PLUGHW,
-        )
-    if '"hw:Loopback' in line or "'hw:Loopback" in line:
-        return CheckResult(
-            label, "fail",
-            "output_device uses raw `hw:Loopback,0,0` — AirPlay sessions "
-            "will be silently rejected because Loopback is locked at "
-            "48 kHz and shairport requests 44.1 kHz. Symptom: iPhone / "
-            "Mac sees the speaker in the picker but can't establish a session. "
-            f"Fix: redeploy via `bash scripts/deploy-to-pi.sh` (this box "
-            f"renders {expected_device}). Source of truth: "
-            "deploy/shairport-sync.conf.template.",
-            reason=REASON_SHAIRPORT_RAW_HW_LOOPBACK,
-        )
     return CheckResult(
         label, "warn",
-        f"output_device value not recognized: {line!r}",
+        f"expected output_device {expected_device}, found {line or 'none'!r}. "
+        "Redeploy with `bash scripts/deploy-to-pi.sh`.",
         reason=REASON_SHAIRPORT_DEVICE_UNRECOGNIZED,
     )
 
@@ -1246,7 +1092,7 @@ def _probe_line(probe: RendererProbe) -> str:
     return f"{line}{sep}{probe.detail}"
 
 
-@doctor_check(exclusive_group="audio-probe", core=True)
+@doctor_check(exclusive_group="audio-probe", core=True, probe=True)
 def check_renderer_device_resolvable() -> CheckResult:
     """Verify each music renderer can actually open the ALSA device it is
     configured to write to, AS its runtime systemd User=.

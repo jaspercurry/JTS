@@ -2,14 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for `jasper.transit.geocode`.
-
-The geocoder fans out across two OSM-backed services (Nominatim primary,
-Photon fallback). All network calls are mocked via httpx.MockTransport
-so the test suite stays hardware-free and deterministic. The module-
-level cache + rate limiter are reset before each test so order
-independence holds.
-"""
 from __future__ import annotations
 
 import httpx
@@ -34,16 +26,16 @@ def _client_with(handler) -> httpx.Client:
 def test_geocode_nominatim_success_returns_parsed_result():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "nominatim.openstreetmap.org"
-        assert request.url.params.get("q") == "9 Av Brooklyn"
+        assert request.url.params.get("q") == "Times Square"
         return httpx.Response(200, json=[{
-            "lat": "40.646292", "lon": "-73.994324",
-            "display_name": "9 Av, Sunset Park, Brooklyn, NY",
+            "lat": "40.758292", "lon": "-73.985324",
+            "display_name": "Times Square, Midtown, Manhattan, NY",
         }])
 
-    result = gc.geocode("9 Av Brooklyn", http=_client_with(handler))
-    assert result.lat == pytest.approx(40.646292)
-    assert result.lon == pytest.approx(-73.994324)
-    assert "Sunset Park" in result.display_name
+    result = gc.geocode("Times Square", http=_client_with(handler))
+    assert result.lat == pytest.approx(40.758292)
+    assert result.lon == pytest.approx(-73.985324)
+    assert "Midtown" in result.display_name
     assert result.source == "nominatim"
 
 
@@ -153,13 +145,7 @@ def test_geocode_handles_malformed_photon_coords():
 def test_throttle_serialises_successive_calls(monkeypatch):
     """Module-level throttle blocks sub-second consecutive calls. We
     don't sleep in tests; instead we patch monotonic + sleep and check
-    that throttle would have called sleep with a positive value.
-
-    Each _throttle() reads monotonic() twice (once for elapsed-check,
-    once to update _last_call_mono after any sleep), hence 4 values
-    across 2 calls. Sequence: 100.0/100.0 (first call, sets baseline),
-    100.2/101.2 (second call, sees 0.2 s elapsed, requests 0.8 s sleep,
-    then resets baseline)."""
+    that throttle would have called sleep with a positive value."""
     times = iter([100.0, 100.0, 100.2, 101.2])
     monkeypatch.setattr(gc.time, "monotonic", lambda: next(times))
     sleeps: list[float] = []

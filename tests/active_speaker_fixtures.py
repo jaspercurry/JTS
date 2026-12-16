@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import errno
+import json
 import re
 from pathlib import Path
 
@@ -14,40 +15,45 @@ import pytest
 
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.camilla_yaml.decorate_dynamic_bass import _with_dynamic_bass
-from jasper.active_speaker.candidate_bank import bank_candidate
+from jasper.active_speaker.candidate_bank import BankedCandidate, bank_candidate
 from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, build_design_draft
 from jasper.active_speaker.driver_safety import driver_research_targets
 from jasper.active_speaker.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
 from jasper.active_speaker.profile import required_driver_roles
-from jasper.active_speaker.rear_seed import rear_seed
+from jasper.active_speaker.rear_recipe import rear_recipe
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
-from jasper.audio_hardware import dac as dac_registry
-from jasper.audio_hardware.dac import DacProfile
-from jasper.dsp_control.camilla_config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
-from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer, emit_gain_filter
-from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
-from jasper.audio_routes.output_hardware import DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
-from jasper.audio_routes.output_topology import (
+from jasper.output import dac as dac_registry
+from jasper.cli import tune_document
+from jasper.output.dac import DacProfile
+from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
+from jasper.camilla.emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer, emit_gain_filter
+from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
+from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
 
 
-#: A jts3-like cardioid cabinet: woofers 330 mm apart, the front panel 0.5 m from the wall.
-REAR_SEED_DRAFT = {"manual_settings": {"rear_woofer_spacing_mm": 330.0}}
-REAR_SEED_GEOMETRY = DeclaredGeometry(speaker_height_m=0.84, mic_height_m=0.84, distance_m=1.0,
-                                      cabinet_back_wall_m=0.2, cabinet_depth_m=0.3, toe_in_degrees=0.0)
+#: A bookshelf cardioid cabinet, its front panel 0.5 m from the wall.
+REAR_RECIPE_GEOMETRY = DeclaredGeometry(speaker_height_m=0.84, mic_height_m=0.84, distance_m=1.0,
+                                        cabinet_back_wall_m=0.2, cabinet_depth_m=0.3, cabinet_width_m=0.2,
+                                        cabinet_height_m=0.35, toe_in_degrees=0.0)
+
+#: A hand-held run's two poses as ``--poses`` states them: 1 m in front of the cabinet, then
+#: 0.1 m behind its back panel (ADR-0498).
+FRONT_AND_BEHIND_POSES = json.dumps([{"azimuth_deg": 0, "elevation_deg": 0},
+                                     {"azimuth_deg": 0, "elevation_deg": 0, "kind": "behind", "distance_m": 0.1}])
 
 
-def rear_seed_document(**overrides) -> dict:
-    """That cabinet's rear seed before any pair take, the document rear tests start from."""
-    return {**rear_seed(48000, draft=REAR_SEED_DRAFT, geometry=REAR_SEED_GEOMETRY, views=()), **overrides}
+def rear_recipe_document(**overrides) -> dict:
+    """That cabinet's one-sided rear recipe, the document rear tests start from."""
+    return {**rear_recipe(REAR_RECIPE_GEOMETRY, sides=1, sample_rate=48000), **overrides}
 
 
 def full_band_rear_document(bass: dict, cancellation: dict) -> dict:
     """A rear stage whose branches carry no filter, so their sum can peak over unity: each branch at
-    0 dB, in phase and undelayed, with ``bass`` and ``cancellation`` set on top."""
-    document = rear_seed_document(common_delay_ms=0.0)
+    0 dB, in phase and undelayed, with ``bass`` and ``cancellation`` set on top, and no direct all-pass."""
+    document = rear_recipe_document(direct_allpass=[])
     for name, fields in (("bass", bass), ("cancellation", cancellation)):
         document["rear"][name].update({"filters": [], "delay_ms": 0.0, "inverted": False, **fields})
     return document
@@ -341,11 +347,7 @@ def mono_output_topology(
 
 
 def passive_stereo_output_topology() -> OutputTopology:
-    """Full-range passive left+right mains with no subwoofer.
-
-    TWO physical outputs, so the roleful Layer-A graph a recommissioning round
-    compiles fits the active ring's 2..8-channel accept-set.
-    """
+    """Full-range passive left+right mains with no subwoofer."""
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
@@ -374,41 +376,12 @@ def passive_stereo_output_topology() -> OutputTopology:
     })
 
 
-def dual_apple_output_topology() -> OutputTopology:
-    """Build the suite's standard two-DAC active-speaker topology."""
-    return mono_output_topology(
-        topology_name="Bench mono",
-        device_id=DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
-        device_label="Dual Apple USB-C DACs",
-        physical_output_count=4,
-        card_id="",
-    )
-
-
 PASSIVE_ONLY_DAC_ID = "bench_passive_only_dac"
 PASSIVE_ONLY_DAC_LABEL = "Bench passive-only DAC"
 
 
 def register_passive_only_dac(monkeypatch) -> DacProfile:
-    """Register a synthetic DAC that declares NO active outputd lane.
-
-    The active-lane capability guard needs a subject, and as of the InnoMaker
-    flip every profile in the shipped registry declares a lane — so pinning the
-    guard against whichever real profile happens to lack one is what made these
-    tests break each time a profile gained the lane. This synthetic stands in
-    for the NEXT passive-only DAC the registry meets, which is the population
-    the guard actually protects.
-
-    Patches ``_BY_ID`` ONLY — the dict read at call time by both
-    :func:`jasper.audio_hardware.dac.by_id` and
-    :func:`~jasper.audio_hardware.dac.is_known_profile_id`, so every caller
-    that resolves or tests a profile BY ID sees the synthetic one. Registry
-    ENUMERATION is deliberately left alone: ``all_profiles()`` reads
-    ``REGISTRY``, so it will NOT list it. That fits the guard surfaces under
-    test, which all resolve ``topology.hardware.device_id`` through ``by_id``;
-    a test that needs the synthetic profile enumerated has to patch
-    ``REGISTRY`` as well.
-    """
+    """Register a synthetic DAC that declares NO active outputd lane."""
 
     profile = DacProfile(
         id=PASSIVE_ONLY_DAC_ID,
@@ -515,9 +488,50 @@ def empty_protection(preset) -> dict:
     return {role: () for role in required_driver_roles(preset.way_count)}
 
 
+def snapshot_candidate(snapshot):
+    """The candidate an applied record's snapshot describes: its preset, trims, layers, and the
+    alignment whose driver corrections equal the snapshot's."""
+    from dataclasses import replace
+    from jasper.active_speaker.measured_crossover_candidate import (
+        MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, driver_corrections,
+    )
+    from jasper.active_speaker.profile import ActiveSpeakerPreset
+
+    preset = ActiveSpeakerPreset.from_mapping(snapshot["preset"])
+    corrections = snapshot["corrections"]
+    candidate = MeasuredCrossoverCandidate(
+        program_id="jts_saved_tune", analysis={"measurement_status": "unmeasured"}, source_preset=preset,
+        role_attenuations_db={role: values["gain_db"] for role, values in corrections.items()},
+        linearization={role: {"filters": list(filters)} for role, filters in snapshot.get("linearization", {}).items()},
+        blend_correction=snapshot.get("blend_correction", ()), room_correction=snapshot.get("room_correction", {}),
+        bass_extension=snapshot.get("bass_extension", {}), rear_calibration=snapshot.get("rear_calibration", {}),
+    )
+    for role, values in corrections.items():
+        for polarity in ("keep", "invert"):
+            if driver_corrections(candidate) == corrections:
+                return candidate
+            try:
+                candidate = replace(candidate, alignment=MeasuredCrossoverAlignment(values["delay_ms"] * 1000, role, polarity))
+            except MeasuredCrossoverCandidateError:
+                continue
+    assert driver_corrections(candidate) == corrections, "the snapshot's corrections have no candidate"
+    return candidate
+
+
+def bank_applied_fixture(applied, topology=None):
+    """The candidate ``applied`` names; one that names none gets its snapshot's candidate banked
+    and named on the record, as an apply does."""
+    from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
+
+    if (applied.get("source") or {}).get("measured_candidate_fingerprint"):
+        return candidate_from_applied_profile(topology, applied)
+    banked = bank_candidate(snapshot_candidate(applied["recomposition_snapshot"]))
+    applied.setdefault("source", {})["measured_candidate_fingerprint"] = banked.fingerprint
+    return banked.candidate
+
+
 def applied_graph_fixture(topology, applied, *, playback_device=None):
     from jasper.active_speaker.branch_chain import confirmed_protection_sections
-    from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
     from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
     from jasper.active_speaker.profile import ActiveSpeakerPreset
 
@@ -526,18 +540,16 @@ def applied_graph_fixture(topology, applied, *, playback_device=None):
     protection = snapshot.get("driver_protection")
     declaration = MeasurementGraphProfile(preset, topology, {}, playback_device or snapshot["playback_device"],
         confirmed_protection_sections(protection) if protection else empty_protection(preset))
-    return declaration, candidate_from_applied_profile(topology, applied)
+    return declaration, bank_applied_fixture(applied, topology)
 
 
 def compile_applied_fixture(topology, *, applied_profile, playback_device=None,
-                            preference_filters=(), output_trim_db=0.0, drop_measured_correction=False,
+                            preference_filters=(), output_trim_db=0.0,
                             bass_extension=None, room_peqs=None, out_path=None):
     from dataclasses import replace
     from jasper.active_speaker.measurement_emit import compile_tuning_graph
 
     declaration, candidate = applied_graph_fixture(topology, applied_profile, playback_device=playback_device)
-    if drop_measured_correction:
-        candidate = replace(candidate, linearization={}, blend_correction=())
     if bass_extension is not None:
         candidate = replace(candidate, bass_extension=bass_extension)
     if room_peqs is not None:
@@ -611,3 +623,8 @@ def declared_graph_fixture(topology, draft):
     candidate = candidate_from_design_draft(topology, draft)
     return MeasurementGraphProfile(candidate.source_preset, topology, {}, resolve_active_playback_device(topology)[0],
                                    empty_protection(candidate.source_preset)), candidate
+
+
+def base_is(monkeypatch: pytest.MonkeyPatch, candidate) -> None:
+    """``candidate`` is the base a tuning call that names none reads (ADR-0465): what ``schema`` and ``check`` build on."""
+    monkeypatch.setattr(tune_document, "unnamed_base", lambda: (BankedCandidate(candidate, "", "", Path()), None))

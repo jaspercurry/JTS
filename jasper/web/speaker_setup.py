@@ -40,16 +40,15 @@ from ..identity.speaker_name import (
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH
 from ..identity.reader import resolve_hostname
-from ..control.restart_broker import manage_units
-from ..net import control_advert
+from jasper.platform.restart_broker import manage_units
+from jasper.identity import control_advert
 from jasper.platform.log_event import log_event
 from ..identity.speaker_name_discovery import NameConflict, find_name_conflicts
-from jasper.audio_routes.source_intent import kick_source_reconcile
+from jasper.local_sources.source_intent import kick_source_reconcile
 from ._common import (
+    WizardHandler,
     begin_request,
     csrf_field_html,
-    dispatch_get,
-    dispatch_post,
     form_guarded,
     send_html_response,
     send_rejected_form,
@@ -108,8 +107,7 @@ SOURCE_TRY_RESTART_UNITS = [
 
 # 33.64 s is the worst FULL RESTART (Stopping -> Finished) measured for
 # jasper-usbgadget.service alone -- the same derivation
-# deploy/usbsink/jasper-usbgadget-snapshot's REPAIR_RESTART_TIMEOUT_SEC and
-# deploy/systemd/jasper-usbmic-apply.service's TimeoutStartSec document
+# deploy/systemd/jasper-usbmic-apply.service's TimeoutStartSec documents
 # (also see tests/test_source_intent_systemd.py). Every blocking restart in
 # this module needs the same "did it actually finish" answer, not merely
 # "did systemd accept the job", so they all share this one bound rather than
@@ -531,15 +529,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     _GET_ROUTES = {"/": _get_index}
     _POST_ROUTES = {"/save": _post_save}
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

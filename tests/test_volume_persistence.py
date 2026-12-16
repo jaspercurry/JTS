@@ -2,14 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.service_state.volume_persistence.
-
-Covers:
-- atomic write + read round-trip
-- corrupt / missing file handling
-- regress_listening_level_if_stale: first boot, fresh, stale clamps
-- out-of-range stored values are rejected
-"""
 from __future__ import annotations
 
 import json
@@ -17,9 +9,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from jasper.audio_routes.volume_curve import db_to_percent, percent_to_db
-from jasper.platform.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
-from jasper.service_state.volume_persistence import (
+from jasper.volume.volume_curve import db_to_percent, percent_to_db
+from jasper.camilla.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
+from jasper.volume.volume_persistence import (
     VolumePersistence,
     VolumeRecord,
     regress_listening_level_if_stale,
@@ -30,10 +22,6 @@ from jasper.service_state.volume_persistence import (
 
 def _path(tmp_path, name="speaker_volume.json"):
     return str(tmp_path / name)
-
-
-def _utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
 
 
 # ---------- mapping --------------------------------------------------------
@@ -77,8 +65,7 @@ def test_atomic_no_partial_file(tmp_path):
 def test_save_writes_mode_0660(tmp_path):
     """speaker_volume.json is group-rw so the non-root jasper-voice / jasper-mux (group
     `jasper`) and jasper-control all converge on it. Group write — not just read — is
-    required because all three rewrite it. It carries no secret (just the listening level),
-    so group access is not a disclosure concern."""
+    required because all three rewrite it."""
     import os
     import stat
 
@@ -473,7 +460,6 @@ def test_record_shape_loads_as_and_boots_at(tmp_path, fields, loads_as, boots_at
 def test_save_mute_state_works_on_fresh_persistence(tmp_path):
     """save_mute_state called before any save_listening_level needs to
     bootstrap a coherent file — the persistence has no main_volume yet
-    at that point. Either it writes a coherent file with derived
-    main_volume, or it skips silently. Either way it must not crash."""
+    at that point."""
     p = VolumePersistence(_path(tmp_path))
     p.save_mute_state(50, None)  # No prior state — should be a no-op or no-crash.

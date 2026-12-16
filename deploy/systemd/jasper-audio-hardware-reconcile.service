@@ -27,7 +27,7 @@ UnsetEnvironment=JASPER_PI_MODEL_FILE JTS_BOOT_CONFIG_FILE JASPER_UDC_CLASS_DIR 
 # the script directly, so a deploy always gets one full pass.
 ExecCondition=/usr/local/sbin/jasper-audio-hardware-reconcile --reason unit-start --changed
 # One ExecStart serves every activation of this unit: udev sound-card events
-# (SYSTEMD_WANTS), jasper-dongle-recover, the hotplug helper, broker starts from
+# (SYSTEMD_WANTS), the hotplug helper, broker starts from
 # jasper-web/active-speaker/fan-in, boot, and a bare operator `systemctl start`.
 # udev exports no device environment into a SYSTEMD_WANTS-activated service, so
 # the trigger is not visible here — `unit-start` claims only what is true, and

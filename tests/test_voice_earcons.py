@@ -2,14 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synthesis contract for the interaction earcons.
-
-These pin the promises made in jasper/voice/earcons.py's docstring:
-the rendered PCM has no onset/offset step (the old mute-click roughness),
-never clips, and the up-cue vs down-cue of each family are distinct. If
-the recipes are retuned, these still hold — they assert shape, not exact
-samples.
-"""
 from __future__ import annotations
 
 import logging
@@ -160,7 +152,7 @@ def test_synthetic_audio_profile_fallback_log_is_structured(
 
     monkeypatch.setattr(earcons, "measure_pcm_24k_mono", fail_measurement)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         profile = synthetic_audio_profile(
             model="synthetic-mute-click",
             voice="mute",

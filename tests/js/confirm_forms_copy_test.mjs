@@ -122,33 +122,19 @@ assert.equal(await copyText("dummy credential"), true);
 assert.deepEqual(writes, ["dummy credential"]);
 assert.equal(attached.size, 0);
 
-const nodes = new Map(["copy-voice-prompt-btn", "copy-voice-prompt-creds-btn", "copy-voice-prompt-feedback"]
+const nodes = new Map(["copy-voice-prompt-btn", "copy-voice-prompt-feedback"]
   .map((id) => [id, element(id)]));
 document.getElementById = (id) => nodes.get(id);
-let confirmed = false, fetched = 0;
 globalThis.__copyText = copyText;
-globalThis.__jtsConfirm = async () => confirmed;
-globalThis.fetch = async () => {
-  fetched++;
-  return { ok: true, json: async () => ({ url: "http://dummy.local", token: "dummy-token" }) };
-};
 const ha = await loadEsm(repoPath("deploy/assets/home-assistant/js/main.js"), {
   stripImports: true, guardNoImports: true,
-  prelude: "const copyText = globalThis.__copyText; const jtsConfirm = globalThis.__jtsConfirm; const csrfHeaders = () => ({});",
-  truncateBefore: "\nwireDiscover();", exportNames: ["wireCopyButtons"],
+  prelude: "const copyText = globalThis.__copyText; const csrfHeaders = () => ({});",
+  truncateBefore: "\nwireDiscover();", exportNames: ["wireCopyButton"],
 });
-ha.wireCopyButtons("{HA_URL_PLACEHOLDER} {HA_TOKEN_PLACEHOLDER}");
+ha.wireCopyButton("{HA_URL_PLACEHOLDER} {HA_TOKEN_PLACEHOLDER}");
 writes.length = 0;
-await nodes.get("copy-voice-prompt-creds-btn").click();
-assert.equal(fetched, 0);
-assert.deepEqual(writes, []);
 await nodes.get("copy-voice-prompt-btn").click();
-assert.equal(fetched, 0);
 assert.match(writes[0], /<your HA URL/);
 assert.match(writes[0], /<paste a long-lived access token/);
-confirmed = true;
-await nodes.get("copy-voice-prompt-creds-btn").click();
-assert.equal(fetched, 1);
-assert.equal(writes[1], "http://dummy.local dummy-token");
 assert.equal(nodes.get("copy-voice-prompt-feedback").classList.contains("ha-ok"), true);
 console.log(JSON.stringify({ ok: true }));

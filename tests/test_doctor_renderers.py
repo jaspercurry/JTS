@@ -14,16 +14,15 @@ import pytest
 
 from jasper.cli.doctor import _evidence, _shared, renderers
 from jasper.cli.doctor.renderers import _classify_mux_mode
-from jasper.playback_state.music_sources import MUSIC_SOURCES
+from jasper.local_sources.music_sources import MUSIC_SOURCES
 
-from .doctor_test_support import _fresh_cfg, _grouping_cfg, _make_unit_states_fake
+from .doctor_test_support import _fresh_cfg, _grouping_cfg
 
 
 def _seed_unit_states(**by_unit):
     """Seed the batched-roster evidence read so `evidence.unit_state(unit)`
     (and `unit_active`) answer from these fields without spawning
-    `systemctl`. Missing fields default to falsy/None, matching a real
-    `systemctl show` reply's absent keys."""
+    `systemctl`."""
     fields = ("unit", "load_state", "active_state", "sub_state",
               "unit_file_state", "result", "n_restarts", "main_pid")
     states = {
@@ -99,8 +98,7 @@ def _run_bt_pairing_probe(monkeypatch, *, exec_path: str, bt_result):
     """Seed the agent's `ExecStart` evidence and stand in for the one
     subprocess `check_bluetooth_pairing_policy` still runs, `bluetoothctl
     show` — skipped by the wrong-agent case, which returns before ever
-    reaching it. ``bt_result`` is a `SimpleNamespace(returncode, stdout,
-    stderr)` or an exception instance to raise in its place."""
+    reaching it."""
     _evidence.evidence.seed(
         "prop:ExecStart:bt-agent.service", [f"{{ path={exec_path} ; }}"],
     )
@@ -169,90 +167,30 @@ def test_check_bluetooth_pairing_policy_verdicts(
     assert r.reason == (getattr(renderers, reason) if reason else "")
 
 
-def test_shairport_check_substream_is_ok(monkeypatch, tmp_path):
-    """Canonical fan-in wiring: AirPlay targets its private aloop lane."""
-    _patch_shairport_conf(
-        monkeypatch,
-        'alsa = {\n    output_device = "shairport_substream";\n};\n',
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "ok"
-    assert r.reason == renderers.REASON_SHAIRPORT_ALOOP_OK
-
-
-def test_shairport_check_jasper_renderer_in_fails(monkeypatch, tmp_path):
-    """The retired renderer-dmix device is now a hard drift signal."""
-    _patch_shairport_conf(
-        monkeypatch,
-        'alsa = {\n    output_device = "jasper_renderer_in";\n};\n',
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "fail"
-    assert r.reason == renderers.REASON_SHAIRPORT_LEGACY_DMIX
-
-
-def test_shairport_check_legacy_plughw_fails_with_redeploy_hint(
-    monkeypatch,
-    tmp_path,
-):
-    """output_device still points at the bare loopback: the same stale
-    pre-fan-in wiring as the dmix and raw-hw arms, graded the same way."""
-    _patch_shairport_conf(
-        monkeypatch,
-        'alsa = {\n    output_device = "plughw:Loopback,0,0";\n};\n',
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "fail"
-    assert r.reason == renderers.REASON_SHAIRPORT_LEGACY_PLUGHW
-
-
-def test_shairport_check_raw_hw_loopback_fails(monkeypatch, tmp_path):
-    """Raw `hw:Loopback,0,0` bypasses plug entirely. shairport requests
-    44.1 kHz and snd-aloop is locked at 48 kHz → silent rejection.
-    This is the hard-fail case."""
-    _patch_shairport_conf(
-        monkeypatch,
-        'alsa = {\n    output_device = "hw:Loopback,0,0";\n};\n',
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "fail"
-    assert r.reason == renderers.REASON_SHAIRPORT_RAW_HW_LOOPBACK
-
-
 @pytest.mark.parametrize(
-    "stale_device",
-    ["jasper_renderer_in", "plughw:Loopback,0,0", "hw:Loopback,0,0"],
+    "conf, status, reason",
+    [
+        ('output_device = "shairport_substream";', "ok", "REASON_SHAIRPORT_ALOOP_OK"),
+        (
+            '// was plughw:Loopback,0,0\noutput_device = "shairport_substream";',
+            "ok", "REASON_SHAIRPORT_ALOOP_OK",
+        ),
+        ('output_device = "plughw:Loopback,0,0";', "warn", "REASON_SHAIRPORT_DEVICE_UNRECOGNIZED"),
+        ("output_rate = 44100;", "warn", "REASON_SHAIRPORT_DEVICE_UNRECOGNIZED"),
+    ],
+    ids=["substream", "comment-ignored", "other-device", "no-directive"],
 )
-def test_shairport_legacy_remediations_name_the_canonical_device(
-    monkeypatch,
-    tmp_path,
-    stale_device,
-):
-    """Every legacy branch must name the device this box actually renders."""
-    _patch_shairport_conf(
-        monkeypatch,
-        f'alsa = {{\n    output_device = "{stale_device}";\n}};\n',
-        tmp_path,
-    )
+def test_shairport_output_device_verdicts(monkeypatch, tmp_path, conf, status, reason):
+    _patch_shairport_conf(monkeypatch, f"alsa = {{\n    {conf}\n}};\n", tmp_path)
 
-    r = renderers.check_shairport_sync_loopback_plughw()
+    r = renderers.check_shairport_output_device()
 
-    expected_reason = {
-        "jasper_renderer_in": renderers.REASON_SHAIRPORT_LEGACY_DMIX,
-        "plughw:Loopback,0,0": renderers.REASON_SHAIRPORT_LEGACY_PLUGHW,
-        "hw:Loopback,0,0": renderers.REASON_SHAIRPORT_RAW_HW_LOOPBACK,
-    }[stale_device]
-    assert r.status == "fail"
-    assert r.reason == expected_reason
+    assert (r.status, r.reason) == (status, getattr(renderers, reason))
 
 
 _AIRPLAY_RESOLVED_ROW = (
     '=;wlan0;IPv4;JTS3;AirPlay Remote Video;local;jts3.local;'
-    '192.168.1.92;7000;"fv=1"\n'
+    '192.168.1.50;7000;"fv=1"\n'
 )
 _AIRPLAY_BROWSE_ROW_ONLY = "+;wlan0;IPv4;JTS3;AirPlay Remote Video;local\n"
 _AIRPLAY_OTHER_HOST_ROW = (
@@ -325,9 +263,7 @@ def test_check_airplay_advert_resolves_verdicts(
     monkeypatch, setup, expected_status, expected_reason,
 ):
     """A stranded SRV/TXT record still shows a `+` (or another host's `=`)
-    row; only a resolved `=` row naming THIS speaker counts as reachable.
-    AirPlay off/parked is not applicable, same as the neighbouring
-    shairport-sync-gated renderer checks."""
+    row; only a resolved `=` row naming THIS speaker counts as reachable."""
     setup(monkeypatch)
 
     r = renderers.check_airplay_advert_resolves()
@@ -337,15 +273,13 @@ def test_check_airplay_advert_resolves_verdicts(
 
 
 @pytest.mark.parametrize(
-    "seed_registry,cache_exists",
+    "seed_registry",
     [
-        pytest.param(True, False, id="registered_no_caches"),
-        pytest.param(False, False, id="no_registry_no_legacy_cache"),
+        pytest.param(True, id="registered_no_caches"),
+        pytest.param(False, id="no_registry"),
     ],
 )
-def test_spotify_cache_missing_is_ok(
-    monkeypatch, tmp_path, seed_registry, cache_exists,
-):
+def test_spotify_cache_missing_is_ok(monkeypatch, tmp_path, seed_registry):
     """A configured account with no linked token yet, or no account at
     all, is a setup step remaining — not a fault (ADR-0233)."""
     accounts_path = tmp_path / "accounts.json"
@@ -355,15 +289,11 @@ def test_spotify_cache_missing_is_ok(
                 {"name": "jasper", "cache_path": str(tmp_path / "missing.json")},
             ],
         }))
-    legacy_cache = tmp_path / "legacy-cache"
-    if cache_exists:
-        legacy_cache.write_text("{}")
     cfg = _fresh_cfg(
         monkeypatch,
         GEMINI_API_KEY="AIzaSyTest",
         SPOTIFY_CLIENT_ID="test-client-id",
         JASPER_SPOTIFY_ACCOUNTS_PATH=str(accounts_path),
-        SPOTIFY_CACHE_PATH=str(legacy_cache),
     )
 
     r = renderers.check_spotify_cache(cfg)
@@ -387,34 +317,6 @@ def test_spotify_connect_device_no_tokens_is_ok(monkeypatch, tmp_path):
 
     assert r.status == "ok"
     assert r.reason == renderers.REASON_SPOTIFY_NO_TOKENS
-
-
-def test_shairport_check_missing_output_device_warns(monkeypatch, tmp_path):
-    """A conf without an output_device line at all means shairport is
-    using its own default — almost certainly wrong on this host."""
-    _patch_shairport_conf(
-        monkeypatch,
-        "alsa = {\n    output_rate = 44100;\n};\n",
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "warn"
-    assert r.reason == renderers.REASON_SHAIRPORT_NO_OUTPUT_DEVICE
-
-
-def test_shairport_check_comments_ignored(monkeypatch, tmp_path):
-    """// comments referencing plughw:Loopback (e.g. PR-history notes
-    in the template) must not bait the check into reporting `ok` when
-    the active line says something else."""
-    conf = (
-        "alsa = {\n"
-        "    // Pre-2026-05-22 this was plughw:Loopback,0,0 directly\n"
-        '    output_device = "shairport_substream";\n'
-        "};\n"
-    )
-    _patch_shairport_conf(monkeypatch, conf, tmp_path)
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "ok"
 
 
 # ---- renderer ALSA device resolvable (PR #223 — the bug-class catch) ---
@@ -442,7 +344,7 @@ def test_renderer_resolvable_all_ok(monkeypatch):
         "_systemd_unit_user",
         lambda unit: ({
             "shairport-sync.service": "shairport-sync",
-            "librespot.service": "pi",
+            "librespot.service": "librespot",
             "bluealsa-aplay.service": None,  # root
         }[unit], "loaded"),
     )
@@ -462,7 +364,7 @@ def test_renderer_resolvable_all_ok(monkeypatch):
     ] == [
         ("shairport-sync", "shairport-sync", "shairport_substream",
          renderers.PROBE_RESOLVED),
-        ("librespot", "pi", "librespot_substream", renderers.PROBE_RESOLVED),
+        ("librespot", "librespot", "librespot_substream", renderers.PROBE_RESOLVED),
         ("bluealsa-aplay", "root", "bluealsa_substream",
          renderers.PROBE_RESOLVED),
     ]
@@ -630,19 +532,14 @@ _PROBE_ROWS = [
 def test_probe_verdict_and_check_status(
     monkeypatch, device, probe, cgroup, expect_outcome, expect_status
 ):
-    """(probe argv, probe result, lane owner) -> verdict -> check status.
-
-    Real aplay output captured on jts3, run through the real classifier and
-    the real ownership gate; only the probe subprocess and the /proc read are
-    stubbed. A busy verdict is what licenses the ownership check — never a
-    substitute for a probe that did not open."""
+    """(probe argv, probe result, lane owner) -> verdict -> check status."""
     monkeypatch.setattr(renderers, "_renderer_device_shairport", lambda: None)
     monkeypatch.setattr(renderers, "_renderer_device_bluealsa", lambda: None)
     monkeypatch.setattr(
         renderers, "_renderer_device_librespot", lambda: device
     )
     monkeypatch.setattr(
-        renderers, "_systemd_unit_user", lambda unit: ("pi", "loaded")
+        renderers, "_systemd_unit_user", lambda unit: ("librespot", "loaded")
     )
     monkeypatch.setattr(
         renderers, "_resolve_systemd_env_vars", lambda dev, unit: dev
@@ -691,12 +588,7 @@ def test_probe_verdict_and_check_status(
 
 
 def test_ownership_gate_refuses_an_empty_unit(monkeypatch):
-    """`"/" in cgroup` matches everything, so an empty unit must fail closed.
-
-    Unreachable through the check today (the unit names are module constants),
-    which is why the guard needs its own pin. The cgroup read is stubbed with
-    a cgroup that WOULD match: reading the host's real /proc would pass on a
-    machine that has none, pinning nothing."""
+    """`"/" in cgroup` matches everything, so an empty unit must fail closed."""
     monkeypatch.setattr(
         renderers, "Path", lambda arg: _FakeProcPath(_OWNED_CGROUP)
     )
@@ -709,13 +601,7 @@ def test_ownership_gate_refuses_an_empty_unit(monkeypatch):
     [("not-found", "fail"), ("masked", "fail"), ("loaded", "ok")],
 )
 def test_absent_unit_is_not_a_root_probe(monkeypatch, load_state, expect_status):
-    """An unloaded unit must fail, not silently degrade to a root probe.
-
-    `systemctl show <unit> -p User` exits 0 with an EMPTY User= for a unit that
-    does not exist, which is indistinguishable from the genuine root case
-    (bluealsa-aplay really runs as root). Only LoadState separates them, so a
-    renamed or uninstalled renderer would otherwise be probed as root and pass
-    — the check claiming "as the unit's real User=" with no unit behind it."""
+    """An unloaded unit must fail, not silently degrade to a root probe."""
     monkeypatch.setattr(renderers, "_renderer_device_shairport", lambda: None)
     monkeypatch.setattr(renderers, "_renderer_device_bluealsa", lambda: None)
     monkeypatch.setattr(
@@ -741,19 +627,13 @@ def test_absent_unit_is_not_a_root_probe(monkeypatch, load_state, expect_status)
 
 def test_one_unparseable_block_does_not_widen_into_a_roster_wide_none(monkeypatch):
     """A batched `User` reply the parser cannot split must not cost the OTHER
-    units their user.
-
-    `read_unit_property` answers None for the whole batch when the block count
-    does not match the units asked for, so one unit's malformed block would
-    otherwise make every renderer probe run as the doctor's own user instead of
-    the unit's `User=` — the exact substitution AGENTS.md non-negotiable 5
-    forbids. The per-unit re-read is what keeps the failure to the one unit."""
+    units their user."""
     _seed_unit_states(**{
         unit: {"load_state": "loaded"} for unit in renderers._RENDERER_UNITS
     })
     per_unit = {
         "shairport-sync.service": "shairport-sync",
-        "librespot.service": "pi",
+        "librespot.service": "librespot",
         "bluealsa-aplay.service": "",  # genuinely root
     }
     batched: list[tuple[str, ...]] = []
@@ -769,7 +649,7 @@ def test_one_unparseable_block_does_not_widen_into_a_roster_wide_none(monkeypatc
         renderers._systemd_unit_user(unit) for unit in renderers._RENDERER_UNITS
     ] == [
         ("shairport-sync", "loaded"),
-        ("pi", "loaded"),
+        ("librespot", "loaded"),
         (None, "loaded"),
     ]
     # The batch stays the fast path: it is attempted once (memoized), and only
@@ -780,8 +660,7 @@ def test_one_unparseable_block_does_not_widen_into_a_roster_wide_none(monkeypatc
 def test_renderer_resolvable_catches_pr214_regression(monkeypatch):
     """The exact bug PR #223 fixes: configs look right, services look
     active, but shairport-sync's runtime user can't open the device.
-    Pre-#223 the doctor missed this entirely. This test pins that the
-    new check would have caught it."""
+    Pre-#223 the doctor missed this entirely."""
     monkeypatch.setattr(
         renderers, "_renderer_device_shairport", lambda: "shairport_substream"
     )
@@ -796,7 +675,7 @@ def test_renderer_resolvable_catches_pr214_regression(monkeypatch):
         "_systemd_unit_user",
         lambda unit: ({
             "shairport-sync.service": "shairport-sync",
-            "librespot.service": "pi",
+            "librespot.service": "librespot",
             "bluealsa-aplay.service": None,
         }[unit], "loaded"),
     )
@@ -895,10 +774,7 @@ def test_renderer_resolvable_no_renderers_at_all_is_warn(monkeypatch):
 
 
 def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
-    """Operator overrides can still use `${VAR}` device indirection.
-    The doctor's check must resolve those env vars via `systemctl show
-    -p Environment` before probing, otherwise it false-positives with
-    'Unknown PCM ${JASPER_LIBRESPOT_DEVICE}'."""
+    """Operator overrides can still use `${VAR}` device indirection."""
     monkeypatch.setattr(
         renderers, "_renderer_device_shairport", lambda: "shairport_substream"
     )  # already literal
@@ -917,7 +793,7 @@ def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
         "_systemd_unit_user",
         lambda unit: ({
             "shairport-sync.service": "shairport-sync",
-            "librespot.service": "pi",
+            "librespot.service": "librespot",
             "bluealsa-aplay.service": None,
         }[unit], "loaded"),
     )
@@ -988,9 +864,7 @@ def test_resolve_systemd_env_vars_no_op_when_no_placeholder():
 
 def test_resolve_systemd_env_vars_returns_original_on_failure(monkeypatch):
     """If systemctl is unavailable / errors, return the original
-    string unchanged. The caller's aplay probe will then fail with
-    a clear 'Unknown PCM ${VAR}' message — explicit failure beats
-    silent wrong-value substitution."""
+    string unchanged."""
     import subprocess as sp
 
     def fake_run(*args, **kwargs):
@@ -1080,9 +954,8 @@ def test_parse_bluealsa_device_from_dropin(tmp_path, monkeypatch):
 def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
     """The dumb-follower profile deliberately stops the renderer stack —
     every liveness check for a parked unit must read ok/'parked', never
-    fail against intended state. Driven through the real shared
-    predicate with only the grouping config patched."""
-    import jasper.multiroom.config as mr_config
+    fail against intended state."""
+    import jasper.grouping.config as mr_config
     monkeypatch.setattr(
         mr_config,
         "load_config",
@@ -1095,11 +968,9 @@ def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
         ),
     )
     checks = [
-        lambda: renderers.check_librespot_running(None),
+        renderers.check_librespot_binary,
         renderers.check_shairport_sync_ap2,
-        renderers.check_nqptp_running,
-        renderers.check_jasper_mux,
-        renderers.check_bluealsa,
+        renderers.check_bluetooth_radio,
     ]
     for check in checks:
         r = check()
@@ -1110,14 +981,14 @@ def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
 def test_renderer_checks_probe_normally_when_solo(monkeypatch):
     """The parked skip must vanish on a solo speaker — a dead librespot
     is a real failure there. (Fail-open contract of the predicate.)"""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     monkeypatch.setattr(
         mr_config,
         "load_config",
         lambda *a, **k: _grouping_cfg(enabled=False),
     )
     monkeypatch.setattr(renderers.os.path, "isfile", lambda p: False)
-    r = renderers.check_librespot_running(None)
+    r = renderers.check_librespot_binary()
     assert r.status == "fail"  # binary missing probes through, no skip
 
 
@@ -1147,39 +1018,25 @@ def test_renderer_checks_treat_household_source_off_as_healthy(monkeypatch):
     )
 
     checks = (
-        lambda: renderers.check_librespot_running(None),
+        renderers.check_librespot_binary,
         renderers.check_shairport_sync_ap2,
-        renderers.check_bluealsa,
+        renderers.check_bluetooth_radio,
         renderers.check_bluetooth_pairing_policy,
     )
     for check in checks:
         result = check()
         assert result.status == "ok", result
-        assert result.reason == renderers.REASON_SOURCE_OFF
+        assert result.reason == _shared.REASON_SOURCE_OFF
 
 
 def test_renderer_check_fails_when_household_off_runtime_is_active(monkeypatch):
     monkeypatch.setattr(renderers, "parked_follower_result", lambda _label: None)
     monkeypatch.setattr(renderers, "source_intent_enabled", lambda source: False)
     _seed_unit_states(**{"librespot.service": {"active_state": "active"}})
-    result = renderers.check_librespot_running(None)
+    result = renderers.check_librespot_binary()
 
     assert result.status == "fail"
     assert result.reason == renderers.REASON_SOURCE_OFF_DRIFT
-
-
-def test_jasper_mux_skips_without_systemctl(monkeypatch):
-    """ADR-0233 rule 3: unreachable evidence (no systemctl) is `skipped`,
-    never `fail` — nothing was observed, so there is nothing to fail."""
-    monkeypatch.setattr(renderers, "parked_follower_result", lambda _label: None)
-    monkeypatch.setattr(
-        _evidence, "read_unit_states", _make_unit_states_fake(unavailable=True),
-    )
-    result = renderers.check_jasper_mux()
-
-    assert (result.status, result.reason) == (
-        "skipped", _shared.REASON_SYSTEMCTL_UNAVAILABLE,
-    )
 
 
 def test_renderer_check_fails_loud_on_invalid_source_intent(monkeypatch):
@@ -1189,7 +1046,7 @@ def test_renderer_check_fails_loud_on_invalid_source_intent(monkeypatch):
         raise RuntimeError("bad source intent")
 
     monkeypatch.setattr(renderers, "source_intent_enabled", invalid)
-    result = renderers.check_bluealsa()
+    result = renderers.check_bluetooth_radio()
 
     assert result.status == "fail"
     assert result.reason == renderers.REASON_SOURCE_INTENT_INVALID
@@ -1217,13 +1074,13 @@ def test_bluealsa_desired_on_fails_when_radio_is_blocked_or_powered_off(
         ),
     )
 
-    result = renderers.check_bluealsa()
+    result = renderers.check_bluetooth_radio()
 
     assert result.status == "fail"
     assert result.reason == renderers.REASON_BLUETOOTH_RADIO_NOT_READY
 
 
-def test_bluealsa_desired_on_proves_radio_and_units(monkeypatch):
+def test_bluetooth_desired_on_proves_the_radio(monkeypatch):
     from jasper.bluetooth.rfkill import BluetoothRfkillState
 
     monkeypatch.setattr(renderers, "parked_follower_result", lambda _label: None)
@@ -1233,16 +1090,12 @@ def test_bluealsa_desired_on_proves_radio_and_units(monkeypatch):
         "read_bluetooth_rfkill_state",
         lambda: BluetoothRfkillState(True, False, False),
     )
-    _seed_unit_states(**{
-        "bluealsa.service": {"active_state": "active"},
-        "bluealsa-aplay.service": {"active_state": "active"},
-    })
     monkeypatch.setattr(
         renderers, "run",
         lambda cmd: SimpleNamespace(returncode=0, stdout="Powered: yes\n", stderr=""),
     )
 
-    result = renderers.check_bluealsa()
+    result = renderers.check_bluetooth_radio()
 
     assert result.status == "ok"
     assert result.reason == ""
@@ -1257,7 +1110,7 @@ def test_bluealsa_desired_on_fails_when_rfkill_is_unreadable(monkeypatch):
 
     monkeypatch.setattr(renderers, "read_bluetooth_rfkill_state", unreadable_rfkill)
 
-    result = renderers.check_bluealsa()
+    result = renderers.check_bluetooth_radio()
 
     assert result.status == "fail"
     assert result.reason == renderers.REASON_BLUETOOTH_RADIO_UNVERIFIABLE
@@ -1267,7 +1120,7 @@ def test_voice_aec_checks_read_parked_on_bonded_follower(monkeypatch):
     """PR-B: voice + the AEC stack park on a bonded follower — the
     bridge/mic liveness checks must read parked, never fail against
     intended state."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     from jasper.cli.doctor import aec as adoc
     from jasper.cli.doctor import audio as audoc
 
@@ -1285,7 +1138,6 @@ def test_voice_aec_checks_read_parked_on_bonded_follower(monkeypatch):
     checks = [
         adoc.check_aec_bridge_running,
         adoc.check_aec_bridge_output_health,
-        adoc.check_aec_bridge_dtln_engine,
         adoc.check_chip_aec_alignment,
         adoc.check_audio_profile_runtime,
         lambda: audoc.check_mic_card_matches_config(None),
@@ -1350,13 +1202,7 @@ def test_no_override_resolves_to_the_shipped_aloop_device(monkeypatch):
 
 
 def test_unit_runtime_environ_parses_real_nul_delimited_bytes(monkeypatch, tmp_path):
-    """Execute the /proc tier end to end on real bytes.
-
-    This is the tier the B1 fix EXISTS for — `systemctl show` cannot see
-    `EnvironmentFile=` — and it was the one mutation survivor: every other
-    path was covered by a monkeypatched stand-in. Feed it a genuine
-    NUL-delimited environ blob.
-    """
+    """Execute the /proc tier end to end on real bytes."""
     environ = tmp_path / "environ"
     environ.write_bytes(
         b"PATH=/usr/bin\x00JASPER_LIBRESPOT_DEVICE=operator_override_pcm\x00"
@@ -1439,7 +1285,7 @@ def test_classify_mux_mode_reports_a_valid_manual_pin(tmp_path):
 
 def test_check_spotify_connect_device_redacts_client_build_crash(monkeypatch):
     cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", SPOTIFY_CLIENT_ID="cid")
-    import jasper.service_state.spotify_router as spotify_router_mod
+    import jasper.local_sources.spotify_router as spotify_router_mod
 
     def _boom(*a, **k):
         raise RuntimeError("token=abcdef0123456789 client build failed")
@@ -1456,8 +1302,8 @@ def test_check_spotify_connect_device_redacts_client_build_crash(monkeypatch):
 def test_check_spotify_connect_device_redacts_devices_fetch_crash(monkeypatch):
     cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", SPOTIFY_CLIENT_ID="cid")
     cfg = dataclasses.replace(cfg, spotify_device_name="jts-test-device")
-    import jasper.service_state.spotify_router as spotify_router_mod
-    from jasper.service_state.accounts import Account
+    import jasper.local_sources.spotify_router as spotify_router_mod
+    from jasper.local_sources.spotify_accounts import Account
 
     class _OkSp:
         def devices(self):

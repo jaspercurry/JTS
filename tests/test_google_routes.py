@@ -6,14 +6,14 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.runtime import google_routes
+from jasper.tools import google_routes
 
 
 ENV = {
     "GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Test_Key",
-    "JASPER_TRANSIT_LAT": "40.758",
-    "JASPER_TRANSIT_LON": "-73.985",
-    "JASPER_TRANSIT_DISPLAY_NAME": "Times Square",
+    "JASPER_WEATHER_LAT": "40.758",
+    "JASPER_WEATHER_LON": "-73.985",
+    "JASPER_WEATHER_DISPLAY_NAME": "Times Square",
     "JASPER_HOSTNAME": "jts3.local",
 }
 

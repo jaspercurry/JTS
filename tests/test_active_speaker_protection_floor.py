@@ -2,47 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract pins for the declared tweeter protection floor (issue #2491).
-
-One defect, three surfaces. Before this module existed, a crossover candidate
-below the tweeter's own confirmed protective high-pass floor was invisible to
-all three:
-
-* the derived defense-in-depth high-pass was ``2.0 x fc``, so it followed the
-  error DOWN (LR4 @ 2000 Hz on a 5000 Hz-floor tweeter emitted a 4000 Hz
-  "protective" high-pass — below the floor, structurally);
-* the path-safety report returned ``status=pass``, ``blocker_count=0``,
-  ``ok_to_load_active_config=true`` for that config;
-* the crossover preview reported zero blockers at confirm time.
-
-The pins below are deliberately split so no one of the three can mask another:
-the clamp is proved without touching path safety, the gate is proved against a
-staged candidate whose protective high-pass is ALREADY clamped, and the
-never-nanny boundary (an undeclared floor, and a non-tweeter role) is pinned in
-both directions.
-
-A fourth family pins the gate's fail-closed rule. Staged metadata written
-before this check existed carries neither compared fact and nothing in the
-system forces a re-stage, so reading such a file as "no floor declared" handed
-the #2491 config a green load gate — reproduced through the real handler by two
-independent review lenses. Absence of the keys therefore refuses; an honest
-undeclared driver, which staging writes as present-and-``None``, still passes.
-
-A fifth family, section (g), pins the **apply-time** layer. All four families
-above compare the floor only once a graph exists — none of them stood between a
-chosen crossover frequency and an APPLIED graph, which was harmless only while
-nothing varied Fc. ``camilla_yaml.gates._assert_tweeter_crossover_honours_declared_floor``
-closes that at the emitter, and section (g) keeps it honest in both directions:
-it must refuse a below-floor corner, and it must not invent a floor where the
-operator declared none.
-
-The two real-box fixtures in ``tests/fixtures/active_speaker_protection_floor_20260814/``
-are design drafts captured from jts.local's first sanctioned composite arm
-(2026-08-14, issue #2491's closing comment), their stored declarations moved to
-the current shape (#2902): the 2000 Hz draft that armed nothing and produced
-the 4000 Hz protective high-pass, and the honestly re-issued 5000 Hz draft that
-did arm.
-"""
+"""Contract pins for the declared tweeter protection floor (issue #2491)."""
 
 from __future__ import annotations
 
@@ -54,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.calibration_level import calibration_level_payload
 from jasper.active_speaker.camilla_yaml import (
     emit_active_speaker_baseline_config,
     emit_active_speaker_commissioning_config,
@@ -64,18 +23,19 @@ from jasper.active_speaker.camilla_yaml.gates import (
     EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR,
     _assert_tweeter_crossover_honours_declared_floor,
 )
+from jasper.active_speaker.candidate_bank import BankedCandidate
 from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND
+from jasper.active_speaker.crossover_v2.driver_prescription import (
+    driver_protection_floors_from_safety_profile, today_protection_floors_hz,
+)
+from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
+from jasper.active_speaker.crossover_v2.measure_spec import CANDIDATE_SCOPES
+from jasper.active_speaker.design_draft import DESIGN_DRAFT_PATH_ENV, DRIVER_RESEARCH_KIND, build_design_draft, design_draft_view
 from jasper.active_speaker.driver_protection import (
     declared_protection_highpass_floor_hz,
     protection_highpass_floor_satisfied,
 )
-from jasper.active_speaker.path_safety import (
-    FLOOR_FACT_KEYS,
-    _tweeter_protection_floor_verdict,
-    build_startup_load_path_safety_evidence,
-    evaluate_path_safety_evidence,
-)
+from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
 from jasper.active_speaker.staging import stage_protected_startup_config
@@ -84,9 +44,12 @@ from jasper.active_speaker.test_signal_plan import (
     protective_tweeter_highpass_frequency_hz,
     strictest_crossover_highpass_hz,
 )
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 from tests._log_events import event_fields
 from tests.active_speaker_fixtures import (
+    _active_topology,
+    current_research,
+    declared_graph_fixture,
     mono_output_topology,
     research_design_draft,
     valid_camilla_config as _valid_config,
@@ -97,15 +60,6 @@ REAL_BOX_FIXTURES = Path(__file__).parent / "fixtures" / (
 )
 BELOW_FLOOR_DRAFT = REAL_BOX_FIXTURES / "design-draft-2000hz-below-floor.json"
 AT_FLOOR_DRAFT = REAL_BOX_FIXTURES / "design-draft-5000hz-at-floor.json"
-
-
-def _highpass_filters(cutoff_hz: float) -> list[dict[str, Any]]:
-    return [{
-        "kind": "highpass",
-        "cutoff_hz": cutoff_hz,
-        "minimum_slope_db_per_octave": 24.0,
-        "family_or_equivalent": "equivalent_or_steeper",
-    }]
 
 
 def _driver_research(
@@ -190,52 +144,6 @@ def _stage(tmp_path: Path, topology: OutputTopology, preview: dict[str, Any]) ->
     )
 
 
-def _report(topology: OutputTopology, staged: dict[str, Any], tmp_path: Path) -> dict:
-    rollback = tmp_path / "rollback.yml"
-    rollback.write_text(
-        (tmp_path / "active_staged.yml").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    evidence = build_startup_load_path_safety_evidence(
-        topology,
-        staged_config=staged,
-        calibration_level=calibration_level_payload(),
-        current_config_path=rollback,
-    )
-    return evaluate_path_safety_evidence(evidence)
-
-
-def _floor_blockers(report: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        issue
-        for issue in report["issues"]
-        if issue["code"] == "tweeter_protection_floor_honoured_not_verified"
-    ]
-
-
-def _strip_floor_facts(tmp_path: Path) -> dict[str, Any]:
-    """Rewrite the staged metadata as a pre-PR build would have written it.
-
-    Byte-faithful, and re-derivable::
-
-        git show 9d5a9597d:jasper/active_speaker/staging.py \\
-          | grep -n 'tweeter_protection_floor_hz\\|tweeter_crossover_highpass_hz'
-
-    returns nothing at this branch's merge base — the pre-PR emitter wrote only
-    ``tweeter_protective_highpass_hz``. Nothing else in the metadata, and
-    nothing at all in the staged YAML, is touched. This is the exact artifact
-    both review lenses used to prove that nothing forces a re-stage.
-    """
-
-    metadata_path = tmp_path / "active_staged.json"
-    staged = json.loads(metadata_path.read_text(encoding="utf-8"))
-    for key in FLOOR_FACT_KEYS:
-        staged["config"].pop(key, None)
-    metadata_path.write_text(json.dumps(staged), encoding="utf-8")
-    assert all(key not in staged["config"] for key in FLOOR_FACT_KEYS)
-    return staged
-
-
 # --- (a) the clamp: a below-floor candidate is raised TO the floor -----------
 
 
@@ -292,200 +200,7 @@ def test_undeclared_floor_keeps_the_unclamped_multiple(tmp_path: Path) -> None:
     assert protective_tweeter_highpass_frequency_hz(preset, "tweeter") == 4000.0
 
     staged = _stage(tmp_path, topology, preview)
-    report = _report(topology, staged, tmp_path)
-
-    # Present-and-null, not absent: this is what distinguishes an honest
-    # undeclared driver from a staged file the floor check cannot read.
-    assert all(key in staged["config"] for key in FLOOR_FACT_KEYS)
-    assert staged["config"]["tweeter_protection_floor_hz"] is None
-    assert _floor_blockers(report) == []
-    assert report["status"] == "pass"
-
-
-# --- (c) the gate: check-path-safety refuses, by name -----------------------
-
-
-def test_path_safety_refuses_a_below_floor_staged_candidate(tmp_path: Path) -> None:
-    topology = mono_output_topology()
-    staged = _stage(tmp_path, topology, _preview(
-        topology, fc_hz=2000, tweeter_floor_hz=5000,
-    ))
-    report = _report(topology, staged, tmp_path)
-
-    assert staged["config"]["tweeter_crossover_highpass_hz"] == 2000.0
-    assert staged["config"]["tweeter_protection_floor_hz"] == 5000.0
-    assert report["status"] == "blocked"
-    assert report["requirements_met"] is False
-    assert report["ok_to_load_active_config"] is False
-    assert report["load_gate"] == "requirements_blocked"
-
-    blockers = _floor_blockers(report)
-    assert len(blockers) == 1
-    message = blockers[0]["message"]
-    assert blockers[0]["severity"] == "blocker"
-    assert blockers[0]["path_id"] == "startup_reload"
-    # The refusal names the driver, the corner, the floor, and the remedy --
-    # not a bare "<check> is not verified".
-    assert "tweeter" in message
-    assert "2000 Hz" in message
-    assert "5000 Hz" in message
-    assert "raise the crossover" in message
-
-    startup_reload = next(
-        path for path in report["paths"] if path["id"] == "startup_reload"
-    )
-    assert startup_reload["checks"]["tweeter_protection_floor_honoured"] is False
-
-
-def test_path_safety_passes_an_at_floor_staged_candidate(tmp_path: Path) -> None:
-    topology = mono_output_topology()
-    staged = _stage(tmp_path, topology, _preview(
-        topology, fc_hz=5000, tweeter_floor_hz=5000,
-    ))
-    report = _report(topology, staged, tmp_path)
-
-    assert staged["config"]["tweeter_protective_highpass_hz"] == 10000.0
-    assert report["status"] == "pass"
-    assert report["ok_to_load_active_config"] is True
-    assert _floor_blockers(report) == []
-
-
-# --- pre-PR staged metadata: unreadable means refuse, not "no floor" --------
-
-
-def test_staging_always_writes_both_floor_facts_so_absence_discriminates(
-    tmp_path: Path,
-) -> None:
-    """The premise the whole fail-closed rule rests on.
-
-    A declared driver and an undeclared one BOTH get both keys written; the
-    undeclared one gets an explicit ``None``. So *key absent* can only mean
-    "written by a build that predates this check", never "declared nothing".
-    """
-
-    topology = mono_output_topology()
-
-    declared = _stage(tmp_path / "a", topology, _preview(
-        topology, fc_hz=5000, tweeter_floor_hz=5000,
-    ))
-    undeclared = _stage(tmp_path / "b", topology, _preview(
-        topology, fc_hz=2000, tweeter_floor_hz=None,
-    ))
-
-    for staged in (declared, undeclared):
-        assert all(key in staged["config"] for key in FLOOR_FACT_KEYS)
-    assert declared["config"]["tweeter_protection_floor_hz"] == 5000.0
-    assert undeclared["config"]["tweeter_protection_floor_hz"] is None
-    assert undeclared["config"]["tweeter_crossover_highpass_hz"] == 2000.0
-
-
-def test_pre_pr_staged_metadata_is_refused_even_for_an_honest_candidate(
-    tmp_path: Path,
-) -> None:
-    """The rule is "refuse unless provable", not "refuse below-floor".
-
-    An at-floor design staged by a pre-PR build is equally unprovable, so it is
-    equally refused. That is deliberate: the check cannot tell the two apart
-    from the artifact, and guessing in the permissive direction is what the
-    review lenses proved unsafe.
-    """
-
-    topology = mono_output_topology()
-    _stage(tmp_path, topology, _preview(topology, fc_hz=5000, tweeter_floor_hz=5000))
-    legacy = _strip_floor_facts(tmp_path)
-    report = _report(topology, legacy, tmp_path)
-
-    assert report["ok_to_load_active_config"] is False
-    assert len(_floor_blockers(report)) == 1
-
-
-def test_a_re_stage_clears_the_pre_pr_refusal(tmp_path: Path) -> None:
-    """The named remedy actually works — one re-stage, no other operator step."""
-
-    topology = mono_output_topology()
-    preview = _preview(topology, fc_hz=5000, tweeter_floor_hz=5000)
-    _stage(tmp_path, topology, preview)
-    legacy = _strip_floor_facts(tmp_path)
-    assert _report(topology, legacy, tmp_path)["ok_to_load_active_config"] is False
-
-    restaged = _stage(tmp_path, topology, preview)
-    report = _report(topology, restaged, tmp_path)
-
-    assert all(key in restaged["config"] for key in FLOOR_FACT_KEYS)
-    assert report["status"] == "pass"
-    assert report["ok_to_load_active_config"] is True
-    assert _floor_blockers(report) == []
-
-
-def test_an_unreadable_staged_config_block_is_refused() -> None:
-    """One coherent rule: refuse unless both facts are present in a mapping."""
-
-    unreadable: tuple[dict[str, Any], ...] = (
-        {},
-        {"config": None},
-        {"config": "active_staged.yml"},
-        {"config": []},
-        {"config": 5},
-        {"config": {}},
-        {"config": {"tweeter_protection_floor_hz": 5000.0}},
-        {"config": {"tweeter_crossover_highpass_hz": 5000.0}},
-    )
-    for staged in unreadable:
-        honoured, issue = _tweeter_protection_floor_verdict(staged)
-        assert honoured is False, staged
-        assert issue is not None and issue["code"] == (
-            "staged_tweeter_protection_floor_unverifiable"
-        ), staged
-
-    # Both present, floor honestly null -> the pin-(f) undeclared case passes.
-    honoured, issue = _tweeter_protection_floor_verdict({
-        "config": {
-            "tweeter_protection_floor_hz": None,
-            "tweeter_crossover_highpass_hz": 2000.0,
-        }
-    })
-    assert honoured is True
-    assert issue is None
-
-
-def test_missing_crossover_corner_against_a_real_floor_is_refused() -> None:
-    """A present-but-null corner under a real floor fails closed and reads well."""
-
-    honoured, issue = _tweeter_protection_floor_verdict({
-        "config": {
-            "tweeter_protection_floor_hz": 5000.0,
-            "tweeter_crossover_highpass_hz": None,
-        }
-    })
-
-    assert honoured is False
-    assert issue is not None
-    assert issue["code"] == "tweeter_crossover_below_declared_protection_floor"
-    assert "records no tweeter crossover corner" in issue["message"]
-    assert "5000 Hz" in issue["message"]
-
-
-def test_both_surfaces_render_a_non_integer_floor_identically() -> None:
-    """The preview disclosure and the gate refusal share one Hz formatter."""
-
-    topology = mono_output_topology()
-    preview = _preview(topology, fc_hz=2000, tweeter_floor_hz=5500.5)
-    crossover = preview["groups"][0]["crossovers"][0]
-    disclosure = next(
-        issue
-        for issue in crossover["issues"]
-        if issue["code"] == "crossover_below_declared_protection_floor"
-    )
-    _honoured, refusal = _tweeter_protection_floor_verdict({
-        "config": {
-            "tweeter_protection_floor_hz": 5500.5,
-            "tweeter_crossover_highpass_hz": 2000.0,
-        }
-    })
-
-    assert refusal is not None
-    assert "5500.5 Hz" in disclosure["message"]
-    assert "5500.5 Hz" in refusal["message"]
+    assert staged["config"]["tweeter_protective_highpass_hz"] == 4000.0
 
 
 # --- (g) never-nanny boundary: nothing grows where protection is not owed ----
@@ -511,14 +226,11 @@ def test_a_non_tweeter_declared_floor_grows_no_clamp_and_no_refusal(
     )
     preset = _preset(topology, preview)
     staged = _stage(tmp_path, topology, preview)
-    report = _report(topology, staged, tmp_path)
 
     assert preset.drivers["woofer"].protection_highpass_floor_hz == 5000.0
     assert protective_tweeter_highpass_frequency_hz(preset, "woofer") is None
     assert protective_tweeter_highpass_frequency_hz(preset, "tweeter") == 4000.0
-    assert staged["config"]["tweeter_protection_floor_hz"] is None
-    assert _floor_blockers(report) == []
-    assert report["ok_to_load_active_config"] is True
+    assert staged["config"]["tweeter_protective_highpass_hz"] == 4000.0
 
 
 # --- (d) preview disclosure -------------------------------------------------
@@ -559,33 +271,10 @@ def test_preview_is_silent_when_the_candidate_honours_the_floor() -> None:
     assert crossover["declared_protection_floor_hz"] == 5000.0
 
 
-# --- (e) the clamp and the gate are independent -----------------------------
+# --- (e) the clamp ------------------------------------------------------------
 
 
-def test_gate_verdict_is_independent_of_the_clamp() -> None:
-    """Refusing a below-floor candidate must not depend on the clamp working.
-
-    Staged metadata whose protective high-pass is ALREADY at the floor (i.e.
-    the clamp did its job) is still refused, because the CROSSOVER itself sits
-    below the floor. Deleting the clamp cannot hide the gate, and satisfying
-    the clamp cannot silence it.
-    """
-
-    honoured, issue = _tweeter_protection_floor_verdict({
-        "config": {
-            "tweeter_protective_highpass_hz": 5000.0,  # clamp applied
-            "tweeter_crossover_highpass_hz": 2000.0,
-            "tweeter_protection_floor_hz": 5000.0,
-        }
-    })
-
-    assert honoured is False
-    assert issue is not None
-    assert issue["code"] == "tweeter_crossover_below_declared_protection_floor"
-
-
-def test_clamp_is_independent_of_the_gate() -> None:
-    """The clamp is pure preset arithmetic -- no path-safety input reaches it."""
+def test_clamp_is_pure_preset_arithmetic() -> None:
 
     topology = mono_output_topology()
     preset = _preset(topology, _preview(topology, fc_hz=2000, tweeter_floor_hz=5000))
@@ -616,21 +305,7 @@ def test_declared_floor_reader_takes_the_strictest_highpass_and_nothing_else() -
 
 def test_the_crossover_corner_reader_takes_the_highest_because_highpasses_compound(
 ) -> None:
-    """``max``, not ``min``: cascaded high-passes compound.
-
-    The preset-side half of the reader pair. The test above pins the
-    DECLARATION's strictest high-pass; this pins the strictest crossover corner
-    that high-passes a role, which is the other number the emit gate compares.
-    A role high-passed at both 800 Hz and 2500 Hz is protected to 2500, so
-    taking the lowest would refuse a fully-protected branch on account of a
-    section that is not the one doing the protecting.
-
-    Ported here by the PR that deleted the offline crossover search. This rule's
-    only direct exercise used to be a candidate-vs-preset corpus that lived
-    beside the search's own candidate-side twin (``candidate_space``'s
-    ``strictest_highpass_hz``), and it went with them; the rule it was covering
-    is on the shipped apply path and stays.
-    """
+    """``max``, not ``min``: cascaded high-passes compound."""
 
     topology = mono_output_topology()
     base = _below_floor_preset(topology)
@@ -661,13 +336,12 @@ def test_floor_comparison_rule_is_greater_or_equal_and_absent_floor_passes() -> 
 # --- real-box regression: jts.local first composite arm, 2026-08-14 ----------
 
 
-def test_real_box_below_floor_arm_is_now_clamped_and_refused(tmp_path: Path) -> None:
+def test_real_box_below_floor_arm_is_now_clamped_and_disclosed(tmp_path: Path) -> None:
     draft = json.loads(BELOW_FLOOR_DRAFT.read_text(encoding="utf-8"))
     topology = OutputTopology.from_mapping(draft["topology"])
     preview = build_crossover_preview(draft)
     preset = _preset(topology, preview)
     staged = _stage(tmp_path, topology, preview)
-    report = _report(topology, staged, tmp_path)
 
     # What the box actually declared and actually crossed at.
     assert preset.drivers["tweeter"].protection_highpass_floor_hz == 5000.0
@@ -677,10 +351,6 @@ def test_real_box_below_floor_arm_is_now_clamped_and_refused(tmp_path: Path) -> 
     assert "freq: 4000.0000" not in (tmp_path / "active_staged.yml").read_text(
         encoding="utf-8"
     )
-    # The box returned status=pass / blocker_count=0 / ok_to_load=true.
-    assert report["status"] == "blocked"
-    assert report["ok_to_load_active_config"] is False
-    assert len(_floor_blockers(report)) == 1
     # Every side of the stereo pair discloses at confirm time.
     assert len(preview["groups"]) == 2
     for group in preview["groups"]:
@@ -695,14 +365,10 @@ def test_real_box_honest_redraft_at_the_floor_still_arms(tmp_path: Path) -> None
     topology = OutputTopology.from_mapping(draft["topology"])
     preview = build_crossover_preview(draft)
     staged = _stage(tmp_path, topology, preview)
-    report = _report(topology, staged, tmp_path)
 
     assert staged["config"]["tweeter_crossover_highpass_hz"] == 5000.0
     # Matches the protective high-pass the box actually armed with.
     assert staged["config"]["tweeter_protective_highpass_hz"] == 10000.0
-    assert report["status"] == "pass"
-    assert report["ok_to_load_active_config"] is True
-    assert _floor_blockers(report) == []
     for group in preview["groups"]:
         assert not any(
             issue["code"] == "crossover_below_declared_protection_floor"
@@ -728,9 +394,7 @@ def test_baseline_emit_refuses_a_below_floor_crossover_by_name(caplog) -> None:
     with pytest.raises(ActiveSpeakerConfigError) as excinfo:
         emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
 
-    # The operator sentence names BOTH numbers and the remedy -- the same three
-    # things the startup-load gate's refusal names, because a household that
-    # hits one should not get a worse message than one that hits the other.
+    # The operator sentence names BOTH numbers and the remedy.
     message = str(excinfo.value)
     assert "2000 Hz" in message
     assert "5000 Hz" in message
@@ -745,14 +409,7 @@ def test_baseline_emit_refuses_a_below_floor_crossover_by_name(caplog) -> None:
 
 
 def test_baseline_emit_accepts_a_crossover_exactly_at_the_declared_floor() -> None:
-    """The boundary, matched to the startup gate's rather than chosen afresh.
-
-    ``>=``: a driver rated to cross at 5000 Hz may cross at 5000 Hz (owner
-    ruling 2026-08-17). Both layers reach that answer through the SAME shared
-    predicate, which is what makes the pin below meaningful -- were the emit
-    gate to grow its own comparison, an apply could refuse a graph the startup
-    load accepts, or worse, accept one it refuses.
-    """
+    """The boundary, matched to the shared predicate rather than chosen afresh."""
 
     topology = mono_output_topology()
     preset = _preset(topology, _preview(topology, fc_hz=5000, tweeter_floor_hz=5000))
@@ -777,15 +434,7 @@ def test_baseline_emit_accepts_a_crossover_above_the_declared_floor() -> None:
 
 
 def test_baseline_emit_invents_no_floor_where_the_operator_declared_none() -> None:
-    """The never-nanny direction, and the one place this gate could over-block.
-
-    An undeclared floor is ``None``, and the shared predicate honours it. That
-    is NOT a hole: it is the same present-and-``None`` case the startup-load
-    gate calls "the honest undeclared case", and substituting the class-default
-    code policy here would invent a bound the operator never declared (the
-    2026-08-14 never-nanny ruling). A 2000 Hz crossover with no declared floor
-    is exactly what it was before this gate existed.
-    """
+    """The never-nanny direction, and the one place this gate could over-block."""
 
     topology = mono_output_topology()
     preset = _preset(topology, _preview(topology, fc_hz=2000, tweeter_floor_hz=None))
@@ -808,18 +457,7 @@ def test_baseline_emitter_uses_the_declared_floor_gate() -> None:
 def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
     caplog,
 ) -> None:
-    """Fail-closed: an unreadable corner must not pass as "nothing to compare".
-
-    Unreachable through the emitters today -- ``ActiveSpeakerPreset.validate()``
-    requires a region for every adjacent driver pair, so a validated 2-way
-    preset always has a tweeter-upper corner, and the emitters validate before
-    they call this gate. Pinned anyway because it is the direction that fails
-    DANGEROUSLY: a future preset shape that could not name its tweeter corner
-    must refuse, not sail through on a ``None``. The rule lives in the shared
-    predicate (absent high-pass against a real floor is not satisfied), so this
-    also pins that the gate reads its answer from there rather than
-    short-circuiting on a missing value.
-    """
+    """Fail-closed: an unreadable corner must not pass as "nothing to compare"."""
 
     topology = mono_output_topology()
     preset = dataclasses.replace(_below_floor_preset(topology), crossover_regions=())
@@ -836,23 +474,7 @@ def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
 def test_the_commissioning_flow_still_stages_a_below_floor_graph_on_purpose(
     tmp_path: Path,
 ) -> None:
-    """The scope boundary, pinned so a later widening has to argue with a test.
-
-    The gate deliberately does NOT run on the startup / commissioning
-    emitters. Staging a below-floor graph is how the layer above it produces its
-    actionable refusal: staging emits, publishes both facts onto the metadata,
-    and the load gate refuses BY NAME with a remedy. Gating the emitter would
-    replace that with a bare exception thrown from under the commissioning flow
-    -- and would leave the load gate untestable against the one artifact it
-    exists to catch, which is what sections (c)-(e) above depend on.
-
-    Exercised through ``_stage``, which really runs an ungated emitter
-    (``emit_active_speaker_commissioning_config`` — staging's emitter, NOT the
-    startup one, despite the artifact's name). The companion test below covers
-    both by calling them directly, because asserting a preset field
-    here would pass just as happily on a build that HAD widened the gate,
-    making this documentation rather than a pin.
-    """
+    """The scope boundary, pinned so a later widening has to argue with a test."""
 
     topology = mono_output_topology()
     preview = _preview(topology, fc_hz=2000, tweeter_floor_hz=5000)
@@ -870,14 +492,7 @@ def test_the_commissioning_flow_still_stages_a_below_floor_graph_on_purpose(
 
 @pytest.mark.parametrize("emitter", ["startup", "commissioning"])
 def test_the_ungated_emitters_still_emit_a_below_floor_graph(emitter: str) -> None:
-    """The other half of the scope boundary — one case per ungated emitter.
-
-    The test above reaches only the emitter STAGING happens to call. Widening
-    the gate to the other one would leave it green, so each is called here
-    directly with the same below-floor preset. Both must emit: the startup-load
-    gate owns the refusal for these graphs, and it can only judge an artifact
-    that was allowed to exist.
-    """
+    """The other half of the scope boundary — one case per ungated emitter."""
 
     topology = mono_output_topology()
     preset = _below_floor_preset(topology)
@@ -894,3 +509,113 @@ def test_the_ungated_emitters_still_emit_a_below_floor_graph(emitter: str) -> No
     # Emitted, not refused -- and carrying the below-floor corner, so this
     # cannot pass by emitting some other graph.
     assert "freq: 2000.0000" in text
+
+
+# --- (d) before sound: today's floor judges a tune's boosts (ADR-0476) -------
+
+
+_PEAK_BELOW_FLOOR = {"biquad_type": "Peaking", "freq": 3200.0, "q": 2.0, "gain": 3.0}
+#: Centred above 3500 Hz; 0.87 dB at 3500 / sqrt(2), 0.28 dB at 2500 / sqrt(2).
+_PEAK_GAINING_BELOW_FLOOR = {"biquad_type": "Peaking", "freq": 3600.0, "q": 2.0, "gain": 3.0}
+
+
+def _floor_draft(tweeter_floor_hz: float) -> dict[str, Any]:
+    return research_design_draft(mono_output_topology(), _driver_research(fc_hz=3500, tweeter_floor_hz=tweeter_floor_hz),
+                                 created_at="2026-08-14T12:00:00Z")
+
+
+@pytest.fixture
+def today(monkeypatch, tmp_path):
+    """Save ``draft`` as today's declaration; answer the declaration's graph profile and declared tune."""
+    def save(draft: dict[str, Any], topology: OutputTopology | None = None):
+        path = tmp_path / "today-draft.json"
+        path.write_text(json.dumps(draft))
+        monkeypatch.setenv(DESIGN_DRAFT_PATH_ENV, str(path))
+        return declared_graph_fixture(topology or mono_output_topology(), draft)
+    return save
+
+
+def _tune(*filters: dict[str, Any]):
+    """A tune banked at a 2500 Hz floor, its corner at 3500 Hz, with these tweeter filters."""
+    _, candidate = declared_graph_fixture(mono_output_topology(), _floor_draft(2500.0))
+    return dataclasses.replace(candidate, linearization={"tweeter": {"filters": list(filters)}} if filters else {})
+
+
+@pytest.mark.parametrize(("peak", "code", "evidence"), [
+    pytest.param(_PEAK_BELOW_FLOOR, "driver_filter_outside_passband",
+                 {"role": "tweeter", "value": 3200.0, "limit": 3500.0, "unit": "Hz"}, id="centred below the floor"),
+    pytest.param(_PEAK_GAINING_BELOW_FLOOR, "driver_gain_below_protection_floor",
+                 {"role": "tweeter", "value": pytest.approx(0.8655, abs=1e-3), "limit": 0.5, "unit": "dB",
+                  "below_hz": pytest.approx(2474.874, abs=1e-3)}, id="gains below floor / sqrt(2)"),
+])
+def test_the_compile_step_judges_a_tunes_boosts_with_todays_floor(peak, code, evidence, today) -> None:
+    tune = _tune(peak)
+    raised, _ = today(_floor_draft(3500.0))
+    with pytest.raises(MeasurementGraphRefused) as refused:
+        compile_tuning_graph(raised, tune)
+    assert (refused.value.code, refused.value.detail) == (code, evidence)
+    unchanged, _ = today(_floor_draft(2500.0))
+    assert compile_tuning_graph(unchanged, tune)
+
+
+def test_a_tune_with_no_driver_filters_compiles_under_a_raised_floor(today) -> None:
+    raised, _ = today(_floor_draft(3500.0))
+    assert compile_tuning_graph(raised, _tune())
+
+
+def test_a_document_with_no_driver_section_takes_over_its_bases_boost_and_is_refused_there(today) -> None:
+    base = BankedCandidate(_tune(_PEAK_BELOW_FLOOR), "", "", Path())
+    taken_over = judge_prescription_document(
+        {"kind": "jts_prescription", "schema": 1, "rationale": "keep the base's drivers", "sections": {}},
+        base=base, base_profile={})
+    assert taken_over.linearization == base.candidate.linearization
+    raised, _ = today(_floor_draft(3500.0))
+    with pytest.raises(MeasurementGraphRefused) as refused:
+        compile_tuning_graph(raised, taken_over)
+    assert refused.value.code == "driver_filter_outside_passband"
+
+
+@pytest.mark.parametrize("scope", sorted(CANDIDATE_SCOPES))
+def test_every_scope_that_compiles_a_candidate_judges_its_boosts(scope: str, today) -> None:
+    raised, _ = today(_floor_draft(3500.0))
+    with pytest.raises(MeasurementGraphRefused) as refused:
+        compile_tuning_graph(raised, _tune(_PEAK_BELOW_FLOOR), scope=scope,
+                             branch_channels={"woofer": 0, "tweeter": 1} if scope == "candidate_branches" else None)
+    assert refused.value.code == "driver_filter_outside_passband"
+
+
+@pytest.mark.parametrize("entry", [
+    {"biquad_type": "Peaking", "freq": 5000.0, "q": 2.0},
+    {"biquad_type": "Peaking", "gain": 3.0, "q": 2.0},
+    {"biquad_type": "Peaking", "freq": 5000.0, "q": 2.0, "gain": "x"},
+], ids=["no-gain", "no-freq", "gain-not-a-number"])
+def test_a_malformed_driver_filter_keeps_the_emitters_typed_refusal(entry, today) -> None:
+    raised, _ = today(_floor_draft(3500.0))
+    with pytest.raises(ActiveSpeakerConfigError):
+        compile_tuning_graph(raised, _tune(entry))
+
+
+def _stereo_floor_draft(left: float | None, right: float | None) -> tuple[OutputTopology, dict[str, Any]]:
+    """A stereo 2-way whose left and right tweeters declare these floors (None: none); crossover 3600 Hz."""
+    topology = _active_topology("stereo", "active_2_way")
+    research, inputs = current_research(topology, _driver_research(fc_hz=3600, tweeter_floor_hz=None))
+    for driver in research["drivers"]:
+        floor = left if driver["target_id"].startswith("left") else right
+        if driver["role"] == "tweeter" and floor is not None:
+            driver["recommended_highpass_hz"] = floor
+    return topology, build_design_draft(topology, driver_research=research, operator_inputs=inputs,
+                                        created_at="2026-08-14T12:00:00Z")
+
+
+@pytest.mark.parametrize(("left", "right"), [(2500.0, 3500.0), (3500.0, 2500.0), (None, 3500.0)],
+                         ids=["first-lower", "first-higher", "first-declares-none"])
+def test_the_compile_step_reads_the_highest_floor_of_a_roles_targets(left, right, today) -> None:
+    """ADR-0473 rule 2 at the gate: the floor is the highest any tweeter declares, read by the desk's function."""
+    topology, draft = _stereo_floor_draft(left, right)
+    declaration, declared = today(draft, topology)
+    desk = driver_protection_floors_from_safety_profile(design_draft_view(draft)["driver_safety_profile"])
+    assert today_protection_floors_hz() == desk == {"tweeter": 3500.0}
+    tune = dataclasses.replace(declared, linearization={"tweeter": {"filters": [_PEAK_BELOW_FLOOR]}})
+    with pytest.raises(MeasurementGraphRefused) as refused:
+        compile_tuning_graph(declaration, tune)
+    assert (refused.value.code, refused.value.detail["limit"]) == ("driver_filter_outside_passband", 3500.0)

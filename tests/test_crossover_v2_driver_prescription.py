@@ -16,13 +16,10 @@ import pytest
 
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.active_speaker import camilla_yaml
-from jasper.active_speaker.camilla_yaml.filters import (
-    _validated_linearization,
-    MAX_LINEARIZATION_FILTERS_PER_DRIVER,
-)
+from jasper.active_speaker.camilla_yaml.filters import _validated_linearization
 from jasper.active_speaker.camilla_yaml import LINEARIZATION_BIQUAD_TYPES
 from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
-from tests.active_speaker_fixtures import mono_output_topology
+from tests.active_speaker_fixtures import _active_topology, mono_output_topology
 from jasper.active_speaker.candidate_parts import program_charge_db
 from jasper.active_speaker.baseline_profile import (
     BASELINE_PROFILE_KIND,
@@ -33,8 +30,16 @@ from jasper.active_speaker.branch_chain import (
     chain_response,
     crossover_response_db,
     _evaluation_grid,
+    radiating_band_hz,
 )
 from jasper.active_speaker.crossover_v2 import driver_prescription as dp
+from jasper.active_speaker.crossover_v2.driver_fit import door_judge
+from jasper.active_speaker.crossover_v2._prescription_common import SECTION_PRESCRIPTION_MAX_BYTES
+from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
+from jasper.active_speaker.linearization_envelope import compose_envelope
+from jasper.active_speaker.linearization_fit import FitVocabulary, fit_driver_linearization
+from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.platform.biquad import EVALUABLE_HZ_MIN
 from jasper.active_speaker.crossover_v2.blend_prescription import (
     PRESCRIPTION_KIND,
     PRESCRIPTION_SCHEMA_VERSION,
@@ -43,15 +48,11 @@ from jasper.active_speaker.crossover_v2.blend_prescription import (
 from jasper.active_speaker.crossover_v2.driver_prescription import (
     DRIVER_MAX_BOOST_Q,
     DRIVER_MAX_FILTERS_PER_ROLE,
-    DRIVER_MIN_BOOST_DB,
-    DRIVER_MIN_CUT_DB,
     DRIVER_PRESCRIPTION_KIND,
     DRIVER_PRESCRIPTION_REFUSAL_REASONS,
     DRIVER_PRESCRIPTION_SCHEMA_VERSION,
     LINEARIZATION_CANDIDATE_FIELD,
     DriverPrescription,
-    driver_max_q_for_gain,
-    driver_passbands_from_safety_profile,
     driver_prescription_response_format,
     driver_prescription_to_candidate_fields,
     read_driver_prescription,
@@ -62,27 +63,22 @@ from jasper.active_speaker.crossover_v2.evidence_packet import (
     packet_driver_passbands_hz,
     packet_feature_classifications,
 )
-from jasper.platform.json_fields import as_mapping
 from jasper.active_speaker.crossover_v2.feature_classification import (
     DEFECT_BOOSTABLE,
     DEFECT_CUTTABLE,
-    INTERFERENCE_BARRED,
     LAB_ROW_FIELDS,
     LAB_ROW_NOT_AN_UNCERTAINTY,
     LAB_ROW_UNCERTAINTY,
-    ROOM,
     UNCERTAINTY_KINDS,
-    UNRESOLVED,
-    VERDICT_MATCH_TOLERANCE_OCTAVES,
-    defect_boostable_at,
-    defect_cuttable_at,
     read_feature_verdicts,
 )
+from jasper.active_speaker.driver_safety import driver_passbands_from_safety_profile
+from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
 from jasper.active_speaker.linearization_fit import (
-    MAX_FILTERS_PER_DRIVER,
-    linearization_filters_by_role,
+    MAX_FILTERS_PER_DRIVER, LinearizationFilter,
 )
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ, SHELF_Q
+from jasper.platform.json_fields import as_mapping
 
 from tests.test_crossover_v2_blend_prescription import _bundle
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -151,13 +147,7 @@ def applied_profile(
     corrections: dict[str, Any] | None = None,
     preset: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """One applied-profile SSOT file, in the shape its own loader accepts.
-
-    The schema stamp and ``status`` are not decoration:
-    ``load_applied_baseline_profile_state`` returns ``None`` for a file missing
-    either, so a fixture that dropped them would exercise the absent path while
-    claiming to exercise the present one.
-    """
+    """One applied-profile SSOT file, in the shape its own loader accepts."""
     return {
         "artifact_schema_version": BASELINE_SCHEMA_VERSION,
         "kind": BASELINE_PROFILE_KIND,
@@ -197,21 +187,11 @@ def _speaker(
     draft: dict[str, Any] | None = _draft(),
     classification: dict[str, Any] | None = None,
     incumbent: dict[str, Any] | None = None,
-    stash: dict[str, Any] | None = None,
-    statefile_config_path: str | None = None,
 ) -> dict[str, Any]:
-    """A bundle plus the two per-driver evidence sources, as a packet.
-
-    ``incumbent`` is what the speaker is PLAYING (the applied-profile SSOT);
-    ``stash`` lands in a legacy flow-state pre-apply record this packet must
-    never mistake for the first. ``statefile_config_path`` banks a CamillaDSP
-    statefile naming that config path (#2537, #3316); ``None`` means no
-    statefile was banked at all, distinct from a statefile that IS there and
-    names a different config.
-    """
+    """A bundle plus the two per-driver evidence sources, as a packet."""
     # Nested under bank/bundle/ (like a real bank) so a classification write
     # resolves beside the round instead of falling back to the cwd.
-    session, _ = _bundle(tmp_path / "bank" / "bundle")
+    session = _bundle(tmp_path / "bank" / "bundle")
     if classification is None:
         classification = _classification()
     if classification is not False:
@@ -226,23 +206,10 @@ def _speaker(
     if incumbent is not None:
         applied_path = tmp_path / "applied-profile.json"
         applied_path.write_text(json.dumps(applied_profile(incumbent)))
-    state_path = None
-    if stash is not None:
-        state_path = tmp_path / "state.json"
-        state_path.write_text(json.dumps({
-            "kind": "jts_crossover_v2_flow_state",
-            "pre_apply_profile": {"linearization": stash},
-        }))
-    statefile_path = None
-    if statefile_config_path is not None:
-        statefile_path = tmp_path / "camilla-statefile.yml"
-        statefile_path.write_text(f"config_path: {statefile_config_path}\n")
     return build_crossover_evidence_packet(
         session,
         driver_draft_path=draft_path,
-        state_path=state_path,
         applied_profile_path=applied_path,
-        statefile_path=statefile_path,
     )
 
 
@@ -254,23 +221,7 @@ def packet(tmp_path: Path) -> dict[str, Any]:
 def packet_incumbent_linearization(
     packet: Any,
 ) -> dict[str, tuple[dict[str, Any], ...]] | None:
-    """The per-driver correction the graph is already carrying, or ``None``.
-
-    A reader rather than an attribute access: the packet owns its own layout.
-
-    ``None`` ("this packet does not say") and ``{}`` ("it says the graph
-    carries none") are DIFFERENT and both callers must keep them apart — a
-    document that replaces a role it cannot see is the defect this reader
-    exists to expose.
-
-    Strict, and it fails the WHOLE map rather than a filter: a partial read
-    would understate the displacement, the one direction this number must never
-    err in. Permitted biquad types are the emitter's own
-    ``camilla_yaml.LINEARIZATION_BIQUAD_TYPES``, consumed rather than restated.
-
-    Entries come back in the reduced ``{biquad_type, freq, q, gain}`` shape
-    :func:`~jasper.active_speaker.branch_chain.chain_response` takes.
-    """
+    """The per-driver correction the graph is already carrying, or ``None``."""
 
     if not isinstance(packet, dict):
         return None
@@ -300,9 +251,8 @@ def packet_incumbent_linearization(
             if entry.get("biquad_type") not in LINEARIZATION_BIQUAD_TYPES:
                 return None
             # Real numbers, NOT anything ``float()`` will coerce, and ``bool``
-            # excluded because it is an ``int`` subclass — the same test
-            # ``blend_filters_from_mapping`` applies, for the same reason: this
-            # system writes floats, so a string here is by definition a record
+            # excluded because it is an ``int`` subclass: this system writes
+            # floats, so a string here is by definition a record
             # something else wrote.
             numbers: list[float] = []
             for value in (entry.get("freq"), entry.get("q"), entry.get("gain")):
@@ -325,6 +275,8 @@ def packet_incumbent_linearization(
 
 
 SPEAKER_ROLES = ("woofer", "tweeter")
+#: The fixture's declared floors, read the way production reads them (ADR-0462).
+_FIXTURE_FLOORS = dp.driver_protection_floors_from_safety_profile(_draft()["driver_safety_profile"])
 
 
 def _gate(packet: dict[str, Any], document: Any, *, roles=SPEAKER_ROLES) -> Any:
@@ -332,9 +284,9 @@ def _gate(packet: dict[str, Any], document: Any, *, roles=SPEAKER_ROLES) -> Any:
         document,
         packet_fingerprint=packet.get("packet_fingerprint"),
         passbands_hz=packet_driver_passbands_hz(packet),
-        classifications=packet_feature_classifications(packet),
         incumbent_filters=packet_incumbent_linearization(packet),
         speaker_roles=roles,
+        protection_floors_hz=_FIXTURE_FLOORS,
     )
 
 
@@ -403,13 +355,7 @@ def _document(filters: Any, packet: dict[str, Any], **over: Any) -> dict[str, An
 
 
 def test_the_band_is_the_published_range_narrowed_by_declared_protection():
-    """Published range in, protective corners applied, one band per role.
-
-    The tweeter's published 1 kHz floor is raised to its declared 1.6 kHz
-    protective high-pass (#2736's floor, read through its one owner); the
-    woofer's published 4 kHz ceiling is lowered to its declared 3 kHz
-    protective low-pass. Neither edge is invented where none is declared.
-    """
+    """Published range in, protective corners applied, one band per role."""
     bands = driver_passbands_from_safety_profile(
         _draft()["driver_safety_profile"]
     )
@@ -418,12 +364,7 @@ def test_the_band_is_the_published_range_narrowed_by_declared_protection():
 
 
 def test_an_undeclared_protection_corner_leaves_the_published_edge_standing():
-    """Never-nanny: no declaration means no substituted class default.
-
-    ``driver_protection``'s own rule, applied here. Substituting the style's
-    5 kHz policy corner for an undeclared tweeter floor would refuse honest
-    proposals on a number the operator never declared.
-    """
+    """Never-nanny: no declaration means no substituted class default."""
     from jasper.active_speaker.design_draft import design_draft_view
 
     draft = _draft()
@@ -458,14 +399,7 @@ def test_an_unreadable_declaration_omits_the_role_rather_than_guessing(broken):
 
 
 def test_a_declared_band_past_nyquist_is_clamped_not_dropped():
-    """The one edge that is not a declaration.
-
-    A supertweeter published to 40 kHz is an honest datasheet fact, and a
-    composed-cut bound evaluated past half the sample rate is an aliased number
-    wearing a safety bound's name. The role keeps its band; the top of it is
-    the evaluator's own limit, and the packet publishes the clamped value so a
-    prescriber is shown the band it will actually be judged against.
-    """
+    """The one edge that is not a declaration."""
     profile = _draft()["driver_safety_profile"]
     profile["targets"][1]["measurement_band_hz"] = [1000.0, 40000.0]
     profile["targets"][1]["required_protection_filters"] = []
@@ -494,10 +428,6 @@ def test_a_missing_draft_is_reported_not_papered_over(tmp_path):
     packet = _speaker(tmp_path, draft=None)
 
     assert (packet["drivers"]["status"], packet["drivers"]["reason"]) == ("unavailable", "source_absent")
-    assert any(
-        entry["field"] == "drivers.passbands_hz"
-        for entry in packet["not_evaluated"]
-    )
 
 
 def test_a_missing_classification_is_reported_not_papered_over(tmp_path):
@@ -508,11 +438,7 @@ def test_a_missing_classification_is_reported_not_papered_over(tmp_path):
 
 
 def test_an_unreadable_verdict_row_is_dropped_not_admitted_as_ambiguous(tmp_path):
-    """Fail-closed: a row that cannot be typed can never vouch for anything.
-
-    Both counts are published so the drop is visible rather than a denominator
-    that moved silently.
-    """
+    """Fail-closed: a row that cannot be typed is dropped, never read as a verdict."""
     packet = _speaker(tmp_path, classification=_classification([
         _verdict(TWEETER_FEATURE_HZ),
         {"hz": None, "classification": DEFECT_CUTTABLE},
@@ -526,14 +452,7 @@ def test_an_unreadable_verdict_row_is_dropped_not_admitted_as_ambiguous(tmp_path
 
 
 def _lab_row(hz: float, **over: Any) -> dict[str, Any]:
-    """A banked row carrying EVERY column the register enumerates.
-
-    Built FROM :data:`LAB_ROW_FIELDS` rather than spelled out, so it cannot
-    become a second, staler list of the row's shape. The values are
-    placeholders: what these tests are about is whether the whole row reaches
-    the packet intact, not what any one number means. The two the typed reader
-    needs to accept a row at all are real.
-    """
+    """A banked row carrying EVERY column the register enumerates."""
     row: dict[str, Any] = dict.fromkeys(LAB_ROW_FIELDS, "<placeholder>")
     row["hz"] = hz
     row["classification"] = DEFECT_CUTTABLE
@@ -542,14 +461,7 @@ def _lab_row(hz: float, **over: Any) -> dict[str, Any]:
 
 
 def test_the_packet_carries_the_whole_lab_row_beside_the_gate_view(tmp_path):
-    """Both views, neither one standing in for the other.
-
-    ``verdicts[]`` stays exactly the seven keys the register types — that is
-    what a gate acts on and widening it would put the classifier's working in
-    front of a decision the classifier already made. ``lab_rows[]`` carries the
-    artifact's own row, column for column, for a READER auditing how the
-    verdict was reached.
-    """
+    """Both views, neither one standing in for the other."""
     row = _lab_row(WOOFER_FEATURE_HZ)
     packet = _speaker(tmp_path, classification=_classification([row]))
     block = packet[DERIVED_VIEWS]["feature_classification"]
@@ -563,13 +475,7 @@ def test_the_packet_carries_the_whole_lab_row_beside_the_gate_view(tmp_path):
 
 
 def test_a_lab_column_outside_the_allowlist_is_withheld_and_named(tmp_path):
-    """The packet's allowlist rule reaches the lab rows too.
-
-    A classification artifact can be an operator's own banked lab result rather
-    than this product's output, so an unknown column is copied nowhere and its
-    NAME is published — the same posture ``positions[]`` already keeps, and the
-    reason ``wav_path`` never reaches a reader from anywhere else in this packet.
-    """
+    """The packet's allowlist rule reaches the lab rows too."""
     row = _lab_row(WOOFER_FEATURE_HZ)
     path = "/var/lib/jasper/captures/verify-0001.wav"
     packet = _speaker(tmp_path, classification=_classification([
@@ -587,13 +493,7 @@ def test_a_lab_column_outside_the_allowlist_is_withheld_and_named(tmp_path):
 def test_a_row_the_typed_reader_dropped_keeps_its_working_and_reaches_no_gate(
     tmp_path,
 ):
-    """Why a row was dropped is readable; the dropped row still vouches for nothing.
-
-    ``lab_rows`` is the artifact's record and carries a row the typed reader
-    refused, which is how a reader sees WHAT was wrong with it. It reaches no
-    gate because no gate reads that key — ``packet_feature_classifications`` is
-    the one door, and it goes through ``verdicts``.
-    """
+    """Why a row was dropped is readable; the dropped row never becomes a verdict."""
     packet = _speaker(tmp_path, classification=_classification([
         _lab_row(TWEETER_FEATURE_HZ),
         _lab_row(WOOFER_FEATURE_HZ, classification="   "),
@@ -616,14 +516,7 @@ def test_a_row_the_typed_reader_dropped_keeps_its_working_and_reaches_no_gate(
 
 
 def test_every_published_uncertainty_labels_itself_random_or_systematic(packet):
-    """The Wave-1 rule, on the block that publishes the numbers it governs.
-
-    Each spread the rows carry says which KIND it is and what it is a spread
-    of, and the columns that merely look like one say why they are not. The two
-    kinds are never pooled into a single published figure, which is why
-    ``gate_slack`` — the fixed dB bar a corrected depth change is TESTED
-    against — is on the second list rather than labelled as either.
-    """
+    """The Wave-1 rule, on the block that publishes the numbers it governs."""
     uncertainty = packet[DERIVED_VIEWS]["feature_classification"]["uncertainty"]
     fields = uncertainty["fields"]
     not_uncertainties = uncertainty["not_uncertainties"]
@@ -652,20 +545,7 @@ def test_every_published_uncertainty_labels_itself_random_or_systematic(packet):
 
 
 def test_a_non_finite_lab_column_becomes_null_and_is_named(tmp_path):
-    """A NaN the instrument really writes must not cost the round its packet.
-
-    ``_compose`` emits ``float("nan")`` for ``z_local`` when a feature's
-    neighbourhood scatter is zero and for ``frac_of_nmp`` when the control scale
-    is, and ``json.dumps`` banks both verbatim. The packet's fingerprint refuses
-    a non-finite number, so a row copied straight through would raise
-    ``CrossoverEvidencePacketError`` — no packet at all for a round that
-    classified fine. It becomes ``null``, its column is named, and the nested
-    per-gate tables are reached too.
-
-    ``clean`` rides along to pin the claim that a BOOLEAN column needs no guard
-    of its own: ``bool`` subclasses ``int``, never ``float``, so it is passed
-    through rather than mistaken for a number.
-    """
+    """A NaN the instrument really writes must not cost the round its packet."""
     packet = _speaker(tmp_path, classification=_classification([
         _lab_row(
             WOOFER_FEATURE_HZ,
@@ -692,25 +572,19 @@ def test_a_non_finite_lab_column_becomes_null_and_is_named(tmp_path):
 
 def test_the_response_format_states_every_bound_the_gate_applies():
     """A contract that omitted a bound would send a prescriber into a refusal."""
-    bounds = driver_prescription_response_format()["bounds"]
+    fmt = driver_prescription_response_format()
+    bounds = fmt["bounds"]
 
-    assert bounds["q_max_boost"] == DRIVER_MAX_BOOST_Q
-    assert "q_max" not in bounds
+    assert fmt["advisory_thresholds"]["q_max_boost"] == DRIVER_MAX_BOOST_Q
+    assert fmt["advisory_thresholds"]["max_filters_per_role"] == DRIVER_MAX_FILTERS_PER_ROLE
+    assert set(fmt["advisory_codes"]) == dp.DRIVER_ADVISORY_CODES
+    assert dp.DRIVER_ADVISORY_CODES.isdisjoint(DRIVER_PRESCRIPTION_REFUSAL_REASONS)
     # The retired cut bounds are gone from the contract entirely, and the
     # freedom is stated in their place (ADR-0207).
     for retired_key in ("max_filter_cut_db", "max_composed_cut_db", "q_min",
                         "q_max_cut"):
         assert retired_key not in bounds
     assert "ADR-0207" in bounds["cuts_are_free"]
-    # The audibility floor is published as the DISCLOSURE threshold it now is —
-    # one key for both signs, because it is one constant under two names — and
-    # the two bound-shaped keys it used to wear are gone, so a prescriber cannot
-    # read a floor that refuses nothing as a bound it must satisfy.
-    assert bounds["subaudible_below_db"] == DRIVER_MIN_CUT_DB == DRIVER_MIN_BOOST_DB
-    assert "min_cut_db" not in bounds
-    assert "min_boost_db" not in bounds
-    assert "subaudible_filters" in bounds["a_shallower_filter_discloses_and_is_admitted"]
-    assert bounds["max_filters_per_role"] == DRIVER_MAX_FILTERS_PER_ROLE
     assert "boost_headroom" in bounds
     # The EMITTER's set, not a second literal: the contract a prescriber reads
     # and the graph its filters will be built into name the same filters.
@@ -718,34 +592,14 @@ def test_the_response_format_states_every_bound_the_gate_applies():
         camilla_yaml.LINEARIZATION_BIQUAD_TYPES
     )
     assert "leading" in bounds["where_a_shelf_may_sit"]
-    fmt = driver_prescription_response_format()
-    # Per SIGN and as a PAIR: a reader walking the keys must find a bar for
-    # each sign, not one key that structurally only covers cuts.
-    bar = fmt["classification_bar"]
-    assert bar["eligible_classification_for_a_cut"] == DEFECT_CUTTABLE
-    assert bar["eligible_classification_for_a_boost"] == DEFECT_BOOSTABLE
-    assert "eligible_classification" not in bar
-    assert fmt["boosts"]["eligible_classification"] == DEFECT_BOOSTABLE
-
-    # NOTHING, since 2026-08-23: the depth bar that was a boost's one extra
-    # debt is a disclosure now, so what differs between the signs is the COST
-    # and not a bar. A contract still claiming an asymmetric bar would send a
-    # prescriber to satisfy one that no longer exists.
-    owed = fmt["boosts"]["a_boost_owes_nothing_a_cut_does_not"]
-    assert "maximum SPL" in owed
-    assert "depth_db" in owed
-    assert "a_boost_owes_one_thing_a_cut_does_not" not in fmt["boosts"]
     assert set(fmt["refusal_reasons"]) == DRIVER_PRESCRIPTION_REFUSAL_REASONS
     # Every boost refusal the gate can raise is named in the block a prescriber
     # reads, so a bar it can walk into is a bar it was told about.
     assert set(fmt["boosts"]["refusals"]) <= DRIVER_PRESCRIPTION_REFUSAL_REASONS
-    # The Q ceiling and the declared band are boost-only bars (ADR-0367), so the
-    # block a boost's author reads is where they have to be named.
+    # The declared band is a boost-only bar (ADR-0367), so the block a boost's
+    # author reads is where it has to be named.
     assert set(fmt["boosts"]["refusals"]) == {
-        dp.FILTER_Q_OUT_OF_RANGE,
-        dp.FILTER_OUTSIDE_PASSBAND,
-        dp.PASSBAND_UNAVAILABLE,
-    }
+        dp.FILTER_OUTSIDE_PASSBAND, dp.PASSBAND_UNAVAILABLE, dp.GAIN_BELOW_PROTECTION_FLOOR}
     # …and all ELEVEN retired slugs are gone from the module entirely, not
     # merely from this block: a prescriber that could still read
     # `driver_feature_not_boostable` in `refusal_reasons` would satisfy a bar
@@ -763,18 +617,10 @@ def test_the_response_format_states_every_bound_the_gate_applies():
     ):
         assert retired not in DRIVER_PRESCRIPTION_REFUSAL_REASONS
         assert not hasattr(dp, retired.upper().removeprefix("DRIVER_"))
-    # The knee is still NAMED to the prescriber, as a disclosure rather than a
-    # bar — a finding it can walk into is one it was told about.
-    assert "OVERLAP" in fmt["boosts"]["at_the_crossover_knee_it_discloses"].upper()
 
 
 def test_a_cut_only_document_names_no_role_as_having_spent(tmp_path):
-    """`composed_boost_role` is None when nothing rose above unity.
-
-    0.0 dB attributed to a role reads as "the tweeter spent nothing", which is
-    a claim; "no role spent" is the fact. Same distinction this record already
-    draws between a measured 0.0 and an uncomputed None.
-    """
+    """`composed_boost_role` is None when nothing rose above unity."""
     packet = _speaker(tmp_path, classification=_boostable())
     prescription = _gate(packet, _document([_cut()], packet))
 
@@ -788,14 +634,12 @@ def test_a_cut_only_document_names_no_role_as_having_spent(tmp_path):
 # --------------------------------------------------------------------------- #
 
 
-def test_a_well_formed_per_driver_cut_is_accepted_and_classified(packet):
+def test_a_well_formed_per_driver_cut_is_accepted(packet):
     prescription = _gate(packet, _document([_cut()], packet))
 
     assert prescription.prescription_class == "cut"
     assert prescription.roles == ("tweeter",)
     assert prescription.prescriber_model == "claude-opus-5"
-    assert prescription.classification_basis[0].verdict.classification == DEFECT_CUTTABLE
-    assert prescription.classification_basis[0].filter_freq_hz == TWEETER_FEATURE_HZ
 
 
 def test_no_prescription_is_the_deterministic_path_untouched(packet):
@@ -807,14 +651,10 @@ def test_no_prescription_is_the_deterministic_path_untouched(packet):
     (TWEETER_BAND[0], True),
     (TWEETER_BAND[1], True),
     (TWEETER_BAND[0] - 0.1, False),
-    (TWEETER_BAND[1] + 0.1, False),
+    (TWEETER_BAND[1] + 0.1, True),
 ])
 def test_the_passband_edges_are_inclusive_and_refuse_by_name(packet, freq, ok):
-    """A boost's band is inclusive; one step past is `driver_filter_outside_passband`.
-
-    Both sides, because a bound tested on one side only is a bound whose
-    direction nothing pins.
-    """
+    """A boost's band is inclusive; one step below the lower edge is `driver_filter_outside_passband`."""
     document = _document([_boost(freq=freq)], packet)
     if ok:
         assert _gate(packet, document).filters[0]["freq"] == freq
@@ -842,14 +682,13 @@ def test_the_passband_edges_are_inclusive_and_refuse_by_name(packet, freq, ok):
     (-2.0, False, "driver_filter_malformed"),
     # Past the instrument-fidelity ceiling: the f64 cascade stops evaluating
     # the filter that was actually asked for.
-    (2e6, False, "driver_filter_q_out_of_range"),
+    (2e6, False, "driver_filter_malformed"),
 ])
 def test_a_cut_q_is_bounded_by_the_evaluable_range(packet, q, ok, reason):
     """A cut's Q is free within [1e-4, 1e6] (ADR-0207) — the range this
     system's evaluator and emitter realize faithfully, not a policy choice —
-    and refused outside it: malformed below the floor (not a shape this
-    system can realize), out-of-range past the ceiling (not the filter the
-    f64 arithmetic can still evaluate).
+    and refused as malformed outside it: not a shape this system can realize
+    or the f64 arithmetic can still evaluate.
     """
     document = _document([_cut(q=q)], packet)
     if ok:
@@ -860,33 +699,32 @@ def test_a_cut_q_is_bounded_by_the_evaluable_range(packet, q, ok, reason):
     assert excinfo.value.reason == reason
 
 
-@pytest.mark.parametrize("q", [DRIVER_MAX_BOOST_Q + 0.01, 14.0, 100.0])
-def test_the_same_q_a_cut_may_use_refuses_a_boost(tmp_path, q):
-    """THE sign split, at one width: Q-14 cuts, Q-14 boosts do not.
+_AT_DIP = {"role": "tweeter", "filter": 0, "freq_hz": TWEETER_DIP_HZ}
+_ABOVE_BAND = TWEETER_BAND[1] + 0.1
 
-    A boost is the sign that spends the household's maximum SPL, and the caps
-    that bound that spend are read on a SAMPLED grid whose between-bin error
-    ``branch_chain._evaluation_grid`` states at Q 8. So the ceiling survives on
-    the arm whose cost it protects and dies on the arm that has no cost — which
-    is the whole of what :func:`driver_max_q_for_gain` decides.
-    """
-    packet = _speaker(tmp_path, classification=_boostable([_dip(depth_db=20.0)]))
 
-    assert _gate(packet, _document([_cut(q=q)], packet)).filters[0]["q"] == q
+@pytest.mark.parametrize(("filters", "advisory"), [
+    pytest.param([_boost(q=DRIVER_MAX_BOOST_Q)], None, id="boost at the Q threshold"),
+    pytest.param([_cut(q=14.0)], None, id="narrow cut"),
+    pytest.param([_boost(q=14.0)], (dp.FILTER_Q_OUT_OF_RANGE, _AT_DIP, 14.0, DRIVER_MAX_BOOST_Q, "Q"),
+                 id="narrow boost"),
+    pytest.param([_boost(freq=_ABOVE_BAND)],
+                 (dp.BOOST_ABOVE_PASSBAND, {**_AT_DIP, "freq_hz": _ABOVE_BAND}, _ABOVE_BAND, TWEETER_BAND[1], "Hz"),
+                 id="boost above the band"),
+    pytest.param([_cut(freq=2000.0 + 400.0 * i) for i in range(9)],
+                 (dp.FILTER_COUNT_EXCEEDED, {"role": "tweeter"}, 9, DRIVER_MAX_FILTERS_PER_ROLE, "filters"),
+                 id="nine filters on one role"),
+])
+def test_a_driver_taste_threshold_is_an_advisory_not_a_refusal(packet, filters, advisory):
+    """ADR-0461: the choice is accepted, and the receipt carries the number."""
+    receipt = _gate(packet, _document(filters, packet)).to_dict()
 
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_boost(q=q)], packet))
-    assert excinfo.value.reason == dp.FILTER_Q_OUT_OF_RANGE
-    assert excinfo.value.evidence["q_max"] == DRIVER_MAX_BOOST_Q
-    # The split has ONE owner, so the validator, its message and the contract
-    # cannot disagree about which arm a filter got.
-    assert driver_max_q_for_gain(1.0) == DRIVER_MAX_BOOST_Q
-    assert driver_max_q_for_gain(-1.0) == driver_max_q_for_gain(0.0) == 1e6
+    assert receipt["advisories"] == ([] if advisory is None else [
+        dict(zip(("code", "at", "value", "limit", "unit"), advisory), section="driver")])
 
 
 @pytest.mark.parametrize("gain", [
-    -DRIVER_MIN_CUT_DB,
-    -DRIVER_MIN_CUT_DB + 0.01,
+    -0.2,
     0.0,
     # Depths past the retired 12 dB per-filter ceiling (ADR-0207): a cut
     # spends no headroom at any depth, and the measured verify is the net.
@@ -908,72 +746,6 @@ def test_a_gain_that_underflows_f64_is_refused_as_malformed(packet):
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
         _gate(packet, _document([_cut(gain=-13000.0)], packet))
     assert excinfo.value.reason == "driver_filter_malformed"
-
-
-@pytest.mark.parametrize("gain", [-0.3, 0.3, 0.0, -0.49, 0.49])
-def test_a_subaudible_filter_is_admitted_and_counted_onto_the_receipt(
-    tmp_path, gain
-):
-    """THE floor demotion, both signs: admitted, and the count says so.
-
-    A 0.3 dB probe is a reversible experiment — it spends no maximum SPL and
-    cannot clip, so ``docs/measurement-loop-doctrine.md`` §4's closed list has
-    no mechanism to name and §5's nanny test fails a refusal on it. What the
-    old refusal really guarded is the SLOT, and ``max_filters_per_role``
-    guards that directly (pinned below).
-    """
-    packet = _speaker(tmp_path, classification=_boostable([_dip(depth_db=20.0)]))
-    filters = [{**_cut(gain=gain), "freq": TWEETER_DIP_HZ}]
-
-    prescription = _gate(packet, _document(filters, packet))
-
-    assert prescription.filters[0]["gain"] == gain
-    assert prescription.subaudible_filters == 1
-    assert prescription.to_dict()["subaudible_filters"] == 1
-
-
-def test_the_subaudible_count_is_a_measurement_and_not_a_default(tmp_path):
-    packet = _speaker(tmp_path, classification=_boostable([_dip(depth_db=20.0)]))
-    document = _document([_cut(gain=-3.0), _boost(gain=3.0)], packet)
-
-    prescription = _gate(packet, document)
-    assert prescription.subaudible_filters == 0
-
-    # The boundary is the one the refusals drew, exactly: a filter AT the floor
-    # was admitted then and is not counted now, on either sign. A disclosure
-    # that counted more than the bar refused would rewrite the number's meaning
-    # while claiming to have only demoted it.
-    at_floor = _gate(packet, _document(
-        [_cut(gain=-DRIVER_MIN_CUT_DB), _boost(gain=DRIVER_MIN_BOOST_DB)], packet
-    ))
-    assert at_floor.subaudible_filters == 0
-
-    mixed = _gate(packet, _document(
-        [_cut(gain=-3.0), _cut(gain=-0.2), _boost(gain=0.1)], packet
-    ))
-    assert mixed.subaudible_filters == 2
-
-
-def test_the_slot_cap_is_what_a_shallow_filter_actually_spends(tmp_path):
-    """The scarce resource the demoted floor was standing in for, still bound.
-
-    Eight sub-audible filters on one role are admitted and counted; the ninth
-    is refused — by the COUNT cap, in its own vocabulary. Demoting the floor
-    must not have widened the thing the floor was a proxy for.
-    """
-    packet = _speaker(tmp_path)
-    shallow = [
-        _cut(gain=-0.2, freq=TWEETER_BAND[0] + 100.0 * index)
-        for index in range(DRIVER_MAX_FILTERS_PER_ROLE)
-    ]
-
-    assert _gate(packet, _document(shallow, packet)).subaudible_filters == 8
-
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document(
-            [*shallow, _cut(gain=-0.2, freq=TWEETER_BAND[0] + 900.0)], packet
-        ))
-    assert excinfo.value.reason == dp.FILTER_COUNT_EXCEEDED
 
 
 def test_a_role_the_speaker_declares_no_band_for_is_refused_by_name(packet):
@@ -1013,7 +785,7 @@ _EDGE_BANDS = {**_BANDS, "tweeter": (1e-4, 24000.0)}
                  id="boost in band past the evaluable range"),
     pytest.param([_cut(q=5e-5)], _EDGE_BANDS, {}, dp.FILTER_MALFORMED, None,
                  id="cut in band below the evaluable Q"),
-    pytest.param([_cut(q=2e6)], _EDGE_BANDS, {}, dp.FILTER_Q_OUT_OF_RANGE, None,
+    pytest.param([_cut(q=2e6)], _EDGE_BANDS, {}, dp.FILTER_MALFORMED, None,
                  id="cut in band past the evaluable Q"),
 ])
 def test_the_declared_band_bounds_a_boost_and_discloses_a_cut(filters, passbands, pins, reason, outside):
@@ -1022,8 +794,9 @@ def test_the_declared_band_bounds_a_boost_and_discloses_a_cut(filters, passbands
     Every filter, in band or not, stays inside the evaluator's domain and Q range (ADR-0374).
     """
     document = _document(filters, {"packet_fingerprint": "fp"}, pinned_trim_db=pins)
-    args = dict(packet_fingerprint="fp", passbands_hz=passbands, classifications=None,
-                incumbent_filters={"tweeter": INCUMBENT_TWEETER}, speaker_roles=SPEAKER_ROLES)
+    args = dict(packet_fingerprint="fp", passbands_hz=passbands,
+                incumbent_filters={"tweeter": INCUMBENT_TWEETER}, speaker_roles=SPEAKER_ROLES,
+                protection_floors_hz=_FIXTURE_FLOORS)
     if reason is not None:
         with pytest.raises(BlendPrescriptionRefused) as excinfo:
             read_driver_prescription(document, **args)
@@ -1034,23 +807,302 @@ def test_the_declared_band_bounds_a_boost_and_discloses_a_cut(filters, passbands
     assert receipt["pinned_trim_db"] == pins
 
 
-def test_the_per_role_filter_count_is_the_branchs_own_ceiling(packet, tmp_path):
-    """Eight per role, and the ninth refuses — the emitter's own number.
+_FLOOR_HZ = TWEETER_BAND[0]
+_LIMIT_HZ = _FLOOR_HZ * 2.0 ** -STOPBAND_GAIN_MARGIN_OCTAVES
 
-    A prescription past it would be accepted here and refused at emission, which
-    is the one failure shape a gate exists to prevent.
-    """
-    rows = [_verdict(2000.0 + 400.0 * i) for i in range(9)]
-    packet = _speaker(tmp_path / "many", classification=_classification(rows))
-    filters = [_cut(freq=2000.0 + 400.0 * i, q=8.0) for i in range(9)]
 
+def _shelf(kind: str, freq: float, gain: float, role: str = "tweeter") -> dict[str, Any]:
+    return {"role": role, "biquad_type": kind, "freq": freq, "gain": gain}
+
+
+def _judge_floor(filters: list[dict[str, Any]]) -> Any:
+    return read_driver_prescription(
+        _document(filters, {"packet_fingerprint": "fp"}), packet_fingerprint="fp", passbands_hz=_BANDS,
+        incumbent_filters=None, speaker_roles=SPEAKER_ROLES, protection_floors_hz=_FIXTURE_FLOORS)
+
+
+def _gain_at_limit_db(filters: list[dict[str, Any]]) -> float:
+    plain = [{k: v for k, v in f.items() if k != "role"} for f in filters]
+    return 20.0 * math.log10(abs(complex(chain_response(plain, np.array([_LIMIT_HZ]))[0])))
+
+
+#: The strict check's chain: a Q-1e6 cut on the limit frequency hid +1.15 dB from a sampling grid.
+_GRID_HIDER = [
+    _shelf("Lowshelf", 1775.9, -27.3), _boost(freq=2186.8, q=0.167, gain=32.3),
+    _boost(freq=2747.5, q=14.9, gain=35.4), _cut(freq=1057.1, q=20.6, gain=-32.1),
+    _cut(freq=990.1, q=213.6, gain=-27.8), _cut(freq=1131.37, q=1e6, gain=-35.0),
+    _cut(freq=1126.5, q=319.0, gain=-1.63), _shelf("Highshelf", 2147.6, 19.9),
+]
+
+
+@pytest.mark.parametrize(("filters", "reason", "bound_db"), [
+    pytest.param([_shelf("Lowshelf", _FLOOR_HZ, 30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 30.0, id="lowshelf at floor"),
+    pytest.param([_boost(freq=_FLOOR_HZ, q=0.1, gain=30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 29.36,
+                 id="wide bell at floor"),
+    pytest.param([_boost(freq=_FLOOR_HZ, q=1e-4, gain=30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 30.0,
+                 id="widest bell at floor"),
+    pytest.param([_shelf("Highshelf", _FLOOR_HZ, 30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 9.43,
+                 id="highshelf at floor"),
+    pytest.param([_boost(freq=2 * _FLOOR_HZ, q=0.5, gain=6.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 2.35,
+                 id="wide bell an octave up"),
+    pytest.param([_boost(freq=2 * _FLOOR_HZ, q=0.5, gain=6.0), _cut(freq=1000.0, q=0.7, gain=-4.0)],
+                 dp.GAIN_BELOW_PROTECTION_FLOOR, 2.35, id="cuts do not count"),
+    pytest.param(_GRID_HIDER, dp.GAIN_BELOW_PROTECTION_FLOOR, None, id="the strict check's grid hider"),
+    pytest.param([_boost(freq=2 * _FLOOR_HZ, q=1.0, gain=3.0)], None, 0.414, id="bell an octave up"),
+    pytest.param([_boost(freq=_FLOOR_HZ, q=8.0, gain=3.0)], None, 0.092, id="narrow bell on the inclusive edge"),
+    pytest.param([_shelf("Highshelf", 8000.0, 8.0)], None, 0.003, id="highshelf at 8 kHz"),
+    pytest.param([_cut(freq=f, q=1.0, gain=-6.0) for f in (2000.0, 3000.0, 5000.0, 9000.0)], None, None,
+                 id="cuts only"),
+    pytest.param([_boost(freq=_FLOOR_HZ - 0.1, q=8.0, gain=3.0)], dp.FILTER_OUTSIDE_PASSBAND, None,
+                 id="boost corner below floor: the corner test answers first"),
+])
+def test_the_protection_floor_is_judged_on_what_the_boosts_do(filters, reason, bound_db):
+    """ADR-0462: below floor ÷ 2^margin a protected role's boosts may gain at most the fit engine's
+    significant gain, bounded from the range's ends; cuts do not count; the corner test answers first."""
+    assert set(_FIXTURE_FLOORS) == {"tweeter"}
+    if reason is None:
+        assert _judge_floor(filters).filters
+        if bound_db is not None:
+            assert _gain_at_limit_db([f for f in filters if f["gain"] > 0.0]) == pytest.approx(bound_db, abs=0.002)
+        return
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document(filters, packet))
-    assert excinfo.value.reason == dp.FILTER_COUNT_EXCEEDED
-    assert excinfo.value.evidence["max_filters"] == DRIVER_MAX_FILTERS_PER_ROLE
+        _judge_floor(filters)
+    assert excinfo.value.reason == reason
+    if reason == dp.GAIN_BELOW_PROTECTION_FLOOR:
+        evidence = excinfo.value.evidence
+        assert evidence["role"] == "tweeter"
+        assert (evidence["limit"], evidence["unit"]) == (SIGNIFICANT_GAIN_DB, "dB")
+        assert evidence["value"] > SIGNIFICANT_GAIN_DB
+        assert evidence["below_hz"] == pytest.approx(_LIMIT_HZ)
+        if bound_db is not None:
+            assert evidence["value"] == pytest.approx(bound_db, abs=0.01)
 
-    # Eight is legal, and two roles do not share the ceiling.
-    assert len(_gate(packet, _document(filters[:8], packet)).filters) == 8
+
+def test_whenever_the_door_accepts_the_chain_stays_under_the_limit():
+    """The bound really bounds: seeded random chains on the protected role, read on a dense grid."""
+    rng = np.random.default_rng(6462)
+    grid = np.geomspace(EVALUABLE_HZ_MIN, _LIMIT_HZ, 20000)
+
+    def corner() -> float:
+        return float(np.exp(rng.uniform(np.log(_FLOOR_HZ), np.log(20000.0))))
+
+    accepted = 0
+    for _ in range(300):
+        filters = [_shelf("Lowshelf", corner(), float(rng.uniform(-12.0, 1.0)))]
+        filters += [_boost(freq=corner(), q=float(np.exp(rng.uniform(np.log(0.1), np.log(50.0)))),
+                           gain=float(rng.uniform(-30.0, 8.0))) for _ in range(int(rng.integers(0, 5)))]
+        filters += [_shelf("Highshelf", corner(), float(rng.uniform(-6.0, 8.0)))]
+        try:
+            _judge_floor(filters)
+        except BlendPrescriptionRefused as exc:
+            assert exc.reason == dp.GAIN_BELOW_PROTECTION_FLOOR
+            continue
+        accepted += 1
+        plain = [{k: v for k, v in f.items() if k != "role"} for f in filters]
+        gain_db = 20.0 * np.log10(np.maximum(np.abs(np.asarray(chain_response(plain, grid))), 1e-300))
+        assert float(np.max(gain_db)) <= SIGNIFICANT_GAIN_DB + 1e-6
+    assert 50 < accepted < 300
+
+
+@pytest.mark.parametrize(("filters", "passbands", "floors", "reason"), [
+    # A band edge below the declared floor: the bell is below the floor, so the corner test answers first.
+    pytest.param([_boost(freq=1800.0, q=30.0, gain=20.0)], _BANDS, {"tweeter": 3000.0},
+                 dp.FILTER_OUTSIDE_PASSBAND, id="bell below the limit, band edge below the floor"),
+    pytest.param([_shelf("Lowshelf", _FLOOR_HZ, SIGNIFICANT_GAIN_DB)], _BANDS, _FIXTURE_FLOORS, None,
+                 id="bound exactly at the limit"),
+    pytest.param([_shelf("Lowshelf", _FLOOR_HZ, SIGNIFICANT_GAIN_DB + 1e-7)], _BANDS, _FIXTURE_FLOORS,
+                 dp.GAIN_BELOW_PROTECTION_FLOOR, id="bound just past the limit"),
+])
+def test_the_floor_bound_holds_for_any_band_and_at_its_edge(filters, passbands, floors, reason):
+    def judge() -> Any:
+        return read_driver_prescription(
+            _document(filters, {"packet_fingerprint": "fp"}), packet_fingerprint="fp", passbands_hz=passbands,
+            incumbent_filters=None, speaker_roles=SPEAKER_ROLES, protection_floors_hz=floors)
+    if reason is None:
+        assert judge().prescription_class == "boost"
+        return
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        judge()
+    assert excinfo.value.reason == reason
+
+
+def _stereo_profile(left: dict[str, Any], right: dict[str, Any], *, reverse: bool) -> dict[str, Any]:
+    """Two cabinets; each tweeter's declaration is the default band with ``left``/``right`` laid over it."""
+    def driver(side: str, role: str, **declared: Any) -> dict[str, Any]:
+        return {"role": role, "target_id": f"{side}:{role}", **declared}
+    drivers = [
+        driver(side, "woofer", measurement_band_hz=[40, 4000], hard_excitation_band_hz=[30, 5000],
+               required_protection_filters=[{"kind": "lowpass", "cutoff_hz": 3000,
+                                             "minimum_slope_db_per_octave": 24}])
+        for side in ("left", "right")
+    ] + [
+        driver(side, "tweeter", **{"measurement_band_hz": [1000, 20000], "hard_excitation_band_hz": [900, 22000],
+                                   "recommended_highpass_slope_db_per_octave": 24, **declared})
+        for side, declared in (("left", left), ("right", right))
+    ]
+    profile = design_draft_view(build_design_draft(
+        _active_topology("stereo", "active_2_way"), manual_settings={"drivers": drivers}))["driver_safety_profile"]
+    if reverse:
+        profile["targets"] = profile["targets"][::-1]
+    return profile
+
+
+def _floor(hz: float) -> dict[str, Any]:
+    return {"recommended_highpass_hz": hz}
+
+
+#: The right tweeter declares a floor and no band at all.
+_UNREADABLE_RIGHT = {"recommended_highpass_hz": 3000.0, "measurement_band_hz": None}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(("left", "right", "bell_hz", "band", "reason"), [
+    (_floor(3000.0), _floor(1600.0), 2900.0, (3000.0, 20000.0), dp.FILTER_OUTSIDE_PASSBAND),
+    (_floor(3000.0), _floor(1600.0), 2500.0, (3000.0, 20000.0), dp.FILTER_OUTSIDE_PASSBAND),
+    (_floor(3000.0), _floor(1600.0), 8000.0, (3000.0, 20000.0), None),
+    # A target with no readable band leaves its role with none: the no-band path answers.
+    (_floor(1600.0), _UNREADABLE_RIGHT, 2900.0, None, dp.PASSBAND_UNAVAILABLE),
+])
+def test_a_roles_band_is_the_band_all_its_targets_share(reverse, left, right, bell_hz, band, reason):
+    """ADR-0462: one chain drives every target of a role, so the band is their shared band."""
+    profile = _stereo_profile(left, right, reverse=reverse)
+    passbands = driver_passbands_from_safety_profile(profile)
+    assert passbands.get("tweeter") == band
+    agreeing = _stereo_profile(_floor(1600.0), _floor(1600.0), reverse=reverse)
+    assert driver_passbands_from_safety_profile(agreeing) == {"woofer": WOOFER_BAND, "tweeter": TWEETER_BAND}
+    narrower_top = _stereo_profile(_floor(1600.0), {**_floor(1600.0), "measurement_band_hz": [1000, 16000]},
+                                   reverse=reverse)
+    assert driver_passbands_from_safety_profile(narrower_top)["tweeter"] == (1600.0, 16000.0)
+    document = _document([_boost(freq=bell_hz, q=30.0, gain=20.0)], {"packet_fingerprint": "fp"})
+    args = dict(packet_fingerprint="fp", passbands_hz=passbands, incumbent_filters=None,
+                speaker_roles=SPEAKER_ROLES,
+                protection_floors_hz=dp.driver_protection_floors_from_safety_profile(profile))
+    if reason is None:
+        assert read_driver_prescription(document, **args).prescription_class == "boost"
+        return
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        read_driver_prescription(document, **args)
+    assert excinfo.value.reason == reason
+
+
+def test_a_role_with_no_declared_floor_keeps_the_corner_test_alone():
+    """A woofer's baffle-step low shelf lifts 20 Hz and is accepted: it declares no protective high-pass."""
+    assert "woofer" not in _FIXTURE_FLOORS
+    assert _judge_floor([_shelf("Lowshelf", 300.0, 3.0, role="woofer")]).prescription_class == "boost"
+
+
+def test_the_floor_bound_reads_the_floor_when_the_band_edge_is_below_it():
+    """ADR-0462: a bell between the band edge and the floor counts with its full gain, whatever the corner test does."""
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        dp._check_gain_below_floor((_boost(freq=1800.0, q=30.0, gain=20.0),), {"tweeter": 3000.0})
+    assert excinfo.value.reason == dp.GAIN_BELOW_PROTECTION_FLOOR
+
+
+@pytest.mark.parametrize("edge_hz", [2000.0, 2500.0, 3200.0, 5000.0])
+@pytest.mark.parametrize(("boost", "floors", "reason"), [
+    pytest.param((5000.0, 1.4, 6.0), {"tweeter": 2500.0}, None, id="gains only above floor/sqrt2: admitted"),
+    pytest.param((3000.0, 4.0, 6.0), {"tweeter": 2500.0}, None, id="centred below the edge: admitted, advised"),
+    pytest.param((5000.0, 0.7, 6.0), {"tweeter": 2500.0}, dp.GAIN_BELOW_PROTECTION_FLOOR,
+                 id="gains below floor/sqrt2: refused"),
+    pytest.param((5000.0, 0.7, 6.0), {}, None, id="no declared floor: no second test"),
+])
+def test_the_floor_bound_reads_the_declared_floor_whatever_the_band(edge_hz, boost, floors, reason):
+    """ADR-0473: the door, and the driver fit's judge for a boost centred in the band, measure from
+    floor ÷ 2^margin whatever the band's low edge (the fit's judge refuses a boost below the band)."""
+    freq, q, gain = boost
+    passbands = {**_BANDS, "tweeter": (edge_hz, 20000.0)}
+    if freq >= edge_hz:
+        verdicts: dict[str, list[dict[str, Any]]] = {}
+        door_judge("tweeter", passbands, floors, SPEAKER_ROLES, verdicts, {"band_hz": None, "leave_hz": []})(
+            (LinearizationFilter("Peaking", freq, q, gain),))
+        assert [one["code"] for one in verdicts["tweeter"]] == ([] if reason is None else [reason])
+
+    def judge() -> Any:
+        return read_driver_prescription(
+            _document([_boost(freq=freq, q=q, gain=gain)], {"packet_fingerprint": "fp"}), packet_fingerprint="fp",
+            passbands_hz=passbands, incumbent_filters=None, speaker_roles=SPEAKER_ROLES, protection_floors_hz=floors)
+    if reason is None:
+        codes = [one["code"] for one in judge().to_dict()["advisories"]]
+        assert codes == ([dp.BOOST_BELOW_PASSBAND] if freq < edge_hz else [])
+        return
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        judge()
+    assert excinfo.value.reason == reason
+    assert excinfo.value.evidence["below_hz"] == pytest.approx(2500.0 * 2.0 ** -STOPBAND_GAIN_MARGIN_OCTAVES)
+
+
+_BELOW_EDGE = {"recommended_highpass_hz": 1200.0, "measurement_band_hz": [1600, 20000]}
+_TWO_FLOORS = ({"recommended_highpass_hz": 1200.0, "measurement_band_hz": [2000, 20000]},
+               {"recommended_highpass_hz": 1400.0, "measurement_band_hz": [2000, 20000]})
+
+
+@pytest.mark.parametrize(("tweeters", "role", "freq", "verdict", "limit"), [
+    # A declared floor below the band's edge: refused below the floor, advised between floor and edge.
+    pytest.param((_BELOW_EDGE,), "tweeter", 1000.0, dp.FILTER_OUTSIDE_PASSBAND, 1200.0, id="below edge: under floor"),
+    pytest.param((_BELOW_EDGE,), "tweeter", 1199.9, dp.FILTER_OUTSIDE_PASSBAND, 1200.0,
+                 id="below edge: hair under floor"),
+    pytest.param((_BELOW_EDGE,), "tweeter", 1200.0, dp.BOOST_BELOW_PASSBAND, 1600.0, id="below edge: on the floor"),
+    pytest.param((_BELOW_EDGE,), "tweeter", 1599.9, dp.BOOST_BELOW_PASSBAND, 1600.0, id="below edge: hair under edge"),
+    pytest.param((_BELOW_EDGE,), "tweeter", 1600.0, None, None, id="below edge: on the edge"),
+    # The floor equal to the band's edge: no advisory zone.
+    pytest.param((_floor(1600.0),), "tweeter", 1599.9, dp.FILTER_OUTSIDE_PASSBAND, 1600.0, id="at edge: hair under"),
+    pytest.param((_floor(1600.0),), "tweeter", 1600.0, None, None, id="at edge: on it"),
+    # Two targets, two floors: the highest refuses.
+    pytest.param(_TWO_FLOORS, "tweeter", 1300.0, dp.FILTER_OUTSIDE_PASSBAND, 1400.0, id="two floors: between them"),
+    pytest.param(_TWO_FLOORS, "tweeter", 1400.0, dp.BOOST_BELOW_PASSBAND, 2000.0, id="two floors: on the higher"),
+    # No declared floor (the woofer): every boost below the edge is advised.
+    pytest.param((_floor(1600.0),), "woofer", 20.0, dp.BOOST_BELOW_PASSBAND, 40.0, id="no floor: far under edge"),
+    pytest.param((_floor(1600.0),), "woofer", 39.9, dp.BOOST_BELOW_PASSBAND, 40.0, id="no floor: hair under edge"),
+    pytest.param((_floor(1600.0),), "woofer", 40.0, None, None, id="no floor: on the edge"),
+    # No readable band: refused, floor or not.
+    pytest.param((_floor(1600.0), _UNREADABLE_RIGHT), "tweeter", 5000.0, dp.PASSBAND_UNAVAILABLE, None, id="no band"),
+])
+def test_a_boost_is_refused_below_the_floor_and_advised_below_the_band(tweeters, role, freq, verdict, limit):
+    """ADR-0472: below a declared protection floor a boost is refused; below the band's low edge, advised."""
+    profile = _stereo_profile(tweeters[0], tweeters[-1], reverse=False)
+    document = _document([_boost(role=role, freq=freq, q=8.0, gain=0.4)], {"packet_fingerprint": "fp"})
+
+    def judge() -> Any:
+        return read_driver_prescription(
+            document, packet_fingerprint="fp", passbands_hz=driver_passbands_from_safety_profile(profile),
+            incumbent_filters=None, speaker_roles=SPEAKER_ROLES,
+            protection_floors_hz=dp.driver_protection_floors_from_safety_profile(profile))
+    if verdict in (dp.FILTER_OUTSIDE_PASSBAND, dp.PASSBAND_UNAVAILABLE):
+        with pytest.raises(BlendPrescriptionRefused) as excinfo:
+            judge()
+        assert excinfo.value.reason == verdict
+        if limit is not None:
+            evidence = excinfo.value.evidence
+            assert (evidence["value"], evidence["limit"], evidence["unit"]) == (freq, limit, "Hz")
+        return
+    assert judge().to_dict()["advisories"] == ([] if verdict is None else [{
+        "code": verdict, "section": "driver", "at": {"role": role, "filter": 0, "freq_hz": freq},
+        "value": freq, "limit": limit, "unit": "Hz"}])
+
+
+def test_a_set_the_fit_engine_admits_passes_the_floor():
+    """The door judges boosts alone, as the engine does, on a lower edge (the declared floor) at or
+    below the engine's (the crossover's radiating edge), so an engine-admitted set is not refused."""
+    freqs = np.linspace(100.0, 22_000.0, 4096)
+    sections = (CrossoverSection(fc_hz=_FLOOR_HZ, order=4, highpass=True),)
+    db = crossover_response_db(freqs, sections) - 6.0 * np.exp(-0.5 * (np.log2(freqs / 2200.0) / 0.2) ** 2)
+
+    def response(repeats: tuple[DriverResponse, ...] = ()) -> DriverResponse:
+        return DriverResponse(role="tweeter", freqs_hz=freqs, magnitude_db=db,
+                              complex_tf=(10.0 ** (db / 20.0)).astype(complex), gating={}, snr=None,
+                              validity_floor_hz=140.0, repeat_responses=repeats)
+
+    resp = response((response(), response()))
+    envelope = compose_envelope("tweeter", resp, excited_band_hz=(900.0, 20000.0), mic_tier="reference",
+                                driver_class="unknown")
+    fit = fit_driver_linearization(resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
+                                   radiating_band_hz=radiating_band_hz(sections),
+                                   target=branch_target(sections, envelope.freqs_hz))
+    filters = [{"role": "tweeter", **f.to_dict()} for f in fit.filters]
+    assert [f for f in filters if f["gain"] > 0.0], "the fixture must boost near the floor"
+    assert radiating_band_hz(sections)[0] >= _FLOOR_HZ
+    assert _gain_at_limit_db([f for f in filters if f["gain"] > 0.0]) == pytest.approx(0.200, abs=0.01)
+    assert _judge_floor(filters).prescription_class == "boost"
 
 
 def test_a_composed_cut_past_the_retired_ceiling_is_admitted(packet, tmp_path):
@@ -1118,39 +1170,21 @@ def test_optional_evidence_echo_and_author_are_disclosed(packet, filters, pin, e
     assert {"driver_prescription_packet_mismatch", "driver_prescription_provenance_missing"}.isdisjoint(dp.DRIVER_PRESCRIPTION_REFUSAL_REASONS)
 
 
-
-@pytest.mark.parametrize(("filters", "reason"), [
-    ([], None),
-    ([_cut(role="aux")], dp.ROLE_UNKNOWN),
-])
-def test_only_an_empty_chain_may_pin_a_role_the_speaker_has(
-    packet, filters, reason,
-):
+@pytest.mark.parametrize("filters", [[], [_cut(role="aux")]])
+def test_a_speaker_role_with_no_declared_band_may_be_cut_and_pinned(packet, filters):
+    """A cut is free of the band (ADR-0367); only a boost needs one."""
     document = _document(filters, packet, pinned_trim_db={"aux": -3.0})
     roles = (*SPEAKER_ROLES, "aux")
-    if reason:
-        with pytest.raises(BlendPrescriptionRefused) as excinfo:
-            _gate(packet, document, roles=roles)
-        assert excinfo.value.reason == reason
-    else:
-        assert dict(_gate(packet, document, roles=roles).pinned_trim_db) == {"aux": -3.0}
-
-
-
+    assert dict(_gate(packet, document, roles=roles).pinned_trim_db) == {"aux": -3.0}
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        _gate(packet, _document([_boost(role="aux")], packet), roles=roles)
+    assert excinfo.value.reason == dp.PASSBAND_UNAVAILABLE
 
 
 @pytest.mark.parametrize("over_by", [1, 800])
 def test_a_long_rationale_is_truncated_and_disclosed_never_refused(packet, over_by):
     """THE prose demotion: the words are banked to the ceiling, and the receipt
     says how many were dropped.
-
-    Nothing reads the text — no branch here or downstream — so a refusal cost a
-    prescriber its whole round to re-author prose no gate consults, which is
-    ``docs/measurement-loop-doctrine.md`` §5's nanny shape. Truncating rather
-    than raising the ceiling is what keeps
-    ``DRIVER_PRESCRIPTION_MAX_BYTES``'s measured largest-honest-document
-    derivation (and its five-times margin) true unchanged — the banked document
-    is exactly as big as it always was.
     """
     text = "z" * (dp.RATIONALE_MAX_CHARS + over_by)
 
@@ -1193,13 +1227,7 @@ def test_a_long_rationale_is_truncated_and_disclosed_never_refused(packet, over_
     [dict(_cut(), extra=1)],
 ])
 def test_the_gate_refuses_every_malformed_filter(packet, filters):
-    """The emitter's own filter set, role required, no coercion, no unknown field.
-
-    A type outside ``camilla_yaml.LINEARIZATION_BIQUAD_TYPES`` is refused
-    because the graph cannot be built out of it — the one bound on the filter
-    vocabulary that survived the 2026-08-23 ruling, since it names a real
-    failure at emission rather than a prediction about the outcome.
-    """
+    """The emitter's own filter set, role required, no coercion, no unknown field."""
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
         _gate(packet, _document(filters, packet))
 
@@ -1215,16 +1243,7 @@ def test_the_gate_refuses_every_malformed_filter(packet, filters):
 def test_a_type_outside_the_emitters_set_is_refused_by_the_vocabulary_bound(
     packet, biquad_type,
 ):
-    """The vocabulary bound, pinned by the sentence only IT writes.
-
-    The reason alone does not discriminate: ``_check_shelf_placement`` refuses
-    an unknown type too, because ``linearization_slot`` calls anything that is
-    not a leading shelf a "peak" slot. A tree with the vocabulary bound deleted
-    therefore still refuses every case here — with the shelf sentence. Asserting
-    the DETAIL is what makes this test die when the bound goes, which a
-    mutation run confirmed it did not do before (a half-guarded site reading as
-    covered).
-    """
+    """The vocabulary bound, pinned by the sentence only IT writes."""
     document = _document(
         [{"role": "tweeter", "biquad_type": biquad_type, "freq": 5000.0,
           "q": 2.0, "gain": -3.0}],
@@ -1248,12 +1267,7 @@ def test_a_type_outside_the_emitters_set_is_refused_by_the_vocabulary_bound(
     {"prescriber": {"model": "m", "operator": "o", "shell": "rm -rf /"}},
 ])
 def test_a_prescription_may_not_reach_past_numbers_into_a_fixed_shape(packet, payload):
-    """The blocklist is the family's one set, walked by the family's one walk.
-
-    ``role_attenuations_db`` stays prohibited even though this class may now PIN
-    a level: the pin has its own field with its own bound, and the solver's
-    output map is not a thing a document writes into.
-    """
+    """The blocklist is the family's one set, walked by the family's one walk."""
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
         _gate(packet, _document([_cut()], packet, **payload))
 
@@ -1295,6 +1309,7 @@ def test_an_absent_pin_is_the_ordinary_round_and_names_nothing(packet):
     # Positive is the hearing-relevant one: the emitted graph refuses a positive
     # per-driver Gain, and a pin is not a way past it.
     {"tweeter": 0.5},
+    {"tweeter": 0.01},
     {"tweeter": DRIVER_TRIM_MIN_DB - 0.001},
     # A role this document prescribes nothing for. A pin travels with the chain
     # it protects; on its own it is the bare level command the blocklist refuses.
@@ -1315,12 +1330,7 @@ def test_the_pin_is_judged_once_and_refuses_under_one_name(packet, pin, filters)
 
 @pytest.mark.parametrize("db", [0.0, -0.0, DRIVER_TRIM_MIN_DB, -12.25])
 def test_the_pin_s_range_is_the_solver_s_own_and_its_edges_are_inclusive(packet, db):
-    """One bound, consumed rather than restated.
-
-    ``MeasuredCrossoverCandidate`` re-proves this same range on every candidate,
-    so a value this door admits is one the candidate can carry — which is what
-    keeps a pin inside the clamp rather than a way around it.
-    """
+    """One bound, consumed rather than restated."""
     prescription = _gate(
         packet, _document([_cut()], packet, pinned_trim_db={"tweeter": db})
     )
@@ -1329,13 +1339,7 @@ def test_the_pin_s_range_is_the_solver_s_own_and_its_edges_are_inclusive(packet,
 
 
 def test_the_pin_is_accepted_by_exactly_one_prescription_door():
-    """The scoping mechanism is that ONE door's allowlist names it.
-
-    Every prescription class in this package gates its request on a
-    ``_PRESCRIPTION_FIELDS`` allowlist, so a second door growing the same key —
-    and with it a second judgment of one number — fails here rather than at the
-    round that discovers the two disagree.
-    """
+    """The scoping mechanism is that ONE door's allowlist names it."""
     import importlib
     import pkgutil
 
@@ -1366,692 +1370,72 @@ def test_the_contract_advertises_the_pin_as_an_optional_top_level_field():
 
 
 # --------------------------------------------------------------------------- #
-# the pre-registration — declared, banked, echoed, and read by no gate
+# the declared tilt, and the fields the receipt no longer carries
 # --------------------------------------------------------------------------- #
 
 
-def test_a_pre_registered_expectation_is_carried_and_banked(
-    packet,
-):
-    document = _document(
-        [_cut()], packet, expected_delta_db=-0.75, declared_tilt_db_per_octave=-0.8,
-    )
+@pytest.mark.parametrize("edge", [None, 0.0, -0.8])
+def test_a_declared_tilt_is_carried_onto_the_receipt(packet, edge):
+    over = {} if edge is None else {"declared_tilt_db_per_octave": edge}
 
-    prescription = _gate(packet, document)
-    plain = _gate(packet, _document([_cut()], packet))
+    prescription = _gate(packet, _document([_cut()], packet, **over))
 
-    assert prescription.expected_delta_db == -0.75
-    assert prescription.declared_tilt_db_per_octave == -0.8
-    banked = prescription.to_dict()
-    assert banked["expected_delta_db"] == -0.75
-    assert banked["declared_tilt_db_per_octave"] == -0.8
-    stamp = driver_prescription_to_candidate_fields(prescription, fitted=None)
-    stamp = stamp[LINEARIZATION_CANDIDATE_FIELD]["tweeter"]["prescribed_by"]
-    assert stamp["expected_delta_db"] == -0.75
-    assert stamp["declared_tilt_db_per_octave"] == -0.8
-    # It grades nothing: every judged field reads the same either way.
-    assert (prescription.prescription_class, prescription.filters) == (
-        plain.prescription_class, plain.filters
-    )
-    assert prescription.composed_boost_db == plain.composed_boost_db
-    assert prescription.unvouched_filters == plain.unvouched_filters
+    assert prescription.declared_tilt_db_per_octave == edge
+    assert prescription.to_dict()["declared_tilt_db_per_octave"] == edge
 
 
-@pytest.mark.parametrize("field, value", [
-    ("expected_delta_db", "-0.75"),
-    ("expected_delta_db", True),
-    ("expected_delta_db", float("nan")),
-    ("expected_delta_db", dp.EXPECTED_DELTA_BOUND_DB + 0.01),
-    ("expected_delta_db", -dp.EXPECTED_DELTA_BOUND_DB - 0.01),
-    ("declared_tilt_db_per_octave", {"per_octave": -0.8}),
-    ("declared_tilt_db_per_octave", dp.DECLARED_TILT_BOUND_DB_PER_OCTAVE + 0.01),
-    ("declared_tilt_db_per_octave", -dp.DECLARED_TILT_BOUND_DB_PER_OCTAVE - 0.01),
+@pytest.mark.parametrize("value", [
+    {"per_octave": -0.8},
+    dp.DECLARED_TILT_BOUND_DB_PER_OCTAVE + 0.01,
+    -dp.DECLARED_TILT_BOUND_DB_PER_OCTAVE - 0.01,
 ])
-def test_a_malformed_pre_registration_is_refused_by_name(packet, field, value):
-    """Refused rather than dropped, and in this door's own vocabulary: a
-    declaration that vanished on a typo reads on the next receipt as a round
-    nobody predicted. The bounds are unit checks — a percentage or a frequency
-    in the slot — not a bar on how much a prescriber may hope for."""
+def test_a_malformed_declared_tilt_is_refused_by_name(packet, value):
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut()], packet, **{field: value}))
+        _gate(packet, _document([_cut()], packet, declared_tilt_db_per_octave=value))
 
     assert excinfo.value.reason == dp.DRIVER_EXPECTATION_MALFORMED
     assert dp.DRIVER_EXPECTATION_MALFORMED in DRIVER_PRESCRIPTION_REFUSAL_REASONS
 
 
-@pytest.mark.parametrize("edge", [None, 0.0])
-def test_a_document_that_declares_nothing_pre_registers_nothing(packet, edge):
-    """Absent is ABSENT, and an explicit zero is a real prediction. A ``None``
-    substituted for a missing key would bank "predicted no change" for every
-    round nobody thought about, and the candidate stamp carries no key at all
-    rather than a null."""
-    over = {} if edge is None else {
-        "expected_delta_db": 0.0, "declared_tilt_db_per_octave": 0.0,
-    }
+@pytest.mark.parametrize("field", ["expected_delta_db", "unvouched_filters", "subaudible_filters"])
+def test_a_retired_field_is_refused_as_unknown(packet, field):
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        _gate(packet, _document([_cut()], packet, **{field: 0}))
 
-    prescription = _gate(packet, _document([_cut()], packet, **over))
-
-    assert prescription.expected_delta_db == edge
-    assert prescription.declared_tilt_db_per_octave == edge
-    stamp = driver_prescription_to_candidate_fields(prescription, fitted=None)
-    stamp = stamp[LINEARIZATION_CANDIDATE_FIELD]["tweeter"]["prescribed_by"]
-    assert ("expected_delta_db" in stamp) is (edge is not None)
+    assert excinfo.value.reason == dp.DRIVER_PRESCRIPTION_MALFORMED
+    assert field not in dp.driver_prescription_response_format()["optional_top_level"]
 
 
-def test_the_contract_advertises_the_pre_registration_as_optional(packet):
-    fmt = dp.driver_prescription_response_format()
-
-    assert {"expected_delta_db", "declared_tilt_db_per_octave"} <= set(
-        fmt["optional_top_level"]
-    )
-    assert dp.DRIVER_EXPECTATION_MALFORMED in fmt["refusal_reasons"]
-
-
-# --------------------------------------------------------------------------- #
-# the classification bar — stage P3 rule 1, and the mutation that proves it
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize("classification", [
-    INTERFERENCE_BARRED, ROOM, DEFECT_BOOSTABLE, UNRESOLVED, "something-new",
-])
-def test_only_a_defect_cuttable_verdict_vouches_for_a_cut(tmp_path, classification):
-    """Every other verdict leaves the cut UNVOUCHED — disclosed, not refused.
-
-    A cancellation is lowered along with the direct sound; a room arrival is not
-    the speaker's to correct; a minimum-phase DIP would be deepened by a cut,
-    not filled. Every one of those is a prediction about the OUTCOME, and the
-    owner's 2026-08-23 ruling gives a prediction no power to refuse: the
-    document is admitted with the count on it, and the round measures.
-    """
-    packet = _speaker(tmp_path, classification=_classification([
-        _verdict(TWEETER_FEATURE_HZ, classification),
-    ]))
-
-    prescription = _gate(packet, _document([_cut()], packet))
-
-    assert prescription.unvouched_filters == 1
-    assert prescription.classification_basis == ()
-    assert prescription.to_dict()["unvouched_filters"] == 1
-
-
-def test_an_unclassified_frequency_is_unvouched_and_still_admitted(tmp_path):
-    """Nothing banked at 5 kHz: the filter is counted, not refused.
-
-    It used to be `driver_feature_not_classified`, an instruction to go and run
-    the classifier. Classifying is still the better move and the contract still
-    says so — what changed is that it is no longer a precondition, because
-    "we have not measured this feature yet" names no component-damage
-    mechanism.
-    """
-    packet = _speaker(tmp_path, classification=_classification([
-        _verdict(WOOFER_FEATURE_HZ),
-    ]))
-
-    prescription = _gate(packet, _document([_cut()], packet))
-
-    assert prescription.unvouched_filters == 1
-    assert prescription.classification_basis == ()
-
-
-def test_a_packet_with_no_banked_classification_vouches_for_nothing(tmp_path):
-    """No classification at all reads as "all of them", not as "nobody knows".
-
-    ``None`` is what a durable read-back reports, and the two are different
-    facts a receipt may not spell the same way.
-    """
-    packet = _speaker(tmp_path, classification=False)
-
-    prescription = _gate(packet, _document([_cut(), _cut(freq=6000.0)], packet))
-
-    assert prescription.unvouched_filters == 2
-    assert prescription.classification_basis == ()
-
-
-def test_a_prescription_that_cuts_nothing_needs_no_classification(tmp_path):
-    """Ordering, not leniency: the bar's whole content is per-filter.
-
-    Refusing an empty document for want of a classification would report a
-    missing-evidence problem to an author who did not ask to correct anything.
-    It names no role, so it contributes no per-branch field and changes nothing.
-    """
+def test_an_empty_document_clears_every_chain(tmp_path):
     packet = _speaker(tmp_path, classification=False)
 
     accepted = _gate(packet, _document([], packet))
 
     assert accepted.filters == ()
-    assert accepted.classification_basis == ()
     assert driver_prescription_to_candidate_fields(accepted, fitted=None) == {
         LINEARIZATION_CANDIDATE_FIELD: {}
     }
 
 
-@pytest.mark.parametrize("octaves", [0.0, 0.16, -0.16, 0.17, -0.17, 0.5])
-def test_a_filter_may_not_borrow_a_distant_features_verdict(tmp_path, octaves):
-    """The match radius is the resolution the verdict was located at.
-
-    Inside it the verdict decides; outside it nothing was classified there.
-
-    **It is NOT what keeps a filter off its neighbour's verdict**, and the first
-    version of this docstring said it was — on the strength of three of the
-    2026-08-19 record's nine features and its two widest gaps. All eight gaps
-    are 0.439 / 0.549 / 1.012 / **0.143** / 0.236 / 0.211 / 0.450 / **0.157**
-    octaves, and the two in bold are narrower than this tolerance. Both are
-    peak/dip pairs. Borrowing is prevented by the NEAREST-verdict rule instead,
-    which needs no minimum separation at all; this radius only bounds how far a
-    filter may sit from the feature it is judged against.
-    """
-    packet = _speaker(tmp_path, classification=_classification([
-        _verdict(TWEETER_FEATURE_HZ),
-    ]))
-    freq = TWEETER_FEATURE_HZ * (2.0 ** octaves)
-    document = _document([_cut(freq=freq)], packet)
-
-    prescription = _gate(packet, document)
-
-    assert prescription.filters[0]["freq"] == pytest.approx(freq)
-    inside = abs(octaves) <= VERDICT_MATCH_TOLERANCE_OCTAVES
-    assert prescription.unvouched_filters == (0 if inside else 1)
-    assert bool(prescription.classification_basis) is inside
-
-
-def test_the_classification_disclosure_is_measured_not_asserted(
-    packet, tmp_path, monkeypatch
-):
-    """The mutation: blind the disclosure and the count stops telling the truth.
-
-    A number a caller could have hardcoded discloses nothing. The control is
-    that the SAME document reads differently against two records — barred at
-    5 kHz, cuttable at 5 kHz — so the count is being computed from the evidence
-    rather than from the document's own shape.
-    """
-    barred = _speaker(tmp_path / "barred", classification=_classification([
-        _verdict(TWEETER_FEATURE_HZ, INTERFERENCE_BARRED),
-    ]))
-    vouching = _speaker(tmp_path / "vouching", classification=_classification([
-        _verdict(TWEETER_FEATURE_HZ),
-    ]))
-
-    assert _gate(barred, _document([_cut()], barred)).unvouched_filters == 1
-    assert _gate(
-        vouching, _document([_cut()], vouching)
-    ).unvouched_filters == 0
-
-    # The pre-fix shape lives here as the mutation, so a reviewer can see the
-    # refusal that used to stand: re-add it and the barred document dies.
-    real = dp._check_classification
-
-    def refusing(filters, verdicts):
-        basis, unvouched = real(filters, verdicts)
-        if unvouched:
-            raise BlendPrescriptionRefused(
-                "driver_feature_not_cuttable", "the pre-2026-08-23 bar",
-            )
-        return basis, unvouched
-
-    monkeypatch.setattr(dp, "_check_classification", refusing)
-    with pytest.raises(BlendPrescriptionRefused):
-        _gate(barred, _document([_cut()], barred))
-
-
-def test_a_defect_verdict_is_necessary_and_the_contract_says_not_sufficient():
-    """Run-log §9.2, carried into the document a prescriber reads.
-
-    Every EQ candidate played on 2026-08-19 measured worse. A contract that offered
-    the verdict as a recommendation would be inviting the mistake the campaign
-    had already made.
-    """
-    bar = driver_prescription_response_format()["classification_bar"]
-
-    assert "does not say EQ will help" in bar["necessary_not_sufficient"]
-
-
-def test_the_contract_names_the_row_list_a_bar_actually_reads():
-    """"the classification block reports…" stopped being unambiguous.
-
-    The block carries two row lists since the packet widened, and BOTH report a
-    ``measured_q`` — so an instruction that named only the block left a model to
-    guess which one a bar reads. It reads ``verdicts[]``, never the ``lab_rows[]``
-    working beside it, and both instruction points say so by name.
-    """
-    contract = driver_prescription_response_format()
-
-    reads = contract["classification_bar"]["it_discloses_and_never_refuses"]
-    assert "verdicts[]" in contract["bounds"]["match_a_cut_to_its_feature"]
-    assert "verdicts[]" in reads
-    assert "lab_rows[]" in reads
-    # …and it says, in the block a prescriber reads, that it is evidence rather
-    # than a gate — the fact the whole 2026-08-23 ruling turns on.
-    assert "Nothing about it refuses" in reads
-    assert "unvouched_filters" in reads
-
-
-def test_the_nearest_verdict_decides_and_a_further_cuttable_one_cannot_vouch():
-    """Two features inside the radius: the CLOSEST claim owns the frequency.
-
-    **This test asserted the opposite shape when it was written**, and pinning
-    that shape is what let the bug ship: a cuttable verdict standing further
-    away used to vouch while the nearer, barred one only wrote the refusal
-    message it never got to raise. On the real record that made three of the
-    four minimum-phase dips cuttable — see the regression below.
-
-    The reader still returns both values, because a refusal has to tell "nothing
-    was classified here" from "the thing here is barred". What changed is which
-    one decides.
-    """
-    verdicts = read_feature_verdicts([
-        _verdict(5000.0, INTERFERENCE_BARRED),
-        _verdict(5200.0, DEFECT_CUTTABLE),
-    ])
-
-    vouching, nearest = defect_cuttable_at(verdicts, 5050.0)
-
-    assert nearest.classification == INTERFERENCE_BARRED
-    assert vouching is None
-
-    # And aiming at the cuttable one instead is how a prescriber gets it.
-    vouching, nearest = defect_cuttable_at(verdicts, 5190.0)
-    assert nearest.classification == DEFECT_CUTTABLE
-    assert vouching is nearest
-
-
-def test_an_equidistant_tie_falls_closed():
-    """Pathological rather than impossible, and it must not depend on row order.
-
-    A rule whose answer came from the artifact's ordering would be a rule the
-    record could silently change. The non-cuttable verdict wins either way.
-    """
-    # Powers of two, so "equidistant" is exact in binary rather than nearly so:
-    # log2(2000/1000) and log2(4000/2000) are both exactly 1.0.
-    rows = [_verdict(1000.0, DEFECT_CUTTABLE), _verdict(4000.0, DEFECT_BOOSTABLE)]
-
-    for ordered in (rows, list(reversed(rows))):
-        vouching, nearest = defect_cuttable_at(
-            read_feature_verdicts(ordered), 2000.0, tolerance_octaves=1.0
-        )
-        assert vouching is None
-        assert nearest.classification == DEFECT_BOOSTABLE
-
-
-#: The 2026-08-19 banked record — nine classified features, four of them
-#: minimum-phase DIPS, and not one of them carrying a depth. Reproduced as a
-#: literal rather than read from ``captures/`` (gitignored: a suite that needed
-#: it would run on one laptop).
-#:
-#: **Every column a BAR reads is here, and that completeness is the point.** An
-#: earlier version of this fixture silently dropped one while its comment still
-#: said "verbatim", and the omission was not inert: a re-derivation run against
-#: it reported the wrong refusal for 1037 Hz, confidently. Columns the reader
-#: ignores may be dropped; a column a bar reads may not. The dropped column then
-#: was ``vertical_blind``, which no longer exists — the register stopped
-#: carrying it when the boost door opened (2026-08-21) — so the record is now
-#: complete in four columns rather than five, and the lesson outlives the field.
-_BANKED_RECORD = (
-    # hz, classification, confidence, measured_q
-    (1037.0, DEFECT_BOOSTABLE, "medium", 6.596),
-    (1406.0, DEFECT_CUTTABLE, "medium", 5.132),
-    (2057.0, DEFECT_CUTTABLE, "medium", 3.949),
-    (4149.0, DEFECT_CUTTABLE, "medium", 12.066),
-    (4582.0, DEFECT_BOOSTABLE, "high", 12.066),
-    (5396.0, DEFECT_CUTTABLE, "high", 12.066),
-    (6245.0, DEFECT_BOOSTABLE, "high", 10.401),
-    (8530.0, DEFECT_BOOSTABLE, "high", 18.397),
-    (9509.0, DEFECT_CUTTABLE, "high", 18.397),
-)
-
-
-def _banked_rows(**over: Any) -> list[dict[str, Any]]:
-    """The real record's nine rows, every column the gate reads included."""
-    return [
-        _verdict(hz, cls, confidence=conf, measured_q=q, **over)
-        for hz, cls, conf, q in _BANKED_RECORD
-    ]
-
-
-def _banked_verdicts():
-    return read_feature_verdicts(_banked_rows())
-
-
-def test_two_real_gaps_sit_inside_the_match_tolerance_and_both_are_peak_dip():
-    """The fixture's own control: the hazard this rule exists for is present.
-
-    A regression suite whose record no longer contained a sub-tolerance peak/dip
-    pair would pass for the wrong reason — every row would be decided by its own
-    verdict because nothing else was near enough to borrow. Naming the two gaps
-    keeps the test honest about what it is exercising.
-    """
-    hz = [row[0] for row in _BANKED_RECORD]
-    gaps = [math.log2(b / a) for a, b in zip(hz, hz[1:], strict=False)]
-    inside = [
-        (hz[i], hz[i + 1]) for i, gap in enumerate(gaps)
-        if gap <= VERDICT_MATCH_TOLERANCE_OCTAVES
-    ]
-
-    assert [round(g, 3) for g in gaps] == [
-        0.439, 0.549, 1.012, 0.143, 0.236, 0.211, 0.45, 0.157
-    ]
-    assert inside == [(4149.0, 4582.0), (8530.0, 9509.0)]
-    for lower, upper in inside:
-        pair = {
-            dict(zip(("hz", "cls"), row[:2], strict=False))["cls"]
-            for row in _BANKED_RECORD if row[0] in (lower, upper)
-        }
-        assert pair == {DEFECT_CUTTABLE, DEFECT_BOOSTABLE}
-
-
-@pytest.mark.parametrize(("freq_hz", "role", "accepted"), [
-    # The four dips. Not one of them is vouched, and 4582 / 8530 are the two
-    # the old any-cuttable-vouches rule VOUCHED for by borrowing 4149 / 9509.
-    (1037.0, "woofer", False),
-    (4582.0, "tweeter", False),
-    (6245.0, "tweeter", False),
-    (8530.0, "tweeter", False),
-    # The peaks, including both halves of the two sub-tolerance pairs.
-    (4149.0, "tweeter", True),
-    (5396.0, "tweeter", True),
-    (9509.0, "tweeter", True),
-])
-def test_the_banked_record_vouches_for_every_peak_and_no_dip(
-    tmp_path, freq_hz, role, accepted
-):
-    """The regression, on the real record, at the frequencies that mattered.
-
-    The nearest-verdict rule is what stops a neighbouring peak vouching for a
-    cut sitting on a dip — 4582 and 8530 are the two the old any-cuttable rule
-    accepted by borrowing 4149 / 9509. Every one of these documents is now
-    ADMITTED; what the rule decides is the count on it, and that is still the
-    number an operator reads before staging.
-    """
-    packet = _speaker(tmp_path, classification=_classification(_banked_rows()))
-    # The role is whichever driver's declared band holds the frequency — 1037 Hz
-    # is under the tweeter's 1.6 kHz protective floor, so it is the woofer's.
-    document = _document([_cut(role=role, freq=freq_hz)], packet)
-
-    prescription = _gate(packet, document)
-
-    assert prescription.filters[0]["freq"] == freq_hz
-    assert prescription.unvouched_filters == (0 if accepted else 1)
-    if accepted:
-        # The basis quotes the feature the filter is ON, never the neighbour.
-        assert prescription.classification_basis[0].verdict.freq_hz == freq_hz
-    else:
-        assert prescription.classification_basis == ()
-
-
-def test_the_old_any_cuttable_rule_would_have_accepted_the_dips():
-    """The mutation, spelled out: restore the old rule and the probe stops biting.
-
-    Written as a re-implementation rather than a monkeypatch because the defect
-    was a CHOICE of which verdict decides, not a missing guard — there is
-    nothing to delete, so "does the test still pass with the check removed" has
-    no meaning here. This reproduces the shipped-then-fixed rule exactly and
-    shows it disagreeing with the current one on the two frequencies the review
-    found.
-    """
-    verdicts = _banked_verdicts()
-
-    def any_cuttable_vouches(freq_hz):  # the pre-fix rule, verbatim in effect
-        best = None
-        best_distance = math.inf
-        for verdict in verdicts:
-            distance = abs(math.log2(verdict.freq_hz / freq_hz))
-            if distance > VERDICT_MATCH_TOLERANCE_OCTAVES:
-                continue
-            if verdict.is_defect_cuttable and distance < best_distance:
-                best, best_distance = verdict, distance
-        return best
-
-    for dip_hz, borrowed_peak_hz in ((4582.0, 4149.0), (8530.0, 9509.0)):
-        stale = any_cuttable_vouches(dip_hz)
-        assert stale is not None, "the old rule must accept, or this proves nothing"
-        assert stale.freq_hz == borrowed_peak_hz
-        assert defect_cuttable_at(verdicts, dip_hz)[0] is None
-
-    # The control: the two rules still agree everywhere the record is not a trap.
-    for peak_hz in (5396.0, 1406.0, 2057.0):
-        assert any_cuttable_vouches(peak_hz) is defect_cuttable_at(verdicts, peak_hz)[0]
-
-
-def test_the_response_format_tells_a_prescriber_the_sign_rule_exists():
-    """A bar a prescriber cannot read is a bar it will keep walking into.
-
-    The contract has to say four things: which verdict admits a cut, which
-    admits a boost, what each wrong-sign filter does to its feature, and that
-    the nearest verdict decides — otherwise a model that correctly identifies a
-    minimum-phase defect still cannot tell which half of the pair it may aim at.
-    """
-    bar = driver_prescription_response_format()["classification_bar"]
-    rule = bar["the_sign_must_match_the_feature"]
-
-    assert DEFECT_CUTTABLE in rule
-    assert DEFECT_BOOSTABLE in rule
-    assert "deepens it" in rule
-    assert "grows it" in rule
-    assert "NEAREST" in rule
-
-
 # --------------------------------------------------------------------------- #
-# the boost class — every admission rule, each with the mutation that flips it
+# the boost class
 # --------------------------------------------------------------------------- #
 
 
-def test_a_boost_is_admitted_against_a_banked_boostable_dip(tmp_path):
-    """The happy path, and the receipt records what admitted it.
-
-    A boost is the one filter this seam carries that spends the household's
-    maximum SPL, so the accepted record has to name the verdict, the evaluated
-    composed boost, and the ceiling it was measured against — the three numbers
-    a reader six weeks later needs to re-derive the decision.
-    """
+def test_a_boost_is_admitted_and_its_composed_boost_is_on_the_receipt(tmp_path):
     packet = _speaker(tmp_path, classification=_boostable())
 
     prescription = _gate(packet, _document([_boost()], packet))
 
     assert prescription.prescription_class == "boost"
     assert prescription.filters[0]["gain"] == 3.0
-    basis = prescription.classification_basis[0]
-    assert basis.verdict.classification == DEFECT_BOOSTABLE
-    assert basis.verdict.freq_hz == TWEETER_DIP_HZ
-    assert basis.verdict.depth_db == TWEETER_DIP_DEPTH_DB
     # The gate's own evaluation of the cascade, banked rather than recomputed.
     assert prescription.composed_boost_db == pytest.approx(3.0, abs=0.01)
     record = prescription.to_dict()
     assert record["composed_boost_db"] == prescription.composed_boost_db
 
 
-def test_a_document_may_carry_a_cut_and_a_boost_and_each_pays_its_own_bar(tmp_path):
-    """The class names what a document CAN do; each filter is judged by its sign.
-
-    A prescriber that found a peak and a dip on the same driver should not have
-    to split them across two rounds, and neither filter may borrow the other's
-    verdict to clear its own bar.
-    """
-    packet = _speaker(tmp_path, classification=_boostable())
-
-    prescription = _gate(
-        packet, _document([_cut(), _boost()], packet)
-    )
-
-    assert prescription.prescription_class == "boost"
-    assert [b.verdict.classification for b in prescription.classification_basis] == [
-        DEFECT_CUTTABLE, DEFECT_BOOSTABLE,
-    ]
-
-
-# --- the classification bar, boost half ------------------------------------- #
-
-
-def test_a_boost_aimed_at_a_peak_is_unvouched_by_the_peaks_own_verdict(tmp_path):
-    """9509 Hz on the real record is a cuttable PEAK. Boosting one grows it.
-
-    Which is a prediction about the outcome, so since 2026-08-23 it is counted
-    rather than refused: the boost still pays every CAP, and the round measures
-    whether growing the peak is what happened.
-    """
-    packet = _speaker(tmp_path, classification=_classification(_banked_rows(depth_db=6.0)))
-
-    prescription = _gate(packet, _document([_boost(freq=9509.0)], packet))
-
-    assert prescription.unvouched_filters == 1
-    assert prescription.classification_basis == ()
-    assert prescription.prescription_class == "boost"
-
-
-def test_a_boost_may_not_borrow_a_neighbouring_dips_verdict(tmp_path):
-    """The mirror of the cut class's borrowed-neighbour bug, on the real record.
-
-    4149 Hz is a cuttable PEAK with the 4582 Hz boostable DIP 0.143 octaves
-    away — inside the match tolerance. A rule that let any boostable verdict in
-    radius vouch would REPORT a boost sitting squarely on the peak as backed by
-    evidence, which is the precise claim ``defect_boostable_at``'s
-    nearest-decides rule exists to prevent. Same shape at 9509 (peak) beside
-    8530 (dip). The document is admitted either way; what borrowing would
-    corrupt is the number an operator reads.
-    """
-    packet = _speaker(tmp_path, classification=_classification(_banked_rows(depth_db=6.0)))
-
-    for peak_hz, borrowable_dip_hz in ((4149.0, 4582.0), (9509.0, 8530.0)):
-        gap = abs(math.log2(borrowable_dip_hz / peak_hz))
-        assert gap < VERDICT_MATCH_TOLERANCE_OCTAVES, "or this proves nothing"
-        prescription = _gate(packet, _document([_boost(freq=peak_hz)], packet))
-        assert prescription.unvouched_filters == 1
-        assert prescription.classification_basis == ()
-
-
-def test_a_boost_at_an_unclassified_frequency_is_unvouched_and_admitted(tmp_path):
-    """12 kHz is past every banked feature: counted, not refused.
-
-    The spend is what still binds — this boost pays the per-filter and composed
-    caps exactly as a vouched one does.
-    """
-    packet = _speaker(tmp_path, classification=_boostable())
-
-    prescription = _gate(packet, _document([_boost(freq=12000.0)], packet))
-
-    assert prescription.unvouched_filters == 1
-    assert prescription.composed_boost_db == pytest.approx(3.0, abs=0.01)
-
-
-def test_a_boost_is_admitted_on_the_horizontal_records_own_evidence(tmp_path):
-    """The open boost door. Owner ruling, 2026-08-21.
-
-    1037 Hz's real row, from a turntable walk — the capture geometry that used
-    to refuse every boost by name (``driver_boost_vertically_blind``). No
-    horizontal capture can vouch that a boost generalises off its plane, and
-    that is a QUALITY risk: reversible, and measured by the round that follows.
-    Component safety is somewhere else entirely and is untouched — the branch
-    chain charges this boost its realized peak before the split, and the
-    emitted graph is re-proved against that charge
-    (``tests/test_active_speaker_linearization_emission.py``).
-
-    So what a boost still owes is MEASUREMENT, and only measurement: a nearest
-    boostable dip, and a depth to be bounded by. Give the real row the depth
-    the record never carried and the door is open.
-    """
-    hz, classification, confidence, measured_q = _BANKED_RECORD[0]
-    packet = _speaker(tmp_path, classification=_classification([
-        _verdict(hz, classification, confidence=confidence, measured_q=measured_q,
-                 depth_db=2.0),
-    ]))
-
-    gated = _gate(
-        packet, _document([_boost(role="woofer", freq=hz, gain=2.0)], packet),
-    )
-
-    assert gated.filters[0]["gain"] == 2.0
-    assert gated.classification_basis[0].verdict.freq_hz == hz
-    assert set(driver_prescription_to_candidate_fields(gated, fitted=None)) == {
-        LINEARIZATION_CANDIDATE_FIELD,
-    }
-
-
-def test_the_depthless_record_still_vouches_for_a_boost_on_its_own_dip(tmp_path):
-    """The disposition that was reported wrong twice, re-derived at HEAD.
-
-    1037.0 Hz refused ``driver_boost_vertically_blind`` (closed #2805), then
-    ``driver_feature_depth_unavailable`` (closed 2026-08-23). NOT ONE row of the
-    real 2026-08-19 record carries a depth, so under the depth bar that record
-    could not produce a single boost. It now vouches on the classification
-    alone, and the depth — when a round banks one — rides the receipt for a
-    reader to weigh rather than deciding for them.
-    """
-    packet = _speaker(tmp_path, classification=_classification(_banked_rows()))
-    assert all(v.depth_db is None for v in packet_feature_classifications(packet))
-
-    prescription = _gate(
-        packet, _document([_boost(role="woofer", freq=1037.0)], packet),
-    )
-
-    assert prescription.unvouched_filters == 0
-    assert prescription.classification_basis[0].verdict.freq_hz == 1037.0
-    assert prescription.classification_basis[0].verdict.depth_db is None
-
-
-def test_a_boost_deeper_than_its_dip_is_admitted_and_the_depth_is_on_the_receipt(
-    tmp_path,
-):
-    """The feature is EVIDENCE, not the bound. 1.46 dB dip, +1.6 dB boost.
-
-    Both numbers are far inside every policy ceiling this gate applies, which is
-    the point: overshooting a dip is a prediction that the correction misses,
-    not a mechanism that damages anything, so the caps are what bind and the
-    measured depth is what the receipt reports. A reader can still re-derive the
-    old bar from the banked row, which is why the number has to be there.
-    """
-    packet = _speaker(tmp_path, classification=_boostable([_dip(depth_db=1.46)]))
-
-    prescription = _gate(packet, _document([_boost(gain=1.6)], packet))
-
-    assert prescription.filters[0]["gain"] == 1.6
-    assert prescription.unvouched_filters == 0
-    assert prescription.classification_basis[0].verdict.depth_db == 1.46
-    assert prescription.to_dict()["classification_basis"][0]["depth_db"] == 1.46
-
-
-@pytest.mark.parametrize("depth", [
-    # A depth that could bound nothing, and the values
-    # `feature_classification.finite_number` — the reader that fills
-    # `FeatureVerdict.depth_db` — rejects: bool (an int in Python), strings, and
-    # non-finite values, each of which arrives as "no depth reported". Named in
-    # full because the tree holds a dozen `_finite*` helpers and a bare name
-    # greps to the wrong one.
-    0.0, -2.0, True, float("inf"), "3.0", None,
-])
-def test_an_unusable_depth_no_longer_decides_anything(tmp_path, depth):
-    """Every one of these refused a boost before 2026-08-23. None does now.
-
-    The vouch reads the CLASSIFICATION; the depth is a column beside it. A
-    document whose fate turned on a field the classifier often does not bank was
-    the shape that kept the real record from producing any boost at all.
-    """
-    packet = _speaker(tmp_path, classification=_boostable([_dip(depth_db=depth)]))
-
-    prescription = _gate(packet, _document([_boost(gain=1.0)], packet))
-
-    assert prescription.unvouched_filters == 0
-    assert prescription.filters[0]["gain"] == 1.0
-
-
 # --- the shape bounds, boost half ------------------------------------------- #
-
-
-@pytest.mark.parametrize(("q", "accepted"), [(0.5, True), (8.0, True), (8.1, False)])
-def test_a_boost_keeps_the_q_envelope_a_cut_no_longer_carries(
-    tmp_path, q, accepted
-):
-    """The width a boost may use is bounded by what a narrow boost COSTS.
-
-    The same widths on a cut are free — pinned beside the floor bounds above.
-    """
-    packet = _speaker(tmp_path, classification=_boostable([_dip(depth_db=20.0)]))
-    document = _document([_boost(q=q)], packet)
-
-    if accepted:
-        assert _gate(packet, document).filters[0]["q"] == q
-        return
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, document)
-    assert excinfo.value.reason == dp.FILTER_Q_OUT_OF_RANGE
 
 
 def test_the_composed_grid_sees_a_narrow_boost_at_a_wide_bands_edge(tmp_path):
@@ -2078,39 +1462,7 @@ def test_the_composed_grid_sees_a_narrow_boost_at_a_wide_bands_edge(tmp_path):
 
 
 def test_the_terms_the_composed_cap_ignores_are_non_positive(tmp_path):
-    """The premise the spend bound rests on, MEASURED rather than assumed.
-
-    `_check_composed` reads the cascade alone. That is an upper bound on the
-    emitter's charge only if every term it drops can just subtract — so the
-    crossover response is checked across every supported LR order and a range
-    of corners, and the trim's own non-positive clamp is pinned by
-    `tests/test_crossover_v2_single_datum_owner.py`.
-
-    **The bar is ``<= 1e-8``, not ``<= 0``, and that is deliberate**: a section's
-    true maximum is a small POSITIVE number rather than an exact zero — the
-    floating-point residue of evaluating a cascade of up to eight biquads — and
-    it GROWS sharply as the corner drops toward ~20 Hz. On THIS test's grid the
-    worst over the corners below is **+1.1654e-09 dB at LR8 / 20 Hz lowpass**,
-    and a 200-corner sweep over 10 Hz-20 kHz peaks at +1.0790e-09 near 18.4 Hz.
-    Below that the LR8 lowpass curve turns negative again (-1.94e-09 at 15 Hz);
-    that is a fact about THAT curve, not the family — at 15 Hz the family
-    maximum is still positive (+9.37e-13, LR8 highpass).
-
-    **The bar moved 1e-9 -> 1e-8, and the reason is worth stating rather than
-    burying.** 20 Hz and 40 Hz corners were added because this pin's lowest was
-    80 Hz — it had never sampled the region that maximises the term it exists to
-    bound, and each sweep floor found its worst at or near the floor itself. The
-    added corner then exceeded the old bar. So the old 1e-9 was calibrated
-    against an under-sampled measurement, not violated by a regression: nothing
-    about the crossover changed. The new bar sits an order above the measured
-    residue on the densest domain tried.
-
-    That is still an extraordinarily tight guard for its actual job, which is
-    catching a real SIGN error — a crossover term that genuinely adds level
-    would be ~0.001 dB at the very least, five orders above this bar. And it
-    remains a search minimum: a denser grid may find slightly more, which is
-    exactly how the previous bar was found to be too low.
-    """
+    """The premise the spend bound rests on, MEASURED rather than assumed."""
     import numpy as np
 
     from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
@@ -2144,14 +1496,7 @@ def test_the_composed_grid_change_moved_no_pinned_number(tmp_path):
 
 
 def test_the_worst_role_is_the_documents_composed_boost_not_the_last_role(tmp_path):
-    """SF-UNPINNED-GUARDS (b). `_check_composed` folds by MAX across roles.
-
-    A last-role-wins fold would report the woofer's smaller boost as the
-    document's, under-reporting the spend into the receipt and the round's
-    event — a wrong number in the one place a reader goes to see what was
-    spent. Roles are walked in sorted order, so the woofer is evaluated LAST
-    and a broken fold would report its number.
-    """
+    """SF-UNPINNED-GUARDS (b). `_check_composed` folds by MAX across roles."""
     # 1200 Hz: inside the woofer's band, below the 1600 Hz overlap floor, and
     # far enough from the fixture's 900 Hz cuttable peak that the nearest-decides
     # rule gives the dip its own frequency.
@@ -2169,116 +1514,12 @@ def test_the_worst_role_is_the_documents_composed_boost_not_the_last_role(tmp_pa
     assert prescription.to_dict()["composed_boost_role"] == "tweeter"
 
 
-# --- the crossover knee: a boost may not move the summed response ----------- #
-
-
-def test_a_boost_in_the_declared_band_overlap_is_counted_not_refused(tmp_path):
-    """The knee bar, burnt down. Both drivers radiate in the overlap, so a
-    per-driver boost there moves the SUMMED response the crossover stage owns —
-    worth telling a reader, and not worth stopping a round for.
-
-    Transformed rather than deleted: the overlap it detects is the same one,
-    and only the consequence of sitting in it changed."""
-    packet = _speaker(tmp_path, classification=_boostable([
-        _dip(hz=2000.0, depth_db=20.0),
-    ]))
-
-    prescription = _gate(packet, _document([_boost(freq=2000.0)], packet))
-
-    # Admitted, and the finding rides the receipt instead of the exception.
-    assert prescription.prescription_class == "boost"
-    assert prescription.boosts_in_crossover_overlap == 1
-    assert prescription.to_dict()["boosts_in_crossover_overlap"] == 1
-
-
-def test_a_boost_outside_the_overlap_counts_zero(tmp_path):
-    """The discriminator: the count is about the overlap, not about boosting.
-
-    Without this, ``boosts_in_crossover_overlap == 1`` above would pass just as
-    well if the field counted every boost."""
-    packet = _speaker(tmp_path, classification=_boostable([
-        _dip(hz=8000.0, depth_db=20.0),
-    ]))
-
-    prescription = _gate(packet, _document([_boost(freq=8000.0)], packet))
-
-    assert prescription.prescription_class == "boost"
-    assert prescription.boosts_in_crossover_overlap == 0
-
-
-def test_the_knee_finding_reads_a_bells_centre_and_not_the_overlap_as_a_band(tmp_path):
-    """What the knee finding reaches, and what it deliberately does not.
-
-    Its subject is a BELL: a Peaking's ``freq`` IS its placement, so reading the
-    centre reads where the lift lives. Only the centre — a bell centred just
-    OUTSIDE still reaches in on its skirt, and the deciding-frame measurement is
-    what adjudicates the summed response there.
-
-    The measured skirt number is the incoherence the demotion rests on: a bar
-    that admitted +11.93 dB into the overlap through a skirt while refusing a
-    centre was a coherence gap, not a bound.
-    """
-    packet = _speaker(tmp_path, classification=_boostable([
-        _dip(hz=3200.0, depth_db=20.0),
-    ]))
-    # Centred just above the woofer's 3 kHz ceiling, and WIDE, so its skirt
-    # covers the overlap it is not centred in.
-    outside = {"role": "tweeter", "biquad_type": "Peaking", "freq": 3200.0,
-               "q": 0.5, "gain": 12.0}
-
-    prescription = _gate(packet, _document([outside], packet))
-
-    assert prescription.filters[0]["freq"] == 3200.0
-    # …and it really does reach in: the skirt puts nearly its full gain across
-    # the overlap the bar used to refuse a CENTRE in.
-    overlap = np.geomspace(1600.0, 3000.0, 2000)
-    reach = float(np.max(20.0 * np.log10(np.abs(chain_response(
-        [{key: value for key, value in outside.items() if key != "role"}], overlap,
-    )))))
-    assert reach == pytest.approx(11.93, abs=0.01)
-    # …and the count agrees it is outside: the finding reads centres, so this
-    # +11.93 dB of real reach is invisible to it. That asymmetry is why a bar
-    # here was incoherent and a count is honest.
-    assert prescription.boosts_in_crossover_overlap == 0
-
-
-def test_a_cut_in_the_overlap_is_untouched_by_the_knee_ruling(tmp_path):
-    """Shipped behaviour, deliberately unchanged: a cut past the handoff is
-    ordinary useful work, and no round has observed it failing."""
-    packet = _speaker(tmp_path, classification=_classification([
-        _verdict(2000.0, DEFECT_CUTTABLE),
-    ]))
-
-    assert _gate(
-        packet, _document([_cut(freq=2000.0)], packet)
-    ).filters[0]["freq"] == 2000.0
-
-
-@pytest.mark.parametrize("freq", [4582.0, 6245.0, 8530.0])
-def test_the_knee_ruling_does_not_reach_tonights_targets(tmp_path, freq):
-    """The three live 2026-08-19 dips all sit above the 3 kHz overlap ceiling."""
-    packet = _speaker(tmp_path, classification=_boostable([
-        _dip(hz=freq, depth_db=20.0),
-    ]))
-
-    assert _gate(
-        packet, _document([_boost(freq=freq)], packet)
-    ).filters[0]["freq"] == freq
-
-
 # --- the route: one field, and no condition on reaching it ------------------ #
 
 
 def test_the_route_carries_a_boost_however_the_value_object_was_built(tmp_path):
-    """A prescription built directly has no classification basis and routes anyway.
-
-    The route used to restate ``_check_classification``'s bar
-    as a property of the SEAM, so an unvouched boost could not populate the
-    candidate field however the object was constructed. The 2026-08-23 ruling
-    made that bar a disclosure, and a seam-level restatement of a removed
-    refusal would be the same refusal wearing a second name. What still bounds a
-    boost built this way is the emitter, which re-validates every entry.
-    """
+    """A prescription built directly routes anyway: what bounds a boost built
+    this way is the emitter, which re-validates every entry."""
     packet = _speaker(tmp_path, classification=_boostable())
     accepted = _gate(packet, _document([_cut()], packet))
     boost = DriverPrescription(
@@ -2297,37 +1538,10 @@ def test_the_route_carries_a_boost_however_the_value_object_was_built(tmp_path):
     ] == 2.0
 
 
-def test_the_basis_names_the_filter_it_vouched_for_by_role_and_frequency(tmp_path):
-    """Matching is by ``(role, freq)``, never by position in the list.
-
-    Nothing refuses on it any more, but the receipt's basis is still keyed that
-    way and the CLI's own disclosure re-derives the unvouched NAMES from it — a
-    basis matched by position would name the wrong filters on a document whose
-    vouched and unvouched filters interleave.
-    """
-    packet = _speaker(tmp_path, classification=_boostable())
-
-    prescription = _gate(
-        packet,
-        _document([_boost(freq=12000.0), _cut(), _boost()], packet),
-    )
-
-    assert prescription.unvouched_filters == 1
-    backed = {
-        (basis.role, basis.filter_freq_hz)
-        for basis in prescription.classification_basis
-    }
-    assert backed == {("tweeter", TWEETER_FEATURE_HZ), ("tweeter", TWEETER_DIP_HZ)}
-
-
 def test_an_all_cuts_document_routes_exactly_as_it_did_before_the_boost_class(
     tmp_path,
 ):
-    """The regression that matters most: the cut path is byte-identical.
-
-    A boost route that changed what a cut does would be a hearing-safety change
-    smuggled in as a feature addition.
-    """
+    """The regression that matters most: the cut path is byte-identical."""
     packet = _speaker(tmp_path, classification=_boostable())
     prescription = _gate(packet, _document([_cut()], packet))
 
@@ -2340,10 +1554,6 @@ def test_an_all_cuts_document_routes_exactly_as_it_did_before_the_boost_class(
                     "biquad_type": "Peaking", "freq": TWEETER_FEATURE_HZ,
                     "q": 5.0, "gain": -3.0,
                 }],
-                "prescribed_by": {
-                    "model": "claude-opus-5", "operator": "jasper",
-                    "packet_fingerprint": packet["packet_fingerprint"],
-                },
             },
         },
     }
@@ -2352,62 +1562,8 @@ def test_an_all_cuts_document_routes_exactly_as_it_did_before_the_boost_class(
 # --- the numbers, pinned against the constants they were restored from ------- #
 
 
-def test_the_span_clause_is_what_makes_the_bound_sound():
-    from jasper.active_speaker.crossover_v2 import driver_prescription as dp
-
-    role_filters = [
-        {"type": "Peaking", "freq": 40.0, "q": 0.7, "gain": 3.0},
-        {"type": "Peaking", "freq": 48.0, "q": 2.0, "gain": -12.0},
-    ]
-    grid = dp._composed_grid(role_filters, 40.0, 3000.0)
-
-    # The charge's whole span is inside the gate's grid — every point of it.
-    charge_span = _evaluation_grid(role_filters, CHAIN_GRID_HZ)
-    assert np.isin(charge_span, grid).all(), (
-        "the gate must read at least everywhere the charge does"
-    )
-    # And the grid reaches outside the declared band, which is the domain half.
-    assert grid.min() < 40.0
-    assert grid.max() > 3000.0
-
-
-def test_defect_boostable_at_is_the_cut_readers_mirror(tmp_path):
-    """Same nearest-decides rule, same fail-closed tie, opposite eligible class."""
-    verdicts = _banked_verdicts()
-
-    # Nearest decides: the dip owns its own frequency, the peak owns its own.
-    assert defect_boostable_at(verdicts, 4582.0)[0].freq_hz == 4582.0
-    assert defect_boostable_at(verdicts, 4149.0)[0] is None
-    assert defect_boostable_at(verdicts, 4149.0)[1].freq_hz == 4149.0
-    assert defect_cuttable_at(verdicts, 4582.0)[0] is None
-    # Nothing classified, and a degenerate frequency: a finding, not a raise.
-    assert defect_boostable_at(verdicts, 12000.0) == (None, None)
-    assert defect_boostable_at(verdicts, -1.0) == (None, None)
-
-
-def test_an_equidistant_tie_falls_closed_away_from_boostable():
-    """Powers of two, so "equidistant" is exact in binary. Row order must not
-    decide, and the non-boostable verdict wins the tie either way."""
-    rows = [_verdict(1000.0, DEFECT_BOOSTABLE), _verdict(4000.0, DEFECT_CUTTABLE)]
-
-    for ordered in (rows, list(reversed(rows))):
-        vouching, nearest = defect_boostable_at(
-            read_feature_verdicts(ordered), 2000.0, tolerance_octaves=1.0
-        )
-        assert vouching is None
-        assert nearest.classification == DEFECT_CUTTABLE
-
-
 def test_no_bar_reads_a_vertical_blindness_flag_off_a_row(tmp_path):
-    """#2783, closed by deletion rather than by a stricter reader.
-
-    The defect was one field name with two producers behind it: this register
-    meant the PLANE, and the 2026-08-19 lab tool computed "fewer than two gates
-    resolved" — so a horizontal walk banked rows the honest semantic called
-    blind, and the boost bar honoured them. With the bar gone the field is gone
-    with it, and a row that still carries one is an ignored lab column like the
-    thirty others beside it. A boost's admission does not move when it flips.
-    """
+    """#2783, closed by deletion rather than by a stricter reader."""
     sighted, blind = (
         _speaker(
             tmp_path / str(flag),
@@ -2427,11 +1583,7 @@ def test_no_bar_reads_a_vertical_blindness_flag_off_a_row(tmp_path):
 
 
 def test_an_older_reader_tolerates_the_new_field_and_a_row_without_it(tmp_path):
-    """Unknown-field tolerance, both directions: the reader takes what it needs.
-
-    A row carrying lab columns it has never heard of reads fine, and so does one
-    predating ``depth_db`` — which is every row on disk today.
-    """
+    """Unknown-field tolerance, both directions: the reader takes what it needs."""
     rows = read_feature_verdicts([
         {"hz": 900.0, "classification": DEFECT_CUTTABLE, "z_local": 4.2},
         _verdict(1200.0, DEFECT_BOOSTABLE, depth_db=2.0, some_future_column="x"),
@@ -2446,11 +1598,7 @@ def test_an_older_reader_tolerates_the_new_field_and_a_row_without_it(tmp_path):
 
 
 def test_the_candidate_field_is_the_per_branch_one_not_the_shared_stage(packet):
-    """Stage P3 rule 3: a per-driver defect gets a per-driver filter.
-
-    A shared filter is the wrong instrument for a one-driver problem and charges
-    both branches for it, so this class can land in exactly one field.
-    """
+    """Stage P3 rule 3: a per-driver defect gets a per-driver filter."""
     prescription = _gate(packet, _document([_cut()], packet))
 
     fields = driver_prescription_to_candidate_fields(prescription, fitted=None)
@@ -2460,12 +1608,7 @@ def test_the_candidate_field_is_the_per_branch_one_not_the_shared_stage(packet):
 
 
 def test_the_candidate_field_reduces_to_exactly_the_prescribed_filters(packet):
-    """Through the shipped reducer, so the shape cannot be right only here.
-
-    ``linearization_filters_by_role`` is what every rich-candidate call site
-    uses to hand the emitter its input; a prescription that did not reduce
-    through it would silently emit nothing.
-    """
+    """Through the shipped reducer, so the shape cannot be right only here."""
     prescription = _gate(
         packet,
         _document([_cut(), _cut(freq=TWEETER_FEATURE_HZ * 1.05, gain=-2.0)], packet),
@@ -2485,13 +1628,7 @@ def test_the_candidate_field_reduces_to_exactly_the_prescribed_filters(packet):
 def test_the_emitters_own_gate_re_validates_and_accepts_the_prescribed_filters(
     packet,
 ):
-    """The emitter never trusts a caller, and this proves it does not have to.
-
-    ``_validated_linearization`` is an independent fail-closed re-validation of
-    whatever a persisted candidate claims. A prescription that cleared this
-    gate and then failed that one would be a bound stated in only one of the two
-    places it has to hold.
-    """
+    """The emitter never trusts a caller, and this proves it does not have to."""
     from jasper.active_speaker.profile import ActiveSpeakerPreset
 
     from tests.test_active_speaker_profile import _two_way_preset
@@ -2519,31 +1656,7 @@ def test_the_emitters_own_gate_re_validates_and_accepts_the_prescribed_filters(
 
 
 def test_an_admitted_boost_is_still_charged_and_re_proved_at_the_graph(tmp_path):
-    """The open door does not reach past the level bound. It cannot.
-
-    Owner ruling, 2026-08-21: a boost is refused no longer for the capture
-    geometry it was measured on. That bar was about whether a correction
-    GENERALISES off the horizontal plane — quality, reversible, graded by the
-    round that follows. What bounds a driver is a different machine entirely,
-    and this walks it end to end on the same document the gate just admitted:
-
-      gate → ``driver_prescription_to_candidate_fields`` → the ``linearization``
-      candidate field → the emitter → ``active_baseline_headroom`` → the
-      runtime contract's re-derivation off the graph TEXT.
-
-    6245 Hz is one of the three real boosts #2783 named as admitted off the
-    banked 2026-08-19 rows. +3.0 dB at Q 8 realizes 2.9699 dB there (it sits
-    0.0301 dB down the tweeter's 1600 Hz LR4 high-pass), so the graph
-    attenuates the program by that plus ``HEADROOM_MARGIN_DB`` BEFORE the split
-    — the boosted graph is never louder at any frequency than the flat one at
-    full scale, it reaches full scale at a lower volume setting. The charge is
-    computed from the FILTERS, so it cannot be bypassed by how they arrived,
-    and the last reader never sees the prescription at all.
-
-    (The excitation ledger is a different subsystem again: it bounds the sweep
-    a MEASUREMENT plays, not the EQ an accepted round applies. Neither this
-    change nor this test touches it.)
-    """
+    """The open door does not reach past the level bound. It cannot."""
     from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
     from jasper.active_speaker.profile import ActiveSpeakerPreset
 
@@ -2616,20 +1729,14 @@ def test_driver_document_replaces_named_roles_or_clears_all_fitted_chains(packet
         assert merged == {}
         return
     assert merged["woofer"] == fitted["woofer"]
-    assert set(merged["tweeter"]) == {"filters", "prescribed_by"}
+    assert set(merged["tweeter"]) == {"filters"}
     assert merged["tweeter"]["filters"][0]["freq"] == TWEETER_FEATURE_HZ
     assert set(linearization_filters_by_role(merged)) == {"woofer", "tweeter"}
     assert linearization_filters_by_role(merged)["woofer"][0]["freq"] == 95.0
 
 
 def test_a_prescription_never_invents_a_role_the_fit_did_not_produce(packet):
-    """Merge, not union-with-defaults: a named role the fit skipped still lands.
-
-    The complement of the test above, and the reason the merge is written as
-    "fit first, document over the top" rather than as a per-role lookup: a
-    document may name a driver the fit declined to correct, and that is an
-    ordinary prescription rather than an error.
-    """
+    """Merge, not union-with-defaults: a named role the fit skipped still lands."""
     prescription = _gate(packet, _document([_cut()], packet))
 
     merged = driver_prescription_to_candidate_fields(prescription, fitted={})[
@@ -2642,14 +1749,7 @@ def test_a_prescription_never_invents_a_role_the_fit_did_not_produce(packet):
 def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
     packet,
 ):
-    """The reason the seam returns FIELDS rather than stamping a candidate.
-
-    ``MeasuredCrossoverCandidate.fingerprint`` is ``field(init=False)`` — a
-    content hash the caller cannot set, re-derived on read and refused as
-    ``candidate_tampered``. A prescription applied after construction would
-    either be invisible to that hash or would break it; entering at build time
-    makes a prescribed branch tamper-protected exactly like a fitted one.
-    """
+    """The reason the seam returns FIELDS rather than stamping a candidate."""
     from jasper.active_speaker.measured_crossover_candidate import (
         MeasuredCrossoverCandidateError,
     )
@@ -2661,7 +1761,6 @@ def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
 
     candidate = _candidate(**fields)
     assert candidate.linearization["tweeter"]["filters"][0]["gain"] == -3.0
-    assert candidate.linearization["tweeter"]["prescribed_by"]["operator"] == "jasper"
 
     deeper = _candidate(
         linearization={"tweeter": {"filters": [
@@ -2674,26 +1773,6 @@ def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
         _candidate(linearization={"tweeter": object()})
 
 
-def test_the_prescribed_branch_names_its_author_without_claiming_to_be_a_fit(
-    packet,
-):
-    """No zeroed residual, no invented fit band — and a marker that says so.
-
-    A record that carried ``fit_band_hz`` and a 0.0 residual would bank a
-    fit-quality claim nothing measured, which is the one thing this harness
-    exists not to do.
-    """
-    prescription = _gate(packet, _document([_cut()], packet))
-
-    branch = driver_prescription_to_candidate_fields(prescription, fitted=None)[
-        LINEARIZATION_CANDIDATE_FIELD
-    ]["tweeter"]
-
-    assert set(branch) == {"filters", "prescribed_by"}
-    assert branch["prescribed_by"]["model"] == "claude-opus-5"
-    assert branch["prescribed_by"]["packet_fingerprint"] == packet["packet_fingerprint"]
-
-
 # --------------------------------------------------------------------------- #
 # the bounds are the fit engine's own — a pinned lockstep, not a coincidence
 # --------------------------------------------------------------------------- #
@@ -2702,7 +1781,7 @@ def test_the_prescribed_branch_names_its_author_without_claiming_to_be_a_fit(
 @pytest.mark.parametrize("freq_hz", [40.0, 60.0, 100.0, 1000.0, 5000.0, 20000.0])
 @pytest.mark.parametrize(("q", "gain_db"), [
     (DRIVER_MAX_BOOST_Q, -12.0),
-    (DRIVER_MAX_BOOST_Q, -DRIVER_MIN_CUT_DB),
+    (DRIVER_MAX_BOOST_Q, -0.5),
     (0.5, -12.0),
     # Above the boost arm's ceiling, which a cut may now sit at. A SAMPLE and
     # not a corner: since 2026-08-29 the cut arm has no upper Q bound, so
@@ -2714,29 +1793,7 @@ def test_the_prescribed_branch_names_its_author_without_claiming_to_be_a_fit(
 def test_a_cut_at_every_corner_of_the_envelope_is_a_stable_biquad_at_48_khz(
     freq_hz, q, gain_db
 ):
-    """The low-frequency extreme is NEW here, so the stability claim is too.
-
-    The blend class's region is a few hundred to a few thousand Hz; this class
-    reaches a woofer's declared band, where a narrow biquad's poles crowd the
-    unit circle — the pole radius of an RBJ peaking section rises toward 1 as
-    the centre falls.
-
-    **40 Hz is this sweep's FLOOR, not a bound the class enforces.** Nothing
-    here stops a driver declaring lower: the band comes from the driver's own
-    ``measurement_band_hz``, and a subwoofer would legitimately declare 20 Hz or
-    less. So the number that matters is not the margin at 40 Hz but how it
-    SCALES — ``1 - r`` falls roughly in proportion to the centre frequency (the
-    section's ``alpha`` is ``sin(w0)/2Q``, and ``sin(w0) ~= w0`` down here), which
-    :func:`test_the_pole_radius_margin_scales_with_the_centre_frequency` pins.
-    At the worst corner measured — 40 Hz, Q 8, -12 dB — the margin is
-    ``1 - r ~= 6.5e-4``, and the proportionality says a 10 Hz declaration would
-    still hold ``~1.6e-4``, three orders of magnitude above float64 epsilon.
-    The realized magnitude at the centre matches the design exactly throughout.
-
-    Checked on the RBJ coefficients CamillaDSP actually realizes rather than on
-    the evaluator alone, because the question is about the filter that runs.
-    """
-    import math
+    """The low-frequency extreme is NEW here, so the stability claim is too."""
 
     import numpy as np
 
@@ -2758,19 +1815,7 @@ def test_a_cut_at_every_corner_of_the_envelope_is_a_stable_biquad_at_48_khz(
 
 
 def test_the_pole_radius_margin_scales_with_the_centre_frequency():
-    """The SCALING, because the sweep's 40 Hz floor is not a bound anything enforces.
-
-    A driver declares its own band, so "we measured 40 Hz and it was fine" says
-    nothing about the subwoofer somebody declares at 15 Hz. What does carry is
-    the proportionality: down here ``sin(w0) ~= w0``, so the section's ``alpha``
-    — and with it the margin ``1 - r`` — falls in proportion to the centre.
-    Halving the frequency roughly halves the margin, and never collapses it.
-
-    Pinned as a ratio rather than as a table of radii so the claim survives a
-    change of sample rate, and so a future edit that inverted the relationship
-    fails here rather than in a comment nobody re-derived.
-    """
-    import math
+    """The SCALING, because the sweep's 40 Hz floor is not a bound anything enforces."""
 
     def margin(freq_hz: float) -> float:
         amplitude = 10.0 ** (-12.0 / 40.0)
@@ -2788,18 +1833,7 @@ def test_the_pole_radius_margin_scales_with_the_centre_frequency():
 
 
 def test_the_class_size_cap_is_reachable_and_clears_the_largest_honest_document():
-    """The two caps do two jobs, and this one has to be able to fire.
-
-    The family's 64 KiB ceiling stops a pathological input being PARSED — it
-    must run before the document names its class, so its refusal cannot belong
-    to a class vocabulary. This one is a content bound applied once the class is
-    known, which is what makes ``driver_prescription_too_large`` a slug the class
-    can raise rather than one it only advertises.
-
-    Both directions: the largest document this schema admits must clear it by a
-    wide margin, and a document past it must refuse in THIS class's vocabulary
-    rather than the blend one.
-    """
+    """The two caps do two jobs, and this one has to be able to fire."""
     largest = json.dumps({
         "artifact_schema_version": DRIVER_PRESCRIPTION_SCHEMA_VERSION,
         "kind": DRIVER_PRESCRIPTION_KIND,
@@ -2818,39 +1852,26 @@ def test_the_class_size_cap_is_reachable_and_clears_the_largest_honest_document(
     # future ceiling that made documents larger fails here rather than silently
     # eating the headroom.
     assert 6_000 <= len(largest) <= 6_100, f"largest honest document: {len(largest)}"
-    assert len(largest) * 5 <= dp.DRIVER_PRESCRIPTION_MAX_BYTES, (
+    assert len(largest) * 5 <= SECTION_PRESCRIPTION_MAX_BYTES, (
         f"the cap must keep a wide margin over the largest honest document "
         f"({len(largest)} bytes)"
     )
     dp.check_driver_document_size(largest)
 
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        dp.check_driver_document_size(b"x" * (dp.DRIVER_PRESCRIPTION_MAX_BYTES + 1))
+        dp.check_driver_document_size(b"x" * (SECTION_PRESCRIPTION_MAX_BYTES + 1))
     assert excinfo.value.reason == dp.DRIVER_PRESCRIPTION_TOO_LARGE
     assert excinfo.value.reason in DRIVER_PRESCRIPTION_REFUSAL_REASONS
     # Exactly at the cap is legal, on the family's inclusive-bounds rule.
-    dp.check_driver_document_size(b"x" * dp.DRIVER_PRESCRIPTION_MAX_BYTES)
+    dp.check_driver_document_size(b"x" * SECTION_PRESCRIPTION_MAX_BYTES)
 
 
 def test_every_bound_is_the_constant_the_fit_engine_already_emits_up_to():
-    """Restated rather than imported, so drift is PINNED rather than inherited.
-
-    This gate is an independent re-validation of a document the fit engine did
-    not write, so it must not inherit that engine's policy constant and take a
-    future change to it silently. The duplication is the design; this test is
-    what stops it becoming a divergence.
-    """
-    from jasper.active_speaker.linearization_fit import (
-        _MIN_FILTER_GAIN_DB,
-        _PEAKING_Q_MAX,
-    )
+    """Restated rather than imported, so drift is PINNED rather than inherited."""
+    from jasper.active_speaker.linearization_fit import _PEAKING_Q_MAX
 
     assert DRIVER_MAX_BOOST_Q == _PEAKING_Q_MAX
-    assert DRIVER_MIN_CUT_DB == _MIN_FILTER_GAIN_DB
     assert DRIVER_MAX_FILTERS_PER_ROLE == MAX_FILTERS_PER_DRIVER
-    assert DRIVER_MAX_FILTERS_PER_ROLE == (
-        MAX_LINEARIZATION_FILTERS_PER_DRIVER
-    )
 
 
 # --------------------------------------------------------------------------- #
@@ -2859,21 +1880,14 @@ def test_every_bound_is_the_constant_the_fit_engine_already_emits_up_to():
 
 
 def test_a_new_class_does_not_bump_the_blend_classs_schema_version(tmp_path):
-    """The rule: bump when an OLDER PRESCRIBER's output would no longer satisfy.
-
-    A blend document written before this class existed is parsed by the same
-    reader, against the same bounds, to the same answer. Nothing about its shape
-    changed, so nothing about its version does — and versioning the two together
-    would force every future change to either class to invalidate the other's
-    in-flight documents.
-    """
+    """The rule: bump when an OLDER PRESCRIBER's output would no longer satisfy."""
     from tests.test_crossover_v2_blend_prescription import (
         _cut as _blend_cut,
         _document as _blend_document,
         _gate as _blend_gate,
     )
 
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     packet = build_crossover_evidence_packet(session)
 
     assert PRESCRIPTION_SCHEMA_VERSION == 1
@@ -2887,18 +1901,6 @@ def test_a_new_class_does_not_bump_the_blend_classs_schema_version(tmp_path):
 # --------------------------------------------------------------------------- #
 
 
-#: A minimum-phase DIP 0.143 octaves above the tweeter's cuttable peak — the
-#: 2026-08-19 record's own 4149/4582 gap, rebuilt around this fixture's feature.
-#: Inside :data:`VERDICT_MATCH_TOLERANCE_OCTAVES`, so the peak is a verdict the
-#: dip can be mistaken for whenever the dip is not in front of the gate.
-TWEETER_NEARBY_DIP_HZ = TWEETER_FEATURE_HZ * (2.0 ** 0.143)
-
-
-# --------------------------------------------------------------------------- #
-# the CLI's one door
-# --------------------------------------------------------------------------- #
-
-
 # --------------------------------------------------------------------------- #
 # what a document DISPLACES (#2863)
 # --------------------------------------------------------------------------- #
@@ -2907,12 +1909,7 @@ TWEETER_NEARBY_DIP_HZ = TWEETER_FEATURE_HZ * (2.0 ** 0.143)
 def test_the_packet_enumerates_the_incumbent_linearization_a_document_replaces(
     tmp_path,
 ):
-    """The evidence the 2026-08-22 round did not have.
-
-    A per-driver document is a total for every role it names, so the filters a
-    prescriber does not repeat are deleted. It cannot repeat what it was never
-    shown — and before this block the packet showed it nothing.
-    """
+    """The evidence the 2026-08-22 round did not have."""
     packet = _speaker(tmp_path, incumbent={"tweeter": INCUMBENT_TWEETER})
 
     block = packet["incumbent"]["linearization"]
@@ -2925,34 +1922,12 @@ def test_the_packet_enumerates_the_incumbent_linearization_a_document_replaces(
     }
 
 
-#: A stash that is NOT what the speaker is playing: one filter where the live
-#: graph carries four, so a count alone says which record answered.
-STASH_TWEETER = [
-    {"biquad_type": "Peaking", "freq": 9000.0, "gain": -9.0, "q": 3.0},
-]
-
-
 @pytest.mark.parametrize("live_profile", (True, False))
-def test_the_incumbent_is_the_applied_profile_never_the_undo_stash(
-    tmp_path, live_profile
-):
-    """The packet describes the GRAPH, and a flow-state stash is not the graph.
-
-    A legacy state file's pre-apply record names the profile live BEFORE some
-    earlier apply, so it is one apply behind after any v2 apply and
-    arbitrarily behind after an apply through a door that never touches v2
-    state. Both directions were measured on jts3 on 2026-08-29: a
-    15-hour-old chain reported over a freshly applied baseline, and an empty
-    one reported over a graph carrying a full per-driver correction.
-
-    Parametrized on the one axis that matters — is the SSOT there — because the
-    silent fallback is the defect: with no applied profile the block must say
-    so, never quietly answer from the stash sitting right beside it.
-    """
+def test_the_incumbent_is_the_applied_profile(tmp_path, live_profile):
+    """The packet describes the GRAPH the applied profile records."""
     packet = _speaker(
         tmp_path,
         incumbent={"tweeter": INCUMBENT_TWEETER} if live_profile else None,
-        stash={"tweeter": STASH_TWEETER},
     )
 
     block = packet["incumbent"]
@@ -2967,58 +1942,13 @@ def test_the_incumbent_is_the_applied_profile_never_the_undo_stash(
         assert packet_incumbent_linearization(packet) is None
         assert block["identity"]["status"] == "unavailable"
         assert block["linearization"]["from_applied_profile"]["status"] == "unavailable"
-        assert "incumbent" in {
-            entry["field"] for entry in packet["not_evaluated"]
-        }
-
-
-@pytest.mark.parametrize(
-    "statefile_config_path, expected",
-    [
-        ("/var/lib/jasper/x.yml", ""),
-        ("/var/lib/jasper/some-other.yml", "applied_profile_displaced"),
-        (None, None),
-    ],
-    ids=["matches-running-config", "names-a-different-config", "no-statefile-banked"],
-)
-def test_incumbent_identity_carries_applied_profile_displacement(
-    tmp_path, statefile_config_path, expected
-):
-    """The question one layer up from WHICH profile (#2537, #3316): is that
-    profile still what the speaker is PLAYING?
-
-    ``applied_profile()``'s fixture always records ``config.path`` as
-    ``/var/lib/jasper/x.yml`` (#3313's identity fixture); the statefile this
-    test banks either names the SAME config (authoritative, ``""``), a
-    DIFFERENT one (``applied_profile_displaced``), or is simply absent — which
-    must read as unknown, never as agreement, and never as a live read of
-    whatever statefile happens to sit on the machine running the test.
-    """
-    packet = _speaker(
-        tmp_path,
-        incumbent={"tweeter": INCUMBENT_TWEETER},
-        statefile_config_path=statefile_config_path,
-    )
-
-    field = packet["incumbent"]["identity"]["applied_profile_displacement"]
-    if expected is None:
-        assert (field["status"], field["reason"], field["field"]) == ("unavailable", "source_absent", "camilla_statefile")
-    else:
-        assert field == expected
 
 
 def test_a_document_displaces_the_filters_the_graph_is_actually_carrying(tmp_path):
-    """The door's number, over the same divergence — the #2863 consequence.
-
-    A per-driver document is a TOTAL for every role it names, so the count this
-    reports is how many filters staging deletes. Reading it off the stash would
-    have told the 2026-08-29 operator that a fully corrected tweeter carried
-    one filter, or none at all.
-    """
+    """The door's number, over the same divergence — the #2863 consequence."""
     packet = _speaker(
         tmp_path,
         incumbent={"tweeter": INCUMBENT_TWEETER},
-        stash={"tweeter": STASH_TWEETER},
     )
 
     prescription = _gate(packet, _document([_cut()], packet))
@@ -3028,12 +1958,7 @@ def test_a_document_displaces_the_filters_the_graph_is_actually_carrying(tmp_pat
 
 
 def test_the_incumbent_reader_keeps_unanswered_apart_from_empty(tmp_path):
-    """``None`` is "nobody knows"; ``{}`` is "the branches carry nothing".
-
-    A round banked without its applied profile cannot say what the graph holds,
-    and a document staged against it displaces an unknown. A profile that IS
-    there and linearizes nothing is a different, answered fact.
-    """
+    """``None`` is "nobody knows"; ``{}`` is "the branches carry nothing"."""
     assert packet_incumbent_linearization(_speaker(tmp_path / "none")) is None
     assert packet_incumbent_linearization(
         _speaker(tmp_path / "empty", incumbent={})
@@ -3055,13 +1980,7 @@ def test_the_incumbent_reader_refuses_a_record_this_system_did_not_write(tmp_pat
 
 
 def test_dropping_an_incumbent_lowshelf_is_charged_as_the_boost_it_is(tmp_path):
-    """The 2026-08-22 shape: cuts that silently delete a −6 dB shelf.
-
-    The document's own cascade never rises above unity, so ``_check_composed``
-    reads ``0.0`` — correctly, because that is what the emitter charges. What
-    the round actually did to the sound is the DELTA against what it replaced,
-    and only this number carries it.
-    """
+    """The 2026-08-22 shape: cuts that silently delete a −6 dB shelf."""
     packet = _speaker(tmp_path, incumbent={"tweeter": INCUMBENT_TWEETER})
     document = _document([_cut(freq=TWEETER_FEATURE_HZ, gain=-1.0, q=8.0)], packet)
 
@@ -3081,21 +2000,11 @@ def test_dropping_an_incumbent_lowshelf_is_charged_as_the_boost_it_is(tmp_path):
 
 
 def test_repeating_the_incumbent_leaves_the_true_small_delta(tmp_path):
-    """The same document, authored as the total it is, reads as what it is.
-
-    No filter needs a verdict any more — ``_check_classification`` counts
-    instead of refusing — and these four are exactly the case that makes the
-    difference: the fit engine placed them, so nothing vouches for any of them.
-    The count says so and the document is admitted.
-    """
+    """The same document, authored as the total it is, reads as what it is."""
     peaking = [
         entry for entry in INCUMBENT_TWEETER if entry["biquad_type"] == "Peaking"
     ]
-    packet = _speaker(
-        tmp_path,
-        incumbent={"tweeter": peaking},
-        classification=_classification([_verdict(TWEETER_FEATURE_HZ)]),
-    )
+    packet = _speaker(tmp_path, incumbent={"tweeter": peaking})
     kept = [
         {"role": "tweeter", **entry} for entry in peaking
     ] + [_cut(freq=TWEETER_FEATURE_HZ, gain=-1.0, q=8.0)]
@@ -3103,9 +2012,6 @@ def test_repeating_the_incumbent_leaves_the_true_small_delta(tmp_path):
     prescription = _gate(packet, _document(kept, packet))
 
     assert prescription.displaced_filters == 3
-    # Three repeats with no verdict of their own; only the new bell at 5 kHz
-    # sits on the one banked feature.
-    assert prescription.unvouched_filters == 3
     # Only the document's own added bell separates the two cascades, and a
     # −1.0 dB cut can only make the prescribed side QUIETER — so nothing rises
     # above the incumbent anywhere.
@@ -3114,18 +2020,8 @@ def test_repeating_the_incumbent_leaves_the_true_small_delta(tmp_path):
 
 
 def test_the_real_incumbent_shelf_can_be_repeated_and_the_role_keeps_it(tmp_path):
-    """The 2026-08-23 ruling on the exact document that motivated it (#2863).
-
-    The whole four-filter tweeter chain the round was playing, repeated as the
-    TOTAL it is, with one bell moved from −2.863 dB to −1.0 dB. Before the
-    ruling this document did not exist: ``_parse_filters`` refused the Lowshelf
-    outright and ``_check_classification`` refused every filter the fit engine
-    placed, so naming the role always deleted the shelf and always cost the
-    6.074 dB step nobody chose.
-
-    The delta is +1.863 dB and it is exactly the gain change: the other three
-    filters are identical, so the two cascades differ only at 7309.7 Hz, where
-    one carries −1.0 dB and the other −2.863 dB.
+    """The whole four-filter tweeter chain the round was playing, repeated as
+    the TOTAL it is, with one bell moved, keeps its leading Lowshelf (#2863).
     """
     packet = _speaker(tmp_path, incumbent={"tweeter": INCUMBENT_TWEETER})
     kept = [{"role": "tweeter", **entry} for entry in INCUMBENT_TWEETER]
@@ -3139,9 +2035,6 @@ def test_the_real_incumbent_shelf_can_be_repeated_and_the_role_keeps_it(tmp_path
     assert prescription.displaced_filters == 4
     assert prescription.displaced_boost_db == pytest.approx(1.863, abs=0.01)
     assert prescription.displaced_boost_role == "tweeter"
-    # Every one of the four is a fit-engine filter, so nothing vouches for any
-    # of them — disclosed, and admitted.
-    assert prescription.unvouched_filters == 4
     # …and the packet says the shelf may be repeated, where the shelf is
     # listed, so a prescriber meets the rule beside the filter it applies to.
     # The claim and the gate that makes it true are pinned together — the note
@@ -3154,14 +2047,7 @@ def test_the_real_incumbent_shelf_can_be_repeated_and_the_role_keeps_it(tmp_path
 
 
 def test_a_prescribed_shelf_carries_the_emitters_own_steepness(tmp_path):
-    """A shelf's ``q`` is not the prescriber's to choose, and is not ignored.
-
-    ``camilla_yaml.filters._emit_driver_linearization_definitions`` builds a shelf's
-    ``FilterSpec`` with no ``q`` at all, and ``biquad.biquad_coeffs`` forces
-    ``SHELF_Q`` for both shelf types whatever the record says — so a banked
-    number that was not that one would be a number nothing in the loop reads.
-    The gate writes the emitter's, whether the document states one or not.
-    """
+    """A shelf's ``q`` is not the prescriber's to choose, and is not ignored."""
     packet = _speaker(tmp_path, incumbent={"tweeter": INCUMBENT_TWEETER})
     stated = {"role": "tweeter", **INCUMBENT_TWEETER[0], "q": 8.0}
     silent = {key: value for key, value in stated.items() if key != "q"}
@@ -3191,15 +2077,7 @@ def test_a_prescribed_shelf_carries_the_emitters_own_steepness(tmp_path):
     ((("Lowshelf", 5000.0), ("Lowshelf", 9000.0)), False),
 ])
 def test_a_shelf_may_only_sit_where_the_emitter_can_name_it(tmp_path, filters, legal):
-    """The emitter's structural rule, applied at intake instead of at emission.
-
-    ``camilla_yaml.filters._validate_linearization_shelf_structure`` raises on any other
-    placement, because position is what names the emitted filter and two
-    shelves in "peak" slots would collide. A document accepted here and refused
-    there is the one failure shape a gate exists to prevent, so the door
-    consumes that module's own ``linearization_slot`` classifier rather than
-    restating the rule.
-    """
+    """The emitter's structural rule, applied at intake instead of at emission."""
     packet = _speaker(tmp_path)
     document = _document(
         [{"role": "tweeter", "biquad_type": kind, "freq": hz, "q": 2.0,
@@ -3223,31 +2101,8 @@ def test_a_shelf_may_only_sit_where_the_emitter_can_name_it(tmp_path, filters, l
     assert "shelf may only lead" in excinfo.value.detail
 
 
-def _shelf_pair(lead_hz: float, taper_hz: float, gain: float) -> list[dict[str, Any]]:
-    """The one shelf shape the emitter can name: Lowshelf lead, Highshelf taper.
-
-    Placement is by INDEX, never by frequency — ``linearization_slot`` reads
-    position — so ``taper_hz`` below ``lead_hz`` is a legal document, and that
-    is the case the composed cap has to catch.
-    """
-    return [
-        {"role": "tweeter", "biquad_type": "Lowshelf", "freq": lead_hz,
-         "gain": gain},
-        {"role": "tweeter", "biquad_type": "Highshelf", "freq": taper_hz,
-         "gain": gain},
-    ]
-
-
 def test_a_negative_gain_shelf_never_puts_the_branch_above_unity(tmp_path):
-    """``branch_chain_peak_db``'s cut-only short-circuit, re-proved for shelves.
-
-    That short-circuit answers ``min(0, trim_db)`` without evaluating anything
-    when no filter gain is positive, on the premise that a cascade of cuts is
-    ``<= 0 dB`` everywhere. Admitting shelves put a new filter shape inside that
-    premise, so it is measured here rather than assumed: at the fixed
-    Butterworth ``SHELF_Q`` a negative-gain shelf is maximally flat and never
-    overshoots, worst 7.7e-15 dB over the emitter's own charge grid.
-    """
+    """``branch_chain_peak_db``'s cut-only short-circuit, re-proved for shelves."""
     worst = 0.0
     for kind in ("Lowshelf", "Highshelf"):
         for corner in (100.0, 500.0, 1600.0, 5844.67, 12000.0):
@@ -3262,34 +2117,6 @@ def test_a_negative_gain_shelf_never_puts_the_branch_above_unity(tmp_path):
                 ))
 
     assert worst < 1e-12
-
-
-def test_a_displaced_incumbent_is_disclosed_and_never_refused(tmp_path):
-    """``docs/measurement-loop-doctrine.md`` §4/§5, pinned.
-
-    Deleting a deep incumbent cut is a reversible experiment with no
-    component-damage mechanism behind it: the emitted cascade is what spends
-    headroom, and a driver's protective corners are not in this map at all. So
-    the gate reports the number and accepts the document.
-    """
-    deep = [{"biquad_type": "Peaking", "freq": 5000.0, "gain": -11.0, "q": 2.0}]
-    packet = _speaker(tmp_path, incumbent={"tweeter": deep})
-
-    prescription = _gate(packet, _document([_cut(gain=-0.5)], packet))
-
-    assert prescription.displaced_boost_db > 12.0 - 2.0
-    assert prescription.prescription_class == "cut"
-
-
-def test_without_an_incumbent_record_the_displacement_is_unknown_not_zero(tmp_path):
-    """A packet with no flow state says nothing, and the receipt says so too."""
-    packet = _speaker(tmp_path)
-
-    prescription = _gate(packet, _document([_cut()], packet))
-
-    assert prescription.displaced_filters is None
-    assert prescription.displaced_boost_db is None
-    assert prescription.displaced_boost_role is None
 
 
 def test_a_total_cascade_can_offset_a_filter_above_headroom(packet):
@@ -3316,3 +2143,65 @@ def test_jts3_hf_compensation_spends_no_program_headroom(packet):
     fields = driver_prescription_to_candidate_fields(prescription, fitted=None)
     candidate = _candidate(trims={"woofer": 0.0, "tweeter": -9.52}, linearization=fields[LINEARIZATION_CANDIDATE_FIELD])
     assert program_charge_db(candidate) == 0.0
+
+
+def test_a_displaced_incumbent_is_disclosed_and_never_refused(tmp_path):
+    """A displaced incumbent is a disclosure, not a refusal (the Skill's "What code refuses")."""
+    deep = [{"biquad_type": "Peaking", "freq": 5000.0, "gain": -11.0, "q": 2.0}]
+    packet = _speaker(tmp_path, incumbent={"tweeter": deep})
+
+    prescription = _gate(packet, _document([_cut(gain=-0.5)], packet))
+
+    assert prescription.displaced_boost_db > 12.0 - 2.0
+    assert prescription.prescription_class == "cut"
+
+
+def test_without_an_incumbent_record_the_displacement_is_unknown_not_zero(tmp_path):
+    """A packet with no flow state says nothing, and the receipt says so too."""
+    packet = _speaker(tmp_path)
+
+    prescription = _gate(packet, _document([_cut()], packet))
+
+    assert prescription.displaced_filters is None
+    assert prescription.displaced_boost_db is None
+    assert prescription.displaced_boost_role is None
+
+
+_PEAK = {"role": "tweeter", "biquad_type": "Peaking", "freq": 5000.0, "q": 5.0, "gain": -3.0}
+_SHELF = {"role": "woofer", "biquad_type": "Lowshelf", "freq": 100.0, "q": "ignored", "gain": -2.0}
+
+
+@pytest.mark.parametrize("filters,expected", [
+    ([], []),
+    ([{**_PEAK, "role": " tweeter ", "freq": 5000, "q": 5, "gain": 3}, _SHELF],
+     [{**_PEAK, "gain": 3.0}, {**_SHELF, "q": SHELF_Q}]),
+    ([{k: v for k, v in _SHELF.items() if k != "q"}], [{**_SHELF, "q": SHELF_Q}]),
+    (None, "driver_filter_malformed"),
+    ({"0": _PEAK}, "driver_filter_malformed"),
+    (["junk"], "driver_filter_malformed"),
+    ([{k: v for k, v in _PEAK.items() if k != "role"}], "driver_filter_malformed"),
+    ([{**_PEAK, "role": " "}], "driver_filter_malformed"),
+    ([{k: v for k, v in _PEAK.items() if k != "q"}], "driver_filter_malformed"),
+    ([{**_PEAK, "biquad_type": "Notch"}], "driver_filter_malformed"),
+    ([{**_PEAK, "biquad_type": ["Peaking"]}], "driver_filter_malformed"),
+    ([{**_PEAK, "extra": 1}], "driver_filter_malformed"),
+    ([{**_PEAK, "gain": False}], "driver_filter_malformed"),
+    ([{**_PEAK, "freq": "5000"}], "driver_filter_malformed"),
+    ([{**_PEAK, "freq": -1.0}], "driver_filter_malformed"),
+    ([{**_SHELF, "gain": math.inf}], "driver_filter_malformed"),
+    ([{**_PEAK, "role": "woofer", "freq": 900.0}, _SHELF], "driver_filter_malformed"),
+    ([{**_PEAK, "role": "mid"}], "driver_role_unknown"),
+])
+def test_the_driver_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
+    def read() -> Any:
+        return read_driver_prescription(
+            _document(filters, {"packet_fingerprint": "fp"}), packet_fingerprint="fp",
+            passbands_hz=_BANDS, incumbent_filters=None, speaker_roles=SPEAKER_ROLES,
+            protection_floors_hz=_FIXTURE_FLOORS,
+        )
+    if isinstance(expected, str):
+        with pytest.raises(BlendPrescriptionRefused) as excinfo:
+            read()
+        assert excinfo.value.reason == expected
+    else:
+        assert [list(f.items()) for f in read().filters] == [list(f.items()) for f in expected]

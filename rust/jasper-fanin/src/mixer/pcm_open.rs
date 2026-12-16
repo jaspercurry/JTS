@@ -7,7 +7,7 @@
 
 use alsa::pcm::Format;
 use alsa::Direction;
-use jasper_alsa::{prepare_hw_params, BufferSize, HwRequest};
+use jasper_pcm::hw::{prepare_hw_params, BufferSize, HwRequest};
 
 use super::*;
 
@@ -100,7 +100,6 @@ pub(super) fn lane_input(
         pcm_name: pcm_name.to_string(),
         read_buf: vec![0i32; period_samples],
         direct_scratch: Vec::new(),
-        direct_narrow_scratch: Vec::new(),
         xrun_count: Arc::new(AtomicU64::new(0)),
         last_xrun_ms: Arc::new(AtomicU64::new(jasper_daemon::json::NEVER_MS)),
         frames_read: Arc::new(AtomicU64::new(0)),
@@ -111,6 +110,8 @@ pub(super) fn lane_input(
         muted: Arc::new(AtomicBool::new(false)),
         direct_obs: None,
         lane_fade: LaneFade::for_lane(label, sample_rate),
+        log: None,
+        xrun_log_suppressed: AtomicU64::new(0),
     }
 }
 
@@ -197,7 +198,6 @@ pub(super) fn open_direct_input(
         direct_opener,
         direct_obs: Some(obs),
         direct_scratch: vec![0i32; direct_narrow_scratch_samples()],
-        direct_narrow_scratch: vec![0i16; direct_narrow_scratch_samples()],
         ..base
     }
 }
@@ -225,8 +225,8 @@ pub(super) fn open_direct_capture(
         let hwp = prepare_hw_params(
             &pcm,
             HwRequest {
-                channels: CHANNELS,
-                sample_rate: SAMPLE_RATE_HZ,
+                channels: u32::from(CHANNELS),
+                sample_rate: SAMPLE_RATE,
                 format: Format::S32LE,
                 period_frames: open_period,
                 buffer: BufferSize::Nearest(want_buffer),
@@ -272,7 +272,7 @@ pub(super) fn direct_open_params_ok(
     buffer: u32,
     want_period: u32,
 ) -> std::result::Result<(), String> {
-    if rate != SAMPLE_RATE_HZ {
+    if rate != SAMPLE_RATE {
         return Err(format!("rate {rate} != 48000"));
     }
     if period != want_period {
@@ -301,7 +301,7 @@ pub(super) fn errno_of(e: &alsa::Error) -> i32 {
 
 fn configure_pcm(pcm: &PCM, config: &Config, buffer_frames: u32) -> Result<()> {
     let request = HwRequest {
-        channels: CHANNELS,
+        channels: u32::from(CHANNELS),
         sample_rate: config.sample_rate,
         format: LANE_CAPTURE_FORMAT,
         period_frames: config.period_frames,

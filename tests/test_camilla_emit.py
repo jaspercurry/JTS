@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the shared CamillaDSP emission primitives.
-
-These assert the EXACT strings the prior hand-rolled emitters produced
-in sound / correction / active_speaker. They are the contract that lets
-those subsystems migrate to the shared helpers with byte-identical
-output. If one of these changes, every generated config re-formats —
-so treat a diff here as load-bearing.
-"""
+"""Tests for the shared CamillaDSP emission primitives."""
 from __future__ import annotations
 
 import math
@@ -17,7 +10,7 @@ import math
 import pytest
 
 from jasper.active_speaker.camilla_yaml.pipeline import channel_select_mixer_name
-from jasper.audio_routes.camilla_emit import (
+from jasper.camilla.emit import (
     CHANNEL_SELECT_MIXER,
     MONO_SUM_GAIN_DB,
     channel_select_sources,

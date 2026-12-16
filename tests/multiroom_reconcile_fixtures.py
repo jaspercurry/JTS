@@ -2,21 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared test doubles for jasper.multiroom.reconcile's test suite.
-
-Synthetic GroupingConfig builders, a CamillaDSP test double, and the
-main()-I/O / active-leader patch helpers. Consumed by
-tests/test_multiroom_reconcile.py, tests/test_multiroom_active_leader_config.py,
-tests/test_multiroom_follower_config.py, and by the cross-module
-decision-trace pin in docs/adr and PLAN documents for the reconcile.py
-split — all import these by name rather than redefining them.
-"""
+"""Shared test doubles for jasper.multiroom.reconcile's test suite."""
 
 from __future__ import annotations
 
 from jasper.multiroom import reconcile as reconcile_mod
-from jasper.multiroom.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
-from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
+from jasper.grouping.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
 
 
 # ---------- config builders ----------
@@ -114,14 +105,7 @@ class _FakeCamilla:
 
 
 def _patch_main_io(monkeypatch, tmp_path, cfg):
-    """Redirect ALL of main()'s side effects to a tmp dir + record order.
-
-    Patches: the args + outputd-env files into tmp_path; the box's resolved
-    outputd period to the ring's slot; load_config to the synthetic cfg;
-    _apply + _restart_outputd
-    to order-recording fakes; and the leader_config sync entrypoints to
-    spies (main from-imports them at call time, so patching the
-    leader_config MODULE attributes intercepts them)."""
+    """Redirect ALL of main()'s side effects to a tmp dir + record order."""
     import jasper.multiroom.leader_config as leader_config_mod
 
     target = tmp_path / "snapcast-args.env"
@@ -140,14 +124,6 @@ def _patch_main_io(monkeypatch, tmp_path, cfg):
         reconcile_mod,
         "AIRPLAY_GROUPING_ENV_FILE",
         str(tmp_path / "grouping-airplay.env"),
-    )
-    # The box runs the return ring's slot, so the FOURTH arming gate passes and
-    # the dumb-member branch is the one under test. The mismatching box has its
-    # own test (test_a_period_that_cannot_carry_the_return_ring_stays_solo).
-    monkeypatch.setattr(
-        reconcile_mod,
-        "box_outputd_period_frames",
-        lambda: DAC_CONTENT_RING_PERIOD_FRAMES,
     )
     monkeypatch.setattr(
         reconcile_mod,
@@ -173,7 +149,7 @@ def _patch_main_io(monkeypatch, tmp_path, cfg):
         "_systemctl_unit_state",
         lambda _query, _unit: False,
     )
-    monkeypatch.setattr("jasper.multiroom.config.load_config", lambda *a, **k: cfg)
+    monkeypatch.setattr("jasper.grouping.config.load_config", lambda *a, **k: cfg)
     # Snapcast provisioning (main() calls it for any enabled bond): default to a
     # present no-op so these tests never shell out to apt. The provisioning tests
     # override it. main() from-imports it, so patch the provision module attr.

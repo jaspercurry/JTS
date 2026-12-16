@@ -15,7 +15,7 @@ import time
 from typing import Any, Callable, Iterable
 
 from jasper.control.service_restart import RestartOutcome, restart_voice_daemon
-from jasper.audio_routes.audio_quality import (
+from jasper.route.audio_quality import (
     DEFAULT_CONVERTER as _default_audio_converter,
     apply_requested_converter,
     converter_options as _audio_converter_options,
@@ -32,25 +32,26 @@ from jasper.platform.doctor_contract import (
     check_row,
     summarize,
 )
-from ...fanin.latency_mode import (
+from ...route.latency_mode import (
     normalize_mode,
     options as _usb_latency_options,
     read_state as _read_usb_latency_state,
     write_requested_mode,
 )
-from ...local_sources import (
+from ...local_sources.registry import (
     local_source_audio_refresh_units,
     local_source_park_units,
 )
+from jasper.platform import systemd_probe
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import CAMILLA_SERVICE, JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
-from .. import camilla_topology_gate_state
+from jasper.camilla import topology_gate_state as camilla_topology_gate_state
 from .. import debug_control
-from .. import restart_broker
+from .. import reboot_record
+from jasper.platform import restart_broker
 from .. import state_aggregate
 from .. import transport_eligibility
-from .. import usb_gadget_forensics
 from . import peering as _peering
 from ._base import ControlHandlerMixin, logger
 
@@ -59,6 +60,7 @@ from ._base import ControlHandlerMixin, logger
 # (EXIT_NOTINSTALLED; verified against systemd 257 on the lab Pi).
 _UNIT_NOT_FOUND_RC = 5
 
+_DIAGNOSTICS_UNIT = "jasper-doctor-json.service"
 _DIAGNOSTICS_CACHE_TTL_SECONDS = 60.0
 # Ceiling on how long a start can be treated as in flight. Sized to
 # `TimeoutStartSec=600` in deploy/systemd/jasper-doctor-json.service: systemd
@@ -71,16 +73,6 @@ _diagnostics_refresh_lock = threading.Lock()
 _diagnostics_refresh_started_at: float | None = None
 
 
-def _run_unit_systemctl(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["systemctl", *args],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=5.0,
-    )
-
-
 def _diagnostics_unit_in_flight() -> bool:
     """Is the doctor oneshot still running? Asked of systemd, not inferred from
     the elapsed time, so a run that died WITHOUT writing a report (OOM-killed,
@@ -90,15 +82,12 @@ def _diagnostics_unit_in_flight() -> bool:
     Unreadable answers hold the window: not knowing must not become a restart
     per request. A `oneshot` reads `activating` while it runs.
     """
-    try:
-        proc = _run_unit_systemctl(
-            "show", "--property=ActiveState", "--value", "jasper-doctor-json.service",
-        )
-    except (subprocess.SubprocessError, OSError):
+    state = systemd_probe.unit_state(
+        "is-active", _DIAGNOSTICS_UNIT, timeout=5.0,
+    )
+    if not state.word:
         return True
-    if proc.returncode != 0:
-        return True
-    return (proc.stdout or "").strip() in ("activating", "active", "deactivating")
+    return state.word in ("activating", "active", "deactivating")
 
 
 def _start_diagnostics_refresh(
@@ -126,16 +115,15 @@ def _start_diagnostics_refresh(
             return True, ""
     with _diagnostics_refresh_lock:
         _diagnostics_refresh_started_at = now
-    try:
-        proc = _run_unit_systemctl(
-            "--no-block", "start", "jasper-doctor-json.service",
-        )
-        error = "" if proc.returncode == 0 else (
-            "diagnostics refresh unavailable: "
-            + (proc.stderr or "").strip()[:300]
-        )
-    except (subprocess.SubprocessError, OSError) as e:
-        error = f"diagnostics refresh failed: {e}"
+    result = restart_broker.manage_units(
+        _DIAGNOSTICS_UNIT, verb="start", reason="diagnostics refresh",
+    )
+    error = "" if result.get("ok") else (
+        "diagnostics refresh unavailable: "
+        + str(
+            result.get("error") or result.get("stderr") or f"rc={result.get('rc')}"
+        )[:300]
+    )
     if error:
         with _diagnostics_refresh_lock:
             _diagnostics_refresh_started_at = None
@@ -435,24 +423,26 @@ class SystemRoutes(ControlHandlerMixin):
         park_reader = self._transport_park_reader()
 
         payload: dict[str, Any] = {
-            "build": read_build_info(),
-            "transport_park": park_reader(),
+            "build": _safe("build info", read_build_info),
+            "transport_park": _safe("transport park", park_reader),
             "metrics": (
                 self._sampler.snapshot() if self._sampler is not None else None
             ),
             "audio_health": audio_health,
-            "active_speaker_output_safety": (
-                state_aggregate.active_speaker_output_safety_snapshot(
+            "active_speaker_output_safety": _safe(
+                "active speaker output safety",
+                lambda: state_aggregate.active_speaker_output_safety_snapshot(
                     airplay_health,
-                )
+                ),
             ),
             "outputd": outputd_status,
             "audio_quality": _safe_audio_quality_state(),
             "usb_latency": _safe_usb_latency_state(airplay_health),
-            "voice_provider": read_active_provider(),
-            "speaker_name": state_aggregate.speaker_name_section(),
+            "voice_provider": _safe("voice provider", read_active_provider),
+            "speaker_name": _safe(
+                "speaker name", state_aggregate.speaker_name_section,
+            ),
             "home_assistant": ha_status,
-            "usb_gadget_forensics": usb_gadget_forensics.snapshot(),
         }
         self._send_json(payload)
 
@@ -460,10 +450,10 @@ class SystemRoutes(ControlHandlerMixin):
     # <renderer> aplay`), and jasper-control is now non-root — running the doctor
     # in-process here would make ~7 hardware checks fail on permissions (false red on
     # the dashboard). So the report is produced by the root jasper-doctor-json.service
-    # oneshot, which jasper-control starts via its polkit manage-units grant (the unit
-    # is in MANAGED_UNITS). The HTTP path serves the latest cached report immediately
-    # and schedules stale/missing refreshes with `systemctl --no-block`, so the
-    # dashboard never waits on a live run.
+    # oneshot, which jasper-control starts through the restart broker (the unit is
+    # in MANAGED_UNITS). The HTTP path serves the latest cached report immediately
+    # and schedules stale/missing refreshes as a no-block start, so the dashboard
+    # never waits on a live run.
     def _get_system_diagnostics(self) -> None:
         body, read_error = _read_diagnostics_snapshot(
             DOCTOR_RESULT_PATH,
@@ -557,38 +547,6 @@ class SystemRoutes(ControlHandlerMixin):
             client=self.address_string(),
         )
         self._send_json(debug_control.snapshot(), status=202)
-        return
-
-    def _post_usb_forensics(self) -> None:
-        body = self._read_json()
-        action = str(body.get("action") or "")
-        try:
-            if action == "set_enabled":
-                if not isinstance(body.get("enabled"), bool):
-                    self._send_json(
-                        {"error": "enabled must be a boolean"},
-                        status=400,
-                    )
-                    return
-                result = usb_gadget_forensics.set_enabled(body["enabled"])
-            else:
-                result = usb_gadget_forensics.request(action)
-        except ValueError as e:
-            self._send_json({"error": str(e)}, status=409)
-            return
-        except OSError as e:
-            self._send_json(
-                {"error": f"USB forensics request failed: {e}"},
-                status=502,
-            )
-            return
-        log_event(
-            logger,
-            "usb_gadget.forensics_request",
-            action=action,
-            client=self.address_string(),
-        )
-        self._send_json(result, status=202 if action != "set_enabled" else 200)
         return
 
     def _post_system_audio_quality(self) -> None:
@@ -772,10 +730,12 @@ class SystemRoutes(ControlHandlerMixin):
             client=self.address_string(),
         )
         if action in ("reboot", "poweroff"):
+            reboot_record.write(reboot_record.CAUSE_REQUESTED, action)
             result = restart_broker.manage_units(
                 verb=action, reason=action,
             )
             if not result.get("ok"):
+                reboot_record.clear()
                 self._send_refused(
                     error=f"The {action} could not be scheduled.",
                     code="system_restart_failed",

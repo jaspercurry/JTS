@@ -19,7 +19,7 @@ from ...active_speaker.setup_status import read_active_speaker_setup_status
 from jasper.platform.atomic_io import atomic_write_text, locked_update_env_file
 from jasper.platform.env_load import GROUPING_ENV_FILE
 from jasper.platform.log_event import log_event
-from ...multiroom.config import (
+from ...grouping.config import (
     BondMember,
     GroupingConfig,
     format_roster,
@@ -30,8 +30,8 @@ from ...multiroom.config import (
 from ...multiroom.runtime_balance import apply_local_trim as apply_live_grouping_trim
 from ...multiroom.state import grouping_response, read_grouping_state
 from .. import grouping_supervisor
-from .. import household_credential
-from .. import restart_broker
+from ...multiroom import household_credential
+from jasper.platform import restart_broker
 from ._base import ControlHandlerMixin, logger
 
 _GROUPING_RECONCILE_TRAILING_UNIT = "jasper-grouping-reconcile-trailing.service"
@@ -438,7 +438,7 @@ class GroupingRoutes(ControlHandlerMixin):
         # under stable keys so either read can fail soft to null without
         # becoming indistinguishable from a real disabled/blocked value.
         # Read SERVER-SIDE by another speaker's /rooms /unbond
-        # fan-out (rooms_peers.get_member_grouping) to discover which
+        # fan-out (peers.get_member_grouping) to discover which
         # siblings share a bond_id; /rooms bond preflight reads readiness
         # from this SAME lightweight endpoint instead of downloading the
         # catch-all /state aggregate. The browser's landing-page
@@ -483,10 +483,10 @@ class GroupingRoutes(ControlHandlerMixin):
         )
 
     def _post_grouping_set(self) -> None:
-        # Set this speaker's grouping role. /grouping/set is token-gated
-        # (_TOKEN_GATED_ROUTES); the cross-device bond-forming UI on speaker A
-        # configures speaker B by POSTing here on B's port, authenticated by the
-        # household credential (Phase C). The reconciler (kicked below) is the single
+        # Set this speaker's grouping role. The cross-device bond-forming UI on
+        # speaker A configures speaker B by POSTing here on B's port,
+        # authenticated by the household credential
+        # (server._guard_household_credential). The reconciler (kicked below) is the single
         # applier of the snapcast units + the outputd tap.
         body = self._read_json()
         enabled = bool(body.get("enabled"))
@@ -603,6 +603,7 @@ class GroupingRoutes(ControlHandlerMixin):
                 roster=roster_str,
             )
             after_grouping = load_grouping_config(GROUPING_ENV_FILE)
+            grouping_supervisor.sync_supervisor(after_grouping)
             if enabled and trim_db is not None and before_grouping == after_grouping:
                 live_apply_payload = {
                     "applied": True,

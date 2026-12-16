@@ -57,9 +57,8 @@ jobs:
 
       - name: Cheap syntax, policy, and provenance validation
         run: |
-          python3 -m py_compile scripts/ci-classify.py scripts/docs-impact.py
+          python3 -m py_compile scripts/ci-classify.py
           python3 scripts/check-provenance.py
-          python3 scripts/docs-impact.py --validate-only
           .venv/bin/ruff check .
 
       - name: Complete registered landing contract bundle
@@ -113,9 +112,8 @@ jobs:
 
       - name: Cheap syntax, policy, and provenance validation
         run: |
-          python3 -m py_compile scripts/ci-classify.py scripts/docs-impact.py
+          python3 -m py_compile scripts/ci-classify.py
           python3 scripts/check-provenance.py
-          python3 scripts/docs-impact.py --validate-only
           .venv/bin/ruff check .
 
       - name: Changed-Markdown local link check
@@ -178,11 +176,11 @@ jobs:
             shell_files+=("$f")
             bash -n "$f"
           done < <(git ls-files deploy scripts)
-          # Floor 95: losing a whole pathspec (scripts ~48 files,
-          # deploy ~54) lands well under it; small-path losses are
+          # Floor 70: losing a whole pathspec (scripts ~34 files,
+          # deploy ~60) lands well under it; small-path losses are
           # what the required pins below catch.
-          if (( ${#shell_files[@]} < 95 )); then
-            echo "expected at least 95 tracked shell files, found ${#shell_files[@]}" >&2
+          if (( ${#shell_files[@]} < 70 )); then
+            echo "expected at least 70 tracked shell files, found ${#shell_files[@]}" >&2
             printf 'selected: %s\n' "${shell_files[@]}" >&2
             exit 1
           fi
@@ -244,7 +242,7 @@ jobs:
     runs-on: ubuntu-latest
     # About twice the 13-15 minute full run (#5288).
     timeout-minutes: 30
-    # Default provider for tests that load jasper.config (the config
+    # Default provider for tests that load jasper.voice.config (the config
     # loader hard-fails without this set). Individual tests can override.
     env:
       JASPER_VOICE_PROVIDER: gemini
@@ -263,7 +261,7 @@ jobs:
         # dead imports.
         run: .venv/bin/ruff check .
 
-      - name: Test (hardware-free; voice_eval explicitly excluded)
+      - name: Test (hardware-free)
         run: scripts/test-merge
 
   js:
@@ -323,11 +321,11 @@ jobs:
         working-directory: rust
         run: cargo +"$RUST_TOOLCHAIN" test --workspace --release --locked
 
-      - name: Host clock without ALSA
+      - name: ALSA-free crates with default features
         if: needs.classify.outputs.rust == 'true'
-        # A workspace build enables fan-in's ALSA feature on the host clock.
+        # The workspace build unifies jasper-pcm's alsa feature on.
         working-directory: rust
-        run: cargo +"$RUST_TOOLCHAIN" test -p jasper-host-clock --release --locked
+        run: cargo +"$RUST_TOOLCHAIN" test -p jasper-pcm -p jasper-ring -p jasper-tts-protocol --release --locked
 
       - name: jts-ring-ioplug — C core host test + plugin compile check
         if: needs.classify.outputs.rust == 'true'

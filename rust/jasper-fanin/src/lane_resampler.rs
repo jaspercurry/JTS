@@ -239,7 +239,7 @@ impl LaneResampler {
     /// shipped `usb_low_latency_48k` route runs a shallower six-period cushion
     /// (`512 + 1536 = 2048` frames total —
     /// `DEFAULT_USB_LOW_LATENCY_RESAMPLER_CUSHION_FRAMES` in
-    /// `jasper/audio_control/audio_runtime_plan.py`). Hardware soak/cold-start validation must
+    /// `jasper/route/settings.py`). Hardware soak/cold-start validation must
     /// pass before any lower route default ships.
     ///
     /// `ring_frames` is the input buffer depth: it MUST exceed
@@ -338,13 +338,6 @@ impl LaneResampler {
             refill_window_periods: 0,
             decay,
         })
-    }
-
-    /// The current published ring fill in frames — the same value STATUS shows.
-    /// The USB DIRECT read calls this every period, so it must stay a single
-    /// relaxed load and never allocate the way `observability()` does.
-    pub fn fill_frames_gauge(&self) -> u64 {
-        self.fill_frames.load(Ordering::Relaxed)
     }
 
     /// Clone the observability handles for the STATUS snapshot.
@@ -758,9 +751,10 @@ impl LaneResampler {
         self.publish_decay_gauges();
     }
 
-    pub fn tick_decay(&mut self, dll_l0_locked: bool) {
+    /// Advance the cushion decay one period; returns the refill edge to log.
+    pub fn tick_decay(&mut self, dll_l0_locked: bool) -> Option<RefillEdge> {
         if self.reopening {
-            return;
+            return None;
         }
         let was_refilling = self.decay.refilling();
         self.decay.tick(DecaySignals {
@@ -774,27 +768,26 @@ impl LaneResampler {
                 ),
         });
         self.publish_decay_gauges();
-        self.note_refill_edge(was_refilling);
+        self.note_refill_edge(was_refilling)
     }
 
-    fn note_refill_edge(&mut self, was_refilling: bool) {
+    fn note_refill_edge(&mut self, was_refilling: bool) -> Option<RefillEdge> {
         match (was_refilling, self.decay.refilling()) {
             (false, true) => {
                 self.refill_window_periods = 0;
-                log::info!(
-                    "event=fanin.decay_refill state=enter reason=not_l0 deficit_frames={}",
-                    (self.ceiling_fill_frames() as u64)
+                Some(RefillEdge::Enter {
+                    deficit_frames: (self.ceiling_fill_frames() as u64)
                         .saturating_sub(self.fill_frames.load(Ordering::Relaxed)),
-                );
+                })
             }
-            (true, false) => log::info!(
-                "event=fanin.decay_refill state=leave periods={}",
-                self.refill_window_periods,
-            ),
+            (true, false) => Some(RefillEdge::Leave {
+                periods: self.refill_window_periods,
+            }),
             (true, true) => {
-                self.refill_window_periods = self.refill_window_periods.saturating_add(1)
+                self.refill_window_periods = self.refill_window_periods.saturating_add(1);
+                None
             }
-            (false, false) => {}
+            (false, false) => None,
         }
     }
 
@@ -817,13 +810,20 @@ impl LaneResampler {
     }
 }
 
-#[path = "latency.rs"]
+/// A cushion-refill window edge, logged by `fanin-ring-log`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefillEdge {
+    Enter { deficit_frames: u64 },
+    Leave { periods: u64 },
+}
+
+#[path = "decay.rs"]
 mod decay;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jasper_host_clock::{Action, HostClock, HostClockConfig, Ladder, Obs, ProbeResult};
+    use crate::usb_clock::servo::{Action, HostClock, HostClockConfig, Ladder, Obs, ProbeResult};
     use jasper_resampler::clamp_i16;
 
     const RATE: u32 = 48_000;
@@ -868,10 +868,10 @@ mod tests {
         let mut out = Vec::with_capacity(frames * 2);
         for n in 0..frames {
             let t = (phase + n) as f64;
-            out.push(jasper_resampler::widen_i16_to_i32(clamp_i16(
+            out.push(jasper_pcm::widen_i16_to_i32(clamp_i16(
                 8000.0 * (t * 0.013).sin(),
             )));
-            out.push(jasper_resampler::widen_i16_to_i32(clamp_i16(
+            out.push(jasper_pcm::widen_i16_to_i32(clamp_i16(
                 7000.0 * (t * 0.019).cos(),
             )));
         }
@@ -879,7 +879,7 @@ mod tests {
     }
 
     /// One i16 LSB at spine scale, for thresholds stated in i16 steps.
-    const I16_STEP: i32 = jasper_resampler::SPINE_SCALE_F64 as i32;
+    const I16_STEP: i32 = jasper_pcm::SPINE_SCALE_F64 as i32;
 
     #[test]
     fn rejects_undersized_ring_and_zero_dims() {
@@ -1538,7 +1538,7 @@ mod tests {
         // the fill's own motion to genuinely stop (#4659's `fill_ready`, not
         // the old lock-only gate), so a short_periods>0 row's lock — and so
         // `first_low` — moves with the deficit's real payoff time instead of
-        // a fixed ~2 s. Derived from `jasper-host-clock`'s own `RealLane`
+        // a fixed ~2 s. Derived from `usb_clock::servo`'s own `RealLane`
         // harness at this file's exact PERIOD/RATE/MAX_PPM geometry (same
         // deficit = 128×short_periods frames, same crystal offset), plus
         // this suite's existing ~13 s lock→first_low decay cushion (35 − 22,
@@ -1589,7 +1589,7 @@ mod tests {
             // same pause/reset at 172s -- against the real `LaneResampler` +
             // `HostClock` in a standalone macOS-buildable harness built from
             // this file's own alsa-free source (`lane_resampler.rs` +
-            // `latency.rs` need no ALSA; only the `jasper-fanin` binary's
+            // `decay.rs` need no ALSA; only the `jasper-fanin` binary's
             // other modules do): `probe_retries()==0`, `probe_result()==Pass`,
             // `ladder()==L0Locked`, `first_low==44` (< 150). Every other row
             // in this table was measured the same way and its expected value
@@ -1626,7 +1626,6 @@ mod tests {
             let mut clock = HostClock::new(HostClockConfig {
                 enabled: true,
                 probe_ppm: 300.0,
-                log_prefix: "fanin",
             });
             clock.startup_neutralize();
             let mut pitch = 0.0;
@@ -1641,8 +1640,8 @@ mod tests {
             // startup_prefill_frames() again). A full two-attempt probe cycle
             // (AwaitLock settle + 4 s baseline + 15 s step, twice, plus the 10 s
             // retry dwell) then takes ~54 s to a terminal Fail — measured via
-            // jasper-host-clock's own `RealLane` harness (deficit=0, matching a
-            // fresh relock) with `cargo test -p jasper-host-clock
+            // `usb_clock::servo`'s own `RealLane` harness (deficit=0, matching a
+            // fresh relock) with `cargo test -p jasper-fanin
             // correction_mode_noncompliant...` -style instrumentation, giving a
             // verdict at ~181+54=235 s. 220 s (the prior fix) landed short of
             // that by ~15 s, leaving `probe_result()` at `None`; 280 s clears it

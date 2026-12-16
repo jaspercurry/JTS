@@ -4,37 +4,31 @@
 
 """Ordered registry for jasper-doctor checks.
 
-A check is registered by the module of the subsystem it observes, and
-``MODULE_ROSTER`` below is the display order (ADR-0233 rule 4): checks
-appear module by module in roster order, and within a module in source
-order. Registering from a module the roster does not name is an
-import-time error, so a new module has to be given a position before it
-can run.
+``MODULE_ROSTER`` is the display order (ADR-0233 rule 4): checks appear module
+by module in roster order, and within a module in source order. Registering
+from a module the roster does not name is an import-time error.
 
-- **The bare-vs-tuple distinction.** A check with ``needs_cfg=False`` is
-  emitted as a bare function, so the harness derives its displayed/crash
-  label from ``fn.__name__`` (``check_env_file`` → ``"env file"``). A
-  check with ``needs_cfg=True`` is emitted as ``(label, fn bound to cfg)``
-  — the explicit label plus the ``cfg`` binding.
-
-- **Async and hardware-sensitive checks carry explicit metadata.** A
-  check flagged ``is_async=True`` is awaited directly by the harness.
-  A check with ``exclusive_group=`` may still run while unrelated checks
-  are in flight, but only one check in that group runs at a time. This
-  keeps ALSA/proc evidence probes from observing one another's temporary
-  opens while still allowing the rest of the subprocess-heavy doctor to
-  run concurrently.
-
-- **``core=True`` puts a check in ``--core``** (ADR-0233 rule 5); a
-  ``--core`` run imports only ``CORE_MODULES``.
+- A check with ``needs_cfg=False`` is emitted as a bare function, so its label
+  derives from ``fn.__name__``; ``needs_cfg=True`` emits ``(label, fn bound to
+  cfg)``.
+- ``is_async=True`` checks are awaited directly. Checks sharing an
+  ``exclusive_group=`` run one at a time, so ALSA/proc probes do not see each
+  other's temporary opens.
+- ``core=True`` puts a check in ``--core`` (ADR-0233 rule 5); a ``--core`` run
+  imports only ``CORE_MODULES``.
+- ``needs=`` names the rows (by function name) a check depends on; when one
+  fails the dependent is reported ``skipped`` (ADR-0488). A ``core`` check
+  takes no ``needs``.
+- ``probe=True`` keeps a check out of the default run (ADR-0488 decision 6);
+  ``--probe`` runs it, and ``--core`` runs its own probes regardless.
 """
 from __future__ import annotations
 
 import importlib
-from dataclasses import dataclass
-from typing import Awaitable, Callable, TypeVar
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Literal, TypeVar
 
-from ._shared import CheckResult
+from ._shared import CheckResult, REASON_MODULE_IMPORT_FAILED, redacted_detail
 
 F = TypeVar(
     "F", bound=Callable[..., CheckResult] | Callable[..., Awaitable[CheckResult]]
@@ -55,7 +49,8 @@ MODULE_ROSTER: tuple[str, ...] = (
     "correction",
     "memory",
     "drift",
-    "resilience",
+    "units",
+    "recovery",
     "aec",
     "audio_runtime_fanin",
     "audio_runtime_camilla",
@@ -75,7 +70,8 @@ CORE_MODULES: frozenset[str] = frozenset({
     "renderers",
     "privsep",
     "web",
-    "resilience",
+    "units",
+    "recovery",
     "audio_runtime_fanin",
     "audio_runtime_camilla",
     "audio_runtime_ring",
@@ -111,7 +107,6 @@ STREAMBOX_OMITTED_DOCTOR_CHECKS = frozenset({
     "check_citibike",
     "check_subway",
     "check_bus",
-    "check_weather",
 })
 
 
@@ -128,9 +123,53 @@ class RegisteredCheck:
     exclusive_group: str = ""
     timeout_s: float = 0.0
     core: bool = False
+    needs: tuple[str, ...] = ()
+    probe: bool = False
+
+    @property
+    def id(self) -> str:
+        return self.func.__name__
 
 
 _REGISTRY: list[RegisteredCheck] = []
+@dataclass(frozen=True)
+class GateVerdict:
+    """What a module gate read (ADR-0488 decision 8). ``off`` needs positive
+    evidence: the owner read the state cleanly and it says off. ``unknown``
+    (the state could not be read) runs the module under one ``warn`` row."""
+
+    state: Literal["on", "off", "unknown"]
+    reason: str = ""
+    evidence: dict[str, str | int | float | bool | None] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ModuleGate:
+    fn: Callable[[], GateVerdict]
+    runs_when_off: frozenset[str]
+
+
+_MODULE_GATES: dict[str, ModuleGate] = {}
+
+
+def doctor_module_gate(
+    *, runs_when_off: tuple[str, ...] = (),
+) -> Callable[[Callable[[], GateVerdict]], Callable[[], GateVerdict]]:
+    """Register the decorated function as its module's gate. When it says
+    ``off``, one ``skipped`` row stands in for the module's checks, except
+    the check ids in ``runs_when_off``: rows that can find a leftover of the
+    on state on an off box."""
+
+    def register(fn: Callable[[], GateVerdict]) -> Callable[[], GateVerdict]:
+        module = fn.__module__.rsplit(".", 1)[-1]
+        _MODULE_GATES[module] = ModuleGate(fn, frozenset(runs_when_off))
+        return fn
+
+    return register
+
+
+def module_gate(module: str) -> ModuleGate | None:
+    return _MODULE_GATES.get(module)
 
 
 def doctor_check(
@@ -141,6 +180,8 @@ def doctor_check(
     exclusive_group: str = "",
     timeout_s: float = 0.0,
     core: bool = False,
+    needs: tuple[str, ...] = (),
+    probe: bool = False,
 ) -> Callable[[F], F]:
     """Register a doctor check and return it unchanged.
 
@@ -168,6 +209,11 @@ def doctor_check(
             must be in ``CORE_MODULES``, or ``--core`` would never import
             it, and the check may not take ``needs_cfg``: a ``--core`` run
             builds no ``Config``.
+        needs: ids of rows that must not have failed for this check to
+            run. Each must precede this check in roster order; one that
+            does not, or is absent from the run, is not waited on.
+        probe: True iff only ``--probe`` (or ``--core``, for a core
+            check) runs this check.
     """
 
     def _register(fn: F) -> F:
@@ -183,6 +229,11 @@ def doctor_check(
                 "module MODULE_ROSTER does not name; add the module to the "
                 "roster at the position its checks should display."
             )
+        if core and needs:
+            raise ValueError(
+                f"{fn.__name__} is core=True with needs=; --core must run "
+                "every one of its checks (ADR-0248)."
+            )
         _REGISTRY.append(
             RegisteredCheck(
                 module=module,
@@ -193,6 +244,8 @@ def doctor_check(
                 exclusive_group=exclusive_group,
                 timeout_s=timeout_s,
                 core=core,
+                needs=needs,
+                probe=probe,
             )
         )
         return fn
@@ -218,10 +271,38 @@ def registered_checks(
     wanted = CORE_MODULES if core_only else frozenset(MODULE_ROSTER)
     if only is not None:
         wanted = wanted & {only}
+    failed: dict[str, Exception] = {}
     for name in wanted:
-        importlib.import_module(f".{name}", __package__)
+        try:
+            importlib.import_module(f".{name}", __package__)
+        except Exception as e:  # noqa: BLE001
+            failed[name] = e
     entries = [
         c for c in _REGISTRY
-        if c.module in wanted and (not core_only or c.core)
+        if c.module in wanted and c.module not in failed
+        and (not core_only or c.core)
     ]
+    entries += [_import_failed_entry(m, e) for m, e in failed.items()]
     return sorted(entries, key=lambda c: _ROSTER_POSITION[c.module])
+
+
+def _import_failed_entry(module: str, exc: Exception) -> RegisteredCheck:
+    """One failing row in place of every row a module that cannot import
+    would have registered, so the rest of the run still gives a verdict."""
+    missing = exc.name if isinstance(exc, ImportError) and exc.name else ""
+    detail = redacted_detail(
+        f"module failed to import: {type(exc).__name__}"
+        + (f" ({missing})" if missing else "")
+    )
+    label = f"{module} module"
+
+    def check_module_import() -> CheckResult:
+        return CheckResult(
+            label, "fail", detail, reason=REASON_MODULE_IMPORT_FAILED,
+        )
+
+    check_module_import.__name__ = f"check_{module}_module_import"
+
+    return RegisteredCheck(
+        module=module, func=check_module_import, label=label, core=True,
+    )

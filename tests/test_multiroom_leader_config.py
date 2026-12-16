@@ -3,12 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """leader_config — the grouping reconciler's CamillaDSP apply arm
-(Increment 5). Pure parts + the fail-closed refusal path (which raises in
-prepare, before any websocket I/O): the restore ladder decision, the
-prior-config stash, and the bonded-leader bake's graph-carrier refusal
-over a roleful/active config. The SUCCESS apply flows do real CamillaDSP
-websocket I/O and are validated on hardware (the doctor's `leader pipe`
-check + grouping runtime health are their backstops)."""
+(Increment 5)."""
 from __future__ import annotations
 
 import json
@@ -16,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.dsp_control.camilla_config_contract import playback_is_pipe
+from jasper.camilla.config_contract import playback_is_pipe
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.multiroom.leader_config import (
     BONDED_CONFIG_PATH,
@@ -70,7 +65,7 @@ def test_is_pipe_config_distinguishes_pipe_from_solo(tmp_path):
     """The content check both stash guards share, against REAL emitted
     configs (emitter/scanner drift fails here)."""
     from jasper.multiroom.leader_config import _is_pipe_config
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
@@ -104,7 +99,7 @@ def test_is_pipe_config_distinguishes_pipe_from_solo(tmp_path):
     ('  playback:\n    type: Alsa\n    device: "jts_ring_playback"\n', False),
 ])
 def test_playback_is_pipe_keys_on_type_and_exact_filename(playback, expected):
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     text = "devices:\n" + (playback % {"fifo": SNAPFIFO})
     assert playback_is_pipe(text, SNAPFIFO) is expected
@@ -113,7 +108,7 @@ def test_playback_is_pipe_keys_on_type_and_exact_filename(playback, expected):
 def test_playback_is_pipe_fails_closed_on_a_duplicated_devices_key():
     """An ambiguous config yields no devices subset at all, so the pipe
     answer is False rather than a guess."""
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     one = f'devices:\n  playback:\n    type: File\n    filename: "{SNAPFIFO}"\n'
     assert playback_is_pipe(one, SNAPFIFO) is True
@@ -124,7 +119,7 @@ def test_bonded_and_restore_names_are_jts_generated():
     """The /sound preserve logic must recognise the reconciler's configs
     as JTS-generated — else a profile save while bonded would refuse with
     the custom-config error (or worse, an unlisted name would be treated
-    as hand-rolled). Pins the _JTS_GENERATED_RE registration."""
+    as hand-rolled)."""
     from jasper.sound.camilla_yaml import is_jts_generated_config
 
     assert is_jts_generated_config(
@@ -138,13 +133,9 @@ def test_bonded_and_restore_names_are_jts_generated():
 async def test_apply_bonded_leader_refuses_active_config(tmp_path, monkeypatch):
     """The leader bake must fail CLOSED over a roleful active-crossover config
     — never silently rewrite it into the stereo pipe (which would drop the
-    crossover/limiter/HP). PR-3 lets a SOLO active baseline host preference EQ,
-    but an active baseline forming a bond is the deferred active×grouping case,
-    so the leader bake still refuses — now with the typed bonded-member reason
-    (it passes member_kwargs, the bonded-bake signal). The refusal raises in
-    prepare, before any websocket swap, so it is hardware-free."""
+    crossover/limiter/HP)."""
     from jasper.multiroom import leader_config
-    from jasper.multiroom.config import GroupingConfig
+    from jasper.grouping.config import GroupingConfig
     from jasper.sound.graph_carrier import CarrierCannotHostEq
     from tests.test_active_speaker_runtime_contract import _active_baseline_yaml
 
@@ -217,19 +208,7 @@ def test_solo_restore_emit_is_lenient_under_protected_tweeter(tmp_path, monkeypa
 
 
 async def _run_solo_restore(tmp_path, monkeypatch) -> Path:
-    """Drive ``restore_solo_config``'s re_emit arm; return the written config.
-
-    The re_emit unwind arm (stash missing/gone) is the one place in this module
-    that calls emit_sound_config directly instead of going through
-    member_camilla_kwargs — see
-    test_solo_restore_emit_is_lenient_under_protected_tweeter for why: un-bonding
-    must always succeed.
-
-    The shared apply engine is replaced with a stub that just runs ``prepare``:
-    its locking/validation machinery is unrelated to what these tests pin and
-    would otherwise need a real writer lock path and a CamillaDSP-valid
-    candidate on disk.
-    """
+    """Drive ``restore_solo_config``'s re_emit arm; return the written config."""
     from jasper.multiroom import leader_config
 
     monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(tmp_path / "profile.json"))
@@ -251,7 +230,7 @@ async def _run_solo_restore(tmp_path, monkeypatch) -> Path:
         if prepare is not None:
             prepare()
 
-    monkeypatch.setattr("jasper.dsp_control.dsp_apply.apply_dsp_config", fake_apply_dsp_config)
+    monkeypatch.setattr("jasper.camilla.apply.apply_dsp_config", fake_apply_dsp_config)
 
     class _Cam:
         async def get_config_file_path(self, *, best_effort=True):
@@ -285,14 +264,7 @@ def _unplanned_events(caplog) -> list[dict[str, str]]:
 
 
 def _solo_restore_yaml(muted=frozenset(), fold=None) -> str:
-    """The bytes the un-bond re-emit owes for a given channel plan.
-
-    Reconstructed from the same loaders `prepare` uses, so the comparison is
-    against a real emitter call rather than against another arm of the code
-    under test. The default arguments are the pre-plan call verbatim — the
-    emitter's solo-impact contract makes them byte-identical to passing
-    neither, which is what "byte-identical to today" means here.
-    """
+    """The bytes the un-bond re-emit owes for a given channel plan."""
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import load_profile
     from jasper.sound.settings import load_sound_settings, output_trim_db
@@ -386,16 +358,7 @@ async def test_un_bonding_never_refuses_on_a_corrupt_topology(
 async def test_un_bonding_never_refuses_on_a_valid_topology_with_a_bad_field(
     tmp_path, monkeypatch, caplog
 ):
-    """The case the corrupt-topology pins above cannot reach.
-
-    Those two die at an earlier gate — one is not JSON, the other has the wrong
-    `kind` — so neither exercises a topology that is valid all the way to a
-    single bad FIELD. This one is a well-formed mono layout whose
-    `hardware.device_id` is a JSON number: nothing refuses it until the schema
-    validates that field, which is exactly where an escaping error would reach
-    `apply_dsp_config`, be wrapped as `DspApplyError`, and re-raise — refusing
-    the un-bond this path forbids refusing.
-    """
+    """The case the corrupt-topology pins above cannot reach."""
     import json as _json
 
     from jasper.multiroom import leader_config

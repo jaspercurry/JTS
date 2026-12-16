@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Session-scoped fixed measurement volume + fail-closed latch (Wave 2 C).
-
-Pins the durable latch semantics: intent written BEFORE
-the first volume mutation, restore-exactly-once, readback-confirm failure ->
-unresolved / emergency, wall-clock ceiling force-drain (live and on hydration),
-and crash hydration staying fail-closed without relying on a process restart to
-flip states.
-"""
+"""Session-scoped fixed measurement volume + fail-closed latch (Wave 2 C)."""
 from __future__ import annotations
 
 import asyncio
@@ -129,20 +122,7 @@ class FakeVolume:
 def test_the_hf_ceiling_moves_with_its_ANCHOR_contract_shape(
     caplog, woofer_peak, expected_woofer_cap, expected_tweeter_cap, anchor
 ):
-    """The derived tweeter cap is a delta from the WOOFER's own cap.
-
-    So it moves with the woofer's contract shape, and by 20 dB on this
-    fixture. A woofer that declares -20 anchors the derivation there; one that
-    declares nothing anchors it at the woofer class default, which for a
-    low-frequency role IS full scale. Both are correct answers to different
-    declarations under the 2026-08-23 ruling -- there is no refusal here, and
-    the mic-measured commissioning stop still bounds physical output -- but a
-    20 dB shift on a compression driver must be a NAMED fact rather than an
-    emergent one, so the supersede line carries the anchor it used.
-
-    Mutation guard: stop passing the anchor through ``_derived_hf_ceiling_dbfs``
-    and the ``anchor=``/``anchor_cap_dbfs=`` fields vanish from the receipt.
-    """
+    """The derived tweeter cap is a delta from the WOOFER's own cap."""
     profile, targets = _profile_and_targets(
         woofer_peak=woofer_peak, tweeter_peak=None, sensitivities={"woofer": 90.0, "tweeter": 100.8},
     )
@@ -262,10 +242,6 @@ def test_set_wall_clock_ceiling_stamps_the_next_open_and_stays_bounded(tmp_path)
     crossover-cloud commission legitimately outlasts the 3-entry flow's
     default — so the caller that built the plan sets it, and the OPEN
     session's own recorded value is what ``stale_active`` reads.
-
-    Fail-closed both ways: a nonsense value is refused rather than silently
-    disabling the walked-away guarantee, and no caller can stretch the ceiling
-    past ``MAX_WALL_CLOCK_CEILING_S``.
     """
     p = tmp_path / "sv.json"
     vol = FakeVolume(initial=-6.0)
@@ -391,11 +367,7 @@ DOOR_FACTORIES = [pytest.param(lambda vol: owner_door(vol.set, vol.get), id="own
 
 @pytest.mark.parametrize("door_factory", DOOR_FACTORIES)
 def test_establish_is_true_only_when_the_fader_confirms(door_factory):
-    """The open verb answers readback, never "the setter was called".
-
-    A door that answered ``True`` for an unconfirmed write would let a session
-    be admitted against a level the speaker is not playing at.
-    """
+    """The open verb answers readback, never "the setter was called"."""
     confirms = FakeVolume(initial=-6.0)
     drifts = FakeVolume(initial=-6.0, confirm_targets=set())
     establish = "establish_measurement_level_db"
@@ -407,15 +379,7 @@ def test_establish_is_true_only_when_the_fader_confirms(door_factory):
 def test_restore_lands_or_fails_but_never_reports_an_unwritten_level(
     door_factory,
 ):
-    """The drain verb answers readback too — and has a THIRD answer.
-
-    ``LANDED`` only when the fader carries the level; ``FAILED`` when the write
-    did not confirm. The third, ``DEFERRED``, is not reachable through a door
-    holding no competing claim, and is pinned where it lives — against a real
-    live claim, in the volume-claim suite. What matters here is that neither of
-    these two ever reports a level the fader does not carry: the exact→emergency
-    ladder and its durable latch are built on that.
-    """
+    """The drain verb answers readback too — and has a THIRD answer."""
     confirms = FakeVolume(initial=-6.0)
     drifts = FakeVolume(initial=-6.0, confirm_targets=set())
     restore = "restore_household_level_db"
@@ -431,14 +395,7 @@ def test_restore_lands_or_fails_but_never_reports_an_unwritten_level(
 def test_the_door_reads_the_household_level_the_fader_actually_carries(
     door_factory,
 ):
-    """The snapshot is a reading, not a declaration.
-
-    ``open`` persists this number as ``original_main_volume_db`` before its
-    first mutation, and every drain restores toward it. A door that answered
-    with a level some owner DECLARES rather than one the fader carries would
-    snapshot the intent instead of the state — and the crash this write exists
-    to survive is precisely the one where those two disagree.
-    """
+    """The snapshot is a reading, not a declaration."""
     vol = FakeVolume(initial=-6.0)
     assert asyncio.run(door_factory(vol).read_household_level_db()) == -6.0
 
@@ -447,12 +404,7 @@ def test_the_door_reads_the_household_level_the_fader_actually_carries(
 def test_a_door_that_cannot_confirm_either_candidate_latches_unresolved(
     tmp_path, door_factory,
 ):
-    """The ladder rides the door: exact, then emergency, then the latch.
-
-    Drives all three rungs through the door rather than through the raw
-    callables, which is the coupling W5-c1 changes — a pin taken one level
-    below the door could not see a binding that stopped falling through.
-    """
+    """The ladder rides the door: exact, then emergency, then the latch."""
     opener = FakeVolume(initial=-6.0, confirm_targets={-12.0})
     plan = SessionVolumePlan(state_path=tmp_path / "sv.json")
     assert asyncio.run(

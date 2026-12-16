@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Mapping
 
 from jasper.platform.atomic_io import atomic_write_json
-from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, EvidenceUnavailable, unavailable
+from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.audio_measurement.series_stats import series_stats
 from jasper.audio_measurement.timing_verification import timing_next_action
 
@@ -21,12 +21,12 @@ from .alignment_evidence import commissioning_alignment, round_alignment
 from .baseline_profile import applied_layer_names
 from .baseline_record import candidate_layer_fingerprints
 from .candidate_bank import CandidateBankRefusal, find_banked_candidate
+from .candidate_parts import declared_layer_fingerprints
 from .crossover_v2.evidence_packet import EVIDENCE_KEY, build_round_evidence, fingerprinted
 from .crossover_v2.intervention import CloudFitTerms
 from .crossover_v2.position_cycle import OWN_WINDOW, take_curve
-from .crossover_v2.prescription_contract import contract_programs, prescription_contracts
 from .crossover_v2.round_inputs import (
-    INDEX_FILENAME, PACKET_FILENAME, PICTURE_FILENAME, ROUND_PACKET_SCHEMA, RoundInputs, SetTakes, files_by_set,
+    INDEX_FILENAME, PACKET_FILENAME, PICTURE_FILENAME, ROUND_PACKET_SCHEMA, RoundInputs, SetTakes,
     round_inputs, prescription_sources, ROUND_INPUT_ERRORS, with_records,
 )
 from .frequency_plot import prepare_plot_curve
@@ -44,27 +44,15 @@ if TYPE_CHECKING:
     from .round_bank import BankedRound
 
 
-def banked_evidence(inputs: RoundInputs) -> tuple[dict[str, Any], Exception | None]:
+def banked_evidence(inputs: RoundInputs) -> dict[str, Any]:
     """The evidence a bank stores in ``packet.json``, built once from the round's
-    inputs (ADR-0371), and the error when that build failed. A failed build
-    stores ``evidence: None``, which readers refuse (ADR-0383)."""
+    inputs (ADR-0371). A failed build stores ``evidence: None``, which readers
+    refuse (ADR-0383)."""
     try:
         evidence = build_round_evidence(inputs)
-    except (*ROUND_INPUT_ERRORS, EvidenceUnavailable) as exc:
-        return {"packet_fingerprint": None, EVIDENCE_KEY: None}, exc
-    return {"packet_fingerprint": evidence.get("packet_fingerprint"), EVIDENCE_KEY: fingerprinted(evidence)}, None
-
-
-def store_banked_evidence(round_dir: Path) -> Exception | None:
-    """Store a round's evidence in its ``packet.json`` when a bank other than
-    :func:`write_round_packet` banks it, keeping what the file already holds.
-    It names its round as that bank does: a packet's bass evidence binds on ``round_id``.
-    A file it creates takes this build's ``schema``; one another bank wrote keeps its own."""
-    stored, error = banked_evidence(round_inputs(round_dir))
-    path = round_dir / PACKET_FILENAME
-    packet = json.loads(path.read_text()) if path.is_file() else {}
-    atomic_write_json(path, {"schema": ROUND_PACKET_SCHEMA, "round_id": round_dir.name, **packet, **stored})
-    return error
+    except (*ROUND_INPUT_ERRORS, EvidenceUnavailable):
+        return {"packet_fingerprint": None, EVIDENCE_KEY: None}
+    return {"packet_fingerprint": evidence.get("packet_fingerprint"), EVIDENCE_KEY: fingerprinted(evidence)}
 
 
 def _refusal_code(exc: Exception, fallback: str) -> str:
@@ -125,11 +113,11 @@ def _packet_takes(group: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _set_layers(group: Mapping[str, Any], profile: Mapping[str, Any], root: Path) -> dict[str, Any]:
-    """A view set's ``layer_fingerprints``: the applied tune's for the run's base, else those an apply of
-    its candidate would record. A candidate set the bank cannot read against an applied tune names none
-    (ADR-0437)."""
+    """A view set's ``layer_fingerprints``: for the run's base, the applied tune's, else the declared tune's
+    (ADR-0465); else those an apply of its candidate would record. A candidate set the bank cannot read
+    against an applied tune names none (ADR-0437)."""
     if group.get("base"):
-        return {"layer_fingerprints": layer_fingerprints(profile)}
+        return {"layer_fingerprints": layer_fingerprints(profile) if profile else declared_layer_fingerprints()}
     try:
         candidate = find_banked_candidate(group["capture_basis"]["candidate_id"], root=root).candidate
         return {"layer_fingerprints": candidate_layer_fingerprints(candidate, profile["recomposition_snapshot"])}
@@ -143,7 +131,6 @@ def write_round_packet(target: Path, manifest_path: str | None, views: list[dict
     manifest = with_records(inputs.session_dir, json.loads(Path(manifest_path).read_text()),
                             disclose=True, every_take=True) if manifest_path else {}
     purpose = run_purpose(manifest.get("preset"))
-    errors: list[dict[str, Any]] = []
     series: list[dict[str, Any]] = []
     artifacts: dict[str, Any] = {"frequency_png": None, "frequency_view": None,
                                **{f"{family}_views": [] for family in PACKET_FAMILIES}, "manifest": manifest_path}
@@ -167,8 +154,8 @@ def write_round_packet(target: Path, manifest_path: str | None, views: list[dict
                                    **gates, "stats": series_stats(curve, plot, gates["trusted_floor_hz"])})
             atomic_write_json(view_path, view)
             artifacts["frequency_view"] = str(view_path)
-    except ROUND_INPUT_ERRORS + (ImportError, EvidenceUnavailable) as exc:
-        errors.append({"artifact": "frequency", "reason": getattr(exc, "reason", "frequency_unavailable")})
+    except ROUND_INPUT_ERRORS + (ImportError, EvidenceUnavailable):
+        pass
     if (target / PICTURE_FILENAME).is_file():
         artifacts["frequency_png"] = str(target / PICTURE_FILENAME)
     analysis: dict[str, list[dict[str, Any]]] = {family: [] for family in PACKET_FAMILIES}
@@ -190,24 +177,10 @@ def write_round_packet(target: Path, manifest_path: str | None, views: list[dict
     except ROUND_INPUT_ERRORS:
         sources = {}
     profile = sources.get("applied_profile") or {}
-    limits = {}
     sets = view_sets(manifest)
-    for group in sets:
-        try:
-            section_sources = prescription_sources(inputs, set_id=group["set_id"] if files_by_set(sets) else None)
-            if purpose in contract_programs(section_sources):
-                contract = prescription_contracts(programs=(purpose,), **section_sources)[purpose]
-                limits[group["set_id"]] = {key: value for key, value in contract.items() if key != "evidence_declarations"}
-        except ROUND_INPUT_ERRORS as exc:
-            limits[group["set_id"]] = unavailable(_refusal_code(exc, REASON_UNREADABLE))
-    stored, error = banked_evidence(inputs)
-    if error is not None:
-        errors.append({"artifact": EVIDENCE_KEY, "reason": getattr(error, "reason", "evidence_unavailable"),
-                       **({"detail": error.detail} if isinstance(error, EvidenceUnavailable) else {})})
+    stored = banked_evidence(inputs)
     refused: dict[str, EvidenceUnavailable] = {}
     clouds = design_clouds(manifest, refused=refused)
-    errors += [{"artifact": "design_clouds", "set_id": set_id, "reason": refusal.reason, "detail": refusal.detail}
-               for set_id, refusal in sorted(refused.items())]
     alignments, alignment_verdict = round_alignment(
         {**manifest, "round_id": target.name}, sources,
     ) if purpose == PURPOSE_SPEAKER else ([], None)
@@ -215,7 +188,6 @@ def write_round_packet(target: Path, manifest_path: str | None, views: list[dict
     packet = {"schema": ROUND_PACKET_SCHEMA, "round_id": target.name, "run_id": manifest.get("run_id"),
               "result": manifest.get("status"), "reason": manifest.get("reason"),
               "preset": manifest.get("preset"), "layout": manifest.get("layout"), "level": manifest.get("level"),
-              "prescriptions": sources.get("candidate", {}).get("analysis", {}).get("evidence", {}).get("prescriptions", {}),
               "applied": {**(applied_identity(profile) or {}), "layers": applied_layer_names(profile)},
               "sets": [{"set_id": g["set_id"], "candidate_id": g["capture_basis"].get("candidate_id"), "base": g.get("base", False),
                         "takes": _packet_takes(g), **(_set_layers(g, profile, target.parent) if g in sets else {})}
@@ -227,8 +199,8 @@ def write_round_packet(target: Path, manifest_path: str | None, views: list[dict
               "alignment": alignments, "alignment_verdict": alignment_verdict,
               "next_action": timing_next_action(alignment_verdict or {},
                   measured=axis.get("timing_verdict") == TIMING_MEASURED,
-                  needs_measurement=axis.get("timing_verdict") == TIMING_NEEDS_MEASUREMENT),
-              **stored, "limits": limits, "artifacts": artifacts, "unavailable": errors}
+                  needs_measurement=axis.get("timing_verdict") == TIMING_NEEDS_MEASUREMENT, needs=axis.get("timing_needs")),
+              **stored, "artifacts": artifacts}
     if packet["fits"] or purpose == PURPOSE_SPEAKER:
         packet["verdicts"] = round_verdicts(packet, manifest=manifest, clouds=clouds, sources=sources)
     atomic_write_json(target / PACKET_FILENAME, packet)
@@ -239,7 +211,8 @@ def write_round_packet(target: Path, manifest_path: str | None, views: list[dict
 def wait_answer(banked: BankedRound, result: Mapping[str, Any], *, verbose: bool) -> dict[str, Any]:
     packet_path = banked.path / PACKET_FILENAME
     packet = json.loads(packet_path.read_text()) if packet_path.is_file() else {}
-    return {"result": result.get("result"), "reason": result.get("reason") or packet.get("reason"), "round_dir": str(banked.path),
+    return {"result": result.get("result"), "reason": result.get("reason") or packet.get("reason") or result.get("code"),
+            "preset": packet.get("preset"), "round_dir": str(banked.path),
             "packet": str(banked.path / PACKET_FILENAME),
             "picture": str(banked.path / PICTURE_FILENAME) if (banked.path / PICTURE_FILENAME).is_file() else None,
             **({"views": banked.provenance.get("views", [])} if verbose else {})}

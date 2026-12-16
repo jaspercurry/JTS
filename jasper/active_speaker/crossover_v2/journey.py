@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The phases a run's takes are planned and banked under (#2291)."""
+"""The phases a run's takes are planned and banked under."""
 
 from __future__ import annotations
 

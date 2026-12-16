@@ -18,7 +18,7 @@ from ._common import mask_secret, value_for_env
 
 def active_provider_id(state: dict[str, str]) -> str:
     return resolve_active_provider({
-        "JASPER_VOICE_PROVIDER": value_for_env(state, "JASPER_VOICE_PROVIDER", ""),
+        "JASPER_VOICE_PROVIDER": state.get("JASPER_VOICE_PROVIDER", "").strip(),
     })
 
 
@@ -88,7 +88,7 @@ def provider_settings(
     voice = value_for_env(state, provider.voice_env, default_voice_id(provider.id))
     return ProviderSettings(
         provider=provider,
-        masked_key=mask_secret(value_for_env(state, provider.key_env)),
+        masked_key=mask_secret(state.get(provider.key_env, "").strip()),
         model=Choice(f"{provider.id}_model", "Model", model,
                      model_options(provider, discovered, model)),
         options=(

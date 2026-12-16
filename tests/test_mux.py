@@ -19,25 +19,27 @@ from unittest.mock import ANY, DEFAULT, AsyncMock, MagicMock, call
 
 import pytest
 
-import jasper.playback_state.airplay_session as airplay_session
+import jasper.local_sources.airplay_session as airplay_session
 import jasper.mux as mux_module
-from jasper.service_state.accounts import Account
+from jasper.local_sources.spotify_accounts import Account
 from jasper.platform.busctl import BusctlResult
-from jasper.playback_state.music_sources import MUSIC_SOURCES, VolumeMode
+from jasper.local_sources.music_sources import MUSIC_SOURCES, VolumeMode
 from jasper.mux import Mux, Source
-from jasper.service_state.spotify_router import (
+from jasper.local_sources.spotify_router import (
     ACCOUNT_OK,
     AccountClient,
     AccountStatus,
     BuildResult,
     Router,
 )
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_control.volume_handoff import SourceHandoff
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.local_sources.renderer import audible_source
+from jasper.volume.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_curve import percent_to_db
+from jasper.volume.volume_handoff import SourceHandoff
+from jasper.volume.volume_persistence import VolumePersistence
 
 from ._async_wait import wait_signalled
+from .volume_coordinator_fixtures import _coord, _real_coord, pushes as pushes
 from ._log_events import event_field_maps, event_fields, event_records
 from .fake_clock_fixtures import FakeClock
 
@@ -46,13 +48,12 @@ S, A, B, U = Source.SPOTIFY, Source.AIRPLAY, Source.BLUETOOTH, Source.USBSINK
 
 
 class _FakeVolumeCoordinator:
-    """The coordinator's handoff surface; every step lands in `events`."""
-
     def __init__(self):
         self.events: list[str] = []
         self.next_result = "ok"
         self.finalize_result = True
         self.on_handoff_lease_exit = None
+        self.measurement: list[bool] = []
 
     @asynccontextmanager
     async def source_handoff_operation(self):
@@ -84,9 +85,21 @@ class _FakeVolumeCoordinator:
     async def publish_volume_context(self):
         self.events.append("publish_volume_context")
 
+    # The boot restore and the observer `run()` starts.
+    async def initialize(self):
+        return 50, "test"
+
+    async def active_source(self):
+        return Source.IDLE
+
+    async def maybe_reconcile_camilla(self, source=None):
+        return None
+
+    async def note_measurement_active(self, active):
+        self.measurement.append(active)
+
 
 def _handoff(source: Source) -> list[str]:
-    """One successful handoff's coordinator steps, as `_record_order` logs them."""
     return [
         "handoff_lease_enter",
         f"prepare:{source.value}",
@@ -124,8 +137,6 @@ def mux(tmp_path, monkeypatch):
 
 
 class _Probes:
-    """The four source probes; `play(*sources)` sets the next snapshot."""
-
     def __init__(self, mocks: dict[Source, AsyncMock]) -> None:
         self._mocks = mocks
 
@@ -148,7 +159,6 @@ def probes(monkeypatch, mux):
 
 @pytest.fixture
 def mux_clock(monkeypatch):
-    """Advanceable jasper.mux clock. The asyncio loop clock is untouched."""
     clock = FakeClock(start=1000.0)
     monkeypatch.setattr(mux_module, "time", clock)
     return clock
@@ -160,7 +170,6 @@ def _stub_pauses(mux: Mux):
 
 
 def _record_order(mux: Mux) -> list[str]:
-    """Log gate moves and losing-source cleanup into the coordinator's events."""
     events = mux._volume_coordinator.events
 
     async def select(source, **_):
@@ -179,7 +188,7 @@ def _record_order(mux: Mux) -> list[str]:
     return events
 
 
-def _usb_direct_lane(mux: Mux, monkeypatch, streaming):
+def _usb_direct_lane(mux: Mux, monkeypatch, streaming, *, fanin=None):
     """Drive the real USB liveness probe from fan-in's per-tick STATUS: each
     element is the direct lane's ``streaming`` edge, ``None`` a STATUS miss;
     the last element repeats."""
@@ -187,6 +196,12 @@ def _usb_direct_lane(mux: Mux, monkeypatch, streaming):
         mux, "_usbsink_streaming", Mux._usbsink_streaming.__get__(mux, Mux),
     )
     ticks = list(streaming)
+    if fanin is not None:
+        async def lane_mute(_label, muted):
+            fanin["muted"] = muted
+            return {}
+
+        mux._fanin_lane_mute = AsyncMock(side_effect=lane_mute)
 
     async def status(_socket_path, **_):
         value = ticks.pop(0) if len(ticks) > 1 else ticks[0]
@@ -199,6 +214,7 @@ def _usb_direct_lane(mux: Mux, monkeypatch, streaming):
                     "label": "usbsink",
                     "source": "direct",
                     "direct": {"streaming": value},
+                    **(fanin or {}),
                 },
             ],
         }
@@ -372,7 +388,6 @@ def _parked(started: asyncio.Event):
 
 
 def _run(mux, monkeypatch, reconcile, *, patrol_sec, control=None, adapter=None):
-    """`mux.run()` with its I/O parked and `reconcile` standing in for policy."""
     mux.POLL_INTERVAL_SEC = patrol_sec
     mux._fanin_none_best_effort = AsyncMock()
     mux._run_control_server = control or _parked(asyncio.Event())
@@ -585,7 +600,7 @@ def test_spotify_router_carries_the_household_accounts(mux, tmp_path, monkeypatc
         account=Account(name="jasper", cache_path="/nope"), sp=MagicMock(),
     )
     monkeypatch.setattr(
-        "jasper.service_state.spotify_router.build_clients",
+        "jasper.local_sources.spotify_router.build_clients",
         lambda _registry, **_: BuildResult(
             clients={"jasper": client},
             statuses=[AccountStatus(name="jasper", state=ACCOUNT_OK)],
@@ -639,10 +654,13 @@ async def test_usb_lane_is_muted_while_preempted_and_unmuted_once_others_idle(
     mux, probes, monkeypatch,
 ):
     """The mute sits downstream of the lane's telemetry, so a muted host still
-    reads as playing (no release/re-mute flap). Fan-in does not persist the
-    mute, so it is reasserted every tick until every other source is idle."""
-    mute = mux._fanin_lane_mute = AsyncMock(return_value={})
-    _usb_direct_lane(mux, monkeypatch, [False, True, True, False])
+    reads as playing (no release/re-mute flap). A fan-in restart drops the
+    mute, and the next tick's STATUS makes mux mute the lane again."""
+    fanin = {"muted": False}
+    _usb_direct_lane(
+        mux, monkeypatch, [False, True, True, True, False], fanin=fanin,
+    )
+    mute = mux._fanin_lane_mute
     await mux._tick()
     await mux._tick()
     assert mux._winner is U
@@ -652,12 +670,31 @@ async def test_usb_lane_is_muted_while_preempted_and_unmuted_once_others_idle(
     assert mux._winner is A
     assert mux._status_payload()["sources"]["usbsink"]["playing"] is True
 
+    fanin["muted"] = False
+    await mux._tick()
+    assert fanin["muted"] is True
+
     probes.play()
     await mux._tick()
     assert mute.await_args_list == [
         call("usbsink", True), call("usbsink", True), call("usbsink", False),
     ]
-    assert mux._usbsink_preempted is False
+    assert fanin["muted"] is False
+
+
+async def test_mux_restart_unmutes_a_lane_fanin_still_holds_muted(
+    mux, probes, monkeypatch,
+):
+    """Fan-in keeps a lane mute across a mux-only restart. A fresh mux must
+    read it from STATUS and unmute the lane when USB should be audible."""
+    _stub_pauses(mux)
+    fanin = {"muted": True}
+    _usb_direct_lane(mux, monkeypatch, [True], fanin=fanin)
+
+    await mux._tick()
+    await mux._tick()
+    assert mux._winner is U
+    assert mux._fanin_lane_mute.await_args_list == [call("usbsink", False)]
 
 
 async def test_a_new_usb_start_clears_its_old_mute_inside_the_handoff(
@@ -724,6 +761,32 @@ async def test_status_holds_the_last_committed_source_mid_handoff(mux, probes):
 
     assert mid_handoff == ["airplay"]
     assert mux._status_payload()["active_source"] == "spotify"
+
+
+async def test_the_volume_coordinator_reads_the_winner_in_process(
+    tmp_path, probes, monkeypatch,
+):
+    built = {}
+    monkeypatch.setattr(mux_module, "primary_controller", lambda: None)
+    monkeypatch.setattr(
+        mux_module, "build_volume_coordinator",
+        lambda **kw: built.update(kw) or _FakeVolumeCoordinator(),
+    )
+    monkeypatch.setattr(
+        "jasper.local_sources.renderer.mux_socket_command",
+        AsyncMock(return_value={"active_source": "idle"}),
+    )
+    m = _new_mux(tmp_path)
+    m._volume_coordinator = None
+    m._usbsink_streaming = probes[U]
+    _stub_pauses(m)
+    m._ensure_volume_coordinator()
+    backend = built["backend"]
+
+    for source in (A, S):
+        probes.play(source)
+        await m._tick()
+        assert await audible_source(backend) is source
 
 
 async def test_source_observations_serialize_probe_and_record(mux):
@@ -1194,6 +1257,117 @@ async def test_a_failed_auto_handoff_is_retried_unless_a_newer_start_wins(
     )
 
 
+@pytest.mark.parametrize(
+    ("winner", "handed_back"), [(S, True), (B, True), (A, False)],
+)
+async def test_a_push_mode_winner_stopping_hands_camilla_the_idle_level(
+    mux, probes, winner, handed_back,
+):
+    """A push-mode lane leaves Camilla at its pin; the same handoff as any
+    switch gives it the idle level before the gate closes (ADR-0455)."""
+    events = _record_order(mux)
+    probes.play(winner)
+    await mux._tick()
+    events.clear()
+
+    probes.play()
+    await mux._tick()
+
+    assert events == (_handoff(Source.IDLE) if handed_back else [])
+    assert mux._winner is None
+    assert mux._fanin_none.await_count == 1
+
+
+async def test_run_restores_the_level_once_then_starts_the_one_observer(
+    mux, monkeypatch,
+):
+    """jasper-mux owns the boot restore and the slider observer (ADR-0455):
+    the restore lands before the first reconcile, the observer stops with
+    `run()`."""
+    lifecycle: list[str] = []
+    reconciled = asyncio.Event()
+    coord = mux._volume_coordinator
+
+    async def initialize():
+        lifecycle.append("initialize")
+        return 50, "test"
+
+    class _Observer:
+        def __init__(self, coordinator, *, librespot_state_path):
+            assert coordinator is coord
+            lifecycle.append("observer")
+
+        async def start(self):
+            lifecycle.append("observer_start")
+
+        async def stop(self):
+            lifecycle.append("observer_stop")
+
+    async def reconcile(*, trigger, dirty_sources):
+        lifecycle.append(trigger)
+        reconciled.set()
+
+    coord.initialize = initialize
+    monkeypatch.setattr(mux_module, "VolumeObserver", _Observer)
+    task = _run(mux, monkeypatch, reconcile, patrol_sec=30.0)
+    try:
+        await wait_signalled(reconciled, "startup reconcile", producer=task)
+    finally:
+        await _stop(task)
+
+    assert lifecycle == [
+        "observer", "initialize", "observer_start", "startup", "observer_stop",
+    ]
+
+
+def _test_lane_mux(tmp_path, monkeypatch, coordinator) -> Mux:
+    """A mux over a real coordinator, with jasper-control's hold free."""
+    monkeypatch.setattr(mux_module, "fanin_command", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        "jasper.platform.control_client.get_measurement",
+        lambda **_: {"active": False},
+    )
+    return _new_mux(tmp_path, coordinator)
+
+
+@pytest.mark.parametrize(
+    "current_db", [percent_to_db(70) - 25.0, 0.0], ids=["raise", "lowering"],
+)
+async def test_a_held_test_lane_stops_the_reconciler_until_released(
+    tmp_path, monkeypatch, current_db,
+):
+    """The test lane is mandatory for every measurement window; the fader
+    hold is fail-soft. So the lane alone stands the reconciler down, in both
+    directions, and convergence resumes on release (ADR-0455)."""
+    coord, cam, _ = _real_coord(
+        tmp_path, active={}, db=current_db, level=70, mark_user_change=True,
+    )
+    mux = _test_lane_mux(tmp_path, monkeypatch, coord)
+    await mux.select_test_fanin_label("correction", "correction-measurement")
+
+    await coord.maybe_reconcile_camilla(source=Source.IDLE)
+    assert cam.set_calls == []
+
+    await mux.release_test_fanin_label("correction-measurement")
+    await coord.maybe_reconcile_camilla(source=Source.IDLE)
+    assert cam.set_calls == [pytest.approx(percent_to_db(70))]
+
+
+async def test_a_held_test_lane_holds_back_a_nonzero_slider_reading(
+    tmp_path, monkeypatch, pushes,
+):
+    coord, _cam, _ = _coord(tmp_path, selected="spotify", level=60, db=-20.0)
+    mux = _test_lane_mux(tmp_path, monkeypatch, coord)
+    await mux.select_test_fanin_label("correction", "correction-measurement")
+
+    assert not await coord.observe_source_volume(S, 40)
+    assert coord.get_listening_level() == 60
+
+    await mux.release_test_fanin_label("correction-measurement")
+    assert await coord.observe_source_volume(S, 40)
+    assert coord.get_listening_level() == 40
+
+
 # --- The fan-in gate's idle latch and failure episode ----------------------
 
 
@@ -1383,7 +1557,6 @@ async def test_bluetooth_preempt_is_a_best_effort_avrcp_pause(
 
 
 def _daemon_main(monkeypatch, tmp_path, ready: asyncio.Event) -> asyncio.Task:
-    """Start `_amain` with its I/O stubbed, signalling `ready` on `mux.ready`."""
     real_log_event = mux_module.log_event
 
     def signalling_log_event(target, name, **kwargs):
@@ -1412,9 +1585,7 @@ async def test_the_daemon_reports_ready_once_and_unwinds_on_sigterm(
 ):
     """SIGTERM's default disposition kills the interpreter with `run()`'s
     finally — the control server and renderer event tasks — unrun, so the
-    daemon asks asyncio to unwind instead and says so once. The handler is
-    captured rather than raised for real: a regression would otherwise kill
-    the pytest process instead of failing this test. Delete with the events.
+    daemon asks asyncio to unwind instead and says so once.
     """
     caplog.set_level(logging.INFO, logger=mux_module.__name__)
     handlers: dict[int, object] = {}

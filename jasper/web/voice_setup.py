@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from jasper.control.service_restart import restart_voice_daemon
-from jasper.runtime_config.assistant_loudness import (
+from jasper.voice.assistant_loudness import (
     DEFAULT_PROFILE_PATH as DEFAULT_LOUDNESS_PROFILE_PATH,
     ensure_seed_profile,
 )
@@ -43,7 +43,7 @@ from jasper.voice.model_discovery import (
     load_cache,
     refresh_provider_cache,
 )
-from jasper.service_state.usage import (
+from jasper.voice.usage import (
     DEFAULT_PRICING_FILE,
     default_pricing_as_of,
     load_pricing_overrides,
@@ -56,10 +56,9 @@ from jasper.platform.env_file import read_env_file
 from ..platform import systemd
 from ._common import (
     RESTART_CLAUSE,
+    WizardHandler,
     api_key_token_is_valid,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     form_guarded,
     send_html_response,
     send_rejected_form,
@@ -144,7 +143,7 @@ def _seed_config_from_state(state: dict[str, str]) -> SimpleNamespace:
     }
     for provider in PROVIDERS:
         prefix = provider.id
-        values[f"{prefix}_api_key"] = _value_for(state, provider.key_env)
+        values[f"{prefix}_api_key"] = state.get(provider.key_env, "").strip()
         values[f"{prefix}_model"] = _value_for(
             state,
             provider.model_env,
@@ -448,7 +447,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         if provider is None:
             send_see_other(handler, "./", flash="Choose a provider.")
             return
-        api_key = _value_for(current, provider.key_env).strip()
+        api_key = current.get(provider.key_env, "").strip()
         if not api_key:
             send_see_other(
                 handler,
@@ -574,8 +573,8 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         handler: BaseHTTPRequestHandler, form: dict[str, str],
     ) -> None:
         models, as_of, err = apply_pricing_paste(form.get("payload") or "")
-        if err is not None:
-            send_see_other(handler, _costs_location(form), flash=err)
+        if models is None:
+            send_see_other(handler, _costs_location(form), flash=err or "")
             return
         # MERGE into existing overrides (like the per-provider editor):
         # pasted models overlay, models the paste omitted are preserved.
@@ -624,15 +623,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/pricing-import": _post_pricing_import,
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

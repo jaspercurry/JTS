@@ -4,35 +4,27 @@
 
 """jasper-doctor checks — privilege-separation read access.
 
-The jasper-* service daemons run non-root under primary group ``jasper``. A
-config or state file written ``0600`` root-only is then unreadable by the
-owning daemon — and because those reads are fail-soft (a caught ``OSError``
-mapped to a benign default), a permission failure looks *identical* to "not
-configured / healthy". This module verifies, per daemon, that each file its
-code reads at runtime really is readable by that daemon's uid + group set,
-and WARNs with the file and mode instead of letting it degrade silently.
+The jasper-* daemons run non-root under primary group ``jasper``. A file
+written ``0600`` root-only is unreadable by its daemon, and because those
+reads are fail-soft (a caught ``OSError`` becomes a benign default) the
+failure looks identical to "not configured / healthy". Each check WARNs with
+the file and mode instead.
 
-``os.access`` cannot answer that: jasper-doctor runs as root, and
-``os.access`` tests the *caller's* permissions. Each check ``stat()``s the
-path and reasons about the daemon's own identity (uid, primary gid,
-supplementary gids resolved from the unit's live ``systemctl show``
-directives) against the file's owner / group / mode bits.
+``os.access`` cannot answer this: jasper-doctor runs as root. Each check
+``stat()``s the path and reasons about the daemon's own uid, primary gid and
+supplementary gids (from the unit's live ``systemctl show``).
 
-Scope is coarse and canonical: :data:`MANIFEST` lists the load-bearing reads
-per daemon — the security gates, the SSOT files each daemon re-reads fresh,
-and the CamillaDSP configs — under the group-``jasper`` trees
-``/var/lib/jasper`` and ``/var/lib/camilladsp``. It is not an exhaustive read
-trace, and it excludes the secret compartments (see
+:data:`MANIFEST` is coarse by design (the SSOT files each daemon re-reads and
+the CamillaDSP configs, under ``/var/lib/jasper`` and ``/var/lib/camilladsp``);
+it excludes the secret compartments (see
 :mod:`~jasper.cli.doctor.secret_compartments`).
-``tests/test_doctor_privsep.py`` drift-pins it against the systemd units so it
-cannot fall behind a unit edit or a new non-root daemon.
+``tests/test_doctor_privsep.py`` drift-pins it against the systemd units.
 
-The ``household_secret`` file gets its own check
-(:func:`check_household_secret_readable`) because present-but-unreadable
-there means the device-to-device ``/grouping/set`` gate has silently
-fail-safe-OPENED, which ``grouping.check_grouping_household_credential``
-cannot see: it keys on ``is_paired()``, which collapses absent and unreadable
-into the same ``""``.
+The ``household_secret`` file has its own check
+(:func:`check_household_secret_readable`): present-but-unreadable means the
+device-to-device ``/grouping/set`` gate has silently fail-safe-OPENED, which
+``grouping.check_grouping_household_credential`` cannot see (``is_paired()``
+collapses absent and unreadable into ``""``).
 """
 from __future__ import annotations
 
@@ -44,14 +36,13 @@ import stat as _stat
 from collections import Counter
 from dataclasses import dataclass, field
 
-from jasper.runtime import conversation_history
-from jasper.service_state import mic_mute_persistence
-from jasper.playback_state import mux_mode_persistence
+from jasper.voice import conversation_history
+from jasper.mics import mute_persistence
+from jasper.local_sources import mux_mode_persistence
 from ...active_speaker.design_draft import DEFAULT_DESIGN_DRAFT_PATH
-from ...control.control_token import TOKEN_FILE
 from ...sound.profile import PROFILE_PATH
 from ...sound.settings import SETTINGS_PATH
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.volume.volume_persistence import VolumePersistence
 from ...accessories.mic_env import DEFAULT_ACCESSORY_ADAPTER_PLAN_FILE
 from jasper.platform.env_load import (
     GROUPING_ENV_FILE,
@@ -64,7 +55,6 @@ from jasper.platform.env_load import (
     VOICE_PROVIDER_ENV_PATH,
     WAKE_MODEL_ENV_PATH,
     WEATHER_ENV_PATH,
-    DEFAULT_AEC_MODE_PATH,
 )
 from ...identity import identity_state
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, DEFAULT_CAMILLA_STATEFILE
@@ -124,8 +114,6 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             "jts-ring",
         ),
         paths=(
-            # Security gate: present-but-unreadable = CSRF gate silently off.
-            TOKEN_FILE,
             # SSOT files jasper-control re-reads FRESH on every /state / endpoint
             # call (it is not restarted on a wizard save).
             GROUPING_ENV_FILE,
@@ -134,7 +122,6 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             SPEAKER_NAME_ENV_PATH,
             TRANSIT_ENV_PATH,
             PEERING_ENV_PATH,
-            str(DEFAULT_AEC_MODE_PATH),
             PROFILE_PATH,
             SETTINGS_PATH,
             str(DEFAULT_CAMILLA_STATEFILE),
@@ -143,9 +130,6 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
     ),
     DaemonReadSpec(
         unit="jasper-web",
-        # The full (non-root) unit. The streambox variant
-        # (deploy/systemd/jasper-web-streambox.service) runs as root and self-skips at
-        # runtime; the drift test pins against this non-root unit.
         unit_file="deploy/systemd/jasper-web.service",
         user="jasper-web",
         group="jasper",
@@ -172,19 +156,13 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             PROFILE_PATH,
             SETTINGS_PATH,
             str(DEFAULT_DESIGN_DRAFT_PATH),
-        ),
-    ),
-    DaemonReadSpec(
-        unit="jasper-chat-web",
-        unit_file="deploy/systemd/jasper-chat-web.service",
-        user="jasper-web",
-        group="jasper",
-        supplementary_groups=(),
-        paths=(
-            # /assistant/chat/ re-reads these fresh so the browser toggle takes effect
-            # without restarting jasper-voice or jasper-chat-web.
+            # /assistant/chat/ re-reads these fresh so the browser toggle takes
+            # effect without restarting jasper-voice or jasper-web.
             conversation_history.DEFAULT_SETTINGS_PATH,
             conversation_history.DEFAULT_DB_PATH,
+            # The shared source-intent SSOT the Bluetooth power switch and
+            # /sources/ both drive.
+            SOURCE_INTENT_ENV,
         ),
     ),
     DaemonReadSpec(
@@ -200,36 +178,11 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
         ),
     ),
     DaemonReadSpec(
-        unit="jasper-bluetooth-web",
-        unit_file="deploy/systemd/jasper-bluetooth-web.service",
-        user="jasper-web",
-        group="jasper",
-        supplementary_groups=("bluetooth",),
-        paths=(
-            # The shared source-intent SSOT the Bluetooth power switch and
-            # /sources/ both drive.
-            SOURCE_INTENT_ENV,
-        ),
-    ),
-    DaemonReadSpec(
-        unit="jasper-system-web",
-        unit_file="deploy/systemd/jasper-system-web.service",
-        user="jasper-web",
-        group="jasper",
-        supplementary_groups=(),
-        paths=(
-            # The dashboard writes nothing and proxies the rest to
-            # jasper-control. Its one on-disk read is the token canonical_page()
-            # embeds — and the token read fails safe to gate-OFF on EACCES.
-            TOKEN_FILE,
-        ),
-    ),
-    DaemonReadSpec(
         unit="jasper-mux",
         unit_file="deploy/systemd/jasper-mux.service",
         user="jasper-mux",
         group="jasper",
-        supplementary_groups=("jasper-intsecrets",),
+        supplementary_groups=("audio", "jasper-intsecrets"),
         paths=(
             mux_mode_persistence.DEFAULT_PATH,
             VolumePersistence.DEFAULT_PATH,
@@ -249,7 +202,7 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             # repeated here.
             TOOL_STATE_ENV_PATH,
             VOICE_PROVIDER_ENV_PATH,
-            mic_mute_persistence.DEFAULT_PATH,
+            mute_persistence.DEFAULT_PATH,
         ),
     ),
     # jasper-input's one on-disk read is the accessory reconciler's adapter
@@ -289,7 +242,7 @@ _SPEC_BY_UNIT: dict[str, DaemonReadSpec] = {s.unit: s for s in MANIFEST}
 # `User=jasper-*` unit to appear in MANIFEST or here, so a new non-root daemon
 # cannot be added without a scope decision.
 OUT_OF_SCOPE_NONROOT_UNITS: frozenset[str] = frozenset(
-    {"jasper-dac-init", "jasper-headphone-monitor", "jasper-usbsink"}
+    {"jasper-dac-init", "jasper-usbsink"}
 )
 
 
@@ -560,7 +513,7 @@ def check_household_secret_readable() -> CheckResult:
 
     Complements ``grouping.check_grouping_household_credential``, which keys on
     ``is_paired()`` and therefore cannot distinguish absent from unreadable."""
-    from ...control import household_credential
+    from ...multiroom import household_credential
 
     label = "household secret readable"
     path = household_credential.SECRET_FILE

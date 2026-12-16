@@ -27,7 +27,7 @@ select_audio_hardware_roles() {
     fi
     echo "  Output DAC: CARD=${OUTPUT_DAC_CARD}"
     echo "  Output DAC id: ${OUTPUT_DAC_ID}"
-    export DONGLE_CARD APPLE_DONGLE_PRESENT APPLE_DONGLE_SERVICE_CARD
+    export DONGLE_CARD APPLE_DONGLE_PRESENT
     export OUTPUT_DAC_CARD OUTPUT_DAC_ID OUTPUT_DAC_RECOGNIZED
 }
 
@@ -66,7 +66,7 @@ install_alsa() {
     # /etc/asound.conf provides the system-wide ALSA PCM definitions; its own
     # header owns what they are and why (deploy/alsa/asoundrc.jasper).
     # It MUST stay world-readable: renderers run as non-root users
-    # (shairport-sync, librespot as `pi`) and cannot otherwise resolve the
+    # (shairport-sync, librespot, each as its own user) and cannot otherwise resolve the
     # user-space PCM names it declares. The backup's grep guard keys on our
     # own content; a symlink is ours (created below) and is never backed up.
     if [[ -f /etc/asound.conf && ! -L /etc/asound.conf ]] \
@@ -84,7 +84,7 @@ install_alsa() {
             JASPER_ALSA_RATE_CONVERTER samplerate_medium 0644 0770
         echo "  /var/lib/jasper/audio_quality.env defaulted to samplerate_medium."
     fi
-    # 2775 root:jasper (setgid): jasper-control renders here; o+rx stays so pi-run renderers can read the /etc/asound.conf symlink.
+    # 2775 root:jasper (setgid): jasper-control renders here; o+rx stays so non-root renderers can read the /etc/asound.conf symlink.
     install -d -m 2775 -o root -g jasper /var/lib/jasper-asound
     install -m 0644 \
         "${REPO_DIR}/deploy/alsa/asoundrc.jasper" \

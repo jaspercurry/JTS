@@ -8,6 +8,7 @@ from __future__ import annotations
 from jasper.control.service_restart import RestartResult
 
 import http
+import os
 import json
 import shutil
 import subprocess
@@ -18,7 +19,7 @@ from urllib.parse import urlencode
 import pytest
 
 from jasper.web import home_assistant_setup as ha
-from jasper.web._common import RestartOutcome
+from jasper.control.service_restart import RestartOutcome
 from tests._log_events import leaked_lines
 from tests._web_test_helpers import assert_canonical_page, make_real_handler
 
@@ -401,20 +402,46 @@ def test_post_disconnect_clears_and_restarts(monkeypatch):
     assert restarted["n"] == 1
 
 
-def test_credentials_for_copy_returns_creds_with_csrf(monkeypatch):
+def test_disconnect_whose_delete_fails_flashes_a_failure(tmp_path, monkeypatch):
+    token = "d" * 64
+    restarts: list[None] = []
+    monkeypatch.setattr(
+        ha, "restart_voice_daemon",
+        lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
+    )
+    flash_error = Mock(wraps=ha.flash_error)
+    monkeypatch.setattr(ha, "flash_error", flash_error)
+    path = tmp_path / "home_assistant.env"
+    path.write_text("JASPER_HA_URL=http://ha.test:8123\n")
+
+    def unlink_fails(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "unlink", unlink_fails)
+    h, _ = make_real_handler(
+        ha._make_handler({"state_path": str(path)}), "/disconnect",
+        body=b"csrf_token=" + token.encode(),
+        headers={"Cookie": "jts_csrf=" + token},
+    )
+    h.do_POST()
+
+    flash_error.assert_called_once()
+    assert h.status == int(http.HTTPStatus.SEE_OTHER)
+    assert h.header_values("Location") == ["./"]
+    assert restarts == []
+    assert path.exists()
+
+
+def test_no_route_returns_the_stored_token(monkeypatch):
     token = "f" * 64
     monkeypatch.setattr(ha, "read_env_file", lambda path: _state_connected())
-    # Header-form CSRF (the JS sends X-CSRF-Token).
     h = _make_request("/credentials-for-copy", body=b"", cookies="jts_csrf=" + token)
     h.headers["X-CSRF-Token"] = token
     h.do_POST()
-    assert h.status == 200
-    payload = json.loads(h.wfile.getvalue().decode())
-    assert payload["url"] == "http://homeassistant.local:8123"
-    assert payload["token"].startswith("eyJ0eXAi")
+    assert h.status == int(http.HTTPStatus.NOT_FOUND)
 
 
-def test_confirm_copy_and_ha_credentials_via_node():
+def test_confirm_and_copy_via_node():
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not on PATH")

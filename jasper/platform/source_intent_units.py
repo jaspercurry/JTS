@@ -62,8 +62,8 @@ _CONTROL_UNIT_SYSTEMD_TIMEOUT_SEC: dict[str, tuple[float, float]] = {
     BLUETOOTH_SERVICE: (10.0, 10.0),
 }
 # A unit's declared TimeoutStartSec is not always the bound PID 1 enforces on
-# the whole start phase. Measured on jts4 across all 13 gadget starts since its
-# 2026-08-17 boot: every one ran past the declared TimeoutStartSec=5s without
+# the whole start phase. Measured across 13 gadget starts on one boot: every
+# one ran past the declared TimeoutStartSec=5s without
 # being terminated (6.48 s to 25.51 s), with no drop-in and `systemctl show`
 # still reporting TimeoutStartUSec=5s. systemd 257's systemd.service(5)
 # describes TimeoutStartSec= only as "the time to wait for start-up" and does
@@ -112,7 +112,7 @@ _SOURCE_UNIT_START_DEPENDENCY_TIMEOUT_SEC: dict[str, float] = {
     USBGADGET_SERVICE: sum(_USB_GADGET_START_DEPENDENCY_SEC.values()),
 }
 # `reset-failed` is a bookkeeping call against PID 1 with no unit transition to
-# wait on, so :func:`~jasper.control.restart_broker.reset_then_manage` bounds it
+# wait on, so :func:`~jasper.platform.restart_broker.reset_then_manage` bounds it
 # independently of the action it precedes.
 _RESET_TIMEOUT_SEC = 5.0
 
@@ -187,35 +187,24 @@ _CAMILLA_START_TIMEOUT_SEC = (
     + _DAEMON_OP_CLIENT_MARGIN_SEC
 )
 
-# How long a blocking start of the audio-hardware reconciler may take. The two
-# callers have different stakes, so they pass different bounds.
-#
-# The ENDPOINT-CONVERGENCE kick (``jasper.fanin.converge``) keeps 15 s — the
-# same bound the topology save/reset/repin wizard surfaces use
-# (``jasper.runtime.output_topology_runtime.trigger_reconcile``) — because a timeout
-# there costs only a delayed marker re-derivation, which the next
+# How long the ENDPOINT-CONVERGENCE kick (``jasper.control.fanin_converge``) may wait
+# on a blocking start of the audio-hardware reconciler: the same bound the
+# topology save/reset wizard surfaces use
+# (``jasper.audio_hardware.output_topology_runtime.trigger_reconcile``), because a
+# timeout there costs only a delayed marker re-derivation, which the next
 # udev/boot/deploy event converges anyway.
-#
-# The CONTENT-FORMAT converge gets 60 s, roughly four times a full reconciler
-# pass on a Pi Zero 2 W, because a timeout there refuses the whole convergence
-# (see :func:`~jasper.fanin.coupling_reconcile._converge_ring`). Its caller
-# ``deploy/systemd/jasper-fanin-coupling-auto.service`` owns the ceiling, which is
-# :data:`COUPLING_AUTO_TIMEOUT_START_SEC` below and carries this converge as an
-# enumerated term.
 _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
-_KICK_ACCEPT_TIMEOUT_SEC = 5.0  # `--no-block` returns in ms; bounds the accept.
-_CONTENT_FORMAT_CONVERGE_TIMEOUT_SEC = 60.0
 
 
 # --- The outer ceiling one `--auto` pass needs -------------------------------
 #
 # ``jasper-fanin-coupling-auto.service`` is the Type=oneshot that runs
-# :func:`~jasper.fanin.coupling_reconcile.reconcile_auto`. Its TimeoutStartSec
+# :func:`~jasper.route.coupling.reconcile_auto`. Its TimeoutStartSec
 # must outlast the pass's blocking work. Two multipliers apply to every daemon op:
 #
 #   * a start-consuming verb on a crash-budget unit is preceded by a blocking
 #     best-effort ``reset-failed`` (see
-#     :func:`~jasper.fanin.coupling_reconcile._restart_unit`), and
+#     :func:`~jasper.route.coupling._restart_unit`), and
 #   * ``restart_broker.manage_units`` waits ``timeout + 5 s`` on the socket, then
 #     — as root, which this unit is — retries the SAME call through
 #     ``_direct_systemctl`` when the socket raises ``BrokerUnavailable`` (a
@@ -231,18 +220,18 @@ _CONTENT_FORMAT_CONVERGE_TIMEOUT_SEC = 60.0
 
 # Entry-lock wait (10 s), convergence gate/graph/applied-record reads (4 s),
 # the anchor-branch re-emit (25 s: staged-anchor lock 15 s + camilladsp --check
-# 10 s), and three :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
-# (10 s each: the combo write and the fanin and outputd writes) — the in-process
-# figures jasper-fanin-coupling-auto.service's own tally carries, which no broker
+# 10 s), and two :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
+# (10 s each: the combo write and the fanin write) — the in-process figures
+# jasper-fanin-coupling-auto.service's own tally carries, which no broker
 # multiplier touches.
-_COUPLING_AUTO_NON_DAEMON_WORK_SEC = 69.0
+_COUPLING_AUTO_NON_DAEMON_WORK_SEC = 59.0
 
 
 def _coupling_auto_pass_ceiling_sec(*, broker_dead: bool) -> float:
     """One ``--auto`` pass, enumerated along its worst reachable path.
 
     The coupling half and the USB-combo half are ADDITIVE, in that order:
-    :func:`~jasper.fanin.coupling_reconcile.reconcile_auto` delegates convergence
+    :func:`~jasper.route.coupling.reconcile_auto` delegates convergence
     to ``reconcile_coupling`` and only THEN runs the coordinated restart, so
     fan-in is restarted TWICE
     across the worst path — once by the convergence spine, once by the combo
@@ -255,8 +244,7 @@ def _coupling_auto_pass_ceiling_sec(*, broker_dead: bool) -> float:
         )
 
     spine = (
-        op(_CONTENT_FORMAT_CONVERGE_TIMEOUT_SEC, False)
-        + op(8.0, True)  # outputd restart
+        op(8.0, True)  # outputd restart
         + op(8.0, True)  # fan-in restart
     )
     combo = (
@@ -269,7 +257,6 @@ def _coupling_auto_pass_ceiling_sec(*, broker_dead: bool) -> float:
         + op(_HARDWARE_RECONCILE_TIMEOUT_SEC, False)  # endpoint-convergence kick
         + spine
         + combo
-        + op(_KICK_ACCEPT_TIMEOUT_SEC, False)  # grouping re-bake kick
     )
 
 
@@ -279,7 +266,7 @@ COUPLING_AUTO_ENUMERATED_WORST_SEC = _coupling_auto_pass_ceiling_sec(broker_dead
 # the ceiling mid-heal. It retries on the next trigger, and the fail-closed
 # usbsink rollback can recur in that window.
 COUPLING_AUTO_BROKER_DEAD_WORST_SEC = _coupling_auto_pass_ceiling_sec(broker_dead=True)
-# THE UNQUANTIFIED TERM: :func:`~jasper.fanin.coupling_reconcile._reconcile_camilla`
+# THE UNQUANTIFIED TERM: :func:`~jasper.route.coupling._reconcile_camilla`
 # calls ``asyncio.run(reconcile_current_dsp())`` with NO timeout of its own, so no
 # finite ceiling covers the pass and this headroom is a courtesy.
 # Removal condition: delete once that call carries its own bound.
@@ -290,8 +277,8 @@ COUPLING_AUTO_TIMEOUT_START_SEC = (
 
 # Owner oneshots are different: a synchronous ``systemctl start`` may join and
 # wait for their full Type=oneshot activation. USB starts coupling once.
-# Bluetooth no longer starts the accessory owner at all — it publishes a
-# request file (jasper.accessories.reconcile.request_reconcile) — so that entry
+# Bluetooth does not start the accessory owner at all — it publishes a
+# request file (jasper.bluetooth.accessory_request.request_reconcile) — so that entry
 # and the two accessory barriers below are unspent headroom in the budget, not
 # a bound this coordinator can reach. Their 5-second margin includes
 # broker/client overhead.
@@ -355,7 +342,7 @@ _MAX_ENSURE_ACTIVE_TRANSITIONS = len(_WORST_CASE_ORDINARY_START_ACTIONS)
 # len(lifecycle.runtime_units) for lifecycle in local_source_lifecycles())
 # over the fixed 4-source registry (airplay 2, spotify 1, bluetooth 3, usbsink
 # 1) — frozen rather than computed so this leaf stays near-stdlib (no
-# jasper.local_sources/jasper.playback_state.music_sources import). A registry change that
+# jasper.local_sources import). A registry change that
 # moves this number is caught by
 # test_source_intent_systemd.py::test_max_failed_reset_transitions_matches_local_source_registry.
 _MAX_FAILED_RESET_TRANSITIONS = 7

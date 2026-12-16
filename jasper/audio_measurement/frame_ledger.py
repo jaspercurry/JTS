@@ -18,10 +18,7 @@ from typing import Any
 
 __all__ = [
     "FrameLedger",
-    "LOST_AT_ENCODER_TO_HOST",
     "LOST_AT_CAPTURE_OVERRUN",
-    "LOST_AT_WORKLET_TO_ENCODER",
-    "LOST_AT_WORKLET_TO_HOST",
     "REPORT_KEY_ENCODED_FRAMES",
     "REPORT_KEY_FRAMES",
     "REPORT_KEY_CAPTURE_GAPS",
@@ -37,9 +34,6 @@ REPORT_KEY_CAPTURE_GAPS = "capture_gaps"
 REPORT_KEY_CAPTURE_GAP_FRAMES = "capture_gap_frames"
 
 LOST_AT_CAPTURE_OVERRUN = "capture_overrun"
-LOST_AT_WORKLET_TO_ENCODER = "worklet->encoder"
-LOST_AT_ENCODER_TO_HOST = "encoder->host"
-LOST_AT_WORKLET_TO_HOST = "worklet->host"
 
 _STAGE_WORKLET = "worklet"
 _STAGE_ENCODER = "encoder"
@@ -122,7 +116,6 @@ def reconcile_capture_frames(
         received_frames=max(0, int(received_frames)),
         declared_frames=_count(report.get(REPORT_KEY_FRAMES)),
         encoded_frames=_count(report.get(REPORT_KEY_ENCODED_FRAMES)),
-        # Immutable older takes retain the original recorder key names.
-        capture_gaps=_count(report.get(REPORT_KEY_CAPTURE_GAPS, report.get("block_gaps"))),
-        capture_gap_frames=_count(report.get(REPORT_KEY_CAPTURE_GAP_FRAMES, report.get("block_gap_frames"))),
+        capture_gaps=_count(report.get(REPORT_KEY_CAPTURE_GAPS)),
+        capture_gap_frames=_count(report.get(REPORT_KEY_CAPTURE_GAP_FRAMES)),
     )

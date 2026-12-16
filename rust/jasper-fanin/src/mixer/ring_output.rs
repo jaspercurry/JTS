@@ -13,9 +13,9 @@ use jasper_ring::{PublishOutcome, RingWriter};
 use log::warn;
 
 use super::dsp::BYTES_PER_SAMPLE;
-use super::CHANNELS;
 use crate::config::RING_SLOT_FRAMES;
 use crate::log_writer::{send_drop_counted, FaninLogEvent};
+use jasper_pcm::CHANNELS;
 
 /// How far SHORT of one nominal period the pacer aims, in percent — i.e. how
 /// far fan-in may RUN AHEAD of real time while nothing downstream blocks.
@@ -201,7 +201,7 @@ pub(super) struct RingCounters {
     /// not the DAC, is the metronome — the free-running-reader shape
     /// [`PeriodPacer`] exists for.
     pub(super) clockless_paces: Arc<AtomicU64>,
-    /// Ring-stall log events (see [`RingOutput::stall_log`]) dropped because
+    /// Ring-stall and lane log events (see [`RingOutput::stall_log`]) dropped because
     /// `fanin-ring-log` was not keeping up or had exited. Every `try_send`
     /// failure counts (ADR-0254): a stall going undetected because its log
     /// line was silently lost is worse than a gauge that occasionally ticks.
@@ -702,11 +702,11 @@ mod tests {
         // Model step(): build a summed program, apply a duck, then add a TTS
         // contribution — the SAME order step() uses — and fill the payload.
         let total = (period_frames as usize) * (CHANNELS as usize);
-        let lane = jasper_resampler::widen_i16_to_i32(10_000);
+        let lane = jasper_pcm::widen_i16_to_i32(10_000);
         let mut sum = vec![0i64; total];
         mix_into(&mut sum, &vec![lane; total]); // program lane
         apply_gain_to_sum(&mut sum, 0.5); // duck (TTS active)
-        let tts = jasper_resampler::widen_i16_to_i32(4_000) as i64;
+        let tts = jasper_pcm::widen_i16_to_i32(4_000) as i64;
         for s in sum.iter_mut() {
             *s = s.saturating_add(tts); // stand-in for tts.mix_period
         }
@@ -728,7 +728,7 @@ mod tests {
         }
         assert_eq!(got, payload, "ring must carry the final mixed period");
         // 5000 + 4000 = 9000 on the i16 grid, at the wire's own scale.
-        let expected = jasper_resampler::widen_i16_to_i32(9_000);
+        let expected = jasper_pcm::widen_i16_to_i32(9_000);
         assert!(
             samples_of(&got).iter().all(|&s| s == expected),
             "post-duck+TTS value",

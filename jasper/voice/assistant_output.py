@@ -22,22 +22,23 @@ from typing import Any
 
 from jasper.platform.log_event import log_event
 
-from jasper.runtime_config.assistant_loudness import (
-    active_voice_identity,
+from jasper.voice.assistant_loudness import active_voice_identity
+from jasper.volume.assistant_volume import (
+    resolved_route_consumes_volume_context,
     tts_envelope_lufs_for_level,
 )
-from jasper.audio_control.assistant_volume import resolved_route_consumes_volume_context
-from jasper.runtime.tts_playout import TtsPlayout
-from ..config import Config
-from ..cues import AudioCueManager, registry
-from ..cues.manager import (
+from jasper.voice.tts_playout import TtsPlayout
+from .config import Config
+from .cues import registry
+from .cues.manager import (
+    AudioCueManager,
     REASON_BUSY,
     REASON_OUTPUT_ACTIVE,
     REASON_UNKNOWN_SLUG,
     wait_tts_drained_owned,
 )
-from jasper.service_state.tts_routing import resolve_tts_routing_snapshot
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
+from jasper.fanin.tts_routing import resolve_tts_routing_snapshot
+from jasper.volume.volume_coordinator import VolumeCoordinator
 from ._tasks import await_cleanup_owned, capture_cleanup_error, run_cleanup_phases
 from .earcons import (
     generate_listening_chirp,
@@ -49,7 +50,7 @@ from .output_gate import (
     AssistantOutputGate,
 )
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 INTERNAL_ERROR_CUE_SLUG = "internal_error"
 
 
@@ -212,10 +213,9 @@ class AssistantOutput:
 
         `MeasurementHold` caps `timeout_sec` at
         `MEASUREMENT_INFLIGHT_DRAIN_SEC`. On timeout the pause and
-        cleanup ownership stay armed and the detailed response reports
-        ``drained=false`` while preserving ``result=ok`` for old callers.
-        Strict callers refuse to capture; the correction caller may keep its
-        explicit proceed-anyway policy and still sends RESUME.
+        cleanup ownership stay armed and the response reports
+        ``drained=false``; the coordinator refuses to capture and still
+        sends RESUME.
 
         Returns without yielding to the event loop when the gate is idle.
         """
@@ -656,7 +656,6 @@ class AssistantOutput:
     ) -> None:
         await self.prepare_loudness()
         await self.tts.pause_content_meter()
-        self.volume_coordinator.note_voice_session(True)
         if feedback is not None:
             self.start_turn_feedback(episode, feedback())
         await self.ducker.duck()
@@ -693,7 +692,6 @@ class AssistantOutput:
         steps.extend((
             ("drain", lambda: wait_tts_drained_owned(self.tts), True),
             ("duck_restore", self.ducker.restore, True),
-            ("volume_session", lambda: self.volume_coordinator.note_voice_session(False), False),
             ("content_meter_resume", self.tts.resume_content_meter, False),
             ("output_episode_release", lambda: self._output_gate.end_turn(episode), True),
         ))

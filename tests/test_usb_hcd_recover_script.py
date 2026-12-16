@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-usb-hcd-recover and its unit.
-
-The helper re-binds a USB host controller the kernel tore down (#5443). It
-writes to a sysfs driver directory, so what it may write, how often, in which
-order, and what it reports are the behaviours worth pinning.
-"""
+"""Tests for deploy/bin/jasper-usb-hcd-recover and its unit."""
 from __future__ import annotations
 
 import os
@@ -24,7 +19,7 @@ from tests.systemd_unit_helpers import exec_argv_for, value_for, values_for
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "bin" / "jasper-usb-hcd-recover"
 UNIT = ROOT / "deploy" / "systemd" / "jasper-usb-hcd-recover.service"
-AUTOSTOP_UNIT = ROOT / "deploy" / "systemd" / "jasper-turntable-autostop@.service"
+AUTOSTOP_UNIT = ROOT / "deploy" / "lab" / "turntable" / "jasper-turntable-autostop@.service"
 
 DEATH = "xhci-hcd xhci-hcd.0: HC died; cleaning up\n"
 REGISTERED = "xhci-hcd xhci-hcd.0: new USB bus registered, assigned bus number 1\n"
@@ -43,13 +38,7 @@ def _write_exec(path: Path, body: str) -> Path:
 
 
 class Harness:
-    """A fake platform-driver tree plus a fake kernel log.
-
-    The fake ``sleep`` is the seam that lets the kernel's side of a re-bind be
-    simulated: the script sleeps between its unbind and its bind, exactly where
-    the real driver would tear the device down, so ``SLEEP_HOOK`` can remove the
-    driver's entry there. No production seam exists for this.
-    """
+    """A fake platform-driver tree plus a fake kernel log."""
 
     def __init__(self, tmp_path: Path) -> None:
         self.bin_dir = tmp_path / "bin"
@@ -331,10 +320,7 @@ def test_a_controller_whose_last_marker_is_live_is_left_alone_at_startup(tmp_pat
 
 
 def test_the_turntable_inhibit_is_held_during_the_re_bind_and_dropped_after(tmp_path):
-    """The marker parks jasper-turntable-autostop@ for one hot-plug. Held for
-    too little and udev opens the still-wedged CH340 the re-bind just brought
-    back; held for too long and the autostop is parked for the rest of the
-    boot. The witness is written from inside the window."""
+    """The marker parks jasper-turntable-autostop@ for one hot-plug."""
     h = Harness(tmp_path)
     h.inhibit.write_text("stale\n", encoding="utf-8")
 
@@ -399,10 +385,7 @@ def test_a_platform_device_that_still_has_its_driver_is_left_alone(tmp_path):
 
 
 def test_the_follow_starts_at_the_end_of_the_journal(tmp_path):
-    """`journalctl -f` replays the last ten matches by default. Without `-n 0`
-    every start of this unit would re-bind a healthy controller off the death
-    line of an incident that is already over; the startup catch-up is what
-    covers that gap instead, once and on purpose."""
+    """`journalctl -f` replays the last ten matches by default."""
     h = Harness(tmp_path)
 
     h.run()
@@ -462,8 +445,6 @@ def test_the_unit_only_runs_where_a_controller_is_bound_and_restarts_itself():
     )
     assert value_for(unit, "ConditionPathExists") is None
     assert value_for(unit, "Restart") == "always"
-    assert value_for(unit, "StartLimitBurst") is not None
-    assert value_for(unit, "StartLimitIntervalSec") is not None
 
 
 def test_the_unit_grants_write_access_to_the_driver_directory_only():

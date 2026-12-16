@@ -8,11 +8,7 @@ snapclient's sample-stuffing is the single rate-tracker for the synced chain
 play into — the leader's pipe, or Ring B for everything else — is one CamillaDSP
 cannot actuate rate_adjust on regardless (a File sink has no output clock; a
 ring PCM is an ioplug, and alsa-lib reports card -1 for every ioplug), which is
-why the emitter resolves the field from the sink. A DUMB follower's local
-CamillaDSP is out of the bonded path (canonical model, Increment 5) and keeps
-solo defaults. Covers the shared predicate, the member-config policy, the
-emitted bonded config, and the jasper-doctor backstops
-(active-config rate_adjust + leader pipe + outputd channel-pick env drift)."""
+why the emitter resolves the field from the sink."""
 from __future__ import annotations
 
 import pytest
@@ -22,14 +18,13 @@ from tests._bonded_member import bonded_grouping_env
 from jasper.cli.doctor import grouping as doctor_grouping
 from jasper.cli.doctor._evidence import evidence
 
-from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
-from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
-from jasper.multiroom.config import (
+from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
+from jasper.grouping.config import (
     GroupingConfig,
     is_active_member,
 )
 from jasper.multiroom.tts_route import VOICE_PARK_ENV, expected_grouping_tts_route
-from jasper.service_state.tts_routing import (
+from jasper.fanin.tts_routing import (
     FANIN_TTS_SOCKET,
     OUTPUTD_TTS_SOCKET,
     OUTPUTD_TTS_SOCKET_ENV,
@@ -98,12 +93,9 @@ def test_member_camilla_kwargs_carries_only_the_leaders_pipe(cfg, expects_pipe):
     """CANONICAL (Increment 5): a LEADER's local CamillaDSP bakes the shared
     program to snapserver's pipe whatever channel it is assigned — the pipe
     carries BOTH channels and members pick theirs downstream in outputd's
-    ChannelPick. Every other shape needs no member policy at all: a follower's
-    local CamillaDSP is OUT of the bonded playback path (it keeps producing the
-    inv-B fallback feed), and solo / off / invalid are the emitter's own
-    defaults, byte-for-byte."""
-    from jasper.multiroom.member_config import member_camilla_kwargs
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    ChannelPick."""
+    from jasper.grouping.member_config import member_camilla_kwargs
+    from jasper.grouping.snapfifo import SNAPFIFO
 
     kw = member_camilla_kwargs(cfg)
 
@@ -111,7 +103,7 @@ def test_member_camilla_kwargs_carries_only_the_leaders_pipe(cfg, expects_pipe):
 
 
 def test_member_camilla_kwargs_active_leader_preserves_channel_delays():
-    from jasper.multiroom.member_config import member_camilla_kwargs
+    from jasper.grouping.member_config import member_camilla_kwargs
 
     kw = member_camilla_kwargs(
         _cfg(
@@ -130,20 +122,11 @@ def test_member_camilla_kwargs_active_leader_preserves_channel_delays():
 
 def test_member_camilla_kwargs_resolves_config_at_call_time(monkeypatch):
     """Regression for #1270. member_config must resolve ``load_config`` /
-    ``is_active_leader`` through ``jasper.multiroom.config`` at CALL time, not
-    capture them via ``from .config import ...`` at import time. A captured
-    binding survived a monkeypatch teardown in an unrelated grouping-doctor
-    test (which patches ``config.load_config``) and poisoned later tests —
-    pytest-xdist sharding hid it by varying which test first-imported this
-    module.
-
-    The spy is the leak-proof part: a stale from-import binding would bypass
-    BOTH patches below, so ``is_active_leader`` would never see our sentinel.
-    (Asserting on the returned kwargs alone is not enough — the leaked lambda
-    happened to also be a bonded leader, so a value check passes by accident.)
+    ``is_active_leader`` through ``jasper.grouping.config`` at CALL time, not
+    capture them via ``from .config import ...`` at import time.
     """
-    import jasper.multiroom.config as cfgmod
-    from jasper.multiroom.member_config import member_camilla_kwargs
+    import jasper.grouping.config as cfgmod
+    from jasper.grouping.member_config import member_camilla_kwargs
 
     sentinel = object()
     seen = {}
@@ -170,7 +153,7 @@ def test_the_leader_bake_emits_rate_adjust_off_unasked():
     """inv-5 at the emitter, with nobody passing the flag: the leader's
     File/pipe sink is what resolves it, so a bonded leader's baked config cannot
     carry a rate-adjuster to fight snapclient's sample-stuffing."""
-    from jasper.dsp_control.camilla_config_contract import parse_camilla_devices_config
+    from jasper.camilla.config_contract import parse_camilla_devices_config
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import SimpleEq, SoundProfile
 
@@ -199,18 +182,14 @@ def test_doctor_parser_reads_devices_enable_rate_adjust():
 
 
 def _stub_active_box(monkeypatch, active: bool):
-    """Drive `is_active_speaker_box`'s answer without touching a topology file.
-
-    The check imports it function-locally, so patching the owning module is what
-    the call resolves.
-    """
+    """Drive `is_active_speaker_box`'s answer without touching a topology file."""
     import jasper.multiroom.grouping_env as ge
 
     monkeypatch.setattr(ge, "is_active_speaker_box", lambda: active)
 
 
 def test_doctor_check_skips_when_no_local_camilla_is_in_the_chain(monkeypatch):
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
 
     _stub_active_box(monkeypatch, False)
@@ -231,15 +210,9 @@ def test_doctor_check_skips_when_no_local_camilla_is_in_the_chain(monkeypatch):
 
 
 def test_doctor_check_covers_the_active_follower(monkeypatch, tmp_path):
-    """The widening: inv-5 is not leader-only. An ACTIVE follower's camilla#1 IS
-    in the bonded chain (it captures the grouping ring and runs Layer A), and the
-    check's own docstring used to assert the opposite for every follower
-    ("rate_adjust: true is REQUIRED there") — already false on a ring-armed box
-    and false everywhere once the ingress is on the ring, because a ring PCM is
-    an ioplug: CamillaDSP builds no HCtl and the request cannot be actuated.
-    """
+    """The widening: inv-5 is not leader-only."""
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
 
     _stub_active_box(monkeypatch, True)
@@ -271,16 +244,10 @@ def test_doctor_check_covers_the_active_follower(monkeypatch, tmp_path):
 
 def test_doctor_check_does_not_warn_on_a_dumb_follower(monkeypatch, tmp_path):
     """The scope's OTHER edge, and the reason it is not a bare `is_active_member`.
-
-    A DUMB (passive, single-DAC) follower plays the bond through outputd's
-    dac_content lane; its own camilla#1 stays on the solo fallback feed, whose
-    sink is Ring B (ADR-0100), an ioplug CamillaDSP cannot actuate rate_adjust
-    on. This check still must not warn there: it has no bond apply on that box
-    to catch, so it would red every passive follower in the fleet regardless of
-    the local config's value — a doctor that cries wolf.
+    See ADR-0100.
     """
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
 
     dumb_follower = _cfg(enabled=True, role="follower", channel="right",
@@ -306,9 +273,9 @@ def test_doctor_check_will_not_claim_rate_adjust_off_it_cannot_read(
     """The fail-soft asymmetry: `_devices_rate_adjust_from_text` returns None for
     ABSENT *or* unparseable, and the check tested only `is True` — so a config
     with no key reported ok "rate_adjust off", a claim the file does not
-    support. Unconfirmed is now warn."""
+    support."""
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
 
     monkeypatch.setattr(
@@ -354,7 +321,7 @@ def test_doctor_backstops_on_an_unreadable_active_config(
     reader (correction.active_camilla_config_path)."""
     import jasper.cli.doctor.correction as corrmod
     import jasper.cli.doctor.grouping as groupmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
 
     monkeypatch.setattr(
         cfgmod, "load_config",
@@ -382,7 +349,7 @@ def test_doctor_backstops_on_an_unreadable_active_config(
 
 def test_doctor_check_warns_active_leader_with_rate_adjust_on(monkeypatch, tmp_path):
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     monkeypatch.setattr(
         cfgmod, "load_config",
         lambda *a, **k: _cfg(enabled=True, role="leader", channel="left", bond_id="b"),
@@ -404,7 +371,7 @@ def test_doctor_check_warns_active_leader_with_rate_adjust_on(monkeypatch, tmp_p
 
 def test_doctor_check_ok_active_leader_rate_adjust_off(monkeypatch, tmp_path):
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     monkeypatch.setattr(
         cfgmod, "load_config",
         lambda *a, **k: _cfg(enabled=True, role="leader", channel="left", bond_id="b"),
@@ -435,9 +402,9 @@ def test_leader_pipe_check_warns_on_solo_config_and_passes_on_emitted_pipe(
     by emit_sound_config with the policy kwargs — if the emitter's playback
     shape ever drifts from the doctor's scanner, this fails."""
     import jasper.cli.doctor.correction as corrmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_leader_pipe
-    from jasper.multiroom.snapfifo import SNAPFIFO
+    from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
@@ -470,7 +437,7 @@ def test_leader_pipe_check_warns_on_solo_config_and_passes_on_emitted_pipe(
 
 
 def test_leader_pipe_check_skips_non_leaders(monkeypatch):
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_leader_pipe
     monkeypatch.setattr(
         cfgmod, "load_config",
@@ -484,10 +451,10 @@ def test_leader_pipe_check_skips_non_leaders(monkeypatch):
 
 def _channel_pick_check(
     monkeypatch, *, cfg, env_text=None, env_path=None, active_box=False,
-    period=DAC_CONTENT_RING_PERIOD_FRAMES, topology_state=None,
+    topology_state=None,
 ):
     import jasper.cli.doctor.grouping as groupmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     monkeypatch.setattr(cfgmod, "load_config", lambda *a, **k: cfg)
     if env_text is not None:
         env_path.write_text(env_text)
@@ -501,10 +468,6 @@ def _channel_pick_check(
         "output_topology_state",
         lambda: topology_state or (active_box, not active_box),
     )
-    # This box's outputd runs the return ring's slot, so the fourth arming gate
-    # passes and the check's subject is the lane env. The mismatching box is
-    # test_channel_pick_check_names_a_period_the_return_ring_cannot_carry.
-    monkeypatch.setattr(gemod, "box_outputd_period_frames", lambda: period)
     return groupmod.check_grouping_channel_pick()
 
 
@@ -534,7 +497,7 @@ def test_channel_pick_check_skips_when_env_is_unreadable(monkeypatch, tmp_path):
 
 
 def test_channel_pick_check_warns_on_channel_drift(monkeypatch, tmp_path):
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+    from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
 
     env = tmp_path / "grouping-outputd.env"
     r = _channel_pick_check(
@@ -554,11 +517,7 @@ def test_channel_pick_check_warns_on_channel_drift(monkeypatch, tmp_path):
 def test_channel_pick_check_names_an_unreadable_topology_as_such(
     monkeypatch, tmp_path,
 ):
-    """An unreadable topology is not "the topology forbids a flat graph".
-
-    The reconciler takes its own `active_speaker_topology_unknown` branch there
-    and never asks the lane rule at all, so naming the flat-graph rule would
-    send the operator to fix a permission the box has not been asked for."""
+    """An unreadable topology is not "the topology forbids a flat graph"."""
     env = tmp_path / "grouping-outputd.env"
     r = _channel_pick_check(
         monkeypatch,
@@ -572,27 +531,8 @@ def test_channel_pick_check_names_an_unreadable_topology_as_such(
     assert r.reason == doctor_grouping.REASON_CHANNEL_PICK_TOPOLOGY_UNKNOWN
 
 
-def test_channel_pick_check_names_a_period_the_return_ring_cannot_carry(
-    monkeypatch, tmp_path,
-):
-    """A box whose outputd period is not the ring's slot never armed the lane,
-    and the reconciler refused its bond on purpose — so the check names that
-    rather than prescribing a reconcile that would change nothing."""
-    env = tmp_path / "grouping-outputd.env"
-    r = _channel_pick_check(
-        monkeypatch,
-        cfg=_cfg(enabled=True, role="follower", channel="right",
-                 bond_id="b", leader_addr="jts.local"),
-        env_text=f"{DAC_CONTENT_LANE_ENV}=\n",
-        env_path=env,
-        period=1024,
-    )
-    assert r.status == "warn"
-    assert r.reason == doctor_grouping.REASON_CHANNEL_PICK_PERIOD_MISMATCH
-
-
 def test_channel_pick_check_ok_when_wired(monkeypatch, tmp_path):
-    from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
+    from jasper.fanin.coupling import dac_content_lane_marker_armed
 
     cfg = _cfg(enabled=True, role="leader", channel="left", bond_id="b")
     # The reconciler's own pure derive writes the file → the check passes:
@@ -615,11 +555,11 @@ def test_channel_pick_check_active_endpoint_names_the_grouping_ring(
     monkeypatch, tmp_path,
 ):
     from jasper.multiroom.grouping_env import outputd_grouping_env
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+    from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
     cfg = _cfg(enabled=True, role="leader", channel="right", bond_id="b")
     derived = outputd_grouping_env(cfg, active_endpoint=True)
-    assert derived[DAC_CONTENT_LANE_ENV] == ""
-    assert derived[OUTPUTD_DAC_CONTENT_CHANNEL_ENV] == ""
+    assert DAC_CONTENT_LANE_ENV not in derived
+    assert OUTPUTD_DAC_CONTENT_CHANNEL_ENV not in derived
     env = tmp_path / "grouping-outputd.env"
     r = _channel_pick_check(
         monkeypatch, cfg=cfg,
@@ -633,7 +573,7 @@ def test_channel_pick_check_active_endpoint_names_the_grouping_ring(
 def test_channel_pick_check_active_endpoint_warns_on_stale_dumb_lane(
     monkeypatch, tmp_path,
 ):
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+    from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
 
     cfg = _cfg(enabled=True, role="leader", channel="right", bond_id="b")
     env = tmp_path / "grouping-outputd.env"
@@ -650,48 +590,28 @@ def test_channel_pick_check_active_endpoint_warns_on_stale_dumb_lane(
     assert r.reason == doctor_grouping.REASON_CHANNEL_PICK_ACTIVE_ENDPOINT_LANE_ARMED
 
 
-def test_outputd_grouping_env_clears_when_not_active():
-    """Disable-clears-stale: solo / invalid → the lane keys present as
-    empty strings (outputd reads empty as unset → byte-identical solo
-    loop), and the writer never names a content bridge in any state — the
-    round-trip lane has no transport of its own to declare (ADR-0100)."""
+def test_outputd_grouping_env_writes_no_blank_and_no_content_bridge():
+    """Solo / invalid -> no keys, so a solo box gets no file; outputd reads
+    every one of these keys' blank as unset. No shape names a content bridge:
+    the round-trip lane has no transport of its own to declare (ADR-0100)."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+
     for cfg in (
         _cfg(),  # off
         _cfg(enabled=True, role="", channel="left", bond_id="", error="bad"),
     ):
-        env = outputd_grouping_env(cfg)
-        assert env[OUTPUTD_DAC_CONTENT_CHANNEL_ENV] == ""
+        assert outputd_grouping_env(cfg) == {}
+    for env in (
+        outputd_grouping_env(
+            _cfg(enabled=True, role="leader", channel="left", bond_id="b")
+        ),
+        bonded_grouping_env(
+            _cfg(enabled=True, role="follower", channel="right",
+                 bond_id="b", leader_addr="jts.local"),
+        ),
+    ):
         assert "JASPER_OUTPUTD_CONTENT_BRIDGE" not in env
-
-
-def test_only_the_armed_branch_touches_the_content_bridge_key():
-    """UNARMED SHAPES MUST NOT WRITE THE KEY AT ALL, in any spelling.
-
-    This layer loads after ``outputd.env``, so a key written here overrides what
-    ``jasper-fanin-coupling-auto`` put there. Without the marker outputd reads
-    the bridge with ``env_str``, whose BLANK is a value it parks on, so an
-    unarmed box has to inherit layer 1 verbatim — absent, not cleared."""
-    from jasper.multiroom.grouping_env import outputd_grouping_env
-    configs = [
-        _cfg(),
-        _cfg(enabled=True, role="leader", channel="left", bond_id="b"),
-        _cfg(enabled=True, role="follower", channel="right",
-             bond_id="b", leader_addr="jts.local"),
-        _cfg(enabled=True, role="", channel="left", bond_id="", error="bad"),
-    ]
-    for cfg in configs:
-        # No flat-output permission and no resolved period: every one of these
-        # takes an unarmed branch.
-        assert "JASPER_OUTPUTD_CONTENT_BRIDGE" not in outputd_grouping_env(cfg)
-
-    armed = bonded_grouping_env(
-        _cfg(enabled=True, role="follower", channel="right",
-             bond_id="b", leader_addr="jts.local"),
-        flat_output_allowed=True,
-    )
-    assert armed["JASPER_OUTPUTD_CONTENT_BRIDGE"] == ""
+        assert all(env.values())
 
 
 @pytest.mark.parametrize("unit", ["jasper-fanin.service", "jasper-outputd.service"])
@@ -726,7 +646,7 @@ def _tts_lane_check(
     outputd_unreadable=False,
 ):
     import jasper.cli.doctor.grouping as groupmod
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     import jasper.multiroom.grouping_env as gemod
     monkeypatch.setattr(cfgmod, "load_config", lambda *a, **k: cfg)
     voice_path = "/nonexistent/grouping-voice.env"
@@ -878,11 +798,7 @@ def test_tts_lane_check_bonded_skips_when_outputd_env_is_unreadable(
 
 
 def test_tts_lane_check_uses_systemd_resolved_voice_socket(monkeypatch, tmp_path):
-    """The voice file can look correct while a later unit directive wins.
-
-    The doctor must judge the same resolved env jasper-voice actually
-    starts with, not the reconciler-written file in isolation.
-    """
+    """The voice file can look correct while a later unit directive wins."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
     cfg = _cfg(enabled=True, role="leader", channel="left", bond_id="b")
     r = _tts_lane_check(
@@ -958,7 +874,7 @@ def test_grouping_tts_route_matrix_matches_reconciler_writers():
         else:
             assert voice_env[VOICE_TTS_SOCKET_ENV] == route.voice_env_socket
         assert (voice_env.get(VOICE_PARK_ENV) == "1") is route.voice_parked
-        assert outputd_env[OUTPUTD_TTS_SOCKET_ENV] == route.outputd_tts_socket
+        assert outputd_env.get(OUTPUTD_TTS_SOCKET_ENV, "") == route.outputd_tts_socket
 
 
 def test_camilla_block_field_shared_scanner():
@@ -1032,13 +948,13 @@ def test_outputd_grouping_env_arms_tts_socket_with_the_lane():
         flat_output_allowed=True)
     assert bonded[OUTPUTD_TTS_SOCKET_ENV] == OUTPUTD_TTS_SOCKET
     solo = outputd_grouping_env(_cfg())
-    assert solo[OUTPUTD_TTS_SOCKET_ENV] == ""  # empty = unset to outputd
+    assert OUTPUTD_TTS_SOCKET_ENV not in solo
 
 
 def _pair_channels_check(monkeypatch, *, cfg, leader_payload=None,
                          leader_error=None):
     import jasper.cli.doctor.grouping as groupmod  # noqa: F401 — import side
-    import jasper.multiroom.config as cfgmod
+    import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_pair_channels
     from jasper.platform import control_client
 
@@ -1125,7 +1041,7 @@ def test_outputd_grouping_env_carries_the_trim():
     (always written, so a cleared trim converges to 0.0); solo clears
     with EMPTY (outputd's env_f32 reads empty as unset -> default 0)."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
-    from jasper.multiroom.dac_content_ring import OUTPUTD_DAC_CONTENT_TRIM_ENV
+    from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_TRIM_ENV
     bonded = bonded_grouping_env(
         _cfg(enabled=True, role="follower", channel="right",
              bond_id="b", leader_addr="jts.local", trim_db=-2.5),
@@ -1133,4 +1049,4 @@ def test_outputd_grouping_env_carries_the_trim():
     )
     assert bonded[OUTPUTD_DAC_CONTENT_TRIM_ENV] == "-2.5"
     solo = outputd_grouping_env(_cfg())
-    assert solo[OUTPUTD_DAC_CONTENT_TRIM_ENV] == ""
+    assert OUTPUTD_DAC_CONTENT_TRIM_ENV not in solo

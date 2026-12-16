@@ -11,13 +11,13 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import AsyncGenerator, Awaitable, Callable
 
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 from jasper.fanin.tts_client import confirmed_tts_flush
 from jasper.platform.log_event import log_event
 from .conversation import WATCHDOG_POLL_SEC
 from .session import AudioOutChunk, Interruptible, LiveTurn
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 #: `_end_turn` reason for a turn the pre-response cap below released: the
 #: model was asked a question, kept making progress, and never answered.
@@ -62,7 +62,7 @@ async def _flush_for_interrupt(turn: LiveTurn, tts: TtsPlayout) -> bool:
     if dropped:
         log_event(logger, "barge.dropped_pending_audio", chunks=dropped)
     if not isinstance(turn, Interruptible):
-        # Gate is the `Interruptible` seam, not `owns_interruption` directly
+        # Gate is the `Interruptible` seam, not `continuous_input` directly
         # — their exclusivity per catalog provider is pinned by
         # tests/test_voice_barge_in_contract.py. See ADR-0294.
         return confirmed

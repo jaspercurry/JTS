@@ -2,17 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Volume observers with stubbed subprocess I/O and temporary Spotify state."""
 from __future__ import annotations
 
 import asyncio
 
 import pytest
 
-from jasper.device_probe import bluealsa_probe
-from jasper.audio_control import volume_observers as observer_mod
-from jasper.playback_state.music_sources import Source
-from jasper.audio_control.volume_observers import VolumeObserver
+from jasper.bluetooth import bluealsa_probe
+from jasper.volume import volume_observers as observer_mod
+from jasper.local_sources.music_sources import Source
+from jasper.volume.volume_observers import VolumeObserver
 
 from tests._async_wait import wait_signalled
 from tests._librespot_state import write_librespot_state
@@ -26,12 +25,22 @@ def _reset_bluealsa_probe_state():
     bluealsa_probe.note_probe_success()
 
 
+@pytest.fixture(autouse=True)
+def fader_hold(monkeypatch):
+    state = {"hold": None}
+
+    async def read():
+        return state["hold"]
+
+    monkeypatch.setattr(observer_mod, "read_fader_hold", read)
+    return state
+
+
 class _FakeCoordinator:
     def __init__(self, active: Source = Source.AIRPLAY) -> None:
         self.active = active
         self.observed: list[tuple[Source, float]] = []
         self.observation_initials: list[bool] = []
-        self.transitions: list[tuple[Source, Source]] = []
         self.reconcile_calls: int = 0
         self.reconcile_sources: list[Source | None] = []
         self.observation_revision: str | None = None
@@ -39,9 +48,6 @@ class _FakeCoordinator:
 
     async def active_source(self):
         return self.active
-
-    async def apply_active_source_transition(self, prev, current):
-        self.transitions.append((prev, current))
 
     def source_observation_revision(self, source):
         return self.observation_revision
@@ -57,33 +63,6 @@ class _FakeCoordinator:
 
 
 # ---------- Spotify reader -------------------------------------------------
-
-
-class _FakeHTTPResponse:
-    def __init__(self, status_code: int = 200, content: bytes = b"{}", json_data: dict | None = None) -> None:
-        self.status_code = status_code
-        self.content = content
-        self._json = json_data or {}
-
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
-
-    def json(self) -> dict:
-        return self._json
-
-
-class _FakeHTTPClient:
-    def __init__(self, response) -> None:
-        self._response = response
-        self.calls: list[str] = []
-
-    async def get(self, url):
-        self.calls.append(url)
-        return self._response
-
-    async def aclose(self) -> None:
-        return None
 
 
 async def test_read_spotify_percent_maps_raw_to_pct(tmp_path):
@@ -136,7 +115,7 @@ async def test_read_bluetooth_returns_none_when_no_transport(monkeypatch):
         return None
 
     monkeypatch.setattr(
-        "jasper.audio_control.volume_observers._bluez_alsa_active_transport_path", fake_path,
+        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
     )
     assert await obs._read_bluetooth_volume() is None
 
@@ -151,7 +130,7 @@ async def test_read_bluetooth_parses_uint16(monkeypatch):
         return "v q 95"
 
     monkeypatch.setattr(
-        "jasper.audio_control.volume_observers._bluez_alsa_active_transport_path", fake_path,
+        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
     )
     monkeypatch.setattr(
         "jasper.platform.busctl.get_property", fake_busctl,
@@ -237,14 +216,39 @@ async def test_maybe_observe_retries_declined_unchanged_value():
     ]
 
 
+@pytest.mark.parametrize(
+    ("hold", "value", "forwarded"),
+    [
+        pytest.param("held", 40.0, False, id="held_level_waits"),
+        pytest.param("held", 0.0, True, id="held_mute_lands"),
+        pytest.param("unreadable", 40.0, True, id="unreadable_lands"),
+    ],
+)
+async def test_a_held_fader_holds_back_a_nonzero_reading(
+    fader_hold, hold, value, forwarded,
+):
+    """jasper-mux gets no MEASURE_PAUSE, so the hold stands in for it: a
+    non-zero reading waits, uncached, while a measurement holds the fader
+    (ADR-0455)."""
+    fader_hold["hold"] = hold
+    coord = _FakeCoordinator()
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+
+    await obs._maybe_observe(Source.SPOTIFY, value)
+    assert coord.observed == ([(Source.SPOTIFY, value)] if forwarded else [])
+
+    fader_hold["hold"] = None
+    await obs._maybe_observe(Source.SPOTIFY, value)
+    assert coord.observed == [(Source.SPOTIFY, value)]
+
+
 # ---------- full tick -------------------------------------------------------
 
 
 class _ProbeSpy:
     """Counts probes at the boundary each reader delegates to: busctl
     get-property for the BT volume, bluealsa-cli's transport lookup for BT,
-    the state-file read for Spotify. Every one but Spotify's forks a child,
-    which is what an idle tick must not spend."""
+    the state-file read for Spotify."""
 
     def __init__(self) -> None:
         self.spotify = 0
@@ -270,7 +274,7 @@ class _ProbeSpy:
             "jasper.platform.busctl.get_property", fake_busctl,
         )
         monkeypatch.setattr(
-            "jasper.audio_control.volume_observers._bluez_alsa_active_transport_path",
+            "jasper.volume.volume_observers._bluez_alsa_active_transport_path",
             fake_path,
         )
         monkeypatch.setattr(
@@ -293,9 +297,8 @@ async def test_tick_probes_only_the_active_source(
     active, probes, expected_observed, monkeypatch, tmp_path,
 ):
     """A tick asks at most one reader — the active source's — and none at
-    all on an idle box or on a source this observer does not poll. AirPlay
-    volume arrives event-driven through shairport's hook (ADR-0206), so an
-    AirPlay tick forks nothing."""
+    all on an idle box or on a source this observer does not poll.
+    See ADR-0206."""
     coord = _FakeCoordinator(active=active)
     state = write_librespot_state(
         tmp_path / "librespot.state.env", volume=65535,  # 100%
@@ -333,22 +336,16 @@ async def test_tick_forwards_same_value_on_source_activation(
         "jasper.platform.busctl.get_property", fake_busctl,
     )
     monkeypatch.setattr(
-        "jasper.audio_control.volume_observers._bluez_alsa_active_transport_path", fake_path,
+        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
     )
 
     await obs._tick()
 
-    assert coord.transitions == [(Source.AIRPLAY, Source.SPOTIFY)]
     assert coord.observed == [(Source.SPOTIFY, 100.0)]
 
 
 async def test_tick_calls_reconciler_every_tick(monkeypatch, tmp_path):
-    """Self-healing convergence runs on every tick. The reconciler
-    is idempotent and gated internally so it's safe to call
-    unconditionally — the observer's job is just to drive the
-    cadence. The tick's own resolved source is forwarded so the
-    reconciler does not re-resolve it (one `active_source()` per
-    tick, not two)."""
+    """Self-healing convergence runs on every tick."""
     coord = _FakeCoordinator(active=Source.IDLE)
     obs = VolumeObserver(
         coord,
@@ -365,7 +362,7 @@ async def test_tick_calls_reconciler_every_tick(monkeypatch, tmp_path):
         "jasper.platform.busctl.get_property", fake_busctl,
     )
     monkeypatch.setattr(
-        "jasper.audio_control.volume_observers._bluez_alsa_active_transport_path", fake_path,
+        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
     )
 
     await obs._tick()
@@ -401,7 +398,7 @@ async def test_tick_continues_when_reconciler_raises(monkeypatch, tmp_path, capl
         "jasper.platform.busctl.get_property", fake_busctl,
     )
     monkeypatch.setattr(
-        "jasper.audio_control.volume_observers._bluez_alsa_active_transport_path", fake_path,
+        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
     )
     caplog.set_level(logging.WARNING, logger="jasper.volume_observers")
     # Must not raise out of _tick.

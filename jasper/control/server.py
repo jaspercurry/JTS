@@ -2,24 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HTTP control surface for local and household-network clients.
+"""HTTP control surface (stdlib ``ThreadingHTTPServer``) for local and
+household-network clients.
 
-Stack: stdlib http.server (bounded ThreadingHTTPServer), pycamilladsp
-client, VolumeCoordinator (source-aware dispatch). `_GET_ROUTES` /
-`_POST_ROUTES` are the route tables; `do_GET`/`do_POST` own dispatch in one
-place.
-
-- /state: cross-daemon JSON snapshot — voice / audio / renderers;
-  consumable from the management UI, jasper-doctor, or `curl`.
-- /cue/play: proxy to voice_daemon's UDS so a cue plays through
-  the daemon's already-correctly-gained TtsPlayout.
-
-Volume dispatch builds a fresh VolumeCoordinator per call: it reads the
-canonical volume state (`volume_persistence.configured_path()`), applies
-the change, dispatches the derived effective level to the active source
-(or CamillaDSP when idle), and persists it. This daemon runs no inbound
-observers — that's voice_daemon's job; both converge through persistence
-and share the same VolumeState interpretation.
+Volume dispatch builds a fresh ``VolumeCoordinator`` per call from the
+persisted volume state. This daemon runs no inbound volume observers; that is
+the voice daemon's job, and both converge through persistence.
 """
 from __future__ import annotations
 
@@ -38,51 +26,48 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Callable
 
 from jasper.platform.log_event import log_event
-from jasper.runtime import flight_recorder
+from jasper.platform import flight_recorder
 from jasper.platform.logging_setup import configure_logging
 
 if TYPE_CHECKING:
-    from jasper.audio_control.volume_state import VolumeState
+    from jasper.volume.volume_state import VolumeState
 
-from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
+from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import bounded_env_int
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 from ..platform.control_client import CONTROL_PORT
 from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from . import (
-    debug_control,
     grouping_supervisor,
-    measurement_hold,
     shairport_supervisor,
     system_supervisor,
 )
-from jasper.playback_state.install_profile import (
+from jasper.measurement_window import hold as measurement_hold
+from jasper.identity.install_profile import (
     STREAMBOX_INSTALL_PROFILE,
     Capability,
     install_profile_has_capability,
     read_install_profile,
 )
-from . import control_token
-from . import household_credential
-from . import restart_broker
+from ..multiroom import household_credential
+from . import reboot_record
+from jasper.platform import restart_broker
 from . import state_aggregate as _state_aggregate
 from . import volume_ops as _volume_ops
-from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_control.volume_process import install_env_canonical_target_provider
+from jasper.volume.volume_curve import percent_to_db
+from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.watchdog import Heartbeat
 from .audio_incidents import IncidentStore
 from .ha_status_cache import HomeAssistantStatusCache
-from .handlers import (
-    AecRoutes,
-    GroupingRoutes,
-    MeasurementRoutes,
-    PeeringRoutes,
-    SystemRoutes,
-    VoiceRoutes,
-    VolumeRoutes,
-)
-from .handlers.peering import start_peering_daemon_if_enabled, stop_peering_daemon
+from .handlers.aec import AecRoutes
+from .handlers.grouping import GroupingRoutes
+from .handlers.measurement import MeasurementRoutes
+from .handlers.peering import PeeringRoutes
+from .handlers.system import SystemRoutes
+from .handlers.voice import VoiceRoutes
+from .handlers.volume import VolumeRoutes
+from .peering_supervisor import start_peering_daemon_if_enabled, stop_peering_daemon
 from .single_flight import SingleFlightTTLCache
 from ..platform.uds import (
     local_status_json as _local_status_json,
@@ -101,7 +86,6 @@ _GET_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/mic": ("_get_mic", Capability.WAKE_DETECTION),
     "/source/state": ("_get_source_state", None),
     "/aec": ("_get_aec", Capability.WAKE_DETECTION),
-    "/aec/enhanced-aec": ("_get_enhanced_aec", Capability.WAKE_DETECTION),
     "/debug": ("_get_debug", None),
     "/state": ("_get_state", None),
     "/measurement": ("_get_measurement", None),
@@ -122,18 +106,12 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/session/end": ("_post_session", None),
     "/cue/play": ("_post_cue_play", None),
     "/mic/mute": ("_post_mic_mute", Capability.WAKE_DETECTION),
-    "/aec/leg": ("_post_aec_leg", Capability.WAKE_DETECTION),
-    "/aec/profile": ("_post_aec_profile", Capability.WAKE_DETECTION),
     "/aec/usb-mic": ("_post_aec_usb_mic", Capability.WAKE_DETECTION),
     "/aec/usb-mic-leg": ("_post_aec_usb_mic_leg", Capability.WAKE_DETECTION),
     "/aec/threshold": ("_post_aec_threshold", Capability.WAKE_DETECTION),
     "/aec/firmware/update": ("_post_aec_firmware_update", Capability.WAKE_DETECTION),
-    "/aec/enhanced-aec/install": (
-        "_post_enhanced_aec_install", Capability.WAKE_DETECTION,
-    ),
     "/aec/commission": ("_post_aec_commission", Capability.WAKE_DETECTION),
     "/debug": ("_post_debug", None),
-    "/usb-forensics": ("_post_usb_forensics", None),
     "/system/audio-quality": ("_post_system_audio_quality", None),
     "/system/usb-latency": ("_post_system_usb_latency", None),
     "/measurement/hold": ("_post_measurement_hold", None),
@@ -143,48 +121,6 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/system/reboot": ("_post_system_action", None),
     "/system/poweroff": ("_post_system_action", None),
 }
-
-
-# The high-impact mutations the control token gates (SECURITY.md).
-# The primitive remains fail-safe-open when no /var/lib/jasper/control_token file
-# exists, but jasper-control ensures one at startup so production installs are
-# gated automatically.
-# Deliberately NOT including /volume*, /transport*, /source* — routine
-# low-impact accessory and automation controls stay open. poweroff/reboot =
-# power loop; mic/mute = defeats the privacy-mic
-# promise; grouping/set = hijacks output routing; restart/voice|audio =
-# disrupt playback + the assistant; usb-forensics can restart the composite
-# gadget; aec/firmware/update downloads and flashes microphone firmware;
-# aec/usb-mic = starts or stops live room-audio export; aec/usb-mic-leg =
-# changes which live room-audio stream reaches the computer; aec/commission =
-# stops voice/AEC for minutes and plays audible measurement sweeps;
-# system/audio-quality re-renders asound.conf and restarts every renderer;
-# system/usb-latency reconciles the CamillaDSP coupling under the DSP-writer
-# lock. Both interrupt playback for every listener, so they are mutations, not
-# tuning knobs.
-_TOKEN_GATED_ROUTES = frozenset({
-    "/system/poweroff",
-    "/system/reboot",
-    "/system/restart/voice",
-    "/system/restart/audio",
-    "/system/audio-quality",
-    "/system/usb-latency",
-    "/usb-forensics",
-    "/mic/mute",
-    "/aec/usb-mic",
-    "/aec/usb-mic-leg",
-    "/grouping/set",
-    "/aec/firmware/update",
-    "/aec/enhanced-aec/install",
-    "/aec/commission",
-    # measurement/hold|release own the cross-process measurement mutex: a hold
-    # gates household volume observations and, once taken, refuses every other
-    # measurement. A drive-by acquire would silently wedge the host slider for
-    # two minutes at a time; a drive-by release would un-gate somebody's live
-    # capture mid-sweep.
-    "/measurement/hold",
-    "/measurement/release",
-})
 
 
 def _control_install_profile() -> str:
@@ -220,11 +156,6 @@ def _control_route_allowed_for_install_profile(
 CONTROL_MAX_POST_BYTES = bounded_env_int(
     "JASPER_CONTROL_MAX_POST_BYTES", 4096, lo=1, hi=sys.maxsize,
 )
-# Listen socket refused (address in use, unreachable bind host, privileged
-# port). Listed in jasper-control.service's SuccessExitStatus +
-# RestartPreventExitStatus so the daemon parks instead of climbing
-# StartLimitBurst into StartLimitAction=reboot. See ADR-0251.
-CONTROL_BIND_FAILED_EXIT = os.EX_CONFIG
 CONTROL_MAX_WORKERS = 8
 CONTROL_REQUEST_QUEUE_SIZE = 16
 CONTROL_REQUEST_TIMEOUT_SEC = 5.0
@@ -370,9 +301,9 @@ class _ControlHandler(
     def log_request(  # noqa: A003
         self, code: int | str = "-", size: int | str = "-",
     ) -> None:
-        # The supervisor polls its own /healthz every few seconds
-        # (system_supervisor.py); a 200 there is a liveness no-op, not
-        # an event, and was ~45% of this daemon's idle journal volume.
+        # The deploy and onboard checks poll /healthz
+        # (scripts/deploy-to-pi.sh, scripts/onboard.sh); a 200 there is a
+        # liveness no-op, not an event.
         # /system/snapshot gets the same treatment: the dashboard polls
         # it every 5s per open tab (main.js POLL_MS), pure read, no
         # state change. Every other response, and any non-200 on
@@ -606,7 +537,7 @@ class _ControlHandler(
             return
         if not self._guard_install_profile_route():
             return
-        if not self._guard_control_token():
+        if not self._guard_household_credential():
             return
         route = _POST_ROUTES.get(self.path)
         if route is None:
@@ -615,47 +546,27 @@ class _ControlHandler(
         handler_name, _requires = route
         getattr(self, handler_name)()
 
-    def _guard_control_token(self) -> bool:
-        """Require the startup-created control token for high-impact mutations.
+    def _guard_household_credential(self) -> bool:
+        """On a paired speaker, /grouping/set needs the household credential.
 
-        Runs after the browser-origin/install-profile guards so an unknown
-        path still returns 404. A request to a token-gated route without a
-        matching X-JTS-Token is rejected with 403. The token is never logged.
+        Every caller of /grouping/set (the bond fan-out, sync apply and the
+        autonomous re-group) reads the household secret from disk and sends
+        it as X-JTS-Household. An unpaired speaker has no secret and accepts
+        (the first bond distributes the secret over this route). Every other
+        route is open to the LAN. See SECURITY.md and ADR-0451.
         """
-        if self.path not in _TOKEN_GATED_ROUTES:
-            return True
-        if control_token.verify(self.headers.get("X-JTS-Token")):
-            return True
-        # /grouping/set is the one DEVICE-TO-DEVICE gated route: a peer
-        # fan-out (rooms_setup) or an autonomous re-group presents the
-        # household credential (X-JTS-Household), which each member verifies
-        # against its own persisted copy — not the control token a
-        # leader can't hold for a follower. Accept EITHER on this route only;
-        # the other gated routes (poweroff/reboot/restart/mic-mute/firmware
-        # update) are browser->own-speaker and stay control-token-only.
-        # household_credential is fail-safe (absent => accept) so the first
-        # bond, which DISTRIBUTES the secret over this very route, isn't
-        # rejected by the gate it installs.
-        if self.path == "/grouping/set" and household_credential.verify(
+        if self.path != "/grouping/set" or household_credential.verify(
             self.headers.get("X-JTS-Household")
         ):
             return True
         log_event(
             logger,
-            "control_token.denied",
+            "household_credential.denied",
             path=self.path,
             client=self.address_string(),
             level=logging.WARNING,
         )
-        self._send_json(
-            {
-                "error": "control_token_required",
-                "detail": "this control action requires X-JTS-Token; "
-                "enable/inspect with jasper-control-token; see "
-                "SECURITY.md",
-            },
-            status=403,
-        )
+        self._send_json({"error": "household_credential_required"}, status=403)
         return False
 
 
@@ -875,18 +786,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def _start_companion_services() -> Any:
-    # Arm the control-token gate before serving. ensure_token()
-    # auto-generates the token (0640 group jasper) if absent, so the
-    # destructive routes are always gated with no operator action;
-    # canonical_page auto-delivers it to the dashboard, invisible to the
-    # household. Idempotent — never rotates an existing token. Failure is
-    # non-fatal (the gate fail-safes to off) so a transient write error can't
-    # keep the recovery surface from starting.
-    try:
-        control_token.ensure_token()
-    except OSError as exc:
-        log_event(logger, "control_token.ensure_failed", error=str(exc),
-                  level=logging.WARNING)
     # The privileged restart broker: jasper-control is the single mediated
     # systemctl boundary. jasper-web's wizard restarts, jasper-mux's librespot
     # recovery, and the room-correction renderer pause ask it to run an
@@ -895,6 +794,7 @@ def _start_companion_services() -> Any:
     # non-fatal (logged): callers fall back to their fail-soft "restart didn't
     # happen, logged" behaviour.
     restart_broker_server = restart_broker.start_broker()
+    reboot_record.take_over()
     # Multi-device peering daemon. The coroutine always starts; it reads
     # /var/lib/jasper/peering.env and returns immediately (no multicast
     # socket) when JASPER_PEERING=off — the default. The /sound/pair/
@@ -902,25 +802,18 @@ def _start_companion_services() -> Any:
     # pick up the new mode.
     start_peering_daemon_if_enabled()
     # Protocol-level liveness probe so a wedged shairport-sync AP2 control
-    # plane recovers without manual intervention. Off via
-    # JASPER_SHAIRPORT_SUPERVISOR=disabled in /etc/jasper/jasper.env.
+    # plane recovers without manual intervention.
     shairport_supervisor.start_supervisor()
     # Userspace-liveness supervisor for the case where PID 1 still pats the
-    # kernel watchdog but userspace is dead. Probes the sshd banner, our own
-    # HTTP /healthz, and /proc/loadavg; clean `systemctl reboot` after 3
-    # consecutive failures, rate-limited to 1 reboot per 24 hours.
-    # Off via JASPER_SYSTEM_SUPERVISOR=disabled.
+    # kernel watchdog but userspace is dead. Probes the sshd banner and
+    # /proc/loadavg; clean `systemctl reboot` after 3 consecutive failures,
+    # rate-limited to 1 reboot per 24 hours.
     system_supervisor.start_supervisor()
     # Bonded-member runtime liveness between grouping reconciles: sustained
     # dac_content starvation kicks the reconciler (rate-limited), and the
     # leader's snapcast group→stream bindings are read-repaired every poll.
-    # Costs one grouping.env read per 30 s when solo. Off via
-    # JASPER_GROUPING_SUPERVISOR=disabled.
-    grouping_supervisor.start_supervisor()
-    # Runtime debug toggle: clear an expired session left on disk, or re-arm
-    # the auto-quiet timer if a debug session is still active across this
-    # restart. See jasper/control/debug_control.py.
-    debug_control.reconcile_on_startup()
+    # Runs only on an active bond member; a solo speaker schedules nothing.
+    grouping_supervisor.sync_supervisor()
     return restart_broker_server
 
 
@@ -930,7 +823,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     # install() holds the jasper logger at DEBUG for the in-RAM ring, keeps
     # the journal at INFO, applies the /system Debug card's toggle, and wires
-    # SIGUSR1 -> dump. See jasper/runtime/flight_recorder.py.
+    # SIGUSR1 -> dump. See jasper/platform/flight_recorder.py.
     flight_recorder.install("control")
 
     # The live pair-balance trim patches the graph from this process, so its
@@ -953,24 +846,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     audio_health_sampler.start()
 
-    try:
-        server = build_server(
-            args.host, args.port,
-            args.camilla_host, args.camilla_port,
-            args.voice_socket,
-            sampler=sampler,
-            audio_health_sampler=audio_health_sampler,
-        )
-    except OSError as exc:
-        # A refused listen socket does not heal on a restart, so park rather
-        # than spend the burst that ends in StartLimitAction=reboot.
-        log_event(
-            logger, "control.bind_failed",
-            level=logging.ERROR,
-            host=args.host, port=args.port,
-            errno=exc.errno, error=exc.strerror or str(exc),
-        )
-        return CONTROL_BIND_FAILED_EXIT
+    server = build_server(
+        args.host, args.port,
+        args.camilla_host, args.camilla_port,
+        args.voice_socket,
+        sampler=sampler,
+        audio_health_sampler=audio_health_sampler,
+    )
     restart_broker_server = _start_companion_services()
     # systemd watchdog (Type=notify + WatchdogSec in the unit). READY=1 goes
     # out here; serve_forever()'s poll loop bumps the progress sentinel via

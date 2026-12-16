@@ -2,21 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.service_state.home_assistant.probe_status and the doctor check.
-
-probe_status is the one-shot reachability + version helper consumed by
-jasper-control's /state aggregator, the /system/ dashboard card, and
-jasper-doctor's check_home_assistant. Same httpx.MockTransport pattern
-as test_home_assistant.py.
-"""
 from __future__ import annotations
 
 
 import httpx
 import pytest
 
-import jasper.service_state.home_assistant as ha_mod
-from jasper.service_state.home_assistant import HAClient, probe_status
+import jasper.tools.home_assistant_client as ha_mod
+from jasper.tools.home_assistant_client import HAClient, probe_status
 from tests._log_events import event_fields, event_records
 
 
@@ -26,8 +19,7 @@ from tests._log_events import event_fields, event_records
 def _reset_probe_cache():
     """probe_status caches results process-globally for 15s by default.
     Without an auto-reset, a test that mocks 'connected' would poison
-    every subsequent test sharing the same (url, token) key. The reset
-    is cheap (clears two module-level vars)."""
+    every subsequent test sharing the same (url, token) key."""
     ha_mod._reset_cache_for_tests()
     yield
     ha_mod._reset_cache_for_tests()
@@ -72,7 +64,7 @@ async def test_probe_status_connected_returns_instance_metadata(monkeypatch):
             return httpx.Response(200, json={"message": "API running."})
         if path == "/api/config":
             return httpx.Response(200, json={
-                "location_name": "Brooklyn House",
+                "location_name": "Home",
                 "version": "2026.5.1",
             })
         return httpx.Response(404)
@@ -90,7 +82,7 @@ async def test_probe_status_connected_returns_instance_metadata(monkeypatch):
     assert result["configured"] is True
     assert result["connected"] is True
     assert result["url"] == "http://homeassistant.local:8123"
-    assert result["instance_name"] == "Brooklyn House"
+    assert result["instance_name"] == "Home"
     assert result["version"] == "2026.5.1"
     assert result["error"] is None
     # Both endpoints exercised in order.
@@ -227,11 +219,7 @@ async def test_cache_keyed_on_url_and_token(monkeypatch):
 
 
 async def test_cache_keyed_on_verify_ssl_too(monkeypatch):
-    """Toggling verify_ssl invalidates the cache. Without this, a
-    'broken with strict TLS' cache entry would shadow a 'working with
-    relaxed TLS' probe for up to 15 s after the user ticks the
-    self-signed-cert checkbox in the wizard. Same url + token, but a
-    different verify_ssl means semantically different reachability."""
+    """Toggling verify_ssl invalidates the cache."""
     calls = {"n": 0}
 
     async def fake_uncached(url, token, *, verify_ssl=True):
@@ -275,8 +263,7 @@ async def test_force_bypasses_cache(monkeypatch):
 async def test_force_does_not_poison_cache(monkeypatch):
     """A force=True call doesn't write to the cache — subsequent
     non-forced calls still see the pre-force cached value (if any)
-    or run fresh (if no prior cache). Either way, the force result
-    doesn't displace what a regular caller expects."""
+    or run fresh (if no prior cache)."""
     cached_value = {
         "configured": True, "connected": True, "url": "x",
         "instance_name": "Old", "version": "1.0", "error": None,

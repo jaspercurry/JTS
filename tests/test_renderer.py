@@ -2,12 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.audio_control.renderer.RendererClient.
-
-Mocks at the I/O boundary: tmp_path-backed librespot state file
-(which the --onevent hook would write), asyncio.create_subprocess_exec for
-busctl, and the BlueZ A2DP probe.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -15,12 +9,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from jasper.audio_control.renderer import (
+from jasper.local_sources.renderer import (
     RendererClient,
     _parse_mpris_metadata,
+    audible_source,
 )
+from jasper.local_sources.music_sources import Source
 
 from tests._librespot_state import write_librespot_state
+from tests._spotify_tool_fakes import FakeRenderer
 
 
 # ----------------------------------------------------------------------
@@ -33,11 +30,11 @@ def renderer(tmp_path, monkeypatch):
     # (or leave it absent) to control what source_state.spotify_playing
     # observes via active_renderers.
     monkeypatch.setattr(
-        "jasper.audio_control.renderer.usbsink_streaming",
+        "jasper.local_sources.renderer.usbsink_streaming",
         AsyncMock(return_value=False),
     )
     monkeypatch.setattr(
-        "jasper.playback_state.source_state.a2dp_sink_playing",
+        "jasper.local_sources.source_state.a2dp_sink_playing",
         AsyncMock(return_value=False),
     )
     return RendererClient(
@@ -77,7 +74,7 @@ async def test_active_renderers_all_inactive(renderer):
 async def test_active_renderers_reports_fanin_usb_activity(renderer):
     with (
         patch("asyncio.create_subprocess_exec", new=_mock_subprocess(stdout=b"")),
-        patch("jasper.audio_control.renderer.usbsink_streaming", new=AsyncMock(return_value=True)),
+        patch("jasper.local_sources.renderer.usbsink_streaming", new=AsyncMock(return_value=True)),
     ):
         result = await renderer.active_renderers()
 
@@ -120,11 +117,7 @@ async def test_selected_source_reads_mux_effective_source(
 
 
 async def test_selected_source_times_out_on_stalled_connect(renderer):
-    """A wedged mux listener must not hang the connect past its 1s bound.
-
-    VolumeObserver polls selected_source() every tick through a
-    cancellation-only chain (_tick -> active_source -> audible_source ->
-    here); an unbounded connect would make that loop immortal (#2003)."""
+    """A wedged mux listener must not hang the connect past its 1s bound."""
     async def _hang(*_a, **_kw):
         await asyncio.Event().wait()
 
@@ -158,7 +151,7 @@ async def test_active_renderers_spotify_playing(renderer):
 
 async def test_active_renderers_bluetooth_playing(renderer, monkeypatch):
     monkeypatch.setattr(
-        "jasper.playback_state.source_state.a2dp_sink_playing",
+        "jasper.local_sources.source_state.a2dp_sink_playing",
         AsyncMock(return_value=True),
     )
     with patch(
@@ -174,8 +167,7 @@ async def test_active_renderers_resilient_to_missing_state_file(renderer):
     """If librespot state file is absent (daemon not started yet, or
     session never connected), the spotify probe returns False rather
     than raising — same fail-soft contract as the busctl and BlueZ
-    probes. (Direct probe-level coverage lives in test_source_state.py;
-    here we just pin the integration behaviour through active_renderers.)"""
+    probes."""
     with patch(
         "asyncio.create_subprocess_exec",
         new=_mock_subprocess(stdout=b""),
@@ -195,7 +187,6 @@ _AIRPLAY_TAGS = {
 
 
 async def _shairport_playing(*args, **kwargs):
-    """busctl against shairport-sync: Playing, with the tags above."""
     if "PlaybackStatus" in args:
         out = b'v s "Playing"\n'
     elif "Metadata" in args:
@@ -241,10 +232,66 @@ async def test_currentsong_follows_the_audible_source(
         side_effect=mux_answer if isinstance(mux_answer, Exception) else None,
     )
     with (
-        patch("jasper.audio_control.renderer.mux_socket_command", new=mux),
+        patch("jasper.local_sources.renderer.mux_socket_command", new=mux),
         patch("asyncio.create_subprocess_exec", side_effect=_shairport_playing),
     ):
         assert await renderer.get_currentsong() == expected
+
+
+@pytest.mark.parametrize(
+    ("renderer_kwargs", "expected"),
+    [
+        pytest.param({"renderers": {"aplactive": True}}, Source.AIRPLAY, id="airplay"),
+        pytest.param({"renderers": {"spotactive": True}}, Source.SPOTIFY, id="spotify"),
+        pytest.param({"renderers": {"btactive": True}}, Source.BLUETOOTH, id="bluetooth"),
+        pytest.param(
+            {"renderers": {}}, Source.IDLE, id="idle_when_no_renderer_active",
+        ),
+        pytest.param(
+            {
+                "renderers": {"aplactive": True, "spotactive": True},
+                "selected_source": None,
+            },
+            Source.AIRPLAY,
+            id="airplay_wins_over_others",
+        ),
+        pytest.param(
+            {
+                "renderers": {"aplactive": True, "spotactive": True},
+                "selected_source": "spotify",
+            },
+            Source.SPOTIFY,
+            id="prefers_mux_selected_source",
+        ),
+        pytest.param(
+            {"renderers": {"usbsinkactive": True}}, Source.USBSINK, id="supports_usbsink",
+        ),
+        pytest.param(
+            {"renderers": {}, "selected_source": "usbsink"}, Source.USBSINK,
+            id="prefers_mux_usbsink_winner",
+        ),
+        pytest.param(
+            {
+                "renderers": {"btactive": True},
+                "selected_source_error": OSError("mux socket unavailable"),
+            },
+            Source.BLUETOOTH,
+            id="falls_back_when_mux_unavailable",
+        ),
+        pytest.param(
+            {"renderers": {"btactive": True}, "selected_source": "idle"},
+            Source.IDLE,
+            id="mux_idle_outranks_probes",
+        ),
+        pytest.param(
+            {"renderers": {"btactive": True}, "selected_source": "tts"},
+            Source.BLUETOOTH,
+            id="mux_lane_label_falls_back_to_probes",
+        ),
+    ],
+)
+async def test_audible_source(renderer_kwargs, expected):
+    assert await audible_source(FakeRenderer(**renderer_kwargs)) is expected
 
 
 # ----------------------------------------------------------------------
@@ -284,8 +331,7 @@ def test_parse_mpris_metadata_empty_input():
 async def test_active_renderers_when_busctl_missing(renderer):
     """If busctl can't be found (FileNotFoundError), the airplay probe
     must return False rather than propagating — same fail-soft contract
-    as the other probes. Probe-level coverage in test_source_state.py;
-    here we verify active_renderers stays consistent end-to-end."""
+    as the other probes."""
     # No librespot state file → spotify inactive
     with patch(
         "asyncio.create_subprocess_exec",

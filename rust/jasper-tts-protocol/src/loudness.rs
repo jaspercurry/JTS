@@ -11,20 +11,15 @@
 
 use std::collections::VecDeque;
 
-use anyhow::Result;
-use jasper_env::{env_f32, env_f32_fallback};
-
 use jasper_daemon::json::{
     push_key as push_json_key, push_kv_bool as push_json_bool, push_kv_f64 as push_json_f64,
     push_kv_f64_opt as push_json_f64_opt, push_kv_u64 as push_json_u64,
 };
 
-use crate::{
-    assistant_profile_confidence_in_range, assistant_profile_db_in_range, VolumeContext, CHANNELS,
-};
+use crate::{assistant_profile_confidence_in_range, assistant_profile_db_in_range, VolumeContext};
 pub use crate::{AssistantProfile, SegmentKind};
+use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 
-pub const SAMPLE_RATE: u32 = 48_000;
 pub const DEFAULT_TTS_GAIN_DB: f32 = 0.0;
 pub const MIN_TTS_GAIN_DB: f32 = -60.0;
 
@@ -71,76 +66,6 @@ impl Default for AssistantLoudnessConfig {
             held_content_ttl_sec: 600.0,
             assistant_envelope_offset_limit_lu: 8.0,
         }
-    }
-}
-
-impl AssistantLoudnessConfig {
-    pub fn from_env() -> Result<Self> {
-        let loudness_defaults = Self::default();
-        let held_content_ttl_sec = env_f32(
-            "JASPER_FANIN_HELD_CONTENT_TTL_SEC",
-            loudness_defaults.held_content_ttl_sec,
-        )?;
-        if !(1.0..=86_400.0).contains(&held_content_ttl_sec) {
-            anyhow::bail!(
-                "JASPER_FANIN_HELD_CONTENT_TTL_SEC={} out of range 1..=86400",
-                held_content_ttl_sec
-            );
-        }
-        let assistant_envelope_offset_limit_lu = env_f32(
-            "JASPER_FANIN_ASSISTANT_ENVELOPE_OFFSET_LIMIT_LU",
-            loudness_defaults.assistant_envelope_offset_limit_lu,
-        )?;
-        if !(0.0..=24.0).contains(&assistant_envelope_offset_limit_lu) {
-            anyhow::bail!(
-                "JASPER_FANIN_ASSISTANT_ENVELOPE_OFFSET_LIMIT_LU={} out of range 0..=24",
-                assistant_envelope_offset_limit_lu
-            );
-        }
-
-        let max_peak_dbfs = env_f32_fallback(
-            "JASPER_FANIN_ASSISTANT_MAX_PEAK_DBFS",
-            "JASPER_OUTPUTD_ASSISTANT_MAX_PEAK_DBFS",
-            loudness_defaults.max_peak_dbfs,
-        )?;
-        if max_peak_dbfs > 0.0 {
-            anyhow::bail!(
-                "JASPER_FANIN_ASSISTANT_MAX_PEAK_DBFS (or its JASPER_OUTPUTD_ fallback)={} \
-                 must be <= 0 (a peak ceiling above full scale is never allowed)",
-                max_peak_dbfs
-            );
-        }
-
-        Ok(Self {
-            assistant_offset_lu: env_f32_fallback(
-                "JASPER_FANIN_ASSISTANT_OFFSET_LU",
-                "JASPER_OUTPUTD_ASSISTANT_OFFSET_LU",
-                loudness_defaults.assistant_offset_lu,
-            )?,
-            max_peak_dbfs,
-            fallback_source_lufs: env_f32_fallback(
-                "JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_LUFS",
-                "JASPER_OUTPUTD_ASSISTANT_FALLBACK_SOURCE_LUFS",
-                loudness_defaults.fallback_source_lufs,
-            )?,
-            fallback_source_peak_dbfs: env_f32_fallback(
-                "JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS",
-                "JASPER_OUTPUTD_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS",
-                loudness_defaults.fallback_source_peak_dbfs,
-            )?,
-            default_tts_envelope_lufs: env_f32_fallback(
-                "JASPER_FANIN_ASSISTANT_DEFAULT_TTS_ENVELOPE_LUFS",
-                "JASPER_OUTPUTD_ASSISTANT_DEFAULT_SILENCE_TARGET_LUFS",
-                loudness_defaults.default_tts_envelope_lufs,
-            )?,
-            content_silence_lufs: env_f32_fallback(
-                "JASPER_FANIN_CONTENT_SILENCE_LUFS",
-                "JASPER_OUTPUTD_CONTENT_SILENCE_LUFS",
-                loudness_defaults.content_silence_lufs,
-            )?,
-            held_content_ttl_sec,
-            assistant_envelope_offset_limit_lu,
-        })
     }
 }
 
@@ -1251,6 +1176,20 @@ mod tests {
         assert_eq!(decision.peak_cap_gain_db, -4.0);
         assert_eq!(decision.final_gain_db, -4.0);
         assert_eq!(decision.clamp_reason, "peak_cap");
+    }
+
+    #[test]
+    fn gain_floor_wins_over_a_quieter_target() {
+        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
+            default_tts_envelope_lufs: -90.0,
+            ..AssistantLoudnessConfig::default()
+        });
+
+        let decision = loudness.decide_gain(None);
+
+        assert_eq!(decision.requested_gain_db, -66.0);
+        assert_eq!(decision.final_gain_db, MIN_TTS_GAIN_DB);
+        assert_eq!(decision.clamp_reason, "gain_floor");
     }
 
     #[test]

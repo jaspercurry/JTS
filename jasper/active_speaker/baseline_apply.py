@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal, Mapping
 
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
-from jasper.dsp_control.dsp_apply import DspApplyError, DspApplyState, apply_dsp_config, dsp_writer_lock
+from jasper.camilla.apply import DspApplyError, DspApplyState, apply_dsp_config, dsp_writer_lock
 from jasper.platform.json_fields import issue as _issue, sha256_text, utc_now_iso as _utc_now
 from jasper.platform.log_event import log_event
-from jasper.audio_routes.output_topology import OutputTopology, canonical_fingerprint as _fingerprint
+from jasper.output.topology import OutputTopology, canonical_fingerprint as _fingerprint
 
 from .baseline_profile import applied_profile_anchor, baseline_candidate_fingerprint, load_baseline_profile_state
 from .baseline_record import protection_projection
@@ -37,6 +37,7 @@ async def load_composed_graph(
     audition: bool = False,
     record: Literal["apply", "sound"] | None = "apply",
     sound_filter_count: int | None = None,
+    applied_at: str | None = None,
 ) -> AsyncIterator[tuple[DspApplyState, dict[str, Any]]]:
     from jasper.sound.camilla_yaml import extract_room_peqs_from_config_text, sound_audition_config_path  # lazy: sound graph metadata
 
@@ -74,7 +75,7 @@ async def load_composed_graph(
             persist=persist, sound_filter_count=sound_filter_count,
         )
         if record == "apply":
-            applied = persist_applied_baseline_profile(applied, apply_state=state.to_dict())
+            applied = persist_applied_baseline_profile(applied, apply_state=state.to_dict(), applied_at=applied_at)
         elif record == "sound":
             saved = load_baseline_profile_state() or {}
             if saved.get("status") == "applied":
@@ -150,8 +151,27 @@ def persist_applied_baseline_profile(
     applied = {**candidate, "status": "applied", "applied_at": now, "updated_at": now,
                "apply": dict(apply_state), "candidate_fingerprint": identity}
     applied.pop("applied_recomposition_profile", None)
+    applied.pop("previous", None)
+    if previous := _previous_entry(applied_profile_anchor(existing), applied):
+        applied["previous"] = previous
     atomic_write_text(target, json.dumps(applied, indent=2, sort_keys=True) + "\n", mode=0o640, durable=True)
     return applied
+
+
+def _tune(profile: Mapping[str, Any]) -> str:
+    return str((profile.get("source") or {}).get("measured_candidate_fingerprint") or "")
+
+
+def _previous_entry(anchor: Mapping[str, Any] | None, applied: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """What an undo of ``applied`` needs from the record it replaces: that tune, when it was applied, its graph's
+    sha256 and the timing it played with (a ``saved`` alignment takes the timing applied at the time). A re-apply
+    of the same tune keeps the record's own ``previous``."""
+    if anchor is None or not _tune(anchor):
+        return None
+    if _tune(anchor) == _tune(applied):
+        return anchor.get("previous")
+    return {"tune": _tune(anchor), "at": anchor.get("applied_at"), "graph": (anchor.get("config") or {}).get("sha256"),
+            **({"timing": anchor["timing"]} if anchor.get("timing") is not None else {})}
 
 
 # Newest-by-mtime content-addressed candidate siblings kept beside the

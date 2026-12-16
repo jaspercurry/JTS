@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from jasper.chip_aec import shipped as shipped
-from jasper.active_speaker.calibration_level import AUDIBLE_RAMP_STEP_DB
+from jasper.active_speaker.driver_protection import AUDIBLE_RAMP_STEP_DB
 from jasper.chip_aec.alignment import (
     AlignmentArtifact,
     AlignmentIdentity,
@@ -33,14 +33,11 @@ from jasper.chip_aec.alignment import (
     commissioning_stimulus,
 )
 from jasper.cli import aec_commission
-from jasper.runtime import measurement_window as coordinator
-from jasper.runtime.measurement_window import MeasurementWindowError
+from jasper.measurement_window import window as coordinator
+from jasper.measurement_window.window import MeasurementWindowError
 from jasper.mics import xvf3800
 
 from tests._log_events import event_fields, event_records
-
-ROOT = Path(__file__).resolve().parents[1]
-UNIT_PATH = ROOT / "deploy/systemd/jasper-aec-commission.service"
 
 
 @pytest.fixture(autouse=True)
@@ -94,7 +91,7 @@ class _FakeIO:
             plan.plan_id,
             xvf3800.chip_aec_fixed_profile_fingerprint(plan),
             dac_id,
-            "usb-serial:DWH53530FLL2FN3A3",
+            "usb-serial:DWH00000000000002",
             "single:outputd_dac",
             "S16_LE",
             48_000,
@@ -409,45 +406,6 @@ class _RejectingIO(_FakeIO):
         )
 
 
-def test_a_timing_rejection_retains_its_captures_and_reports_both_arrivals(
-    tmp_path: Path, caplog
-) -> None:
-    # Every rejected run used to unwind the captures that would explain it
-    # (#3271), leaving a ratio in the journal and nothing to analyze.
-    caplog.set_level("INFO", logger="jasper.aec_commission")
-    rejections = tmp_path / "rejections"
-
-    with pytest.raises(aec_commission.CommissioningError) as rejected:
-        aec_commission.run_commissioning(
-            _RejectingIO(),
-            marker_path=tmp_path / "active",
-            artifact_path=tmp_path / "alignment.json",
-            state_path=tmp_path / "commission-state.json",
-            rejection_dir=rejections,
-            effective_uid=0,
-        )
-
-    retained = sorted(rejections.iterdir())
-    assert sorted(path.name for path in retained[0].iterdir()) == [
-        "initial-m0-0.wav",
-        aec_commission.WARMUP_CAPTURE_NAME,
-    ]
-    # Both arrivals and the ratio that separates them, in the journal and in
-    # the operator-facing failure alike; the ratio is the run's whole verdict
-    # and 121 - 20 samples is what a reflection hypothesis is tested against.
-    log_fields = event_fields(caplog, "chip_aec_commission.timing_rejected")
-    for key, value, prose in (
-        ("lag", "20", "lag=20"),
-        ("competitor_lag", "121", "competitor_lag=121"),
-        ("competitor_offset_ms", "6.31", "competitor_offset_ms=6.31"),
-        ("peak_ratio", "1.0244", "peak_ratio=1.0244"),
-        ("retained_captures", str(retained[0]), f"retained_captures={retained[0]}"),
-    ):
-        assert log_fields[key] == value, key
-        assert prose in str(rejected.value), prose
-    assert json.loads((tmp_path / "commission-state.json").read_text())["state"] == "failed"
-
-
 class _ProductRejectingIO(_FakeIO):
     """`_FakeIO` whose product pair is captured and then refused by the gate."""
 
@@ -461,45 +419,6 @@ class _ProductRejectingIO(_FakeIO):
             "product",
             ProductResult(0.2, 15.84, (6.2, 24.24), (12.33, 9.76), 0).evidence(),
         )
-
-
-def test_a_product_rejection_retains_its_pair_and_reports_the_threshold(
-    tmp_path: Path, caplog
-) -> None:
-    # The five-threshold block refused with a bare message, so the run that
-    # passed timing and converged left neither the measurement, the number it
-    # was held to, nor the two captures behind (#3271).
-    caplog.set_level("INFO", logger="jasper.aec_commission")
-    rejections = tmp_path / "rejections"
-
-    with pytest.raises(aec_commission.CommissioningError) as rejected:
-        aec_commission.run_commissioning(
-            _ProductRejectingIO(),
-            marker_path=tmp_path / "active",
-            artifact_path=tmp_path / "alignment.json",
-            state_path=tmp_path / "commission-state.json",
-            rejection_dir=rejections,
-            effective_uid=0,
-        )
-
-    retained = sorted(rejections.iterdir())
-    assert sorted(path.name for path in retained[0].iterdir()) == [
-        "aec-off.wav",
-        "aec-on.wav",
-        aec_commission.WARMUP_CAPTURE_NAME,
-    ]
-    # The measurement that failed and the number it was held to, in the
-    # operator-facing refusal and the journal alike.
-    for field in (
-        "beam_suppression_db=(6.2, 24.24)",
-        "min_beam_suppression_db=10.0",
-        f"retained_captures={retained[0]}",
-    ):
-        assert field in str(rejected.value), field
-    fields = event_fields(caplog, "chip_aec_commission.product_rejected")
-    assert fields["phase"] == "product"
-    assert fields["min_beam_suppression_db"] == "10.0"
-    assert json.loads((tmp_path / "commission-state.json").read_text())["state"] == "failed"
 
 
 class _NeverConvergingIO(_FakeIO):
@@ -517,18 +436,47 @@ class _NeverConvergingIO(_FakeIO):
         return 0
 
 
-def test_a_run_that_never_converges_retains_its_captures_and_its_counts(
-    tmp_path: Path, caplog
+# Every rejected run used to unwind the captures that would explain it
+# (#3271), leaving a ratio in the journal and nothing to analyze. Each refusal
+# carries its numbers and the retained directory in the journal event and the
+# operator-facing error alike. `None` in `fields` means present, any value.
+@pytest.mark.parametrize(
+    ("io", "captures", "event", "fields", "refusal"),
+    [
+        # 121 - 20 samples is what a reflection hypothesis is tested against.
+        (
+            _RejectingIO, ["initial-m0-0.wav"], "chip_aec_commission.timing_rejected",
+            {"lag": "20", "competitor_lag": "121", "competitor_offset_ms": "6.31",
+             "peak_ratio": "1.0244"},
+            ("lag=20", "competitor_lag=121", "competitor_offset_ms=6.31",
+             "peak_ratio=1.0244"),
+        ),
+        (
+            _ProductRejectingIO, ["aec-off.wav", "aec-on.wav"],
+            "chip_aec_commission.product_rejected",
+            {"phase": "product", "min_beam_suppression_db": "10.0"},
+            ("beam_suppression_db=(6.2, 24.24)", "min_beam_suppression_db=10.0"),
+        ),
+        (
+            _NeverConvergingIO,
+            [f"{phase}-m{mic}-0.wav" for phase in ("final", "initial") for mic in range(4)],
+            "chip_aec_commission.adaptation_rejected",
+            {"adaptation_seconds": None},
+            (f"chunks_played={aec_commission.ADAPTATION_CHUNKS}", "converged=0",
+             "phase=adaptation"),
+        ),
+    ],
+    ids=("timing", "product", "never-converges"),
+)
+def test_a_rejected_run_retains_its_captures_and_reports_its_numbers(
+    tmp_path: Path, caplog, io, captures, event, fields, refusal
 ) -> None:
-    # The convergence refusal raised straight out of `_commission`, so a run
-    # that adapted and never converged unwound the timing captures that would
-    # explain it -- the same loss the gate verdicts already fixed (#3271).
     caplog.set_level("INFO", logger="jasper.aec_commission")
     rejections = tmp_path / "rejections"
 
     with pytest.raises(aec_commission.CommissioningError) as rejected:
         aec_commission.run_commissioning(
-            _NeverConvergingIO(),
+            io(),
             marker_path=tmp_path / "active",
             artifact_path=tmp_path / "alignment.json",
             state_path=tmp_path / "commission-state.json",
@@ -537,23 +485,18 @@ def test_a_run_that_never_converges_retains_its_captures_and_its_counts(
         )
 
     retained = sorted(rejections.iterdir())
-    assert sorted(path.name for path in retained[0].iterdir()) == [
-        *(
-            f"{phase}-m{mic}-0.wav"
-            for phase in ("final", "initial")
-            for mic in range(4)
-        ),
-        aec_commission.WARMUP_CAPTURE_NAME,
-    ]
-    for field in (
-        f"chunks_played={aec_commission.ADAPTATION_CHUNKS}",
-        "converged=0",
-        "phase=adaptation",
-        f"retained_captures={retained[0]}",
-    ):
-        assert field in str(rejected.value), field
-    log_fields = event_fields(caplog, "chip_aec_commission.adaptation_rejected")
-    assert "adaptation_seconds" in log_fields
+    assert sorted(path.name for path in retained[0].iterdir()) == sorted(
+        [*captures, aec_commission.WARMUP_CAPTURE_NAME]
+    )
+    log_fields = event_fields(caplog, event)
+    for key, value in fields.items():
+        assert key in log_fields, key
+        if value is not None:
+            assert log_fields[key] == value, key
+    for text in (*refusal, f"retained_captures={retained[0]}"):
+        assert text in str(rejected.value), text
+    assert log_fields["retained_captures"] == str(retained[0])
+    assert json.loads((tmp_path / "commission-state.json").read_text())["state"] == "failed"
 
 
 def test_only_the_newest_rejections_are_retained(tmp_path: Path) -> None:
@@ -613,19 +556,11 @@ class _ProductionDetectIO(_FakeIO):
         return runtime.detect()
 
 
-@pytest.mark.parametrize(
-    "dac_id, qualification",
-    [
-        ("apple_usb_c_dongle", "approved"),
-        ("innomaker_hifi_amp_pro", "needs_calibration"),
-    ],
-)
-def test_a_registered_dac_commissions_and_the_record_carries_its_qualification(
-    tmp_path: Path, caplog, capsys, monkeypatch, dac_id: str, qualification: str
+@pytest.mark.parametrize("dac_id", ["apple_usb_c_dongle", "innomaker_hifi_amp_pro"])
+def test_a_registered_dac_commissions_and_the_record_names_it(
+    tmp_path: Path, caplog, monkeypatch, dac_id: str
 ) -> None:
-    # The doctor's own remedy for a parked box is this command, so refusing to
-    # run it on an unqualified DAC left the household with no exit (#2984). The
-    # run proceeds and the outcome carries the DAC's registry verdict instead.
+    # Any registered DAC commissions; no DAC gates chip-AEC (ADR-0450).
     caplog.set_level("INFO", logger="jasper.aec_commission")
     monkeypatch.setattr(
         aec_commission.xvf3800, "detect_runtime_profile", _supported_xvf
@@ -638,11 +573,7 @@ def test_a_registered_dac_commissions_and_the_record_carries_its_qualification(
         effective_uid=0,
     )
 
-    fields = event_fields(caplog, "chip_aec_commission.passed")
-    assert fields["dac_qualification"] == qualification
-    # Named, not merely flagged: the operator has to learn WHICH profile made
-    # the alignment provisional, and only then.
-    assert (dac_id in capsys.readouterr().out) is (qualification != "approved")
+    assert event_fields(caplog, "chip_aec_commission.passed")["dac_id"] == dac_id
 
 
 @pytest.mark.parametrize("dac_id", ["", "dac_nobody_has_codified"])
@@ -1058,21 +989,16 @@ def test_reset_rejects_a_different_xvf_after_reenumeration(monkeypatch) -> None:
     assert replacement.closed is True
 
 
-def test_final_timing_must_land_on_bulls_eye() -> None:
+@pytest.mark.parametrize(
+    ("lags", "refusal"),
+    [((10, 11, 12, 13), "center"), ((1, 2, 3, 4), "margin")],
+    ids=("off-bulls-eye", "causal-window-cusp"),
+)
+def test_final_timing_refuses_a_delay_off_center_or_at_the_cusp(lags, refusal) -> None:
     evidence = tuple(
-        MicTiming(mic, 0, (lag,) * TIMING_TRIALS)
-        for mic, lag in enumerate((10, 11, 12, 13))
+        MicTiming(mic, 0, (lag,) * TIMING_TRIALS) for mic, lag in enumerate(lags)
     )
-    with pytest.raises(aec_commission.CommissioningError, match="center"):
-        aec_commission._final_timing(evidence)
-
-
-def test_final_timing_rejects_causal_window_cusp() -> None:
-    evidence = tuple(
-        MicTiming(mic, 0, (lag,) * TIMING_TRIALS)
-        for mic, lag in enumerate((1, 2, 3, 4))
-    )
-    with pytest.raises(aec_commission.CommissioningError, match="margin"):
+    with pytest.raises(aec_commission.CommissioningError, match=refusal):
         aec_commission._final_timing(evidence)
 
 
@@ -1087,29 +1013,10 @@ def test_a_full_run_stays_inside_the_chirp_budget() -> None:
     )
 
 
-def test_sandboxed_unit_keeps_the_reconciler_leg_env_path_writable() -> None:
-    """A ProtectSystem= sandbox must not lock out the arm reconcile's own
-    writes: it persists the leg env under /etc/jasper, so the unit needs
-    ReadWritePaths=/etc/jasper whenever it sandboxes with ProtectSystem=."""
-    text = UNIT_PATH.read_text(encoding="utf-8")
-    if "ProtectSystem=" in text:
-        assert "ReadWritePaths=/etc/jasper" in text, (
-            "jasper-aec-commission.service sandboxes with ProtectSystem= but "
-            "is missing ReadWritePaths=/etc/jasper, which the arm reconcile "
-            "needs writable for its leg-env writes"
-        )
-
-
 def _stateful_camilladsp(
     monkeypatch, *, level_db: float, freeze_readback: bool = False
 ) -> dict[str, float]:
-    """Install a fake `camilladsp` whose main volume remembers what was set.
-
-    Returned so a test can read what actually LANDED at the fake hardware —
-    the clamped value, when a caller asks above the ceiling.
-    ``freeze_readback`` pins what `main_volume` reports regardless of writes,
-    which is how a readback that never agrees is simulated.
-    """
+    """Install a fake `camilladsp` whose main volume remembers what was set."""
     state = {"db": level_db}
     client = types.SimpleNamespace(
         volume=types.SimpleNamespace(
@@ -1131,8 +1038,8 @@ def _commissioning_io(monkeypatch) -> aec_commission.SystemIO:
     """The real `SystemIO` with only the volume-ramp sleep stubbed; the fader
     path itself stays production. The owner install is the shape `main()`
     registers through `install_env_canonical_target_provider`."""
-    from jasper.audio_control.camilla import primary_controller
-    from jasper.audio_resources.volume_owner import VolumeOwner, install_volume_owner
+    from jasper.camilla.client import primary_controller
+    from jasper.camilla.volume_owner import VolumeOwner, install_volume_owner
 
     fader = primary_controller()
     install_volume_owner(
@@ -1151,10 +1058,6 @@ def test_commissioning_volume_round_trips_through_the_camilla_helper(
 ) -> None:
     """`prepare_volume` ducks to the measurement level and hands back the
     household level; `restore_volume` puts that level back.
-
-    Driven through the real `camilla.declare_main_volume_db` /
-    `read_main_volume_db`, so this covers the helpers' move out of the retired
-    `jasper-aec-tune` as well as the round trip.
     """
     state = _stateful_camilladsp(monkeypatch, level_db=-18.0)
     io = _commissioning_io(monkeypatch)
@@ -1173,7 +1076,7 @@ def test_a_commissioning_volume_above_the_ceiling_lands_clamped_and_refuses(
     """One hardware door: the write reaches `_coerce_main_volume_db`, so a
     request above 0 dB lands AT 0 dB and the readback confirm then refuses,
     rather than the caller believing a level the speaker never played."""
-    from jasper.audio_control.camilla import CamillaVolumeError
+    from jasper.camilla.client import CamillaVolumeError
 
     state = _stateful_camilladsp(monkeypatch, level_db=-18.0)
     io = _commissioning_io(monkeypatch)
@@ -1185,14 +1088,8 @@ def test_a_commissioning_volume_above_the_ceiling_lands_clamped_and_refuses(
 
 
 def test_a_non_finite_commissioning_fader_value_is_refused(monkeypatch) -> None:
-    """No commissioning capture may start against a fader nobody can name.
-
-    All three of the helpers' refusals, which is one behaviour at one
-    altitude: the READ that comes back non-finite, the REQUEST that is
-    non-finite, and the READBACK that stays non-finite after a write. Each
-    raises rather than letting a run proceed at an unknown level.
-    """
-    from jasper.audio_control.camilla import (
+    """No commissioning capture may start against a fader nobody can name."""
+    from jasper.camilla.client import (
         CamillaVolumeError,
         declare_main_volume_db,
         read_main_volume_db,

@@ -70,22 +70,6 @@ def _compute_min_free_kbytes(memtotal_kb: int) -> int:
     return int(result.stdout.strip())
 
 
-def _cpp_compile_jobs(memtotal_kb: int, ncpu: int) -> int:
-    """Invoke the canonical C++ job-budget policy used by the runtime helper."""
-    result = run_bash(
-        ["-c",
-         f"source {_BUILD_SANDBOX_LIB} >/dev/null && "
-         f"_ram_bounded_jobs {memtotal_kb} {ncpu} "
-         '"${BUILD_SANDBOX_KB_PER_JOB_CPP}"'],
-        timeout=5,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"helper failed (rc={result.returncode}): {result.stderr}"
-        )
-    return int(result.stdout.strip())
-
-
 def _render_install_asound_template(
     tmp_path: Path,
     *,
@@ -470,47 +454,6 @@ def test_detect_card_names_the_first_matching_hint_or_the_fallback(
     assert result.stdout == f"{expected}\n"
 
 
-# --- optional enhanced-AEC: canonical C++ build parallelism -----------
-# Regression: the unbounded `meson compile` fanned out to nproc (4 on a
-# Pi 5) -O3 cc1plus jobs and the OOM killer aborted the deploy on a 1 GB
-# Pi (jts2, 2026-06-21), taking nginx + jasper-voice down with it. The optional
-# installer now calls jasper-contained-build, which owns this same shared
-# ~1.5 GB/job budget and clamps to [1, nproc].
-
-def test_enhanced_aec_jobs_1gb_pi_is_single_job():
-    """The load-bearing case: a 1 GB Pi must build at -j1 (the OOM we
-    fixed). 991 MB / 1.5 GB-per-job floors to 0 → clamped up to 1."""
-    assert _cpp_compile_jobs(_PI5_1GB_MEMTOTAL_KB, 4) == 1
-
-
-def test_enhanced_aec_jobs_2gb_pi_is_single_job():
-    """2 GB / 1.5 GB-per-job = 1."""
-    assert _cpp_compile_jobs(_PI5_2GB_MEMTOTAL_KB, 4) == 1
-
-
-def test_enhanced_aec_jobs_4gb_pi_is_two_jobs():
-    """4 GB / 1.5 GB-per-job = 2 (under the 4-core cap)."""
-    assert _cpp_compile_jobs(_PI5_4GB_MEMTOTAL_KB, 4) == 2
-
-
-def test_enhanced_aec_jobs_8gb_pi_uses_full_nproc():
-    """A roomy Pi isn't throttled: 8 GB budgets 5 jobs, clamped to the
-    4 cores available."""
-    assert _cpp_compile_jobs(_PI5_8GB_MEMTOTAL_KB, 4) == 4
-
-
-def test_enhanced_aec_jobs_clamped_to_nproc_not_ram():
-    """RAM allows more jobs than cores → clamp to nproc."""
-    assert _cpp_compile_jobs(_PI5_16GB_MEMTOTAL_KB, 2) == 2
-
-
-def test_enhanced_aec_jobs_never_zero_on_garbage_input():
-    """A meson `-j0` would be invalid (or unbounded). Zero/garbage
-    MemTotal must still floor to 1 job."""
-    assert _cpp_compile_jobs(0, 4) == 1
-    assert _cpp_compile_jobs(1024, 4) == 1
-
-
 def test_ensure_state_dir_uses_voice_state_directory_mode(tmp_path):
     state_dir = tmp_path / "state"
     result = run_bash(
@@ -665,7 +608,7 @@ def test_persist_install_profile_does_not_rechmod_an_existing_state_dir(tmp_path
     assert stat.S_IMODE(state_dir.stat().st_mode) == 0o770
 
 
-#: A checkout the streambox rsync ships, and the manifest pip resolves from it.
+#: A checkout the streambox rsync ships, and its manifest.
 _CHECKOUT_FILES = ("jasper/__init__.py", "README.md", "docs/guide.md")
 _MANIFEST = (
     "[project]\n"
@@ -676,10 +619,6 @@ _MANIFEST = (
     "[project.optional-dependencies]\n"
     'streambox = ["jts-streambox-dep==1.0"]\n'
 )
-#: Base dependencies, no streambox extra: what a drifted extras name or a future
-#: `dynamic` looks like to the reader. Installing only the base and publishing
-#: would leave the box on new source with no runtime dependencies.
-_MANIFEST_WITHOUT_THE_EXTRA = _MANIFEST[: _MANIFEST.index("\n[project.opt")] + "\n"
 #: The top-level names the streambox install owns under INSTALL_DIR.
 _LIVE_ENTRIES = ("README.md", "docs", "jasper", "pyproject.toml")
 
@@ -756,8 +695,8 @@ def _run_install_streambox_jasper(
             source.write_text("new source\n", encoding="utf-8")
         (paths["repo"] / "pyproject.toml").write_text(checkout, encoding="utf-8")
         (paths["repo"] / "deploy").mkdir()
-        (paths["repo"] / "deploy/constraints-pi.pins").write_text(
-            "jts-base-dep==1.0\n", encoding="utf-8"
+        (paths["repo"] / "deploy/.requirements-streambox.txt").write_text(
+            "jts-base-dep==1.0 --hash=sha256:00\n", encoding="utf-8"
         )
         # The live tree this deploy is replacing, and a file the checkout no
         # longer ships (so the publish has a deletion to carry through).
@@ -905,7 +844,7 @@ def test_streambox_env_refresh_writes_the_profile_through_the_shared_lib(tmp_pat
 @pytest.mark.parametrize(
     "scenario",
     ["published", "orphaned_done_tree", "dependency_install_fails",
-     "manifest_declares_nothing", "publish_interrupted_early",
+     "publish_interrupted_early",
      "publish_interrupted_late", "repair_fails"],
 )
 def test_the_live_source_tree_changes_only_on_a_finished_install(
@@ -920,11 +859,6 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
     was still parked or already swapped."""
     result, paths = _run_install_streambox_jasper(
         tmp_path,
-        checkout=(
-            _MANIFEST_WITHOUT_THE_EXTRA
-            if scenario == "manifest_declares_nothing"
-            else _MANIFEST
-        ),
         pip_rc=1 if scenario == "dependency_install_fails" else 0,
         failed_staged_entries={
             "publish_interrupted_early": ("README.md",),
@@ -939,9 +873,9 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         if paths["pip_calls"].exists()
         else ""
     )
-    constraints = paths["repo"] / "deploy/constraints-pi.pins"
-    editable = f"-c {constraints} --no-deps -e {install_dir}[streambox]"
-    staged_requirements = f"-c {constraints} -r {paths['staging']}/.deps.txt"
+    requirements = paths["repo"] / "deploy/.requirements-streambox.txt"
+    editable = f"--no-deps -e {install_dir}[streambox]"
+    staged_requirements = f"--require-hashes --no-deps -r {requirements}"
 
     if scenario in ("published", "orphaned_done_tree"):
         assert result.returncode == 0, result.stdout + result.stderr
@@ -974,68 +908,54 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
     assert not paths["staging"].exists()
     for name in (*_CHECKOUT_FILES, "pyproject.toml", "jasper/sentinel.py"):
         assert install_dir.joinpath(name).read_text(encoding="utf-8") == "old\n"
-    # A manifest that does not declare the extra never reaches pip at all.
-    reached_pip = f"install {staged_requirements}" in pip_calls
-    assert reached_pip is (scenario != "manifest_declares_nothing")
 
 
-#: Declared, and empty: what a retired extra or a mid-edit manifest looks like.
-#: Without the reader's guard this prints the base dependencies and exits 0,
-#: where a name the manifest does not declare at all fails on the lookup.
-_MANIFEST_WITH_AN_EMPTY_EXTRA = (
-    _MANIFEST_WITHOUT_THE_EXTRA + "[project.optional-dependencies]\nstreambox = []\n"
-)
-
-
-@pytest.mark.parametrize(
-    "extra, manifest, resolves",
-    [
-        pytest.param("full", None, True, id="full"),
-        pytest.param("streambox", None, True, id="streambox"),
-        pytest.param("fulll", None, False, id="undeclared-extra"),
-        pytest.param(
-            "streambox", _MANIFEST_WITH_AN_EMPTY_EXTRA, False, id="empty-extra"
-        ),
-    ],
-)
-def test_the_staged_manifest_reader_resolves_the_repo_extras(
-    tmp_path: Path, extra: str, manifest: str | None, resolves: bool
+@pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
+@pytest.mark.parametrize("function", ["install_jasper", "install_streambox_jasper"])
+def test_a_deleted_package_leaves_no_directory_in_the_staged_tree(
+    tmp_path: Path, function: str
 ):
-    """Each profile spells its extras name twice — the staged read and the
-    editable install — and the editable install no longer resolves anything.
-    A name the manifest does not declare must fail the deploy rather than
-    install the base dependencies and publish on top of them."""
-    install_dir = tmp_path / "opt/jasper"
-    staging = install_dir / ".staging"
-    (install_dir / ".venv/bin").mkdir(parents=True)
-    staging.mkdir()
-    if manifest is None:
-        shutil.copy(REPO_ROOT / "pyproject.toml", staging / "pyproject.toml")
-    else:
-        staging.joinpath("pyproject.toml").write_text(manifest, encoding="utf-8")
-    (install_dir / ".venv/bin/python").symlink_to(sys.executable)
+    """The checkout on the speaker keeps a deleted package's directory while it
+    still holds excluded `__pycache__`; that directory must not reach the tree
+    that is published whole as the installed one, where an empty directory
+    imports as a namespace package. That holds at any depth, also for a
+    sub-directory of a live package."""
+    repo, install_dir = tmp_path / "repo", tmp_path / "opt/jasper"
+    (repo / "jasper/gone_empty").mkdir(parents=True)
+    for stale in ("jasper/gone_cached", "jasper/live/gone_sub"):
+        cached = repo / stale / "__pycache__"
+        cached.mkdir(parents=True)
+        cached.joinpath("mod.cpython-313.pyc").write_bytes(b"pyc")
+    (repo / "jasper/live/__init__.py").write_text("live\n", encoding="utf-8")
+    skill = repo / "jasper/skills/tool/manifest.json"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("{}\n", encoding="utf-8")
     pip = install_dir / ".venv/bin/pip"
+    pip.parent.mkdir(parents=True)
     pip.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     pip.chmod(0o755)
+    # Stops the run right after the copy, before anything is published.
+    script = f"""
+source {shlex.quote(str(_INSTALL_LIB_DIR / 'python-runtime.sh'))}
+REPO_DIR={shlex.quote(str(repo))}
+INSTALL_DIR={shlex.quote(str(install_dir))}
+ENV_DIR={shlex.quote(str(tmp_path / 'etc'))}
+STATE_DIR={shlex.quote(str(tmp_path / 'state'))}
+ensure_state_dir() {{ :; }}; ensure_secrets_dir() {{ :; }}
+ensure_intsecrets_dir() {{ :; }}; remove_staged_install_tree() {{ :; }}
+install() {{ command install -d "${{@: -1}}"; }}
+install_staged_dependencies() {{ exit 23; }}
+{function}
+"""
+    result = run_bash(["-c", script], timeout=30)
 
-    result = run_bash(
-        [
-            "-c",
-            " && ".join(
-                [
-                    f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null",
-                    f"INSTALL_DIR={shlex.quote(str(install_dir))}",
-                    f"install_staged_dependencies {extra}",
-                ]
-            ),
-        ],
-        timeout=30,
-    )
-
-    assert (result.returncode == 0) is resolves, result.stderr
-    if resolves:
-        specs = staging.joinpath(".deps.txt").read_text(encoding="utf-8")
-        assert len(specs.splitlines()) >= 10
+    assert result.returncode == 23, result.stdout + result.stderr
+    staged = install_dir / ".staging"
+    dirs = {
+        str(d.relative_to(staged)) for d in staged.joinpath("jasper").rglob("*")
+        if d.is_dir()
+    }
+    assert dirs == {"jasper/live", "jasper/skills", "jasper/skills/tool"}
 
 
 def test_a_failed_publish_rename_never_deletes_the_staging_tree(tmp_path: Path):
@@ -1186,67 +1106,6 @@ def test_a_failed_restore_still_recovers_the_other_parked_entries(
     assert staging.exists()
 
 
-def test_retired_esp32_python_packages_are_uninstalled_from_jts_venv(tmp_path):
-    install_root = tmp_path / "opt/jasper"
-    pip = install_root / ".venv/bin/pip"
-    pip.parent.mkdir(parents=True)
-    calls = tmp_path / "pip.calls"
-    pip.write_text(
-        "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$PIP_CALLS\"\n"
-    )
-    pip.chmod(0o755)
-    env = os.environ.copy()
-    env["PIP_CALLS"] = str(calls)
-
-    result = run_bash(
-        [
-            "-c",
-            "source "
-            + shlex.quote(str(_INSTALL_LIB_DIR / "python-runtime.sh"))
-            + " && INSTALL_DIR="
-            + shlex.quote(str(install_root))
-            + " && retire_esp32_accessory_python_packages",
-        ],
-        env=env,
-        timeout=5,
-    )
-
-    assert result.returncode == 0, result.stderr
-    call = calls.read_text()
-    assert call.startswith("uninstall -y ")
-    for package in (
-        "platformio",
-        "esptool",
-        "pyserial",
-        "bitarray",
-        "bitstring",
-        "click",
-        "intelhex",
-        "markdown-it-py",
-        "mdurl",
-        "reedsolo",
-        "rich",
-        "rich-click",
-        "tibs",
-    ):
-        assert package in call.split()
-
-    runtime = (_INSTALL_LIB_DIR / "python-runtime.sh").read_text()
-    pip_upgrade_pos = runtime.index('pip" install --upgrade')
-    retire_pos = runtime.index(
-        "retire_esp32_accessory_python_packages",
-        pip_upgrade_pos,
-    )
-    assert pip_upgrade_pos < retire_pos
-    streambox = runtime[runtime.index("install_streambox_jasper() {"):]
-    streambox_pip_upgrade_pos = streambox.index('pip" install --upgrade')
-    streambox_retire_pos = streambox.index(
-        "retire_esp32_accessory_python_packages",
-        streambox_pip_upgrade_pos,
-    )
-    assert streambox_pip_upgrade_pos < streambox_retire_pos
-
-
 def test_spotify_wizard_owned_values_are_not_seeded_into_jasper_env():
     """Fresh installs must not write stale empty Spotify overrides."""
     env_example = _ENV_EXAMPLE.read_text(encoding="utf-8")
@@ -1344,41 +1203,6 @@ def test_mask_distro_background_units_masks_present_timers_only(tmp_path):
         line.split()[-1] for line in calls if line.startswith("reset-failed ")
     ]
     assert reset == masked
-
-
-def test_restart_headphone_monitor_after_deploy_try_restarts(tmp_path):
-    """New deploy/bin/jasper-headphone-monitor code must replace the running
-    Restart=always poll loop, not wait for a manual restart (2026-09-10
-    finding: deploy installed the binary but left the old loop running).
-    try-restart is the no-op-when-inactive primitive already used for
-    jasper-camilla, so a disabled/never-started unit (streambox profile,
-    no Apple dongle) is untouched even when systemctl itself errors on it."""
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    log = tmp_path / "systemctl.log"
-    stub = bindir / "systemctl"
-    stub.write_text(
-        "#!/usr/bin/env bash\n"
-        f'printf "%s\\n" "$*" >> {shlex.quote(str(log))}\n'
-        "exit 1\n",
-        encoding="utf-8",
-    )
-    stub.chmod(0o755)
-
-    result = run_bash(
-        [
-            "-c",
-            f"export PATH={shlex.quote(str(bindir))}:$PATH && "
-            f"source {_SYSTEMD_UNITS_LIB} >/dev/null 2>&1 && "
-            "restart_headphone_monitor_after_deploy",
-        ],
-        timeout=15,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert log.read_text(encoding="utf-8").splitlines() == [
-        "try-restart jasper-headphone-monitor.service"
-    ]
 
 
 def _run_tune_nginx_worker_processes(conf: Path) -> None:
@@ -1697,7 +1521,6 @@ def test_install_enables_wifi_recover_timer_with_now():
     assert "systemctl enable --now jasper-wifi-recover.timer" in install_sh
 
 
-
 def test_install_dry_run_exits_before_the_root_check():
     """The install plan is contributor-facing safety gear: it must run
     without sudo. What it renders is pinned in test_install_profile_tiers."""
@@ -1732,14 +1555,13 @@ def test_install_dry_run_env_alias_and_plan_flag_match():
 def test_model_downloads_are_bounded_and_split_by_runtime_need():
     """install.sh stages model assets through the bounded
     jasper.cli.model_downloads CLI, split by runtime need: required
-    openWakeWord assets, optional wake models, optional DTLN models."""
+    openWakeWord assets and optional wake models."""
     shell_text = "\n".join(_installer_shell_texts().values())
 
     assert "urllib.request.urlretrieve" not in shell_text
     assert "python\" -m jasper.cli.model_downloads" in shell_text
     assert "stage --registry openwakeword --required" in shell_text
     assert "stage --registry wake --optional" in shell_text
-    assert "stage --registry dtln --optional" in shell_text
 
 
 def test_install_help_is_clean_and_non_root():
@@ -1931,94 +1753,33 @@ def test_pip_toolchain_bootstrap_is_exact_pinned():
     assert 'install --upgrade pip wheel' not in text
 
 
-def _run_require_build_user(tmp_path: Path, getent_rc: int) -> subprocess.CompletedProcess[str]:
-    """Run require_build_user with a stub `getent` ahead of PATH so the
-    test controls whether the build user 'exists'."""
-    bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
-    stub = bindir / "getent"
-    stub.write_text(f"#!/usr/bin/env bash\nexit {getent_rc}\n", encoding="utf-8")
-    stub.chmod(0o755)
-    script = (
-        f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
-        f"export PATH={shlex.quote(str(bindir))}:$PATH && "
-        "require_build_user"
-    )
-    return run_bash(
-        ["-c", script],
-        timeout=5,
-    )
-
-
-def test_require_build_user_passes_when_user_exists(tmp_path):
-    result = _run_require_build_user(tmp_path, getent_rc=0)
-    assert result.returncode == 0, result.stderr
-
-
-def test_require_build_user_fails_fast_with_remediation(tmp_path):
-    """Missing 'pi' must fail with an actionable message — this runs
-    before any host mutation so a custom-user host stops at second zero
-    instead of 15 minutes in, mid-apt."""
-    result = _run_require_build_user(tmp_path, getent_rc=2)
-    assert result.returncode != 0
-    assert "build user 'pi' does not exist" in result.stderr
-    assert "adduser" in result.stderr
-    assert "before any packages or services were modified" in result.stderr
-
-
-# ----------------------------------------------------------------------
-# Pi-generated pip constraints (deploy/constraints-pi.pins)
-# ----------------------------------------------------------------------
-
-_GENERATE_CONSTRAINTS_SH = (
-    Path(__file__).parent.parent / "scripts" / "generate-pi-constraints.sh"
-)
-
-
-def _run_constraints_helper(repo_dir: Path) -> str:
-    """Source install.sh with REPO_DIR overridden; return the helper's
-    stdout (the constraints path, or empty when absent)."""
-    script = (
-        f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
-        f"REPO_DIR={shlex.quote(str(repo_dir))} && "
-        "jasper_pip_constraints_file"
-    )
+@pytest.mark.parametrize("exported", [True, False])
+def test_install_stops_without_the_exported_requirements(tmp_path, exported):
+    """A direct install.sh run with no uv.lock export from deploy-to-pi.sh
+    stops before any mutation; there is no open-range fallback."""
+    (tmp_path / "deploy").mkdir()
+    if exported:
+        (tmp_path / "deploy/.requirements-full.txt").write_text("", encoding="utf-8")
     result = run_bash(
-        ["-c", script],
+        [
+            "-c",
+            f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
+            f"REPO_DIR={shlex.quote(str(tmp_path))} && "
+            "require_python_requirements full",
+        ],
         timeout=5,
     )
-    assert result.returncode == 0, result.stderr
-    return result.stdout.strip()
+    assert (result.returncode == 0) is exported
 
 
-def test_install_and_generate_scripts_parse():
-    """bash -n over install.sh, every lib it sources and the constraints
-    generator."""
-    for path in (
-        _INSTALL_SH,
-        *sorted(_INSTALL_LIB_DIR.glob("*.sh")),
-        _GENERATE_CONSTRAINTS_SH,
-    ):
+def test_install_scripts_parse():
+    """bash -n over install.sh and every lib it sources."""
+    for path in (_INSTALL_SH, *sorted(_INSTALL_LIB_DIR.glob("*.sh"))):
         result = run_bash(
             ["-n", str(path)],
             timeout=5,
         )
         assert result.returncode == 0, f"{path}: {result.stderr}"
-
-
-def test_pip_constraints_file_absent_is_graceful_noop(tmp_path):
-    """No deploy/constraints-pi.pins → empty output, rc 0 — installs run
-    open-range exactly as before the feature existed."""
-    (tmp_path / "deploy").mkdir()
-    assert _run_constraints_helper(tmp_path) == ""
-
-
-def test_pip_constraints_file_present_is_echoed(tmp_path):
-    deploy = tmp_path / "deploy"
-    deploy.mkdir()
-    constraints = deploy / "constraints-pi.pins"
-    constraints.write_text("httpx==0.28.1\n", encoding="utf-8")
-    assert _run_constraints_helper(tmp_path) == str(constraints)
 
 
 # ----------------------------------------------------------------------
@@ -2207,61 +1968,6 @@ def test_build_manifest_not_written_during_python_runtime_install():
         f"{call_lines}"
     )
 
-
-def test_aec3_fingerprint_is_content_based_not_mtime_based(tmp_path):
-    install_dir = tmp_path / "opt" / "jasper"
-    package_dir = install_dir / "jasper_aec3"
-    src_dir = package_dir / "src"
-    py_dir = package_dir / "jasper_aec3"
-    venv_bin = install_dir / ".venv" / "bin"
-    src_dir.mkdir(parents=True)
-    py_dir.mkdir(parents=True)
-    venv_bin.mkdir(parents=True)
-    (package_dir / "pyproject.toml").write_text("[project]\nname='x'\n")
-    (src_dir / "aec3_binding.cpp").write_text("int one = 1;\n")
-    (py_dir / "__init__.py").write_text("HAS_V2 = True\n")
-    (venv_bin / "python").symlink_to(sys.executable)
-
-    first = _run_install_snippet(
-        "INSTALL_DIR="
-        + shlex.quote(str(install_dir))
-        + "; jasper_aec3_source_fingerprint",
-        deploy_env={
-            "WEBRTC_AEC3_COMMIT": "commit",
-            "WEBRTC_AEC3_SHA256": "sha",
-        },
-    )
-    assert first.returncode == 0, first.stderr
-    baseline = first.stdout.strip()
-    assert baseline.startswith("content-v1:")
-
-    os.utime(src_dir / "aec3_binding.cpp", None)
-    second = _run_install_snippet(
-        "INSTALL_DIR="
-        + shlex.quote(str(install_dir))
-        + "; jasper_aec3_source_fingerprint",
-        deploy_env={
-            "WEBRTC_AEC3_COMMIT": "commit",
-            "WEBRTC_AEC3_SHA256": "sha",
-        },
-    )
-    assert second.returncode == 0, second.stderr
-    assert second.stdout.strip() == baseline
-
-    (src_dir / "aec3_binding.cpp").write_text("int one = 2;\n")
-    changed = _run_install_snippet(
-        "INSTALL_DIR="
-        + shlex.quote(str(install_dir))
-        + "; jasper_aec3_source_fingerprint",
-        deploy_env={
-            "WEBRTC_AEC3_COMMIT": "commit",
-            "WEBRTC_AEC3_SHA256": "sha",
-        },
-    )
-    assert changed.returncode == 0, changed.stderr
-    assert changed.stdout.strip() != baseline
-
-
 def test_landing_page_app_css_version_uses_resolved_build_sha():
     """Now that build.txt is written last, the landing-page cache-bust must
     resolve the SHA directly (deploy env → git → prior manifest), not read
@@ -2337,14 +2043,6 @@ def _run_contained_build(
 
 # --- _ram_bounded_jobs: generalized RAM-aware parallelism --------------
 
-def test_ram_bounded_jobs_cpp_budget_matches_webrtc_pin():
-    """C++ -O3 budget (1.5 GB/job): the exact PR #899 values, now via the
-    generalized helper."""
-    assert _ram_bounded_jobs(_PI5_1GB_MEMTOTAL_KB, 4, 1_500_000) == 1
-    assert _ram_bounded_jobs(_PI5_4GB_MEMTOTAL_KB, 4, 1_500_000) == 2
-    assert _ram_bounded_jobs(_PI5_8GB_MEMTOTAL_KB, 4, 1_500_000) == 4
-
-
 def test_ram_bounded_jobs_c_budget_is_gentler_than_old_j4_on_1gb():
     """C autotools budget (0.4 GB/job): a 1 GB Pi builds shairport at -j2,
     not the old hardcoded -j4 that helped drive the OOM. A ~400 MB
@@ -2358,15 +2056,6 @@ def test_ram_bounded_jobs_clamps_to_nproc_and_floors_to_one():
     assert _ram_bounded_jobs(_PI5_16GB_MEMTOTAL_KB, 2, 1_500_000) == 2
     assert _ram_bounded_jobs(0, 4, 400_000) == 1
     assert _ram_bounded_jobs(1024, 4, 1_500_000) == 1
-
-
-def test_enhanced_aec_jobs_use_the_shared_cpp_budget():
-    """The runtime helper stays value-identical to the shared C++ policy."""
-    for m in (
-        _PI5_1GB_MEMTOTAL_KB, _PI5_2GB_MEMTOTAL_KB,
-        _PI5_4GB_MEMTOTAL_KB, _PI5_8GB_MEMTOTAL_KB,
-    ):
-        assert _cpp_compile_jobs(m, 4) == _ram_bounded_jobs(m, 4, 1_500_000)
 
 
 # --- build_sandbox_props: the inverse-of-audio-daemon policy -----------
@@ -2533,7 +2222,7 @@ def test_low_memory_build_parks_runtime_units_before_python_and_rust_builds():
     )
     assert "park_low_memory_build_units" in systemd_units
     assert "jasper-control.service" in systemd_units
-    assert "jasper-system-web.service" in systemd_units
+    assert "jasper-web.service" in systemd_units
     assert "jasper-fanin.service" in systemd_units
 
 
@@ -2597,17 +2286,11 @@ def test_build_sandbox_propagates_failure_without_double_run():
 
 
 def test_build_sandbox_budget_constants_are_named_once():
-    """The per-toolchain RAM/job budgets are the policy — named once in the
-    lib, like RUST_LOW_MEMORY_BUILD_THRESHOLD_KB, not bare literals scattered
-    across call sites."""
+    """The RAM/job budget is the policy — named once in the lib, like
+    RUST_LOW_MEMORY_BUILD_THRESHOLD_KB, not bare literals scattered across
+    call sites."""
     lib = _BUILD_SANDBOX_LIB.read_text(encoding="utf-8")
-    assert "BUILD_SANDBOX_KB_PER_JOB_CPP=1500000" in lib
     assert "BUILD_SANDBOX_KB_PER_JOB_C=400000" in lib
-    # The installed helper uses the named C++ budget, not a bare literal.
-    helper = (
-        REPO_ROOT / "deploy" / "bin" / "jasper-contained-build"
-    ).read_text(encoding="utf-8")
-    assert 'BUILD_SANDBOX_KB_PER_JOB_CPP' in helper
 
 
 def test_build_sandbox_lib_parses():
@@ -2645,9 +2328,6 @@ def test_build_sandbox_jobs_reads_injected_meminfo_and_nproc(tmp_path):
         '"${BUILD_SANDBOX_KB_PER_JOB_C}"', 1_014_768, 4, tmp_path) == 2
     assert _build_sandbox_jobs(
         '"${BUILD_SANDBOX_KB_PER_JOB_C}"', 1_014_768, 1, tmp_path) == 1
-    # C++ budget on the same box -> 1 job (the OOM we fixed).
-    assert _build_sandbox_jobs(
-        '"${BUILD_SANDBOX_KB_PER_JOB_CPP}"', 1_014_768, 4, tmp_path) == 1
 
 
 def test_run_contained_build_invokes_systemd_run_scope_with_policy(tmp_path):
@@ -2941,7 +2621,7 @@ def test_aborted_install_restores_units_from_both_park_phases(tmp_path):
         "jasper-fanin.service",
         "jasper-camilla.service",
         "jasper-control.service",
-        "jasper-system-web.service",
+        "jasper-web.service",
     ]
     run = _run_park_cycle(
         tmp_path,
@@ -3089,10 +2769,10 @@ def test_unpark_skips_a_unit_this_install_turned_off(tmp_path, verb, state):
         tmp_path,
         active=[
             "librespot.service",
-            "jasper-system-web.service",
+            "jasper-web.service",
             "jasper-control.service",
         ],
-        enablement={"jasper-system-web.service": "static"},
+        enablement={"jasper-web.service": "static"},
         scenario=f"systemctl {verb} librespot.service; mark_trap; exit 1",
     )
 
@@ -3101,7 +2781,7 @@ def test_unpark_skips_a_unit_this_install_turned_off(tmp_path, verb, state):
     assert "librespot.service" not in run.active
     assert f"state={state}" in run.syslog, run.syslog
     # `static` is not a deliberate-off state.
-    assert "jasper-system-web.service" in run.active
+    assert "jasper-web.service" in run.active
     assert "jasper-control.service" in run.active
 
 
@@ -3422,22 +3102,58 @@ def test_exit_trap_finishes_the_unpark_when_its_own_logging_fails(tmp_path):
     assert run.returncode == 5, run.stderr
 
 
-def test_retire_leftovers_removes_only_listed_files_and_is_idempotent(tmp_path):
+@pytest.mark.parametrize(
+    "array, step",
+    [
+        ("JASPER_RETIRED_FILES", "retire_leftovers"),
+        ("JASPER_RETIRED_TLS_PATHS", "retire_tls_leftovers"),
+    ],
+)
+def test_retire_steps_remove_only_listed_paths_and_are_idempotent(tmp_path, array, step):
     retired = tmp_path / "retired.json"
     retired.write_text("obsolete")
     current = tmp_path / "current.json"
     current.write_text("current")
+    paths = [retired, tmp_path / "absent.json"]
+    if step == "retire_tls_leftovers":
+        ca_dir = tmp_path / "ca"
+        ca_dir.mkdir()
+        (ca_dir / "ca.key").write_text("key")
+        paths.append(ca_dir)
     result = run_bash(
         [
             "-euc",
             f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'retirements.sh'))}\n"
-            f"JASPER_RETIRED_FILES=({shlex.quote(str(retired))} "
-            f"{shlex.quote(str(tmp_path / 'absent.json'))})\n"
-            "retire_leftovers\nretire_leftovers\n",
+            "systemctl() { :; }\n"
+            f"{array}=({' '.join(shlex.quote(str(p)) for p in paths)})\n"
+            f"{step}\n{step}\n",
         ],
         timeout=15,
     )
 
     assert result.returncode == 0, result.stderr
-    assert not retired.exists()
+    assert not any(p.exists() for p in paths)
     assert current.read_text() == "current"
+
+
+def test_every_retired_unit_file_has_its_unit_stopped_first():
+    result = run_bash(
+        [
+            "-euc",
+            f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'retirements.sh'))}\n"
+            'printf "%s\\n" "${JASPER_RETIRED_FILES[@]}"\n'
+            'printf -- "--\\n"\n'
+            'printf "%s\\n" "${JASPER_RETIRED_UNITS[@]}"\n',
+        ],
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    files, units = result.stdout.split("--\n")
+    unit_files = {
+        Path(row).name
+        for row in files.splitlines()
+        if row.startswith("/etc/systemd/system/")
+        and row.endswith((".service", ".path", ".timer", ".socket"))
+    }
+    assert unit_files
+    assert unit_files == set(units.splitlines())

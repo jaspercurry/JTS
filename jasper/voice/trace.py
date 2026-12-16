@@ -2,15 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Production seam for per-turn tracing: `emit()` plus an installable sink.
+"""Production seam for per-turn tracing: ``emit()`` plus an installable sink.
 
-Zero overhead, zero behaviour change when no sink is installed —
-`emit()` no-ops. Called from `openai_session.py`'s `_dispatch_event`
-on every transcript-delta event (inherited by Grok); never test-only.
-
-`TurnTrace`, the active-trace bookkeeping, and the tool-registry
-wrapper that calls `emit` live with the eval harness instead, in
-`tests/voice_eval/turn_trace.py` and `tests/voice_eval/trace_registry.py`."""
+With no sink installed ``emit()`` is a no-op with zero overhead. It is called
+in production on every transcript-delta event, never only from tests; the
+trace bookkeeping lives with the eval harness in ``tests/voice_eval/``."""
 from __future__ import annotations
 
 from typing import Any, Callable

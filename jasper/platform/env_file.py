@@ -6,30 +6,29 @@
 
 Two halves, one quoting rule (:func:`_unquoted`, systemd's own):
 
-* **One key at a time**, order-preservingly, for the reconcilers that own a
-  single key in a file several units read: a co-reader's **comments and blank
-  lines survive verbatim** and assignment order is preserved. Assignment lines
-  are canonicalized to ``KEY=value`` on any rewrite (key-side spacing in a
-  hand-written ``KEY = value`` is normalized) — harmless because every writer
-  here emits clean ``KEY=value``, which is the ``EnvironmentFile`` form.
-* **The whole file**, for the wizards whose unit of work is the file: read it
-  into a mapping or delete it. Publication belongs to ``jasper.platform.atomic_io``.
+* **One key at a time**, order-preservingly, for reconcilers that own a single
+  key in a file several units read: a co-reader's comments and blank lines
+  survive verbatim. Assignment lines are canonicalized to ``KEY=value`` on any
+  rewrite.
+* **The whole file**, for wizards: read it into a mapping or delete it.
+  Publication belongs to ``jasper.platform.atomic_io``.
 
-Scope is deliberately small: no interpolation, no multi-line values, no
-``export`` handling, because ``EnvironmentFile`` lines are plain ``KEY=value``
-— the format the daemons actually read. Callers own their key names, their
-value validation, and their restart/rollback; a caller whose writers race owns
-picking :func:`jasper.platform.atomic_io.locked_update_env_file` over
+No interpolation, multi-line values or ``export`` handling: ``EnvironmentFile``
+lines are plain ``KEY=value``. A caller whose writers race picks
+:func:`jasper.platform.atomic_io.locked_update_env_file` over
 :func:`jasper.platform.atomic_io.write_env_file`.
 """
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
+
+from jasper.platform.log_event import log_event
 
 logger = logging.getLogger("jasper.env_file")
 
@@ -206,10 +205,18 @@ def read_env_file(path: str | os.PathLike[str]) -> dict[str, str]:
 
 
 def delete_env_file(path: str | os.PathLike[str]) -> None:
-    """Best-effort unlink; an already-absent file is success."""
+    """Unlink ``path``; an absent file (or ``""``) is success. Any other
+    ``OSError`` is logged once, without the file name, and re-raised."""
     try:
         os.unlink(path)
     except FileNotFoundError:
         pass
     except OSError as e:
-        logger.warning("could not delete %s: %s", path, e)
+        # The base name can carry an account name (token files): log the
+        # directory and errno only.
+        log_event(
+            logger, "env_file.delete_failed", level=logging.WARNING,
+            dir=os.path.dirname(os.fspath(path)),
+            error=errno.errorcode.get(e.errno or 0, type(e).__name__),
+        )
+        raise

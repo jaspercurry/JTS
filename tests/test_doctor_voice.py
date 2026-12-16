@@ -12,38 +12,30 @@ from unittest.mock import patch
 import pytest
 
 import jasper.transit.citibike as citibike_mod
-import jasper.service_state.home_assistant as ha_mod
+import jasper.tools.home_assistant_client as ha_mod
 from jasper.cli import doctor
 from jasper.cli.doctor import renderers
 from jasper.cli.doctor import voice as doctor_voice
 from jasper.cli.doctor._evidence import evidence
-from jasper.config import Config
-from jasper.audio_control.mic_presence import MicPresence
-from jasper.service_state.spotify_router import ACCOUNT_OK, AccountStatus, BuildResult
+from jasper.voice.config import Config
+from jasper.voice.mic_presence import MicPresence
+from jasper.local_sources.spotify_router import ACCOUNT_OK, AccountStatus, BuildResult
 from jasper.tools.packs import TOOL_PACKS
 from jasper.voice.catalog import PROVIDERS, default_model_id, provider_ids_manifest_text
 
 from .doctor_test_support import _fresh_cfg
 
 
-@pytest.mark.parametrize(("check", "env", "weather", "status", "reason"), [
-    ("subway", {}, {}, "ok", "subway_not_configured"),
-    ("subway", {"JASPER_SUBWAY_STATION_ID": "R31"}, {}, "ok", "subway_configured"),
-    ("subway", {"JASPER_SUBWAY_STATION_ID": "unknown"}, {}, "warn", "subway_station_unknown"),
-    ("subway", {"JASPER_TRANSIT_CITIES": "", "JASPER_SUBWAY_STATION_ID": "R31"}, {}, "ok", "subway_not_configured"),
-    ("bus", {}, {}, "ok", "bus_not_configured"),
-    ("bus", {"JASPER_BUS_STOPS": "MTA_302680|4 Av"}, {}, "warn", "bus_key_missing"),
-    ("bus", {"JASPER_BUS_STOPS": "MTA_302680|4 Av", "JASPER_MTA_BUSTIME_KEY": "test-bustime-key"}, {}, "ok", "bus_configured"),
-    ("bus", {"JASPER_TRANSIT_CITIES": "", "JASPER_BUS_STOPS": "MTA_302680"}, {}, "ok", "bus_not_configured"),
-    ("weather", {}, {}, "ok", "weather_no_default"),
-    ("weather", {}, {"weather_default_location": "Brooklyn"}, "ok", "weather_configured"),
-    ("weather", {}, {"weather_default_lat": 40.7, "weather_default_lon": -74.0}, "ok", "weather_configured"),
+@pytest.mark.parametrize(("check", "env", "status", "reason"), [
+    ("subway", {}, "ok", "subway_not_configured"),
+    ("subway", {"JASPER_SUBWAY_STATION_ID": "R31"}, "ok", "subway_configured"),
+    ("subway", {"JASPER_SUBWAY_STATION_ID": "unknown"}, "warn", "subway_station_unknown"),
+    ("bus", {}, "ok", "bus_not_configured"),
+    ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av"}, "warn", "bus_key_missing"),
+    ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av", "JASPER_MTA_BUSTIME_KEY": "test-bustime-key"}, "ok", "bus_configured"),
 ])
-def test_transit_and_weather_setup_checks(check, env, weather, status, reason):
-    cfg = SimpleNamespace(**{
-        "hostname": "jts.local", "weather_default_lat": None,
-        "weather_default_lon": None, "weather_default_location": "", **weather,
-    })
+def test_transit_setup_checks(check, env, status, reason):
+    cfg = SimpleNamespace(hostname="jts.local")
     with patch.dict("os.environ", env, clear=True):
         result = getattr(doctor_voice, f"check_{check}")(cfg)
     assert (result.status, result.reason) == (status, reason)
@@ -122,9 +114,7 @@ def test_provider_key_checks_the_ssot_provider_not_the_environments(
     monkeypatch, tmp_path: Path
 ):
     """The SSOT file selects gemini while this process's environment names
-    openai (`sudo -E JASPER_VOICE_PROVIDER=openai jasper-doctor`). The row
-    must be about gemini's key, and must not resolve the disagreement
-    silently."""
+    openai (`sudo -E JASPER_VOICE_PROVIDER=openai jasper-doctor`)."""
     _ssot(monkeypatch, tmp_path, "gemini")
     cfg = _fresh_cfg(
         monkeypatch,
@@ -268,7 +258,7 @@ def test_spotify_connect_device_consumes_build_result(monkeypatch, tmp_path: Pat
             default_name="jasper",
         )
 
-    with patch("jasper.service_state.spotify_router.build_clients", side_effect=fake_build_clients):
+    with patch("jasper.local_sources.spotify_router.build_clients", side_effect=fake_build_clients):
         result = renderers.check_spotify_connect_device(cfg)
 
     assert result.status == "ok"
@@ -336,10 +326,8 @@ def test_pricing_prices_the_model_the_ssot_provider_resolves_from_files(
     the model string itself comes from
     provider_state.read_active_model_from_env_files — the merged env
     FILES, never Config/os.environ, where a shell-exported
-    JASPER_GEMINI_MODEL would outrank the wizard file (issue #3133).
-    File-vs-shell precedence itself is pinned in test_provider_state.py;
-    this test pins the doctor's dispatch to that resolver."""
-    import jasper.service_state.usage as usage
+    JASPER_GEMINI_MODEL would outrank the wizard file (issue #3133)."""
+    import jasper.voice.usage as usage
 
     _ssot(monkeypatch, tmp_path, "gemini")
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "openai")  # stale env; must lose
@@ -379,7 +367,7 @@ def _spend_cap_cfg(monkeypatch, tmp_path: Path, cap: str) -> Config:
 def test_check_spend_cap_reports_disabled_not_zero_remaining(
     tmp_path: Path, monkeypatch
 ):
-    """Cap 0 means disabled (jasper.service_state.usage.SpendCap.disabled), not
+    """Cap 0 means disabled (jasper.voice.usage.SpendCap.disabled), not
     "$0.0000 remaining of $0.00"."""
     cfg = _spend_cap_cfg(monkeypatch, tmp_path, "0")
 
@@ -395,7 +383,7 @@ def test_check_spend_cap_reflects_tuning_ledger_state_in_its_reason(
     """Household spend folds in correction-web's paid tuning calls: no usage
     at all (including no tuning ledger) is a distinct reason from ordinary
     remaining-budget reporting once the ledger exists."""
-    from jasper.service_state.usage import UsageStore, tuning_usage_db_path
+    from jasper.voice.usage import UsageStore, tuning_usage_db_path
 
     cfg = _spend_cap_cfg(monkeypatch, tmp_path, "1.00")
 
@@ -630,6 +618,21 @@ def test_doctor_reports_actual_wake_storage_pressure(monkeypatch, changes, statu
     assert (result.status, result.reason) == (status, reason)
 
 
+@pytest.mark.parametrize("size, status", [(1000, "unavailable"), (1300, "over_cap")])
+def test_doctor_warns_when_wake_storage_on_disk_outgrows_its_cap(
+    monkeypatch, tmp_path, size, status,
+):
+    """A stuck reaper shows as files past the audio cap plus the DB allowance."""
+    (tmp_path / "a.wav").write_bytes(b"\0" * size)
+    monkeypatch.setenv("JASPER_WAKE_EVENTS_DIR", str(tmp_path))
+    monkeypatch.setenv("JASPER_WAKE_EVENTS_MAX_AUDIO_BYTES", "1000")
+    monkeypatch.setattr(doctor_voice, "_WAKE_EVENTS_DB_ALLOWANCE_BYTES", 200)
+    monkeypatch.setattr(doctor_voice, "_voice_runtime", lambda: None)
+    result = doctor_voice.check_wake_event_storage()
+    assert result.reason == f"wake_event_storage_{status}"
+    assert result.evidence["on_disk_bytes"] == size
+
+
 @pytest.mark.parametrize("voice, status, reason", [
     (None, "skipped", "wake_event_storage_unavailable"),
     ({}, "skipped", "wake_event_storage_unavailable"),
@@ -647,14 +650,14 @@ def test_doctor_distinguishes_disabled_storage_from_missing_status(monkeypatch, 
 
 _ROUTES_VARS = (
     "GOOGLE_ROUTES_API_KEY",
-    "JASPER_TRANSIT_LAT",
-    "JASPER_TRANSIT_LON",
-    "JASPER_TRANSIT_DISPLAY_NAME",
+    "JASPER_WEATHER_LAT",
+    "JASPER_WEATHER_LON",
+    "JASPER_WEATHER_DISPLAY_NAME",
     "JASPER_TRAVEL_DEFAULT_MODE",
     "JASPER_HOSTNAME",
 )
 
-_ORIGIN = {"JASPER_TRANSIT_LAT": "40.758", "JASPER_TRANSIT_LON": "-73.985"}
+_ORIGIN = {"JASPER_WEATHER_LAT": "40.758", "JASPER_WEATHER_LON": "-73.985"}
 
 
 def _routes_cfg(monkeypatch, **vars_) -> Config:
@@ -801,7 +804,7 @@ def _ha_probe(monkeypatch, result=None, raises: Exception | None = None):
 
 _CONNECTED = {
     "configured": True, "connected": True,
-    "instance_name": "Brooklyn House", "version": "2026.5.1", "error": None,
+    "instance_name": "Home", "version": "2026.5.1", "error": None,
 }
 _UNREACHABLE = {
     "configured": True, "connected": False,
@@ -857,8 +860,7 @@ def test_check_home_assistant_probe_raised_redacts_credential_shaped_text(
     crash branch, not bare `{e}` — and its literal ha_token pass must catch
     the token even in a shape none of the keyword patterns recognise (no
     `token=`/`Bearer` neighbour), unlike the keyword-matched value alongside
-    it. A realistic-length token: this file's usual "t" placeholder would
-    make the literal pass replace every "t" in the message.
+    it.
     """
     live_token = "ha-live-Zx9pQwErTy12345"
     _ha_probe(

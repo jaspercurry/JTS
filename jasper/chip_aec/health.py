@@ -4,26 +4,14 @@
 
 """One judge for whether this box's chip-AEC alignment is healthy.
 
-`jasper-aec-init` resolves the banked K against the live chip-reference queue;
-this leaf turns that resolution into the single household-facing verdict —
-status, reason, action, selection — that `deploy/bin/jasper-aec-reconcile`
-publishes as the `JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record and
-`jasper.runtime_config.audio_profile_state` reads back into `/state`.
+Turns `jasper-aec-init`'s resolution of the banked K into the single verdict
+(status, reason, action) that `jasper.aec.reconcile.runtime` publishes as the
+`JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record. `AlignmentHealth.echo_cancelling` is
+the one answer to "is the chip cancelling echo".
 
-`status` and `action` are matched on: the ladder branches on the status, and
-`action` is decoded against `ACTION_RECOMMISSION` so surfaces gate on a boolean
-instead of scanning prose.  `reason` is operator text — it is shown, never
-matched, so a consumer that switches on it is reading the wrong field.
-
-Pure: no device, filesystem, service or env access.  `jasper.chip_aec.policy`
-owns who may READ the published record; this module owns what it says.
-
-`jasper-aec-init` publishes the record for the pass it ran; the reconciler
-asks this module by disposition token for the ones only it can see — the
-lifecycle around a pass (`checking`, the two `unavailable` shapes) and the
-faults on either side of it.  Dispositions whose reason is a capability detail
-the caller measured take it as `reason`/`action`; the status is always this
-module's.
+Match on `status` and `action` (decoded against `ACTION_RECOMMISSION`); never
+on `reason`, which is operator text. Pure: no device, filesystem, service or
+env access.
 """
 from __future__ import annotations
 
@@ -57,20 +45,30 @@ ACTION_CONNECT_SUPPORTED_XVF = "Connect a supported XVF microphone"
 
 REASON_APPLIED = "commissioned alignment applied and verified"
 REASON_NOT_COMMISSIONED = (
-    "chip-AEC alignment is not commissioned for this hardware/output identity"
+    "chip-AEC alignment is not commissioned for this hardware/output identity; "
+    "the chip runs on the default SYS_DELAY"
 )
 REASON_OUTPUTD_ENV_STALE = "jasper-outputd has not loaded the current output declaration"
-REASON_REAPPLY_FAILED = "silent chip-AEC alignment reapply failed"
-REASON_REFERENCE_PRODUCER_DOWN = "final chip-reference producer failed to start"
-REASON_BRIDGE_FAILED = "chip-AEC bridge failed after alignment reapply"
+REASON_REAPPLY_FAILED = (
+    "chip-AEC alignment reapply failed; the mic is captured directly with no echo cancel"
+)
+REASON_REFERENCE_PRODUCER_DOWN = (
+    "final chip-reference producer failed to start; the mic is captured directly "
+    "with no echo cancel"
+)
+REASON_BRIDGE_FAILED = (
+    "chip-AEC bridge failed after alignment reapply; the mic is captured directly "
+    "with no echo cancel"
+)
 REASON_VALIDATING = "validating commissioned alignment"
 REASON_XVF_ABSENT = "managed XVF is not present"
 
 # What one alignment pass resolved.  APPLIED means the chip is holding a banked
-# K; COMMISSION_REQUIRED/OUTPUTD_ENV_STALE/REAPPLY_FAILED are jasper-aec-init's
-# exits, and the rest are what the reconciler sees around a pass: the faults on
-# either side of it, the transient while it runs, an absent or unusable managed
-# XVF, and the two capability disclosures whose detail it measured itself.
+# K; COMMISSION_REQUIRED means it is armed on the default SYS_DELAY (ADR-0450);
+# OUTPUTD_ENV_STALE/REAPPLY_FAILED are jasper-aec-init's exits, and the rest are
+# what the reconciler sees around a pass: the faults on either side of it, the
+# transient while it runs, an absent or unusable managed XVF, and the no-echo-
+# cancel disclosure whose detail it measured itself.
 APPLIED = "applied"
 COMMISSION_REQUIRED = "commission_required"
 OUTPUTD_ENV_STALE = "outputd_env_stale"
@@ -80,7 +78,6 @@ BRIDGE_FAILED = "bridge_failed"
 CHECKING = "checking"
 XVF_ABSENT = "xvf_absent"
 XVF_UNUSABLE = "xvf_unusable"
-DAC_UNCALIBRATED = "dac_uncalibrated"
 DISCLOSED = "disclosed"
 
 # disposition -> (status, reason, action); None takes the caller's own text.
@@ -99,15 +96,8 @@ _DISPOSITIONS = {
     CHECKING: (STATUS_CHECKING, REASON_VALIDATING, ""),
     XVF_ABSENT: (STATUS_UNAVAILABLE, REASON_XVF_ABSENT, ACTION_RECONNECT_XVF),
     XVF_UNUSABLE: (STATUS_UNAVAILABLE, None, ACTION_CONNECT_SUPPORTED_XVF),
-    DAC_UNCALIBRATED: (STATUS_DISCLOSED_STALE, None, ACTION_RECOMMISSION),
     DISCLOSED: (STATUS_DISCLOSED_STALE, None, None),
 }
-
-# The closed vocabulary `alignment_health` accepts, so a caller that takes a
-# disposition from an operator or a shell argument can reject a typo at its own
-# edge instead of raising here.
-DISPOSITIONS = tuple(sorted((*_DISPOSITIONS, APPLIED)))
-
 
 def render_shell_assignments(values: Mapping[str, str]) -> str:
     """One `KEY=quoted-value` line per pair; free text whitespace-collapsed
@@ -121,8 +111,7 @@ def render_shell_assignments(values: Mapping[str, str]) -> str:
 STATUS_KEY = "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS"
 REASON_KEY = "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON"
 ACTION_KEY = "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION"
-SELECTION_KEY = "JASPER_AEC_CHIP_AEC_ALIGNMENT_SELECTION"
-ENV_KEYS = (STATUS_KEY, REASON_KEY, ACTION_KEY, SELECTION_KEY)
+ENV_KEYS = (STATUS_KEY, REASON_KEY, ACTION_KEY)
 
 
 @dataclass(frozen=True)
@@ -132,14 +121,27 @@ class AlignmentHealth:
     status: str
     reason: str = ""
     action: str = ""
-    selection: str = ""
+
+    @property
+    def echo_cancelling(self) -> bool:
+        """The chip is cancelling echo on the wake path.
+
+        `ready`, or `disclosed_stale` asking for a commission: the chip is
+        armed on a K that is not proven for this box (ADR-0101, ADR-0450).
+        Every other disclosure leaves the chip bypassed (outputd not loaded)
+        or the mic direct (2-channel firmware, no beam plan).
+        """
+
+        return self.status == STATUS_READY or (
+            self.status == STATUS_DISCLOSED_STALE
+            and self.action == ACTION_RECOMMISSION
+        )
 
     def to_env(self) -> dict[str, str]:
         return {
             STATUS_KEY: self.status,
             REASON_KEY: self.reason,
             ACTION_KEY: self.action,
-            SELECTION_KEY: self.selection,
         }
 
     def to_shell(self) -> str:
@@ -147,51 +149,26 @@ class AlignmentHealth:
 
         return render_shell_assignments(self.to_env())
 
-    def applies_to(self, selection: str, *, custom_profile: str) -> bool:
-        """Whether this record answers for `selection`.
-
-        `jasper.chip_aec.policy`'s module docstring is the serving rule: the
-        record is stamped with the selection it was written under and serves
-        ONLY that one.  The reconciler writes it on managed-XVF paths alone
-        and never clears it, so a record read under any other selection is a
-        leftover — an operator who toggles a leg lands on the custom profile
-        and must not keep reading the chip-AEC path's verdict.  A legacy
-        record carries no stamp; its only writers were managed selections, so
-        it answers for those and for no custom profile.
-
-        Both ids are compared as written: `selection` is the caller's already
-        normalized profile id, and the stamp is normalized by its writer. The profile
-        vocabulary itself belongs to `jasper.runtime_config.audio_profile_state`, which
-        consumes this module, so `custom_profile` is passed in rather than
-        imported back.
-        """
-
-        return self.selection == selection if self.selection else (
-            selection != custom_profile
-        )
-
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> AlignmentHealth:
         """Read a published record back, leniently.
 
-        The writer is shell on a box this build may not have written, so an
-        unknown status travels rather than raising: `/state` reports what the
-        reconciler said.  An absent record reads as an empty status, which is
-        what the ladder already treats as "no verdict for this selection".
+        The record may predate this build, so an unknown status travels
+        rather than raising: `/aec` reports what the reconciler said.  An
+        absent record reads as an empty status, which is what the ladder
+        already treats as "no verdict".
         """
 
         return cls(
             status=env.get(STATUS_KEY, ""),
             reason=env.get(REASON_KEY, ""),
             action=env.get(ACTION_KEY, ""),
-            selection=env.get(SELECTION_KEY, ""),
         )
 
 
 def alignment_health(
     disposition: str,
     *,
-    selection: str = "",
     reason: str = "",
     action: str = "",
     shipped_label: str = "",
@@ -217,7 +194,6 @@ def alignment_health(
             status,
             reason if fixed_reason is None else fixed_reason,
             action if fixed_action is None else fixed_action,
-            selection,
         )
     if disposition != APPLIED:
         raise ValueError(f"unknown alignment disposition: {disposition!r}")
@@ -245,5 +221,4 @@ def alignment_health(
         status=STATUS_DISCLOSED_STALE if disclosure else STATUS_READY,
         reason=disclosure or REASON_APPLIED,
         action=ACTION_RECOMMISSION if disclosure else "",
-        selection=selection,
     )

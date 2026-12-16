@@ -2,20 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Multiroom grouping reconciler — the root oneshot.
+"""Multiroom grouping reconciler: the root ``Type=oneshot`` behind
+``jasper-grouping-reconcile.service``.
 
-Single writer of the snapcast unit state. ``main()`` is the ordered systemd
-ExecStart entrypoint: reads the wizard-owned GroupingConfig
-(``jasper.multiroom.config``), applies the pure plan from
-``jasper.multiroom.reconcile_plan``, and drives the real systemctl/CamillaDSP
-convergence. An enabled-but-INVALID config runs neither unit (never bring up
-a broken bond).
-
-After its role/data-plane work lands it hands the role to the canonical source
-coordinator. Grouping never starts or stops source resources itself.
-
-jasper-grouping-reconcile.service is Type=oneshot — there is no resident
-process here.
+Single writer of the snapcast unit state. An enabled but invalid config runs
+neither unit, so a broken bond never comes up. Grouping never starts or stops
+source resources; it hands the role to the source coordinator.
 """
 
 from __future__ import annotations
@@ -34,19 +26,20 @@ from pathlib import Path
 from typing import Any
 
 from jasper.platform import atomic_io
-from jasper.service_state import tts_routing as _tts_routing
-from jasper.audio_control.camilla import CamillaUnavailable
-from ..control import restart_broker
-from jasper.dsp_control.dsp_apply import DspApplyError
+from jasper.platform.env_file import parse_env_mapping, read_env_file_text
+from jasper.fanin import tts_routing as _tts_routing
+from jasper.camilla.client import CamillaUnavailable
+from jasper.platform import restart_broker
+from jasper.camilla.apply import DspApplyError
 from jasper.platform.env_load import (
     AIRPLAY_BONDED_EXTRA_DELAY_ENV,
     AIRPLAY_GROUPING_ENV_FILE,
     OUTPUTD_GROUPING_ENV_FILE,
     VOICE_GROUPING_ENV_FILE,
 )
-from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV, RING_ACTIVE_PLAYBACK_DEVICE
+from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV, RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.platform.log_event import log_event
-from jasper.audio_control.ring_assets import RING_ACTIVE_CONTENT_FILE, ring_writer_lock_path
+from jasper.route.ring_assets import RING_ACTIVE_CONTENT_FILE, ring_writer_lock_path
 from jasper.platform.service_units import (
     AEC_RECONCILE_SERVICE, CAMILLA_SERVICE, OUTPUTD_SERVICE,
     SHAIRPORT_SYNC_SERVICE, run_systemctl,
@@ -56,23 +49,18 @@ from jasper.platform.source_intent_units import (
     operation_ceiling_sec,
 )
 from jasper.platform.source_intent_units import RECONCILE_UNIT as SOURCE_INTENT_RECONCILE_UNIT
+from jasper.platform.boot_id import normalise_boot_id, read_current_boot_id
 from jasper.platform.systemd_probe import state_is_live, unit_query, unit_state
-from . import config
-from .config import SNAP_STREAM_ID, GroupingConfig
-from .dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES, OUTPUTD_DAC_CONTENT_CHANNEL_ENV
-from .effective_role import (
+from jasper.grouping import config
+from jasper.grouping.config import SNAP_STREAM_ID, GroupingConfig
+from jasper.route.dac_content_ring import OUTPUTD_DAC_CONTENT_CHANNEL_ENV
+from jasper.grouping.effective_role import (
     FOLLOWER_STATUS_FILE,
     grouping_request_fingerprint,
-    normalise_boot_id,
-    read_current_boot_id,
     read_effective_role_status,
 )
 from .grouping_env import (
-    LANE_REFUSED_PERIOD,
-    LaneDecision,
     airplay_grouping_env,
-    box_outputd_period_frames,
-    member_lane_decision,
     output_topology_state,
     outputd_grouping_env,
     voice_grouping_env,
@@ -157,7 +145,7 @@ _RECONCILE_SYSTEMD_TIMEOUT_SEC = (
 # The dumb member's round-trip rides the dac-content SHM ring: snapclient writes
 # DAC_CONTENT_RING_PCM through its `alsa` player and outputd reads that ring as
 # its sole content source. The transport's identity — PCM name, ring file, wire,
-# slot geometry — is owned by jasper.multiroom.dac_content_ring. Still never
+# slot geometry — is owned by jasper.route.dac_content_ring. Still never
 # snd-aloop (snapclient's snd_pcm_delay would lie, inv-2) and never the raw DAC,
 # which outputd owns.
 
@@ -244,8 +232,6 @@ class RoleDecision:
     active_endpoint: bool
     box_is_active: bool
     flat_output_allowed: bool
-    outputd_period_frames: int | None
-    lane: LaneDecision
     refused_follower_fallback: bool
     transitioning_from_parked_role: bool
 
@@ -259,11 +245,7 @@ class RoleDecision:
         )
 
     def with_fallback(self) -> "RoleDecision":
-        """Reset every derived bond role after a fail-safe refusal.
-
-        ``lane`` is deliberately left as decided pre-fallback: its only reader
-        runs before any fallback, and the env writer derives its own from ``cfg``.
-        """
+        """Reset every derived bond role after a fail-safe refusal."""
         cfg = replace(self.cfg, enabled=False)
         return replace(
             self,
@@ -286,7 +268,6 @@ def decide_role(
     *,
     active_box_state: bool | None,
     flat_output_allowed: bool,
-    outputd_period_frames: int | None,
     prior_status: dict[str, Any],
 ) -> RoleDecision:
     """Derive the initial role decision from one wizard-owned request. PURE.
@@ -307,12 +288,6 @@ def decide_role(
     active_speaker_leader = active_leader and box_is_active
     passive_leader = active_leader and not box_is_active
     active_endpoint = active_follower or active_speaker_leader
-    lane_decision = member_lane_decision(
-        cfg,
-        active_endpoint=active_endpoint,
-        flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=outputd_period_frames,
-    )
     return RoleDecision(
         cfg=cfg,
         requested_cfg=requested_cfg,
@@ -325,8 +300,6 @@ def decide_role(
         active_endpoint=active_endpoint,
         box_is_active=box_is_active,
         flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=outputd_period_frames,
-        lane=lane_decision,
         refused_follower_fallback=False,
         transitioning_from_parked_role=transitioning_from_parked_role,
     )
@@ -345,7 +318,7 @@ def _systemctl_unit_state(query: str, unit: str) -> bool | None:
     return ``None`` with one warning. Completed commands are classified by their
     explicit state TEXT, not return code alone, so a manager/D-Bus error cannot
     masquerade as disabled or inactive. Classification itself lives in
-    jasper.platform.systemd_probe (shared with jasper.audio_routes.source_intent); this wrapper
+    jasper.platform.systemd_probe (shared with jasper.local_sources.source_intent); this wrapper
     keeps only the observability this caller wants on an unresolved probe.
     """
     result = unit_state(query, unit, timeout=_SYSTEMCTL_CONTROL_TIMEOUT_SEC)
@@ -421,7 +394,7 @@ def _probe_active_content_pcm_once(
     peer under a different uid.
 
     ``lock_path=None`` resolves :data:`ACTIVE_CONTENT_WRITER_LOCK_PATH` at CALL
-    time, never as a bound default (the rule :mod:`jasper.audio_control.ring_assets` states on
+    time, never as a bound default (the rule :mod:`jasper.route.ring_assets` states on
     ``ring_ioplug_so_path``): a def-time binding would make a caller that
     repoints the module constant silently probe the original path while every log
     line still names the constant.
@@ -648,21 +621,24 @@ def _write_derived_env(
     reconcile from restarting its consumer; the caller refreshes the consumer
     only on ``changed and ok``, because ``EnvironmentFile=`` is read at unit
     start and a content change without a restart would silently not apply.
-    Fail-soft; carries no secrets (mode 0644)."""
+    For the outputd consumer ``changed`` compares the non-blank assignments
+    only: outputd reads each grouping key's blank as unset, so tidying blank
+    lines away restarts nothing. For every other consumer any rewrite is a
+    change: voice reads a set-empty socket as a real, invalid path. No keys
+    means no file. Fail-soft; carries no secrets (mode 0644)."""
     body = "".join(f"{k}={v}\n" for k, v in keys.items())
-    try:
-        old = Path(path).read_text()
-    except OSError:
-        old = None
-    if old == body:
+    old, _ = read_env_file_text(path)
+    if old == body or (old is None and not body):
         return (False, True)
-    if old is None and body == "":
-        # Nothing existed and nothing needs clearing: a fresh solo speaker's
-        # first reconcile must not count as a change, which would spuriously
-        # restart the consuming unit (~15 s for jasper-voice) on first boot.
-        return (False, True)
+
+    def assigned(text: str) -> dict[str, str]:
+        return {k: v for k, v in parse_env_mapping(text).items() if v.strip()}
+
     try:
-        atomic_io.atomic_write_text(path, body, mode=0o644)
+        if body:
+            atomic_io.atomic_write_text(path, body, mode=0o644)
+        else:
+            Path(path).unlink(missing_ok=True)
     except OSError as e:
         log_event(
             logger,
@@ -672,7 +648,9 @@ def _write_derived_env(
             level=logging.WARNING,
         )
         return (True, False)
-    return (True, True)
+    if consumer != "outputd":
+        return (True, True)
+    return (assigned(old or "") != assigned(body), True)
 
 
 def _reset_failed_unit(unit: str) -> None:
@@ -719,7 +697,7 @@ def _restart_unit(
     accumulated crash-reboot budget, and enforces the broker's unit/verb
     allowlist. Never raises: an unreachable broker falls back to a direct
     ``systemctl`` here because this reconciler runs as root (see the module
-    docstring on :mod:`jasper.control.restart_broker`).
+    docstring on :mod:`jasper.platform.restart_broker`).
 
     `no_block` is for cross-owner kicks whose target owns its own downstream
     startup graph (grouping -> AEC -> voice). Ordered, same-owner restarts stay
@@ -1134,7 +1112,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     # Step 5 below swaps the live CamillaDSP graph, so its swap duck needs a
     # canonical target to release to.
-    from jasper.audio_control.volume_process import install_env_canonical_target_provider  # lazy: import cost — only main()'s CLI oneshot needs this; callers that import this module for its pure plan()/probe functions never reach main()
+    from jasper.volume.volume_process import install_env_canonical_target_provider  # lazy: import cost — only main()'s CLI oneshot needs this; callers that import this module for its pure plan()/probe functions never reach main()
 
     install_env_canonical_target_provider()
 
@@ -1144,12 +1122,10 @@ def main(argv: list[str] | None = None) -> int:
     # in the bonded path; a DUMB (single-DAC) follower uses outputd's dac_content
     # ChannelPick. The saved topology decides which path this reconcile takes.
     active_box_state, flat_output_allowed = output_topology_state()
-    outputd_period_frames = box_outputd_period_frames()
     role = decide_role(
         requested_cfg,
         active_box_state=active_box_state,
         flat_output_allowed=flat_output_allowed,
-        outputd_period_frames=outputd_period_frames,
         prior_status=prior_role_status,
     )
     log_event(
@@ -1203,35 +1179,6 @@ def main(argv: list[str] | None = None) -> int:
         if voice_cleared and voice_ok:
             _restart_unit(AEC_RECONCILE_UNIT, no_block=True)
         return 1
-
-    # A member whose outputd period cannot carry the return ring has no
-    # round-trip transport, and arming one anyway makes outputd bail EX_CONFIG
-    # under `RestartPreventExitStatus=78` — a parked daemon and a SILENT
-    # speaker. Fail-SAFE to solo: the box keeps playing its own content, the
-    # request stays in the wizard config, and a DAC change lets the next
-    # reconcile bond. Placed BEFORE snapcast provision / any bond wiring. Only
-    # this reason refuses the bond — the other two unarmed shapes (an ACTIVE
-    # endpoint, a topology that forbids a flat graph) are legitimate members.
-    if role.active and role.lane.reason == LANE_REFUSED_PERIOD:
-        endpoint_block_reason = LANE_REFUSED_PERIOD
-        log_event(
-            logger,
-            "multiroom.reconcile.dac_content_ring_period_mismatch",
-            reason=args.reason,
-            outputd_period_frames=(
-                "(unresolved)" if role.outputd_period_frames is None
-                else role.outputd_period_frames
-            ),
-            ring_period_frames=DAC_CONTENT_RING_PERIOD_FRAMES,
-            detail=(
-                "this box's outputd period is not the dac-content return ring's "
-                "slot, so outputd would refuse the pair at startup and park. "
-                "Staying solo."
-            ),
-            level=logging.WARNING,
-        )
-        role = role.with_fallback()
-        rc = 1
 
     # Grouping prerequisite: install.sh ships the snapcast units but never the
     # binaries — that is the grouping opt-in's job (jasper.multiroom.provision).
@@ -1394,7 +1341,6 @@ def main(argv: list[str] | None = None) -> int:
         role.cfg,
         active_endpoint=role.active_endpoint,
         flat_output_allowed=role.flat_output_allowed,
-        outputd_period_frames=role.outputd_period_frames,
     )
     env_changed, env_ok = _write_derived_env(
         outputd_env,
@@ -1407,8 +1353,8 @@ def main(argv: list[str] | None = None) -> int:
         path=OUTPUTD_GROUPING_ENV_FILE,
         changed=env_changed,
         ok=env_ok,
-        lane=outputd_env[DAC_CONTENT_LANE_ENV] or "(cleared)",
-        channel=outputd_env[OUTPUTD_DAC_CONTENT_CHANNEL_ENV] or "(cleared)",
+        lane=outputd_env.get(DAC_CONTENT_LANE_ENV) or "(cleared)",
+        channel=outputd_env.get(OUTPUTD_DAC_CONTENT_CHANNEL_ENV) or "(cleared)",
     )
     if not env_ok:
         rc = 1

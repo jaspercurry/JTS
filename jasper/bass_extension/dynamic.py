@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import math
+import operator
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, fields
 from typing import Any
@@ -18,40 +19,44 @@ from jasper.platform.biquad import (
 from jasper.platform.json_fields import finite_float
 
 
-DETECTOR_CORNER_HZ_MIN = 20.0
+# Only what refuses (ADR-0461); the taste ranges are the door's. The 10 Hz floors, the 200 Hz ceilings (the
+# high-pass sits below the detector corner) and the Q ceiling keep the reserve's grid (1 Hz to 23.85 kHz) on
+# the delta's peak (ADR-0352 §5): see the reserve property test. CamillaDSP refuses an attack or release at or below 0.
 DETECTOR_CORNER_HZ_MAX = 200.0
 DELTA_HIGHPASS_HZ_MIN = 10.0
-COMPRESSOR_THRESHOLD_DBFS_MIN = -60.0
+# A level in dBFS has no value above 0.
 COMPRESSOR_THRESHOLD_DBFS_MAX = 0.0
+# A factor of 1 never gives way; below 1 it lifts the boost past the reserve.
 COMPRESSOR_FACTOR_MIN = 1.0
-COMPRESSOR_FACTOR_MAX = 20.0
-COMPRESSOR_ATTACK_S_MIN = 0.001
-COMPRESSOR_ATTACK_S_MAX = 0.1
-COMPRESSOR_RELEASE_S_MIN = 0.01
-COMPRESSOR_RELEASE_S_MAX = 2.0
-LINKWITZ_SOURCE_HZ_MIN = DETECTOR_CORNER_HZ_MIN
 LINKWITZ_SOURCE_HZ_MAX = DETECTOR_CORNER_HZ_MAX
 LINKWITZ_TARGET_HZ_MIN = DELTA_HIGHPASS_HZ_MIN
-LINKWITZ_Q_MIN = 0.3
 LINKWITZ_Q_MAX = 1.5
-# A 1/48-octave grid under-reads a Q <= 1.5 delta peak by < 0.003 dB (ADR-0352).
+# CamillaDSP refuses an unstable biquad: a target Q at or below about 8e-14 rounds a pole onto the unit circle, and a source Q near
+# 1e-302 overflows. 1e-6 sits far above both, so a last-bit difference in tan cannot matter.
+LINKWITZ_Q_MIN = 1e-6
 _RESERVE_GRID_MARGIN_DB = 0.01
 
 _DETECTOR_FIELDS = {"detector_lowpass_hz", "compressor_threshold_dbfs"}
 REQUIRED_FIELDS = _DETECTOR_FIELDS | {"linkwitz_transform", "delta_highpass_hz"}
 OPTIONAL_FIELDS = {"compressor_factor", "compressor_attack_s", "compressor_release_s"}
 _FIELDS = REQUIRED_FIELDS | OPTIONAL_FIELDS
-# A stored section that still carries one of these needs a tune in the ADR-0359 form (ADR-0381).
-_ADR_0352_FIELDS = {"low_boost_db", "reference_level_db"}
 
 DYNAMIC_BASS_REFUSAL_REASONS = frozenset({"bass_descriptor_malformed"} | {f"bass_{name}_invalid" for name in _FIELDS})
 
 
 class DynamicBassDescriptorError(ValueError):
-    def __init__(self, field: str, detail: str) -> None:
+    """``breach``: the number a bound refused, as ``value``, ``limit`` and ``unit`` (``at`` names a transform's
+    own field); empty when no number was refused."""
+
+    def __init__(self, field: str, detail: str, breach: Mapping[str, Any] | None = None) -> None:
         super().__init__(detail)
         self.field = field
         self.reason = f"bass_{field}_invalid" if field in _FIELDS else "bass_descriptor_malformed"
+        self.breach: dict[str, Any] = dict(breach or {})
+
+
+def _breach(value: float, limit: float, unit: str) -> dict[str, Any]:
+    return {"value": value, "limit": limit, "unit": unit}
 
 
 def _finite(value: object, name: str) -> float:
@@ -73,11 +78,19 @@ class LinkwitzTransform:
     def __post_init__(self) -> None:
         for field in fields(self):
             object.__setattr__(self, field.name, _finite(getattr(self, field.name), "linkwitz_transform"))
-        if not (LINKWITZ_SOURCE_HZ_MIN <= self.source_hz <= LINKWITZ_SOURCE_HZ_MAX
-                and LINKWITZ_TARGET_HZ_MIN <= self.target_hz < self.source_hz
-                and LINKWITZ_Q_MIN <= min(self.source_q, self.target_q)
-                and max(self.source_q, self.target_q) <= LINKWITZ_Q_MAX):
-            raise DynamicBassDescriptorError("linkwitz_transform", "linkwitz_transform is outside its bounds")
+        if not (LINKWITZ_TARGET_HZ_MIN <= self.target_hz < self.source_hz <= LINKWITZ_SOURCE_HZ_MAX
+                and LINKWITZ_Q_MIN <= min(self.source_q, self.target_q) and max(self.source_q, self.target_q) <= LINKWITZ_Q_MAX):
+            raise DynamicBassDescriptorError("linkwitz_transform", "linkwitz_transform is outside its bounds",
+                                             self._breach())
+
+    def _breach(self) -> dict[str, Any]:
+        """The first bound the transform breaks, with its field."""
+        bounds = (("source_q", operator.gt, LINKWITZ_Q_MAX, "Q"), ("target_q", operator.gt, LINKWITZ_Q_MAX, "Q"),
+                  ("source_q", operator.lt, LINKWITZ_Q_MIN, "Q"), ("target_q", operator.lt, LINKWITZ_Q_MIN, "Q"),
+                  ("source_hz", operator.gt, LINKWITZ_SOURCE_HZ_MAX, "Hz"), ("target_hz", operator.ge, self.source_hz, "Hz"),
+                  ("target_hz", operator.lt, LINKWITZ_TARGET_HZ_MIN, "Hz"))
+        return next(({"at": f"linkwitz_transform.{name}", **_breach(getattr(self, name), limit, unit)}
+                     for name, broken, limit, unit in bounds if broken(getattr(self, name), limit)), {})
 
 
 @dataclass(frozen=True)
@@ -95,20 +108,23 @@ class DynamicBassDescriptor:
     def __post_init__(self) -> None:
         for name in sorted(_DETECTOR_FIELDS | OPTIONAL_FIELDS):
             object.__setattr__(self, name, _finite(getattr(self, name), name))
-        if not DETECTOR_CORNER_HZ_MIN <= self.detector_lowpass_hz <= DETECTOR_CORNER_HZ_MAX:
-            raise DynamicBassDescriptorError("detector_lowpass_hz", "detector_lowpass_hz is outside the measured bass domain")
-        if not COMPRESSOR_THRESHOLD_DBFS_MIN <= self.compressor_threshold_dbfs <= COMPRESSOR_THRESHOLD_DBFS_MAX:
-            raise DynamicBassDescriptorError("compressor_threshold_dbfs", "compressor_threshold_dbfs must be in [-60, 0]")
-        if not COMPRESSOR_FACTOR_MIN < self.compressor_factor <= COMPRESSOR_FACTOR_MAX:
-            raise DynamicBassDescriptorError("compressor_factor", "compressor_factor must be in (1, 20]")
-        if not COMPRESSOR_ATTACK_S_MIN <= self.compressor_attack_s <= COMPRESSOR_ATTACK_S_MAX:
-            raise DynamicBassDescriptorError("compressor_attack_s", "compressor_attack_s must be in [0.001, 0.1]")
-        if not COMPRESSOR_RELEASE_S_MIN <= self.compressor_release_s <= COMPRESSOR_RELEASE_S_MAX:
-            raise DynamicBassDescriptorError("compressor_release_s", "compressor_release_s must be in [0.01, 2]")
+        if not self.detector_lowpass_hz <= DETECTOR_CORNER_HZ_MAX:
+            raise DynamicBassDescriptorError("detector_lowpass_hz", "detector_lowpass_hz is outside the measured bass domain",
+                                             _breach(self.detector_lowpass_hz, DETECTOR_CORNER_HZ_MAX, "Hz"))
+        if not self.compressor_threshold_dbfs <= COMPRESSOR_THRESHOLD_DBFS_MAX:
+            raise DynamicBassDescriptorError("compressor_threshold_dbfs", "compressor_threshold_dbfs is above 0 dBFS",
+                                             _breach(self.compressor_threshold_dbfs, COMPRESSOR_THRESHOLD_DBFS_MAX, "dBFS"))
+        if not self.compressor_factor > COMPRESSOR_FACTOR_MIN:
+            raise DynamicBassDescriptorError("compressor_factor", "compressor_factor must be above 1",
+                                             _breach(self.compressor_factor, COMPRESSOR_FACTOR_MIN, "ratio"))
+        for name in ("compressor_attack_s", "compressor_release_s"):
+            if not getattr(self, name) > 0.0:
+                raise DynamicBassDescriptorError(name, f"{name} must be above 0", _breach(getattr(self, name), 0.0, "s"))
         corner = _finite(self.delta_highpass_hz, "delta_highpass_hz")
         if not DELTA_HIGHPASS_HZ_MIN <= corner < self.detector_lowpass_hz:
             raise DynamicBassDescriptorError("delta_highpass_hz",
-                "delta_highpass_hz must be in the measured band below detector_lowpass_hz"
+                "delta_highpass_hz must be in the measured band below detector_lowpass_hz",
+                _breach(corner, DELTA_HIGHPASS_HZ_MIN if corner < DELTA_HIGHPASS_HZ_MIN else self.detector_lowpass_hz, "Hz"),
             )
         object.__setattr__(self, "delta_highpass_hz", corner)
         shape = self.linkwitz_transform
@@ -135,9 +151,7 @@ def validate_dynamic_bass_descriptor(value: Any) -> dict[str, Any]:
         raise DynamicBassDescriptorError("dynamic_bass", "dynamic_bass must be an object")
     unknown = [str(name) for name in value if name not in _FIELDS]
     if unknown:
-        advice = ("; apply a tune whose bass section is linkwitz_transform with delta_highpass_hz (ADR-0359)"
-                  if unknown[0] in _ADR_0352_FIELDS else "")
-        raise DynamicBassDescriptorError(unknown[0], f"{unknown[0]} is not a bass section field{advice}")
+        raise DynamicBassDescriptorError(unknown[0], f"{unknown[0]} is not a bass section field")
     if missing := sorted(REQUIRED_FIELDS - set(value)):
         raise DynamicBassDescriptorError("dynamic_bass", f"dynamic_bass is missing {', '.join(missing)}")
     return DynamicBassDescriptor(**dict(value)).payload()

@@ -2,13 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.control.system_metrics.
-
-Stdlib-only; runs anywhere with a /proc filesystem (i.e. Linux CI).
-The /proc readers handle missing/malformed files gracefully so a
-test on macOS still imports the module — the readers just return
-zeros. Sample-loop tests don't actually run the thread.
-"""
 from __future__ import annotations
 
 import json
@@ -62,6 +55,28 @@ def test_snapshot_shape_with_no_samples_yet() -> None:
     assert cur["per_core_cpu_pct"] == []
     assert cur["memory_cgroup_enabled"] is None
     assert cur["memory_cgroup"] is None
+
+
+@pytest.mark.parametrize(
+    "avail_mb, psi, oom, disk_pct, tones",
+    [
+        (1024.0, 1.0, 0, 50.0, ("ok", "ok", "ok")),
+        (150.0, 12.0, 0, 85.0, ("warn", "warn", "warn")),
+        (40.0, 25.0, 0, 95.0, ("danger", "danger", "danger")),
+        (1024.0, None, 1, 84.94, ("ok", "danger", "ok")),
+        (1024.0, None, None, 84.96, ("ok", "ok", "warn")),
+    ],
+    ids=["calm", "warn", "danger", "oom-outranks-psi", "disk-rounds-first"],
+)
+def test_snapshot_publishes_the_owner_judged_tones(
+    avail_mb, psi, oom, disk_pct, tones,
+) -> None:
+    s = SystemSampler()
+    s._mem_total_mb = 2048
+    s._append(s._mem_available_mb, avail_mb)  # type: ignore[arg-type]
+    s._mem_psi_some_avg60, s._oom_kill, s._disk_used_pct = psi, oom, disk_pct
+    cur = s.snapshot()["current"]
+    assert (cur["mem_tone"], cur["mem_psi_tone"], cur["disk_tone"]) == tones
 
 
 def test_append_rotates_after_history_points() -> None:
@@ -712,9 +727,7 @@ def test_sampler_sleep_never_drops_below_the_floor(
 
 def test_tick_services_partial_read_skipped(tmp_path) -> None:
     """A cgroup whose cpu.stat AND memory.current are both unreadable
-    (race with teardown) should be silently skipped. A cgroup with one
-    of the two readable still surfaces (partial visibility is better
-    than dropping the row)."""
+    (race with teardown) should be silently skipped."""
     slice_dir = _make_fake_slice(str(tmp_path), {
         # Empty dir — listdir sees it, but both reads fail.
         "jasper-empty.service": {},
@@ -784,8 +797,7 @@ def test_tick_services_hides_inactive_zero_restart_unit(tmp_path) -> None:
 def _write_proc_stat(path, per_core: list[tuple[int, int, int, int, int]]) -> None:
     """Write a fake /proc/stat with `per_core` entries. Each entry is
     (user, nice, system, idle, iowait) — the five fields _read_per_core_jiffies
-    cares about. Pads the remaining columns with zeros so the file
-    parses cleanly."""
+    cares about."""
     lines = ["cpu 0 0 0 0 0 0 0 0 0 0\n"]  # aggregate, ignored by reader
     for i, (user, nice, system, idle, iowait) in enumerate(per_core):
         lines.append(

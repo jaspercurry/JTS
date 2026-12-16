@@ -9,14 +9,14 @@ from unittest.mock import patch
 
 import pytest
 
-from jasper.cues import cli, factory
-from jasper.cues.generator import (
+from jasper.voice.cues import cli, factory
+from jasper.voice.cues.generator import (
     CHIME_MODEL,
     CHIME_VOICE_LABEL,
     TTSResult,
     cue_filename,
 )
-from jasper.cues.registry import find as find_cue
+from jasper.voice.cues.registry import find as find_cue
 
 
 class _FakeBackend:
@@ -131,7 +131,7 @@ def test_regenerate_without_api_key_bakes_chime_cues(tmp_path, monkeypatch):
     # Also keep the file-loader from picking up real /etc/jasper
     # creds on a developer machine that has them.
     monkeypatch.setattr(
-        "jasper.cues.factory.load_env_files", lambda *_: None,
+        "jasper.voice.cues.factory.load_env_files", lambda *_: None,
     )
     code = cli.main(["regenerate"])
     assert code == 0
@@ -157,8 +157,7 @@ def test_play_unknown_slug_returns_2(cli_env, capsys):
 def test_play_valid_slug_routes_to_control_endpoint(cli_env, capsys):
     """Happy path: a valid slug must POST to jasper-control's /cue/play
     and report success — exercising the code past find_cue() that used
-    to raise NameError on the undefined `_env`. Mocks the typed control
-    client's POST so no network is touched."""
+    to raise NameError on the undefined `_env`."""
     from jasper.platform import control_client as control
 
     captured = {}
@@ -213,3 +212,17 @@ def test_play_reports_unreachable_on_control_error(cli_env, capsys):
     err = capsys.readouterr().err
     assert "could not reach jasper-control" in err
     assert "/cue/play" in err
+
+
+@pytest.mark.parametrize(("result", "code"), [("ok", 0), ("timeout", 1), ("play_error", 1)])
+def test_park_exits_0_only_when_the_cue_played(monkeypatch, result, code):
+    played: list[str] = []
+
+    def _fake_play(slug, *, logger):
+        played.append(slug)
+        return result
+
+    monkeypatch.setattr(cli, "play_park_cue", _fake_play)
+
+    assert cli.main(["park", "voice_assets_missing"]) == code
+    assert played == ["voice_assets_missing"]

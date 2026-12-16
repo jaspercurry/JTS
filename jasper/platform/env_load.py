@@ -35,7 +35,6 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal, overload
 
 from jasper.platform.env_file import parse_env_mapping, read_env_file_text
@@ -79,9 +78,7 @@ VOICE_GROUPING_ENV_FILE = "/var/lib/jasper/grouping-voice.env"
 VOICE_PROVIDER_ENV_PATH = "/var/lib/jasper/voice_provider.env"
 WAKE_MODEL_ENV_PATH = "/var/lib/jasper/wake_model.env"
 WEATHER_ENV_PATH = "/var/lib/jasper/weather.env"
-DEFAULT_AEC_MODE_PATH = Path("/var/lib/jasper/aec_mode.env")
 CONVERSATION_HISTORY_ENV_PATH = "/var/lib/jasper/conversation_history.env"
-WAKE_CORPUS_BRIDGE_ENV_PATH = "/var/lib/jasper/wake_corpus_bridge.env"
 
 
 def env_file_path() -> str:
@@ -109,7 +106,6 @@ ENV_FILES = (
     TOOL_STATE_ENV_PATH,
     CONVERSATION_HISTORY_ENV_PATH,
     # ...plus persistent files sourced by OTHER units (control / aec / etc.):
-    str(DEFAULT_AEC_MODE_PATH),
     FANIN_ENV_PATH,
     GROUPING_ENV_FILE,
     OUTPUTD_GROUPING_ENV_FILE,
@@ -118,7 +114,6 @@ ENV_FILES = (
     PEERING_ENV_PATH,
     ACCESSORY_MIC_ENV_FILE,
     USB_MIC_ENV_FILE,
-    WAKE_CORPUS_BRIDGE_ENV_PATH,
 )
 
 EnvFileReadStatus = Literal["loaded", "missing", "unreadable"]
@@ -171,26 +166,6 @@ def parse_bool_value(value: str | None, default: bool | None = None) -> bool | N
         return True
     if token in _FALSE_VALUES or (not token and default is not None):
         return False
-    return default
-
-
-def bounded_env_float(
-    name: str,
-    default: float,
-    *,
-    lo: float,
-    hi: float,
-) -> float:
-    """Read an inclusive-range float knob, falling back on invalid input."""
-
-    raw = os.environ.get(name, "").strip()
-    if raw:
-        try:
-            value = float(raw)
-        except ValueError:
-            return default
-        if lo <= value <= hi:
-            return value
     return default
 
 

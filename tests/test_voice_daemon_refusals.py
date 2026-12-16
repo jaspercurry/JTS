@@ -4,17 +4,6 @@
 
 """Every wake or manual-session refusal, and every silent-turn diagnosis,
 is a structured `event=` record — never source-text-only.
-
-One row per refusal surface: the spend-cap and paused gates in
-`_arbitrate_acquire_drain` (the wake path, including a connection still in
-`IDLE_INIT`), the BUSY guard in `manual_session_start`, the hold-timeout/
-recording-timeout/no-audio-sent/input-ended diagnoses in `_end_turn_inner`
-— and the reasons the household or the daemon chose, which are journalled
-but never spoken about.
-
-The turn-acquire catch-all's `wake.refused` is pinned on the driver it
-shares with `test_voice_daemon_defects.py::
-test_turn_open_failure_cue_is_honest_about_cause`.
 """
 from __future__ import annotations
 
@@ -27,7 +16,7 @@ import pytest
 from jasper.voice._base import BaseLiveConnection
 from jasper.voice._supervisor import CANT_CONNECT_CUE_SLUG
 from jasper.voice.turn_lifecycle import State
-from jasper.voice_daemon import WakeLoop
+from jasper.voice.wake_loop import WakeLoop
 
 from tests._live_turn_fake import FakeLiveTurn
 from tests._log_events import event_field_maps
@@ -81,11 +70,7 @@ def _record_output_writes(wl: WakeLoop, timeline: list[str]) -> None:
 
 class _ParkedPeeringNotify:
     """`PeeringClient.session_ended` as a real teardown finds it: a write to
-    the peering daemon that can park on its socket. BOTH teardown paths call
-    it after they have read who owns output and before they act on the
-    answer — the END_SEGMENT, the chirp, the drain wait, the duck restore,
-    the gate release — so a surrender landing inside it is the window a
-    single ownership answer read once at the top would miss."""
+    the peering daemon that can park on its socket."""
 
     def __init__(self, timeline: list[str]) -> None:
         self._timeline = timeline
@@ -143,10 +128,7 @@ async def _trigger_connection_paused(_monkeypatch: pytest.MonkeyPatch) -> list[s
 async def _trigger_idle_init_connection(
     _monkeypatch: pytest.MonkeyPatch,
 ) -> list[str]:
-    """(b) A wake landing before the provider's first `start()`. The state
-    is still `IDLE_INIT`, which `is_paused()` counts as "the first connect
-    is still dialling", so the wake gets the honest still-connecting cue
-    instead of falling through to a mislabelled `internal_error`."""
+    """(b) A wake landing before the provider's first `start()`."""
     connection = BaseLiveConnection(model="test-model", voice="test-voice")
     assert connection.is_paused() is True
 
@@ -231,9 +213,7 @@ async def _trigger_no_audio_sent_suppressed(
     _monkeypatch: pytest.MonkeyPatch,
 ) -> list[str]:
     """(e) The same zero-byte teardown under an end the household or the
-    daemon chose. `mic_muted` is in `NO_ANSWER_CUE_SUPPRESSED_REASONS`, so
-    it names itself in the record and is neither counted nor spoken about —
-    the shape its `input_ended` sibling already emits."""
+    daemon chose."""
     wl = wake_loop_for_tests()
     _prepare_teardown(
         wl, bytes_sent=0, chunks_received=0,
@@ -354,7 +334,7 @@ async def test_refusal_is_a_structured_event(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await trigger(monkeypatch)
 
     assert event_field_maps(caplog, expected_event) == expected_records
@@ -402,10 +382,7 @@ async def _surrender_inside_end_turn_inner() -> tuple[WakeLoop, list[str]]:
 async def test_a_surrender_inside_the_teardown_stops_every_later_write() -> None:
     """NN-6, inside `_end_turn_inner`: ownership is re-asked AT each output
     action, so a surrender landing in an await before them stops every later
-    one. The writes this turn owned — its END_SEGMENT and its hang-up chirp —
-    happened while it still held the gate; one answer read at the top would
-    instead let the ones after the surrender through, down the shared TTS
-    stream and into the segment of whatever took the gate."""
+    one."""
     wl, timeline = await _surrender_inside_end_turn_inner()
 
     # Nothing after the surrender: no drain wait, no duck restore.

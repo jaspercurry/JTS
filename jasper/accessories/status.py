@@ -4,12 +4,9 @@
 
 """Read side of the accessory supervisor's status file.
 
-Kept apart from :mod:`jasper.accessories.supervisor` so jasper-control's
-doctor row (``jasper.cli.doctor.resilience.check_accessory_bridges``) reads
-the file without importing the bridge runtime.
-
-It also owns the vocabulary of why an accessory mic cannot stream, for the
-adapter that writes its link facts and every reader (issue #3346).
+Kept apart from the supervisor so the doctor row reads the file without
+importing the bridge runtime. It also owns the vocabulary of why an accessory
+mic cannot stream (issue #3346).
 """
 from __future__ import annotations
 

@@ -156,7 +156,8 @@ def _measure_candidates(
     return out, unmeasurable
 
 
-# See docs/research/2026-07-29-attribution/07-reanalysis-position-variance.md §3, §6.
+# JTS3 re-analysis: source-fixed features had frequency CV 0.6-1.5 %, room
+# features 15-17 %; under ~6 deep positions CV cannot split 3 % from 8 %.
 FEATURE_MIN_DEPTH_DB = 2.0
 FEATURE_MIN_DEEP_POSITIONS = 6
 FEATURE_SOURCE_FIXED_CV_PERCENT = 3.0

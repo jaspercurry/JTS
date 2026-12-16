@@ -9,8 +9,9 @@ import os
 
 from jasper.cli import doctor
 from jasper.cli.doctor import _evidence
-from jasper.config import Config
-from jasper.audio_routes.output_hardware import OutputCardFact, OutputHardwareState, write_state
+from jasper.control.audio_signal_path import SIGNAL_PATH_CODES
+from jasper.voice.config import Config
+from jasper.output.classify import OutputCardFact, OutputHardwareState, write_state
 
 
 def _make_unit_states_fake(
@@ -21,14 +22,6 @@ def _make_unit_states_fake(
 ):
     """Table-driven double for ``_evidence.read_unit_states`` (also
     ``jasper.platform.service_units.read_unit_states``, the same function).
-
-    ``overrides`` maps a FULL unit name (e.g. ``"jasper-camilla.service"``)
-    to a partial state dict merged over a default of
-    ``default_active_state``/``default_load_state`` (running, MainPID 0). A
-    unit requested but absent from ``overrides`` gets that default — pass
-    e.g. ``{"load_state": "not-found"}`` to model a unit this profile does
-    not install. ``unavailable=True`` models systemctl itself being absent:
-    every call returns None, as the real reader does on a dev host.
     """
     overrides = overrides or {}
 
@@ -78,6 +71,25 @@ def _bootloop_marker(monkeypatch, tmp_path, payload: str | None) -> None:
         p.write_text(payload, encoding="utf-8")
 
 
+def _seed_signal_path(code: str | None, *, warmup: bool = False) -> None:
+    """Seed jasper-control's /system/snapshot with one signal-path code, or
+    with the transport error that means the daemon is unreachable."""
+    payload = (
+        None if code is None
+        else {"audio_health": {
+            "signal_path": {
+                "code": code, "headline": "headline", "status": "issue",
+                "silent": SIGNAL_PATH_CODES.get(code),
+            },
+            "technical": {"sampler": {"warmup_active": warmup}},
+        }}
+    )
+    _evidence.evidence.seed(
+        "control_system_snapshot",
+        _evidence.StatusRead(payload, None if payload else OSError("refused")),
+    )
+
+
 def _registered_check_names() -> set[str]:
     """Return function names of every check registered via ``run_async``."""
     return {check.func.__name__ for check in doctor.registered_checks()}
@@ -88,13 +100,7 @@ def _own_group() -> str:
 
 
 def _pretend_group_is_jasper(monkeypatch):
-    """CI has no `jasper` group; resolve every gid to it.
-
-    Patches the shared ``grp`` module object, so it takes effect regardless
-    of which doctor submodule performs the lookup (``_shared.group_writable_dir``,
-    ``_classify_state_group_write``, …) — all of them do a bare ``import grp``
-    and read ``grp.getgrgid`` off the same module.
-    """
+    """CI has no `jasper` group; resolve every gid to it."""
     import grp
     import types
 
@@ -145,7 +151,7 @@ def _write_identity_env(
 
 
 def _grouping_cfg(**overrides):
-    from jasper.multiroom.config import (
+    from jasper.grouping.config import (
         DEFAULT_BUFFER_MS,
         DEFAULT_CODEC,
         GroupingConfig,
@@ -169,12 +175,7 @@ def record_active_dac(
     profile_id: str, *, card_id: str | None = None, status: str = "ready",
 ) -> None:
     """Write the reconciler's record naming ``profile_id`` at the path conftest
-    isolates, so a check resolves the DAC the way a live box does.
-
-    ``selected_card_id`` defaults to ``card_id`` (or ``profile_id`` when no
-    card is given) because ``active_profile_id`` requires a non-empty one for
-    a single DAC — a bare ``status="ready"`` without it would resolve no
-    active DAC and no floor, unlike every real reconciler-written record."""
+    isolates, so a check resolves the DAC the way a live box does."""
     children = (
         (OutputCardFact(card_id=card_id, device_id=profile_id),) if card_id else ()
     )

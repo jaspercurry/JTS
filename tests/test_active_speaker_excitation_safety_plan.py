@@ -12,20 +12,20 @@ import pytest
 from jasper.active_speaker.driver_protection import apply_driver_low_limit
 from jasper.active_speaker.driver_safety import compute_driver_safety_profile
 from jasper.active_speaker.excitation_safety_plan import (
-    DriverSweepGeneratorPlan,
     ExcitationSafetyPlanError,
     ExcitationSafetyPlanRefusal,
-    PreparedDriverExcitationPlan,
-    RequestedDriverExcitationPlan,
+    driver_cap_dbfs,
+    driver_excitation_limits,
     effective_sweep_duration_limit_s,
-    prepare_driver_excitation_plan,
+    excitation_refusals,
     resolve_driver_excitation_ceilings,
     resolve_driver_measurement_band_hz,
     resolve_driver_protection_slope_db_per_octave,
 )
 from jasper.active_speaker.measurement import active_driver_targets
+from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from tests._log_events import event_fields, event_records
-from tests.active_speaker_fixtures import mono_output_topology
+from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, mono_output_topology
 
 
 _JTS3_SENSITIVITIES = {"woofer": 83.3, "tweeter": 108.5}
@@ -116,24 +116,6 @@ def _profile_and_targets(
     return topology, profile, targets
 
 
-def _requested(target_fingerprint: str, **overrides):
-    values = {
-        "f1_hz": 1000,
-        "f2_hz": 4000,
-        "amplitude": 0.1,
-        "duration_s": 4,
-        "repeat_count": 3,
-        "commissioning_gain_db": -50,
-        "main_volume_db": 0,
-    }
-    values.update(overrides)
-    return RequestedDriverExcitationPlan(
-        target_fingerprint=target_fingerprint,
-        commissioning_context_fingerprint="a" * 64,
-        generator=DriverSweepGeneratorPlan(**values),
-    )
-
-
 def _tweeter_target(profile, targets) -> dict:
     fingerprint = targets["tweeter"]["target_fingerprint"]
     return next(
@@ -144,25 +126,13 @@ def _tweeter_target(profile, targets) -> dict:
 
 
 def test_the_gate_bounds_a_request_by_the_shared_duration_limit(monkeypatch):
-    """One owner for ``min(declared, code-side)`` (#2921).
-
-    The gate compares a request against this number and the MEASURE composer is
-    handed it to compose UNDER — so it has to be one function, not two that
-    happen to agree today. The fixture declares 4 s for both drivers while the
-    code-side table gives the woofer 12 s and the tweeter 4 s, so a restatement
-    that dropped either half would disagree with the reader on one role.
-    """
+    """One owner for ``min(declared, code-side)`` (#2921)."""
     _topology, profile, targets = _profile_and_targets()
     for role in ("woofer", "tweeter"):
         fingerprint = targets[role]["target_fingerprint"]
         shared = effective_sweep_duration_limit_s(profile, fingerprint)
         assert shared == 4.0
-        prepared = prepare_driver_excitation_plan(
-            topology=_topology,
-            safety_profile=profile,
-            requested_plan=_requested(fingerprint, f1_hz=2000, f2_hz=4000),
-        )
-        assert prepared.limits.maximum_duration_s == shared
+        assert driver_excitation_limits(_topology, profile, fingerprint, target_id=role)[2] == shared
 
 
 def test_the_shared_duration_limit_refuses_an_unknown_target():
@@ -189,14 +159,7 @@ def test_the_shared_duration_limit_refuses_an_undeclared_duration():
 
 
 def test_the_protection_slope_reader_returns_the_published_number_not_the_derived_one():
-    """The un-fusing (2026-08-23 owner ruling).
-
-    The confirmed target carries both: the manufacturer's published condition
-    under ``recommended_highpass_slope_db_per_octave``, and the commissioning
-    figure this build derived from it — ``max(published, 24)`` — stamped on the
-    protective high-pass. This reader owes the topology gate the FIRST, because
-    a code figure may prefill and disclose but never refuse.
-    """
+    """The un-fusing (2026-08-23 owner ruling)."""
     topology, profile, targets = _profile_and_targets(
         tweeter_published_slope_db_per_octave=12.0,
     )
@@ -217,9 +180,7 @@ def test_the_protection_slope_reader_returns_the_published_number_not_the_derive
 
 def test_a_maker_that_publishes_no_slope_gives_the_gate_nothing_to_refuse_on():
     """An ordinary datasheet — a recommended crossover frequency with no slope
-    qualifier — must not be read as declaring this build's own 24. The stamp is
-    still 24 because that is the filter this build EMITS; the reader says
-    ``None`` because nobody published a condition."""
+    qualifier — must not be read as declaring this build's own 24."""
     topology, profile, targets = _profile_and_targets()
     tweeter = _tweeter_target(profile, targets)
     stamped = next(
@@ -235,10 +196,7 @@ def test_a_maker_that_publishes_no_slope_gives_the_gate_nothing_to_refuse_on():
 
 
 def test_a_profile_stored_before_the_owner_pair_landed_reads_as_unpublished():
-    """A pre-#2897 target carries only the projections. It is a sound
-    declaration and stays confirmed, but it has no published slope on it — so
-    the gate applies no slope bound until the next /sound/ save, which is the
-    de-nanny direction rather than a fabricated 24."""
+    """A pre-#2897 target carries only the projections."""
     topology, profile, targets = _profile_and_targets(
         tweeter_published_slope_db_per_octave=12.0,
     )
@@ -251,63 +209,64 @@ def test_a_profile_stored_before_the_owner_pair_landed_reads_as_unpublished():
     ) is None
 
 
-def test_safety_plan_derives_closed_request_for_shared_admission():
-    topology, profile, targets = _profile_and_targets()
-    requested = _requested(targets["woofer"]["target_fingerprint"])
-    prepared = prepare_driver_excitation_plan(topology, profile, requested)
-    assert prepared.target_id == "mono:woofer"
-    assert prepared.target_role == "woofer"
-    assert prepared.execution_allowed is True
-    assert prepared.request.band == requested.generator.band
-    assert prepared.request.effective_peak_dbfs == pytest.approx(-70)
-    assert prepared.refusals == ()
-    assert prepared.to_dict()["accepts_protection_evidence"] is True
-    with pytest.raises(TypeError, match="prepare_driver_excitation_plan"):
-        PreparedDriverExcitationPlan()
+_BAND = ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_BAND.value
+_LEVEL = ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_LEVEL.value
+_DURATION = ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_DURATION.value
 
 
-@pytest.mark.parametrize("overrides, expected", [
-    ({"f1_hz": 10}, (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_BAND,)),
-    ({"commissioning_gain_db": -40}, (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_LEVEL,)),
-    ({"duration_s": 5}, (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_DURATION,)),
-    ({"repeat_count": 4}, (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_REPEATS,)),
-    ({"f1_hz": 10, "duration_s": 5}, (
-        ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_BAND,
-        ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_DURATION,
-    )),
-    ({"duration_s": 3, "repeat_count": 2}, ()),
-    ({"f1_hz": 20, "f2_hz": 20_000, "commissioning_gain_db": -45}, ()),
+@pytest.mark.parametrize("band, peak, duration, expected", [
+    ((1000, 4000), -70.0, 4.0, ()),
+    ((10, 4000), -70.0, 4.0, (_BAND,)),
+    ((1000, 4000), -60.0, 4.0, (_LEVEL,)),
+    ((1000, 4000), -70.0, 5.0, (_DURATION,)),
+    ((10, 4000), -70.0, 5.0, (_BAND, _DURATION)),
+    ((20, 20_000), -65.0, 4.0, ()),
 ])
-def test_request_refusals_name_each_binding_fact(overrides, expected):
+def test_driver_refusals_name_each_binding_fact(band, peak, duration, expected):
     topology, profile, targets = _profile_and_targets()
-    requested = _requested(targets["woofer"]["target_fingerprint"], **overrides)
-    prepared = prepare_driver_excitation_plan(topology, profile, requested)
-    assert prepared.execution_allowed is (not expected)
-    assert prepared.refusals == expected
+    permitted, cap, limit = driver_excitation_limits(
+        topology, profile, targets["woofer"]["target_fingerprint"], target_id="woofer",
+    )
+    assert (permitted.lower_hz, permitted.upper_hz, cap, limit) == (20.0, 20_000.0, -65.0, 4.0)
+    failed, detail = excitation_refusals(
+        band_hz=band, band_ok=FrequencyBand(*band).is_subset_of(permitted),
+        peak_dbfs=peak, duration_s=duration,
+        permitted_band=permitted, cap_dbfs=cap, duration_limit_s=limit,
+    )
+    assert failed == expected
+    assert set(detail) == set(expected)
 
 
-def test_closed_generator_rejects_positive_gain():
-    _topology, _profile, targets = _profile_and_targets()
-    with pytest.raises(ExcitationSafetyPlanError, match="non-positive"):
-        _requested(
-            targets["woofer"]["target_fingerprint"],
-            commissioning_gain_db=1,
+def test_driver_limits_refuse_a_target_the_topology_does_not_carry():
+    _topology, profile, targets = _profile_and_targets()
+    with pytest.raises(ExcitationSafetyPlanError) as refused:
+        driver_excitation_limits(
+            mono_output_topology(mode="active_3_way"), profile, targets["tweeter"]["target_fingerprint"],
+            target_id="tweeter",
         )
+    assert refused.value.code == ExcitationSafetyPlanRefusal.TARGET_NOT_CURRENT.value
 
+
+@pytest.mark.parametrize("patched, value", [
+    ("resolve_driver_excitation_ceilings", (FrequencyBand(20, 20_000), 0.1)),
+    ("resolve_driver_excitation_ceilings", (FrequencyBand(20, 20_000), float("nan"))),
+    ("effective_sweep_duration_limit_s", 0.0),
+])
+def test_driver_limits_raise_for_a_cap_above_full_scale_or_no_duration(monkeypatch, patched, value):
+    import jasper.active_speaker.excitation_safety_plan as plan
+
+    topology, profile, targets = _profile_and_targets()
+    monkeypatch.setattr(plan, patched, lambda *args, **kwargs: value)
+    with pytest.raises(ValueError) as raised:
+        driver_excitation_limits(
+            topology, profile, targets["woofer"]["target_fingerprint"], target_id="woofer",
+        )
+    assert not isinstance(raised.value, ExcitationSafetyPlanError)
 
 
 def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
     """Delegation is a provenance fact, not a magic value (2026-08-23).
-
-    The ceiling used to be selected by comparing the declared peak against the
-    class default: equal meant "delegated", anything else meant "literal", and
-    ``min(declared, class_default)`` then clamped the literal arm back down. A
-    value steering a derivation is how a household number typed one dB louder
-    than a code figure silently lost both its intent and its level.
-
-    Absence is the ordinary delegation; any stored value, the class figure
-    included, is a declaration honoured verbatim in BOTH directions from it
-    (ADR-0382).
+    See ADR-0382.
     """
     from jasper.active_speaker.driver_protection import driver_protection_profile
     from jasper.active_speaker.excitation_safety_plan import (
@@ -345,15 +304,7 @@ def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
 
 
 def test_an_undeclared_peak_delegates_the_hf_ceiling_on_the_proven_hp_path() -> None:
-    """Absence reaches the derivation, end to end through the real resolver.
-
-    The path a profile saved after 2026-08-23 takes: no ``max_effective_peak_dbfs``
-    on the tweeter at all, and the level comes from the sensitivity delta
-    against the woofer's own cap.
-
-    Mutation guard: make absence resolve literally instead of delegating and
-    this lands on the -65 class default, 41.8 dB adrift.
-    """
+    """Absence reaches the derivation, end to end through the real resolver."""
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=None, sensitivities=_JTS3_SENSITIVITIES,
     )
@@ -375,14 +326,7 @@ def test_an_undeclared_peak_delegates_the_hf_ceiling_on_the_proven_hp_path() -> 
 
 
 def test_a_declared_peak_louder_than_the_class_default_is_not_clamped() -> None:
-    """The clamp that went with the save-time refusal (2026-08-23).
-
-    ``min(declared, class_default)`` used to pull a declared -50 back to -65
-    while ``_target_issues`` refused the save — a code figure overruling a
-    declaration in two places at once, and the reason the old comment at this
-    site called the corner "silently unmet". The declaration wins now, and the
-    only bound left on it is digital full scale.
-    """
+    """The clamp that went with the save-time refusal (2026-08-23)."""
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=-50, sensitivities=_JTS3_SENSITIVITIES,
     )
@@ -607,12 +551,6 @@ def test_resolve_driver_measurement_band_hz_differs_from_the_excitation_ceiling(
 
 
 def test_resolve_driver_measurement_band_hz_raises_when_the_field_is_missing():
-    # _target_for_request's own shape check is on the ``targets`` list, not
-    # ``profile["status"]`` (that gate belongs to
-    # prepare_driver_excitation_plan, a different caller) — so the way to
-    # reach PROFILE_NOT_CONFIRMED here is a target record missing the field
-    # itself, mirroring resolve_driver_excitation_ceilings' own identical
-    # check on the same record.
     _topology, profile, targets = _profile_and_targets()
     mutated = dict(profile)
     mutated["targets"] = [
@@ -661,3 +599,25 @@ def test_a_full_range_sweep_uses_audio_edges_after_low_limit_projection():
 
     assert target["hard_excitation_band_hz"][0] == declared_floor_hz
     assert (band.lower_hz, band.upper_hz) == (20.0, 20000.0)
+
+
+@pytest.mark.parametrize("topology", [_full_range_stereo, _full_range_mono], ids=["stereo", "mono"])
+@pytest.mark.parametrize("limits, cap, source, sweep_s", [
+    (None, 0.0, "class_default", 6.0),
+    ({"max_effective_peak_dbfs": -12.0}, -12.0, "declared", 6.0),
+    ({"max_sweep_duration_s": 4.0}, 0.0, "class_default", 4.0),
+], ids=["nothing_declared", "declared_cap", "declared_sweep"])
+def test_a_full_range_side_declares_nothing_and_a_declared_value_still_wins(topology, limits, cap, source, sweep_s):
+    """ADR-0485: no declaration is needed; ADR-0486: the class figure is full scale."""
+    topology = topology()
+    drivers = [{"target_id": target["target_id"], "role": "full_range", "level_duration_limits": limits}
+               for target in active_driver_targets(topology)] if limits else []
+    profile = compute_driver_safety_profile(topology, {"drivers": drivers} if drivers else None, None)
+
+    assert profile["issues"] == []
+    for target in profile["targets"]:
+        fingerprint = target["target_fingerprint"]
+        band, ceiling = resolve_driver_excitation_ceilings(profile, fingerprint, program_admission=True)
+        assert ((band.lower_hz, band.upper_hz), ceiling) == ((20.0, 20000.0), cap)
+        assert driver_cap_dbfs(profile, fingerprint, program_admission=True) == (cap, source)
+        assert effective_sweep_duration_limit_s(profile, fingerprint) == sweep_s

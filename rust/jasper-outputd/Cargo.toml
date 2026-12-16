@@ -9,17 +9,17 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-jasper-alsa = { path = "../jasper-alsa" }
+jasper-pcm = { path = "../jasper-pcm", features = ["alsa"] }
 jasper-daemon = { path = "../jasper-daemon" }
 jasper-tts-protocol = { path = "../jasper-tts-protocol" }
 jasper-env = { path = "../jasper-env" }
-jasper-resampler = { path = "../jasper-resampler" }
 jasper-ring = { path = "../jasper-ring" }
 alsa.workspace = true
 
 anyhow = "1"
 
 libc = "0.2"
+log = "0.4"
 
 signal-hook = "0.4"
 

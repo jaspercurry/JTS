@@ -5,7 +5,7 @@
 """Sound state and the profile/settings apply engine behind the /sound/ pages.
 
 :mod:`jasper.web.sound_setup` owns the HTTP surface; this module owns the
-``/state`` payload and the apply, settings, audition and live-draft paths that
+``/state`` payload and the apply, settings and live-draft paths that
 serialize behind one write lock.
 """
 
@@ -47,7 +47,6 @@ from jasper.sound.settings import (
     output_trim_db as _output_trim,  # aliased so local `output_trim_db` vars don't shadow it
     save_sound_settings,
 )
-from jasper.audio_resources.volume_owner import volume_owner
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +74,7 @@ _SOUND_SETTINGS_FIELDS = frozenset({
 
 
 def _camilla():
-    from jasper.audio_control.camilla import primary_controller
+    from jasper.camilla.client import primary_controller
 
     return primary_controller()
 
@@ -91,7 +90,7 @@ def _state_payload(
     ),
     eq_block: Any = _EQ_CARRIER_NOT_PROBED,
 ) -> dict[str, Any]:
-    from jasper.dsp_control.dsp_apply import dsp_write_epoch_from_state, last_dsp_apply_state
+    from jasper.camilla.apply import dsp_write_epoch_from_state, last_dsp_apply_state
 
     if last_dsp_apply_snapshot is _LAST_DSP_APPLY_SNAPSHOT_UNSET:
         last_dsp_apply = last_dsp_apply_state()
@@ -343,7 +342,7 @@ async def _apply_settings(
             apply_state, out_path, _ = apply_result
             last_dsp_apply_snapshot = apply_state.to_dict()
         else:
-            from jasper.dsp_control.dsp_apply import last_dsp_apply_state
+            from jasper.camilla.apply import last_dsp_apply_state
 
             last_dsp_apply_snapshot = last_dsp_apply_state()
 
@@ -379,80 +378,13 @@ async def _reconcile_volume_curve_after_settings(
     (idle/AirPlay/USB), so changing the floor cannot unguard a
     Spotify/Bluetooth push-mode handoff. ``False`` when it stood down for a
     DSP writer or, before a louder write, a measurement; the floor then lands
-    on jasper-voice's next reconcile tick where that daemon runs, and otherwise
-    at the next volume change or the next save that changes the floor
-    (ADR-0368).
+    on jasper-mux's next reconcile tick (ADR-0368, ADR-0455).
     """
-    from jasper.playback_state import librespot_state
-    from jasper.audio_control.renderer import RendererClient
-    from jasper.audio_control.volume_coordinator import VolumeCoordinator
-    from jasper.service_state.volume_persistence import VolumePersistence
-    from jasper.service_state.volume_persistence import configured_path as volume_state_path
+    from jasper.volume.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a floor is saved
 
-    coord = VolumeCoordinator(
-        camilla=camilla_factory(),
-        persistence=VolumePersistence(volume_state_path()),
-        backend=RendererClient(
-            librespot_state_path=librespot_state.configured_path(),
-        ),
-        volume_owner=volume_owner(),
-    )
-    coord.load_persisted_level()
+    coord = load_one_shot_coordinator(camilla_factory())
     await coord.maybe_reconcile_camilla()
     return not coord.reconcile_deferred
-
-
-async def _audition_profile(
-    profile: SoundProfile,
-    *,
-    audition_mode: str = "draft",
-    profile_path: str | Path,
-    library_path: str | Path | None = None,
-    config_dir: str | Path,
-    camilla_factory: Callable[[], Any] = _camilla,
-) -> dict[str, Any]:
-    settings = load_sound_settings()
-    output_trim_db = _output_trim(profile, settings)
-    apply_state, out_path, loaded = await _load_profile_config(
-        profile,
-        profile_path=profile_path,
-        config_dir=config_dir,
-        camilla_factory=camilla_factory,
-        source="sound_audition",
-        persist_profile=False,
-        audition=True,
-        output_trim_db=output_trim_db,
-    )
-    log_event(
-        logger,
-        "sound.audition",
-        mode=audition_mode,
-        enabled=str(loaded.enabled),
-        curve=loaded.curve_id,
-        bands=len(loaded.parametric_bands),
-        output_trim=f"{output_trim_db:.1f}",
-        room_peqs=apply_state.room_peq_count or 0,
-        config=out_path,
-        op_id=apply_state.op_id,
-    )
-    saved = load_profile(profile_path)
-    payload = _state_payload(
-        saved,
-        library_path=library_path,
-        include_library=library_path is not None,
-    )
-    payload.update(
-        {
-            "audition_profile": loaded.to_dict(),
-            "audition_mode": audition_mode,
-            "output_trim_db": output_trim_db,
-            "active_config_path": str(out_path),
-            "preserved_room_peqs": apply_state.room_peq_count or 0,
-            "last_dsp_apply": apply_state.to_dict(),
-            "dsp_write_epoch": apply_state.op_id,
-        }
-    )
-    return payload
 
 
 async def _live_draft_profile(
@@ -474,8 +406,8 @@ async def _live_draft_profile(
     nothing else from this response (`runLiveDraft` in
     `deploy/assets/sound-profile/js/main.js`).
     """
-    from jasper.dsp_control.dsp_apply import dsp_write_epoch, dsp_writer_lock
-    from jasper.dsp_control.fanin_coupling import capture_kwargs_for_coupling
+    from jasper.camilla.apply import dsp_write_epoch, dsp_writer_lock
+    from jasper.route.ring_wire import capture_kwargs_for_coupling
     from jasper.sound.graph_carrier import carrier_for_loaded_config
     from jasper.sound.live_edit import does_live_edits, plan_live_edit_for
 
@@ -492,7 +424,7 @@ async def _live_draft_profile(
     # match_loudness does move the trim, at one swap; the property this buys
     # is only "not draft-derived". Safe because the trim is comfort accounting,
     # not a clip guard — `devices.volume_limit` stays the hard ceiling regardless
-    # (`jasper.audio_routes.camilla_stereo_prefix`). The cost is that match-loudness stops
+    # (`jasper.camilla.stereo_prefix`). The cost is that match-loudness stops
     # tracking the draft until save.
     output_trim_db = _output_trim(load_profile(profile_path), settings)
     sound_filter_count = len(build_sound_filters(profile))
@@ -581,7 +513,6 @@ async def _load_profile_config(
     camilla_factory: Callable[[], Any],
     source: str,
     persist_profile: bool,
-    audition: bool = False,
     output_trim_db: float = 0.0,
 ) -> tuple[Any, Path, SoundProfile]:
     from jasper.sound.runtime import load_profile_config
@@ -593,6 +524,5 @@ async def _load_profile_config(
         camilla_factory=camilla_factory,
         source=source,
         persist_profile=persist_profile,
-        audition=audition,
         output_trim_db=output_trim_db,
     )

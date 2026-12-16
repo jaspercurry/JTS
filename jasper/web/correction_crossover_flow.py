@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HTTPS active-crossover microphone measurement flow."""
+"""Active-crossover microphone measurement flow."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from typing import Any, Mapping
 
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.capture_status import SESSION_ENDED_STATUSES
+from jasper.active_speaker.crossover_v2.refusal_copy import FAILURE_SCOPE_DAEMON, REASON_GRAPH_RESTORE_FAILED
+from . import correction_capture, correction_runtime
 from .chrome import canonical_header, canonical_page
 
 logger = logging.getLogger(__name__)
@@ -20,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 def render_page(hostname: str, csrf_token: str = "") -> bytes:
     header = canonical_header(
-        "Active speaker",
+        "Measurement",
         back_href=f"http://{html.escape(hostname, quote=True)}/sound/speaker/",
         back_label="Speaker setup",
     )
@@ -28,8 +30,8 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
 {header}
 <main class="page correction-measurement" data-required-sr="48000">
   <section class="info-card info-card--accent">
-    <p class="eyebrow">Speaker layer</p>
-    <h2 class="section__title">Calibrate the active crossover</h2>
+    <p class="eyebrow" data-active-only hidden>Speaker layer</p>
+    <h2 class="section__title" data-active-only hidden>Calibrate the active crossover</h2>
     <p id="crossover-verdict" class="form-hint">Checking the speaker…</p>
     <span id="crossover-applied" class="badge badge--idle" hidden></span>
     <div class="crossover-card__footer">
@@ -39,13 +41,13 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
     </div>
   </section>
 
-  <section class="info-card" aria-label="Crossover calibration progress">
+  <section class="info-card" aria-label="Crossover calibration progress" data-active-only hidden>
     <ol id="crossover-steps" class="wizard-steps"></ol>
     <div id="crossover-nudges" aria-live="polite"></div>
   </section>
 
-  <section class="info-card" aria-live="polite">
-    <dl class="deflist"><dt>Round</dt><dd id="crossover-round-lines"></dd></dl>
+  <section id="crossover-run" class="info-card" aria-live="polite">
+    <dl class="deflist" data-active-only hidden><dt>Round</dt><dd id="crossover-round-lines"></dd></dl>
     <div id="crossover-round-choice" hidden>
       <details><summary>Measurement options</summary><div class="field"><label for="crossover-round-select">Measurement plan</label><select id="crossover-round-select"></select></div></details>
       <div id="crossover-round-summary"></div>
@@ -85,10 +87,10 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
 </main>
 <script type="module" src="/assets/correction/js/crossover/main.js"></script>
 """
+    # The page script shows the `data-active-only` parts once the envelope
+    # says the speaker has an active crossover.
     return canonical_page(
-        # User-facing browser-tab title only (#1670 rename) — the route,
-        # slug, and every internal identifier stay "crossover".
-        "Active speaker",
+        "Measurement",
         body,
         csrf_token=csrf_token,
         page_css_href="/assets/correction/crossover.css",
@@ -102,6 +104,9 @@ def handle_status(
 
     payload = backend.status_payload()
     payload["capture"] = dict(capture) if capture else None
+    if correction_runtime.graph_restore_failed and correction_capture.live_run_id() is None:
+        payload["crossover_v2"] = {**(payload.get("crossover_v2") or {}),
+                                   "failure": {"code": REASON_GRAPH_RESTORE_FAILED, "scope": FAILURE_SCOPE_DAEMON}}
     return payload, HTTPStatus.OK
 
 

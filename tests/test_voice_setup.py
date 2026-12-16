@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Voice configuration, credential persistence, and setup form behavior."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -25,8 +24,9 @@ from jasper.control import service_restart
 from jasper.platform import atomic_io, env_file
 from jasper.voice import catalog
 from jasper.voice import model_discovery
-from jasper.web import _common, voice_cost_page, voice_costs, voice_setup
-from jasper.web._common import RESTART_CLAUSE, RestartOutcome
+from jasper.web import _common, voice_cost_page, voice_costs, voice_settings, voice_setup
+from jasper.control.service_restart import RestartOutcome
+from jasper.web._common import RESTART_CLAUSE
 
 
 # ---------- Save logic -----------------------------------------------------
@@ -59,11 +59,7 @@ def test_saving_one_provider_keeps_other_provider_settings(provider):
 
 
 def test_catalog_defaults_are_listed_with_their_validation_status():
-    """The wizard defaults should be conscious, audited catalog entries.
-
-    The catalog is still not an allow-list, but the built-in defaults
-    should not drift into an unlabelled or fallback-only state.
-    """
+    """The wizard defaults should be conscious, audited catalog entries."""
     for provider in catalog.PROVIDERS:
         defaults = _form_for(provider.id)
         model_default = defaults[f"{provider.id}_model"]
@@ -71,7 +67,7 @@ def test_catalog_defaults_are_listed_with_their_validation_status():
         model = next((m for m in provider.models if m.default), None)
         assert model is not None, f"{provider.id} model default missing"
         assert model.id == model_default
-        assert model.status is (catalog.ModelStatus.EXPERIMENTAL if provider.id == "openai_live" else catalog.ModelStatus.TESTED)
+        assert model.status is catalog.ModelStatus.TESTED
         voice = next((v for v in provider.voices if v.default), None)
         assert voice is not None, f"{provider.id} voice default missing"
         assert voice.id == voice_default
@@ -174,9 +170,7 @@ def test_apply_save_rejects_unknown_provider():
 
 def test_apply_save_strips_leading_trailing_whitespace_from_pasted_key():
     """Trailing-newline pastes are the most common way for a key to
-    arrive looking bad. We strip them silently — the alternative is
-    bouncing the user back to re-paste, which is annoying for what is
-    fundamentally a copy-paste artifact."""
+    arrive looking bad."""
     new, err = voice_setup._apply_save(
         _form_for(active="openai", openai_key="  sk-good\n"), {},
     )
@@ -261,7 +255,7 @@ def test_apply_clear_unknown_provider_errors():
 def _usage_db_with_cost(
     tmp_path: Path, cost_usd: float, *, name: str = "usage.db",
 ) -> Path:
-    from jasper.service_state.usage import UsageStore
+    from jasper.voice.usage import UsageStore
 
     db = tmp_path / name
     UsageStore(str(db))
@@ -312,8 +306,7 @@ def test_costs_renders_spend_cap_status_and_save_form(tmp_path: Path):
 def test_read_spend_cap_status_tuning_only_ledger_shows_dollars(tmp_path: Path):
     """Tuning-only box (usage.db absent, usage-tuning.db present): the card
     must render the real household dollars — the daemon's cap counts that
-    spend, so 'no usage yet' would disagree with a cap that can block. And
-    'Turns today' stays VOICE-only, so it reads 0 here."""
+    spend, so 'no usage yet' would disagree with a cap that can block."""
     usage_db = tmp_path / "usage.db"  # never created
     _usage_db_with_cost(tmp_path, 0.40, name="usage-tuning.db")
     status = voice_costs.read_spend_cap_status({
@@ -449,14 +442,6 @@ def _start_server(
 
 
 def _post(url: str, form: dict[str, str]) -> tuple[int, str, str]:
-    """POST a urlencoded form. Don't follow redirects — the wizard's
-    303-on-success now carries the flash text in a cookie (was `?msg=`
-    on the redirect URL before T1.1) so the Location header itself is
-    clean; assertions on this helper's return now treat `location` as
-    just the redirect target. Returns (status, location_header, body).
-
-    Mints the CSRF cookie via a GET to the wizard root first so the
-    POST passes guard_mutating_request."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 
@@ -571,8 +556,7 @@ def test_e2e_a_saver_describes_the_restart_it_actually_got(
 ):
     """The privileged restart's real verdict has to reach the household, and
     every saver on the page has to describe the same verdict the same way —
-    otherwise /voice tells two stories about one daemon. The config IS saved
-    either way, so the answer stays a 303."""
+    otherwise /voice tells two stories about one daemon."""
     monkeypatch.setattr(
         voice_setup, "restart_voice_daemon", lambda: RestartResult(outcome),
     )
@@ -747,11 +731,7 @@ def test_e2e_save_and_test_runs_one_bounded_loudness_seed(
 def test_redact_provider_error_scrubs_a_key_with_no_recognised_prefix(
     monkeypatch,
 ):
-    """A pasted key the pattern rules cannot see must not reach the flash.
-
-    `api_key_token_is_valid` accepts any `[A-Za-z0-9_.~-]+`, so the literal
-    the wizard just wrote is the only thing that can remove it.
-    """
+    """A pasted key the pattern rules cannot see must not reach the flash."""
     for key_env in voice_setup._SECRET_KEY_ENVS:
         monkeypatch.delenv(key_env, raising=False)
     key = "myk3y_abcdefgh"
@@ -941,6 +921,17 @@ def test_e2e_clear_credentials_removes_provider_keys(
         server.server_close()
 
 
+def test_cleared_key_left_in_process_env_is_not_shown(monkeypatch):
+    # jasper-web loads voice_keys.env via EnvironmentFile=, so after a clear
+    # os.environ still holds the old key until the unit restarts.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-stale-12345abc")
+    openai = catalog.provider_by_id("openai")
+
+    settings = voice_settings.provider_settings(openai, {}, None)
+
+    assert settings.masked_key == ""
+
+
 # ---------- Pricing editor (/pricing) --------------------------------------
 @pytest.mark.parametrize("provider", catalog.PROVIDERS, ids=lambda p: p.id)
 def test_costs_renders_only_selected_provider_pricing_buckets(provider):
@@ -1013,7 +1004,7 @@ def test_apply_pricing_save_rejects_nonnumeric_and_negative():
 def test_pricing_round_trip_through_overrides_loader(tmp_path: Path):
     """A saved override file is read back by load_pricing_overrides and
     applied by pricing_for_model (the full daemon-facing contract)."""
-    from jasper.service_state import usage
+    from jasper.voice import usage
     openai = catalog.provider_by_id("openai")
     out = voice_setup.apply_pricing_save(
         {"provider": "openai",
@@ -1091,7 +1082,7 @@ def test_pricing_import_rejects_garbage_and_empty():
 
 
 def test_pricing_import_round_trips_to_pricing_for_model(tmp_path: Path):
-    from jasper.service_state import usage
+    from jasper.voice import usage
     models, _as_of, err = voice_setup.apply_pricing_paste(
         '{"models": {"gpt-realtime-2": {"text_output_per_million_usd": 33}}}'
     )
@@ -1108,7 +1099,7 @@ def test_pricing_import_round_trips_to_pricing_for_model(tmp_path: Path):
 def test_catalog_entries_carry_pricing_metadata():
     """Per-provider pricing knowledge lives on the catalog entry (single
     source), not in voice_setup maps. Buckets must be real Pricing fields."""
-    from jasper.service_state.usage import _OVERRIDABLE_FIELDS
+    from jasper.voice.usage import _OVERRIDABLE_FIELDS
     for p in catalog.PROVIDERS:
         assert p.pricing_url, f"{p.id} missing pricing_url"
         assert p.pricing_buckets, f"{p.id} missing pricing_buckets"

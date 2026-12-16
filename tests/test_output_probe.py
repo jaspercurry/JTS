@@ -10,16 +10,17 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_hardware import dac, output_probe
-from jasper.audio_hardware.hat_eeprom import HatEeprom
+from jasper.audio_hardware import output_probe
+from jasper.output import dac
+from jasper.output.hat_eeprom import HatEeprom
 from jasper.audio_hardware.output_probe import (
     parse_aplay_listing,
     probe_aplay_listing,
     probe_system_cards,
 )
 import jasper.cli.output_hardware as output_hardware_cli
-from jasper.audio_routes.output_hardware import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
+from jasper.output.dac import APPLE_USB_C_DONGLE_ID
+from jasper.output.classify import (
     OutputHardwareState,
     classify_output_cards,
 )
@@ -34,7 +35,7 @@ hw:CARD=DAC8XStudio,DEV=0
 """)
 
     assert [card.card_id for card in cards] == ["A", "DAC8XStudio"]
-    assert cards[0].device_id == APPLE_USB_C_DONGLE_DEVICE_ID
+    assert cards[0].device_id == APPLE_USB_C_DONGLE_ID
     assert cards[1].device_id == dac.HIFIBERRY_DAC8X_STUDIO_ID
 
 
@@ -166,12 +167,7 @@ def test_hat_eeprom_routes_the_shared_studio_name_into_the_record(
     monkeypatch,
     capsys,
 ) -> None:
-    """`python -m jasper.cli.output_hardware --write` is the record's one writer.
-
-    Both card-discovery paths must consult the same EEPROM, and the record has
-    to carry the evidence it routed on — `/state` and doctor read only what
-    this publishes (#2258).
-    """
+    """`python -m jasper.cli.output_hardware --write` is the record's one writer."""
     state_file = tmp_path / "output_hardware.json"
     monkeypatch.setenv("JASPER_OUTPUT_HARDWARE_STATE_PATH", str(state_file))
     monkeypatch.setattr(output_probe, "read_hat_eeprom", lambda: _STUDIO_HAT)

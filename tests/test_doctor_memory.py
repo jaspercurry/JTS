@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor memory domain.
-
-These checks verify that the configs installed by
-deploy/lib/install/memory-resilience.sh are actually applied at runtime. Every
-check reads a kernel interface (/proc, /sys, /sys/fs/cgroup), so those are
-mocked; each must skip gracefully on a dev host where the paths do not exist.
-"""
+"""Unit tests for the jasper-doctor memory domain."""
 from __future__ import annotations
 
 import io
@@ -35,39 +29,6 @@ def _mock_meminfo(values: dict[str, int]):
     m.__enter__.return_value = io.StringIO("".join(lines))
     m.__exit__.return_value = None
     return m
-
-
-# ------------------------------------------------------------------ check_ram
-
-
-@pytest.mark.parametrize(
-    "profile, status, reason",
-    [
-        ("full", "warn", doctor_memory.REASON_RAM_UNDERSIZED),
-        # Streambox is the deliberately-light tier a Zero 2 W resolves to, so
-        # the board-size warn is a false positive there; live pressure stays
-        # covered SKU-agnostically by check_memory_headroom.
-        ("streambox", "ok", doctor_memory.REASON_RAM_STREAMBOX_TIER),
-        # A marker-read glitch must not silently suppress the warn on a real
-        # full speaker: install_profile_is_streambox fails toward False.
-        (OSError("marker unreadable"), "warn", doctor_memory.REASON_RAM_UNDERSIZED),
-    ],
-    ids=["full", "streambox", "profile-unreadable"],
-)
-def test_check_ram_warns_only_for_an_undersized_full_install(profile, status, reason):
-    kwargs = (
-        {"side_effect": profile}
-        if isinstance(profile, Exception)
-        else {"return_value": profile}
-    )
-    with patch(
-        "builtins.open",
-        return_value=_mock_meminfo({"MemTotal": 426076}),  # ~416 MB
-    ), patch("jasper.cli.doctor._shared.read_install_profile", **kwargs):
-        r = doctor_memory.check_ram()
-
-    assert r.status == status
-    assert r.reason == reason
 
 
 # ------------------------------------------------------- check_memory_headroom
@@ -103,112 +64,18 @@ def test_memory_headroom_thresholds_scale_with_total_ram(
         assert doctor_memory.check_memory_headroom().status == status
 
 
-# ------------------------------------------------------- check_zram_size_ratio
-
-
-def _zram_mocks(
-    zram_bytes: int, *, rpi_swap_installed: bool = True, drop_in_installed: bool = False,
-):
-    def fake_read(self):
-        if str(self) == "/sys/block/zram0/disksize":
-            return str(zram_bytes)
-        raise FileNotFoundError(str(self))
-
-    def fake_exists(self):
-        path = str(self)
-        if path == "/etc/rpi/swap.conf":
-            return rpi_swap_installed
-        if path == "/etc/rpi/swap.conf.d/50-jts.conf":
-            return drop_in_installed
-        return False
-
-    return fake_read, fake_exists
-
-
-@pytest.mark.parametrize(
-    "check_fn, reason",
-    [
-        (doctor_memory.check_ram, doctor_memory.REASON_RAM_UNREADABLE),
-        (
-            doctor_memory.check_memory_headroom,
-            doctor_memory.REASON_MEMORY_HEADROOM_UNREADABLE,
-        ),
-        (
-            doctor_memory.check_zram_size_ratio,
-            doctor_memory.REASON_ZRAM_RATIO_UNREADABLE,
-        ),
-    ],
-    ids=["check_ram", "check_memory_headroom", "check_zram_size_ratio"],
-)
-def test_meminfo_read_failure_is_skipped_not_warned(check_fn, reason):
+def test_meminfo_read_failure_is_skipped_not_warned():
     """``/proc/meminfo`` unreadable is the doctor's own evidence channel
-    failing, not a finding about the subject — every check that depends on
-    it reports `skipped`, never `warn` (ADR-0233 rule 3).
-
-    One shared setup serves all three rows: neither check_ram nor
-    check_memory_headroom touches Path.read_text, and check_zram_size_ratio
-    needs zram0 sized (via the read_text fake) to reach its own MemTotal
-    branch rather than the "unsized" one."""
-    fake_read, _ = _zram_mocks(1014767616)
-    with patch("builtins.open", side_effect=OSError("permission denied")), patch(
-        "pathlib.Path.read_text", fake_read
-    ):
-        r = check_fn()
+    failing, not a finding about the subject (ADR-0233 rule 3)."""
+    with patch("builtins.open", side_effect=OSError("permission denied")):
+        r = doctor_memory.check_memory_headroom()
     assert r.status == "skipped"
-    assert r.reason == reason
-
-
-@pytest.mark.parametrize(
-    "zram_bytes, rpi_swap_installed, drop_in_installed, status, reason",
-    [
-        # rpi-swap installed, JTS drop-in present: one reboot from correct.
-        (1014767616, True, True, "ok", doctor_memory.REASON_ZRAM_OVERSIZED),
-        # rpi-swap installed, drop-in never installed: a real gap.
-        (1014767616, True, False, "warn", doctor_memory.REASON_ZRAM_OVERSIZED),
-        # Without rpi-swap the drop-in is inert — a different package
-        # manages the device, so this box has nothing to apply.
-        (1014767616, False, False, "ok", doctor_memory.REASON_ZRAM_MANAGED_ELSEWHERE),
-        (520 * 1024 * 1024, True, False, "ok", ""),
-    ],
-    ids=["over-60pct-drop-in-present", "over-60pct-no-drop-in", "no-rpi-swap", "at-50pct"],
-)
-def test_check_zram_size_ratio_verdicts(
-    zram_bytes, rpi_swap_installed, drop_in_installed, status, reason,
-):
-    fake_read, fake_exists = _zram_mocks(
-        zram_bytes,
-        rpi_swap_installed=rpi_swap_installed,
-        drop_in_installed=drop_in_installed,
-    )
-    with patch("pathlib.Path.read_text", fake_read), patch(
-        "pathlib.Path.exists", fake_exists
-    ), patch(
-        "builtins.open", return_value=_mock_meminfo({"MemTotal": 1014768})
-    ):
-        r = doctor_memory.check_zram_size_ratio()
-        assert r.status == status
-        assert r.reason == reason
-
-
-def test_check_zram_size_ratio_skips_without_a_zram_device():
-    """Dev host / older RPi OS — no /sys/block/zram0."""
-    with patch("pathlib.Path.read_text", side_effect=FileNotFoundError):
-        r = doctor_memory.check_zram_size_ratio()
-        assert r.status == "skipped"
-        assert r.reason == doctor_memory.REASON_ZRAM_ABSENT
+    assert r.reason == doctor_memory.REASON_MEMORY_HEADROOM_UNREADABLE
 
 
 def test_memory_module_run_reads_meminfo_fields_twice(monkeypatch):
     """ADR-0233 rule 1/4: MemTotal is a boot constant, so evidence.mem_total_kb()
-    memoizes ONE read for check_ram, check_memory_headroom, and
-    check_zram_size_ratio. MemAvailable moves second to second, so
-    check_memory_headroom samples it LIVE, inside its own "memory-sample"
-    exclusive lane, never through the memo — a memoized value read by the
-    unlaned check_ram could already be stale (e.g. depressed by
-    voice.check_provider_importable's import child, sharing that lane) by
-    the time check_memory_headroom's turn comes. A full run of the memory
-    module's checks must therefore call memory_policy.meminfo_fields
-    exactly twice."""
+    memoizes ONE read; MemAvailable is sampled live."""
     real_meminfo_fields = memory_policy.meminfo_fields
     calls: list[tuple[str, ...]] = []
 
@@ -228,37 +95,6 @@ def test_memory_module_run_reads_meminfo_fields_twice(monkeypatch):
 
 
 # ------------------------------------------------------ audio-slice protection
-
-
-@pytest.mark.parametrize(
-    "controllers, cgroup_present, status, reason",
-    [
-        ("cpu io memory pids\n", True, "ok", ""),
-        # Without the memory controller the slices' MemorySwapMax=0 is a no-op,
-        # so the audio protection is simply gone: fail, not warn.
-        ("cpu io pids\n", True, "fail", doctor_memory.REASON_CGROUP_MEMORY_DISABLED),
-        (None, False, "skipped", doctor_memory.REASON_CGROUP_NOT_LINUX),
-        # cgroup.controllers is present but this process's own read of it
-        # raised — the doctor's evidence channel failed, so nothing about the
-        # controller was observed: `skipped`, not `warn` (ADR-0233 rule 3).
-        (OSError("denied"), True, "skipped", doctor_memory.REASON_CGROUP_UNREADABLE),
-    ],
-    ids=["enabled", "disabled", "dev-host", "unreadable"],
-)
-def test_check_cgroup_memory_enabled_verdicts(
-    monkeypatch, controllers, cgroup_present, status, reason
-):
-    monkeypatch.setattr(Path, "exists", lambda self: cgroup_present)
-    if isinstance(controllers, Exception):
-        def raise_it(self, **kw):
-            raise controllers
-        monkeypatch.setattr(Path, "read_text", raise_it)
-    elif controllers is not None:
-        monkeypatch.setattr(Path, "read_text", lambda self, **kw: controllers)
-
-    r = doctor_memory.check_cgroup_memory_enabled()
-    assert r.status == status
-    assert r.reason == reason
 
 
 def test_audio_path_units_cover_every_protected_slice_unit():
@@ -353,7 +189,7 @@ def _fake_statvfs(*, total_bytes: int, free_bytes: int, frsize: int = 4096):
 
 
 # ------------------------------ memory_policy.disk_usage (the shared reader
-# every disk consumer — this check, /state.resilience.disk, and the sampler —
+# every disk consumer — this check, /state.doctor_memory.disk, and the sampler —
 # reads through, so they share the fixture above)
 
 
@@ -441,210 +277,6 @@ def test_check_disk_space_skips_a_zero_sized_filesystem():
         assert r.reason == doctor_memory.REASON_DISK_ZERO_SIZED
 
 
-# ------------------------------------------- _bounded_dir_size + storage checks
-
-
-def test_bounded_dir_size_sums_files(tmp_path):
-    (tmp_path / "a.bin").write_bytes(b"x" * 100)
-    sub = tmp_path / "sub"
-    sub.mkdir()
-    (sub / "b.bin").write_bytes(b"y" * 250)
-
-    assert doctor_memory._bounded_dir_size(tmp_path) == (350, False)
-
-
-def test_bounded_dir_size_missing_dir_is_zero(tmp_path):
-    assert doctor_memory._bounded_dir_size(tmp_path / "nope") == (0, False)
-
-
-def test_bounded_dir_size_caps_entries(tmp_path, monkeypatch):
-    """The entry cap stops a runaway walk on a 1 GB Pi and flags truncation;
-    the returned total is then a floor, not the real size."""
-    for i in range(10):
-        (tmp_path / f"f{i}.bin").write_bytes(b"z" * 10)
-    monkeypatch.setattr(doctor_memory, "_STORAGE_WALK_MAX_ENTRIES", 3)
-
-    total, truncated = doctor_memory._bounded_dir_size(tmp_path)
-
-    assert truncated is True
-    assert total < 100
-
-
-def test_bounded_dir_size_caps_depth(tmp_path, monkeypatch):
-    deep = tmp_path
-    for i in range(5):
-        deep = deep / f"d{i}"
-        deep.mkdir()
-    (deep / "buried.bin").write_bytes(b"q" * 999)
-    (tmp_path / "top.bin").write_bytes(b"a" * 5)
-    monkeypatch.setattr(doctor_memory, "_STORAGE_WALK_MAX_DEPTH", 2)
-
-    total, truncated = doctor_memory._bounded_dir_size(tmp_path)
-
-    assert truncated is True
-    assert total == 5  # only the surface file; the buried one is past the cap
-
-
-@pytest.mark.parametrize(
-    # Below/above the fixed default threshold (128 MiB audio cap + 300 MiB
-    # allowance); truncate keeps the large case sparse.
-    "size, status",
-    [(1024, "ok"), (500 * 1024 * 1024, "warn")],
-    ids=["wake-ok", "wake-warn"],
-)
-def test_storage_checks_warn_over_their_threshold(monkeypatch, tmp_path, size, status):
-    d = tmp_path / "store"
-    d.mkdir()
-    with open(d / "clip.wav", "wb") as f:
-        f.truncate(size)
-    monkeypatch.setenv("JASPER_WAKE_EVENTS_DIR", str(d))
-
-    r = doctor_memory.check_wake_events_storage()
-
-    assert r.status == status
-    if status == "warn":
-        assert r.reason == doctor_memory.REASON_STORAGE_OVER_THRESHOLD
-
-
-def test_wake_events_storage_absent_dir_is_skipped(monkeypatch, tmp_path):
-    monkeypatch.setenv("JASPER_WAKE_EVENTS_DIR", str(tmp_path / "never"))
-
-    r = doctor_memory.check_wake_events_storage()
-    assert r.status == "skipped"
-    assert r.reason == doctor_memory.REASON_STORAGE_ABSENT
-
-
-def test_wake_events_warn_threshold_scales_with_the_configured_cap(
-    monkeypatch, tmp_path
-):
-    """A Pi that deliberately raises the audio cap must not warn forever: the
-    threshold scales to that cap, not to the 128 MiB default."""
-    wake = tmp_path / "wake-events"
-    wake.mkdir()
-    with open(wake / "clip.wav", "wb") as f:
-        # Above a 128 MiB-scaled default, below a 1 GiB-scaled one.
-        f.truncate(600 * 1024 * 1024)
-    monkeypatch.setenv("JASPER_WAKE_EVENTS_DIR", str(wake))
-    monkeypatch.setenv("JASPER_WAKE_EVENTS_MAX_AUDIO_BYTES", str(1024**3))
-
-    assert doctor_memory.check_wake_events_storage().status == "ok"
-
-
-@pytest.mark.parametrize(
-    "value", [None, "notint", "-1"], ids=["unset", "junk", "negative"]
-)
-def test_storage_warn_bytes_falls_back_on_an_unusable_value(monkeypatch, value):
-    knob = "X_STORAGE_KNOB_"
-    monkeypatch.delenv(knob, raising=False)
-    if value is not None:
-        monkeypatch.setenv(knob, value)
-
-    assert doctor_memory._storage_warn_bytes(knob, 4242) == 4242
-
-
-# ---------------------------------------------- check_journald_persistence
-
-
-@pytest.mark.parametrize(
-    "raw, expected",
-    [
-        ("500M", 500 * 1024**2),
-        ("1G", 1024**3),
-        ("2048K", 2048 * 1024),
-        ("200000000", 200000000),  # a bare number is bytes
-        (None, None),
-        ("", None),
-        ("   ", None),
-        ("notasize", None),
-        ("-5M", None),
-        ("M", None),
-    ],
-    ids=["mib", "gib", "kib", "bare", "none", "empty", "blank", "junk", "negative",
-         "suffix-only"],
-)
-def test_parse_journald_size(raw, expected):
-    assert doctor_memory._parse_journald_size(raw) == expected
-
-
-def test_journald_setting_last_wins_across_merged_config():
-    merged = (
-        "# base\n"
-        "[Journal]\n"
-        "Storage=volatile\n"
-        "SystemMaxUse=200M\n"
-        "; a later drop-in\n"
-        "Storage=persistent\n"
-        "SystemMaxUse=500M\n"
-    )
-
-    assert doctor_memory._journald_setting_last_wins(merged, "Storage") == "persistent"
-    assert doctor_memory._journald_setting_last_wins(merged, "SystemMaxUse") == "500M"
-    assert doctor_memory._journald_setting_last_wins(merged, "Absent") is None
-
-
-def _journald(monkeypatch, *, booted=True, storage="persistent", eff_cap="500M",
-              installed_cap="500M", usage="usage 214.0M"):
-    monkeypatch.setattr(doctor_memory, "_systemd_booted", lambda: booted)
-    monkeypatch.setattr(
-        doctor_memory, "_journald_effective_config", lambda: (storage, eff_cap)
-    )
-    monkeypatch.setattr(
-        doctor_memory, "_journald_installed_cap_raw", lambda: installed_cap
-    )
-    monkeypatch.setattr(doctor_memory, "_journald_disk_usage", lambda: usage)
-
-
-@pytest.mark.parametrize(
-    "kwargs, status, reason",
-    [
-        ({}, "ok", ""),  # persistent, cap matches, usage surfaced
-        ({"booted": False}, "skipped", doctor_memory.REASON_JOURNALD_NOT_BOOTED),
-        (
-            {"storage": "volatile"}, "warn",
-            doctor_memory.REASON_JOURNALD_NOT_PERSISTENT,
-        ),
-        (
-            {"storage": "volatile", "installed_cap": None}, "warn",
-            doctor_memory.REASON_JOURNALD_NOT_PERSISTENT,
-        ),
-        # A later drop-in shrank the effective cap under the installed one.
-        (
-            {"eff_cap": "200M"}, "warn",
-            doctor_memory.REASON_JOURNALD_CAP_REGRESSED,
-        ),
-        # Effective larger than installed is never a regression.
-        ({"eff_cap": "1G"}, "ok", ""),
-        # systemd-analyze unavailable: the installed drop-in alone is enough.
-        ({"storage": None, "eff_cap": None}, "ok", ""),
-        (
-            {"storage": None, "eff_cap": None, "installed_cap": None}, "warn",
-            doctor_memory.REASON_JOURNALD_CONFIG_UNREADABLE,
-        ),
-    ],
-    ids=["healthy", "not-booted", "volatile", "volatile-no-dropin", "cap-regressed",
-         "cap-raised", "config-unreadable", "no-dropin-no-config"],
-)
-def test_check_journald_persistence_verdicts(monkeypatch, kwargs, status, reason):
-    _journald(monkeypatch, **kwargs)
-
-    r = doctor_memory.check_journald_persistence()
-
-    assert r.status == status
-    if reason:
-        assert r.reason == reason
-
-
-def test_check_journald_persistence_is_registered_once_in_the_memory_module():
-    matches = [
-        c
-        for c in doctor.registered_checks()
-        if c.func.__name__ == "check_journald_persistence"
-    ]
-
-    assert len(matches) == 1
-    assert matches[0].module == "memory"
-
-
 # ------------------------------------------------------ check_memory_pressure
 
 
@@ -679,6 +311,70 @@ def test_check_memory_pressure_verdicts_on_the_live_average(
     assert (result.status, result.reason) == (status, reason)
 
 
-def test_check_memory_pressure_is_registered():
+def test_memory_checks_are_registered():
     names = {check.func.__name__ for check in doctor.registered_checks()}
-    assert "check_memory_pressure" in names
+    assert {"check_memory_pressure", "check_supply_voltage"} <= names
+
+
+# ------------------------------------------------------- check_supply_voltage
+
+
+@pytest.mark.parametrize(
+    "current, status, reason",
+    [
+        # No jasper-control /system/snapshot reachable: n/a, not a failure.
+        (None, "skipped", doctor_memory.REASON_SNAPSHOT_UNAVAILABLE),
+        # Bits absent/wrong-typed from a stale or malformed snapshot: n/a.
+        (
+            {"throttled_now": None, "throttled_history": None}, "skipped",
+            doctor_memory.REASON_THROTTLED_BITS_UNREPORTED,
+        ),
+        # Clean box: neither bit set. Both fields are already the shifted
+        # nibbles jasper.control.system_metrics._read_throttled() publishes
+        # (raw & 0xF, (raw >> 16) & 0xF) -- never a raw 0x50005-style value.
+        ({"throttled_now": 0x0, "throttled_history": 0x0}, "ok", ""),
+        # Bit 0 of throttled_now: under-voltage right now outranks history.
+        (
+            {"throttled_now": 0x5, "throttled_history": 0x5},
+            "fail",
+            doctor_memory.REASON_UNDERVOLTAGE_NOW,
+        ),
+        # Bit 0 of throttled_history only (raw bit 16): happened since boot,
+        # not now. The firmware latches it until the next reboot and there is
+        # nothing left to act on, so it reports rather than warns.
+        (
+            {"throttled_now": 0x0, "throttled_history": 0x1},
+            "ok",
+            doctor_memory.REASON_UNDERVOLTAGE_HISTORY,
+        ),
+        # Other throttled bits set (frequency cap, temp limit) but neither
+        # under-voltage bit: not this check's concern.
+        ({"throttled_now": 0x2, "throttled_history": 0x2}, "ok", ""),
+    ],
+)
+def test_check_supply_voltage_verdicts(monkeypatch, current, status, reason):
+    monkeypatch.setattr(_evidence.evidence, "system_metrics_current", lambda: current)
+
+    result = doctor_memory.check_supply_voltage()
+
+    assert result.status == status
+    if reason:
+        assert result.reason == reason
+
+
+def test_check_supply_voltage_reports_a_stale_sampler_distinctly(monkeypatch):
+    """A reachable but wedged sampler must not masquerade as
+    REASON_SNAPSHOT_UNAVAILABLE (ADR-0226) — that reason is for jasper-
+    control itself being unreachable."""
+    import jasper.platform.control_client as control
+
+    monkeypatch.setattr(_evidence.evidence, "system_metrics_current", lambda: None)
+    monkeypatch.setattr(
+        control, "get_system_snapshot",
+        lambda **kw: {"metrics": {"last_sample_at": 0}},
+    )
+
+    result = doctor_memory.check_supply_voltage()
+
+    assert result.status == "warn"
+    assert result.reason == doctor_memory.REASON_SUPPLY_VOLTAGE_SAMPLER_STALE

@@ -2,13 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract for the single owner of the openWakeWord import guard.
-
-Whether the stub actually keeps scikit-learn out of a real openWakeWord
-import is proved in tests/test_lazy_imports.py (which needs the package
-installed). These tests pin the parts that hold everywhere: the stub's
-shape, idempotence, and the loud failure when the guard arrives late.
-"""
 from __future__ import annotations
 
 import logging
@@ -18,15 +11,14 @@ from collections.abc import Iterator
 
 import pytest
 
-from jasper.service_state import openwakeword_guard
-from jasper.service_state.openwakeword_guard import ensure_openwakeword_import_safe
+from jasper.voice import openwakeword_guard
+from jasper.voice.openwakeword_guard import ensure_openwakeword_import_safe
 
 _VERIFIER = "openwakeword.custom_verifier_model"
 
 
 @pytest.fixture
 def clean_verifier_slot() -> Iterator[None]:
-    """Run with an empty sys.modules slot; restore whatever was there."""
     sentinel = object()
     previous = sys.modules.get(_VERIFIER, sentinel)
     sys.modules.pop(_VERIFIER, None)
@@ -68,12 +60,7 @@ def test_guard_is_idempotent_and_quiet(
 def test_guard_warns_when_openwakeword_was_already_imported(
     clean_verifier_slot: None, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A late guard cannot recover the saving, so it must not be silent.
-
-    This is the exact state the guard exists to prevent: something imported
-    openWakeWord first, so the real custom_verifier_model (and scikit-learn
-    behind it) is already resident.
-    """
+    """A late guard cannot recover the saving, so it must not be silent."""
     real = types.ModuleType(_VERIFIER)  # stands in for the *real* module
     sys.modules[_VERIFIER] = real
 

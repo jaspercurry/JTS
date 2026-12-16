@@ -30,10 +30,7 @@ CANONICAL_PARK_UNITS = [
 
 
 def _source_fragment_array(name: str) -> list[str]:
-    """Source the fragment under bash and return one of its arrays.
-
-    Tests the real array the consumer sees, not the source text — a typo
-    that broke the array definition would fail here."""
+    """Source the fragment under bash and return one of its arrays."""
     script = f'source "{FRAGMENT}"\nprintf "%s\\n" "${{{name}[@]}}"\n'
     proc = subprocess.run(
         ["bash", "-c", script],
