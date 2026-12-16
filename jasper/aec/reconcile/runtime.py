@@ -280,15 +280,27 @@ class Reconcile:
     def fault(self, disposition: str) -> None:
         # A present mic never parks on a chip fault: it is captured directly,
         # with no echo cancel, under the fault record (ADR-0450).
-        self.alignment(disposition)
-        self.log(f"event=aec_reconcile.chip_aec_fault disposition={disposition} mic={self.aec_mic}")
-        self.direct()
+        try:
+            self.alignment(disposition)
+            self.log(f"event=aec_reconcile.chip_aec_fault disposition={disposition} mic={self.aec_mic}")
+            self.direct()
+        except Exception:
+            # activate_chip stopped voice under the validating marker. Never end
+            # there; start voice only once its env names the mic, not the
+            # unfed bridge socket (non-negotiable 6, ADR-0340).
+            _unlink(self.absent_marker)
+            hears = self.values.get("JASPER_MIC_DEVICE") == self.aec_mic
+            if hears:
+                self.system("enable", "jasper-voice.service")
+                self.restart("jasper-voice.service", no_block=True)
+            self.log(f"event=aec_reconcile.direct_fallback_failed voice={'restarted' if hears else 'stopped'} mic={self.values.get('JASPER_MIC_DEVICE', '')}")
+            raise
 
     def direct(self) -> None:
         # No echo cancel: the alignment record already published says why (ADR-0450).
         self.log(f"event=aec_reconcile.direct_mic_selected reason=no_chip_aec mic={self.aec_mic}")
-        self.stop_aec()
         self.publish({"JASPER_MIC_DEVICE": self.aec_mic})
+        self.stop_aec()
         self.restart_voice()
 
     def activate_chip(self) -> None:
