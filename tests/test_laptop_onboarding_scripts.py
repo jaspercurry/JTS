@@ -25,6 +25,9 @@ LIB = ROOT / "scripts" / "_lib.sh"
 USE = ROOT / "scripts" / "use"
 ENV_LOCAL = ROOT / ".env.local"
 ISOLATED_SCRIPTS = (DEPLOY, ONBOARD, LIB, USE)
+# Catches a hung script, not a slow one: a stubbed deploy run takes ~1.5 s alone
+# and passed 10 s on a CI runner crowded by xdist workers.
+SCRIPT_RUN_TIMEOUT_S = 30
 
 
 def fake_peer_id(host: str) -> str:
@@ -354,7 +357,7 @@ def run_with_pty(
     finally:
         os.close(slave_fd)
     try:
-        stdout, stderr = proc.communicate(timeout=10)
+        stdout, stderr = proc.communicate(timeout=SCRIPT_RUN_TIMEOUT_S)
     finally:
         os.close(master_fd)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
@@ -383,7 +386,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=SCRIPT_RUN_TIMEOUT_S,
             )
 
     def run_onboard(
@@ -421,7 +424,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=SCRIPT_RUN_TIMEOUT_S,
             )
 
     def test_laptop_onboarding_scripts_are_valid_bash(self):
@@ -435,7 +438,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 cwd=checkout,
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=SCRIPT_RUN_TIMEOUT_S,
             )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -625,7 +628,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                                 env=env,
                                 capture_output=True,
                                 text=True,
-                                timeout=10,
+                                timeout=SCRIPT_RUN_TIMEOUT_S,
                             )
                         recorded = (checkout / ".env.local").read_text(
                             encoding="utf-8"
@@ -1256,7 +1259,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                     env=FakeRemote(self).env(**env_overrides),
                     capture_output=True,
                     text=True,
-                    timeout=10,
+                    timeout=SCRIPT_RUN_TIMEOUT_S,
                 )
 
             # The checkout's own speaker records on first contact and
@@ -1310,7 +1313,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                     ),
                     capture_output=True,
                     text=True,
-                    timeout=10,
+                    timeout=SCRIPT_RUN_TIMEOUT_S,
                 )
                 self.assertEqual(
                     onboard_shape.returncode,
@@ -1343,7 +1346,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=SCRIPT_RUN_TIMEOUT_S,
             )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1379,7 +1382,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 cwd=checkout,
                 check=True,
                 capture_output=True,
-                timeout=10,
+                timeout=SCRIPT_RUN_TIMEOUT_S,
             )
             env_lines = (checkout / ".env.local").read_text().splitlines()
             for line in (
@@ -1420,7 +1423,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                         cwd=checkout,
                         check=True,
                         capture_output=True,
-                        timeout=10,
+                        timeout=SCRIPT_RUN_TIMEOUT_S,
                     )
                     lines = state.read_text(encoding="utf-8").splitlines()
                     self.assertEqual(
