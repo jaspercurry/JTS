@@ -2,16 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""NYC Subway transit provider — keyless, CSV-backed.
+"""NYC Subway transit provider (keyless, backed by the bundled stations CSV).
 
-Loads `jasper/data/mta_stations.csv` (496 stations, ~32 KB) once at
-module import. `find_stops_near` is an O(N) haversine sort — at this
-scale that's sub-millisecond on a Pi 5, so a spatial index would be
-premature complexity.
-
-The CSV is also consumed by `jasper.transit.subway` for voice-direction
-labelling. Same file, same schema, different columns of interest:
-this module needs lat/lon, that one needs north_label/south_label.
+``find_stops_near`` is an O(N) haversine sort over about 500 stations, well
+under a millisecond on a Pi 5, so a spatial index would be premature.
 """
 from __future__ import annotations
 
@@ -19,7 +13,7 @@ import logging
 from collections.abc import Mapping
 
 from .._mta_stations import Station, load_stations
-from ..base import Stop, haversine_miles
+from ..base import ProviderKind, Stop, haversine_miles
 from ._nyc import NYC_BBOX
 
 logger = logging.getLogger(__name__)
@@ -38,8 +32,10 @@ _BOROUGH_DISPLAY = {
 # missing those columns are filtered out at module import. The CSV
 # parse itself is memoised in `_mta_stations.load_stations()`, shared
 # with the runtime subway client.
-_STATIONS: tuple[Station, ...] = tuple(
-    s for s in load_stations() if s.lat is not None and s.lon is not None
+_STATIONS: tuple[tuple[Station, float, float], ...] = tuple(
+    (s, s.lat, s.lon)
+    for s in load_stations()
+    if s.lat is not None and s.lon is not None
 )
 
 
@@ -55,7 +51,7 @@ def _format_display(s: Station) -> str:
 class _NycSubway:
     id = "nyc_subway"
     label = "NYC Subway"
-    kind = "subway"
+    kind: ProviderKind = "subway"
     help_url = (
         "https://data.ny.gov/Transportation/MTA-Subway-Stations/39hk-dx4f"
     )
@@ -77,16 +73,16 @@ class _NycSubway:
         # Compute distances once, then sort+slice — half the haversine
         # calls of "sort by key=haversine".
         distances = [
-            (haversine_miles(lat, lon, s.lat, s.lon), s)
-            for s in _STATIONS
+            (haversine_miles(lat, lon, s_lat, s_lon), s, s_lat, s_lon)
+            for s, s_lat, s_lon in _STATIONS
         ]
         distances.sort(key=lambda t: t[0])
         results: list[Stop] = []
-        for d, s in distances[:count]:
+        for d, s, s_lat, s_lon in distances[:count]:
             results.append(Stop(
                 stop_id=s.stop_id,
                 display_name=_format_display(s),
-                lat=s.lat, lon=s.lon,
+                lat=s_lat, lon=s_lon,
                 distance_mi=d,
                 lines=s.lines,
             ))
@@ -112,11 +108,6 @@ class _NycSubway:
         return SubwayClient(
             station_id, env.get("JASPER_SUBWAY_DEFAULT_DIRECTION", ""),
         )
-
-    def make_tools(self, client: object):
-        from ...tools.subway import make_subway_tools  # lazy
-
-        return make_subway_tools(client)
 
 
 PROVIDER = _NycSubway()

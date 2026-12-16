@@ -14,12 +14,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.audio_hardware.dac import LatencyFloor
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.cli.doctor import _evidence, audio_runtime_outputd, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence
-from jasper.fanin import coupling_reconcile
-from jasper.dsp_control.fanin_coupling import (
+from jasper.route import coupling as coupling_reconcile
+from jasper.fanin.coupling import (
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_PLAYBACK_DEVICE,
 )
@@ -46,10 +45,8 @@ def test_the_arm_waypoint_is_reported_once_by_the_check_that_owns_it(
     monkeypatch, tmp_path
 ):
     """ONE fact, ONE check. This pins the de-duplication, in both directions."""
-    from jasper.audio_control.audio_runtime_plan import (
-        output_endpoint_evidence_from_statefiles as _real_endpoint_evidence,
-    )
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.route.observe import output_endpoint_evidence_from_statefiles as _real_endpoint_evidence
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
     # ONE on-disk statefile pair drives BOTH halves — no stubbed evidence
     # resolution. The first version of this guard canned
@@ -96,7 +93,7 @@ def test_the_arm_waypoint_is_reported_once_by_the_check_that_owns_it(
     # payload, and fatal for this one, whose subject IS the evidence resolution.
     # Put the real reader back so both halves resolve the statefiles above.
     monkeypatch.setattr(
-        "jasper.audio_control.audio_runtime_plan.output_endpoint_evidence_from_statefiles",
+        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
         _real_endpoint_evidence,
     )
 
@@ -117,11 +114,8 @@ def test_the_arm_waypoint_is_reported_once_by_the_check_that_owns_it(
 # ===========================================================================
 # check_ring_conf_floor_render
 #
-# Compares two facts, each read from its owner: the active DAC profile's
-# DECLARED LatencyFloor (the DAC registry) and the period_frames the ring
-# conf.d pins (the file). The ring slot IS one outputd DAC period, so a box
-# whose DAC declares a floor should have that floor rendered into its conf.d
-# by jasper-audio-hardware-reconcile.
+# A box whose DAC declares a LatencyFloor gets its ring conf.d rendered by
+# jasper-audio-hardware-reconcile, and the rendered period is the ring slot.
 # ===========================================================================
 
 SHIPPED_RING_CONF = (
@@ -150,13 +144,6 @@ def _conf_text(period_frames):
     )
 
 
-def _synthetic_floor(period_frames):
-    return LatencyFloor(
-        outputd_period_frames=period_frames,
-        outputd_dac_buffer_frames=4 * period_frames,
-    )
-
-
 def _stage_no_active_dac(monkeypatch, tmp_path):
     """No reconciler record at all. The env's JASPER_AUDIO_DAC_ID is NOT
     consulted, so there is no declared floor to read (the missing record is
@@ -174,20 +161,6 @@ def _stage_partial_record(monkeypatch, tmp_path):
     _stage_floor_conf(
         monkeypatch, tmp_path, dac_id="apple_usb_c_dongle", status="partial"
     )
-
-
-def _stage_floor_above_the_slot(monkeypatch, tmp_path):
-    """Ring A's slot is fan-in's COMPILE-TIME RING_SLOT_FRAMES, so a DAC whose
-    floor is not exactly that never gets a rendered conf.d. A documented product
-    boundary, not drift."""
-    from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
-
-    monkeypatch.setattr(
-        audio_runtime_ring,
-        "latency_floor_for",
-        lambda _id: _synthetic_floor(2 * RING_SLOT_FRAMES),
-    )
-    _stage_floor_conf(monkeypatch, tmp_path, dac_id="hifiberry_dac8x")
 
 
 def _stage_conf_absent(monkeypatch, tmp_path):
@@ -216,19 +189,13 @@ def _stage_conf_absent(monkeypatch, tmp_path):
             "skipped",
             audio_runtime_ring.REASON_RING_FLOOR_NO_ACTIVE_DAC,
         ),
-        # The golden Apple case: the declared floor IS the shipped period.
+        # The golden Apple case: the shipped conf.d declares the slot.
         (
             lambda mp, tp: _stage_floor_conf(mp, tp, dac_id="apple_usb_c_dongle"),
             "ok",
             audio_runtime_ring.REASON_RING_FLOOR_RENDERED,
         ),
-        (
-            _stage_floor_above_the_slot,
-            "ok",
-            audio_runtime_ring.REASON_RING_FLOOR_NOT_RENDERABLE,
-        ),
-        # Real drift: a renderable floor this box's conf.d was never rendered
-        # to. Warn, not fail — an unrendered conf.d is inert until something
+        # Real drift: a conf.d off the ring slot. Warn, not fail — an unrendered conf.d is inert until something
         # arms shm_ring against it.
         (
             lambda mp, tp: _stage_floor_conf(
@@ -273,8 +240,7 @@ def _stage_conf_absent(monkeypatch, tmp_path):
         "partial_record",
         "unregistered_dac",
         "conf_matches_floor",
-        "floor_above_the_slot",
-        "conf_diverges_from_floor",
+        "conf_off_the_slot",
         "conf_torn",
         "conf_has_no_period",
         "conf_absent",
@@ -366,10 +332,10 @@ def _stage_ring_geometry(
     # the resolution's `source` label.
     monkeypatch.setattr("jasper.platform.env_load.FANIN_ENV_PATH", str(fanin_env))
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.FANIN_ENV_PATH", str(fanin_env)
+        "jasper.route.ring_readiness.FANIN_ENV_PATH", str(fanin_env)
     )
     monkeypatch.setattr(
-        "jasper.fanin.ring_readiness.BASE_ENV_PATH", str(jasper_env)
+        "jasper.route.ring_readiness.BASE_ENV_PATH", str(jasper_env)
     )
     return fanin_env, program
 
@@ -853,7 +819,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
     monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
     monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
 
-    import jasper.dsp_control.fanin_coupling as fc
+    import jasper.route.ring_wire as ring_wire
 
     def _must_not_be_called(*a, **k):  # pragma: no cover - must never run
         raise AssertionError(
@@ -861,7 +827,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
             "independently gated from what the conf.d actually declares"
         )
 
-    monkeypatch.setattr(fc, "resolve_ring_wire", _must_not_be_called)
+    monkeypatch.setattr(ring_wire, "resolve_ring_wire", _must_not_be_called)
 
     seen = {}
 
@@ -888,7 +854,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
 def test_probe_asks_for_the_shipped_wire_today(monkeypatch, tmp_path):
     """On the REAL shipped (never-rendered) conf.d, the probe asks for 2
     channels / S32_LE."""
-    from jasper.dsp_control.fanin_coupling import resolve_ring_wire
+    from jasper.route.ring_wire import resolve_ring_wire
 
     shipped = (
         Path(__file__).resolve().parents[1]
@@ -1133,7 +1099,7 @@ _RING_A_STATUS_STALLED = {
 
 def _fanin_payload_with_ring(ring: dict | None) -> bytes:
     """A shm_ring-transport fan-in STATUS payload with (or without) a ring block."""
-    payload = json.loads(_fanin_status_payload(transport="shm_ring").decode())
+    payload = json.loads(_fanin_status_payload().decode())
     if ring is not None:
         payload["output"]["ring"] = ring
     return json.dumps(payload).encode()
@@ -1142,7 +1108,7 @@ def _fanin_payload_with_ring(ring: dict | None) -> bytes:
 def _absent_other_rings(monkeypatch, tmp_path):
     """Point Ring B / ACTIVE at absent paths so only Ring A (its header, or its
     fan-in witness, set separately per test) can produce a verdict."""
-    import jasper.audio_control.ring_assets as ring_assets
+    import jasper.route.ring_assets as ring_assets
 
     for attr in ("RING_B_CONTENT_FILE", "RING_ACTIVE_CONTENT_FILE"):
         monkeypatch.setattr(ring_assets, attr, str(tmp_path / f"absent-{attr}"))
@@ -1153,7 +1119,7 @@ def test_ring_reader_stall_warns_on_ring_a_header_stall(monkeypatch, tmp_path):
     `stall_active` flag is not consulted."""
     import time
 
-    import jasper.audio_control.ring_assets as ring_assets
+    import jasper.route.ring_assets as ring_assets
 
     _absent_other_rings(monkeypatch, tmp_path)
     real_now = time.monotonic_ns()
@@ -1198,7 +1164,7 @@ def test_ring_reader_stall_without_a_ring_a_header(
     monkeypatch, tmp_path, ring_status, expected_status, expected_reason,
 ):
     """No coherent Ring A header: fan-in STATUS decides status and reason."""
-    import jasper.audio_control.ring_assets as ring_assets
+    import jasper.route.ring_assets as ring_assets
 
     _absent_other_rings(monkeypatch, tmp_path)
     monkeypatch.setattr(

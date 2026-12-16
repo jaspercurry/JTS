@@ -26,10 +26,11 @@ use jasper_ring::{
     Geometry, RingMetrics, RingReader, SlotRead, SAMPLE_FORMAT_S16LE, SAMPLE_FORMAT_S32LE,
 };
 
-use crate::types::{widen_period, ProgramSample, SampleFormat};
+use crate::types::{widen_period, SampleFormat};
+use jasper_pcm::ProgramSample;
 
 // One identity check per ~1 s keeps the DAC period loop syscall-free otherwise (#5266).
-const LINK_CHECK_INTERVAL_FRAMES: u32 = jasper_ring::RATE_HZ;
+const LINK_CHECK_INTERVAL_FRAMES: u32 = jasper_pcm::SAMPLE_RATE;
 
 fn link_check_periods(period_frames: u32) -> u32 {
     LINK_CHECK_INTERVAL_FRAMES.div_ceil(period_frames.max(1))
@@ -165,7 +166,7 @@ impl ShmRingSource {
     ) -> io::Result<Self> {
         let (sample_format, kind) = ring_wire(format)?;
         let geometry = Geometry {
-            rate: jasper_ring::RATE_HZ,
+            rate: jasper_pcm::SAMPLE_RATE,
             channels: u32::from(channels),
             sample_format,
             period_frames,
@@ -217,7 +218,7 @@ impl ShmRingSource {
         match self.reader.owns_linked_path() {
             Ok(true) => {
                 if self.link_recovery_pending {
-                    eprintln!(
+                    log::info!(
                         "event=outputd.shm_ring.link_restored path={} action=keep_reader",
                         self.reader.path()
                     );
@@ -231,7 +232,7 @@ impl ShmRingSource {
                     Ok(reader) => {
                         self.reader = reader;
                         self.link_recovery_pending = false;
-                        eprintln!(
+                        log::info!(
                             "event=outputd.shm_ring.reattached path={} action=read_current_inode",
                             self.reader.path()
                         );
@@ -248,7 +249,7 @@ impl ShmRingSource {
             return;
         }
         self.link_recovery_pending = true;
-        eprintln!(
+        log::warn!(
             "event=outputd.shm_ring.reattach_pending path={} action=retry error={error}",
             self.reader.path()
         );
@@ -508,7 +509,7 @@ mod tests {
         let path = tmp_path();
         // Writer creates a 128-frame ring; reader expects 256 -> fail loud.
         let g = Geometry {
-            rate: jasper_ring::RATE_HZ,
+            rate: jasper_pcm::SAMPLE_RATE,
             channels: 2,
             sample_format: SAMPLE_FORMAT_S16LE,
             period_frames: 128,
@@ -540,7 +541,7 @@ mod tests {
         ] {
             let path = tmp_path();
             let g = Geometry {
-                rate: jasper_ring::RATE_HZ,
+                rate: jasper_pcm::SAMPLE_RATE,
                 channels: 2,
                 sample_format: ring_format,
                 period_frames: 128,

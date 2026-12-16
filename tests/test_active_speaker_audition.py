@@ -32,7 +32,7 @@ from jasper.active_speaker.audition import (
 )
 from jasper.active_speaker.audition_claim import graph_replaced
 from jasper.active_speaker.state_paths import audition_state_path
-from jasper.audio_routes.output_topology import topology_config_fingerprint
+from jasper.output.topology import topology_config_fingerprint
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 
 from tests.test_active_speaker_profile import _two_way_preset
@@ -591,7 +591,7 @@ def test_displaced_token_is_checked_after_writer_lock(compare_box, monkeypatch):
     async def overtaken(*args, **kwargs):
         path.write_text(json.dumps({**state, "token": "new-owner"}))
         yield
-    monkeypatch.setattr("jasper.dsp_control.dsp_apply.dsp_writer_lock", overtaken)
+    monkeypatch.setattr("jasper.camilla.apply.dsp_writer_lock", overtaken)
     verdict = asyncio.run(stop_audition(cam=cam, expect_token=state["token"]))
     assert verdict["status"] == "superseded"
     assert cam.ducked == [False]
@@ -679,7 +679,7 @@ def test_web_holder_ends_and_releases_idle_hold(compare_box, monkeypatch, cause)
 @pytest.mark.parametrize("failure,code", [("no_anchor", "audition_no_durable_anchor"), ("load", "audition_load_refused"), ("transport", "audition_load_refused"), ("restore", "audition_restore_failed")])
 def test_compare_failure_codes_and_restore_record(compare_box, monkeypatch, failure, code):
     from jasper.active_speaker import audition
-    from jasper.audio_control.camilla import CamillaUnavailable
+    from jasper.camilla.client import CamillaUnavailable
 
     cam, _, _, path = compare_box
     if failure == "restore":

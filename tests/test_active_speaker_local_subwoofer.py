@@ -19,7 +19,7 @@ from jasper.active_speaker.profile import (
     LocalSubwoofer,
     lowest_driver_role,
 )
-from jasper.platform.speaker_layout import DEFAULT_SUB_CROSSOVER_HZ
+from jasper.output.speaker_layout import DEFAULT_SUB_CROSSOVER_HZ
 from jasper.active_speaker.output_contract import classify_output_contract
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
@@ -27,7 +27,7 @@ from jasper.active_speaker.runtime_contract import (
     NO_BASS_EXTENSION_PROFILE_SUMMARY,
     classify_camilla_graph as _classify_camilla_graph,
 )
-from jasper.audio_routes.output_topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from tests.test_active_speaker_runtime_contract import _dynamic_bass_descriptor
 from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
 
@@ -149,10 +149,6 @@ def _passive_1way_sub_topology() -> OutputTopology:
 
 def _passive_1way_sub_topology_fc(fc: float | None) -> OutputTopology:
     return _stereo_topology(identity_verified=True, sub_crossover_fc_hz=fc)
-
-
-def _subless_passive_topology() -> OutputTopology:
-    return _stereo_topology(subwoofer=False)
 
 
 def _active_2way_sub_preset() -> ActiveSpeakerPreset:

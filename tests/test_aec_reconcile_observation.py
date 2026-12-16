@@ -5,7 +5,10 @@
 """One package-owned microphone/AEC observation snapshot."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+
+import pytest
 
 from jasper.audio_measurement import mic_identity
 from jasper.aec.reconcile.observe import observe
@@ -24,52 +27,47 @@ def _run(tmp_path: Path, *cards: str) -> frozenset[str]:
     ).measurement_cards
 
 
-def test_only_registered_ids_are_excluded(tmp_path: Path) -> None:
-    """An over-broad filter leaves the speaker deaf, which is worse than not
-    excluding an instrument — so the excluded set is exactly the registered
-    one."""
-    _write_usb_card(tmp_path, "UMIK2", UMIK2_USB_ID, channels=1)
-    _write_usb_card(tmp_path, "Array", XVF_USB_ID, channels=6)
-    _write_card(tmp_path, card="I2S", channels=2)
-
-    values = _run(tmp_path, "Array", "UMIK2", "I2S", "Absent")
-
-    assert values == {"UMIK2"}
+def _umik_array_and_i2s(asound: Path) -> None:
+    _write_usb_card(asound.parent, "UMIK2", UMIK2_USB_ID, channels=1)
+    _write_usb_card(asound.parent, "Array", XVF_USB_ID, channels=6)
+    _write_card(asound.parent, card="I2S", channels=2)
 
 
-def test_a_card_the_kernel_never_enumerated_excludes_nothing(
+def _hand_written_usbid(asound: Path) -> None:
+    # The kernel writes %04x:%04x; a hand-made fixture may not.
+    _write_card(asound.parent, card="UMIK2", channels=1)
+    (asound / "UMIK2" / "usbid").write_text(f"  {UMIK2_USB_ID.upper()}  \n")
+
+
+def _undecodable_spare_usbid(asound: Path) -> None:
+    _write_usb_card(asound.parent, "UMIK2", UMIK2_USB_ID, channels=1)
+    _write_card(asound.parent, card="SPARE", channels=2)
+    (asound / "SPARE" / "usbid").write_bytes(b"\xff\xfe\n")
+
+
+@pytest.mark.parametrize(
+    ("stage", "cards", "expected"),
+    [
+        # An over-broad filter leaves the speaker deaf, which is worse than
+        # not excluding an instrument.
+        (_umik_array_and_i2s, ("Array", "UMIK2", "I2S", "Absent"), {"UMIK2"}),
+        # No usbid file at all: an absent card is named, never classified.
+        (lambda asound: None, ("Array", "UMIK2"), set()),
+        (_hand_written_usbid, ("UMIK2",), {"UMIK2"}),
+        # One card's unreadable id decides nothing about another's.
+        (_undecodable_spare_usbid, ("UMIK2", "SPARE"), {"UMIK2"}),
+    ],
+    ids=("registered-only", "never-enumerated", "hand-written-usbid", "undecodable-usbid"),
+)
+def test_exactly_the_present_registered_cards_are_measurement_cards(
     tmp_path: Path,
+    stage: Callable[[Path], None],
+    cards: tuple[str, ...],
+    expected: set[str],
 ) -> None:
-    """No usbid file at all — an absent card. Naming it must not classify it,
-    and must not fail the pass."""
-    values = _run(tmp_path, "Array", "UMIK2")
+    stage(tmp_path / "asound")
 
-    assert values == frozenset()
-
-
-def test_a_hand_written_usbid_is_normalised(tmp_path: Path) -> None:
-    """The kernel writes %04x:%04x, but a hand-made fixture may not: case and surrounding whitespace cannot decide whether a
-    speaker keeps its microphone."""
-    _write_card(tmp_path, card="UMIK2", channels=1)
-    usbid = tmp_path / "asound" / "UMIK2" / "usbid"
-    usbid.write_text(f"  {UMIK2_USB_ID.upper()}  \n")
-
-    values = _run(tmp_path, "UMIK2")
-
-    assert values == {"UMIK2"}
-
-
-def test_an_undecodable_usbid_only_unclassifies_its_own_card(
-    tmp_path: Path,
-) -> None:
-    """One card's unreadable id decides nothing about another's."""
-    _write_usb_card(tmp_path, "UMIK2", UMIK2_USB_ID, channels=1)
-    _write_card(tmp_path, card="SPARE", channels=2)
-    (tmp_path / "asound" / "SPARE" / "usbid").write_bytes(b"\xff\xfe\n")
-
-    values = _run(tmp_path, "UMIK2", "SPARE")
-
-    assert values == {"UMIK2"}
+    assert _run(tmp_path, *cards) == expected
 
 
 def test_each_owner_is_observed_once(tmp_path: Path, monkeypatch) -> None:

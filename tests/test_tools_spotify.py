@@ -780,11 +780,11 @@ def test_revoked_then_relinked_recovers_without_daemon_restart():
     """End-to-end pin for the recovery path. Uses a REAL `Router` (not
     the FakeRouter) so we test the actual `refresh_if_empty` logic, not
     the test fake's mock of it."""
-    from jasper.service_state.spotify_router import (
+    from jasper.local_sources.spotify_router import (
         ACCOUNT_OK, ACCOUNT_REVOKED, AccountClient, AccountStatus,
         BuildResult, Router,
     )
-    from jasper.service_state.accounts import Account
+    from jasper.local_sources.spotify_accounts import Account
 
     sp = FakeSpotify(
         devices={"devices": [{"id": "jts-device", "name": "JTS", "is_active": True}]},
@@ -830,7 +830,7 @@ def test_revoked_then_relinked_recovers_without_daemon_restart():
     # the signed-out message naming the account. Advance the same clock past
     # the real cooldown before command 2 so the test exercises, rather than
     # bypasses, Router's rate-limit comparison.
-    with patch("jasper.service_state.spotify_router._now", side_effect=[1000.0, 1031.0]):
+    with patch("jasper.local_sources.spotify_router._now", side_effect=[1000.0, 1031.0]):
         first = asyncio.run(tools["spotify_play"](query="Beyonce"))
         assert "signed jasper out" in first.get("error", "")
         with patch("jasper.tools.spotify.resolve_target") as resolve_mock:

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_hardware.dac import all_profiles, family_profiles
-from jasper.audio_hardware.i2s_hat import (
+from jasper.output.dac import all_profiles, family_profiles
+from jasper.output.i2s_hat import (
     I2S_HAT_BLOCK_BEGIN,
     I2sHatCollision,
     hand_written_family_member,

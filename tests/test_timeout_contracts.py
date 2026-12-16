@@ -35,7 +35,6 @@ _MARKER_RE = re.compile(r"^#\s*unbounded:\s*(.+)$")
 
 
 def _dotted_name(node: ast.expr) -> str | None:
-    """``a.b.c`` for an Attribute/Name chain, else ``None``."""
     if isinstance(node, ast.Attribute):
         base = _dotted_name(node.value)
         return f"{base}.{node.attr}" if base else node.attr
@@ -58,8 +57,6 @@ def _markers(source: str) -> dict[int, str]:
 
 
 class _BlockingCallVisitor(ast.NodeVisitor):
-    """Finds every unbounded call this contract cares about in one module."""
-
     def __init__(self) -> None:
         self.findings: list[tuple[int, str]] = []
         # Every call this contract tracks, bounded or not: (lineno,

@@ -11,9 +11,9 @@
 //!
 //! A configured `0` on a value a daemon later divides by is a config fault in
 //! both of them: [`env_u32_positive_or_bail`] fails the parse, and the caller
-//! classes that as EX_CONFIG. Vocabulary that is genuinely one daemon's
-//! (fan-in's `enabled`-only feature gate, outputd's boolean accept-set, the
-//! list and optional-string shapes) stays with that daemon.
+//! classes that as EX_CONFIG. Both daemons read on/off keys through
+//! [`env_switch`]; what an unknown word does stays with the caller. The list
+//! and optional-string shapes stay with the daemon that owns them.
 
 use std::str::FromStr;
 
@@ -50,16 +50,6 @@ pub fn env_u32(name: &str, default: u32) -> Result<u32> {
     env_parse(name, default, "a non-negative integer")
 }
 
-/// Parse a `u64`, treating an unset or blank variable as `default`.
-pub fn env_u64(name: &str, default: u64) -> Result<u64> {
-    env_parse(name, default, "a non-negative integer")
-}
-
-/// Parse an `i64`, treating an unset or blank variable as `default`.
-pub fn env_i64(name: &str, default: i64) -> Result<i64> {
-    env_parse(name, default, "an integer")
-}
-
 /// A strictly-positive dimension whose configured `0` fails the parse — both
 /// daemons' rates and frame counts, which each caller classes as EX_CONFIG.
 ///
@@ -75,18 +65,33 @@ pub fn env_u32_positive_or_bail(name: &str, default: u32) -> Result<u32> {
     Ok(parsed)
 }
 
+/// Read an on/off key: `1`, `true`, `yes`, `on`, `enabled` arm it; `0`,
+/// `false`, `no`, `off`, `disabled` and blank disarm it; unset is `default`.
+/// Trimmed, case-insensitive. Any other word is an error naming the key and
+/// the value, and the CALLER decides what it means.
+pub fn env_switch(name: &str, default: bool) -> Result<bool> {
+    match std::env::var(name) {
+        Ok(raw) => parse_switch(name, &raw),
+        Err(_) => Ok(default),
+    }
+}
+
+fn parse_switch(name: &str, raw: &str) -> Result<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" | "enabled" => Ok(true),
+        "0" | "false" | "no" | "off" | "disabled" | "" => Ok(false),
+        _ => anyhow::bail!(
+            "{name} must be one of 1, true, yes, on, enabled, 0, false, no, off, \
+             disabled (or empty); got {raw:?}"
+        ),
+    }
+}
+
 /// Parse a finite `f32`, treating an unset or blank variable as `default`.
 pub fn env_f32(name: &str, default: f32) -> Result<f32> {
     match std::env::var(name) {
         Ok(raw) if !raw.trim().is_empty() => parse_f32(name, &raw),
         _ => Ok(default),
-    }
-}
-
-pub fn env_f32_fallback(name: &str, fallback_name: &str, default: f32) -> Result<f32> {
-    match std::env::var(name) {
-        Ok(s) if !s.trim().is_empty() => parse_f32(name, &s),
-        _ => env_f32(fallback_name, default),
     }
 }
 
@@ -197,6 +202,42 @@ mod tests {
         }
         with_env("JTS_ENVCRATE_TEST_DIM", Some("-1"), || {
             assert!(env_u32_positive_or_bail("JTS_ENVCRATE_TEST_DIM", 256).is_err());
+        });
+    }
+
+    #[test]
+    fn one_switch_vocabulary_arms_disarms_and_names_an_unknown_word() {
+        for (raw, want) in [
+            (Some("1"), true),
+            (Some(" TRUE "), true),
+            (Some("yes"), true),
+            (Some("On"), true),
+            (Some("ENABLED"), true),
+            (Some("0"), false),
+            (Some("false"), false),
+            (Some("no"), false),
+            (Some("OFF"), false),
+            (Some(" Disabled "), false),
+            (Some(""), false),
+            (Some("   "), false),
+            (None, true),
+        ] {
+            with_env("JTS_ENVCRATE_TEST_SWITCH", raw, || {
+                assert_eq!(
+                    env_switch("JTS_ENVCRATE_TEST_SWITCH", true).unwrap(),
+                    want,
+                    "{raw:?}"
+                );
+            });
+        }
+        with_env("JTS_ENVCRATE_TEST_SWITCH", Some("2"), || {
+            let error = env_switch("JTS_ENVCRATE_TEST_SWITCH", false)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("JTS_ENVCRATE_TEST_SWITCH") && error.contains("\"2\""),
+                "{error}"
+            );
         });
     }
 

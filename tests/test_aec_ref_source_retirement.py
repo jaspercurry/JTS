@@ -1,4 +1,3 @@
-"""AEC reference geometry and chip reference admission."""
 from __future__ import annotations
 
 import logging
@@ -15,8 +14,8 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def test_the_reference_geometry_matches_outputd_the_producer():
-    """48 kHz stereo is jasper-outputd's fact, not the bridge's free parameter."""
-    types_rs = (REPO / "rust" / "jasper-outputd" / "src" / "types.rs").read_text()
+    """48 kHz stereo is the program format (jasper-pcm), not the bridge's free parameter."""
+    types_rs = (REPO / "rust" / "jasper-pcm" / "src" / "lib.rs").read_text()
 
     assert f"pub const SAMPLE_RATE: u32 = {REF_RATE:_};" in types_rs, (
         "REF_RATE must equal jasper-outputd's core sample rate; "
@@ -29,7 +28,6 @@ def test_the_reference_geometry_matches_outputd_the_producer():
 
 
 def _arm_chip_aec(monkeypatch, tmp_path, *, chip_ref_pcm: str) -> None:
-    """Env + seams that get `main()` as far as the chip-AEC guard."""
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
     monkeypatch.setenv("JASPER_OUTPUTD_CHIP_REF_PCM", chip_ref_pcm)
     # Never touch /run from a test.

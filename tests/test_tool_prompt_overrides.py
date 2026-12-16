@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper.tools.tool_prompt_overrides — wizard-owned prompt override state."""
 from __future__ import annotations
 
 import json

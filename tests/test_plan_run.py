@@ -65,7 +65,7 @@ from jasper.audio_measurement.program import (
 )
 from jasper.audio_measurement.program_analysis import ProgramAnalysis
 from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S
-from jasper.audio_resources.volume_owner import ClaimKind, volume_owner
+from jasper.camilla.volume_owner import ClaimKind, volume_owner
 from jasper.platform.json_fields import CodedFieldError
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 from tests.crossover_v2_fixtures import (

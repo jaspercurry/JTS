@@ -9,16 +9,16 @@ import os
 import re
 import shutil
 import socket
-from ...audio_hardware.dac import APPLE_USB_C_DONGLE_ID, DUAL_APPLE_USB_C_DAC_4CH_ID, MixerControl, by_id as _dac_profile_for
-from ...config import Config
+from ...output.dac import APPLE_USB_C_DONGLE_ID, DUAL_APPLE_USB_C_DAC_4CH_ID, MixerControl, by_id as _dac_profile_for
+from ...voice.config import Config
 from ...mics import xvf3800
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     OutputHardwareState,
     mixer_index_for_db as _mixer_index_for_db,
     mixer_pins_for_state as _mixer_pins_for_state,
 )
-from jasper.audio_control.mic_presence import MicPresence
-from jasper.service_state.wake_ports import parse_udp_device
+from jasper.voice.mic_presence import MicPresence
+from jasper.aec.wake_ports import parse_udp_device
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
@@ -156,7 +156,7 @@ def check_microphone() -> CheckResult:
     """Single headline for microphone presence.
 
     Reads the reconciler's one canonical record
-    (``jasper.audio_control.mic_presence.read_mic_presence``); the ``mic ALSA card`` / ``mic
+    (``jasper.voice.mic_presence.read_mic_presence``); the ``mic ALSA card`` / ``mic
     capture`` checks defer to the same verdict rather than re-probing ALSA.
     Absent is ``warn``, never ``fail``: voice is parked and auto-starts when a
     mic returns.
@@ -171,7 +171,7 @@ def check_microphone() -> CheckResult:
     return CheckResult("microphone", "ok", mp.summary)
 
 
-@doctor_check(label="mic ALSA card", needs_cfg=True)
+@doctor_check(label="mic ALSA card", needs_cfg=True, probe=True)
 def check_mic_card_matches_config(cfg: Config) -> CheckResult:
     """Validate the card configured in JASPER_MIC_DEVICE is actually present.
 
@@ -185,7 +185,7 @@ def check_mic_card_matches_config(cfg: Config) -> CheckResult:
     # No usable mic: the reconciler's single source of truth already classified
     # this and parked voice, so defer to the `microphone` headline rather than
     # re-probing `arecord -L` for a red FAILURE on an expected, auto-recovering
-    # state. See jasper/audio_control/mic_presence.py.
+    # state. See jasper/voice/mic_presence.py.
     presence = evidence.mic_presence()
     if presence.absent_confirmed:
         return CheckResult(
@@ -207,18 +207,16 @@ def check_mic_card_matches_config(cfg: Config) -> CheckResult:
         pass  # `check_mic_capture` will report the malformed form.
     shorthand = _HW_SHORTHAND_RE.match(cfg.mic_device or "")
     if shorthand:
-        card = int(shorthand.group(1))
+        card_index = int(shorthand.group(1))
         device = int(shorthand.group(2))
         label = f"mic ALSA card ({cfg.mic_device})"
-        if _check_arecord_l_card_device(card, device):
-            return CheckResult(label, "ok", f"card {card} device {device} present")
+        if _check_arecord_l_card_device(card_index, device):
+            return CheckResult(label, "ok", f"card {card_index} device {device} present")
         return _soften_for_push_to_talk(CheckResult(
             label, "fail",
-            f"no card {card} / device {device} in `arecord -l` output. "
-            f"The AEC bridge migrated to UDP in PR 2 and the old "
-            f"LoopbackAEC card no longer exists — update "
-            f"JASPER_MIC_DEVICE to `udp:9876` (or `Array` for chip-direct). "
-            f"Verify with `systemctl status jasper-aec-bridge`.",
+            f"no card {card_index} / device {device} in `arecord -l` output; "
+            f"set JASPER_MIC_DEVICE to `udp:9876` (AEC bridge) or `Array` "
+            f"(chip-direct).",
             reason=REASON_MIC_CARD_ABSENT,
         ), presence)
     card = _extract_card_name(cfg.mic_device)
@@ -234,7 +232,7 @@ def check_mic_card_matches_config(cfg: Config) -> CheckResult:
         check_alsa_card(card, "arecord", f"mic ALSA card ({card})"), presence,
     )
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_loopback() -> CheckResult:
     """snd-aloop must be loaded — on both couplings, hence `fail`.
 
@@ -259,7 +257,7 @@ def _jasper_voice_active() -> bool:
     """True if jasper-voice.service reports active."""
     return evidence.unit_active(JASPER_VOICE_SERVICE) is True
 
-@doctor_check(label="mic capture", needs_cfg=True, exclusive_group="audio-probe")
+@doctor_check(label="mic capture", needs_cfg=True, exclusive_group="audio-probe", probe=True)
 def check_mic_capture(cfg: Config) -> CheckResult:
     """Probe-open the mic device to confirm it produces non-silent audio.
 
@@ -276,7 +274,7 @@ def check_mic_capture(cfg: Config) -> CheckResult:
     # confirms no usable mic and parked jasper-voice, so defer to the
     # `microphone` headline. A genuine open failure (no absent verdict but the
     # device won't open — custom or busy mic) still falls through to the probe
-    # and its fail below. See jasper/audio_control/mic_presence.py.
+    # and its fail below. See jasper/voice/mic_presence.py.
     presence = evidence.mic_presence()
     if presence.absent_confirmed:
         return CheckResult(
@@ -478,8 +476,8 @@ def check_active_speaker_output_hardware_match() -> CheckResult:
     """Keep saved active-speaker topology mismatch out of basic playback health."""
 
     from jasper.active_speaker.output_contract import classify_output_contract
-    from jasper.audio_routes.output_topology import OutputTopologyError  # lazy: doctor per-check import budget (ADR-0233)
-    from jasper.dsp_control.output_topology_observation import declared_hardware_mismatch  # lazy: doctor per-check import budget (ADR-0233)
+    from jasper.output.topology import OutputTopologyError  # lazy: doctor per-check import budget (ADR-0233)
+    from jasper.output.topology_observation import declared_hardware_mismatch  # lazy: doctor per-check import budget (ADR-0233)
 
     try:
         topology = evidence.output_topology_strict()
@@ -659,7 +657,7 @@ def check_dac_usb_sync_mode() -> CheckResult:
     )
 
 
-@doctor_check()
+@doctor_check(probe=True)
 def check_apple_dongle_audio() -> CheckResult:
     """Apple's USB-C → 3.5mm adapter exposes its USB Audio class interface only
     when something is plugged into the analog jack, so with no analog load
@@ -778,6 +776,7 @@ def _mixer_pin_problem(card_id: str, control: MixerControl) -> str | None:
 
 @doctor_check(
     exclusive_group="audio-probe", needs=("check_output_hardware_state",),
+    probe=True,
 )
 def check_dac_mixer_pins() -> CheckResult:
     """Every mixer control the observed output DAC's profile declares must sit

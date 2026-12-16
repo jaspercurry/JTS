@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""OpenAI and Grok wire-format tests against in-memory SDK transports."""
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +20,7 @@ from tests._provider_fakes import (
 )
 from openai.types.realtime import ResponseDoneEvent
 
-from jasper.tools import ToolRegistry, tool
+from jasper.tools.registry import ToolRegistry, tool
 from jasper.voice._base import ToolCall, upsample_16k_to_24k
 from jasper.voice._supervisor import (
     CANT_CONNECT_CUE_SLUG,

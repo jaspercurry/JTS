@@ -16,7 +16,7 @@ without them) — JSON schema overhead is small and bounded.
 """
 from __future__ import annotations
 
-from jasper.tools import ToolRegistry
+from jasper.tools.registry import ToolRegistry
 from tests._tool_pack_contract import EXPECTED_TOOL_NAMES, full_registry
 
 # The full tool registry should stay around ~3.9k estimated description

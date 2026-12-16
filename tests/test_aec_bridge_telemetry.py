@@ -18,13 +18,15 @@ import pytest
 
 from jasper.aec import bridge_telemetry
 from jasper.aec.bridge_telemetry import (
+    BRIDGE_STATS_STALE_SEC,
     DropLogDebouncer,
     LegEmitter,
     TimestampedLegEmitter,
     BridgeStats,
+    bridge_stats_freshness,
 )
 from jasper.cli.doctor import aec as doctor_aec
-from jasper.audio_routes.usb_mic import (
+from jasper.usbsink.usb_mic import (
     USB_MIC_HEADER_BYTES,
     USB_MIC_HEADER_STRUCT,
     USB_MIC_PACKET_MAGIC,
@@ -41,8 +43,6 @@ FRAMES = [
 
 
 class _FakeSock:
-    """Records sendto payloads; refuses the attempt numbers in `refuse`."""
-
     def __init__(self, refuse: frozenset[int] = frozenset()) -> None:
         self.refuse = refuse
         self.attempts = 0
@@ -270,35 +270,59 @@ def test_bridge_stats_readers_return_none_on_unreadable_snapshot(
     assert _READERS[reader](path, monkeypatch) is None
 
 
-def test_read_bridge_stats_path_arg_overrides_env(monkeypatch, tmp_path) -> None:
-    env_path = tmp_path / "env.json"
-    env_path.write_text(json.dumps({"which": "env"}), encoding="utf-8")
-    arg_path = tmp_path / "arg.json"
-    arg_path.write_text(json.dumps({"which": "arg"}), encoding="utf-8")
-    monkeypatch.setenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, str(env_path))
-
-    assert bridge_telemetry.read_bridge_stats(path=arg_path) == {"which": "arg"}
-
-
-def test_read_bridge_stats_env_overrides_default_and_is_stripped(
-    monkeypatch, tmp_path,
+@pytest.mark.parametrize(
+    ("pass_path", "env_value", "expected"),
+    [
+        (True, "{env}", {"which": "arg"}),
+        (False, "  {env}  ", {"which": "env"}),
+        (False, None, {"which": "default"}),
+    ],
+    ids=("arg-over-env", "stripped-env-over-default", "default"),
+)
+def test_read_bridge_stats_takes_the_arg_then_the_env_then_the_default(
+    monkeypatch, tmp_path, pass_path, env_value, expected,
 ) -> None:
-    env_path = tmp_path / "env.json"
-    env_path.write_text(json.dumps({"which": "env"}), encoding="utf-8")
-    monkeypatch.setattr(
-        bridge_telemetry, "BRIDGE_STATS_PATH", tmp_path / "unused_default.json",
-    )
-    monkeypatch.setenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, f"  {env_path}  ")
+    paths = {}
+    for which in ("arg", "env", "default"):
+        paths[which] = tmp_path / f"{which}.json"
+        paths[which].write_text(json.dumps({"which": which}), encoding="utf-8")
+    monkeypatch.setattr(bridge_telemetry, "BRIDGE_STATS_PATH", paths["default"])
+    if env_value is None:
+        monkeypatch.delenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, raising=False)
+    else:
+        monkeypatch.setenv(
+            bridge_telemetry.BRIDGE_STATS_PATH_ENV, env_value.format(env=paths["env"])
+        )
 
-    assert bridge_telemetry.read_bridge_stats() == {"which": "env"}
+    path = paths["arg"] if pass_path else None
+    assert bridge_telemetry.read_bridge_stats(path=path) == expected
 
 
-def test_read_bridge_stats_round_trips_a_valid_dict(tmp_path) -> None:
-    path = tmp_path / "aec_bridge_stats.json"
-    path.write_text(
-        json.dumps({"counters": {"frames_processed": 3}}), encoding="utf-8",
-    )
+def _stamped(stamp_ms: object) -> dict:
+    return {"reference_input": {"snapshot_monotonic_ms": stamp_ms}}
 
-    assert bridge_telemetry.read_bridge_stats(path=path) == {
-        "counters": {"frames_processed": 3},
-    }
+
+@pytest.mark.parametrize(
+    ("stats", "state", "age_sec"),
+    [
+        (_stamped(100_000), "fresh", 0.0),
+        (_stamped(100_000 - BRIDGE_STATS_STALE_SEC * 1000), "fresh", BRIDGE_STATS_STALE_SEC),
+        (_stamped(99_000 - BRIDGE_STATS_STALE_SEC * 1000), "stale", BRIDGE_STATS_STALE_SEC + 1),
+        (None, "absent", None),
+        ({"updated_epoch_sec": 100.0}, "unreadable", None),
+        (_stamped(None), "unreadable", None),
+        (_stamped(True), "unreadable", None),
+        (_stamped(-1), "unreadable", None),
+        (_stamped(float("nan")), "unreadable", None),
+        (_stamped(10**1000), "unreadable", None),
+        (_stamped(101_000), "unreadable", -1.0),
+    ],
+    ids=[
+        "now", "at-limit", "past-limit", "no-snapshot", "no-monotonic-stamp",
+        "null", "bool", "negative", "nan", "overflow", "future",
+    ],
+)
+def test_bridge_stats_freshness_judges_the_monotonic_stamp(stats, state, age_sec) -> None:
+    freshness = bridge_stats_freshness(stats, now_monotonic_sec=100.0)
+
+    assert (freshness.state, freshness.age_sec) == (state, age_sec)

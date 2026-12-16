@@ -6,14 +6,18 @@
 
 jasper-control's samplers and jasper-doctor read unit
 state through here, sharing one roster and one parser (ADR-0233 rule 1).
-Stdlib only: the doctor imports this on every run.
+No third-party imports: the doctor imports this on every run.
 """
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
-import time
 from typing import Any, Mapping, Sequence
+
+from jasper.platform.log_event import log_event
+
+logger = logging.getLogger(__name__)
 
 JASPER_VOICE_SERVICE = "jasper-voice.service"
 OUTPUTD_SERVICE = "jasper-outputd.service"
@@ -191,8 +195,7 @@ def unit_not_running(record: Mapping[str, Any] | None) -> str | None:
       nor ``enabled-runtime``.
     * ``None`` — active.
     * ``"starting"`` — ``active_state`` ``activating``/``reloading``.
-    * ``"inactive"`` — anything else (a clean stop, ``failed``, a
-      jasper-camilla-recover park).
+    * ``"inactive"`` — anything else (a clean stop, ``failed``, a park).
 
     Shared by :mod:`jasper.control.audio_health` and jasper-doctor's
     ``service_state_failure``/``check_camilla_service`` (#2163, ADR-0175).
@@ -311,6 +314,78 @@ def run_systemctl(
     )
 
 
+def _change_step(
+    args: Sequence[str], *, executable: str, timeout: float | None,
+) -> int:
+    try:
+        rc = run_systemctl(
+            args, executable=executable, timeout=timeout, capture_output=False,
+            quiet=args[0] == "reset-failed",
+        ).returncode
+    except OSError:
+        rc = 127
+    except subprocess.TimeoutExpired:
+        rc = 124
+    if rc != 0:
+        log_event(
+            logger, "service_units.change_failed", command=" ".join(args),
+            rc=rc, level=logging.WARNING,
+        )
+    return rc
+
+
+# The door for a deliberate change of a unit's state (ADR-0487 decision 6). An
+# OFF path stops (blocking), then resets, so the unit ends `inactive` and the
+# recovery sweep leaves it off. A failure path never calls this (ADR-0409).
+# The start doors serve the sites that reset before a start. Each returns the
+# verb's exit code (127: no systemctl, 124: timed out) and never raises.
+# `timeout` bounds the verb; None leaves it to the caller unit's TimeoutStartSec.
+def _reset(units: Sequence[str], executable: str) -> None:
+    _change_step(
+        ["reset-failed", *units], executable=executable,
+        timeout=SYSTEMCTL_TIMEOUT_SEC,
+    )
+
+
+def _start_door(
+    verb: str, units: Sequence[str], *, no_block: bool, timeout: float | None,
+    executable: str,
+) -> int:
+    _reset(units, executable)
+    action = ["--no-block", verb, *units] if no_block else [verb, *units]
+    return _change_step(action, executable=executable, timeout=timeout)
+
+
+def restart_for_change(
+    unit: str, *more: str, no_block: bool = False,
+    timeout: float | None = SYSTEMCTL_TIMEOUT_SEC, executable: str = "systemctl",
+) -> int:
+    return _start_door(
+        "restart", (unit, *more), no_block=no_block, timeout=timeout,
+        executable=executable,
+    )
+
+
+def start_for_change(
+    unit: str, *more: str, no_block: bool = False,
+    timeout: float | None = SYSTEMCTL_TIMEOUT_SEC, executable: str = "systemctl",
+) -> int:
+    return _start_door(
+        "start", (unit, *more), no_block=no_block, timeout=timeout,
+        executable=executable,
+    )
+
+
+def stop_for_change(
+    unit: str, *more: str, timeout: float | None = SYSTEMCTL_TIMEOUT_SEC,
+    executable: str = "systemctl",
+) -> int:
+    units = (unit, *more)
+    rc = _change_step(["stop", *units], executable=executable, timeout=timeout)
+    _reset(units, executable)
+    return rc
+
+
 class JournalctlUnavailable(Exception):
     """journalctl could not be run, or exited outside ``{0, 1}``."""
 
@@ -367,24 +442,6 @@ def run_journalctl_json(
         if isinstance(record, dict):
             rows.append(record)
     return rows
-
-
-def unit_uptime_sec(record: Mapping[str, Any] | None) -> float | None:
-    """Seconds since a ``read_unit_states`` record's unit last (re)started,
-    from its ``active_enter_timestamp_monotonic``. None when the record or
-    the timestamp is unavailable.
-
-    ``ActiveEnterTimestampMonotonic`` and ``CLOCK_MONOTONIC`` are the same
-    kernel clock, so there is no NTP-skew case to guard against.
-    """
-    started_us = record.get("active_enter_timestamp_monotonic") if record else None
-    if not isinstance(started_us, int) or started_us <= 0:
-        return None
-    try:
-        now_us = time.clock_gettime(time.CLOCK_MONOTONIC) * 1e6
-    except OSError:
-        return None
-    return (now_us - started_us) / 1e6
 
 
 def _show(args: list[str], timeout: float) -> str | None:
@@ -448,3 +505,14 @@ def read_unit_property(
     if len(values) != len(units):
         return None
     return values
+
+
+def read_manager_properties(*props: str, timeout: float = 2.0) -> dict[str, str] | None:
+    """The systemd manager's own properties (``RuntimeWatchdogUSec``, ...) from
+    one ``systemctl show``; None when systemctl is unavailable or answered
+    nothing. An empty or absent property is left out."""
+    out = _show([f"--property={prop}" for prop in props], timeout)
+    blocks = show_blocks(out) if out is not None else []
+    if len(blocks) != 1:
+        return None
+    return {k: v for k, v in blocks[0].items() if k in props and v}

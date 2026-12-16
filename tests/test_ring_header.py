@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring header decoding, ABI agreement, and liveness/flow interpretation."""
-
 from __future__ import annotations
 
 import os
@@ -12,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from jasper.platform import ring_header
-from jasper.platform.ring_header import (
+from jasper.fanin import ring_header
+from jasper.fanin.ring_header import (
     RING_FLOW_ABSENT,
     RING_FLOW_FLOWING,
     RING_FLOW_IDLE,

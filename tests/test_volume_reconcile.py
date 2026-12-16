@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.audio_control.volume_reconcile, driven through VolumeCoordinator."""
+"""Tests for jasper.volume.volume_reconcile, driven through VolumeCoordinator."""
 from __future__ import annotations
 
 import asyncio
@@ -24,16 +24,16 @@ from tests.volume_coordinator_fixtures import (
 )
 
 from jasper.platform.atomic_io import advisory_file_lock
-from jasper.audio_control.camilla import CamillaUnavailable
-from jasper.dsp_control.dsp_apply import camilla_graph_mutation
-from jasper.playback_state.music_sources import Source
+from jasper.camilla.client import CamillaUnavailable
+from jasper.camilla.apply import camilla_graph_mutation
+from jasper.local_sources.music_sources import Source
 from jasper.platform.control_client import DEFAULT_TIMEOUT, ControlError
-from jasper.voice import measurement_hold as voice_measurement
-from jasper.voice.measurement_hold import MEASUREMENT_AUTOCLEAR_SEC
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_control.volume_observers import VolumeObserver
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.measurement_window import voice_lease as voice_measurement
+from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
+from jasper.volume.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_curve import percent_to_db
+from jasper.volume.volume_observers import VolumeObserver
+from jasper.volume.volume_persistence import VolumePersistence
 
 
 # ---------- maybe_reconcile_camilla ------------------------------------------

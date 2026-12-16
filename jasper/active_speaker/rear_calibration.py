@@ -11,9 +11,9 @@ from typing import Any, Callable
 
 import yaml
 
-from jasper.audio_routes.camilla_emit import emit_delay_filter, emit_gain_filter, emit_mixer
+from jasper.camilla.emit import emit_delay_filter, emit_gain_filter, emit_mixer
 from jasper.platform.json_fields import CodedFieldError, JsonFields, finite_float
-from jasper.platform.speaker_layout import CardioidCabinet
+from jasper.output.speaker_layout import CardioidCabinet
 
 KIND = "jts_rear_calibration"
 SCHEMA = 2

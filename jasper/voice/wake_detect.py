@@ -4,12 +4,9 @@
 
 """jasper-voice's wake detection on its one leg, the chip's cleaned beam.
 
-Owns the detector, its refractory latch, the capture ring and the acoustic
-condition, and turns a scored frame into at most one `WakeFire` per user
-attempt. `WakeLoop` builds one at construction time, reads and writes its
-public attributes directly, and owns everything a fire leads to — the
-pre-roll freeze, the acquire buffer, peer arbitration, cues and the turn.
-See ADR-0458.
+It turns scored frames into at most one ``WakeFire`` per user attempt (the
+refractory latch). ``WakeLoop`` owns everything a fire leads to: pre-roll,
+arbitration, cues and the turn. See ADR-0458.
 """
 
 from __future__ import annotations
@@ -23,13 +20,13 @@ from dataclasses import dataclass
 
 from jasper.platform.log_event import log_event
 
-from ..config import Config
-from jasper.runtime.mic_capture import MicCapture
-from jasper.playback_state.wake_condition_context import AMBIENT_FLOOR_DBFS, classify_condition
-from jasper.service_state.wake_events import CAPTURE_POST_SEC, CAPTURE_PRE_SEC
-from jasper.service_state.wake_ports import ON_LEG, LegSpec
+from .config import Config
+from jasper.voice.mic_capture import MicCapture
+from jasper.voice.wake_condition_context import AMBIENT_FLOOR_DBFS, classify_condition
+from jasper.voice.wake_events import CAPTURE_POST_SEC, CAPTURE_PRE_SEC
+from jasper.aec.wake_ports import ON_LEG, LegSpec
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 # Acoustic tail margin after the output owner has drained a turn.
 WAKE_REFRACTORY_SEC = 0.2

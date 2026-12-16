@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.wake_events.WakeEventStore."""
 from __future__ import annotations
 
 import asyncio
@@ -18,8 +17,8 @@ import pytest
 from tests._log_events import event_fields
 
 from jasper.platform import atomic_io
-from jasper.service_state import wake_events
-from jasper.service_state.wake_events import (
+from jasper.voice import wake_events
+from jasper.voice.wake_events import (
     DEFAULT_MAX_AUDIO_BYTES,
     ROLLED_OFF_SENTINEL,
     SAMPLE_RATE_HZ,
@@ -36,7 +35,6 @@ from ._async_wait import wait_signalled
 
 @pytest.fixture
 def store(tmp_path: Path) -> WakeEventStore:
-    """Fresh store rooted at a tmp dir; opened, ready for writes."""
     s = WakeEventStore(tmp_path)
     s.open()
     yield s
@@ -66,7 +64,7 @@ def test_make_event_id_is_sortable():
     late = datetime(2026, 5, 22, 14, 30, 12, tzinfo=timezone.utc)
     assert make_event_id(early) < make_event_id(late)
 # ---------------------------------------------------------------------------
-# Schema migration / lifecycle
+# Schema / lifecycle
 # ---------------------------------------------------------------------------
 
 
@@ -202,31 +200,6 @@ async def test_begin_event_condition_class_defaults_null(store: WakeEventStore):
     row = await store.get_event("evt-nocond")
     assert row is not None
     assert row["condition_class"] is None
-
-
-def test_migration_columns_backfill_music_renderer_and_condition_class():
-    """Guard the backfill: music_renderer shipped in CREATE TABLE but was
-    missing from _MIGRATION_COLUMNS, so upgraded (not reset) DBs lacked it
-    and dropped every telemetry INSERT; condition_class is new."""
-    from jasper.service_state.wake_events import _MIGRATION_COLUMNS
-    cols = {name for name, _typ in _MIGRATION_COLUMNS}
-    assert "music_renderer" in cols
-    assert "condition_class" in cols
-
-
-def test_migration_columns_include_chip_aec_columns():
-    """Chip-AEC promotion: the per-beam score/audio columns must be in
-    _MIGRATION_COLUMNS so an already-deployed Pi backfills them on upgrade
-    (the same backfill gap music_renderer hit)."""
-    from jasper.service_state.wake_events import _MIGRATION_COLUMNS
-    cols = {name for name, _typ in _MIGRATION_COLUMNS}
-    for c in (
-        "audio_chip_aec_150_path", "audio_chip_aec_210_path",
-        "peak_score_chip_aec_150", "peak_score_chip_aec_210",
-        "peak_offset_ms_chip_aec_150", "peak_offset_ms_chip_aec_210",
-        "mic_rms_dbfs_chip_aec_150", "mic_rms_dbfs_chip_aec_210",
-    ):
-        assert c in cols, c
 
 
 async def test_begin_event_allows_null_off_score(store: WakeEventStore):
@@ -628,153 +601,6 @@ async def test_begin_event_chip_aec_columns_default_null(store: WakeEventStore):
         assert row[col] is None, col
 
 
-def test_schema_migration_adds_columns_to_existing_db(tmp_path: Path):
-    """An older DB (created without the post-v1 columns) gets
-    them added via ALTER TABLE on open(). Existing rows survive
-    unchanged with NULL in the new columns."""
-    db_path = tmp_path / "wake-events.sqlite3"
-    # Simulate a pre-migration DB: create the table WITHOUT the new
-    # columns + insert one row.
-    legacy_conn = sqlite3.connect(str(db_path))
-    legacy_conn.execute("""
-        CREATE TABLE wake_events (
-          event_id            TEXT PRIMARY KEY,
-          ts_utc              TEXT NOT NULL,
-          trigger_kind        TEXT NOT NULL,
-          peak_score_aec_on   REAL,
-          peak_score_aec_off  REAL,
-          peak_offset_ms_on   INTEGER,
-          peak_offset_ms_off  INTEGER,
-          threshold           REAL NOT NULL,
-          ts_late_cancel      TEXT,
-          ts_peer_lost        TEXT,
-          ts_gate_blocked     TEXT,
-          ts_turn_opened      TEXT,
-          ts_speech_detected  TEXT,
-          ts_response_started TEXT,
-          ts_tool_called      TEXT,
-          ts_tool_completed   TEXT,
-          ts_turn_complete    TEXT,
-          outcome             TEXT NOT NULL,
-          outcome_detail      TEXT,
-          tool_name           TEXT,
-          wake_model          TEXT NOT NULL,
-          music_active        INTEGER NOT NULL DEFAULT 0,
-          music_renderer      TEXT,
-          music_volume_db     REAL,
-          voice_provider      TEXT,
-          bridge_config_json  TEXT,
-          audio_on_path       TEXT,
-          audio_off_path      TEXT,
-          label               TEXT,
-          label_notes         TEXT
-        )
-    """)
-    legacy_conn.execute(
-        "INSERT INTO wake_events (event_id, ts_utc, trigger_kind, "
-        "threshold, outcome, wake_model) VALUES (?, ?, ?, ?, ?, ?)",
-        ("legacy-1", "2026-05-21T20:00:00Z", "fire_aec_on",
-         0.5, "completed", "jarvis_v2.onnx"),
-    )
-    legacy_conn.commit()
-    legacy_conn.close()
-
-    # Open via WakeEventStore — should ALTER in the new columns
-    # idempotently, preserving the legacy row.
-    s = WakeEventStore(tmp_path)
-    s.open()
-    conn = sqlite3.connect(db_path)
-    try:
-        # Legacy row survives with the new columns set to NULL
-        cur = conn.execute(
-            "SELECT event_id, mic_muted, mic_rms_dbfs_on, mic_rms_dbfs_off "
-            "FROM wake_events WHERE event_id='legacy-1'"
-        )
-        row = cur.fetchone()
-        assert row == ("legacy-1", None, None, None)
-        # New columns are now in the table schema
-        cur = conn.execute(
-            "PRAGMA table_info(wake_events)"
-        )
-        cols = {r[1] for r in cur.fetchall()}
-        assert "mic_muted" in cols
-        assert "mic_rms_dbfs_on" in cols
-        assert "mic_rms_dbfs_off" in cols
-    finally:
-        s.close()
-
-    conn.close()
-
-    # Calling open() again is still idempotent (no duplicate-column
-    # error from running ALTER TABLE a second time).
-    s2 = WakeEventStore(tmp_path)
-    s2.open()
-    s2.close()
-
-
-def test_schema_migration_adds_chip_aec_columns_to_existing_db(tmp_path: Path):
-    """A DB created before the chip-AEC promotion (no chip score/audio
-    columns) gets them added via ALTER TABLE on open(), so an already-
-    deployed Pi can record chip-leg telemetry the moment the household
-    opts the chip leg in."""
-    db_path = tmp_path / "wake-events.sqlite3"
-    # Minimal pre-promotion core; the migration loop adds every
-    # _MIGRATION_COLUMNS entry not already present (incl. the chip six).
-    legacy_conn = sqlite3.connect(str(db_path))
-    # Includes label/label_notes because _SCHEMA_SQL creates an index on
-    # `label` at open() — a legacy table missing it would fail the index
-    # build before the column migration even runs. The v1 audio paths are
-    # there because open() prunes on them.
-    legacy_conn.execute("""
-        CREATE TABLE wake_events (
-          event_id     TEXT PRIMARY KEY,
-          ts_utc       TEXT NOT NULL,
-          trigger_kind TEXT NOT NULL,
-          threshold    REAL NOT NULL,
-          outcome      TEXT NOT NULL,
-          wake_model   TEXT NOT NULL,
-          audio_on_path TEXT,
-          audio_off_path TEXT,
-          label        TEXT,
-          label_notes  TEXT
-        )
-    """)
-    legacy_conn.execute(
-        "INSERT INTO wake_events (event_id, ts_utc, trigger_kind, "
-        "threshold, outcome, wake_model) VALUES (?, ?, ?, ?, ?, ?)",
-        ("legacy-pre-chip", "2026-05-30T20:00:00Z", "fire_aec_on",
-         0.5, "completed", "jarvis_v2.onnx"),
-    )
-    legacy_conn.commit()
-    legacy_conn.close()
-
-    chip_cols = [
-        "audio_chip_aec_150_path", "audio_chip_aec_210_path",
-        "peak_score_chip_aec_150", "peak_score_chip_aec_210",
-        "peak_offset_ms_chip_aec_150", "peak_offset_ms_chip_aec_210",
-        "mic_rms_dbfs_chip_aec_150", "mic_rms_dbfs_chip_aec_210",
-    ]
-    s = WakeEventStore(tmp_path)
-    s.open()
-    conn = sqlite3.connect(db_path)
-    try:
-        cur = conn.execute(
-            "PRAGMA table_info(wake_events)"
-        )
-        cols = {r[1] for r in cur.fetchall()}
-        for c in chip_cols:
-            assert c in cols, f"migration did not add {c}"
-        # Pre-existing row survives, all chip columns NULL.
-        cur = conn.execute(
-            f"SELECT {', '.join(chip_cols)} FROM wake_events "
-            "WHERE event_id='legacy-pre-chip'"
-        )
-        assert cur.fetchone() == (None,) * len(chip_cols)
-    finally:
-        conn.close()
-        s.close()
-
-
 async def test_retention_only_writes_sentinel_for_legs_that_had_audio(
     tmp_path: Path,
 ):
@@ -838,7 +664,7 @@ async def test_retention_marks_dtln_path_as_rolled_off(tmp_path: Path):
         assert row["audio_dtln_path"] == ROLLED_OFF_SENTINEL, (
             "audio_dtln_path still points at the deleted file; the "
             "sentinel update missed the third leg. Check "
-            "_mark_audio_rolled_off in jasper/service_state/wake_events.py."
+            "_mark_audio_rolled_off in jasper/voice/wake_events.py."
         )
         # Second event keeps its real paths
         row2 = await s.get_event("evt-2")
@@ -944,7 +770,6 @@ def test_open_survives_a_prune_it_cannot_run(tmp_path: Path, caplog):
 async def _seed_event(
     store: WakeEventStore, event_id: str, ts_utc: str | None = None,
 ) -> None:
-    """Insert a minimal wake_event row with a controllable ts_utc."""
     await store.begin_event(
         event_id=event_id,
         trigger_kind="fire_aec_on",

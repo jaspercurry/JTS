@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for Pi 5 Wi-Fi scan suppression repair helpers."""
 from __future__ import annotations
 
 import json
@@ -13,6 +12,7 @@ import struct
 import pytest
 
 from jasper.net import wifi_scan_repair
+from tests._log_events import event_fields
 
 
 def test_parse_enum_constant_handles_sequential_and_assigned_values():
@@ -124,17 +124,8 @@ def test_maybe_repair_attempt_success_writes_cooldown(tmp_path, monkeypatch, cap
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert state["lastAck"] is True
     assert state["nextAllowedAt"] == 115.0
-    # Pin the migrated emit: the bool ack renders as lowercase logfmt
-    # (`true`), not Python's `True`. This is the intentional, more-correct
-    # on-the-wire change the canonical helper makes.
-    attempt_lines = [
-        r.getMessage()
-        for r in caplog.records
-        if r.getMessage().startswith("event=wifi_scan_repair.attempt ")
-    ]
-    assert attempt_lines == [
-        "event=wifi_scan_repair.attempt iface=wlan0 driver=brcmfmac ack=true"
-    ]
+    fields = event_fields(caplog, "wifi_scan_repair.attempt")
+    assert (fields["iface"], fields["driver"], fields["ack"]) == ("wlan0", "brcmfmac", "true")
 
 
 def test_maybe_repair_error_uses_failure_cooldown(tmp_path, monkeypatch):
@@ -196,14 +187,11 @@ def test_cli_json_reports_repair_result(tmp_path, monkeypatch, capsys):
 
 
 def _nlmsg(nlmsg_type: int, payload: bytes = b"") -> bytes:
-    """Pack one netlink message of ``nlmsg_type`` with ``payload``."""
     length = 16 + len(payload)
     return struct.pack("IHHII", length, nlmsg_type, 0, 0, 0) + payload
 
 
 class _FakeNetlinkSocket:
-    """A fake AF_NETLINK socket for driving send_crit_proto_stop()."""
-
     def __init__(self, recv_frames, *, repeat_last: bool = False):
         self._frames = list(recv_frames)
         self._repeat_last = repeat_last

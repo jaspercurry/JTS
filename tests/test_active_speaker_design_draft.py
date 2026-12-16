@@ -31,7 +31,7 @@ from jasper.active_speaker.declaration_vocabulary import (
 )
 from jasper.platform.json_fields import CodedFieldError
 from jasper.active_speaker.driver_pad import DriverPadError
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 from jasper.active_speaker.installation import installation_evidence, normalise_installation
 from jasper.active_speaker.layout import build_speaker_layout
 from tests.active_speaker_fixtures import current_research, mono_output_topology, research_design_draft

@@ -21,7 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 import pytest
 
 from jasper.accessories import status as accessory_status
-from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
+from jasper.measurement_window.window import MEASUREMENT_FANIN_LABEL
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
 from jasper.control import state_aggregate
@@ -351,7 +351,7 @@ def test_system_audio_quality_applies_and_try_restarts_renderers(
     # `intent_saved` is the refusal's consolation prize ("we kept your
     # choice, the restart did not happen"). On an ok it reads as a hedge.
     assert "intent_saved" not in body
-    from jasper.local_sources import local_source_audio_refresh_units
+    from jasper.local_sources.registry import local_source_audio_refresh_units
 
     assert calls == [
         ("try-restart", [unit], 5.0, True)
@@ -486,6 +486,8 @@ def test_system_action_reboot_audits_and_asks_the_broker(
     assert body["status"] == "accepted"
     assert broker_calls == [(verb, [], 5.0, True)]
     assert event_fields(caplog, "system.action")["action"] == verb
+    pending = json.loads(Path(os.environ["JASPER_REBOOT_RECORD_DIR"], "reboot_record.json").read_text())
+    assert (pending["cause"], pending["detail"]) == ("requested", verb)
 
 
 @pytest.mark.parametrize("verb", ["reboot", "poweroff"])
@@ -497,7 +499,7 @@ def test_system_action_reboot_survives_a_dead_broker(
     """The broker's socket bind is deliberately non-fatal, so the dashboard
     reboot/poweroff must not hard-depend on it: with the socket unreachable
     jasper-control still spawns the action itself and answers 202."""
-    import jasper.control.restart_broker as rb
+    import jasper.platform.restart_broker as rb
 
     base, _ = server_with_coordinator
     popens: list[list[str]] = []
@@ -1088,7 +1090,7 @@ class FakeCamillaMetrics:
 def test_state_audio_metrics_sanitize_non_finite_values(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
-    import jasper.audio_control.camilla as camilla_mod
+    import jasper.camilla.client as camilla_mod
 
     base, _ = server_with_coordinator
     state_path = tmp_path / "speaker_volume.json"
@@ -1123,7 +1125,7 @@ def test_state_audio_metrics_publish_every_playback_channel(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
     """#2668: a 4-output active-crossover box must publish four levels."""
-    import jasper.audio_control.camilla as camilla_mod
+    import jasper.camilla.client as camilla_mod
 
     base, _ = server_with_coordinator
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "speaker_volume.json"))
@@ -1277,7 +1279,7 @@ def test_state_camilla_probe_times_out_fail_soft(
     stalled) must not hang /state: the camilla probe self-bounds and its
     section reports null, while the rest of the aggregate still resolves
     — the same fail-soft contract its sibling probes already honor."""
-    import jasper.audio_control.camilla as camilla_mod
+    import jasper.camilla.client as camilla_mod
     import jasper.control.state_aggregate as sa
 
     class HangingCamilla:
@@ -1320,8 +1322,8 @@ async def test_state_aggregate_budget_fails_loud_on_runaway_probe(
     """If a probe blows past its own ceiling, the aggregate liveness
     budget converts the hang into a logged failure (the handler turns it
     into a 502) rather than parking a bounded worker forever — so an
-    overload can't manufacture a T5.2 reboot via a wedged /state."""
-    import jasper.audio_control.camilla as camilla_mod
+    overload can't manufacture a system-supervisor reboot via a wedged /state."""
+    import jasper.camilla.client as camilla_mod
     import jasper.control.state_aggregate as sa
 
     class HangingCamilla:
@@ -1374,7 +1376,7 @@ def test_state_home_assistant_unconfigured(server_with_coordinator, monkeypatch)
 def test_state_home_assistant_connected(server_with_coordinator, monkeypatch):
     """Configured + reachable: /system/snapshot.home_assistant carries
     instance_name + version from the injected child-cache status provider."""
-    import jasper.service_state.home_assistant as ha_mod
+    import jasper.tools.home_assistant_client as ha_mod
     base, _ = server_with_coordinator
 
     async def should_not_run():
@@ -1456,7 +1458,7 @@ def test_system_restart_audio_uses_local_source_registry(
     monkeypatch, server_with_coordinator,
 ):
     """restart-audio restarts core audio but only try-restarts local sources."""
-    from jasper.local_sources import local_source_audio_refresh_units
+    from jasper.local_sources.registry import local_source_audio_refresh_units
 
     calls = _record_broker(monkeypatch)
     base, _fake = server_with_coordinator
@@ -1529,7 +1531,7 @@ def test_system_restart_audio_reports_each_renderer_on_its_own(
 ):
     """A renderer this box never installed (rc 5) is skipped, not a failure;
     a renderer that really refused fails alone."""
-    from jasper.local_sources import local_source_audio_refresh_units
+    from jasper.local_sources.registry import local_source_audio_refresh_units
 
     odd_one = local_source_audio_refresh_units()[0]
     _record_broker(monkeypatch, unit_rc={odd_one: rc})

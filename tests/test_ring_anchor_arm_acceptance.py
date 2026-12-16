@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from jasper.fanin.coupling_reconcile import (
+from jasper.route.coupling import (
     CAMILLA_ANCHOR_CONVERGED_DETAIL,
     CARRIER_TRANSIENT_ACTIVE_REFUSAL,
 )
-from jasper.fanin.ring_readiness import ring_endpoint_anchor_converged
-from jasper.dsp_control.fanin_coupling import (
+from jasper.route.ring_readiness import ring_endpoint_anchor_converged
+from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
@@ -25,7 +25,7 @@ from jasper.dsp_control.fanin_coupling import (
 # The ALSA active lane a roleful box plays into BEFORE it is armed — the
 # "incoherent endpoint" fixture below. Resolved from the contract rather than
 # spelled, so a rename moves this test with it.
-from jasper.dsp_control.camilla_config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
+from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
 from tests._log_events import event_field_maps
 
 # The canonical saved dual-Apple composite: 4 outputs, left woofer/tweeter on
@@ -108,7 +108,7 @@ def _stage_box(
     import json
 
     from jasper.active_speaker.graph_selector import write_camilla_statefile
-    from jasper.fanin import ring_readiness as rh
+    from jasper.route import ring_readiness as rh
 
     configs = tmp_path / "configs"
     configs.mkdir(parents=True, exist_ok=True)
@@ -196,7 +196,7 @@ def test_a_coherent_ring_endpoint_anchor_is_proved_converged(tmp_path, monkeypat
 
 def test_the_arm_camilla_step_converges_on_that_anchor(tmp_path, monkeypatch):
     """The step 3 that failed on jts.local now converges, with its OWN detail."""
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     _stage_box(
         tmp_path,
@@ -225,20 +225,16 @@ def _arm_spine_ready(tmp_path, monkeypatch):
 
 def _arm_with_camilla_detail(tmp_path, detail: str):
     """Run a real arm whose camilla step answers ``detail``. Returns the result."""
-    from jasper.fanin.coupling_reconcile import reconcile_coupling
+    from jasper.route.coupling import reconcile_coupling
 
     fanin_env = tmp_path / "fanin.env"
     fanin_env.write_text("", encoding="utf-8")
-    outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text("", encoding="utf-8")
     return reconcile_coupling(
         reason="test",
         env_path=fanin_env,
-        outputd_env_path=outputd_env,
         restart_fanin=lambda: (True, ""),
         restart_outputd=lambda: (True, ""),
         reconcile_camilla=lambda: (True, detail),
-        kick_hardware_reconcile=lambda: (True, ""),
     )
 
 
@@ -265,13 +261,13 @@ def test_the_converged_arm_says_so_on_the_operator_stdout_line(
     tmp_path, monkeypatch, capsys
 ):
     """OBSERVABILITY, at the surface the operator actually reads."""
-    from jasper.fanin.coupling_reconcile import CouplingResult
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route.coupling import CouplingResult
+    from jasper.cli import fanin_coupling_reconcile
 
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
-    monkeypatch.setattr(cr, "ENTRY_LOCK_PATH", str(tmp_path / "entry.lock"))
+    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(tmp_path / "entry.lock"))
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_coupling",
         lambda *a, **k: CouplingResult(
             ok=True,
@@ -282,7 +278,7 @@ def test_the_converged_arm_says_so_on_the_operator_stdout_line(
             detail=CAMILLA_ANCHOR_CONVERGED_DETAIL,
         ),
     )
-    assert cr.main([COUPLING_SHM_RING]) == 0
+    assert fanin_coupling_reconcile.main([COUPLING_SHM_RING]) == 0
     assert f"detail={CAMILLA_ANCHOR_CONVERGED_DETAIL}" in capsys.readouterr().out
 
 
@@ -328,7 +324,7 @@ def test_the_arm_hands_the_camilla_rung_the_daemon_reported_path(
     payload field through. Without this the divergence test above guards a
     function nobody calls that way.
     """
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
     from jasper.sound import runtime
 
     async def fake_reconcile_current_dsp(**_kwargs):
@@ -576,7 +572,7 @@ def test_an_anchor_still_at_the_ALOOP_endpoint_is_refused(tmp_path, monkeypatch)
     plays the snd-aloop active lane — accepting it would report an arm converged
     while CamillaDSP still writes the lane the ring replaced.
     """
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     _stage_box(
         tmp_path,
@@ -601,7 +597,7 @@ def test_a_commissioning_load_is_never_accepted(tmp_path, monkeypatch):
     """A per-driver commissioning graph is a TRANSIENT with a driver armed at
     level.
     """
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     commissioning_graph_name = "active_speaker_commissioning.yml"
 
@@ -729,7 +725,7 @@ def test_a_different_carrier_refusal_is_never_routed_to_the_acceptance(
     different contract with a different remedy, and a coherent-looking box must
     not launder it into a converged arm.
     """
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     _stage_box(
         tmp_path,
@@ -773,7 +769,7 @@ def test_the_journal_records_both_acceptance_outcomes(tmp_path, monkeypatch, cap
     """THE SURFACE AN OPERATOR GREPS ON A PI, pinned."""
     import logging
 
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
 
     coherent = _graph_yaml(
         capture_device=RING_CAPTURE_DEVICE,
@@ -822,7 +818,7 @@ def test_an_applied_baseline_arm_is_unchanged(monkeypatch):
     reconcile RECONCILES and never reaches the acceptance — the arm reports the
     same detail it always did, and stays silent on the operator's stdout line.
     """
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route import coupling as cr
     from jasper.sound import runtime
 
     async def fake_reconcile_current_dsp(**kwargs):
@@ -847,13 +843,13 @@ def test_an_ordinary_arm_prints_no_detail(tmp_path, monkeypatch, capsys):
     """CONTROL for the stdout assertion above: without it, that test would also
     pass if EVERY arm had started printing its camilla detail.
     """
-    from jasper.fanin.coupling_reconcile import CouplingResult
-    from jasper.fanin import coupling_reconcile as cr
+    from jasper.route.coupling import CouplingResult
+    from jasper.cli import fanin_coupling_reconcile
 
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
-    monkeypatch.setattr(cr, "ENTRY_LOCK_PATH", str(tmp_path / "entry.lock"))
+    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(tmp_path / "entry.lock"))
     monkeypatch.setattr(
-        cr,
+        fanin_coupling_reconcile,
         "reconcile_coupling",
         lambda *a, **k: CouplingResult(
             ok=True,
@@ -863,5 +859,5 @@ def test_an_ordinary_arm_prints_no_detail(tmp_path, monkeypatch, capsys):
             reconciled_camilla=True,
         ),
     )
-    assert cr.main([COUPLING_SHM_RING]) == 0
+    assert fanin_coupling_reconcile.main([COUPLING_SHM_RING]) == 0
     assert "detail=" not in capsys.readouterr().out

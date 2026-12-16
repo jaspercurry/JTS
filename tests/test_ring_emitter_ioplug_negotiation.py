@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.dsp_control import ring_conf
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin import ring_conf
+from jasper.fanin.coupling import (
     DEFAULT_FANIN_RING_SLOTS,
     RING_A_CHANNELS,
     RING_CAMILLA_CHUNKSIZE,
@@ -25,7 +25,7 @@ from jasper.dsp_control.fanin_coupling import (
 from tests._ring_negotiation_model import accept, ioplug_constraints, negotiate
 from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 from tests.ring_abi import ring_abi
-from jasper.platform.ring_header import (
+from jasper.fanin.ring_header import (
     RING_SAMPLE_FORMAT_NAMES,
     RING_SAMPLE_FORMAT_S16LE,
     RING_SAMPLE_FORMAT_S32LE,

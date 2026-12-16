@@ -14,7 +14,7 @@ import pytest
 
 from jasper.cli.doctor import _evidence, _shared, renderers
 from jasper.cli.doctor.renderers import _classify_mux_mode
-from jasper.playback_state.music_sources import MUSIC_SOURCES
+from jasper.local_sources.music_sources import MUSIC_SOURCES
 
 from .doctor_test_support import _fresh_cfg, _grouping_cfg
 
@@ -273,15 +273,13 @@ def test_check_airplay_advert_resolves_verdicts(
 
 
 @pytest.mark.parametrize(
-    "seed_registry,cache_exists",
+    "seed_registry",
     [
-        pytest.param(True, False, id="registered_no_caches"),
-        pytest.param(False, False, id="no_registry_no_legacy_cache"),
+        pytest.param(True, id="registered_no_caches"),
+        pytest.param(False, id="no_registry"),
     ],
 )
-def test_spotify_cache_missing_is_ok(
-    monkeypatch, tmp_path, seed_registry, cache_exists,
-):
+def test_spotify_cache_missing_is_ok(monkeypatch, tmp_path, seed_registry):
     """A configured account with no linked token yet, or no account at
     all, is a setup step remaining — not a fault (ADR-0233)."""
     accounts_path = tmp_path / "accounts.json"
@@ -291,15 +289,11 @@ def test_spotify_cache_missing_is_ok(
                 {"name": "jasper", "cache_path": str(tmp_path / "missing.json")},
             ],
         }))
-    legacy_cache = tmp_path / "legacy-cache"
-    if cache_exists:
-        legacy_cache.write_text("{}")
     cfg = _fresh_cfg(
         monkeypatch,
         GEMINI_API_KEY="AIzaSyTest",
         SPOTIFY_CLIENT_ID="test-client-id",
         JASPER_SPOTIFY_ACCOUNTS_PATH=str(accounts_path),
-        SPOTIFY_CACHE_PATH=str(legacy_cache),
     )
 
     r = renderers.check_spotify_cache(cfg)
@@ -961,7 +955,7 @@ def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
     """The dumb-follower profile deliberately stops the renderer stack —
     every liveness check for a parked unit must read ok/'parked', never
     fail against intended state."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     monkeypatch.setattr(
         mr_config,
         "load_config",
@@ -987,7 +981,7 @@ def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
 def test_renderer_checks_probe_normally_when_solo(monkeypatch):
     """The parked skip must vanish on a solo speaker — a dead librespot
     is a real failure there. (Fail-open contract of the predicate.)"""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     monkeypatch.setattr(
         mr_config,
         "load_config",
@@ -1126,7 +1120,7 @@ def test_voice_aec_checks_read_parked_on_bonded_follower(monkeypatch):
     """PR-B: voice + the AEC stack park on a bonded follower — the
     bridge/mic liveness checks must read parked, never fail against
     intended state."""
-    import jasper.multiroom.config as mr_config
+    import jasper.grouping.config as mr_config
     from jasper.cli.doctor import aec as adoc
     from jasper.cli.doctor import audio as audoc
 
@@ -1291,7 +1285,7 @@ def test_classify_mux_mode_reports_a_valid_manual_pin(tmp_path):
 
 def test_check_spotify_connect_device_redacts_client_build_crash(monkeypatch):
     cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", SPOTIFY_CLIENT_ID="cid")
-    import jasper.service_state.spotify_router as spotify_router_mod
+    import jasper.local_sources.spotify_router as spotify_router_mod
 
     def _boom(*a, **k):
         raise RuntimeError("token=abcdef0123456789 client build failed")
@@ -1308,8 +1302,8 @@ def test_check_spotify_connect_device_redacts_client_build_crash(monkeypatch):
 def test_check_spotify_connect_device_redacts_devices_fetch_crash(monkeypatch):
     cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", SPOTIFY_CLIENT_ID="cid")
     cfg = dataclasses.replace(cfg, spotify_device_name="jts-test-device")
-    import jasper.service_state.spotify_router as spotify_router_mod
-    from jasper.service_state.accounts import Account
+    import jasper.local_sources.spotify_router as spotify_router_mod
+    from jasper.local_sources.spotify_accounts import Account
 
     class _OkSp:
         def devices(self):

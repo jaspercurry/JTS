@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Import-time compatibility smoke for the shared protobuf runtime."""
-
 import subprocess
 import sys
 

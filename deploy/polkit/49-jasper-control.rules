@@ -9,13 +9,13 @@
 // (deploy/systemd/jasper-control.service), every privileged systemctl /
 // reboot / poweroff it runs is mediated by polkit instead of being a uid-0
 // bypass. jasper-control performs these from the in-process restart broker
-// (jasper/control/restart_broker.py — reboot/poweroff, the /system buttons,
+// (jasper/platform/restart_broker.py — reboot/poweroff, the /system buttons,
 // system_supervisor's recovery reboot, and shairport_supervisor's wedge
 // restart all route through it, falling back to a direct spawn only when
 // the broker itself is unreachable) AND directly from its other supervisors
 // (grouping/aec reconciler kicks). Without this rule the implicit default for all of these
 // is auth_admin / auth_admin_keep, which DENIES a headless daemon (no agent
-// to authenticate), silently breaking the Tier-3/Tier-5 recovery paths.
+// to authenticate), silently breaking the recovery paths.
 // Verified on hardware
 // (Pi 5, polkit 126, Trixie).
 //
@@ -24,7 +24,7 @@
 // ubiquitous desktop idiom (gate on subject.active) would NEVER fire here.
 //
 // The MANAGED_UNITS and START_ONLY_UNITS allowlists below MUST stay in
-// lockstep with jasper.control.restart_broker — the broker authz and this
+// lockstep with jasper.platform.restart_broker — the broker authz and this
 // polkit grant are the same source of truth so a unit the broker accepts can
 // never be polkit-denied (or vice-versa). The broker enforces the start-only
 // semantics; polkit only grants jasper-control manage-units for the union.
@@ -106,7 +106,7 @@ polkit.addRule(function(action, subject) {
     // (NULL details) and `systemctl restart` consults it, so granting it would
     // re-open restart-of-any-unit and defeat the manage-units allowlist above.)
 
-    // `systemctl reboot` / `poweroff` (the /system buttons + the T5.2
+    // `systemctl reboot` / `poweroff` (the /system buttons + the
     // system_supervisor clean recovery reboot) go through logind. logind picks
     // the base action when idle, the -multiple-sessions variant when another
     // session exists (an SSH login counts), and the -ignore-inhibit variant

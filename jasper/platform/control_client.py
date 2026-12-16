@@ -2,31 +2,19 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Typed client for the jasper-control daemon (the local control service).
+"""Typed client for the jasper-control daemon (``http://127.0.0.1:8780``).
 
-jasper-control runs at ``http://127.0.0.1:8780`` and owns the household's
-volume / source / mic / AEC / cue / state endpoints — its route table in
-``jasper/control/server.py`` is the contract this module mirrors. Many
-daemons and CLIs talk to it, so this is the ONE place that owns the base
-URL, the timeout policy, the transport, and the error model. Call sites use
-methods here instead of each re-deriving ``http://127.0.0.1:8780`` + a
-urllib/httpx block with its own timeout and error handling.
+The one place that owns the base URL, timeout policy, transport and error
+model; its route table is ``jasper/control/server.py``, which this module
+mirrors (``tests/test_platform_control_client.py`` asserts the paths exist).
 
-Transport is stdlib only on purpose: jasper-control is always localhost with
-no TLS, so httpx's connection-pool / TLS / HTTP2 machinery is pure RAM tax on
-a 1 GB Pi, and a loopback connect is microseconds — no pooling is needed, and
-each request closes its connection so the FD count stays flat.
+Transport is stdlib only on purpose: jasper-control is localhost with no TLS,
+so httpx's pool/TLS/HTTP2 machinery is pure RAM tax on a 1 GB Pi, and each
+request closes its connection so the FD count stays flat.
 
-- **Sync** one-shot callers (``jasper-doctor``, the cue CLI, audio validation,
-  the web wizards) use the module-level functions.
-- **Long-lived async** daemons (the accessory bridge, usbsink) use
-  :class:`AsyncControlClient`, which runs the same blocking transport in
-  ``asyncio.to_thread`` so the event loop stays responsive, and is trivially
-  faked in tests.
-
-When a new control endpoint gets a caller, add a semantic method here rather
-than scattering another literal. ``tests/test_platform_control_client.py``
-asserts the paths this client targets all exist in the server's route table.
+Sync one-shot callers use the module-level functions; long-lived async daemons
+use :class:`AsyncControlClient`, which runs the same blocking transport in
+``asyncio.to_thread``.
 """
 from __future__ import annotations
 
@@ -80,7 +68,7 @@ DEFAULT_TIMEOUT = 2.0
 PEER_RESPONSE_MAX_BYTES = 64 * 1024
 
 # Cap on a body read from THIS box's jasper-control. The local aggregates are
-# legitimately large and they move: on jts3 (Pi 5, 2026-09-09) /system/snapshot
+# legitimately large and they move: on a Pi 5 /system/snapshot
 # measured 53,407 B and then 62,850 B minutes later — 96% of the peer cap — with
 # /state at 46,858 B and /system/diagnostics at 32,557 B. The peer cap would
 # fail the local dashboard on the next block that grows, so the local read

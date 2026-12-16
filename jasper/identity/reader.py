@@ -4,32 +4,20 @@
 
 """The single speaker-identity reader.
 
-One place that assembles "who is this speaker" — display name, room,
-mDNS hostname, and stable peer_id — so consumers (`/sound/pair/`,
-`control_advert`, future bond/grouping code) stop reconstructing identity
-ad-hoc and drifting from each other.
+One place that assembles display name, room, mDNS hostname and stable
+peer_id, so consumers stop reconstructing identity ad-hoc.
 
-Room precedence is the point: the room lives in the identity home
-(:mod:`jasper.identity.speaker_name`), so that wins. A legacy fallback to
-peering's own `JASPER_PEER_ROOM` keeps `/sound/pair/` consistent on installs
-that still carry a pre-identity peering room but haven't moved it into the
-identity home yet.
+Room precedence: the identity home (:mod:`jasper.identity.speaker_name`) wins,
+then the hostname-derived default.
 
-``read_identity()`` is TOTAL: every field has a safe fallback and the
-function never raises, so an unreadable file or missing env degrades to a
-sensible default rather than breaking a caller's render path.
+``read_identity()`` is TOTAL: every field has a safe fallback and it never
+raises.
 
 Scope split with :mod:`jasper.identity.identity_state`: this module reads the
-*intended* identity (display name, room, configured hostname, stable
-peer_id). ``identity_state`` reads the *observed* network identity —
-what Avahi actually advertises after RFC 6762 collision renames, as
-snapshotted by ``jasper-identity-reconcile`` into
-``/var/lib/jasper/identity.env``. Intended vs observed disagreeing is
-exactly the drift the reconciler surfaces; consumers pick the side
-they mean. ``resolve_hostname`` below crosses to that file for the one
-value it records on the *intended* side — the reconciler's snapshot of
-``JASPER_HOSTNAME`` — and never for the observed names, so the split
-holds.
+*intended* identity, that one the *observed* network identity. The two can
+disagree after an RFC 6762 collision rename. ``resolve_hostname`` crosses to
+that file only for the reconciler's snapshot of ``JASPER_HOSTNAME`` (an
+intended value), never for the observed names.
 """
 from __future__ import annotations
 
@@ -53,10 +41,6 @@ PEER_ID_FILE = "/var/lib/jasper/peer_id"
 # one. The same name the management-host allowlist defaults to, from its
 # owner, so a bare speaker is reachable at the name identity prints.
 DEFAULT_HOSTNAME = DEFAULT_MANAGEMENT_HOSTNAME
-
-# Legacy env var from the pre-identity peering room. Read here only as a
-# fallback so an older install still surfaces a room.
-LEGACY_PEER_ROOM_ENV = "JASPER_PEER_ROOM"
 
 
 @dataclass(frozen=True)
@@ -88,8 +72,7 @@ def _resolve_room() -> str:
     """Room with identity-home-wins precedence (never raises).
 
       1. identity home — speaker_name.runtime_room()
-      2. legacy peering env — JASPER_PEER_ROOM
-      3. hostname-derived default — speaker_name.default_room()
+      2. hostname-derived default — speaker_name.default_room()
     """
     try:
         room = speaker_name.runtime_room()
@@ -97,10 +80,6 @@ def _resolve_room() -> str:
             return room
     except Exception:  # noqa: BLE001
         logger.debug("identity: runtime_room failed", exc_info=True)
-
-    legacy = os.environ.get(LEGACY_PEER_ROOM_ENV, "").strip()
-    if legacy:
-        return legacy
 
     try:
         return speaker_name.default_room()

@@ -222,20 +222,20 @@ re-link via the wizard.
 
 **Implementation pointers:**
 
-- `jasper.service_state.spotify_router.build_clients` — returns a `BuildResult`
+- `jasper.local_sources.spotify_router.build_clients` — returns a `BuildResult`
   with `clients`, per-account `statuses` (`ACCOUNT_OK`,
   `ACCOUNT_NEEDS_OAUTH`, `ACCOUNT_REVOKED`, `ACCOUNT_ERROR`), and
   the registry's `default_name`. `_classify_oauth_error` inspects
   the `SpotifyOauthError.error` attribute first (and falls back to
   text substring search) so the classification survives spotipy
   format changes.
-- `jasper.service_state.spotify_router.Router.refresh_if_empty()` — lazy rebuild
+- `jasper.local_sources.spotify_router.Router.refresh_if_empty()` — lazy rebuild
   on first voice command after the clients dict went empty.
   Rate-limited to once per `_REFRESH_MIN_INTERVAL_SEC` (30s) to
   avoid hammering Spotify's `/api/token` on a persistently-revoked
   account. Transient rebuild failures (exception raised) do NOT
   advance the cooldown — only completed builds do.
-- `jasper.service_state.spotify_router.Router.empty_reason()` — classifies why
+- `jasper.local_sources.spotify_router.Router.empty_reason()` — classifies why
   `clients` is empty (`"revoked"`, `"needs_oauth"`, `"no_accounts"`,
   or `""` when non-empty). Tool layer reads this to pick the right
   user-facing message.
@@ -249,7 +249,7 @@ re-link via the wizard.
   works it returns None, and `Router.refresh_if_empty` retries at most every
   30s, so a revoked account does not hit Spotify's token endpoint on every
   `/volume` call.
-- `jasper.service_state.accounts.build_cache_handler` — spotipy cache adapter used by
+- `jasper.local_sources.spotify_accounts.build_cache_handler` — spotipy cache adapter used by
   every Spotify OAuth client. It publishes refreshed token JSON via a
   tempfile + `os.replace` at mode `0640`, instead of spotipy's stock
   in-place writer, so any `jasper-intsecrets` member can replace an
@@ -262,7 +262,7 @@ re-link via the wizard.
 2. `journalctl -u jasper-voice | grep -E "spotify|event=spotify"` —
    look for `event=spotify.startup_empty` or
    `router: lazy rebuild produced no clients` lines.
-3. `sudo /opt/jasper/.venv/bin/python -c "from jasper.config import Config; from jasper.voice.daemon_main import _build_router; r = _build_router(Config.from_env()); print('clients:', list(r.clients.keys()) if r else 'no router'); print('statuses:', [(s.name, s.state) for s in (r.statuses if r else [])])"` for the live state.
+3. `sudo /opt/jasper/.venv/bin/python -c "from jasper.voice.config import Config; from jasper.voice.daemon_main import _build_router; r = _build_router(Config.from_env()); print('clients:', list(r.clients.keys()) if r else 'no router'); print('statuses:', [(s.name, s.state) for s in (r.statuses if r else [])])"` for the live state.
 
 `sudo systemctl restart jasper-voice` should NOT be the first
 debugging step — the wizard already restarts on link, and the lazy
@@ -445,10 +445,10 @@ Code:
 jaspercurry/spotify-oauth-callback    GitHub Pages bounce page (separate
                                        public repo, static, hostname-agnostic
                                        via `?host=` query param)
-jasper/service_state/accounts.py                    Registry / Account
-jasper/service_state/spotify_router.py              Router.resolve_for_transport / Router.active /
+jasper/local_sources/spotify_accounts.py            Registry / Account
+jasper/local_sources/spotify_router.py              Router.resolve_for_transport / Router.active /
                                        build_clients (PKCE)
-jasper/service_state/spotify_routing.py             resolve_target (cold-start device picker, normalise)
+jasper/local_sources/spotify_routing.py             resolve_target (cold-start device picker, normalise)
 jasper/web/spotify_setup.py           jasper-web HTTP service (PKCE wizard)
 jasper/tools/transport.py             AirPlay / Spotify / Bluetooth / no-source dispatch
 jasper/tools/spotify.py               spotify_play / spotify_queue (router-aware)

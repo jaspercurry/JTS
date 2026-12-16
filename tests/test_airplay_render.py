@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from jasper.dsp_control import ring_conf
-from jasper.service_state.audio_runtime_settings import DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES
+from jasper.fanin import ring_conf
+from jasper.route.settings import DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES
 from tests.status_socket_fixtures import JsonStatusSocket
 from tests.test_ring_conf import SHIPPED_RING_CONF
 
@@ -25,7 +25,6 @@ NO_OUTPUTD_ENV = object()
 
 
 def _outputd_env(dac_buffer_frames: int = 3072) -> str:
-    """Production-shape outputd env fixture."""
     return f"JASPER_OUTPUTD_DAC_BUFFER_FRAMES={dac_buffer_frames}\n"
 
 
@@ -119,7 +118,7 @@ def _render(
         ["bash", str(SCRIPT)],
         env=env,
         # cwd=REPO (not pytest's own cwd): the script's ring-conf-parsed
-        # tier shells into `python -` and imports jasper.dsp_control.ring_conf, which
+        # tier shells into `python -` and imports jasper.fanin.ring_conf, which
         # resolves via the interpreter's own site-packages in production
         # (the runtime venv) but via the empty-string sys.path[0]-as-cwd
         # rule for the bare-python3 fallback this test environment uses —
@@ -548,7 +547,7 @@ devices:
 def test_airplay_ring_conf_geometry_propagates(tmp_path: Path):
     """A ring retune (different period_frames/n_slots in the shipped ALSA
     ring conf) must change the derived offset — the geometry is parsed via
-    jasper.dsp_control.ring_conf at render time, never hardcoded blind, so a future
+    jasper.fanin.ring_conf at render time, never hardcoded blind, so a future
     retune needs no code change here.
     """
     ring_conf = textwrap.dedent(
@@ -588,7 +587,7 @@ def test_airplay_ring_conf_geometry_propagates(tmp_path: Path):
 def test_airplay_renderer_torn_ring_conf_falls_back_to_default(tmp_path: Path):
     """A conf.d whose blocks disagree on period_frames (a torn file — a
     half-applied retune, or hand edit) must never be silently picked from;
-    jasper.dsp_control.ring_conf.ring_conf_period_frames reports indeterminate for
+    jasper.fanin.ring_conf.ring_conf_period_frames reports indeterminate for
     it, so both Ring A and Ring B fall all the way through to their
     DEFAULT_RING_A/B_LATENCY_FRAMES tier — the same total as no conf.d at
     all, never a guess built from mismatched blocks.
@@ -678,7 +677,7 @@ def test_airplay_renderer_prefers_live_ring_b_occupancy(tmp_path: Path):
 def test_ring_a_and_ring_b_defaults_match_shipped_conf_via_ring_conf():
     """DEFAULT_RING_A_LATENCY_FRAMES / DEFAULT_RING_B_LATENCY_FRAMES (the
     script's own last-tier constants, 512 / 128) must equal what
-    jasper.dsp_control.ring_conf — the production authority — actually parses from
+    jasper.fanin.ring_conf — the production authority — actually parses from
     the real shipped deploy/alsa/conf.d/60-jts-ring.conf TODAY, so a ring
     retune that moves the shipped file and forgets these two bash
     constants is caught here rather than silently drifting.

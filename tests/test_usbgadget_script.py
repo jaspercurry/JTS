@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from jasper.local_sources.markers import marker_path
-from jasper.playback_state.music_sources import Source
+from jasper.local_sources.music_sources import Source
 
 ROOT = Path(__file__).resolve().parents[1]
 UP = ROOT / "deploy" / "usbsink" / "jasper-usbgadget-up"
@@ -214,8 +214,7 @@ def test_up_hardware_unavailable_tears_down_without_composing(tmp_path):
 
 
 def test_up_killswitch_case_insensitive(tmp_path):
-    """The kill switch matches `disabled` case-insensitively (mirrors
-    JASPER_SHAIRPORT_SUPERVISOR)."""
+    """The kill switch matches `disabled` case-insensitively."""
     proc, cfg = _run(UP, tmp_path, network="DISABLED", audio_intent=TRUE, audio_gate=TRUE)
     assert proc.returncode == 0, proc.stderr
     assert "network=0 audio=1" in proc.stderr
@@ -232,7 +231,7 @@ def test_up_unset_network_defaults_enabled(tmp_path):
 
 def test_up_unknown_network_value_warns_and_stays_enabled(tmp_path):
     """Any value other than the exact literal `disabled` logs a warning and
-    STAYS enabled (mirrors JASPER_SHAIRPORT_SUPERVISOR)."""
+    STAYS enabled."""
     proc, cfg = _run(UP, tmp_path, network="off", audio_intent=FALSE)
     assert proc.returncode == 0, proc.stderr
     assert "not 'enabled'/'disabled'; staying enabled" in proc.stderr
@@ -1008,7 +1007,7 @@ def test_shell_and_python_name_readers_cannot_disagree(tmp_path: Path, body: str
     assert proc.stdout == read_state(str(state)).name
 
 
-# jasper.audio_routes.usb_mic.read_intent's own cap, tighter than the identity reader's
+# jasper.usbsink.usb_mic.read_intent's own cap, tighter than the identity reader's
 # 64 KiB. The rows either side of it are the shapes a byte count taken after
 # shell mangling (stripped trailing newlines, deleted NULs) would misjudge.
 _INTENT_CAP = 4096
@@ -1036,7 +1035,7 @@ def test_shell_and_python_intent_readers_cannot_disagree(tmp_path: Path, body: b
     """Only an explicit, valid `enabled` composes p_chmask=1; every other
     reading, the over-cap file included, is Off. An unbalanced quote
     (`="enabled`) is the one shape left out — it resolves Off."""
-    from jasper.audio_routes.usb_mic import usb_mic_enabled
+    from jasper.usbsink.usb_mic import usb_mic_enabled
 
     intent = tmp_path / "usb_mic.env"
     intent.write_bytes(body)
@@ -1124,7 +1123,6 @@ _FAKE_STOCK_MODULE = (
 
 
 def _write_python_shim(path: Path, body: str) -> None:
-    """A fake PATH executable, in Python to sidestep shell-quoting entirely."""
     path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
     path.chmod(0o755)
 
@@ -1137,7 +1135,6 @@ def _fake_modules_tree(
     dep_style: str = "relative",
     preexisting_override: bool = False,
 ) -> dict[str, Path]:
-    """A temp /lib/modules/<kver> tree for the name-patch script."""
     kver = os.uname().release
     modules_root = tmp_path / "modules"
     moddir = modules_root / kver
@@ -1178,7 +1175,6 @@ def _name_patch_env(
     depmod_rc: int = 0,
     inflate_override_size: bool = False,
 ) -> dict:
-    """PATH shims + env for a hermetic name-patch run."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     depmod_ran = tmp_path / "depmod-ran"

@@ -42,7 +42,7 @@ NAV: tuple[NavRow, ...] = (
            "sound", "", "Profiles · Simple EQ · PEQ"),
     NavRow("Sound", "Speaker setup", "/sound/speaker/", "/sound/", "",
            "sound", "", "Layout · Drivers · Commissioning"),
-    NavRow("Sound", "Active speaker", "/sound/speaker/crossover/", "/sound/speaker/",
+    NavRow("Sound", "Measurement", "/sound/speaker/crossover/", "/sound/speaker/",
            "", "wave", "", "Crossover measurement"),
     NavRow("Sound", "Output", "/sound/output/", "/sound/", "",
            "sliders", "", "Audio HAT · Volume shaping"),

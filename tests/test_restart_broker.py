@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the privileged restart broker."""
 from __future__ import annotations
 
 import json
@@ -21,8 +20,8 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.platform import source_intent_units as units
-from jasper.control import restart_broker
-from jasper.local_sources import (
+from jasper.platform import restart_broker
+from jasper.local_sources.registry import (
     local_source_audio_refresh_units,
     local_source_lifecycles,
     local_source_park_units,
@@ -341,7 +340,6 @@ _HANDLER_ACTIVITY = {"entered": 0, "crashed": 0}
 
 @pytest.fixture(autouse=True)
 def _watch_broker_handler_activity(monkeypatch):
-    """Count handler entries and handler crashes (see above)."""
     _HANDLER_ACTIVITY.update(entered=0, crashed=0)
     real_handle = restart_broker._BrokerHandler.handle
     real_handle_error = restart_broker._BrokerServer.handle_error
@@ -380,7 +378,6 @@ def _transient_broker_cause(exc: BaseException) -> BaseException | None:
 
 
 def _retry_transient_broker_io(call):
-    """Run `call`, retrying only a transient connection failure."""
     last_exc: BaseException | None = None
     for attempt in range(_BROKER_CONNECT_RETRIES + 1):
         before = dict(_HANDLER_ACTIVITY)
@@ -421,8 +418,6 @@ def _request_restart_retrying_transient_failures(*args, **kwargs):
 
 
 def _forbid_silent_direct_fallback(monkeypatch):
-    """Make `manage_units`' root fallback impossible to take silently."""
-
     def direct_is_forbidden(verb, units, **kwargs):
         pending = sys.exc_info()[1]
         if isinstance(pending, restart_broker.BrokerUnavailable):
@@ -1802,7 +1797,7 @@ def test_restart_unit_routes_through_broker(
     """Each call site asks the broker to reset-failed the target FIRST, then
     run the verb/no_block/timeout combination it selected — reconcile.py no
     longer builds a systemctl argv of its own."""
-    from jasper.control import restart_broker as rb
+    from jasper.platform import restart_broker as rb
 
     calls: list[tuple[str, str, bool, float]] = []
 
@@ -1832,7 +1827,7 @@ def test_restart_unit_surfaces_broker_refusal(monkeypatch, caplog):
     """A broker-side refusal (crash budget, allowlist, unreachable broker)
     reaches the caller as the same False a direct-systemctl failure used to,
     still observable in the journal."""
-    from jasper.control import restart_broker as rb
+    from jasper.platform import restart_broker as rb
 
     def fake_manage_units(*units, verb="restart", **_kw):
         if verb == "reset-failed":

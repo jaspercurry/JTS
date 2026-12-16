@@ -1,6 +1,6 @@
 [Unit]
 Description=Disarm StartLimitAction=reboot escalation when boots are looping
-# Cross-boot circuit breaker for T5.1: a PERMANENT daemon failure
+# Cross-boot circuit breaker for StartLimitAction=reboot: a PERMANENT daemon failure
 # (corrupt config, dead binary) would otherwise reboot the Pi every few
 # minutes forever via the per-unit StartLimitAction=reboot ladder. On
 # the Nth boot inside the window, this oneshot writes RUNTIME drop-ins
@@ -17,8 +17,7 @@ Description=Disarm StartLimitAction=reboot escalation when boots are looping
 # here is belt-and-braces, not the correctness mechanism (a burst takes
 # tens of seconds to accumulate; the guard runs in milliseconds).
 After=local-fs.target
-Before=jasper-fanin.service jasper-outputd.service jasper-voice.service
-Before=jasper-control.service jasper-aec-bridge.service
+Before=jasper-fanin.service jasper-outputd.service
 
 [Service]
 Type=oneshot

@@ -532,7 +532,7 @@ PI_MODEL="$(
 )"
 [[ -n "$PI_MODEL" ]] || PI_MODEL="unknown Raspberry Pi model"
 
-OUTPUT_STATUS_CMD="/opt/jasper/.venv/bin/python -c 'from jasper.audio_routes.output_hardware import load_state; s = load_state(); print(\"\" if s is None else s.status)'"
+OUTPUT_STATUS_CMD="/opt/jasper/.venv/bin/python -c 'from jasper.output.classify import load_state; s = load_state(); print(\"\" if s is None else s.status)'"
 OUTPUT_STATUS="$(
     ssh -o BatchMode=yes "${PI_USER}@${HOST}" "$OUTPUT_STATUS_CMD" \
         2>/dev/null | tr -d '\r' | head -n1 || true
@@ -551,11 +551,11 @@ echo "==> validate with jasper-doctor"
 # Soft-fail: a warn from doctor (e.g. 2-ch firmware, no API key
 # configured yet) shouldn't fail onboarding. The user sees the output
 # and can decide what to address next.
-DOCTOR_CMD="sudo -n /opt/jasper/.venv/bin/jasper-doctor"
+DOCTOR_CMD="sudo -n /opt/jasper/.venv/bin/jasper-doctor --probe"
 if pi_has_passwordless_sudo "$HOST" "$PI_USER"; then
     DOCTOR_SSH=(ssh "${PI_USER}@${HOST}")
 elif [[ -t 0 ]]; then
-    DOCTOR_CMD="sudo /opt/jasper/.venv/bin/jasper-doctor"
+    DOCTOR_CMD="sudo /opt/jasper/.venv/bin/jasper-doctor --probe"
     DOCTOR_SSH=(ssh -tt "${PI_USER}@${HOST}")
 else
     DOCTOR_SSH=()

@@ -40,7 +40,7 @@ PROFILE_LIBRARY_PATH = "/var/lib/jasper/sound_profiles.json"
 # Per-band limit for Simple mode. ±12 dB matches the 5-band sliders in
 # the redesigned /sound/ UI. Clip safety at that boost is not automatic —
 # it depends on the user's opt-in headroom trim (default 0 dB; see
-# camilla_stereo_prefix.py).
+# jasper/camilla/stereo_prefix.py).
 SIMPLE_EQ_LIMIT_DB = 12.0
 ADVANCED_GAIN_LIMIT_DB = 12.0
 MAX_PARAMETRIC_BANDS = 8

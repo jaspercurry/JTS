@@ -12,9 +12,9 @@ import json
 import logging
 import os
 
-from ..voice_daemon import WakeLoop
+from .wake_loop import WakeLoop
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 
 async def serve(
@@ -41,7 +41,7 @@ async def serve(
                               `drained` evidence while keeping the compatible
                               `result=ok` whenever cleanup is owned. Refuses
                               (BUSY) if a session is active. Auto-clears after
-                              measurement_hold.MEASUREMENT_AUTOCLEAR_SEC
+                              voice_lease.MEASUREMENT_AUTOCLEAR_SEC
                               if RESUME is never sent.
         MEASURE_RESUME      → close the measurement window.
                               Idempotent.

@@ -4,18 +4,15 @@
 
 """The command vocabulary of the fan-in, mux, TTS and voice control sockets.
 
-One formatter per verb, so a wire word is spelled once on the Python side and
-the readers it must match are a single grep away:
+One formatter per verb; the readers each must match:
 
 * fan-in's source gate — ``rust/jasper-fanin/src/state.rs``;
-* the TTS playout verbs — ``rust/jasper-tts-protocol/src/lib.rs``, the parser
-  both fan-in and outputd serve the playout connection with;
+* the TTS playout verbs — ``rust/jasper-tts-protocol/src/lib.rs``;
 * mux's own verbs — ``jasper/mux.py``'s command handler;
 * the voice daemon's external-IPC verbs — ``jasper/voice/control_socket.py``.
 
 Formatters return the command LINE without its terminator; :func:`encode` adds
-it. Callers that hand the line to :mod:`jasper.platform.uds` pass the string —
-that client terminates and encodes it itself.
+it. :mod:`jasper.platform.uds` terminates and encodes the string itself.
 """
 from __future__ import annotations
 
@@ -24,7 +21,7 @@ from typing import Protocol, Sequence
 
 class _EffectiveVolumeContext(Protocol):
     """The five fields ``_volume_context_tokens`` reads — a structural stand-in
-    for ``jasper.audio_control.assistant_volume.EffectiveVolumeContext`` so this bottom-layer
+    for ``jasper.volume.assistant_volume.EffectiveVolumeContext`` so this bottom-layer
     module carries no upward import; callers pass the real dataclass."""
 
     @property

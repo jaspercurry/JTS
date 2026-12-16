@@ -6,12 +6,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CAPTURE_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_SAMPLE_RATE,
 )
-from jasper.multiroom.snapfifo import SNAPFIFO
+from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.platform.biquad import PeqFilter
 from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import SoundProfile

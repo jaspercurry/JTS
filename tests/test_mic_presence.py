@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the mic-presence single-source-of-truth reader."""
 from __future__ import annotations
 
 import json
@@ -10,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_control.mic_presence import (
+from jasper.voice.mic_presence import (
     MIC_ABSENT_ACCESSORY_UNKNOWN,
     MIC_ABSENT_GENERIC_DETAIL,
     MIC_ABSENT_NO_LOCAL_OR_ACCESSORY,
@@ -238,7 +237,7 @@ def test_unreadable_accessory_file_never_raises_from_the_display_reader(
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(
-        "jasper.audio_control.mic_presence.read_accessory_mic_sources", _boom,
+        "jasper.voice.mic_presence.read_accessory_mic_sources", _boom,
     )
     mp = read_mic_presence()
     assert mp.accessory_sources == ()
@@ -287,7 +286,7 @@ def test_accessory_sources_survive_a_parked_verdict(
     assert mp.accessory_sources == ("wiim_remote_2",)
 
 
-# --- writer<->reader schema contract (Tier-3 guard) --------------------------
+# --- writer<->reader schema contract (schema guard) --------------------------
 
 def test_contract_reader_keys_match_as_dict_schema() -> None:
     """Every field ``read_mic_presence`` pulls from the enrichment JSON exists

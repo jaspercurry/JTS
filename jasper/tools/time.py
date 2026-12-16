@@ -2,25 +2,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Current-time tool for the voice loop.
+"""Current-time voice tool.
 
-The realtime LLMs have no internal clock — the timestamp injected
-into their system prompt is baked at session-open time and goes
-stale over the session's lifetime (potentially many hours, with
-idle context-reset disabled by default). Without a tool to read
-fresh wall-clock time, the model speaks the baked stale timestamp
-on every "what time is it?" / "what day is it?" question.
-
-This tool is the fresh-time path. It's deliberately trivial — no
-HTTP, no IO, just `datetime.now()` — so it's fast (~1 ms) and has
-no failure modes worth handling.
+The models have no clock: the prompt timestamp is baked at session open and
+goes stale over a session that can last hours, so time questions need this
+tool. It does no IO and has no failure mode.
 """
 from __future__ import annotations
 
 from datetime import datetime
 from textwrap import dedent
 
-from . import PythonExecutor, Tool, ToolDefinition
+from .registry import PythonExecutor, Tool, ToolDefinition
 
 
 GET_CURRENT_TIME_DESCRIPTION = dedent(

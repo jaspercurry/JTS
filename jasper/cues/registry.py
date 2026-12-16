@@ -2,23 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Static registry of all audio cues. Add new cues here.
+"""Static registry of every audio cue (non-negotiable 6: no silent failure).
 
-A cue is a named, pre-rendered audio file the daemon plays when it
-hits a known failure state and would otherwise fall silent. Each
-cue's text is a .format() template with {hostname}-style placeholders
-that get filled at generation time from the current management URL.
-
-Adding a new cue:
-  1. Append a CueDef below.
-  2. Run `jasper-cues regenerate` (or just restart jasper-voice — its
-     startup task will detect the missing file and bake it).
-  3. Wire `manager.play("<slug>")` into the failure path that should
-     trigger it (see jasper/voice_daemon.py for examples).
-
-Cues must be PROVIDER-AGNOSTIC. Don't say "Google" or "Gemini" — the
-project may switch voice backends and audio files baked with
-provider names would mislead users post-switch.
+Cue text must be provider-agnostic: never name a vendor, because baked audio
+outlives a provider switch. Templates take ``{hostname}``-style placeholders
+filled at generation time.
 """
 from __future__ import annotations
 
@@ -40,7 +28,7 @@ class CueDef:
     # Played instead while this cue has no baked WAV of its own — e.g. a
     # cue whose outage announcement needs the very provider it is
     # reporting down, or a newer slug an older install hasn't baked yet.
-    # A never-configured box no longer needs this: build_env_cue_manager
+    # A never-configured box does not need this: build_env_cue_manager
     # bakes every slug with a provider-free chime instead (issue #4814).
     fallback: str | None = None
 
@@ -177,7 +165,9 @@ CUES: tuple[CueDef, ...] = (
             "jasper/voice/daemon_main.py:main() on SpeechVADSetupError (a "
             "speech-VAD asset that will not load) and on VoiceConfigError (a "
             "config value the daemon cannot start on), and by "
-            "jasper-aec-bridge on every EX_CONFIG fault. Separate from "
+            "jasper-aec-bridge on every EX_CONFIG fault. Also played once "
+            "per park by deploy/bin/jasper-recover when jasper-voice's "
+            "restart burst is spent (ADR-0487). Separate from "
             "voice_not_set_up because the remedy differs: picking a voice "
             "service cannot restore a missing silero_vad.onnx or fix a "
             "malformed env value, so sending the household to that wizard "

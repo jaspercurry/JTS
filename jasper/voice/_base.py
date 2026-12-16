@@ -2,18 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The skeleton every live-voice adapter subclasses: Gemini Live, OpenAI
-Realtime (and Grok, its subclass) and OpenAI Live.
+"""The skeleton every live-voice adapter subclasses (Gemini Live, OpenAI
+Realtime and its Grok subclass, OpenAI Live).
 
-`BaseLiveTurn` and `BaseLiveConnection` hold what the adapters share: the
-per-turn playout queue and its counters, the connection state machine,
-turn acquisition and its billable-activity meter, the initial-connect
-hand-off, one pre-emptive reconnect watchdog, one receive-loop exit. A
-subclass adds wire logic — how its provider frames audio, tools and turn
-boundaries — and overrides a shared step only where its wire differs.
-
-Lines logged from here go to the subclass's own `_logger` and carry a
-`provider` field, so a journal line still names the provider that produced it.
+A subclass adds its wire logic and overrides a shared step only where its wire
+differs. Lines logged here go to the subclass's ``_logger`` with a
+``provider`` field, so a journal line names its provider.
 """
 from __future__ import annotations
 
@@ -29,7 +23,7 @@ from jasper.platform.backoff import ReconnectNudge
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 
-from ..tools import ToolRegistry, dispatch_tool
+from ..tools.registry import ToolRegistry, dispatch_tool
 from ._supervisor import (
     Deferred,
     OutageTracker,
@@ -53,7 +47,7 @@ from .session import (
 )
 
 if TYPE_CHECKING:
-    from jasper.service_state.usage import BillableActivityMeter
+    from jasper.voice.usage import BillableActivityMeter
 
 logger = logging.getLogger(__name__)
 
@@ -540,8 +534,8 @@ class BaseLiveConnection:
     """The connection lifecycle every provider drives identically.
 
     `jasper.voice.session.LiveConnection` documents the daemon-facing
-    surface; `_supervisor.SupervisedConnection` names what the shared
-    reconnect loop reads off the members below.
+    surface; `_supervisor` drives the reconnect loop off the members
+    below.
     """
 
     PROVIDER_NAME: str = ""
@@ -1063,17 +1057,18 @@ class BaseLiveConnection:
     # ------------------------------------------------------------------
 
     async def _open_session_attempt(self) -> None:
-        """See `_supervisor.SupervisedConnection._open_session`."""
+        """One session open; `_open_session` wraps it."""
         raise NotImplementedError
 
     async def _teardown_session(self) -> None:
-        """See `_supervisor.SupervisedConnection`."""
         raise NotImplementedError
 
     def _on_reconnect_attempt_failed(
         self, exc: Exception, attempt: int, transient: bool,
     ) -> None:
-        """See `_supervisor.SupervisedConnection`."""
+        """One failed reopen: log the provider's own diagnosis, and drop
+        whatever session state the failure may have invalidated so the
+        next attempt starts from something the provider will accept."""
         log_event(
             self._logger,
             "provider.reconnect_attempt_failed",

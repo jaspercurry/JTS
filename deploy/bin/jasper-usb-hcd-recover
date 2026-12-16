@@ -193,7 +193,7 @@ handle_death() {
     return 0
 }
 
-# Last marker wins, the rule jasper.cli.doctor.resilience.usb_host_controller_states
+# Last marker wins, the rule jasper.cli.doctor.recovery.usb_host_controller_states
 # applies to the same two markers (#5444).
 last_marker_for() {
     local line state=""

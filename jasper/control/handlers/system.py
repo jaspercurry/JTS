@@ -15,7 +15,7 @@ import time
 from typing import Any, Callable, Iterable
 
 from jasper.control.service_restart import RestartOutcome, restart_voice_daemon
-from jasper.audio_routes.audio_quality import (
+from jasper.route.audio_quality import (
     DEFAULT_CONVERTER as _default_audio_converter,
     apply_requested_converter,
     converter_options as _audio_converter_options,
@@ -32,13 +32,13 @@ from jasper.platform.doctor_contract import (
     check_row,
     summarize,
 )
-from ...fanin.latency_mode import (
+from ...route.latency_mode import (
     normalize_mode,
     options as _usb_latency_options,
     read_state as _read_usb_latency_state,
     write_requested_mode,
 )
-from ...local_sources import (
+from ...local_sources.registry import (
     local_source_audio_refresh_units,
     local_source_park_units,
 )
@@ -46,9 +46,10 @@ from jasper.platform import systemd_probe
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import CAMILLA_SERVICE, JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
-from .. import camilla_topology_gate_state
+from jasper.camilla import topology_gate_state as camilla_topology_gate_state
 from .. import debug_control
-from .. import restart_broker
+from .. import reboot_record
+from jasper.platform import restart_broker
 from .. import state_aggregate
 from .. import transport_eligibility
 from . import peering as _peering
@@ -729,10 +730,12 @@ class SystemRoutes(ControlHandlerMixin):
             client=self.address_string(),
         )
         if action in ("reboot", "poweroff"):
+            reboot_record.write(reboot_record.CAUSE_REQUESTED, action)
             result = restart_broker.manage_units(
                 verb=action, reason=action,
             )
             if not result.get("ok"):
+                reboot_record.clear()
                 self._send_refused(
                     error=f"The {action} could not be scheduled.",
                     code="system_restart_failed",

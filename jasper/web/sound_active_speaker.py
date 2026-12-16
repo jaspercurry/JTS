@@ -28,9 +28,9 @@ from jasper.active_speaker.playback_route import (
 from jasper.active_speaker.tuning_handoff import build_tuning_handoff
 from jasper.active_speaker.measurement_programs import program_entries
 
-from jasper.audio_hardware.config_txt import DEFAULT_BOOT_CONFIG_PATH
-from jasper.audio_hardware.hat_eeprom import DEFAULT_HAT_DIR
-from jasper.audio_hardware.i2s_hat import (
+from jasper.output.config_txt import DEFAULT_BOOT_CONFIG_PATH
+from jasper.output.hat_eeprom import DEFAULT_HAT_DIR
+from jasper.output.i2s_hat import (
     DEFAULT_I2S_HAT_INTENT_PATH,
     detected_i2s_hat_profile,
     read_i2s_hat_intent,
@@ -45,23 +45,23 @@ from ._common import bonded_follower_active
 from jasper.platform.log_event import log_event
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
-from jasper.audio_routes.output_topology import (
+from jasper.output.topology import (
     OutputHardware,
     OutputTopology,
     OutputTopologyError,
 )
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import (
     load_output_topology,
     new_topology_draft,
     load_output_topology_snapshot,
     output_topology_mutation,
     topology_hardware_from_state,
 )
-from jasper.audio_routes.output_hardware import (
+from jasper.output.classify import (
     detected_hardware_adoption_precondition,
     load_state as load_output_hardware_state,
 )
-from jasper.runtime.output_topology_runtime import trigger_reconcile
+from jasper.audio_hardware.output_topology_runtime import trigger_reconcile
 
 from .sound_profile_apply import _sound_state_write_lock
 
@@ -159,7 +159,7 @@ def _i2s_hat_payload(
 def _save_i2s_hat_payload(
     profile_id: str | None,
 ) -> tuple[dict[str, Any], Mapping[str, Any]]:
-    from jasper.control.restart_broker import manage_units
+    from jasper.platform.restart_broker import manage_units
 
     with _sound_state_write_lock:
         status = _i2s_hat_payload()
@@ -206,10 +206,10 @@ def _refuse_undrivable_layout(topology: OutputTopology) -> None:
         reason = "dac_no_active_lane"
         message = (
             f"{gap.device_label} does not support the active speaker lane. Active "
-            "crossover and subwoofer layouts need an active-capable DAC; choose a "
-            "passive speaker layout for this hardware (passive sends full-range "
-            "audio to every output — only safe when the speaker has its own "
-            "built-in passive crossover), or attach an active-capable DAC."
+            "crossover and subwoofer layouts need an active-capable DAC; choose "
+            "\"Normal speaker\" for this hardware (a normal speaker gets the whole "
+            "signal on every output — only safe when the speaker has its own "
+            "crossover), or attach an active-capable DAC."
         )
     else:
         blocker = next((issue for issue in route.issues if issue["severity"] == "blocker"), None)
@@ -246,7 +246,7 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
     """Save speaker intent, parking audio when the layout changes."""
 
     from jasper.active_speaker.runtime_convergence import park_and_commit_topology
-    from jasper.runtime.output_topology_runtime import RECONCILE_UNIT, trigger_reconcile
+    from jasper.audio_hardware.output_topology_runtime import RECONCILE_UNIT, trigger_reconcile
 
     with output_topology_mutation() as mutation:
         snapshot = mutation.snapshot()
@@ -330,7 +330,7 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
 
     from jasper.active_speaker.reset import clear_active_speaker_setup_state
     from jasper.active_speaker.runtime_convergence import park_and_commit_topology
-    from jasper.runtime.output_topology_runtime import trigger_reconcile
+    from jasper.audio_hardware.output_topology_runtime import trigger_reconcile
 
     if not isinstance(raw, Mapping):
         raise ValueError("reset request must be an object")

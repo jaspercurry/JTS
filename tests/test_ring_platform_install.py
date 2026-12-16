@@ -25,7 +25,6 @@ _STALE_MARKER = "REMAINS in place"
 
 
 def _provenance_preamble(tmp_path: Path) -> str:
-    """Point the provenance record at the tmpdir, in EVERY script this file runs."""
     return (
         f'JTS_RING_IOPLUG_PROVENANCE="{tmp_path}/ring-ioplug.provenance"\n'
         "export JTS_RING_IOPLUG_PROVENANCE"
@@ -158,7 +157,6 @@ _CAP_CHANNELS_MARKER = "channels out of range 2..=8"
 
 
 def _run_sh(tmp_path: Path, body: str) -> subprocess.CompletedProcess:
-    """Source the installer and run `body`, hermetically and under `set -u`."""
     script = f"""
 set -euo pipefail
 REPO_DIR="{tmp_path}/repo"
@@ -174,7 +172,6 @@ source "{RING_PLATFORM_SH}"
 
 
 def _fake_so(tmp_path: Path, *, markers: tuple[str, ...]) -> Path:
-    """A binary-ish file carrying the given capability marker literals."""
     so = tmp_path / "fake.so"
     blob = b"\x7fELF\x02\x01\x01\x00\x00\xff\xfe"
     for m in markers:
@@ -203,8 +200,8 @@ def test_caps_probe_reads_capabilities_off_the_artifact(tmp_path, markers, expec
 
 @pytest.mark.skipif(not _has_bash(), reason="bash required")
 def test_record_then_revoke_round_trips_through_the_python_reader(tmp_path):
-    """The installer WRITES what jasper.audio_control.ring_assets READS, and revoke undoes it."""
-    from jasper.audio_control import ring_assets
+    """The installer WRITES what jasper.route.ring_assets READS, and revoke undoes it."""
+    from jasper.route import ring_assets
 
     so = _fake_so(tmp_path, markers=(_CAP_FORMAT_MARKER, _CAP_CHANNELS_MARKER))
     provenance = tmp_path / "ring-ioplug.provenance"
@@ -232,7 +229,7 @@ def test_record_then_revoke_round_trips_through_the_python_reader(tmp_path):
 @pytest.mark.skipif(not _has_bash(), reason="bash required")
 def test_recording_an_uncapable_plugin_is_a_record_with_no_caps(tmp_path):
     """VOUCHED and CAPABILITY-LESS are two different facts."""
-    from jasper.audio_control import ring_assets
+    from jasper.route import ring_assets
 
     so = _fake_so(tmp_path, markers=())
     proc = _run_sh(tmp_path, f'record_ring_ioplug_provenance "{so}" abc123')

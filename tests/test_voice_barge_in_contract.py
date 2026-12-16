@@ -9,7 +9,7 @@ import pytest
 from google.genai import types
 from openai.types.realtime import ResponseDoneEvent
 
-from jasper.tools import ToolRegistry, tool
+from jasper.tools.registry import ToolRegistry, tool
 from jasper.voice.catalog import (
     PROVIDERS,
     InterruptReconcile,

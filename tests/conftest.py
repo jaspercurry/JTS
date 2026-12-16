@@ -190,6 +190,11 @@ _HOST_STATE_FILES = (
     # per-test absent marker so a host's real tripped boot-loop guard can't leak into drift
     # tests.
     ("JASPER_BOOTLOOP_MARKER_FILE", "state.json"),
+    # jasper.control.reboot_record and park_record: a reboot request in a test must not
+    # write the host's /var/lib/jasper, and /state must not read the host's parks or firmware.
+    ("JASPER_REBOOT_RECORD_DIR", "reboot"),
+    ("JASPER_FIRMWARE_RSTS", "rsts"),
+    ("JASPER_PARK_DIR", "jasper-park"),
 )
 
 
@@ -202,12 +207,13 @@ def _isolate_host_state_paths(tmp_path_factory, monkeypatch):
     scratch.mkdir()
     for env_var, name in _HOST_STATE_FILES:
         monkeypatch.setenv(env_var, str(scratch / name))
+    (scratch / "reboot").mkdir()
 
 
 @pytest.fixture(autouse=True)
 def _isolate_canonical_target_provider():
     """Reset the process-global canonical main_volume target around each test."""
-    from jasper.audio_control import camilla
+    from jasper.camilla import client as camilla
 
     saved = camilla._canonical_target_db_provider
     camilla.set_canonical_target_db_provider(None)
@@ -220,7 +226,7 @@ def _isolate_canonical_target_provider():
 @pytest.fixture(autouse=True)
 def _isolate_process_volume_owner():
     """Reset the process-global fader owner around each test."""
-    from jasper.audio_resources import volume_owner
+    from jasper.camilla import volume_owner
 
     saved = volume_owner.volume_owner()
     volume_owner.install_volume_owner(None)
@@ -254,7 +260,7 @@ def _isolate_root_logger_filters():
 
 def seat_process_volume_owner(monkeypatch, set_fader_db, get_fader_db) -> None:
     """Seat a real ``VolumeOwner`` over one (set, get) fader pair."""
-    import jasper.audio_resources.volume_owner as volume_owner_module
+    import jasper.camilla.volume_owner as volume_owner_module
 
     monkeypatch.setattr(
         volume_owner_module,
@@ -269,7 +275,7 @@ def owner_door(set_fader_db, get_fader_db):
     """The session's ``VolumeDoor`` over one (set, get) fader pair: its own owner,
     a real measurement claim and a PHYSICAL read, as production binds it."""
     from jasper.active_speaker.crossover_v2.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor  # lazy: conftest loads for every test
-    from jasper.audio_resources.volume_owner import VolumeOwner  # lazy: conftest loads for every test
+    from jasper.camilla.volume_owner import VolumeOwner  # lazy: conftest loads for every test
 
     owner = VolumeOwner(set_fader_db=set_fader_db, get_fader_db=get_fader_db)
     return OwnerVolumeDoor(owner, read_fader=get_fader_db, claim=MeasurementVolumeClaim(owner))
@@ -320,7 +326,7 @@ def bare_root_logger():
 def logging_sandbox(monkeypatch):
     """A deterministic single 'journal' StreamHandler on a clean root, yielded
     so tests can assert its level."""
-    from jasper.runtime import flight_recorder as fr
+    from jasper.platform import flight_recorder as fr
 
     with bare_root_logger() as root:
         console = logging.StreamHandler(io.StringIO())

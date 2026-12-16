@@ -20,18 +20,19 @@ from datetime import datetime, time as datetime_time
 from pathlib import Path
 from typing import Literal
 
-from jasper import transit
-from jasper.runtime.mic_capture import MicCapture
-from jasper.audio_control.camilla import CamillaController
-from jasper.config import Config
-from jasper.service_state.google_creds import build_google_clients
-from jasper.runtime.google_routes import build_google_routes_client
-from jasper.service_state.home_assistant import build_ha_client
-from jasper.audio_control.renderer import RendererClient
-from jasper.service_state.timers import TimerScheduler, TimerStore
-from jasper.tools import ToolRegistry, UntrustedContentMonitor
+from jasper.tools.transit_pack import active_transit
+from jasper.voice.mic_capture import MicCapture
+from jasper.camilla.client import CamillaController
+from jasper.voice.config import Config
+from jasper.tools.google_creds import build_google_clients
+from jasper.tools.google_routes import build_google_routes_client
+from jasper.tools.home_assistant_client import build_ha_client
+from jasper.local_sources.renderer import RendererClient
+from jasper.tools.timers import TimerScheduler, TimerStore
+from jasper.tools.registry import ToolRegistry
+from jasper.tools.untrusted import UntrustedContentMonitor
 from jasper.tools.packs import ToolDeps, register_packs
-from jasper.service_state.usage import UsageStore, load_pricing_overrides, pricing_for_model
+from jasper.voice.usage import UsageStore, load_pricing_overrides, pricing_for_model
 from jasper.voice.daemon_main import (
     _build_router,
     _make_connection,
@@ -40,10 +41,10 @@ from jasper.voice.daemon_main import (
 from jasper.voice.prompt import build_system_instruction
 from jasper.voice.session import LiveTurn, TurnCapture, TurnUsage
 from jasper.voice.turn_playback import play_responses
-from jasper.audio_control.volume_coordinator import VolumeCoordinator
-from jasper.service_state.volume_persistence import VolumePersistence
-from jasper.service_state.wake_events import WakeEventStore
-from jasper.service_state.weather import WeatherClient
+from jasper.volume.volume_coordinator import VolumeCoordinator
+from jasper.volume.volume_persistence import VolumePersistence
+from jasper.voice.wake_events import WakeEventStore
+from jasper.tools.weather_client import WeatherClient
 from tests.voice_replay import RecordingPlayout
 
 from . import tts
@@ -156,7 +157,7 @@ def _build_test_registry(
         test_state["timer_db_path"] = timer_db.name
 
     # Providers own their env parsing; use the same transit builder as the daemon.
-    active = transit.active_transit(os.environ)
+    active = active_transit(os.environ)
     if test_state is not None:
         # Retain the client owner so aclose() can release its HTTP pools.
         test_state["active_transit"] = active

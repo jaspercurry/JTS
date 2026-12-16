@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jasper.platform.json_fields import as_mapping
-from jasper.audio_routes.output_topology import OutputTopologyError
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
-from jasper.multiroom.config import is_active_member, load_config
+from jasper.output.topology import OutputTopologyError
+from jasper.output.topology_store import load_output_topology_strict
+from jasper.grouping.config import is_active_member, load_config
 
 from .candidate_bank import load_applied_candidate
 from .crossover_contract import crossover_snapshot_state
@@ -192,7 +192,7 @@ def _applied_layer_a_binding(
 ) -> dict[str, Any]:
     """Compare the compiled applied candidate with the loaded graph."""
 
-    from jasper.dsp_control.camilla_config_contract import parse_camilla_devices_config  # lazy: binding reads the loaded graph
+    from jasper.camilla.config_contract import parse_camilla_devices_config  # lazy: binding reads the loaded graph
     from .candidate_bank import CandidateBankRefusal  # lazy: candidate lookup boundary
     from .candidate_parts import candidate_from_applied_profile  # lazy: baseline readers import setup status
     from .measurement_emit import compile_tuning_graph, load_tuning_declaration  # lazy: graph compilation imports NumPy

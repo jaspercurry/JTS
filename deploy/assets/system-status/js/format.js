@@ -5,8 +5,9 @@
 // format.js — value humanisation + status-tone helpers.
 //
 // Tones are "ok" | "warn" | "danger", matching the --status-* tokens in
-// app.css. Threshold helpers live here so the dashboard's colour semantics
-// are named, testable, and easy to compare with jasper-doctor.
+// app.css. Memory, memory-pressure and disk tones arrive judged in the
+// snapshot (`mem_tone`, `mem_psi_tone`, `disk_tone`); the helpers here judge
+// only what no Python owner does.
 
 export function fmtBytes(n) {
   if (n == null) return "—";
@@ -65,51 +66,17 @@ export function capacityPercent(totalPct, coreCount) {
   return totalPct / coreCount;
 }
 
-// Memory pressure uses MemAvailable, not "used", because Linux keeps caches
-// in RAM on purpose. Use percentage-of-capacity as the scalable rule, with
-// low-RAM absolute floors so tiny boards don't wait until single-digit MB:
-// warn below max(100 MB, 10% total), danger below max(30 MB, 3% total).
-//
-// These MIRROR jasper-doctor's `memory_headroom_thresholds`
-// (jasper/cli/doctor/memory.py) on purpose — the dashboard tile and the doctor
-// must give the same verdict. tests/test_system_status_thresholds.py pins them
-// equal, so changing one side without the other fails CI. (The drift between
-// the two was the original bug: a fixed 150 MB cutoff here vs the doctor's
-// percentage model, so a healthy small board showed RED on the dashboard only.)
-export function memoryHeadroomLimits(totalMb) {
-  const total = Math.max(0, Number(totalMb) || 0);
-  return {
-    warnMb: Math.max(100, Math.floor(total * 0.10)),
-    dangerMb: Math.max(30, Math.floor(total * 0.03)),
-  };
-}
-
-export function toneForMemoryHeadroom(availableMb, totalMb) {
-  const available = Math.max(0, Number(availableMb) || 0);
-  const limits = memoryHeadroomLimits(totalMb);
-  if (available < limits.dangerMb) return "danger";
-  if (available < limits.warnMb) return "warn";
-  return "ok";
-}
-
 // Kernel pressure-stall information (`psi=1` on the cmdline). "some avg60" is
 // the share of the last 60 seconds in which at least one task stalled waiting
-// on memory — reclaim, swap-in, or page-cache thrash that MemAvailable alone
-// does not show. Sustained double digits is real thrash on a 1 GB board; past
-// 20% the box waits more than it works. An OOM kill outranks both tones: the
-// kernel already took a process away from us.
-//
-// Either input may be null — the sampler omits the field entirely on a kernel
-// that publishes no PSI / no oom_kill counter, and "no reading" must not
-// render as a calm zero. A zero kill count says nothing worth a line of its
+// on memory. Either input may be null — the sampler omits the field entirely
+// on a kernel that publishes no PSI / no oom_kill counter, and "no reading"
+// must not render as a calm zero. A zero kill count says nothing worth a line of its
 // own, so the caption stays on what the number means until a kill happens.
 export function memoryPressureInfo(psiAvg60, oomKills) {
   const psi = psiAvg60 == null ? null : Number(psiAvg60);
   const kills = oomKills == null ? null : Number(oomKills);
   const killed = kills != null && kills > 0;
   return {
-    tone: killed ? "danger"
-      : (psi == null ? "ok" : toneForPercent(psi, 10, 20)),
     value: psi == null ? "no PSI" : psi.toFixed(1) + "%",
     sub: killed
       ? kills + (kills === 1 ? " OOM kill" : " OOM kills") + " this boot"
@@ -178,15 +145,6 @@ export function temperatureDisplay(tempC, throttledNow, throttledHistory) {
     tone,
     chartable: true,
   };
-}
-
-// 85% warn / 95% danger mirror `DISK_WARN_PERCENT` / `DISK_FAIL_PERCENT`
-// (jasper/platform/memory_policy.py), pinned equal by
-// tests/test_system_status_thresholds.py — same dashboard↔doctor agreement the
-// memory tile keeps. A full root partition is the failure that turns a routine
-// power-cut into ext4 corruption, so danger fires before writes start failing.
-export function toneForDiskUse(pct) {
-  return toneForPercent(Number(pct) || 0, 85, 95);
 }
 
 // Pi 5 pwm-fan cooling levels. The fan card stays intentionally terse;

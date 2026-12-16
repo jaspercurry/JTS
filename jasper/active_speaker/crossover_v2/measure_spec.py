@@ -16,7 +16,7 @@ from typing import Any, Mapping, Sequence
 
 from jasper.audio_measurement.excitation import SWEEPS_PER_TAKE
 from jasper.platform.json_fields import finite_float
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 
 from ..measurement_programs import BRANCH_PAIR_FRONT_REAR, CANDIDATE_LAYERS, validated_stimulus
 from ..test_signal_plan import MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ

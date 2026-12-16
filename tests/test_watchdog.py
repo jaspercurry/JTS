@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for `jasper.platform.watchdog.Heartbeat`."""
 from __future__ import annotations
 
 import logging
@@ -58,8 +57,6 @@ class Transitions:
 
 
 class FakeMonotonic:
-    """The monotonic source the heartbeat reads, under test control."""
-
     def __init__(self, transitions: Transitions) -> None:
         self._transitions = transitions
         self.now = 0.0

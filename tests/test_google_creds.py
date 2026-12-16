@@ -2,19 +2,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.google_creds."""
 from __future__ import annotations
 
 import json
 import os
 import stat
-import tempfile
 from pathlib import Path
 
 import pytest
 
-from jasper.service_state import google_creds as gc
-from jasper.service_state.google_creds import (
+from jasper.tools import google_creds as gc
+from jasper.tools.google_creds import (
     GoogleAccount,
     GoogleClients,
     GoogleRegistry,
@@ -26,13 +24,6 @@ from jasper.service_state.google_creds import (
 
 
 # --- helpers ------------------------------------------------------
-
-
-def _tmp_path(suffix: str = ".json") -> str:
-    fd, path = tempfile.mkstemp(suffix=suffix)
-    os.close(fd)
-    os.unlink(path)
-    return path
 
 
 # --- registry round-trip ------------------------------------------

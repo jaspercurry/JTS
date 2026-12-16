@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-from jasper.runtime import audio_validation
-from jasper.audio_resources import audio_validation_artifacts as artifacts
-from jasper.audio_control import audio_validation_hardware_checks
+from jasper.audio_validation import live as audio_validation
+from jasper.audio_validation import artifacts
+from jasper.audio_validation import hardware_checks as audio_validation_hardware_checks
 from jasper.cli import audio_hw_validate
 from tests.audio_validation_fixtures import (
     NOW,
@@ -33,7 +33,7 @@ def test_run_audio_hardware_validation_refuses_inactive_without_force(monkeypatc
     )
     monkeypatch.setattr(
         audio_hw_validate,
-        "query_outputd_status",
+        "read_outputd_status",
         lambda _socket: inputs["outputd_status"],
     )
     monkeypatch.setattr(audio_hw_validate, "read_bridge_stats", lambda: inputs["bridge_stats"])
@@ -66,7 +66,7 @@ def test_run_audio_hardware_validation_report_only_does_not_write(monkeypatch):
     )
     monkeypatch.setattr(
         audio_hw_validate,
-        "query_outputd_status",
+        "read_outputd_status",
         lambda _socket: inputs["outputd_status"],
     )
     monkeypatch.setattr(audio_hw_validate, "read_bridge_stats", lambda: inputs["bridge_stats"])
@@ -124,7 +124,7 @@ def test_run_audio_hardware_validation_uses_one_bounded_window(
     )
     monkeypatch.setattr(
         audio_hw_validate,
-        "query_outputd_status",
+        "read_outputd_status",
         lambda _socket: next(outputd_samples),
     )
     monkeypatch.setattr(audio_hw_validate, "read_bridge_stats", lambda: next(bridge_samples))
@@ -213,7 +213,7 @@ def test_run_outputd_stability_profile_does_not_probe_chip_or_voice(
     )
     monkeypatch.setattr(
         audio_hw_validate,
-        "query_outputd_status",
+        "read_outputd_status",
         lambda _socket: next(outputd_samples),
     )
     monkeypatch.setattr(audio_hw_validate.time, "sleep", lambda seconds: sleeps.append(seconds))

@@ -11,9 +11,9 @@ import os
 import signal
 import sys
 
-from jasper.usbsink.volume_bridge import VolumeBridge
+from jasper.volume.volume_bridge import VolumeBridge
 from jasper.platform.logging_setup import configure_logging
-from jasper.device_probe.usbgadget import UAC2_CARD_NAME
+from jasper.output.usbgadget import UAC2_CARD_NAME
 
 logger = logging.getLogger("jasper.usbsink.volume")
 

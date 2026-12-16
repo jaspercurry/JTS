@@ -29,8 +29,8 @@ from jasper.accessories.registry import (
     lookup,
     lookup_by_name,
 )
-from jasper.service_state.wake_ports import parse_udp_device
-from jasper.audio_routes.usb_mic import USB_HOST_MIC_UDP_PORT
+from jasper.aec.wake_ports import parse_udp_device
+from jasper.usbsink.usb_mic import USB_HOST_MIC_UDP_PORT
 
 
 def test_vk01_in_registry():

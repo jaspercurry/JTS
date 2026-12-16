@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.service_state import audio_runtime_settings as audio_settings
-from jasper.audio_control import audio_runtime_plan
-from jasper.audio_control.camilla import CamillaUnavailable
+from jasper.route import settings as audio_settings
+from jasper.route import plan as route_plan
+from jasper.camilla.client import CamillaUnavailable
 from jasper.cli.doctor import (
     _shared,
     audio_runtime_camilla,
@@ -21,7 +21,7 @@ from jasper.cli.doctor import (
 )
 from jasper.cli.doctor._evidence import evidence
 from jasper.platform.doctor_contract import summarize
-from jasper.audio_hardware.dac import APPLE_USB_C_DONGLE_ID
+from jasper.output.dac import APPLE_USB_C_DONGLE_ID
 
 from ._doctor_audio_runtime_fixtures import (
     _patch_status_reader,
@@ -287,7 +287,7 @@ def _stage_ring_config(
     capture_device: str | None = None,
     playback_device: str | None = None,
 ) -> None:
-    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
 
     capture_device = RING_CAPTURE_DEVICE if capture_device is None else capture_device
     playback_device = RING_PLAYBACK_DEVICE if playback_device is None else playback_device
@@ -310,7 +310,7 @@ def _stage_ring_config(
 
 def test_check_camilla_ring_chunk_fails_over_capacity(monkeypatch, tmp_path):
     """jts4's shape: a chunk the ring cannot open, so the box is silent."""
-    from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, ring_capacity_frames
+    from jasper.fanin.coupling import RING_CAPTURE_DEVICE, ring_capacity_frames
 
     _stage_ring_config(tmp_path, monkeypatch, ring_capacity_frames(RING_CAPTURE_DEVICE) * 4)
 
@@ -326,7 +326,7 @@ def test_check_camilla_ring_chunk_fails_when_it_fits_ring_a_but_not_ring_b(
     """The blocker case (#4124): Ring A widened past Ring B, so a chunk that
     fits Ring A's own capacity can still be above Ring B's — CamillaDSP still
     cannot open Ring B at that chunk and will restart-loop."""
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.fanin.coupling import (
         RING_CAPTURE_DEVICE,
         RING_PLAYBACK_DEVICE,
         ring_capacity_frames,
@@ -353,8 +353,8 @@ def test_check_camilla_ring_chunk_ok_at_capacity(
 ):
     """Each named PCM is judged against ITS OWN capacity: a chunk that exactly
     fills Ring A or Ring B (sized independently since #4124) is fine."""
-    from jasper.dsp_control import fanin_coupling
-    from jasper.dsp_control.fanin_coupling import ring_capacity_frames
+    from jasper.fanin import coupling as fanin_coupling
+    from jasper.fanin.coupling import ring_capacity_frames
 
     device = getattr(fanin_coupling, device_attr)
     capacity = ring_capacity_frames(device)
@@ -384,7 +384,7 @@ def test_check_camilla_ring_chunk_warns_on_a_target_over_the_ring_capacity(
     monkeypatch, tmp_path
 ):
     """A target the whole ring cannot hold is a fill the graph never reaches."""
-    from jasper.dsp_control.fanin_coupling import RING_PLAYBACK_DEVICE, ring_capacity_frames
+    from jasper.fanin.coupling import RING_PLAYBACK_DEVICE, ring_capacity_frames
 
     capacity = ring_capacity_frames(RING_PLAYBACK_DEVICE)
     _stage_ring_config(
@@ -419,19 +419,9 @@ def test_check_camilla_ring_chunk_not_applicable_off_the_ring(monkeypatch, tmp_p
             audio_runtime_fanin.REASON_FANIN_STATUS_MALFORMED,
         ),
         (
-            audio_runtime_fanin.check_fanin_tts_drops,
-            "skipped",
-            audio_runtime_fanin.REASON_FANIN_TTS_STATUS_NOT_PROBED,
-        ),
-        (
             audio_runtime_outputd.check_outputd_service,
             "fail",
             audio_runtime_outputd.REASON_OUTPUTD_STATUS_MALFORMED,
-        ),
-        (
-            audio_runtime_outputd.check_aec_clock_drift,
-            "skipped",
-            audio_runtime_outputd.REASON_AEC_CLOCK_STATUS_UNAVAILABLE,
         ),
     ],
 )
@@ -503,14 +493,14 @@ def test_a_broken_output_chain_makes_the_whole_report_read_silent():
 
 
 def test_audio_runtime_plan_doctor_warns_on_shadowed_knob(monkeypatch):
-    plan = audio_runtime_plan.build_audio_runtime_plan(
+    plan = route_plan.build_audio_runtime_plan(
         base_env={"JASPER_CAMILLA_CHUNKSIZE": "512"},
         outputd_env={"JASPER_CAMILLA_CHUNKSIZE": "256"},
         profile_id=APPLE_USB_C_DONGLE_ID,
         route_mode="solo",
     )
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         lambda: plan,
     )
@@ -532,7 +522,7 @@ def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
         "  chunksize: 256\n"
         "  target_level: 1536\n"
     )
-    plan = audio_runtime_plan.build_audio_runtime_plan(
+    plan = route_plan.build_audio_runtime_plan(
         outputd_env={
             "JASPER_CAMILLA_CHUNKSIZE": "1024",
             "JASPER_CAMILLA_TARGET_LEVEL": "2048",
@@ -541,7 +531,7 @@ def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
         correction_config_path=str(config),
     )
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         lambda: plan,
     )
@@ -555,12 +545,12 @@ def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
 
 def test_audio_runtime_plan_doctor_passes_a_ring_armed_bonded_box(monkeypatch):
     """A bonded box on the one transport is not an unsupported route."""
-    plan = audio_runtime_plan.build_audio_runtime_plan(
+    plan = route_plan.build_audio_runtime_plan(
         outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring"},
         route_mode="active_leader",
     )
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         lambda: plan,
     )
@@ -577,7 +567,7 @@ def test_audio_runtime_plan_doctor_fails_usb_route_with_legacy_lab_transport(
     # policy compares the raw value, so certification stays red. (transport_pipe was
     # removed 2026-07-11); a non-direct bridge without a matching shm_ring pair is
     # not the one transport, so the USB low-latency route refuses it.
-    plan = audio_runtime_plan.build_audio_runtime_plan(
+    plan = route_plan.build_audio_runtime_plan(
         base_env={
             audio_settings.AUDIO_ROUTE_PROFILE_KEY: (
                 audio_settings.ROUTE_USB_LOW_LATENCY_48K
@@ -587,7 +577,7 @@ def test_audio_runtime_plan_doctor_fails_usb_route_with_legacy_lab_transport(
         route_mode="solo",
     )
     monkeypatch.setattr(
-        audio_runtime_plan,
+        route_plan,
         "build_audio_runtime_plan_from_system",
         lambda: plan,
     )
@@ -787,11 +777,8 @@ def test_playback_format_ok_for_the_fixed_wide_ring(
     monkeypatch, tmp_path
 ):
     """The armed ring uses its fixed S32 program format."""
-    from jasper.dsp_control.fanin_coupling import (
-        DEFAULT_PLAYBACK_FORMAT,
-        RING_PLAYBACK_DEVICE,
-        resolve_ring_wire,
-    )
+    from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT, RING_PLAYBACK_DEVICE
+    from jasper.route.ring_wire import resolve_ring_wire
 
     assert resolve_ring_wire().sample_format == DEFAULT_PLAYBACK_FORMAT
     assert RING_PLAYBACK_DEVICE in _S32_RING_PLAYBACK_CFG
@@ -818,8 +805,8 @@ def test_playback_format_ok_for_file_sink_pinned_narrow_while_the_lane_is_wide(
     # the ALSA lane is S32 — the two constants now genuinely differ, no
     # monkeypatch needed. Without the lane split this would red-line every
     # healthy pipe-sink leader and parked box.
-    from jasper.dsp_control.camilla_config_contract import DEFAULT_PIPE_SINK_FORMAT
-    from jasper.dsp_control.fanin_coupling import DEFAULT_PLAYBACK_FORMAT
+    from jasper.camilla.config_contract import DEFAULT_PIPE_SINK_FORMAT
+    from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 
     assert DEFAULT_PIPE_SINK_FORMAT != DEFAULT_PLAYBACK_FORMAT
     res = _run_format_check(monkeypatch, tmp_path, _S16_FILE_PLAYBACK_CFG)
@@ -841,13 +828,13 @@ def test_playback_format_fails_on_a_deliberately_wide_file_sink_config(
 
 def test_expected_playback_format_names_one_owner_per_lane(monkeypatch, tmp_path):
     """WHICH constant owns the width, lane by lane."""
-    from jasper.dsp_control.camilla_config_contract import DEFAULT_PIPE_SINK_FORMAT
-    from jasper.dsp_control.fanin_coupling import (
+    from jasper.camilla.config_contract import DEFAULT_PIPE_SINK_FORMAT
+    from jasper.fanin.coupling import (
         DEFAULT_PLAYBACK_FORMAT,
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_PLAYBACK_DEVICE,
-        resolve_ring_wire,
     )
+    from jasper.route.ring_wire import resolve_ring_wire
 
     ring_wire = resolve_ring_wire().sample_format
 
@@ -872,7 +859,7 @@ def test_no_doctor_remedy_names_a_coupling_the_cli_rejects():
     import re
     from pathlib import Path
 
-    import jasper.fanin.coupling_reconcile as cr
+    import jasper.cli.fanin_coupling_reconcile as cr
     from jasper.cli import doctor as doctor_pkg
 
     modules = sorted(Path(doctor_pkg.__file__).parent.glob("*.py"))
@@ -899,48 +886,3 @@ def test_no_doctor_remedy_names_a_coupling_the_cli_rejects():
             f"the doctor prints `jasper-fanin-coupling-reconcile {token}`, which "
             "the CLI rejects"
         )
-
-
-def _camilla_recover_park_check(monkeypatch, tmp_path, *, record: str | None, active: str):
-    """Drive the real reader + the real unit-active cross-check: a record
-    file on disk (or none) plus jasper-camilla's seeded ActiveState."""
-    target = tmp_path / "camilla-recover.state"
-    if record is not None:
-        target.write_text(record)
-    monkeypatch.setenv("JASPER_CAMILLA_RECOVER_PARK_STATE", str(target))
-    _seed_units(active=active)
-    return audio_runtime_camilla.check_camilla_recover_park()
-
-
-_CAMILLA_PARK_RECORD = (
-    "parked_utc=2026-01-15T12:00:00Z\n"
-    "reason=camilla_start_failed\n"
-    "detail=would not start\n"
-    "action=fix it\n"
-    "re_arm=restart it\n"
-)
-
-
-@pytest.mark.parametrize(
-    "record, active, status, reason",
-    [
-        (None, "inactive", "ok", ""),
-        (_CAMILLA_PARK_RECORD, "inactive",
-         "fail", audio_runtime_camilla.REASON_CAMILLA_GRAPH_PARKED),
-        (_CAMILLA_PARK_RECORD, "active",
-         "warn", audio_runtime_camilla.REASON_CAMILLA_PARK_RECORD_STALE),
-    ],
-    ids=["no-record", "parked-unit-inactive", "stale-unit-active"],
-)
-def test_camilla_recover_park_verdicts(
-    tmp_path, monkeypatch, record, active, status, reason,
-):
-    """The three cells record-present crossed with unit-active: no record is
-    healthy; a record while camilla is NOT active is a real park (fail); a
-    record that survives while camilla IS active is stale (warn), mirroring
-    outputd's ``check_outputd_failure_reconcile_park`` (#4930)."""
-    result = _camilla_recover_park_check(
-        monkeypatch, tmp_path, record=record, active=active,
-    )
-
-    assert (result.status, result.reason) == (status, reason)

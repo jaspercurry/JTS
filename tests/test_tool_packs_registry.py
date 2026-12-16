@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import types
 
-from jasper.tools import (
+from jasper.tools.registry import (
     PackOutcome,
     PythonExecutor,
     Tool,
@@ -293,7 +293,7 @@ def test_real_build_registry_wrapper_produces_full_set():
         None,                     # weather
         transit_tool_stubs(),     # transit_tools
         None,                     # volume_coordinator
-        spotify_router=object(),  # truthy -> skip _build_router(cfg)
+        spotify_router=object(),
         timer_scheduler=object(),
         google_clients=types.SimpleNamespace(list_account_names=lambda: ["jasper"]),
         google_routes=object(),

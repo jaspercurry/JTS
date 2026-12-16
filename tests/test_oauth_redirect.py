@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the hosted OAuth callback defaults, both providers."""
 from __future__ import annotations
 
 import ast
@@ -11,11 +10,11 @@ from typing import Callable, NamedTuple
 
 import pytest
 
-from jasper.service_state.google_oauth import (
+from jasper.tools.google_oauth import (
     GOOGLE_OAUTH_CALLBACK_BASE,
     resolved_google_redirect_uri,
 )
-from jasper.service_state.spotify_oauth import (
+from jasper.local_sources.spotify_oauth import (
     SPOTIFY_OAUTH_CALLBACK_BASE,
     resolved_spotify_redirect_uri,
 )
@@ -25,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class Provider(NamedTuple):
-    """One provider's half of jasper.service_state.oauth_redirect's contract."""
+    """One provider's half of jasper.identity.oauth_redirect's contract."""
     constant: str
     base: str
     resolved_uri: Callable[[], str]
@@ -40,7 +39,7 @@ PROVIDERS = [
             base="https://jaspercurry.github.io/spotify-oauth-callback/",
             resolved_uri=resolved_spotify_redirect_uri,
             env_var="SPOTIFY_REDIRECT_URI",
-            owner="jasper/service_state/spotify_oauth.py",
+            owner="jasper/local_sources/spotify_oauth.py",
         ),
         id="spotify",
     ),
@@ -50,7 +49,7 @@ PROVIDERS = [
             base="https://jaspercurry.github.io/google-oauth-callback/",
             resolved_uri=resolved_google_redirect_uri,
             env_var="GOOGLE_REDIRECT_URI",
-            owner="jasper/service_state/google_oauth.py",
+            owner="jasper/tools/google_oauth.py",
         ),
         id="google",
     ),
@@ -75,7 +74,6 @@ def _docstring_nodes(tree: ast.AST) -> set[ast.Constant]:
 
 @pytest.fixture(scope="module")
 def string_constants_by_module() -> dict[str, list[str]]:
-    """Every non-docstring string constant under jasper/, keyed by module."""
     by_module: dict[str, list[str]] = {}
     for path in sorted((REPO_ROOT / "jasper").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))

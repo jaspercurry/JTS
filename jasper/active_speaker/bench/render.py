@@ -8,12 +8,12 @@ Native-render derivation: see
 ``docs/adr/0304-the-bass-level-axis-is-fixed-level-windows.md``.
 
 This module owns its own binary resolution and subprocess shape. It does
-**not** import :mod:`jasper.dsp_control.dsp_apply` — that module's ``_camilladsp_binary``
+**not** import :mod:`jasper.camilla.apply` — that module's ``_camilladsp_binary``
 prefers ``JASPER_CAMILLADSP_BIN`` (R5 explicitly forbids that for renders: a
 set-but-different override must refuse, not be silently preferred), and its
 ``--check`` validation invocation is a different operation from a real render.
 The bounded-subprocess *shape* (explicit argv, timeout, captured
-stdout/stderr, typed result) mirrors ``dsp_apply.py``'s pattern per R5's own
+stdout/stderr, typed result) mirrors ``jasper/camilla/apply.py``'s pattern per R5's own
 text, tightened with the R9 rlimits.
 
 Upstream citations verified against the pinned CamillaDSP v4.1.3 source

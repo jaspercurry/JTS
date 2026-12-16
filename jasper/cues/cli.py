@@ -2,37 +2,22 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""`jasper-cues` — operator CLI for the audio-cue subsystem.
+"""``jasper-cues``: operator CLI for the audio-cue subsystem.
 
-Subcommands:
-  list                       — show every registered cue, its rendered
-                                text, expected filename, whether the
-                                cached file exists.
-  regenerate [--cue X]
-             [--force]       — synthesise missing (or all, with
-                                --force) cues. Uses the same shared
-                                factory the daemon uses to pick a
-                                TTS backend matching the active
-                                JASPER_VOICE_PROVIDER, so install-
-                                time regen and runtime synthesis
-                                agree on which file is canonical.
-  play <slug>                — play a cached cue for testing by routing
-                                through the running jasper-voice daemon's
-                                control socket (jasper-control's
-                                /cue/play HTTP endpoint), so it plays
-                                through the same audio chain and ducking
-                                as a real failure-triggered cue. Useful
-                                when you change a template and want to
-                                hear the new phrasing before deploying.
-
-Designed to be run interactively or from `install.sh` post-install.
+``regenerate`` uses the daemon's own TTS backend factory, so install-time and
+runtime synthesis agree on the canonical file. ``play`` routes through the
+running voice chain (same ducking as a real cue); ``park`` writes straight to
+fan-in's TTS socket for use while jasper-voice is down and exits 0 only when
+the cue played.
 """
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 
 from .factory import build_env_cue_manager
+from .park import play_park_cue
 from .registry import find as find_cue
 from jasper.platform.logging_setup import configure_logging
 
@@ -144,6 +129,12 @@ def _cmd_play(args) -> int:
     return 0
 
 
+def _cmd_park(args) -> int:
+    result = play_park_cue(args.slug, logger=logging.getLogger(__name__))
+    print(f"park cue {args.slug}: {result}", file=sys.stderr)
+    return 0 if result == "ok" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     configure_logging()
     parser = argparse.ArgumentParser(
@@ -176,6 +167,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_play.add_argument("slug", help="cue slug (see `jasper-cues list`)")
 
+    p_park = sub.add_parser(
+        "park", help="play a cached cue while jasper-voice is down",
+    )
+    p_park.add_argument("slug", help="cue slug (see `jasper-cues list`)")
+
     args = parser.parse_args(argv)
 
     if args.cmd == "list":
@@ -184,6 +180,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_regenerate(args)
     if args.cmd == "play":
         return _cmd_play(args)
+    if args.cmd == "park":
+        return _cmd_park(args)
     parser.error(f"unknown subcommand: {args.cmd}")
     return 2
 

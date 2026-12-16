@@ -10,7 +10,6 @@ StartLimitBurst=20
 
 [Service]
 Type=notify
-WatchdogSec=30s
 User=jasper-web
 Group=jasper
 UMask=0007
@@ -20,7 +19,7 @@ EnvironmentFile=-/var/lib/jasper/conversation_history.env
 # fd) but kept for direct CLI invocation in dev.
 ExecStart=/opt/jasper/.venv/bin/jasper-chat-web --host 127.0.0.1 --port 8787
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # Hardening — reads /etc/jasper/jasper.env plus mutates the
 # conversation-history settings/SQLite DB under /var/lib/jasper.
@@ -36,7 +35,7 @@ SystemCallFilter=@system-service
 MemoryHigh=60M
 MemoryMax=90M
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon
 OOMScoreAdjust=200
 
 [Install]

@@ -11,6 +11,8 @@ After=jasper-usbsink.service jasper-control.service
 Requires=jasper-usbsink.service
 PartOf=jasper-usbsink.service
 ConditionPathExists=/run/jasper-source-intent/allowed/usbsink
+StartLimitIntervalSec=600
+StartLimitBurst=20
 
 [Service]
 Type=simple
@@ -20,7 +22,7 @@ EnvironmentFile=-/etc/jasper/jasper.env
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES
 ExecStart=/opt/jasper/.venv/bin/jasper-usbsink-volume
 Restart=on-failure
-RestartSec=2s
+RestartSec=5
 Nice=5
 OOMScoreAdjust=100
 MemoryHigh=32M

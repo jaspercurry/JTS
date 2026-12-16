@@ -11,13 +11,12 @@ StartLimitBurst=20
 
 [Service]
 Type=notify
-WatchdogSec=30s
 EnvironmentFile=-/etc/jasper/jasper.env
 # Args ignored when socket-activated (the daemon adopts the inherited
 # fd) but kept for direct CLI invocation in dev.
 ExecStart=/opt/jasper/.venv/bin/jasper-system-web --host 127.0.0.1 --port 8772
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 # Runs as the shared wizard identity, like jasper-chat-web: the dashboard
 # renders a page shell and proxies JSON to jasper-control on 127.0.0.1:8780.
@@ -51,7 +50,7 @@ SystemCallArchitectures=native
 MemoryHigh=60M
 MemoryMax=90M
 
-# OOM wizard tier — see jasper/platform/_oom_adj.py
+# OOM wizard tier: recoverable, so the kernel kills it before any daemon
 OOMScoreAdjust=200
 
 [Install]

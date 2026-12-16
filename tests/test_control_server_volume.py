@@ -17,8 +17,8 @@ import jasper.active_speaker.applied_tune as applied_tune
 import jasper.active_speaker.baseline_profile as baseline
 import jasper.active_speaker.setup_status as setup
 from jasper.control.server import _make_handler
-from jasper.audio_routes.output_topology_store import save_output_topology
-from jasper.audio_routes.volume_curve import percent_to_db
+from jasper.output.topology_store import save_output_topology
+from jasper.volume.volume_curve import percent_to_db
 
 from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import mono_output_topology
@@ -254,7 +254,7 @@ def test_volume_set_event_log_level_tracks_state_change(
     """event=volume.set stays INFO for anything that actually changes state
     (an authoritative set, or an applied observation) and drops to DEBUG for
     a declined observation — a no-op that the usbsink volume bridge can
-    retry for hours (jasper/usbsink/volume_bridge.py), which would otherwise
+    retry for hours (jasper/volume/volume_bridge.py), which would otherwise
     spam the journal at INFO for something that changed nothing."""
     import logging
 
@@ -720,17 +720,16 @@ async def test_control_builds_one_router_and_hides_an_empty_one(
     left to `Router.refresh_if_empty`'s rate limit."""
     from unittest.mock import patch, MagicMock
     from jasper.control import volume_ops
-    from jasper.service_state.spotify_router import (
+    from jasper.local_sources.spotify_router import (
         ACCOUNT_OK, ACCOUNT_REVOKED, AccountClient, AccountStatus, BuildResult,
     )
-    from jasper.service_state.accounts import Account
+    from jasper.local_sources.spotify_accounts import Account
 
     monkeypatch.setattr(volume_ops, "_spotify_router", None)
     monkeypatch.setenv("SPOTIFY_CLIENT_ID", "a" * 32)
     monkeypatch.setenv(
         "JASPER_SPOTIFY_ACCOUNTS_PATH", str(tmp_path / "accounts.json"),
     )
-    monkeypatch.setenv("SPOTIFY_CACHE_PATH", str(tmp_path / "legacy.json"))
     (tmp_path / "accounts.json").write_text(
         '{"accounts": [{"name": "jasper", "cache_path": "/nope"}], '
         '"default": "jasper"}'
@@ -752,7 +751,7 @@ async def test_control_builds_one_router_and_hides_an_empty_one(
         )
 
     with patch(
-        "jasper.service_state.spotify_router.build_clients",
+        "jasper.local_sources.spotify_router.build_clients",
         side_effect=fake_build_clients,
     ):
         first = await volume_ops.spotify_router_or_none()
@@ -769,7 +768,7 @@ async def test_control_builds_one_router_and_hides_an_empty_one(
 async def test_dispatch_transport_reuses_spotify_router_helper(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     import jasper.control.volume_ops as volume_ops_mod
-    import jasper.audio_control.renderer as renderer_mod
+    import jasper.local_sources.renderer as renderer_mod
     import jasper.tools.transport as transport_mod
 
     router = object()

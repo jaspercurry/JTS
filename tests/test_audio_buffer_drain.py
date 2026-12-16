@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock
 import numpy as np
 import pytest
 
-from jasper.audio_control.audio_buffer import AudioBuffer
+from jasper.voice.audio_buffer import AudioBuffer
 from jasper.voice.turn_lifecycle import State
-from jasper.voice_daemon import PRE_ROLL_FRAMES
+from jasper.voice.wake_loop import PRE_ROLL_FRAMES
 from tests._manual_mics import publish_remote_ready
 from tests._wake_loop import wake_loop_for_tests
 
@@ -29,7 +29,7 @@ def _stub_turn(**members) -> SimpleNamespace:
 
 @pytest.mark.parametrize("overflow", [False, True])
 def test_buffer_drops_oldest_and_marks_next_frame(monkeypatch, overflow):
-    monkeypatch.setattr("jasper.audio_control.audio_buffer.time.monotonic", lambda: 10.0)
+    monkeypatch.setattr("jasper.voice.audio_buffer.time.monotonic", lambda: 10.0)
     buffer = AudioBuffer(max_frames=2, max_age_sec=1.0)
     for tag, captured_at in enumerate([8.0, 9.5, 10.0] if overflow else [8.0, 10.0]):
         buffer.append(_frame(tag), captured_at)
@@ -233,7 +233,7 @@ async def test_input_pause_during_acquire_never_uploads_frozen_prefix(
     monkeypatch, tmp_path, gate, resume, wait_at,
 ):
     wl = _acquire_loop(monkeypatch)
-    monkeypatch.setattr("jasper.voice.measurement_hold.MEASUREMENT_INFLIGHT_DRAIN_SEC", 0.0)
+    monkeypatch.setattr("jasper.measurement_window.voice_lease.MEASUREMENT_INFLIGHT_DRAIN_SEC", 0.0)
     wl._cfg.mic_mute_state_path = str(tmp_path / "mute.env")
     wl._play_mute_click = AsyncMock()
     wl._play_listening_chirp = AsyncMock()

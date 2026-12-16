@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Mute privacy + cue observability unit tests for WakeLoop."""
 from __future__ import annotations
 
 import asyncio
@@ -90,7 +89,7 @@ async def test_play_cue_warns_once_when_cues_unconfigured(caplog) -> None:
     wl = wake_loop_for_tests(cues=None)
     wl._assistant_output._warned_cues_unconfigured = False
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         await wl._play_cue("cant_connect")
         await wl._play_cue("spend_cap_reached")
 
@@ -125,7 +124,7 @@ async def test_public_play_cue_reports_busy_when_output_active() -> None:
 
 
 async def test_play_cue_prepares_loudness_context_before_duck_and_play() -> None:
-    from jasper.runtime_config.assistant_loudness import tts_envelope_lufs_for_level
+    from jasper.volume.assistant_volume import tts_envelope_lufs_for_level
 
     events: list[str] = []
     tts = FakeTts(on_call=events.append)
@@ -171,8 +170,8 @@ async def test_play_cue_prepares_loudness_context_before_duck_and_play() -> None
 
 
 async def test_dynamic_text_prepares_loudness_context_before_duck_and_speak() -> None:
-    from jasper.runtime_config.assistant_loudness import tts_envelope_lufs_for_level
-    from jasper.voice_daemon import FanInDucker
+    from jasper.volume.assistant_volume import tts_envelope_lufs_for_level
+    from jasper.voice.wake_loop import FanInDucker
 
     events: list[str] = []
     tts = FakeTts(on_call=events.append)
@@ -256,7 +255,7 @@ async def test_dynamic_text_prerender_does_not_block_turn_claim() -> None:
 
 
 async def test_mute_click_prepares_loudness_context_before_write() -> None:
-    from jasper.runtime_config.assistant_loudness import tts_envelope_lufs_for_level
+    from jasper.volume.assistant_volume import tts_envelope_lufs_for_level
 
     class _Volume:
         def get_listening_level(self) -> int:
@@ -289,7 +288,7 @@ async def test_mute_click_prepares_loudness_context_before_write() -> None:
 
 
 async def test_fanin_prepare_carries_absolute_volume_context() -> None:
-    from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+    from jasper.volume.assistant_volume import EffectiveVolumeContext
 
     tts = FakeTts()
 
@@ -316,7 +315,7 @@ async def test_post_dsp_prepare_attaches_volume_context(monkeypatch) -> None:
     # member attaches the SAME absolute context to PREPARE_ASSISTANT — the
     # post-DSP consumer owns the downstream-is-zero fact; Python does not mutate
     # downstream_db to 0.
-    from jasper.audio_control.assistant_volume import EffectiveVolumeContext
+    from jasper.volume.assistant_volume import EffectiveVolumeContext
 
     tts = FakeTts()
 

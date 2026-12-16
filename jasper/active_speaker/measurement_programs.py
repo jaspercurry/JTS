@@ -18,8 +18,8 @@ from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S, NEAR_FIELD_SILENCE_S, SWEEPS_PER_TAKE
 from jasper.audio_measurement.piston import NEAR_FIELD_MAX_DISTANCE_M, at_driver_near_field
-from jasper.audio_routes.output_topology import OutputTopology, topology_is_subless_passive_mains
-from jasper.platform.speaker_layout import measurement_target_id, measurement_target_parts
+from jasper.output.topology import OutputTopology, topology_is_subless_passive_mains
+from jasper.output.speaker_layout import measurement_target_id, measurement_target_parts
 
 from .measurement import active_driver_targets
 from .output_contract import topology_rear_cabinets

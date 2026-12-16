@@ -2,18 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""WiiM Remote 2 BLE microphone adapter.
+"""WiiM Remote 2 BLE microphone adapter: GATT voice report to a local UDP mic.
 
-The remote exposes button presses as ordinary HID events, but its built-in
-microphone is a vendor-shaped HID-over-GATT voice report rather than a Linux
-capture device. This adapter is intentionally narrow: subscribe to the WiiM
-voice GATT report, decode the remote's 16 kHz ADPCM stream, and forward PCM
-frames to a local UDP mic source. The voice daemon owns push-to-talk session
-routing through ``JASPER_MANUAL_MIC_SOURCES``.
-
-``run`` is a task inside the ``jasper-input`` process, not a daemon of its own
-(ADR-0225): it owns its own reconnect retry, and jasper.accessories.supervisor
-is the backstop that keeps a fault here away from the HID button bridge.
+The remote's mic is a vendor HID-over-GATT report of 16 kHz ADPCM, not a Linux
+capture device. The voice daemon owns push-to-talk routing
+(``JASPER_MANUAL_MIC_SOURCES``). It runs as a task in ``jasper-input``, owns its
+reconnect retry, and the supervisor keeps its faults away from the HID bridge
+(ADR-0225).
 """
 from __future__ import annotations
 
@@ -33,7 +28,7 @@ from dbus_next.aio import MessageBus  # type: ignore
 from dbus_next.errors import DBusError  # type: ignore
 
 from jasper.bluetooth.adapter import BUS_CONNECT_TIMEOUT_SEC, connect_bounded
-from jasper.control import restart_broker
+from jasper.platform import restart_broker
 from jasper.platform.log_event import log_event
 
 from ._dbus import variant_value
@@ -78,7 +73,7 @@ DEFAULT_UDP_PORT = WIIM_REMOTE_2_MIC_UDP_PORT
 # Root helper that reserves BLE connection-event length on the live remote
 # link. BlueZ hardcodes that reservation to 0, which lets the controller carry
 # roughly one Link Layer PDU per connection event — a quarter of the six PDUs
-# each 16 ms voice notification needs. See jasper/cli/wiim_remote_ce.py.
+# each 16 ms voice notification needs. See wiim_remote_ce.py.
 CE_HELPER_UNIT = "jasper-wiim-remote-ce.service"
 CE_REQUEST_TIMEOUT_SEC = 5.0
 
@@ -280,7 +275,7 @@ class WiimVoicePacketStream:
         starved, and a journal reader has no way to tell which hold produced
         which. Per segment the two separate at a glance: ~62/s healthy, ~15/s
         when the BLE connection-event reservation is not in force (see
-        ``jasper/cli/wiim_remote_ce.py``), and no line at all when idle.
+        ``wiim_remote_ce.py``), and no line at all when idle.
 
         The rate is over the observed arrival span, so N packets divide by the
         N-1 gaps between them; a segment too short to have a gap is dropped

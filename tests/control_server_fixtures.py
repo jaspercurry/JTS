@@ -18,8 +18,8 @@ import pytest
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S
 
 from jasper.control.server import _make_handler
-from jasper.audio_control.volume_state import VolumeState
-from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.volume.volume_state import VolumeState
+from jasper.output.topology_store import save_output_topology
 
 def _recording_popen(calls: list[list[str]]):
     """Build the minimal Popen double used by command-dispatch route tests."""
@@ -357,7 +357,8 @@ def _post_raw(
 
 
 def _grouping_test_setup(monkeypatch, tmp_path):
-    """Redirect grouping.env to a tmp file + capture reconciler kicks."""
+    """Redirect grouping.env to a tmp file + capture reconciler kicks;
+    keep the grouping supervisor off the control loop."""
     import jasper.control.handlers.grouping as srv_mod
 
     env = tmp_path / "grouping.env"
@@ -365,6 +366,9 @@ def _grouping_test_setup(monkeypatch, tmp_path):
 
     monkeypatch.setattr(srv_mod, "GROUPING_ENV_FILE", str(env))
     monkeypatch.setattr(srv_mod.subprocess, "Popen", _recording_popen(popens))
+    monkeypatch.setattr(
+        srv_mod.grouping_supervisor, "sync_supervisor", lambda _cfg=None: None,
+    )
     coalescer = srv_mod._grouping_reconciler_kick_coalescer
     with coalescer._lock:
         if coalescer._trailing_handle is not None:

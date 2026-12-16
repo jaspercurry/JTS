@@ -2,26 +2,21 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Multiroom grouping — the pure plan, unit names, and argv/derived-args
-builders. A leaf: stdlib plus sibling PURE multiroom modules only, no
-subprocess/systemctl/camilla/dsp_apply, so a caller that only needs
-``plan()``, an argv builder, or ``ARGS_FILE`` does not pay
-``jasper.multiroom.reconcile``'s heavier import cost (ADR-0226; a
-Type=oneshot on a Pi Zero 2 W).
+"""Multiroom grouping's pure plan, unit names and argv builders.
 
-Every name below is PURE and total: no I/O, no subprocess, no clock.
-``jasper.multiroom.reconcile`` re-imports what it still uses so existing
-importers keep working unchanged. ``SNAPFIFO`` lives in :mod:`.snapfifo`.
+A leaf: stdlib and sibling pure modules only, with no I/O, subprocess or clock,
+so a caller that needs only the plan does not pay the reconciler's import cost
+on a Pi Zero 2 W (ADR-0226).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .config import SNAP_STREAM_ID, GroupingConfig
-from .dac_content_ring import DAC_CONTENT_RING_PCM
-from .grouping_ring import GROUPING_RING_PCM
-from .snapfifo import SNAPFIFO
+from jasper.grouping.config import SNAP_STREAM_ID, GroupingConfig
+from jasper.route.dac_content_ring import DAC_CONTENT_RING_PCM
+from jasper.route.grouping_ring import GROUPING_RING_PCM
+from jasper.grouping.snapfifo import SNAPFIFO
 
 # ---------- Unit names plan() decides ----------
 
@@ -74,7 +69,7 @@ class UnitIntent:
 
     `desired` is one of {"start", "stop"}; `reason` is a short human-readable
     explanation for the log line. Source lifecycle verbs deliberately do not
-    exist here — ``jasper.audio_routes.source_intent`` owns them.
+    exist here — ``jasper.local_sources.source_intent`` owns them.
     """
 
     unit: str

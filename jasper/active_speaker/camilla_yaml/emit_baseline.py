@@ -9,15 +9,15 @@ from typing import Any, Collection, Mapping, Sequence
 
 import yaml as yaml_lib
 
-from jasper.dsp_control.camilla_config_contract import (
+from jasper.camilla.config_contract import (
     DEFAULT_CAPTURE_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_SAMPLE_RATE,
     resolve_enable_rate_adjust,
 )
 from jasper.platform.biquad import SHELF_Q, SHELF_Q_EMIT_DECIMALS, FilterSpec, PeqFilter
-from jasper.audio_routes.camilla_emit import emit_devices_block
-from jasper.dsp_control.fanin_coupling import DEFAULT_PLAYBACK_FORMAT
+from jasper.camilla.emit import emit_devices_block
+from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 
 from ..camilla_names import blend_correction_name, room_peq_name
 from ..graph_safety import view_from_yaml_dict

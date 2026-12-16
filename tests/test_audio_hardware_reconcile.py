@@ -26,15 +26,15 @@ import pytest
 
 from jasper.audio_hardware import reconcile as reconcile_module
 from jasper.audio_hardware import reconcile_env_files, reconcile_units
-from jasper.audio_hardware.dac import final_edge_format_for
+from jasper.output.dac import final_edge_format_for
 from jasper.audio_hardware.output_probe import observe as _REAL_OBSERVE
-from jasper.audio_hardware.usb_port_role import (
+from jasper.output.usb_port_role import (
     reconcile_boot_config as _real_boot_config,
 )
-from jasper.audio_control import audio_runtime_plan
-from jasper.dsp_control import ring_conf
-from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES, RingWire
-from jasper.audio_control.ring_assets import ring_conf_wire_report
+from jasper.route import observe as route_observe
+from jasper.fanin import ring_conf
+from jasper.fanin.coupling import RING_SLOT_FRAMES, RingWire
+from jasper.route.ring_assets import ring_conf_wire_report
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import parse_event, stderr_event, stderr_events
 from tests.active_speaker_fixtures import driver_domain_graph
@@ -43,14 +43,14 @@ from tests.reconcile_fixtures import (
     fake_systemctl as _fake_systemctl,
     systemctl_log as _systemctl_log,
 )
-from jasper.audio_routes.output_topology_store import (
+from jasper.output.topology_store import (
     save_output_topology,
     load_output_topology_strict,
     read_topology_fingerprint_stamp,
     statefile_unproved_stamp_path,
     topology_fingerprint_stamp,
 )
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -245,6 +245,14 @@ def _run_reconcile(
             mock.patch(
                 "jasper.active_speaker.runtime_convergence.converge_boot_statefile",
                 recorded_converge,
+            )
+        )
+        # The listing in process: the probe's 2 s spawn bound is
+        # tests/test_output_probe.py's subject, and a loaded box trips it.
+        stack.enter_context(
+            mock.patch(
+                "jasper.audio_hardware.output_probe.probe_aplay_listing",
+                lambda _aplay: listing,
             )
         )
         for target, replacement in (patches or {}).items():
@@ -567,7 +575,7 @@ def _active_graph_env(
 ) -> dict[str, str]:
     """Stage a legal active-speaker graph at ``channels`` width for the gate."""
     from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
     topology, preset = _preset_and_topology(channels)
     active_config = tmp_path / "active_speaker_baseline.yml"
@@ -619,7 +627,7 @@ def _active_leader_graph_env(
     from jasper.active_speaker.camilla_yaml.emit_program_bake import (
         emit_active_speaker_program_bake_config,
     )
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
     from jasper.sound.profile import SimpleEq, SoundProfile
 
     topology, preset = _preset_and_topology(channels, strict=True)
@@ -728,14 +736,13 @@ _APPLE_STEADY_OUTPUTD_ENV: tuple[tuple[str, str], ...] = (
     ("JASPER_OUTPUTD_ACTIVE_LANE", "''"),
     ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", "''"),
     ("JASPER_OUTPUTD_SHM_RING_PATH", "/dev/shm/jts-ring/content.ring"),
-    ("JASPER_OUTPUTD_PERIOD_FRAMES", "128"),
     ("JASPER_OUTPUTD_DAC_BUFFER_FRAMES", "256"),
 )
 
 
 def _apple_steady_outputd_env(*, drop: tuple[str, ...] = (), extra: str = "") -> str:
     """Every outputd runtime key at the Apple dongle's converged value."""
-    return "".join(
+    return reconcile_env_files.OUTPUTD_ENV_HEADER + "".join(
         f"{key}={value}\n"
         for key, value in _APPLE_STEADY_OUTPUTD_ENV
         if key not in drop
@@ -895,7 +902,7 @@ def test_a_candidate_refused_after_convergence_keeps_the_preliminary_env(
         "--reason",
         "test",
         initial_outputd_env="JASPER_OUTPUTD_BACKEND=stale\n",
-        patches={"jasper.audio_control.audio_runtime_plan.validate_outputd_env": accept_then_refuse},
+        patches={"jasper.route.observe.validate_outputd_env": accept_then_refuse},
     )
 
     assert result.returncode == 78, result.stderr
@@ -1099,7 +1106,7 @@ def _not_durable_boot_config(**kwargs: Any):
     return state, True, True, "innomaker_hifi_amp_pro", True, collision
 
 
-_BOOT_CONFIG_TARGET = "jasper.audio_hardware.usb_port_role.reconcile_boot_config"
+_BOOT_CONFIG_TARGET = "jasper.output.usb_port_role.reconcile_boot_config"
 
 
 def test_published_not_durable_boot_change_still_sets_marker(tmp_path: Path):
@@ -1409,7 +1416,7 @@ def test_reconcile_unknown_role_renders_null_outputd_dac(tmp_path: Path):
     _assert_parked_outputd_dac_template(_template(tmp_path))
     assert _render_log(tmp_path) == "render\n"
     commands = _systemctl_log(tmp_path).splitlines()
-    assert "--no-block stop jasper-voice.service jasper-outputd.service" in commands
+    assert "stop jasper-voice.service jasper-outputd.service" in commands
     assert "reset-failed jasper-voice.service jasper-outputd.service" in commands
     assert not any(
         "restart" in args
@@ -1468,7 +1475,7 @@ def _lane_less_registry():
     sentinel is pinned through the real resolver rather than a faked answer."""
     import dataclasses
 
-    from jasper.audio_hardware import dac
+    from jasper.output import dac
 
     lane_less = dataclasses.replace(
         dac.INNOMAKER_HIFI_AMP_PRO,
@@ -1479,12 +1486,12 @@ def _lane_less_registry():
 
 
 #: The lane-cap probe has TWO names: the dac module's, and the module-scope
-#: from-import in jasper/audio_control/audio_runtime_plan.py that the pass reaches lazily.
+#: from-import in jasper/route/observe.py that the pass reaches lazily.
 #: Patch both, and import that module ABOVE any patch — a first import taken
 #: while the dac copy is a raising stub binds the stub for the whole session.
 _LANE_CAP_TARGETS = (
-    "jasper.audio_hardware.dac.active_outputd_lane_channels_for",
-    f"{audio_runtime_plan.__name__}.active_outputd_lane_channels_for",
+    "jasper.output.dac.active_outputd_lane_channels_for",
+    f"{route_observe.__name__}.active_outputd_lane_channels_for",
 )
 
 
@@ -2095,7 +2102,7 @@ def _assert_publications_agree(tmp_path: Path) -> None:
     """After one reconcile pass, JASPER_AUDIO_DAC_ID names what the record's
     ``active_profile_id`` names — the one contract between the two."""
     from jasper.platform.env_load import parse_env_file
-    from jasper.audio_routes.output_hardware import active_dac_profile_id, published_dac_id
+    from jasper.output.classify import active_dac_profile_id, published_dac_id
 
     env = parse_env_file(str(tmp_path / "jasper.env"))
     recorded = active_dac_profile_id(tmp_path / "output_hardware.json")
@@ -2178,7 +2185,7 @@ def test_reconcile_dual_apple_records_profile_and_parks_until_dual_sink(
     assert _render_log(tmp_path) == "render\n"
     commands = _systemctl_log(tmp_path)
     assert "enable --no-reload jasper-dac-init.service" in commands
-    assert "--no-block stop jasper-voice.service jasper-outputd.service" in commands
+    assert "stop jasper-voice.service jasper-outputd.service" in commands
     assert stderr_event(result.stderr, "audio_hardware_reconcile.dual_apple_detected")["status"] == "ready"
     assert stderr_event(result.stderr, "hardware.usb_role_resolved") == {
         "topology": "separate_host_ports", "desired": "peripheral",
@@ -2264,7 +2271,7 @@ def test_reconcile_parks_a_declared_composite_missing_one_child(tmp_path: Path):
     assert "JASPER_OUTPUTD_DAC_FORMAT=\n" in outputd_env
     _assert_parked_outputd_dac_template(_template(tmp_path))
     commands = _systemctl_log(tmp_path)
-    assert "--no-block stop jasper-voice.service jasper-outputd.service" in commands
+    assert "stop jasper-voice.service jasper-outputd.service" in commands
     assert "--no-block restart jasper-outputd.service" not in commands
     runtime = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
     assert {(e["pass_reason"], e["mode"]) for e in runtime} == {("test", "parked")}
@@ -2297,7 +2304,7 @@ def test_reconcile_parks_a_declared_composite_missing_one_child(tmp_path: Path):
     commands = _systemctl_log(tmp_path)[commands_before:]
     assert "--no-block restart jasper-outputd.service" in commands
     assert (
-        "--no-block stop jasper-voice.service jasper-outputd.service" not in commands
+        "stop jasper-voice.service jasper-outputd.service" not in commands
     )
 
 
@@ -2340,7 +2347,7 @@ def test_reconcile_saved_single_topology_still_takes_the_single_dongle(
     commands = _systemctl_log(tmp_path)
     assert "enable --no-reload jasper-dac-init.service" in commands
     assert (
-        "--no-block stop jasper-voice.service jasper-outputd.service" not in commands
+        "stop jasper-voice.service jasper-outputd.service" not in commands
     )
 
 
@@ -2380,7 +2387,7 @@ def test_reconcile_dual_apple_defers_runtime_until_active_graph_is_loaded(
     _assert_parked_outputd_dac_template(_template(tmp_path))
     assert _render_log(tmp_path) == "render\n"
     assert (
-        "--no-block stop jasper-voice.service jasper-outputd.service"
+        "stop jasper-voice.service jasper-outputd.service"
         in _systemctl_log(tmp_path)
     )
 
@@ -2396,7 +2403,7 @@ def test_dual_apple_park_names_an_unavailable_active_graph_contract(tmp_path: Pa
             "JASPER_OUTPUT_TOPOLOGY_PATH": str(_dual_apple_topology(tmp_path)),
         },
         patches={
-            "jasper.dsp_control.outputd_active_lane.outputd_active_lane_decision": (
+            "jasper.route.outputd_lane.outputd_active_lane_decision": (
                 _raises(RuntimeError("contract module unusable"))
             )
         },
@@ -2451,29 +2458,38 @@ def test_env_publication_agrees_on_a_classify_time_partial_dual_apple_record(
 # --- restart gating: which units a given delta may bounce --------------------
 
 
-def test_reconcile_recognized_arrival_starts_outputd_when_values_unchanged(
-    tmp_path: Path,
-):
-    result = _run_reconcile(
-        tmp_path,
-        APPLE_LISTING,
-        "--reason",
-        "test",
+def test_a_second_pass_changes_nothing_and_never_resets_outputd(tmp_path: Path):
+    """The first pass writes the env and restarts outputd once.
+    The second changed nothing, so it only starts outputd: a failure path
+    never resets outputd's start count (ADR-0409)."""
+    kwargs = dict(
         initial_env=APPLE_ENV,
-        initial_outputd_env=_apple_steady_outputd_env(),
         initial_template=APPLE_RENDERED_TEMPLATE,
     )
+    first = _run_reconcile(
+        tmp_path, APPLE_LISTING, "--reason", "deploy",
+        **kwargs,
+    )
+    assert first.returncode == 0, first.stderr
+    first_env = _outputd_env(tmp_path)
+    assert "--no-block restart jasper-outputd.service" in _systemctl_log(tmp_path)
+    (tmp_path / "systemctl.log").write_text("", encoding="utf-8")
 
-    assert result.returncode == 0, result.stderr
-    complete = stderr_event(result.stderr, "audio_hardware_reconcile.complete")
-    assert (complete["env_changed"], complete["render_changed"]) == ("0", "0")
-    assert _render_log(tmp_path) == ""
-    commands = _systemctl_log(tmp_path).splitlines()
-    assert "reset-failed jasper-outputd.service" in commands
-    assert "--no-block start jasper-outputd.service" in commands
-    assert "--no-block restart jasper-outputd.service" not in commands
-    assert "stop jasper-voice.service" not in commands
-    assert "--no-block restart jasper-aec-reconcile.service" not in commands
+    second = _run_reconcile(
+        tmp_path, APPLE_LISTING, "--reason", "test",
+        initial_outputd_env=_outputd_env(tmp_path),
+        **kwargs,
+    )
+
+    assert second.returncode == 0, second.stderr
+    complete = stderr_event(second.stderr, "audio_hardware_reconcile.complete")
+    assert (complete["env_changed"], complete["outputd_committed"]) == ("0", "0")
+    assert _outputd_env(tmp_path) == first_env
+    outputd_calls = [
+        call for call in _systemctl_log(tmp_path).splitlines()
+        if "jasper-outputd.service" in call
+    ]
+    assert outputd_calls == ["--no-block start jasper-outputd.service"]
 
 
 def test_reconcile_recognized_role_restarts_outputd_after_unknown_state(
@@ -2611,7 +2627,7 @@ def test_reconcile_dac_change_with_floor_delta_takes_full_path(tmp_path: Path):
     assert "JASPER_AUDIO_DAC_ID=apple_usb_c_dongle" in _jasper_env(tmp_path)
     # The floor delta really was coincident with the DAC change.
     outputd_env = _outputd_env(tmp_path)
-    assert "JASPER_OUTPUTD_PERIOD_FRAMES=128" in outputd_env
+    assert "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=256" in outputd_env
     commands = _systemctl_log(tmp_path)
     assert "stop jasper-voice.service" in commands
     assert "--no-block restart jasper-aec-reconcile.service" in commands
@@ -2626,9 +2642,7 @@ def test_reconcile_route_only_change_restarts_fanin_not_voice(tmp_path: Path):
         "--reason",
         "test",
         initial_env=APPLE_ENV + "JASPER_AUDIO_ROUTE_PROFILE=usb_low_latency_48k\n",
-        initial_outputd_env=_apple_steady_outputd_env(
-            extra="JASPER_OUTPUTD_CONTENT_BRIDGE=direct\n"
-        ),
+        initial_outputd_env=_apple_steady_outputd_env(),
         # A STALE warmup cushion, so the reconcile rewrites the route env
         # while nothing else moves.
         initial_fanin_env="JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES=512\n",
@@ -2866,17 +2880,14 @@ def test_an_unspawnable_asound_renderer_refuses_the_same_way_a_failing_one_does(
 
 # --- the per-DAC latency floor emit -------------------------------------------
 
-_FLOOR_KEYS = (
-    ("JASPER_OUTPUTD_PERIOD_FRAMES", "128"),
-    ("JASPER_OUTPUTD_DAC_BUFFER_FRAMES", "256"),
-)
+_FLOOR_KEYS = (("JASPER_OUTPUTD_DAC_BUFFER_FRAMES", "256"),)
 
 # CamillaDSP's buffering belongs to the RING, not to the fitted DAC, so no
 # profile declares it and the writer drops these on every pass.
 _DROPPED_CAMILLA_KEYS = ("JASPER_CAMILLA_CHUNKSIZE", "JASPER_CAMILLA_TARGET_LEVEL")
 
 _FLOOR_PLAN_PROBE_FAILS = {
-    "jasper.audio_control.audio_runtime_plan.outputd_floor_plan": _raises(RuntimeError("gone"))
+    "jasper.route.plan.outputd_floor_plan": _raises(RuntimeError("gone"))
 }
 
 
@@ -2891,7 +2902,7 @@ _FLOOR_PLAN_PROBE_FAILS = {
 def test_reconcile_emits_the_declared_latency_floor(
     tmp_path: Path, listing: str, dac_id: str
 ):
-    from jasper.dsp_control.camilla_config_contract import DEFAULT_CHUNKSIZE, DEFAULT_TARGET_LEVEL
+    from jasper.camilla.config_contract import DEFAULT_CHUNKSIZE, DEFAULT_TARGET_LEVEL
 
     result = _run_reconcile(tmp_path, listing, "--reason", "test")
 
@@ -2909,7 +2920,7 @@ def test_reconcile_emits_the_declared_latency_floor(
         "pass_reason": "test", "output_dac_id": dac_id,
         "camilla_chunksize": str(DEFAULT_CHUNKSIZE),
         "camilla_target_level": str(DEFAULT_TARGET_LEVEL),
-        "outputd_period_frames": "128", "outputd_dac_buffer_frames": "256",
+        "outputd_dac_buffer_frames": "256",
     }.items() <= floor.items()
 
 
@@ -2925,7 +2936,6 @@ def test_reconcile_parked_box_drops_stale_floor_keys(tmp_path: Path):
         initial_outputd_env=(
             "JASPER_CAMILLA_CHUNKSIZE=256\n"
             "JASPER_CAMILLA_TARGET_LEVEL=1024\n"
-            "JASPER_OUTPUTD_PERIOD_FRAMES=256\n"
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=512\n"
         ),
     )
@@ -2944,7 +2954,6 @@ def test_reconcile_preserves_the_floor_when_the_plan_probe_cannot_answer(
     stale = {
         "JASPER_CAMILLA_CHUNKSIZE": "512",
         "JASPER_CAMILLA_TARGET_LEVEL": "2048",
-        "JASPER_OUTPUTD_PERIOD_FRAMES": "512",
         "JASPER_OUTPUTD_DAC_BUFFER_FRAMES": "1024",
     }
     state_path = tmp_path / "output_hardware.json"
@@ -2997,7 +3006,6 @@ def test_reconcile_operator_env_override_survives_reconciler(
     outputd_env = _outputd_env(tmp_path)
     assert not _outputd_env_key_present(outputd_env, "JASPER_CAMILLA_CHUNKSIZE")
     assert not _outputd_env_key_present(outputd_env, "JASPER_OUTPUTD_DAC_BUFFER_FRAMES")
-    assert "JASPER_OUTPUTD_PERIOD_FRAMES=128" in outputd_env
 
 
 def _override_store(tmp_path: Path, **values: str) -> dict[str, str]:
@@ -3026,23 +3034,19 @@ def _override_store(tmp_path: Path, **values: str) -> dict[str, str]:
             "JASPER_OUTPUTD_CONTENT_PCM=outputd_active_content_capture\n"
             "JASPER_OUTPUTD_ACTIVE_CHANNELS=8\n"
             "JASPER_OUTPUTD_ACTIVE_LANE=1\n"
-            "JASPER_OUTPUTD_PERIOD_FRAMES=128\n"
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=256\n",
-            {"JASPER_OUTPUTD_PERIOD_FRAMES": "1024",
-             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES": "1536"},
+            {"JASPER_OUTPUTD_DAC_BUFFER_FRAMES": "200"},
             None,
-            id="incoherent-period-against-a-live-active-lane",
+            id="incoherent-buffer-against-a-live-active-lane",
         ),
         pytest.param(
             APPLE_LISTING,
             "JASPER_OUTPUTD_BACKEND=alsa\n"
             "JASPER_OUTPUTD_SINK=single_alsa\n"
-            "JASPER_OUTPUTD_PERIOD_FRAMES=128\n"
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=256\n",
-            {"JASPER_OUTPUTD_PERIOD_FRAMES": "1024",
-             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES": "256"},
-            "JASPER_OUTPUTD_DAC_BUFFER_FRAMES_256",
-            id="dac-buffer-smaller-than-the-period",
+            {"JASPER_OUTPUTD_DAC_BUFFER_FRAMES": "200"},
+            "JASPER_OUTPUTD_DAC_BUFFER_FRAMES_200",
+            id="dac-buffer-smaller-than-two-slots",
         ),
     ],
 )
@@ -3104,16 +3108,11 @@ def test_a_rejected_outputd_candidate_still_leaves_the_topology_unproved(
         initial_outputd_env=(
             "JASPER_OUTPUTD_BACKEND=alsa\n"
             "JASPER_OUTPUTD_SINK=single_alsa\n"
-            "JASPER_OUTPUTD_PERIOD_FRAMES=128\n"
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=256\n"
         ),
         extra_env={
             **graph_env,
-            **_override_store(
-                tmp_path,
-                JASPER_OUTPUTD_PERIOD_FRAMES="1024",
-                JASPER_OUTPUTD_DAC_BUFFER_FRAMES="256",
-            ),
+            **_override_store(tmp_path, JASPER_OUTPUTD_DAC_BUFFER_FRAMES="200"),
         },
     )
 
@@ -3135,7 +3134,7 @@ def test_the_note_prefix_the_reconciler_matches_is_the_one_the_validator_emits(
 ) -> None:
     """The validator's literal note prefix is the only link to the stage
     reader's transient-result classification."""
-    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
     from tests.test_ring_active_endpoint import (
         _active_topology,
         _emit_active_baseline,
@@ -3164,7 +3163,7 @@ def test_the_note_prefix_the_reconciler_matches_is_the_one_the_validator_emits(
     run.outputd_env_stage = str(tmp_path / "candidate.env")
     with (
         mock.patch(
-            "jasper.audio_control.audio_runtime_plan.validate_outputd_env",
+            "jasper.route.observe.validate_outputd_env",
             lambda **_kwargs: (True, (out.strip(),)),
         ),
         _captured_events() as events,
@@ -3215,15 +3214,12 @@ def _render_ring_conf(conf: Path, topology: Path | None = None) -> dict[str, str
 def declare_slot_floor(monkeypatch):
     """Declare a synthetic LatencyFloor for hifiberry_dac8x and nothing else."""
 
-    def _declare(period_frames: int = RING_SLOT_FRAMES) -> None:
-        from jasper.audio_hardware.dac import LatencyFloor
+    def _declare() -> None:
+        from jasper.output.dac import LatencyFloor
 
-        floor = LatencyFloor(
-            outputd_period_frames=period_frames,
-            outputd_dac_buffer_frames=8 * period_frames,
-        )
+        floor = LatencyFloor(outputd_dac_buffer_frames=8 * RING_SLOT_FRAMES)
         monkeypatch.setattr(
-            "jasper.audio_control.ring_assets.latency_floor_for",
+            "jasper.route.ring_assets.latency_floor_for",
             lambda profile_id: floor if profile_id == "hifiberry_dac8x" else None,
         )
 
@@ -3285,32 +3281,10 @@ def test_ring_render_renders_for_any_profile_declaring_the_slot_floor(
     ) == len(ring_conf.RING_CONF_PCMS)
 
 
-def test_ring_render_refuses_a_floor_the_ring_slot_cannot_carry(
-    tmp_path: Path, declare_slot_floor, capsys
-) -> None:
-    # Ring A's slot is fan-in's COMPILE-TIME RING_SLOT_FRAMES (128, no env
-    # override): rust/jasper-ring/src/layout.rs pins it and mixer.rs creates
-    # the ring with it. Rendering a non-128 period into pcm.jts_ring_capture
-    # would make CamillaDSP's ioplug attach expect N against fan-in's
-    # 128-frame ring — a hard RING_ATTACH_FATAL geometry error that CRASHES
-    # shm_ring at arm rather than refusing it.
-    conf = _staged_ring_conf(tmp_path)
-    before_bytes = conf.read_bytes()
-    before_mtime = conf.stat().st_mtime_ns
-    declare_slot_floor(2 * RING_SLOT_FRAMES)
-
-    report = _render_ring_conf(conf)
-    assert report["result"] == "skipped"
-    assert report["reason"] == f"ring_slot_fixed_{RING_SLOT_FRAMES}"
-    assert conf.read_bytes() == before_bytes
-    assert conf.stat().st_mtime_ns == before_mtime
-
-
 def test_render_ring_conf_wire_itself_refuses_a_non_slot_period(
     tmp_path: Path,
 ) -> None:
-    # Defence in depth: the writer cannot emit a period the ring transport
-    # will not carry, even if a future caller forgets the floor gate.
+    # The writer cannot emit a period the ring transport will not carry.
 
     conf = _staged_ring_conf(tmp_path)
     before_bytes = conf.read_bytes()
@@ -3526,32 +3500,17 @@ def test_reconcile_renders_the_golden_when_no_topology_is_saved(tmp_path: Path):
 # --- the content-lane format axis ---------------------------------------------
 # The reconciler is the single writer of JASPER_OUTPUTD_CONTENT_FORMAT, and its
 # value comes from the SAME function that decides what CamillaDSP emits
-# (jasper.dsp_control.fanin_coupling.content_lane_format_for_coupling) — so outputd cannot
+# (jasper.route.ring_wire.content_lane_format_for_coupling) — so outputd cannot
 # ask for a width the emitters do not produce.
 
 
-@pytest.mark.parametrize(
-    "initial_outputd_env",
-    [
-        pytest.param(None, id="unwritten-box"),
-        # Without Ring B's bridge the reconciler's own transport-coherence
-        # validator rejects the stage (correctly) before the format axis is
-        # reachable.
-        pytest.param(
-            "JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", id="reconciled-box"
-        ),
-    ],
-)
-def test_reconcile_emits_the_wide_content_format(
-    tmp_path: Path, initial_outputd_env: str | None
-):
+def test_reconcile_emits_the_wide_content_format(tmp_path: Path):
     """The content wire stays S32 independently of the DAC edge format."""
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,
         "--reason",
         "test",
-        initial_outputd_env=initial_outputd_env,
     )
 
     assert result.returncode == 0, result.stderr
@@ -3584,19 +3543,17 @@ def test_reconcile_no_longer_narrows_for_the_removed_rate_match_bridge(
     outputd_env = _outputd_env(tmp_path)
     # The loopback coupling's own width, NOT the narrowed S16_LE.
     assert "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE" in outputd_env
-    # The stale operator value is left alone; outputd is what fail-safes it.
-    assert f"JASPER_OUTPUTD_CONTENT_BRIDGE={spelling}" in outputd_env
     assert not {"audio_hardware_reconcile.content_format_narrowed", "audio_hardware_reconcile.rate_match_content_bridge"} & set(_event_names(result.stderr))
 
 
 # The two registry/policy probes that must degrade rather than write a guess.
 _CONTENT_FORMAT_PROBE_FAILS = {
-    "jasper.dsp_control.fanin_coupling.content_lane_format_for_coupling": _raises(
+    "jasper.route.ring_wire.content_lane_format_for_coupling": _raises(
         RuntimeError("coupling policy unavailable")
     )
 }
 _EDGE_FORMAT_PROBE_FAILS = {
-    "jasper.audio_hardware.dac.final_edge_format_for": _raises(
+    "jasper.output.dac.final_edge_format_for": _raises(
         RuntimeError("registry unavailable")
     )
 }
@@ -3612,13 +3569,13 @@ _LANE_CAP_ANSWERS_FOUR = _lane_cap(lambda _id: 4)
 _PROBE_FAILURES = {
     "observe": ({"jasper.audio_hardware.reconcile_hardware.observe": _raises(OSError("no /proc"))}, 0),
     "outputd_env_validator": (
-        {"jasper.audio_control.audio_runtime_plan.validate_outputd_env": _raises(RuntimeError("gone"))},
+        {"jasper.route.observe.validate_outputd_env": _raises(RuntimeError("gone"))},
         78,
     ),
     "active_graph_decision": (
         {
             **_LANE_CAP_ANSWERS_FOUR,
-            "jasper.dsp_control.outputd_active_lane.outputd_active_lane_decision": (
+            "jasper.route.outputd_lane.outputd_active_lane_decision": (
                 _raises(RuntimeError("contract gone"))
             ),
         },
@@ -3628,7 +3585,7 @@ _PROBE_FAILURES = {
     "edge_format": (_EDGE_FORMAT_PROBE_FAILS, 0),
     "content_format": (_CONTENT_FORMAT_PROBE_FAILS, 0),
     "route_plan": (
-        {"jasper.audio_control.audio_runtime_plan.route_owned_env_actions": _raises(ValueError("x"))},
+        {"jasper.route.plan.route_owned_env_actions": _raises(ValueError("x"))},
         0,
     ),
     "latency_floor": (_FLOOR_PLAN_PROBE_FAILS, 0),
@@ -3642,7 +3599,7 @@ def test_a_probe_that_could_not_answer_marks_the_pass_degraded(
 ):
     """A skipped probe leaves an owned value unwritten, so --changed must
     rerun even when the physical inputs match the last successful stamp."""
-    from jasper.audio_routes.output_hardware import degraded_marker_path
+    from jasper.output.classify import degraded_marker_path
 
     patches, expected_rc = _PROBE_FAILURES[probe]
     state_path = tmp_path / "output_hardware.json"
@@ -3665,7 +3622,7 @@ def test_a_probe_that_could_not_answer_marks_the_pass_degraded(
 def test_a_pass_whose_probes_all_answered_is_not_marked_degraded(
     monkeypatch, tmp_path: Path
 ):
-    from jasper.audio_routes.output_hardware import degraded_marker_path
+    from jasper.output.classify import degraded_marker_path
 
     state_path = tmp_path / "output_hardware.json"
     result = _run_reconcile(

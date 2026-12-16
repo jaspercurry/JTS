@@ -5,6 +5,7 @@
 """outputd's runtime lane, as the reconcile pass writes it into the
 outputd.env stage: the content and DAC-edge formats, the backend, sink and
 PCM keys for a single, composite or parked DAC, and the active-lane pair.
+The reconcile pass is the single writer of outputd.env.
 
 Each step takes the pass: it reads the role policy's verdict and the graph
 gate (Pass.active_graph_status) from it, and writes through
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from jasper.dsp_control.fanin_coupling import (
+from jasper.fanin.coupling import (
     OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR,
     OUTPUTD_RING_PATH_ENV_VAR,
     RING_ACTIVE_PLAYBACK_DEVICE,
@@ -41,7 +42,7 @@ def active_lane_channels_for_dac(run: Pass, dac_id: str) -> tuple[int | None, bo
     try:
         # lazy: patch target — the tests replace it on the source
         # module, which only a per-call import sees.
-        from jasper.audio_hardware.dac import (
+        from jasper.output.dac import (
             active_outputd_lane_channels_for,
             is_known_profile_id,
         )
@@ -74,7 +75,7 @@ def final_edge_format_for_dac(run: Pass, dac_id: str) -> tuple[str, str]:
     try:
         # lazy: patch target — the tests replace it on the source
         # module, which only a per-call import sees.
-        from jasper.audio_hardware.dac import by_id, final_edge_format_for
+        from jasper.output.dac import by_id, final_edge_format_for
 
         fmt = final_edge_format_for(dac_id)
         profile = by_id(dac_id)
@@ -161,7 +162,7 @@ def apply_audio_runtime_env(run: Pass) -> bool:
     try:
         # lazy: patch target — the tests replace it on the source
         # module, which only a per-call import sees.
-        from jasper.dsp_control.fanin_coupling import content_lane_format_for_coupling
+        from jasper.route.ring_wire import content_lane_format_for_coupling
 
         content_format = content_lane_format_for_coupling()
     # noqa reason: any failure leaves the key alone rather than narrowing the

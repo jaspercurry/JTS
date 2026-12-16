@@ -4,35 +4,27 @@
 
 """jasper-doctor checks — privilege-separation read access.
 
-The jasper-* service daemons run non-root under primary group ``jasper``. A
-config or state file written ``0600`` root-only is then unreadable by the
-owning daemon — and because those reads are fail-soft (a caught ``OSError``
-mapped to a benign default), a permission failure looks *identical* to "not
-configured / healthy". This module verifies, per daemon, that each file its
-code reads at runtime really is readable by that daemon's uid + group set,
-and WARNs with the file and mode instead of letting it degrade silently.
+The jasper-* daemons run non-root under primary group ``jasper``. A file
+written ``0600`` root-only is unreadable by its daemon, and because those
+reads are fail-soft (a caught ``OSError`` becomes a benign default) the
+failure looks identical to "not configured / healthy". Each check WARNs with
+the file and mode instead.
 
-``os.access`` cannot answer that: jasper-doctor runs as root, and
-``os.access`` tests the *caller's* permissions. Each check ``stat()``s the
-path and reasons about the daemon's own identity (uid, primary gid,
-supplementary gids resolved from the unit's live ``systemctl show``
-directives) against the file's owner / group / mode bits.
+``os.access`` cannot answer this: jasper-doctor runs as root. Each check
+``stat()``s the path and reasons about the daemon's own uid, primary gid and
+supplementary gids (from the unit's live ``systemctl show``).
 
-Scope is coarse and canonical: :data:`MANIFEST` lists the load-bearing reads
-per daemon — the SSOT files each daemon re-reads fresh,
-and the CamillaDSP configs — under the group-``jasper`` trees
-``/var/lib/jasper`` and ``/var/lib/camilladsp``. It is not an exhaustive read
-trace, and it excludes the secret compartments (see
+:data:`MANIFEST` is coarse by design (the SSOT files each daemon re-reads and
+the CamillaDSP configs, under ``/var/lib/jasper`` and ``/var/lib/camilladsp``);
+it excludes the secret compartments (see
 :mod:`~jasper.cli.doctor.secret_compartments`).
-``tests/test_doctor_privsep.py`` drift-pins it against the systemd units so it
-cannot fall behind a unit edit or a new non-root daemon.
+``tests/test_doctor_privsep.py`` drift-pins it against the systemd units.
 
-The ``household_secret`` file gets its own check
-(:func:`check_household_secret_readable`) because present-but-unreadable
-there means the device-to-device ``/grouping/set`` gate has silently
-fail-safe-OPENED, which ``grouping.check_grouping_household_credential``
-cannot see: it keys on ``is_paired()``, which collapses absent and unreadable
-into the same ``""``.
+The ``household_secret`` file has its own check
+(:func:`check_household_secret_readable`): present-but-unreadable means the
+device-to-device ``/grouping/set`` gate has silently fail-safe-OPENED, which
+``grouping.check_grouping_household_credential`` cannot see (``is_paired()``
+collapses absent and unreadable into ``""``).
 """
 from __future__ import annotations
 
@@ -44,13 +36,13 @@ import stat as _stat
 from collections import Counter
 from dataclasses import dataclass, field
 
-from jasper.runtime import conversation_history
-from jasper.service_state import mic_mute_persistence
-from jasper.playback_state import mux_mode_persistence
+from jasper.voice import conversation_history
+from jasper.mics import mute_persistence
+from jasper.local_sources import mux_mode_persistence
 from ...active_speaker.design_draft import DEFAULT_DESIGN_DRAFT_PATH
 from ...sound.profile import PROFILE_PATH
 from ...sound.settings import SETTINGS_PATH
-from jasper.service_state.volume_persistence import VolumePersistence
+from jasper.volume.volume_persistence import VolumePersistence
 from ...accessories.mic_env import DEFAULT_ACCESSORY_ADAPTER_PLAN_FILE
 from jasper.platform.env_load import (
     GROUPING_ENV_FILE,
@@ -237,7 +229,7 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             # repeated here.
             TOOL_STATE_ENV_PATH,
             VOICE_PROVIDER_ENV_PATH,
-            mic_mute_persistence.DEFAULT_PATH,
+            mute_persistence.DEFAULT_PATH,
         ),
     ),
     # jasper-input's one on-disk read is the accessory reconciler's adapter

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Handoff transaction tests against its concrete carrier I/O boundary."""
 from __future__ import annotations
 
 import logging
@@ -18,11 +17,11 @@ from tests.volume_coordinator_fixtures import (
     pushes as pushes,
 )
 
-from jasper.playback_state.music_sources import Source
-from jasper.audio_routes.volume_curve import percent_to_db
-from jasper.audio_control.volume_handoff import VolumeHandoff
-from jasper.service_state.volume_persistence import VolumePersistence
-from jasper.audio_control.volume_state import VolumeState
+from jasper.local_sources.music_sources import Source
+from jasper.volume.volume_curve import percent_to_db
+from jasper.volume.volume_handoff import VolumeHandoff
+from jasper.volume.volume_persistence import VolumePersistence
+from jasper.volume.volume_state import VolumeState
 
 
 @pytest.fixture
@@ -230,7 +229,7 @@ async def test_guard_settle_bounds_continuous_catchdown(carrier, monkeypatch):
         waits.append(delay)
         persistence.save_listening_level(persistence.load().listening_level - 10)
 
-    monkeypatch.setattr("jasper.audio_control.volume_handoff.asyncio.sleep", sleep)
+    monkeypatch.setattr("jasper.volume.volume_handoff.asyncio.sleep", sleep)
     owner._handoff_settle_sec = 0.45
     handoff = await owner.prepare_source_handoff(
         Source.SPOTIFY, Source.AIRPLAY, reason="manual",
@@ -263,7 +262,6 @@ async def test_push_failure_returns_guard_result(carrier, guard_ok):
 
 
 def _warnings(caplog) -> list[str]:
-    """Operator-facing prose warnings, whichever volume module words them."""
     return [
         record.getMessage()
         for record in caplog.records

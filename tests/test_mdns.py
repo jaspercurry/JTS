@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.net.mdns — the ONE one-shot mDNS-SD browse primitive."""
 from __future__ import annotations
 
 import sys
@@ -21,8 +20,6 @@ from jasper.net.mdns import DiscoveredService, browse_once
 
 
 class _FakeInfo:
-    """Stand-in for zeroconf.asyncio.AsyncServiceInfo."""
-
     def __init__(self, type_, name):  # noqa: ANN001
         self._type = type_
         self.name = name
@@ -56,8 +53,6 @@ class _FakeAsyncZeroconf:
 
 
 class _FakeAsyncServiceBrowser:
-    """Drives the handler for each seeded name at construction."""
-
     def __init__(self, zc, types_, handlers=None):  # noqa: ANN001
         import asyncio
 

@@ -38,7 +38,7 @@ from jasper.active_speaker.run_request import RunRequest, resolve_plan
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, LOCAL_STATE_PATHS
-from jasper.platform.speaker_layout import measurement_target_id
+from jasper.output.speaker_layout import measurement_target_id
 from jasper.web import correction_capture, correction_crossover_v2 as v2host, correction_handlers, correction_runtime
 from jasper.web import correction_crossover_backend
 from jasper.web import correction_crossover_v2_evidence as v2evidence, correction_crossover_v2_volume as v2volume
@@ -54,7 +54,7 @@ from tests.test_correction_crossover_v2_endpoints import _inline_context
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker import design_draft
 from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
-from jasper.audio_routes import output_topology_store
+from jasper.output import topology_store as output_topology_store
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
 from jasper.active_speaker.preflight import PreflightIssue
 from tests.test_preflight import ready_facts
@@ -586,6 +586,16 @@ def test_wait_with_a_zero_timeout_reads_the_run_once(monkeypatch, capsys):
     assert (body["state"], body["spot"], body["spots"], body["fault"]) == ("running", 2, 3, "capture_clipped")
     assert _calls(body) == [tune_call("wait", installed=True)]
     assert len(opener.requests) == 1
+
+
+def test_wait_at_a_persons_hold_names_the_page_as_measure_does(monkeypatch, capsys):
+    """An agent that joins a live run learns where the person presses, as ``measure`` told the first one."""
+    hold = {"index": 2, "attempt": 1, "mover": "human", "prompt": {"title": "Move it", "body": "Right."}}
+    opener = _run_opener({"status": "running", "run": {"pose": 2, "poses": 3}, "position_pending": hold})
+    code, body = _tune(["wait", "--timeout", "0"], opener, monkeypatch, capsys)
+    assert (code, body["state"], body["spot"]) == (EXIT_OK, "needs_person", 2)
+    assert body["link"].endswith(wc.CSRF_PAGE_PATH) and _size(body) <= _RUN_BYTES
+    assert _calls(body) == [tune_call("wait", installed=True), tune_call("wait", "--stop", installed=True)]
 
 
 def test_wait_with_no_live_run_refuses_and_names_the_plan(monkeypatch, capsys):

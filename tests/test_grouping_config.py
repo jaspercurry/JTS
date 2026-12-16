@@ -1,0 +1,832 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import pytest
+
+from jasper.grouping.config import (
+    ALLOWED_CODECS,
+    BondMember,
+    DEFAULT_BUFFER_MS,
+    DEFAULT_CLIENT_LATENCY_MS,
+    DEFAULT_CODEC,
+    is_private_or_loopback_ipv4,
+    load_config,
+    validate_grouping,
+    validate_roster,
+)
+
+
+# ---------- validate_grouping: the shared rule (load_config + endpoint) ----
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["10.0.0.7", "172.16.0.7", "192.168.1.7", "127.0.0.1"],
+)
+def test_private_or_loopback_ipv4_accepts_only_supported_lan_literals(address):
+    assert is_private_or_loopback_ipv4(address) is True
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "8.8.8.8",
+        "jts3.local",
+        "",
+        "192.168.1.7 ",
+        "::1",
+        "fd00::7",
+        "fe80::7",
+        "::ffff:192.168.1.7",
+    ],
+)
+def test_private_or_loopback_ipv4_rejects_public_names_and_all_ipv6(address):
+    assert is_private_or_loopback_ipv4(address) is False
+
+
+def test_peer_and_roster_validators_share_ipv4_only_policy():
+    base = dict(role="leader", channel="left", bond_id="b", leader_addr="")
+
+    assert "private/loopback IPv4" in validate_grouping(
+        **base, peer_addr="fd00::7",
+    )
+    assert "private/loopback IPv4" in validate_roster(
+        (BondMember(addr="::1", name="peer", channel="right"),),
+    )
+
+
+def test_validate_grouping_valid_leader_and_follower():
+    assert validate_grouping(
+        role="leader", channel="left", bond_id="lr", leader_addr="",
+    ) is None
+    assert validate_grouping(
+        role="follower", channel="right", bond_id="lr", leader_addr="10.0.0.7",
+    ) is None
+
+
+@pytest.mark.parametrize(
+    ("role", "channel", "bond_id", "leader_addr", "expected_token"),
+    [
+        pytest.param("leader", "left", "", "", "BOND_ID", id="missing_bond_id"),
+        pytest.param("leader", "surround", "lr", "", "CHANNEL", id="bad_channel"),
+        pytest.param("boss", "left", "lr", "", "ROLE", id="bad_role"),
+        pytest.param(
+            "follower", "right", "lr", "", "LEADER_ADDR", id="follower_needs_leader_addr"
+        ),
+    ],
+)
+def test_validate_grouping_single_field_errors(
+    role, channel, bond_id, leader_addr, expected_token
+):
+    assert expected_token in validate_grouping(
+        role=role, channel=channel, bond_id=bond_id, leader_addr=leader_addr,
+    )
+
+
+def test_validate_grouping_bad_codec():
+    assert "CODEC" in validate_grouping(
+        role="leader", channel="left", bond_id="lr", leader_addr="",
+        codec="mp3",
+    )
+
+
+# ---------- helpers ----------
+
+
+def _write_env(tmp_path, body: str):
+    p = tmp_path / "grouping.env"
+    p.write_text(body)
+    return str(p)
+
+
+def _leader_env() -> str:
+    return (
+        "JASPER_GROUPING=on\n"
+        "JASPER_GROUPING_ROLE=leader\n"
+        "JASPER_GROUPING_CHANNEL=left\n"
+        "JASPER_GROUPING_BOND_ID=living-room\n"
+    )
+
+
+# ---------- absent / unreadable file ----------
+
+
+def test_absent_file_is_disabled_with_defaults(tmp_path):
+    """A missing file resolves to the all-off, no-error config and never
+    raises. This is the load-bearing default for a solo speaker.
+    """
+    cfg = load_config(str(tmp_path / "does-not-exist.env"))
+    assert cfg.enabled is False
+    assert cfg.role == ""
+    assert cfg.channel == "stereo"
+    assert cfg.bond_id == ""
+    assert cfg.leader_addr == ""
+    assert cfg.buffer_ms == DEFAULT_BUFFER_MS
+    assert cfg.client_latency_ms == DEFAULT_CLIENT_LATENCY_MS
+    assert cfg.left_delay_ms == 0.0
+    assert cfg.right_delay_ms == 0.0
+    assert cfg.error is None
+
+
+def test_absent_file_never_raises(tmp_path):
+    """Loading a nonexistent path is total — no exception."""
+    # Should not raise.
+    load_config(str(tmp_path / "nope" / "grouping.env"))
+
+
+# ---------- master toggle: off / missing / garbage => fail-safe ----------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("JASPER_GROUPING=off\n", id="explicit_off"),
+        pytest.param("JASPER_GROUPING_ROLE=leader\n", id="toggle_key_missing"),
+        *[
+            pytest.param(f"JASPER_GROUPING={value}\n", id=f"garbage_{value.strip() or 'blank'}")
+            for value in ["garbage", "1", "true", "yes", "enabled", "  ", "of"]
+        ],
+    ],
+)
+def test_toggle_off_missing_or_garbage_is_disabled_no_error(tmp_path, body):
+    """Any state but an exact "on" fails SAFE to disabled with no error — a
+    missing key, an explicit "off", or a broken toggle must never silently
+    leave grouping ON.
+    """
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.enabled is False
+    assert cfg.error is None
+
+
+# ---------- master toggle: case-insensitivity + whitespace ----------
+
+
+@pytest.mark.parametrize("value", ["on", "ON", "On", " on ", "\ton\t", "oN "])
+def test_toggle_on_case_and_whitespace_insensitive(tmp_path, value):
+    """The toggle is trimmed and lowercased before comparison."""
+    body = _leader_env().replace("JASPER_GROUPING=on", f"JASPER_GROUPING={value}")
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.enabled is True
+    assert cfg.error is None
+
+
+# ---------- enabled + valid ----------
+
+
+def test_enabled_valid_leader_parses(tmp_path):
+    path = _write_env(tmp_path, _leader_env())
+    cfg = load_config(path)
+    assert cfg.enabled is True
+    assert cfg.role == "leader"
+    assert cfg.channel == "left"
+    assert cfg.bond_id == "living-room"
+    assert cfg.error is None
+
+
+def test_enabled_valid_leader_accepts_systemd_quoted_values(tmp_path):
+    path = _write_env(
+        tmp_path,
+        _leader_env()
+        .replace("JASPER_GROUPING=on", 'JASPER_GROUPING="on"')
+        .replace(
+            "JASPER_GROUPING_BOND_ID=living-room",
+            "JASPER_GROUPING_BOND_ID='living-room'",
+        ),
+    )
+    cfg = load_config(path)
+    assert cfg.enabled is True
+    assert cfg.bond_id == "living-room"
+    assert cfg.error is None
+
+
+def test_enabled_valid_follower_parses(tmp_path):
+    body = (
+        "JASPER_GROUPING=on\n"
+        "JASPER_GROUPING_ROLE=follower\n"
+        "JASPER_GROUPING_CHANNEL=right\n"
+        "JASPER_GROUPING_BOND_ID=living-room\n"
+        "JASPER_GROUPING_LEADER_ADDR=192.168.1.50\n"
+    )
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.enabled is True
+    assert cfg.role == "follower"
+    assert cfg.channel == "right"
+    assert cfg.bond_id == "living-room"
+    assert cfg.leader_addr == "192.168.1.50"
+    assert cfg.error is None
+
+
+def test_enabled_channel_defaults_to_stereo(tmp_path):
+    """An ENABLED config with no channel key falls back to stereo (valid)."""
+    body = (
+        "JASPER_GROUPING=on\n"
+        "JASPER_GROUPING_ROLE=leader\n"
+        "JASPER_GROUPING_BOND_ID=kitchen\n"
+    )
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.enabled is True
+    assert cfg.channel == "stereo"
+    assert cfg.error is None
+
+
+# ---------- enabled + INVALID => fail LOUD (enabled stays True) ----------
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected_token"),
+    [
+        pytest.param(("ROLE=leader", "CHANNEL=left"), "BOND_ID", id="empty_bond_id"),
+        pytest.param(
+            ("ROLE=leader", "CHANNEL=surround", "BOND_ID=den"), "CHANNEL",
+            id="bad_channel_surround",
+        ),
+        pytest.param(
+            ("ROLE=leader", "CHANNEL=sub", "BOND_ID=den"), "CHANNEL",
+            id="bad_channel_sub",
+        ),
+        pytest.param(("ROLE=boss", "CHANNEL=left", "BOND_ID=den"), "ROLE", id="bad_role"),
+        # Role is required when enabled — empty string is not in ALLOWED_ROLES.
+        pytest.param(("CHANNEL=left", "BOND_ID=den"), "ROLE", id="empty_role"),
+        pytest.param(
+            ("ROLE=leader", "CHANNEL=left", "BOND_ID=den", "CODEC=mp3"), "CODEC",
+            id="bad_codec",
+        ),
+    ],
+)
+def test_invalid_field_sets_error(tmp_path, keys, expected_token):
+    body = "JASPER_GROUPING=on\n" + "".join(f"JASPER_GROUPING_{k}\n" for k in keys)
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.enabled is True
+    assert cfg.error is not None
+    assert expected_token in cfg.error
+
+
+def test_invalid_follower_without_leader_addr_sets_error(tmp_path):
+    body = (
+        "JASPER_GROUPING=on\n"
+        "JASPER_GROUPING_ROLE=follower\n"
+        "JASPER_GROUPING_CHANNEL=right\n"
+        "JASPER_GROUPING_BOND_ID=den\n"
+        # no leader addr
+    )
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.enabled is True
+    assert cfg.role == "follower"
+    assert cfg.error is not None
+    assert "LEADER_ADDR" in cfg.error
+
+
+# ---------- buffer_ms: default / clamp / passthrough ----------
+
+
+def test_buffer_ms_default_when_absent(tmp_path):
+    path = _write_env(tmp_path, _leader_env())
+    cfg = load_config(path)
+    assert cfg.buffer_ms == DEFAULT_BUFFER_MS
+
+
+def test_buffer_ms_default_when_non_int(tmp_path):
+    body = _leader_env() + "JASPER_GROUPING_BUFFER_MS=notanumber\n"
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.buffer_ms == DEFAULT_BUFFER_MS
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(10, 150), (99999, 1500), (150, 150), (400, 400), (800, 800), (1500, 1500)],
+)
+def test_buffer_ms_clamps_into_range(tmp_path, value, expected):
+    body = _leader_env() + f"JASPER_GROUPING_BUFFER_MS={value}\n"
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.buffer_ms == expected
+
+
+def test_buffer_ms_never_an_error(tmp_path):
+    """A bad/out-of-range buffer clamps silently and never sets error."""
+    body = _leader_env() + "JASPER_GROUPING_BUFFER_MS=-5\n"
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.buffer_ms == 150
+    assert cfg.error is None
+
+
+def test_client_latency_ms_parse_and_validation_matrix(tmp_path):
+    path = _write_env(
+        tmp_path,
+        _leader_env() + "JASPER_GROUPING_CLIENT_LATENCY_MS=12\n",
+    )
+    cfg = load_config(path)
+    assert cfg.client_latency_ms == 12
+    assert cfg.error is None
+
+    path = _write_env(
+        tmp_path,
+        _leader_env() + "JASPER_GROUPING_CLIENT_LATENCY_MS=later\n",
+    )
+    cfg = load_config(path)
+    assert "CLIENT_LATENCY_MS" in cfg.error
+
+    path = _write_env(
+        tmp_path,
+        _leader_env() + "JASPER_GROUPING_CLIENT_LATENCY_MS=-1\n",
+    )
+    cfg = load_config(path)
+    assert "must be between" in cfg.error
+
+
+def test_channel_delay_ms_parse_and_validation_matrix(tmp_path):
+    path = _write_env(
+        tmp_path,
+        _leader_env()
+        + "JASPER_GROUPING_LEFT_DELAY_MS=1.25\n"
+        + "JASPER_GROUPING_RIGHT_DELAY_MS=0.5\n",
+    )
+    cfg = load_config(path)
+    assert cfg.left_delay_ms == 1.25
+    assert cfg.right_delay_ms == 0.5
+    assert cfg.error is None
+
+    path = _write_env(
+        tmp_path,
+        _leader_env() + "JASPER_GROUPING_LEFT_DELAY_MS=fast\n",
+    )
+    cfg = load_config(path)
+    assert "LEFT_DELAY_MS" in cfg.error
+
+    path = _write_env(
+        tmp_path,
+        _leader_env() + "JASPER_GROUPING_RIGHT_DELAY_MS=-0.1\n",
+    )
+    cfg = load_config(path)
+    assert "must be between" in cfg.error
+
+
+# ---------- codec: default / valid / invalid ----------
+
+
+def test_codec_default_when_absent(tmp_path):
+    """An ENABLED config with no codec key falls back to the flac default."""
+    path = _write_env(tmp_path, _leader_env())
+    cfg = load_config(path)
+    assert cfg.codec == DEFAULT_CODEC
+    assert cfg.codec == "flac"
+    assert cfg.error is None
+
+
+def test_default_codec_const_is_flac():
+    assert DEFAULT_CODEC == "flac"
+
+
+def test_allowed_codecs_const():
+    assert ALLOWED_CODECS == ("pcm", "flac", "opus")
+
+
+@pytest.mark.parametrize("codec", ["pcm", "flac", "opus"])
+def test_valid_codec_passthrough(tmp_path, codec):
+    body = _leader_env() + f"JASPER_GROUPING_CODEC={codec}\n"
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.codec == codec
+    assert cfg.error is None
+
+
+def test_codec_empty_falls_back_to_default(tmp_path):
+    """An empty codec value on an enabled config is the default, not an error."""
+    body = _leader_env() + "JASPER_GROUPING_CODEC=\n"
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.codec == DEFAULT_CODEC
+    assert cfg.error is None
+
+
+def test_bad_codec_not_an_error_when_disabled(tmp_path):
+    """Validation only fires when enabled — a bad codec in an off file is moot."""
+    body = "JASPER_GROUPING=off\nJASPER_GROUPING_CODEC=mp3\n"
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.enabled is False
+    assert cfg.error is None
+
+
+@pytest.mark.parametrize(
+    ("role", "channel", "reported", "masked"),
+    [
+        pytest.param("leader", "surround", "CHANNEL", "CODEC", id="after_channel"),
+        pytest.param("boss", "left", "CODEC", "ROLE", id="before_role"),
+    ],
+)
+def test_codec_validation_order(tmp_path, role, channel, reported, masked):
+    """A bad codec plus one other bad field reports whichever the cascade
+    checks first: channel, then codec, then role."""
+    body = (
+        "JASPER_GROUPING=on\n"
+        f"JASPER_GROUPING_ROLE={role}\n"
+        f"JASPER_GROUPING_CHANNEL={channel}\n"
+        "JASPER_GROUPING_BOND_ID=den\n"
+        "JASPER_GROUPING_CODEC=mp3\n"
+    )
+    path = _write_env(tmp_path, body)
+    cfg = load_config(path)
+    assert cfg.error is not None
+    assert reported in cfg.error
+    assert masked not in cfg.error
+
+
+def test_validate_grouping_leader_addr_shape_gate():
+    """leader_addr feeds THREE consumers (snapclient argv, the control-API
+    volume forward's URL build, the landing page's leader link) — a value
+    with '/', '@', or whitespace would reshape a URL rather than name a
+    host, so validation enforces hostname/IPv4 shape."""
+    from jasper.grouping.config import validate_grouping
+
+    def err(addr):
+        return validate_grouping(
+            role="follower", channel="right", bond_id="b", leader_addr=addr,
+        )
+
+    assert err("jts.local") is None
+    assert err("jts.local.") is None        # FQDN trailing dot
+    assert err("192.168.1.9") is None
+    assert err("speaker-2") is None
+    for bad in ("evil.com/x", "user@host", "jts local", "http://jts.local",
+                "[::1]"):
+        assert err(bad) is not None, bad
+        assert "hostname or IPv4" in err(bad)
+
+
+def test_follower_leader_addr_predicate():
+    """The ONE active-bonded-follower predicate behind every pair-forward
+    gate (control server + voice tools) — composed from is_active_member
+    so bond-validity semantics live in one place."""
+    from jasper.grouping.config import (
+        GroupingConfig,
+        follower_leader_addr,
+        is_bonded_follower,
+    )
+
+    def cfg(**kw):
+        base = dict(enabled=True, role="follower", channel="right",
+                    bond_id="b", leader_addr="jts.local", buffer_ms=400,
+                    codec="flac", error=None)
+        base.update(kw)
+        return GroupingConfig(**base)
+
+    assert follower_leader_addr(cfg()) == "jts.local"
+    assert is_bonded_follower(cfg()) is True
+    assert follower_leader_addr(cfg(role="leader", leader_addr="")) is None
+    assert follower_leader_addr(cfg(enabled=False)) is None
+    assert follower_leader_addr(cfg(error="broken")) is None
+    assert follower_leader_addr(cfg(leader_addr="")) is None
+    assert is_bonded_follower(cfg(role="leader", leader_addr="")) is False
+
+
+def test_local_sources_park_policy():
+    """Role policy only: a valid bonded follower parks local sources; solo,
+    leader, and invalid configs do not. Resource/unit ownership is tested
+    in the local-source registry and reconciler tests."""
+    from jasper.grouping.config import (
+        LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER,
+        GroupingConfig,
+        local_sources_park_reason,
+        local_sources_parked,
+    )
+
+    def cfg(**kw):
+        base = dict(enabled=True, role="follower", channel="right",
+                    bond_id="b", leader_addr="jts.local", buffer_ms=400,
+                    codec="flac", error=None)
+        base.update(kw)
+        return GroupingConfig(**base)
+
+    follower = cfg()
+    assert local_sources_parked(follower) is True
+    assert (
+        local_sources_park_reason(follower)
+        == LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER
+    )
+    assert local_sources_parked(cfg(role="leader", leader_addr="")) is False
+    assert local_sources_parked(cfg(enabled=False)) is False
+    assert local_sources_parked(cfg(error="broken")) is False
+    assert local_sources_parked(cfg(leader_addr="")) is False
+
+
+def test_is_active_leader_predicate():
+    """The ONE active-bonded-LEADER predicate shared by the reconciler's
+    bonded-AirPlay-offset WRITE gate and its observers (airplay_latency +
+    grouping doctor checks), so the surface can never disagree with what is
+    armed."""
+    from jasper.grouping.config import GroupingConfig, is_active_leader
+
+    def cfg(**kw):
+        base = dict(enabled=True, role="leader", channel="left",
+                    bond_id="b", leader_addr="", buffer_ms=400,
+                    codec="flac", error=None)
+        base.update(kw)
+        return GroupingConfig(**base)
+
+    assert is_active_leader(cfg()) is True
+    assert is_active_leader(cfg(enabled=False, role="")) is False  # solo
+    assert is_active_leader(cfg(role="follower", leader_addr="x")) is False
+    assert is_active_leader(cfg(error="broken")) is False  # enabled but invalid
+
+
+def test_trim_db_parse_and_validation_matrix():
+    """Pair-balance trim: attenuate-only (the LOUDER speaker comes down),
+    floored at -24 (deeper means misconfigured, not unbalanced), absent
+    -> 0.0, garbage -> fail-LOUD error."""
+    from jasper.grouping.config import load_config
+    import tempfile
+    import os
+
+    def cfg_for(extra: str):
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".env", delete=False) as f:
+            f.write(
+                "JASPER_GROUPING=on\n"
+                "JASPER_GROUPING_ROLE=follower\n"
+                "JASPER_GROUPING_CHANNEL=right\n"
+                "JASPER_GROUPING_BOND_ID=b\n"
+                "JASPER_GROUPING_LEADER_ADDR=jts.local\n" + extra
+            )
+            path = f.name
+        try:
+            return load_config(path)
+        finally:
+            os.unlink(path)
+
+    assert cfg_for("").trim_db == 0.0
+    assert cfg_for("JASPER_GROUPING_TRIM_DB=-3.5\n").trim_db == -3.5
+    assert cfg_for("JASPER_GROUPING_TRIM_DB=-3.5\n").error is None
+    assert "must be between" in cfg_for("JASPER_GROUPING_TRIM_DB=1.0\n").error
+    assert "must be between" in cfg_for("JASPER_GROUPING_TRIM_DB=-30\n").error
+    assert "not a number" in cfg_for("JASPER_GROUPING_TRIM_DB=loud\n").error
+
+
+def test_peer_roster_parse_and_validation_matrix():
+    """Bond roster (leader records its pair sibling): parsed from the
+    env file; peer_addr must be a private/loopback IPv4 (the
+    cross-speaker control calls are IP-only by SSRF design); peer_name
+    is bounded printable text; both absent -> empty (legacy bonds)."""
+    from jasper.grouping.config import load_config, validate_grouping
+    import tempfile
+    import os
+
+    def cfg_for(extra: str):
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".env", delete=False) as f:
+            f.write(
+                "JASPER_GROUPING=on\n"
+                "JASPER_GROUPING_ROLE=leader\n"
+                "JASPER_GROUPING_CHANNEL=left\n"
+                "JASPER_GROUPING_BOND_ID=b\n" + extra
+            )
+            path = f.name
+        try:
+            return load_config(path)
+        finally:
+            os.unlink(path)
+
+    cfg = cfg_for("")
+    assert cfg.peer_addr == "" and cfg.peer_name == ""
+    cfg = cfg_for("JASPER_GROUPING_PEER_ADDR=192.168.1.9\n"
+                  "JASPER_GROUPING_PEER_NAME=JTS3\n")
+    assert cfg.peer_addr == "192.168.1.9"
+    assert cfg.peer_name == "JTS3"
+    assert cfg.error is None
+    assert "private/loopback" in cfg_for(
+        "JASPER_GROUPING_PEER_ADDR=8.8.8.8\n").error
+    assert "private/loopback" in cfg_for(
+        "JASPER_GROUPING_PEER_ADDR=jts3.local\n").error
+
+    base = dict(role="leader", channel="left", bond_id="b", leader_addr="")
+    assert validate_grouping(**base, peer_name="x" * 65) is not None
+    assert validate_grouping(**base, peer_name="ok name") is None
+
+
+# ---------- roster: N-member bond roster (leader records all followers) ----
+
+
+def test_roster_parse_round_trips_format():
+    """_parse_roster(format_roster(members)) round-trips a member list."""
+    from jasper.grouping.config import (
+        BondMember,
+        _parse_roster,
+        format_roster,
+    )
+
+    members = (
+        BondMember(addr="192.168.1.7", name="Living Right", channel="right"),
+        BondMember(addr="192.168.1.8", name="Sub", channel="sub"),
+    )
+    assert _parse_roster(format_roster(members)) == members
+    # Empty round-trips to empty.
+    assert format_roster(()) == ""
+    assert _parse_roster("") == ()
+
+
+def test_format_roster_sanitizes_name_and_skips_empty_addr():
+    """format_roster replaces "|"/","/control chars in the name with a space
+    and skips members with an empty addr (a roster slot with no address is
+    meaningless)."""
+    from jasper.grouping.config import (
+        BondMember,
+        _parse_roster,
+        format_roster,
+    )
+
+    dirty = (
+        BondMember(addr="10.0.0.5", name="a|b,c\nd", channel="sub"),
+    )
+    serialized = format_roster(dirty)
+    # The "|"/","/newline in the name are gone — only the entry/field
+    # delimiters survive, so the parser round-trips to a single clean member.
+    parsed = _parse_roster(serialized)
+    assert len(parsed) == 1
+    assert "|" not in parsed[0].name and "," not in parsed[0].name
+    assert all(ord(c) >= 32 for c in parsed[0].name)
+    assert parsed[0].addr == "10.0.0.5" and parsed[0].channel == "sub"
+
+    # Empty addr is skipped entirely.
+    assert format_roster((BondMember(addr="", name="x", channel="sub"),)) == ""
+
+
+def test_format_roster_sanitizes_addr_and_channel_no_inject_or_drop():
+    """The serialization invariant holds for ALL three fields, not just name: a
+    "|"/"," in addr or channel can neither INJECT an extra member (a foreign addr
+    smuggled mid-field) nor DROP one (a stray delimiter splitting the record)."""
+    from jasper.grouping.config import (
+        BondMember,
+        _parse_roster,
+        format_roster,
+        validate_roster,
+    )
+
+    # addr injection: an unsanitized "10.0.0.5|x|sub,192.168.99.99" would parse
+    # into TWO members (the 2nd a foreign LAN IP). Sanitized -> ONE member, whose
+    # now-mangled addr validate_roster rejects (so it never becomes a target).
+    inject = _parse_roster(format_roster((
+        BondMember(addr="10.0.0.5|x|sub,192.168.99.99", name="R", channel="right"),
+    )))
+    assert len(inject) == 1
+    assert validate_roster(inject) is not None
+
+    # channel injection: same shape via the channel field -> still ONE member.
+    assert len(_parse_roster(format_roster((
+        BondMember(addr="10.0.0.5", name="R", channel="sub,1.2.3.4|y|sub"),
+    )))) == 1
+
+    # DROP: a stray "|" in one member's channel must NOT split/drop the OTHER
+    # member (the sub) on round-trip — both survive, both addrs intact.
+    drop = _parse_roster(format_roster((
+        BondMember(addr="10.0.0.7", name="Right", channel="right"),
+        BondMember(addr="10.0.0.8", name="Sub", channel="sub|oops"),
+    )))
+    assert len(drop) == 2
+    assert {m.addr for m in drop} == {"10.0.0.7", "10.0.0.8"}
+
+
+def test_validate_roster_rejects_foreign_addr_and_bad_channel():
+    """validate_roster (the standalone, not-enabled-gated validator the writer
+    runs on every roster) rejects a public/foreign addr and an unknown channel,
+    and accepts an empty / clean roster."""
+    from jasper.grouping.config import BondMember, validate_roster
+
+    assert validate_roster(()) is None
+    assert validate_roster((
+        BondMember(addr="192.168.1.8", name="Right", channel="right"),
+    )) is None
+    # Public IP — the SSRF rule rejects it.
+    assert validate_roster((
+        BondMember(addr="8.8.8.8", name="x", channel="right"),
+    )) is not None
+    # Unknown channel ("sub" is retired, so a stale roster fails loud too).
+    for channel in ("bogus", "sub"):
+        assert validate_roster((
+            BondMember(addr="10.0.0.5", name="x", channel=channel),
+        )) is not None
+
+
+def test_parse_roster_skips_malformed_entries():
+    """_parse_roster is total: entries without exactly addr|name|channel, or
+    with an empty addr, are silently skipped; the good ones survive."""
+    from jasper.grouping.config import BondMember, _parse_roster
+
+    raw = (
+        "10.0.0.5|Right|right,"   # good
+        "no-pipes-here,"          # only 1 part -> skipped
+        "10.0.0.6|onlytwo,"       # only 2 parts -> skipped
+        "|EmptyAddr|sub,"         # empty addr -> skipped
+        "10.0.0.7|Sub|sub"        # good
+    )
+    assert _parse_roster(raw) == (
+        BondMember(addr="10.0.0.5", name="Right", channel="right"),
+        BondMember(addr="10.0.0.7", name="Sub", channel="sub"),
+    )
+
+
+def test_validate_grouping_roster_matrix():
+    """validate_grouping fails LOUD (naming the bad field) for a non-IPv4
+    roster addr, a bad channel, or an over-long name; accepts a valid roster
+    and an empty roster (the default)."""
+    from jasper.grouping.config import BondMember, validate_grouping
+
+    base = dict(role="leader", channel="left", bond_id="b", leader_addr="")
+    # Valid + empty both pass.
+    assert validate_grouping(**base) is None
+    assert validate_grouping(
+        **base,
+        roster=(
+            BondMember(addr="192.168.1.7", name="Right", channel="right"),
+            BondMember(addr="10.0.0.8", name="Mono", channel="mono"),
+        ),
+    ) is None
+    # Non-private/loopback IPv4 addr — names the addr field.
+    err = validate_grouping(
+        **base, roster=(BondMember(addr="8.8.8.8", name="x", channel="right"),))
+    assert err is not None and "addr='8.8.8.8'" in err
+    # Non-IPv4 (hostname) addr also rejected.
+    assert validate_grouping(
+        **base,
+        roster=(BondMember(addr="jts3.local", name="x", channel="right"),),
+    ) is not None
+    # Bad channel.
+    err = validate_grouping(
+        **base,
+        roster=(BondMember(addr="10.0.0.9", name="x", channel="surround"),))
+    assert err is not None and "channel=" in err
+    # Over-long name.
+    err = validate_grouping(
+        **base,
+        roster=(BondMember(addr="10.0.0.9", name="x" * 65, channel="right"),))
+    assert err is not None and "name=" in err
+
+
+def test_load_config_reads_roster(tmp_path):
+    """load_config parses JASPER_GROUPING_ROSTER into cfg.roster (a tuple of
+    BondMember); absent -> empty tuple (legacy bonds)."""
+    from jasper.grouping.config import BondMember
+
+    body = (
+        "JASPER_GROUPING=on\n"
+        "JASPER_GROUPING_ROLE=leader\n"
+        "JASPER_GROUPING_CHANNEL=left\n"
+        "JASPER_GROUPING_BOND_ID=b\n"
+        "JASPER_GROUPING_ROSTER=192.168.1.7|Right|right,10.0.0.8|Kitchen|mono\n"
+    )
+    cfg = load_config(_write_env(tmp_path, body))
+    assert cfg.roster == (
+        BondMember(addr="192.168.1.7", name="Right", channel="right"),
+        BondMember(addr="10.0.0.8", name="Kitchen", channel="mono"),
+    )
+    assert cfg.error is None
+
+    # Absent key -> empty roster, no error.
+    cfg2 = load_config(_write_env(tmp_path, _leader_env()))
+    assert cfg2.roster == ()
+
+
+@pytest.mark.parametrize(
+    "module_name, attr",
+    [
+        ("jasper.multiroom.airplay_latency", "is_active_leader"),
+        ("jasper.grouping.member_config", "is_active_leader"),
+        ("jasper.grouping.member_config", "load_config"),
+        ("jasper.multiroom.reconcile", "is_active_leader"),
+        ("jasper.multiroom.reconcile", "is_active_member"),
+        ("jasper.multiroom.reconcile", "load_config"),
+        ("jasper.multiroom.reconcile", "local_sources_parked"),
+        ("jasper.multiroom.runtime_balance", "is_active_member"),
+        ("jasper.multiroom.runtime_balance", "load_config"),
+        ("jasper.multiroom.state", "load_config"),
+        ("jasper.multiroom.tts_route", "is_active_member"),
+    ],
+)
+def test_multiroom_modules_resolve_config_callables_at_call_time(
+    monkeypatch, module_name, attr
+):
+    """Regression for #1270/#1678. Modules in this package must reach config
+    CALLABLES through the ``config`` module (``config.load_config(...)``), not
+    capture them with ``from .config import load_config``.
+    """
+    import importlib
+
+    import jasper.grouping.config as cfgmod
+
+    module = importlib.import_module(module_name)
+    sentinel = object()
+    monkeypatch.setattr(cfgmod, attr, sentinel)
+
+    # Either the module holds no binding of its own (call-time resolution via
+    # ``config.<attr>``), or it re-exports lazily and sees the patch.
+    assert getattr(module, attr, sentinel) is sentinel

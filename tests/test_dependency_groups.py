@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contracts for the dependency groups declared in ``pyproject.toml``."""
-
 from __future__ import annotations
 
 import tomllib

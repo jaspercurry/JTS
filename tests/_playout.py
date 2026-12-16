@@ -4,7 +4,7 @@
 
 """The TTS-playout stand-ins, one per real surface: `FakeOutputdStream` for
 `jasper.fanin.tts_client.TtsStream` (the blocking socket writer) and
-`FakeTts` for `jasper.runtime.tts_playout.TtsPlayout`; `playout_over_fake_stream`
+`FakeTts` for `jasper.voice.tts_playout.TtsPlayout`; `playout_over_fake_stream`
 builds a real `TtsPlayout` writing into a `FakeOutputdStream`.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from jasper.runtime.tts_playout import TtsPlayout
+from jasper.voice.tts_playout import TtsPlayout
 
 _DEFAULT_FLUSH_ACK = {
     "ok": True,

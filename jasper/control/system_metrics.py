@@ -2,28 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""System metrics sampler for jasper-control.
+"""System metrics sampler for jasper-control's ``/system`` dashboard.
 
-Polls /proc, thermal sysfs, and vcgencmd at a fixed cadence (5s for cheap
-metrics — memory, load, network, disk, uptime; 30s for the slower thermal
-and throttled-bit reads) and keeps a 60-min ring buffer that the /system
-dashboard reads via /system/snapshot.
-
-Why in-process here:
-  - We need a 60-min history for the sparkline in the dashboard, and
-    nothing else in the daemon was already collecting it.
-  - jasper-control is the natural place — it's the always-on HTTP
-    aggregator for state, volume, transport, etc.
-  - Cost: ~0.05% of one core idle, plus ~35 KB RAM for the ring buffer
-    (six 5-second arrays plus the slower temperature history).
-
-What we DON'T do here:
-  - No psutil dep. /proc + thermal sysfs + vcgencmd via subprocess.run
-    is enough.
-  - No persistent storage. History is in-memory; lost on restart.
-    Acceptable: a recently-restarted box has no useful history anyway.
-  - No on-disk caching of the latest snapshot. The /state and /system/
-    snapshot HTTP handlers serialize from the live arrays directly.
+Cadence: 5 s for cheap ``/proc`` reads, 30 s for vcgencmd and thermal; history
+is a 60 min in-memory ring (about 35 KB), lost on restart. No psutil
+dependency.
 """
 from __future__ import annotations
 
@@ -37,8 +20,15 @@ from array import array
 from pathlib import Path
 from typing import Any
 
-from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
-from jasper.platform.memory_policy import disk_usage, memory_pressure, meminfo_fields
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
+from jasper.platform.memory_policy import (
+    disk_level,
+    disk_usage,
+    memory_headroom_level,
+    memory_pressure,
+    memory_pressure_level,
+    meminfo_fields,
+)
 from jasper.platform.service_units import (
     EXTRA_SERVICE_GROUPS,
     JASPER_SERVICE_GROUPS,
@@ -80,6 +70,9 @@ PWMFAN_HWMON_NAME = "pwmfan"
 # The pwm-fan driver expresses duty as 0-255. There is no `pwm1_max`
 # attribute to read, so hardcode the well-known max.
 PWMFAN_DUTY_MAX = 255
+
+# memory_policy level -> the dashboard's --status-* tone.
+_TONE = {"ok": "ok", "warn": "warn", "fail": "danger"}
 
 # cgroup-v2 unified hierarchy. systemd places .service cgroups under
 # /sys/fs/cgroup, including nested slices such as jts.slice/jts-audio.slice.
@@ -232,7 +225,9 @@ class SystemSampler:
         """Return current values + ring-buffer history. Copies arrays
         inside the lock so the caller can release before serializing."""
         with self._lock:
-            snap = {
+            mem_available = self._mem_available_mb[-1] if self._mem_available_mb else 0.0
+            disk_used_pct = round(self._disk_used_pct, 1)
+            snap: dict[str, Any] = {
                 "sample_interval_sec": self._sample_interval,
                 "history_points": self._history_points,
                 "last_sample_at": self._last_sample_at,
@@ -248,8 +243,17 @@ class SystemSampler:
                 },
                 "current": {
                     "mem_total_mb": self._mem_total_mb,
-                    "disk_used_pct": round(self._disk_used_pct, 1),
+                    "disk_used_pct": disk_used_pct,
                     "disk_total_gb": round(self._disk_total_gb, 1),
+                    # The /system tile tones, judged by memory_policy, the
+                    # same owner the doctor's rows read.
+                    "mem_tone": _TONE[memory_headroom_level(mem_available, self._mem_total_mb)],
+                    # An OOM kill this boot outranks any stall reading.
+                    "mem_psi_tone": (
+                        "danger" if (self._oom_kill or 0) > 0
+                        else _TONE[memory_pressure_level(self._mem_psi_some_avg60)]
+                    ),
+                    "disk_tone": _TONE[disk_level(disk_used_pct)],
                     "temp_c": (
                         round(self._temp_c, 1)
                         if self._temp_c is not None
@@ -642,7 +646,7 @@ class SystemSampler:
         result = str(state.get("result") or "")
         restarts = state.get("n_restarts")
         try:
-            n_restarts = int(restarts)
+            n_restarts = int(restarts) if restarts is not None else 0
         except (TypeError, ValueError):
             n_restarts = 0
         if active in {"active", "activating", "deactivating", "failed"}:

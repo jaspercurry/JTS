@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from jasper.platform.speaker_layout import (
+from jasper.output.speaker_layout import (
     ADJACENT_PAIRS_BY_MAIN_MODE,
     DEFAULT_SUB_CROSSOVER_HZ,
     MAIN_DRIVER_ROLES_BY_MODE,

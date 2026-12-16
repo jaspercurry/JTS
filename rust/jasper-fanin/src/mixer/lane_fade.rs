@@ -65,8 +65,8 @@
 
 use std::f64::consts::PI;
 
-use super::CHANNELS;
 use crate::config::MEASUREMENT_LANE;
+use jasper_pcm::CHANNELS;
 
 /// Contiguous digital-zero input that must precede an onset before the onset is
 /// treated as a session start rather than as music.

@@ -2,6 +2,8 @@
 Description=Export the selected JTS microphone source to the connected USB host
 After=jasper-usbgadget.service jasper-aec-bridge.service sound.target
 PartOf=jasper-usbgadget.service jasper-aec-bridge.service
+StartLimitIntervalSec=600
+StartLimitBurst=20
 
 [Service]
 Type=simple
@@ -13,7 +15,7 @@ RuntimeDirectoryMode=0755
 # Inline sh rather than the venv CLI: PartOf= two units plus
 # Restart=on-failure re-runs this gate many times per boot, and importing
 # the relay CLI just to answer it costs ~25 MB against MemoryMax=48M.
-# The intent match mirrors jasper.audio_routes.usb_mic.read_intent (last assignment
+# The intent match mirrors jasper.usbsink.usb_mic.read_intent (last assignment
 # wins; whitespace then surrounding ' and " stripped) but not its 4 KiB /
 # UTF-8 limits, which is safe only because jasper-usbgadget-up composes
 # p_chmask through the same policy: a file Python calls corrupt reaches
@@ -30,11 +32,11 @@ RuntimeDirectoryMode=0755
 # the value being tested. Every %% in this line must stay doubled.
 # `timeout 2` on is-active mirrors the replaced _ready()'s subprocess
 # timeout=2.0: a wedged system bus fails closed (aec_bridge_inactive)
-# instead of stalling this gate past RestartSec=2.
+# instead of stalling this gate.
 ExecCondition=/bin/sh -c 'intent=/var/lib/jasper/usb_mic.env; chmask=/sys/kernel/config/usb_gadget/jts-usb-audio/functions/uac2.usb0/p_chmask; q=$$(printf "\\47\\42"); line=$$(grep -E "^[[:space:]]*JASPER_USB_MIC[[:space:]]*=" "$$intent" 2>/dev/null | tail -n 1); if ! printf "%%s" "$$line" | grep -qE "^[[:space:]]*JASPER_USB_MIC[[:space:]]*=[[:space:]]*[$$q]*enabled[$$q]*[[:space:]]*$$"; then reason=intent_off_or_invalid; elif ! mask=$$(cat "$$chmask" 2>/dev/null); then reason=uac2_missing; elif [ "$$mask" != "1" ]; then reason="p_chmask_$${mask:-missing}"; elif timeout 2 systemctl is-active --quiet jasper-aec-bridge.service; then exit 0; else reason=aec_bridge_inactive; fi; echo "event=usb_mic.skip reason=$$reason" >&2; exit 1'
 ExecStart=/opt/jasper/.venv/bin/jasper-usbmic
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 TimeoutStopSec=3
 Nice=-5
 # Optional and restartable: shed with accessory/control helpers before the

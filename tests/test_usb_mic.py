@@ -11,9 +11,9 @@ import struct
 
 import pytest
 
-from jasper.cli import usb_mic as usb_mic_cli
+from jasper.usbsink import mic_relay
 from jasper.platform.env_file import read_env_file
-from jasper.cli.usb_mic import (
+from jasper.usbsink.mic_relay import (
     ALSA_BUFFER_FRAMES,
     ALSA_PERIOD_BYTES,
     ALSA_PERIOD_FRAMES,
@@ -36,9 +36,9 @@ from jasper.cli.usb_mic import (
     _split_writer_periods,
     _source_age_percentiles,
 )
-from jasper.playback_state.music_sources import Source
-from jasper.audio_routes.source_intent import intent_env_key
-from jasper.audio_routes.usb_mic import (
+from jasper.local_sources.music_sources import Source
+from jasper.local_sources.source_intent import intent_env_key
+from jasper.usbsink.usb_mic import (
     USB_MIC_LEG_KEY,
     USB_MIC_PRIMARY_LEG,
     USB_MIC_RAW_XVF_LEG,
@@ -314,7 +314,7 @@ def test_usb_mic_transport_uses_one_aec_frame_and_conservative_buffers() -> None
     assert ALSA_PERIOD_BYTES == PERIOD_BYTES // 2
     assert ALSA_PERIODS == 4
     assert ALSA_BUFFER_FRAMES == 640
-    assert usb_mic_cli.WRITER_POLL_SECONDS < usb_mic_cli.ALSA_PERIOD_MS / 1000.0
+    assert mic_relay.WRITER_POLL_SECONDS < mic_relay.ALSA_PERIOD_MS / 1000.0
 
 
 class _FakePcm:
@@ -402,7 +402,7 @@ def test_alsa_gadget_sink_opens_nonblocking_playback_pcm() -> None:
         {
             "type": fake_alsa.PCM_PLAYBACK,
             "mode": fake_alsa.PCM_NONBLOCK,
-            "device": usb_mic_cli.UAC2_DEVICE,
+            "device": mic_relay.UAC2_DEVICE,
             "rate": 16_000,
             "channels": 1,
             "format": fake_alsa.PCM_FORMAT_S16_LE,
@@ -416,7 +416,7 @@ def test_alsa_gadget_sink_opens_nonblocking_playback_pcm() -> None:
 
 def test_alsa_gadget_sink_rejects_unexpected_realized_geometry() -> None:
     pcm = _FakePcm(info_overrides={"buffer_size": 1280})
-    with pytest.raises(usb_mic_cli.RelayError):
+    with pytest.raises(mic_relay.RelayError):
         _make_sink(pcms=[pcm])
     assert pcm.closed is True
 
@@ -426,7 +426,7 @@ def test_alsa_gadget_sink_reports_expected_open_failure_cleanly() -> None:
         def PCM(self, **kwargs):
             raise self.ALSAAudioError("device busy")
 
-    with pytest.raises(usb_mic_cli.RelayError):
+    with pytest.raises(mic_relay.RelayError):
         AlsaGadgetSink(
             alsaaudio_module=BusyAlsa(),
             status_reader=lambda: HostPcmSnapshot(True, 0, 1920),
@@ -530,7 +530,7 @@ def test_writer_writes_each_source_frame_as_two_exact_periods(monkeypatch) -> No
     audio = b"\x01\x02" * (PERIOD_BYTES // 2)
     sink.queue.put(QueuedFrame(1_000_000_000, 7, audio))
     monkeypatch.setattr(
-        usb_mic_cli.time,
+        mic_relay.time,
         "clock_gettime_ns",
         lambda _clock: 1_050_000_000,
     )
@@ -618,7 +618,7 @@ def test_writer_bounds_repeated_xrun_recovery() -> None:
 
     for index in range(5):
         sink._recover_xrun(detail="test", now_monotonic=1.0 + index)
-    with pytest.raises(usb_mic_cli.RelayError):
+    with pytest.raises(mic_relay.RelayError):
         sink._recover_xrun(detail="test", now_monotonic=6.0)
     sink.close()
 
@@ -642,7 +642,7 @@ def test_writer_fails_after_bounded_invalid_fill_grace() -> None:
     sink, _pcm, _reader, _fake_alsa = _active_sink(reader=reader)
 
     sink._writer_step(now_monotonic=2.0)
-    with pytest.raises(usb_mic_cli.RelayError):
+    with pytest.raises(mic_relay.RelayError):
         sink._writer_step(now_monotonic=4.1)
     sink.close()
 
@@ -733,9 +733,9 @@ def test_writer_never_projects_a_write_above_high_watermark() -> None:
 
 def test_status_writer_owns_schema_and_timestamp(monkeypatch, tmp_path: Path) -> None:
     path = tmp_path / "status.json"
-    monkeypatch.setattr(usb_mic_cli.time, "time", lambda: 123.5)
+    monkeypatch.setattr(mic_relay.time, "time", lambda: 123.5)
 
-    usb_mic_cli._write_status(
+    mic_relay._write_status(
         str(path),
         {"schema_version": 2, "updated_epoch_sec": 1.0, "state": "running"},
     )
@@ -805,18 +805,18 @@ def test_relay_forwards_nonzero_pcm_unchanged(monkeypatch, tmp_path: Path) -> No
 
     fake_socket = FakeSocket()
     fake_sink = FakeSink()
-    monkeypatch.setattr(usb_mic_cli.signal, "signal", lambda *_args: None)
-    monkeypatch.setattr(usb_mic_cli.socket, "socket", lambda *_args: fake_socket)
-    monkeypatch.setattr(usb_mic_cli, "AlsaGadgetSink", lambda: fake_sink)
+    monkeypatch.setattr(mic_relay.signal, "signal", lambda *_args: None)
+    monkeypatch.setattr(mic_relay.socket, "socket", lambda *_args: fake_socket)
+    monkeypatch.setattr(mic_relay, "AlsaGadgetSink", lambda: fake_sink)
     monkeypatch.setattr(
-        usb_mic_cli,
+        mic_relay,
         "_read_host_pcm_status",
         lambda: HostPcmSnapshot(False, None),
     )
-    monkeypatch.setattr(usb_mic_cli, "_write_status", lambda *_args: None)
+    monkeypatch.setattr(mic_relay, "_write_status", lambda *_args: None)
 
     with pytest.raises(StopRelay):
-        usb_mic_cli.run_relay(status_path=str(tmp_path / "status.json"))
+        mic_relay.run_relay(status_path=str(tmp_path / "status.json"))
 
     assert [frame.pcm for frame in fake_sink.queue.items] == [
         b"\x01\x02" * (PERIOD_BYTES // 2)
@@ -842,7 +842,7 @@ def _write_one_frame(
     sink._frozen_since_monotonic = 1.0
     sink.queue.put(frame)
     monkeypatch.setattr(
-        usb_mic_cli.time,
+        mic_relay.time,
         "clock_gettime_ns",
         lambda _clock: now_ns,
     )
@@ -897,20 +897,6 @@ def test_relay_accepts_v1_raw_packets_without_false_emit_age(monkeypatch) -> Non
         pcm[ALSA_PERIOD_BYTES:],
     ]
     assert sink.source_ages_ms() == ()
-
-
-def test_relay_splits_legacy_packet_into_ordered_native_frames() -> None:
-    chunks = tuple(bytes([value]) * PERIOD_BYTES for value in range(4))
-    frames = _decode_audio_packet(
-        b"".join(chunks),
-        received_monotonic_ns=123_000,
-    )
-
-    assert frames is not None
-    assert len(frames) == 4
-    assert tuple(frame.pcm for frame in frames) == chunks
-    assert all(frame.t_bridge_emit_ns == 123_000 for frame in frames)
-    assert all(frame.seq is None for frame in frames)
 
 
 @pytest.mark.parametrize(
@@ -979,7 +965,7 @@ def test_source_age_window_reset_clears_prior_session(monkeypatch) -> None:
     sink._source_ages_ms = deque((10.0, 20.0), maxlen=512)
     sink._source_age_generation = 3
     sink._source_age_started_epoch_sec = 100.0
-    monkeypatch.setattr(usb_mic_cli.time, "time", lambda: 200.0)
+    monkeypatch.setattr(mic_relay.time, "time", lambda: 200.0)
 
     sink.reset_source_age_window()
 
@@ -1098,28 +1084,28 @@ def test_relay_reports_v2_loss_percentiles_and_drop_regimes(monkeypatch) -> None
         )
     )
     fake_sink = FakeSink()
-    monkeypatch.setattr(usb_mic_cli.signal, "signal", lambda *_args: None)
-    monkeypatch.setattr(usb_mic_cli.socket, "socket", lambda *_args: FakeSocket())
-    monkeypatch.setattr(usb_mic_cli, "AlsaGadgetSink", lambda: fake_sink)
+    monkeypatch.setattr(mic_relay.signal, "signal", lambda *_args: None)
+    monkeypatch.setattr(mic_relay.socket, "socket", lambda *_args: FakeSocket())
+    monkeypatch.setattr(mic_relay, "AlsaGadgetSink", lambda: fake_sink)
     monkeypatch.setattr(
-        usb_mic_cli.time,
+        mic_relay.time,
         "monotonic",
         lambda: next(monotonic_values),
     )
     monkeypatch.setattr(
-        usb_mic_cli.time,
+        mic_relay.time,
         "clock_gettime_ns",
         lambda _clock: 2_000_000_000,
     )
     monkeypatch.setattr(
-        usb_mic_cli,
+        mic_relay,
         "_read_host_pcm_status",
         lambda: next(host_snapshots),
     )
-    monkeypatch.setattr(usb_mic_cli, "_write_status", capture_status)
+    monkeypatch.setattr(mic_relay, "_write_status", capture_status)
 
     with pytest.raises(StopRelay):
-        usb_mic_cli.run_relay()
+        mic_relay.run_relay()
 
     status = statuses[-1]
     assert status["packets_received"] == 3
@@ -1337,7 +1323,7 @@ def test_host_pcm_status_parser_reads_hw_and_application_pointers(
 
 
 def test_status_uses_canonical_speaker_name(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("jasper.audio_routes.usb_mic.runtime_name", lambda: "Kitchen")
+    monkeypatch.setattr("jasper.usbsink.usb_mic.runtime_name", lambda: "Kitchen")
     status = _status_fixture(tmp_path)
     assert status["label"] == "Kitchen Mic"
     assert "Kitchen Mic" in status["detail"]

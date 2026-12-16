@@ -12,16 +12,16 @@ import os
 from collections.abc import Awaitable, Callable
 
 from ..aec.bridge_config import AEC_MIC_GAIN_DB_DEFAULT
-from jasper.runtime.mic_capture import MicCapture
-from jasper.playback_state.wake_condition_context import ConditionContext
-from jasper.service_state.wake_events import (
+from jasper.voice.mic_capture import MicCapture
+from jasper.voice.wake_condition_context import ConditionContext
+from jasper.voice.wake_events import (
     CAPTURE_POST_SEC,
     CAPTURE_PRE_SEC,
     WakeEventStore,
     make_event_id,
 )
 
-logger = logging.getLogger("jasper.voice_daemon")
+logger = logging.getLogger(__name__)
 
 
 class WakeTelemetry:

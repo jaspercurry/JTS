@@ -12,7 +12,7 @@ import weakref
 
 import pytest
 
-from jasper.runtime.mic_capture import InputDeviceUnavailable
+from jasper.voice.mic_capture import InputDeviceUnavailable
 from jasper.voice.turn_playback import PRE_RESPONSE_CAPPED_REASON, idle_watchdog
 from jasper.voice.turn_lifecycle import State
 
@@ -272,7 +272,7 @@ async def test_turn_open_failure_cue_is_honest_about_cause(caplog):
 
     # Healthy connection + unexpected local error -> honest internal cue,
     # NOT a false "I can't connect".
-    with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
         assert await _drive(paused=False) == (["internal_error"], 0)
     assert event_fields(caplog, "wake.refused") == {
         "reason": "acquire_error",
@@ -361,7 +361,7 @@ def test_session_status_surfaces_usage_tracking_degraded():
 def test_session_status_reports_the_fanin_duck():
     from types import SimpleNamespace
 
-    from jasper.voice_daemon import FanInDucker
+    from jasper.voice.wake_loop import FanInDucker
 
     async def program_duck(_on: bool) -> bool:
         return True
@@ -376,7 +376,7 @@ def test_session_status_reports_the_fanin_duck():
 def test_capture_gap_resets_wake_history_and_reports_input_age():
     from types import SimpleNamespace
     from unittest.mock import Mock
-    from jasper.audio_control.audio_buffer import InputFrame
+    from jasper.voice.audio_buffer import InputFrame
 
     wl = wake_loop_for_tests()
     rt = wl._wake_legs.on
@@ -540,7 +540,7 @@ async def test_idle_watchdog_caps_a_turn_that_progresses_but_never_answers(caplo
     the music stays attenuated for as long as the model keeps working."""
     turn = _WorkingTurn(silent_for=0.5, since_end_input=8.0)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice"):
         reason = await asyncio.wait_for(
             idle_watchdog(
                 turn, _DrainedTts(), timeout=999.0, response_stall_timeout=5.0,

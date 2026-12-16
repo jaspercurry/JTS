@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.playback_state.install_profile import system_capabilities_for_profile
+from jasper.identity.install_profile import system_capabilities_for_profile
 from jasper.net.wifi import CONNECT_NEW_TIMEOUT_CEILING
 from jasper.web.landing import render_landing
 from jasper.web.nav import hub_paths, render_hub
@@ -42,7 +42,6 @@ def _index_html() -> str:
 
 
 def _nginx_conf(conf_path: Path) -> str:
-    """The profile's site conf with its deploy/nginx/ snippets resolved."""
     return nginx_site.conf_text(_PROFILE_BY_CONF[conf_path])
 
 
@@ -54,7 +53,6 @@ _nginx_servers = nginx_site.servers
 
 
 def _proxy_upstream(block: str) -> str:
-    """The `host:port` a location proxies to, without its mapped path."""
     match = re.search(r"proxy_pass +https?://([^/;\s]+)", block)
     assert match is not None, f"no proxy_pass in block: {block!r}"
     return match.group(1)
@@ -74,7 +72,6 @@ def _nginx_location_block(nginx: str, location: str) -> str:
 
 
 def _conf_locations(conf: str) -> dict[frozenset[int], set[str]]:
-    """Every `location` header in a conf, grouped by its server's listeners."""
     by_listener: dict[frozenset[int], set[str]] = {}
     for ports, locations in _nginx_servers(conf):
         by_listener.setdefault(ports, set()).update(

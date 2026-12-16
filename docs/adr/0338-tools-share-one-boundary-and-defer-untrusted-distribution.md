@@ -128,7 +128,7 @@ generic Feature framework is added by this decision.
 ## Consequences
 
 At `04a2a9bc949223079dc8d39371e7c9cd16cc1744`,
-[tool definitions and dispatch](../../jasper/tools/__init__.py),
+[tool definitions and dispatch](../../jasper/tools/registry.py),
 [packs](../../jasper/tools/packs.py), and the
 [catalog wizard and authoring guide](../../jasper/web/tools_setup.py) implement
 the current boundary. Deferred trust/distribution work is not shipped behavior.

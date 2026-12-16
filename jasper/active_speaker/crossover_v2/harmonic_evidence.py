@@ -32,7 +32,7 @@ from jasper.audio_measurement.program import (
 )
 from jasper.platform.json_fields import CodedFieldError, JsonFields, finite_float
 from jasper.platform.log_event import log_event
-from jasper.platform.volume_latch import fader_matches
+from jasper.camilla.volume_latch import fader_matches
 
 from jasper.audio_measurement import deconv
 from jasper.audio_measurement.calibration import (

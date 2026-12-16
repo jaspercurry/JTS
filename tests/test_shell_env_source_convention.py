@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Repo-wide drift guard: JTS env files are READ, never shell-sourced."""
 from __future__ import annotations
 
 import re
@@ -97,7 +96,6 @@ def _assignments(text: str) -> dict[str, list[str]]:
 
 
 def _resolve(arg: str, assignments: dict[str, list[str]]) -> str:
-    """Splice in every assignment a referenced variable has, repeatedly."""
     resolved = arg
     # Each name is spliced at most once: a self-referential assignment
     # (`PATH="$PATH:/x"`) would otherwise regrow its own reference every pass.

@@ -133,7 +133,7 @@ peripheral mode). The USB-A ports do not change.
 5. **Check with the doctor:**
 
    ```sh
-   ssh pi@jts.local 'sudo /opt/jasper/.venv/bin/jasper-doctor' | grep -i usbsink
+   ssh pi@jts.local 'sudo /opt/jasper/.venv/bin/jasper-doctor --probe --all' | grep -i usbsink
    ```
 
 ### Failure modes
@@ -300,7 +300,7 @@ ls logs/   # the latest journal is linked as *-latest.log
 ### "`jasper-doctor` shows warnings"
 
 Open `http://jts.local/system/`; it shows the same checks with fixes. Or run
-`sudo /opt/jasper/.venv/bin/jasper-doctor` on the Pi.
+`sudo /opt/jasper/.venv/bin/jasper-doctor --probe` on the Pi.
 
 - **XVF firmware 6-ch** warns: the speaker hears with no echo cancel. See
   [the firmware section](#xvf-firmware-switch-to-6-channel-variant-via-dfu).

@@ -33,12 +33,12 @@ from jasper.active_speaker.output_contract import (
     flat_full_range_outputs,
     topology_allows_flat_dac_graph,
 )
-from jasper.dsp_control.camilla_config_contract import playback_is_pipe
-from jasper.audio_routes.camilla_emit import FLAT_PROGRAM_WIDTH, mono_sum_sources
+from jasper.camilla.config_contract import playback_is_pipe
+from jasper.camilla.emit import FLAT_PROGRAM_WIDTH, mono_sum_sources
 from jasper.platform.json_fields import issue as _issue
-from jasper.multiroom.snapfifo import SNAPFIFO
-from jasper.audio_routes.output_topology import OutputTopology, OutputTopologyError
-from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.grouping.snapfifo import SNAPFIFO
+from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.output.topology_store import load_output_topology_strict
 from jasper.sound.camilla_yaml import flat_graph_channel_plan
 
 # Callers may add display text, but must never infer policy from it.
@@ -131,7 +131,7 @@ def _flat_output_terminally_muted(
 
     The three-fact proof itself was PROMOTED to ``graph_safety`` when a second
     caller appeared — the ring arm's anchor acceptance
-    (``jasper.fanin.ring_readiness._anchor_is_all_muted``) needs the same
+    (``jasper.route.ring_readiness._anchor_is_all_muted``) needs the same
     three facts about the same shape of graph, and a mirrored copy would be a
     drift site on a hearing-safety path. What stays here is the binding this
     module owns: the flat graph's commission-mute NAME for ``index`` and the
@@ -175,7 +175,7 @@ def _flat_hard_muted_outputs(text: str, playback_channels: Any) -> frozenset[int
 
 
 # The flat family's one Mixer step. Its emitter of record,
-# ``jasper.audio_routes.camilla_emit.emit_master_gain_pipeline``, hard-codes the same literal
+# ``jasper.camilla.emit.emit_master_gain_pipeline``, hard-codes the same literal
 # for the same reason: the name IS the byte contract of every flat config in the
 # field, so there is nothing to parameterise.
 _MASTER_GAIN_MIXER = "master_gain"
@@ -214,7 +214,7 @@ def _flat_mono_fold_proved(text: str, fold_output: int) -> bool:
       this one summed, and CamillaDSP skips a ``bypassed:`` step entirely;
     * that mixer feeds ``fold_output`` from BOTH program channels, neither
       source muted, order-free (a mixer is a sum);
-    * each feed carries :data:`~jasper.audio_routes.camilla_emit.MONO_SUM_GAIN_DB` and its
+    * each feed carries :data:`~jasper.camilla.emit.MONO_SUM_GAIN_DB` and its
       polarity: two unity feeds sum 6 dB hotter and a mono track then clips
       against ``volume_limit: 0.0``.
 
@@ -294,11 +294,16 @@ def _flat_graph_allowed(
     #   than assigned outputs means at least one lands somewhere undeclared
     #   under ANY injective mapping. This is why a 2-wide dual-Apple stereo box
     #   on outputs 0 and 2 is not refused.
-    if isinstance(playback_channels, int) and not isinstance(playback_channels, bool):
-        live_outputs = frozenset(range(playback_channels)) - hard_muted_outputs
-    else:
-        live_outputs = None
-    if allowed and contract.topology_configured and live_outputs is not None:
+    playback_width = (
+        playback_channels
+        if isinstance(playback_channels, int) and not isinstance(playback_channels, bool)
+        else None
+    )
+    live_outputs = (
+        frozenset(range(playback_width)) - hard_muted_outputs
+        if playback_width is not None else frozenset()
+    )
+    if allowed and contract.topology_configured and playback_width is not None:
         code = "flat_full_range_graph_wider_than_topology"
         if program_dest_map is not None:
             undeclared = sorted(live_outputs - full_range_outputs)
@@ -328,7 +333,7 @@ def _flat_graph_allowed(
                 )
             else:
                 detail = ""
-        elif playback_channels > FLAT_PROGRAM_WIDTH:
+        elif playback_width > FLAT_PROGRAM_WIDTH:
             code = "flat_full_range_graph_mapping_undecided"
             detail = (
                 f"flat full-range graph is {playback_channels} channels wide on "

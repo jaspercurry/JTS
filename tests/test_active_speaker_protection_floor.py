@@ -44,7 +44,7 @@ from jasper.active_speaker.test_signal_plan import (
     protective_tweeter_highpass_frequency_hz,
     strictest_crossover_highpass_hz,
 )
-from jasper.audio_routes.output_topology import OutputTopology
+from jasper.output.topology import OutputTopology
 from tests._log_events import event_fields
 from tests.active_speaker_fixtures import (
     _active_topology,
@@ -60,15 +60,6 @@ REAL_BOX_FIXTURES = Path(__file__).parent / "fixtures" / (
 )
 BELOW_FLOOR_DRAFT = REAL_BOX_FIXTURES / "design-draft-2000hz-below-floor.json"
 AT_FLOOR_DRAFT = REAL_BOX_FIXTURES / "design-draft-5000hz-at-floor.json"
-
-
-def _highpass_filters(cutoff_hz: float) -> list[dict[str, Any]]:
-    return [{
-        "kind": "highpass",
-        "cutoff_hz": cutoff_hz,
-        "minimum_slope_db_per_octave": 24.0,
-        "family_or_equivalent": "equivalent_or_steeper",
-    }]
 
 
 def _driver_research(

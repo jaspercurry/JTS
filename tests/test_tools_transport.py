@@ -13,7 +13,6 @@ from jasper.platform.busctl import BusctlResult, run_busctl
 from jasper.tools.transport import (
     _airplay_remote_available,
     _mpris_call,
-    _detect_source,
     make_transport_dispatcher,
     make_transport_tools,
 )
@@ -30,56 +29,6 @@ _TWO_DEVICES = {
 
 def _by_name(tools):
     return {f.__name__: f for f in tools}
-
-
-# --- _detect_source ---
-
-
-@pytest.mark.parametrize(
-    ("renderer_kwargs", "expected"),
-    [
-        pytest.param({"renderers": {"aplactive": True}}, "airplay", id="airplay"),
-        pytest.param({"renderers": {"spotactive": True}}, "spotify", id="spotify"),
-        pytest.param({"renderers": {"btactive": True}}, "bluetooth", id="bluetooth"),
-        pytest.param(
-            {"renderers": {}}, "none", id="returns_none_when_no_renderer_active",
-        ),
-        pytest.param(
-            {
-                "renderers": {"aplactive": True, "spotactive": True},
-                "selected_source": None,
-            },
-            "airplay",
-            id="airplay_wins_over_others",
-        ),
-        pytest.param(
-            {
-                "renderers": {"aplactive": True, "spotactive": True},
-                "selected_source": "spotify",
-            },
-            "spotify",
-            id="prefers_mux_selected_source",
-        ),
-        pytest.param(
-            {"renderers": {"usbsinkactive": True}}, "usbsink", id="supports_usbsink",
-        ),
-        pytest.param(
-            {"renderers": {}, "selected_source": "usbsink"}, "usbsink",
-            id="prefers_mux_usbsink_winner",
-        ),
-        pytest.param(
-            {
-                "renderers": {"btactive": True},
-                "selected_source_error": OSError("mux socket unavailable"),
-            },
-            "bluetooth",
-            id="falls_back_when_mux_unavailable",
-        ),
-    ],
-)
-def test_detect_source(renderer_kwargs, expected):
-    renderer = FakeRenderer(**renderer_kwargs)
-    assert asyncio.run(_detect_source(renderer)) == expected
 
 
 @pytest.mark.parametrize("source", ["spotify", "airplay"])

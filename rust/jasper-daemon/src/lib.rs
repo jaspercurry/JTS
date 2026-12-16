@@ -4,20 +4,22 @@
 
 //! The daemon skeleton `jasper-fanin` and `jasper-outputd` share: the
 //! hand-built JSON emitter their observability payloads are written with
-//! ([`json`]), the [`DaemonHooks`] each daemon speaks through, the local
-//! control socket they answer on ([`uds`]), the systemd notify seam, the
-//! config-class park contract, and how a helper thread is spawned. Audio-free
-//! and ALSA-free.
+//! ([`json`]), the journal logger ([`init_logging`]), the progress-gated
+//! watchdog ([`Heartbeat`]), the local control socket
+//! they answer on ([`uds`]), the systemd notify seam, the config-class park
+//! contract, and how a helper thread is spawned. Audio-free and ALSA-free.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-pub mod hooks;
+mod heartbeat;
+mod journal;
 pub mod json;
 pub mod uds;
 
-pub use hooks::DaemonHooks;
+pub use heartbeat::Heartbeat;
+pub use journal::init_logging;
 pub use sd_notify::NotifyState;
 
 /// Stack bytes for every helper thread in a JTS audio daemon.
@@ -43,7 +45,7 @@ where
         .spawn(move || {
             if let Err(error) = lower_to_normal_policy() {
                 if !LOWER_FAILURE_LOGGED.swap(true, Ordering::Relaxed) {
-                    eprintln!(
+                    log::warn!(
                         "event=helper_thread.sched_other_failed thread={} errno={} detail={error}",
                         std::thread::current().name().unwrap_or("?"),
                         error.raw_os_error().unwrap_or(0),
@@ -73,6 +75,34 @@ fn lower_to_normal_policy() -> std::io::Result<()> {
 #[cfg(not(target_os = "linux"))]
 fn lower_to_normal_policy() -> std::io::Result<()> {
     Ok(())
+}
+
+/// The scheduling policy the kernel gave this process, for STATUS
+/// `sched_policy` and the startup line. The units ask for
+/// `CPUSchedulingPolicy=fifo`; whether they got it is only knowable here.
+#[cfg(target_os = "linux")]
+pub fn sched_policy_name() -> String {
+    // SAFETY: a pure read of the calling process's own policy (pid 0 = self).
+    policy_name(unsafe { libc::sched_getscheduler(0) })
+}
+
+/// Off Linux (laptop `cargo test`) there is no policy to read.
+#[cfg(not(target_os = "linux"))]
+pub fn sched_policy_name() -> String {
+    policy_name(-1)
+}
+
+/// The doctor's fan-in row reads `SCHED_FIFO`; a policy neither unit asks for
+/// (BATCH/IDLE/DEADLINE) renders as the raw integer, and `unknown` is
+/// `sched_getscheduler`'s -1 error return.
+fn policy_name(policy: i32) -> String {
+    match policy {
+        libc::SCHED_FIFO => "SCHED_FIFO".to_string(),
+        libc::SCHED_RR => "SCHED_RR".to_string(),
+        libc::SCHED_OTHER => "SCHED_OTHER".to_string(),
+        -1 => "unknown".to_string(),
+        other => other.to_string(),
+    }
 }
 
 /// Exit code for a CONFIG-validation failure (sysexits.h EX_CONFIG). Both
@@ -132,71 +162,35 @@ pub fn watchdog_interval() -> Duration {
 /// test` / `cargo run` as non-root hits RLIMIT_MEMLOCK and degrades to the
 /// `Slice=jts-audio.slice` / `MemorySwapMax=0` belt, which is the load-bearing
 /// protection anyway.
-pub fn lock_memory(hooks: DaemonHooks) {
+pub fn lock_memory(prefix: &str) {
     // SAFETY: mlockall is a single syscall with no aliasing concerns. It does
     // not dereference Rust pointers or create aliases.
-    let rc = unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) };
-    let outcome = if rc == 0 {
-        Ok(())
+    if unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) } == 0 {
+        log::info!("event={prefix}.mlockall_ok");
     } else {
-        Err(std::io::Error::last_os_error())
-    };
-    report_lock_memory(outcome, hooks);
-}
-
-fn report_lock_memory(outcome: std::io::Result<()>, hooks: DaemonHooks) {
-    let prefix = hooks.event_prefix;
-    match outcome {
-        Ok(()) => (hooks.info)(&format!("event={prefix}.mlockall_ok")),
-        Err(error) => (hooks.error)(&format!(
+        let error = std::io::Error::last_os_error();
+        log::error!(
             "event={prefix}.mlockall_failed errno={} detail={error}",
             error.raw_os_error().unwrap_or(0),
-        )),
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::io;
 
-    thread_local! {
-        static EMITTED: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
-    }
-
-    fn push(channel: &'static str, message: &str) {
-        EMITTED.with(|cell| cell.borrow_mut().push((channel, message.to_string())));
-    }
-
-    fn drained() -> Vec<(&'static str, String)> {
-        EMITTED.with(|cell| cell.borrow_mut().drain(..).collect())
-    }
-
-    const HOOKS: DaemonHooks = DaemonHooks {
-        event_prefix: "test",
-        info: |message| push("info", message),
-        warn: |message| push("warn", message),
-        error: |message| push("error", message),
-    };
-
-    /// Both outcomes name the hosting daemon; the failure takes the `error`
-    /// channel so it carries journal priority for operator triage.
     #[test]
-    fn both_lock_memory_outcomes_render_under_the_daemon_prefix() {
-        report_lock_memory(Ok(()), HOOKS);
-        assert_eq!(drained(), [("info", "event=test.mlockall_ok".to_string())]);
-
-        let errno = libc::EAGAIN;
-        report_lock_memory(Err(io::Error::from_raw_os_error(errno)), HOOKS);
-        let detail = io::Error::from_raw_os_error(errno);
-        assert_eq!(
-            drained(),
-            [(
-                "error",
-                format!("event=test.mlockall_failed errno={errno} detail={detail}"),
-            )]
-        );
+    fn policy_names_use_the_kernel_constant_spelling() {
+        for (policy, name) in [
+            (libc::SCHED_FIFO, "SCHED_FIFO"),
+            (libc::SCHED_RR, "SCHED_RR"),
+            (libc::SCHED_OTHER, "SCHED_OTHER"),
+            (-1, "unknown"),
+            (99, "99"),
+        ] {
+            assert_eq!(policy_name(policy), name);
+        }
     }
 
     /// A helper keeps its name, returns its body's result, and runs the body at

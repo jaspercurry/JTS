@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exercise Cargo's content/mtime staging and one-time cache invalidation."""
-
 from __future__ import annotations
 
 import os
@@ -26,7 +24,6 @@ pytestmark = pytest.mark.skipif(
 
 
 def _run_helpers(snippet: str) -> subprocess.CompletedProcess[str]:
-    """Source the shipped script and run `snippet` against its functions."""
     script = (
         "set -euo pipefail\n"
         f"source {shlex.quote(str(_RUST_DAEMONS))}\n"
@@ -178,14 +175,10 @@ def test_reset_noop_when_marker_current(tmp_path):
     (cache / "target").mkdir(parents=True)
     kept = cache / "target" / "bin"
     kept.write_bytes(b"fresh")
-    legacy = cache.parent / "jasper-fanin-build/target/old"
-    legacy.parent.mkdir(parents=True)
-    legacy.write_bytes(b"old")
     (cache / _MARKER).write_text(_shipped_format() + "\n", encoding="utf-8")
 
     proc = _reset(cache)
     assert proc.returncode == 0, proc.stderr
-    assert legacy.exists()
     assert kept.exists(), (
         "current-format cache was purged — every deploy would full-rebuild"
     )

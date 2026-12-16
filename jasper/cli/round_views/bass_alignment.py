@@ -21,7 +21,7 @@ from jasper.audio_measurement.band_ladders import BASS_ALIGNMENT_BAND_HZ
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable
 from jasper.audio_measurement.trusted_band import banked_band
 from jasper.cli._refusal import EXIT_UNREADABLE, stage
-from jasper.platform.speaker_layout import measurement_target_parts
+from jasper.output.speaker_layout import measurement_target_parts
 
 from ._common import (
     ARTIFACT_BY_VIEW, _ROUND_DIR_HELP, _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, answer, default_out,

@@ -13,11 +13,12 @@ use std::time::Duration;
 
 use jasper_daemon::json::json_string;
 
-use crate::{QueuedTtsCommand, SegmentKind, SAMPLE_RATE};
+use crate::{QueuedTtsCommand, SegmentKind};
+use jasper_pcm::SAMPLE_RATE;
 
 const TTS_COMMAND_QUEUE_CAPACITY: usize = 128;
 /// Two seconds of queued-but-unplayed audio, in stereo wire frames.
-pub const DEFAULT_MAX_PENDING_FRAMES: u64 = SAMPLE_RATE as u64 * 2;
+pub const MAX_PENDING_FRAMES: u64 = SAMPLE_RATE as u64 * 2;
 const FLUSH_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
