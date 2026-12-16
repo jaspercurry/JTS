@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from jasper.cues.manager import AudioCueManager, OUTCOME_DELIVERED, REASON_OK
+from jasper.voice.cues.manager import AudioCueManager, OUTCOME_DELIVERED, REASON_OK
 
 
 class SpyCues:

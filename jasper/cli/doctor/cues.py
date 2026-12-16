@@ -14,9 +14,9 @@ import urllib.parse
 from collections import defaultdict
 
 from ...voice.config import Config
-from ...cues.factory import build_cue_tts_backend
-from ...cues.manager import AudioCueManager, OUTCOME_FAILED
-from ...cues.registry import CUES, CueDef
+from ...voice.cues.factory import build_cue_tts_backend
+from ...voice.cues.manager import AudioCueManager, OUTCOME_FAILED
+from ...voice.cues.registry import CUES, CueDef
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult

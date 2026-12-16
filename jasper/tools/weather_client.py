@@ -660,7 +660,6 @@ def _build_summary(forecast: dict, location_name: str, units: str) -> dict:
 class WeatherClient:
     def __init__(
         self,
-        default_location: str = "",
         units: str = "celsius",
         default_lat: float | None = None,
         default_lon: float | None = None,
@@ -668,21 +667,16 @@ class WeatherClient:
         http: httpx.AsyncClient | None = None,
         setup_url: str = "",
     ) -> None:
-        self._default = default_location
         self._setup_url = setup_url
         self._units = units if units in {"celsius", "fahrenheit"} else "celsius"
         self._http = http or httpx.AsyncClient(timeout=5.0)
         self._owns_http = http is None
         self._geocode_cache: dict[str, _Location] = {}
         self._forecast_cache: dict[tuple[float, float], _CacheEntry] = {}
-        self._default_location: _Location | None = None
+        self._home: _Location | None = None
         if default_lat is not None and default_lon is not None:
-            self._default_location = _Location(
-                name=(
-                    default_name.strip()
-                    or default_location.strip()
-                    or "default location"
-                ),
+            self._home = _Location(
+                name=default_name.strip() or "default location",
                 lat=float(default_lat),
                 lon=float(default_lon),
             )
@@ -836,11 +830,9 @@ class WeatherClient:
 
     async def get_weather(self, location: str = "") -> dict:
         explicit_place = (location or "").strip()
-        loc = self._default_location if not explicit_place else None
+        loc = self._home if not explicit_place else None
         if loc is None:
-            place = self._default.strip()
-            if explicit_place:
-                place = explicit_place
+            place = explicit_place
             if not place:
                 setup_hint = self._setup_url or "/assistant/weather/"
                 return {

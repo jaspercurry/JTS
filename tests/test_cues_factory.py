@@ -10,10 +10,10 @@ import wave
 
 import pytest
 
-from jasper.cues import manager as manager_mod
-from jasper.cues.factory import build_env_cue_manager
-from jasper.cues.generator import CHIME_MODEL, GEMINI_TTS_MODEL, WAV_RATE
-from jasper.cues.registry import CUES, VOICE_NOT_SET_UP_CUE_SLUG, find as find_cue
+from jasper.voice.cues import manager as manager_mod
+from jasper.voice.cues.factory import build_env_cue_manager
+from jasper.voice.cues.generator import CHIME_MODEL, GEMINI_TTS_MODEL, WAV_RATE
+from jasper.voice.cues.registry import CUES, VOICE_NOT_SET_UP_CUE_SLUG, find as find_cue
 
 from tests._playout import FakeTts
 
@@ -28,7 +28,7 @@ def test_env_cue_manager_bakes_and_plays_a_chime_with_no_provider_configured(
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("JASPER_SOUNDS_DIR", str(tmp_path))
     monkeypatch.setenv("JASPER_MANAGEMENT_URL", "https://jts.local")
-    monkeypatch.setattr("jasper.cues.factory.load_env_files", lambda *_: None)
+    monkeypatch.setattr("jasper.voice.cues.factory.load_env_files", lambda *_: None)
 
     mgr = build_env_cue_manager(warn=lambda _msg, **_kw: None)
 
@@ -72,7 +72,7 @@ def test_env_cue_manager_does_not_chime_for_a_config_error_other_than_no_provide
     monkeypatch.setenv("JASPER_WAKE_THRESHOLD", "2.0")  # outside [0.0, 1.0]
     monkeypatch.setenv("JASPER_SOUNDS_DIR", str(tmp_path))
     monkeypatch.setenv("JASPER_MANAGEMENT_URL", "https://jts.local")
-    monkeypatch.setattr("jasper.cues.factory.load_env_files", lambda *_: None)
+    monkeypatch.setattr("jasper.voice.cues.factory.load_env_files", lambda *_: None)
 
     cue = find_cue("cant_connect")
     existing = tmp_path / f"{cue.slug}-realprovider01.wav"
@@ -92,8 +92,8 @@ def test_chime_bake_fills_holes_only_and_never_touches_an_existing_wav(tmp_path)
     file unreadable without sudo, on a box that already has real spoken
     cues cached), regenerate() must never overwrite or prune a WAV that
     already exists for a slug — a chime only ever fills a hole."""
-    from jasper.cues.generator import ChimeTTSGenerator
-    from jasper.cues.manager import AudioCueManager
+    from jasper.voice.cues.generator import ChimeTTSGenerator
+    from jasper.voice.cues.manager import AudioCueManager
 
     cue = find_cue("cant_connect")
     existing = tmp_path / f"{cue.slug}-realprovider01.wav"

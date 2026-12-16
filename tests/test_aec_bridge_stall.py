@@ -25,13 +25,13 @@ from jasper.aec.bridge_capture import FRAME_SAMPLES
 from jasper.aec.bridge_config import OUT_HOST
 from jasper.aec.bridge_telemetry import OUT_FRAME_BYTES, BridgeStats
 from jasper.usbsink.usb_mic import USB_MIC_HEADER_BYTES, USB_MIC_HEADER_STRUCT
-from jasper.cues.registry import (
+from jasper.voice.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
 )
 from tests._log_events import event_fields
 from tests._sounddevice_stub import stub_sounddevice
 # The voice daemon's boot-park pins own these fakes; both parks now play
-# through the same jasper.cues.park seam, so they are shared, not re-rolled.
+# through the same jasper.voice.cues.park seam, so they are shared, not re-rolled.
 from jasper.mics import xvf3800
 from tests._playout import FakeTts
 from tests.test_voice_input_gate import _ParkCues
@@ -421,7 +421,7 @@ def _arm_main(monkeypatch, tmp_path, *, mic_ok=True):
 
 
 def _arm_park_cue(monkeypatch, *, cue_result: bool | BaseException = True):
-    from jasper.cues import park as cue_park
+    from jasper.voice.cues import park as cue_park
 
     spy = _ParkCues(cue_result)
     monkeypatch.setattr(cue_park, "TtsPlayout", lambda **_kw: FakeTts())
