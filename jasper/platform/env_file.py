@@ -202,10 +202,7 @@ def read_env_file(path: str | os.PathLike[str]) -> dict[str, str]:
 
 
 def delete_env_file(path: str | os.PathLike[str]) -> None:
-    """Best-effort unlink; an already-absent file is success."""
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
-    except OSError as e:
-        logger.warning("could not delete %s: %s", path, e)
+    """Unlink ``path``; an already-absent file is success, any other
+    ``OSError`` reaches the caller so a clear never reports a secret gone that
+    is still on disk."""
+    Path(path).unlink(missing_ok=True)

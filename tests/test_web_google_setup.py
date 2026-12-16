@@ -379,7 +379,7 @@ def test_reset_credentials_deletes_creds_file(patched_common, tmp_path):
     now redirect to a clean `./` with the message in the flash cookie."""
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     fake = _post_handler(cfg, "/reset-credentials")
-    with mock.patch.object(google_setup, "_delete_creds_file") as dcf:
+    with mock.patch.object(google_setup, "delete_env_file") as dcf:
         fake.do_POST()
     assert dcf.call_args.args == (cfg["creds_path"],)
     assert patched_common.restart_voice_daemon.called
@@ -398,7 +398,7 @@ def test_reset_credentials_describes_the_restart_it_actually_got(
     patched_common.restart_voice_daemon.return_value = RestartResult(outcome)
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     fake = _post_handler(cfg, "/reset-credentials")
-    with mock.patch.object(google_setup, "_delete_creds_file"):
+    with mock.patch.object(google_setup, "delete_env_file"):
         fake.do_POST()
     flash = patched_common.send_see_other.call_args.kwargs["flash"]
     assert flash == "Credentials cleared." + web_common.RESTART_CLAUSE[outcome]
@@ -423,12 +423,12 @@ def test_setup_credentials_failure_flashes_instead_of_raising(patched_common, tm
 def test_reset_credentials_failure_does_not_report_a_cleared_secret(
     patched_common, tmp_path,
 ):
-    # `_common.delete_env_file` is warn-and-continue; a reset that did not
-    # delete must not flash success while the wizard still renders the creds.
+    # A reset that did not delete must not flash success while the wizard
+    # still renders the creds.
     failure = OSError(13, "Permission denied")
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"),
                registry_path=str(tmp_path / "accounts.json"))
-    with mock.patch.object(google_setup.os, "unlink", side_effect=failure):
+    with mock.patch("os.unlink", side_effect=failure):
         _post_handler(cfg, "/reset-credentials").do_POST()
 
     assert _flash(patched_common.send_see_other)
@@ -553,6 +553,22 @@ def test_remove_deletes_the_account_and_only_its_token(
     tokens = sorted(p.name for p in tmp_path.glob("*.token.json"))
     assert tokens == sorted(f"{n}.token.json" for n in kept)
     assert patched_common.restart_voice_daemon.called is (name == "jasper")
+
+
+def test_remove_whose_token_delete_fails_keeps_the_account(patched_common, tmp_path):
+    path = _linked_registry(tmp_path, "jasper")
+    failure = PermissionError(13, "Permission denied")
+    with mock.patch("os.unlink", side_effect=failure), \
+         mock.patch.object(google_setup, "flash_error",
+                           wraps=google_setup.flash_error) as flash_error:
+        _post_handler(_cfg(registry_path=path), "/remove", {"name": "jasper"}).do_POST()
+
+    flash_error.assert_called_once()
+    assert patched_common.send_see_other.call_count == 1
+    assert patched_common.send_see_other.call_args.args[1] == "./"
+    assert (tmp_path / "jasper.token.json").exists()
+    assert [a.name for a in google_setup.GoogleRegistry.load(path).accounts] == ["jasper"]
+    assert not patched_common.restart_voice_daemon.called
 
 
 def test_callback_exchanges_code_and_restarts(patched_common, tmp_path):

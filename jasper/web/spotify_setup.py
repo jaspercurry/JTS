@@ -38,7 +38,6 @@ import os
 import re
 import time
 import urllib.parse
-from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -910,7 +909,11 @@ def _handle_setup_credentials(
 def _handle_reset_credentials(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
 ) -> None:
-    _delete_creds_file()
+    try:
+        _delete_creds_file()
+    except OSError as e:
+        flash_error(handler, "Could not clear credentials", e)
+        return
     cfg["client_id"] = ""
     cfg["mode"] = "bounce"
     _invalidate_health_cache()
@@ -1065,9 +1068,12 @@ def _handle_remove(
     if removed is None:
         send_see_other(handler, "./", flash="Account not found")
         return
+    try:
+        delete_env_file(removed.cache_path)
+    except OSError as e:
+        flash_error(handler, f"Could not remove {name}", e)
+        return
     registry.save()
-    with suppress(OSError):
-        os.unlink(removed.cache_path)
     _invalidate_health_cache()
     clause = RESTART_CLAUSE[_restart_spotify_consumers()]
     log_event(logger, "spotify.unlink", client=handler.address_string())

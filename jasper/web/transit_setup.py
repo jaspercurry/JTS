@@ -301,6 +301,15 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     send_html_response(handler, body)
 
 
+def _publish_routes_secret(path: str, values: dict[str, str]) -> None:
+    """Write the Routes secret file, or delete it when nothing is left.
+    Raises OSError when the file can't be written or deleted."""
+    if values:
+        write_env_file(path, values, mode=SECRET_ENV_MODE, owner=TRANSIT_ENV_OWNER)
+    else:
+        delete_env_file(path)
+
+
 def _post_save(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> None:
@@ -316,15 +325,7 @@ def _post_save(
         return
     try:
         _locked_apply(cfg["state_path"], current, new)
-        if routes_new:
-            write_env_file(
-                cfg["routes_secret_path"],
-                routes_new,
-                mode=SECRET_ENV_MODE,
-                owner=TRANSIT_ENV_OWNER,
-            )
-        else:
-            delete_env_file(cfg["routes_secret_path"])
+        _publish_routes_secret(cfg["routes_secret_path"], routes_new)
     except OSError as e:
         logger.exception("could not write transit.env after save")
         flash_error(handler, "Could not save", e)
@@ -343,7 +344,7 @@ def _post_clear(
     new = _apply_clear(current)
     try:
         _locked_apply(cfg["state_path"], current, new)
-        delete_env_file(cfg["routes_secret_path"])
+        _publish_routes_secret(cfg["routes_secret_path"], {})
     except OSError as e:
         logger.exception("could not write transit.env after clear")
         flash_error(handler, "Could not save", e)
