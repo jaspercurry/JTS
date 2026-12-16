@@ -56,6 +56,7 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper/active_speaker_startup_load.json"
     "/var/lib/jasper/active_speaker_calibration_level.json"
     "/var/lib/jasper/rate-storms"
+    "/var/lib/jasper/.aec_mode.env.lock"
     "/etc/systemd/system/camillagui.socket"
     "/etc/systemd/system/camillagui.service"
     "/etc/systemd/system/camillagui-proxy.service"

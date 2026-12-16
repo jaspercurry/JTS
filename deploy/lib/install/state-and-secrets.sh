@@ -577,7 +577,7 @@ widen_control_secret_env_modes() {
     for entry in voice_provider.env:0640 \
                  household_secret:0640 sound_profile.json:0640 \
                  sound_settings.json:0640 transit.env:0640 weather.env:0640 \
-                 .wake_model.env.lock:0660 .aec_mode.env.lock:0660; do
+                 .wake_model.env.lock:0660; do
         f="${entry%%:*}"
         m="${entry##*:}"
         path="${STATE_DIR}/${f}"

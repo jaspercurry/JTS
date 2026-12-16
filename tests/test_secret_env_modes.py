@@ -120,10 +120,9 @@ def test_install_widens_secret_env_on_upgrade():
         "widening must refuse symlinks in the group-writable state directory"
     )
     # An env-file lock is acquired O_RDWR by a second unit: 0644 EACCESes it.
-    for lock_name in (".wake_model.env.lock", ".aec_mode.env.lock"):
-        assert healed.get(lock_name) == "0660", (
-            f"lock heal must make {lock_name} group-writable"
-        )
+    assert healed.get(".wake_model.env.lock") == "0660", (
+        "lock heal must make .wake_model.env.lock group-writable"
+    )
     assert "rm -f" not in mig, (
         "locks are chmodded, never removed — the daemons are already restarted, "
         "so a live holder may hold the flock and a new opener would take a "
