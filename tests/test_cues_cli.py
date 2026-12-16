@@ -9,14 +9,14 @@ from unittest.mock import patch
 
 import pytest
 
-from jasper.cues import cli, factory
-from jasper.cues.generator import (
+from jasper.voice.cues import cli, factory
+from jasper.voice.cues.generator import (
     CHIME_MODEL,
     CHIME_VOICE_LABEL,
     TTSResult,
     cue_filename,
 )
-from jasper.cues.registry import find as find_cue
+from jasper.voice.cues.registry import find as find_cue
 
 
 class _FakeBackend:
@@ -131,7 +131,7 @@ def test_regenerate_without_api_key_bakes_chime_cues(tmp_path, monkeypatch):
     # Also keep the file-loader from picking up real /etc/jasper
     # creds on a developer machine that has them.
     monkeypatch.setattr(
-        "jasper.cues.factory.load_env_files", lambda *_: None,
+        "jasper.voice.cues.factory.load_env_files", lambda *_: None,
     )
     code = cli.main(["regenerate"])
     assert code == 0

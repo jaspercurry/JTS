@@ -105,7 +105,7 @@ class ProviderCatalogEntry:
     # ~49 MB resident).
     #   connection: the LiveConnection class; the daemon calls its
     #     ``from_config(cfg, speech_policy)``.
-    #   tts_generator: the cue TTS backend class (jasper.cues.factory).
+    #   tts_generator: the cue TTS backend class (jasper.voice.cues.factory).
     #   model_lister: ``(httpx.Client, api_key) -> model ids`` for the
     #     wizard's "Refresh available models".
     connection: str
@@ -182,7 +182,7 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         # START_OF_ACTIVITY_INTERRUPTS; no client truncate call to make.
         interrupt_reconcile=InterruptReconcile.SERVER_SELF_TRUNCATES,
         connection="jasper.voice.gemini_session:GeminiLiveConnection",
-        tts_generator="jasper.cues.generator:GeminiTTSGenerator",
+        tts_generator="jasper.voice.cues.generator:GeminiTTSGenerator",
         tts_model_setting="gemini_tts_model",
         model_lister="jasper.voice.model_discovery:list_gemini_models",
         # gemini_session imports `google.genai` at module top.
@@ -282,7 +282,7 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         interrupt_reconcile=InterruptReconcile.NEEDS_CLIENT_TRUNCATE,
         # openai_session defers `openai` to `_resolve_connect_call`.
         connection="jasper.voice.openai_session:OpenAIRealtimeConnection",
-        tts_generator="jasper.cues.generator:OpenAITTSGenerator",
+        tts_generator="jasper.voice.cues.generator:OpenAITTSGenerator",
         model_lister="jasper.voice.model_discovery:list_openai_realtime_models",
         lazy_sdk_imports=("openai",),
     ),
@@ -302,7 +302,7 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         voices=(VoiceOption("marin", "marin", default=True),),
         interrupt_reconcile=InterruptReconcile.NATIVE_CONTINUOUS,
         connection="jasper.voice.openai_live_session:OpenAILiveConnection",
-        tts_generator="jasper.cues.generator:OpenAITTSGenerator",
+        tts_generator="jasper.voice.cues.generator:OpenAITTSGenerator",
         model_lister="jasper.voice.model_discovery:list_openai_live_models",
         lazy_sdk_imports=("openai",),
         pricing_url="https://developers.openai.com/api/docs/guides/voice-latency-cost",
@@ -349,7 +349,7 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         interrupt_reconcile=InterruptReconcile.NEEDS_CLIENT_TRUNCATE,
         # Inherits the OpenAI adapter's deferred `openai` import.
         connection="jasper.voice.grok_session:GrokRealtimeConnection",
-        tts_generator="jasper.cues.generator:GrokTTSGenerator",
+        tts_generator="jasper.voice.cues.generator:GrokTTSGenerator",
         model_lister="jasper.voice.model_discovery:list_grok_models",
         lazy_sdk_imports=("openai",),
     ),

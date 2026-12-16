@@ -20,8 +20,8 @@ import pytest
 from jasper.fanin import tts_client as client_mod
 import jasper.voice.tts_playout as tts_mod
 import jasper.measurement_window.voice_lease as measurement_hold_mod
-from jasper.cues import AudioCueManager
-from jasper.cues.registry import find
+from jasper.voice.cues.manager import AudioCueManager
+from jasper.voice.cues.registry import find
 from jasper.measurement_window.window import (
     MEASUREMENT_LEASE_REFRESH_SEC,
     VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
