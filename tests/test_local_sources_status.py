@@ -188,10 +188,27 @@ def test_read_source_status_renderer_units_unavailable(stub_backends):
     assert "install.sh" in unavailable
 
 
-def test_read_source_status_bluetooth_unavailable(stub_backends):
-    stub_backends(bt=(False, False), bt_adapter=False)
+# No adapter means BlueZ is unreadable (powered None); the absent adapter is
+# the cause, so a desired-Off row stays off, not degraded.
+@pytest.mark.parametrize(
+    ("desired", "powered", "effective"),
+    [
+        (True, False, "unavailable"),
+        (True, None, "unavailable"),
+        (False, None, "off"),
+    ],
+)
+def test_read_source_status_bluetooth_unavailable(
+    stub_backends, desired, powered, effective,
+):
+    stub_backends(
+        bt=(powered, False),
+        bt_adapter=False,
+        intents={**DEFAULT_INTENTS, Source.BLUETOOTH: desired},
+    )
     state = status.read_source_status()["bluetooth"]
-    assert state["effective"] == "unavailable"
+    assert state["effective"] == effective
+    assert "degradedReason" not in state
     assert state["available"] is False
     assert state["hasPairedHid"] is False
     assert "Bluetooth adapter" in str(state["unavailableReason"])

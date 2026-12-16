@@ -1934,10 +1934,9 @@ def test_bluetooth_page_and_sources_status_give_one_verdict(
     assert status == int(http.HTTPStatus.OK)
     assert (page["effective"], page["available"]) == (row["effective"], row["available"])
     assert page.get("unavailableReason") == row.get("unavailableReason")
-    if row["effective"] == "degraded":
+    # Under `unavailable` each surface keeps its own degradedReason carrying rule.
+    if row["effective"] != "unavailable":
         assert reasons(page) == reasons(row)
-    else:
-        assert reasons(row) == set()
 
 
 def test_parked_state_takes_precedence_over_unavailable_hardware(monkeypatch):
