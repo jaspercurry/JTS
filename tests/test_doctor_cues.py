@@ -103,6 +103,7 @@ def _delivery_state(*, failed: int, outcome: str, reason: str) -> dict:
 
 
 _UNREACHABLE = StatusRead(None, ControlError("connection refused"))
+_VOICE_UP = {"reachable": True, "parked_no_mic": False}
 
 
 @pytest.mark.parametrize(
@@ -114,12 +115,20 @@ _UNREACHABLE = StatusRead(None, ControlError("connection refused"))
         # cue is silent, which is the streambox's normal shape and nobody
         # else's.
         (
-            StatusRead({"cues": None}), False,
+            StatusRead({"cues": None, "voice": _VOICE_UP}), False,
             "warn", cues.REASON_CUE_DELIVERY_NO_MANAGER,
         ),
         (
-            StatusRead({"cues": None}), True,
+            StatusRead({"cues": None, "voice": _VOICE_UP}), True,
             "skipped", cues.REASON_CUE_DELIVERY_NO_MANAGER,
+        ),
+        # The daemon is not running (here: parked for no microphone), so
+        # there is no cue manager to miss.
+        (
+            StatusRead({"cues": None, "voice": {
+                "reachable": False, "parked_no_mic": True,
+            }}), False,
+            "skipped", cues.REASON_CUE_DELIVERY_VOICE_NOT_RUNNING,
         ),
         # (3) shape drift — never `ok`, because nothing was observed.
         (
@@ -154,6 +163,7 @@ _UNREACHABLE = StatusRead(None, ControlError("connection refused"))
     ],
     ids=[
         "control_unreachable", "no_manager", "no_manager_on_streambox",
+        "voice_not_running",
         "counts_not_a_dict", "failed_is_a_bool", "last_attempt_failed",
         "recovered_after_failures", "never_failed",
     ],
