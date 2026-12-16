@@ -22,8 +22,9 @@ from jasper.platform.atomic_io import atomic_write_text
 # Read as a module attribute at call time so tests can monkeypatch it.
 # Mode 0640 group jasper (NOT 0600): jasper-web mints this file and
 # jasper-control adopts, clears and verifies it, so each must read what the
-# other wrote. Writes replace the file via a tempfile in the group-writable
-# state dir, so group-read on the file suffices.
+# other wrote; the group comes from the writer's primary group and the setgid
+# state dir (no chown here). Writes replace the file via a tempfile in the
+# group-writable state dir, so group-read on the file suffices.
 SECRET_FILE = os.environ.get(
     "JASPER_HOUSEHOLD_SECRET_FILE", "/var/lib/jasper/household_secret"
 )
@@ -35,7 +36,7 @@ def current() -> str:
     try:
         with open(SECRET_FILE, encoding="utf-8") as f:
             return f.read().strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return ""
 
 
@@ -84,4 +85,4 @@ def verify(provided: str | None) -> bool:
     stored = current()
     if not stored:
         return True
-    return hmac.compare_digest(provided or "", stored)
+    return hmac.compare_digest((provided or "").encode(), stored.encode())
