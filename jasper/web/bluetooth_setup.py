@@ -318,7 +318,8 @@ class _AsyncDispatcher:
         self._ready = threading.Event()
 
     def start(self) -> None:
-        self._thread.start()
+        if self._thread.ident is None:
+            self._thread.start()
         self._ready.wait(timeout=10)
         if self._loop is None:
             raise RuntimeError("dispatcher loop failed to start")
@@ -424,16 +425,19 @@ class _AsyncDispatcher:
 # Started on first use, so only /bluetooth/ waits for the BlueZ bootstrap
 # (up to ~15 s); the other jasper-web pages never do.
 DISPATCH: _AsyncDispatcher | None = None
+# Kept across a failed start, so a retry reuses its one loop thread.
+_STARTING: _AsyncDispatcher | None = None
 _DISPATCH_LOCK = threading.Lock()
 
 
 def _dispatch() -> _AsyncDispatcher:
-    global DISPATCH
+    global DISPATCH, _STARTING
     with _DISPATCH_LOCK:
         if DISPATCH is None:
-            dispatcher = _AsyncDispatcher()
-            dispatcher.start()
-            DISPATCH = dispatcher
+            if _STARTING is None:
+                _STARTING = _AsyncDispatcher()
+            _STARTING.start()
+            DISPATCH, _STARTING = _STARTING, None
         return DISPATCH
 
 
