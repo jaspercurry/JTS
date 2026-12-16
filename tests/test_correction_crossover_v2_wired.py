@@ -86,6 +86,7 @@ from jasper.web.correction_runtime import refusal_envelope
 from tests.wired_capture_fixtures import FakePcm
 from tests._log_events import event_field_maps
 from tests.crossover_v2_banked_round import bank_executor_take
+from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 from tests.crossover_v2_fixtures import (
     HOUSEHOLD_DB, FakeSeams as FlowSeams, _check_analysis, _conductor, _measure_analysis, _phase_program, _pilot_obs,
     _verify_analysis, _verify_pilot,
@@ -1440,20 +1441,20 @@ _TAKE_RECORD_KEYS = frozenset({
 })
 
 
-@pytest.mark.parametrize("name,layout,candidates,phase,kind,targets", [
+@pytest.mark.parametrize("name,poses,candidates,phase,kind,targets", [
     ("speaker/mark", None, (), "measure", "bearing", []),
     ("nearfield/each", None, (), "lateral", "close", ["woofer"]),
     ("room/seat", None, ("speaker-candidate",), "lateral", "seat", []),
-    ("rear/pair", "rear_behind", ("speaker-candidate",), "lateral", "behind", ["woofer"]),
+    ("rear/pair", FRONT_AND_BEHIND_POSES, ("speaker-candidate",), "lateral", "behind", ["woofer"]),
     ("speaker/mark", None, (), "check", "bearing", []),
     ("speaker/mark", None, (), "timing", "bearing", []),
 ], ids=["speaker", "reference", "room", "rear", "check", "timing"])
-def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, layout, candidates, phase, kind, targets):
+def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, poses, candidates, phase, kind, targets):
     """A take of every purpose banks the same keys, naming its run, preset,
     layout, pose, targets and its stop's purpose, a CHECK take its speaker
     program's; a CHECK take banks no curves (ADR-0383, #2902).
     See ADR-0395."""
-    preset = run_preset(name, layout)
+    preset = run_preset(name, poses=poses)
     request = request_for_preset(preset, mover=preset.mover or "human", candidates=candidates)
     planned = next(capture for capture in plan_run.prepare_plan_captures(request, roles_bands=_roles())
                    if (capture.spec.program_phase, capture.stop.pose.kind) == (phase, kind))

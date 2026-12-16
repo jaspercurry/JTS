@@ -44,7 +44,7 @@ from jasper.web import correction_crossover_backend
 from jasper.web import correction_crossover_v2_evidence as v2evidence, correction_crossover_v2_volume as v2volume
 from jasper.web.correction_runtime import refusal_envelope
 from tests.active_speaker_fixtures import _active_topology, deny_reading, isolated_candidate_bank as isolated_candidate_bank
-from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
+from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES, mono_output_topology, standard_design_draft
 from tests.crossover_v2_fixtures import _RecordingCheckStore, with_rear_target
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_arm_walk import (
@@ -444,7 +444,7 @@ _NEAR_FIELD_POSES = json.dumps([{"azimuth_deg": 0, "elevation_deg": 0, "kind": "
 
 
 @pytest.mark.parametrize("program,flag,value", [("speaker", "--layout", "baseline_express"),
-                                                ("rear/pair", "--layout", "rear_behind"),
+                                                ("rear/pair", "--poses", FRONT_AND_BEHIND_POSES),
                                                 ("nearfield", "--poses", _NEAR_FIELD_POSES)])
 @pytest.mark.parametrize("repeats", [None, 1, 2])
 def test_run_repeats_replace_each_pose_count(preflight_ready, bank_trial, door, monkeypatch, capsys, program, flag,
@@ -488,7 +488,7 @@ def test_a_request_states_the_run_its_flags_state(preflight_ready, bank_trial, m
 
 
 @pytest.mark.parametrize("repeats", [None, 2])
-def test_rear_behind_plan_counts_each_candidate_at_both_poses(monkeypatch, capsys, repeats):
+def test_a_front_and_behind_plan_counts_each_candidate_at_both_poses(monkeypatch, capsys, repeats):
     preset_row, topology = _rear_pair("mono")
     candidates = [_candidate(preset=preset_row, rear_calibration=_rear_document(rear_muted=muted),
                              program_id=f"rear-{index}") for index, muted in enumerate((False, False, True))]
@@ -499,7 +499,7 @@ def test_rear_behind_plan_counts_each_candidate_at_both_poses(monkeypatch, capsy
             for t in active_driver_targets(topology))))
     names = ("base", *bank)
     assert len(names) == 4
-    argv = ["plan", "--program", "rear/express", "--layout", "rear_behind", "--candidates", ",".join(names), "--detail"]
+    argv = ["plan", "--program", "rear/express", "--poses", FRONT_AND_BEHIND_POSES, "--candidates", ",".join(names), "--detail"]
     if repeats is not None:
         argv += ["--repeats", str(repeats)]
     opener = _opener()
@@ -507,7 +507,7 @@ def test_rear_behind_plan_counts_each_candidate_at_both_poses(monkeypatch, capsy
     assert code == 0 and body["schema"] == ANSWER_SCHEMAS["plan --program"] and body["issues"] == []
     assert (body["subject"], body["parameters"]["repeats"]) == ({"candidate_ids": list(names)}, repeats or 1)
     assert not opener.requests
-    poses = run_preset("rear/express", "rear_behind").poses
+    poses = run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES).poses
     assert Counter((tuple(row["pose"]), row["candidate_id"]) for row in body["schedule"]) == {
         (pose.place, name): repeats or 1 for pose in poses for name in names}
     assert {row["regime"] for row in body["schedule"]} == {"summed"}
