@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.control import household_credential
+from jasper.multiroom import household_credential
 from jasper.net.mdns import DiscoveredService
 from jasper.platform.control_client import (
     PEER_DETAIL_MAX_CHARS,
@@ -27,7 +27,8 @@ from jasper.platform.control_client import (
     ControlResponse,
     ControlResponseTooLarge,
 )
-from jasper.web import _common, rooms_peers, rooms_setup
+from jasper.multiroom import peers as rooms_peers
+from jasper.web import _common, rooms_setup
 
 from ._log_events import event_field_maps
 from ._web_test_helpers import assert_canonical_page, make_real_handler

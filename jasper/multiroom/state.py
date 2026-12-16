@@ -714,7 +714,7 @@ def read_grouping_state(
 # GET /grouping wire contract — ONE home for the envelope shape.
 #
 # jasper-control's GET /grouping handler (the PRODUCER) and the /rooms
-# /unbond fan-out (the CONSUMER, jasper.web.rooms_peers.get_member_grouping)
+# /unbond fan-out (the CONSUMER, jasper.multiroom.peers.get_member_grouping)
 # are in different daemons and exchange JSON over HTTP. Both sides go through
 # the builder and paired parsers below, which share the response-key constants — so the
 # envelope shape is defined in exactly one place and the two daemons cannot

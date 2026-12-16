@@ -209,7 +209,7 @@ def _fresh_process_hold(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def control_server(monkeypatch, tmp_path):
     """A real jasper-control on a throwaway port. Yields (base_url, fake)."""
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
     import jasper.control.server as srv_mod
     from tests.active_speaker_fixtures import _full_range_stereo
 

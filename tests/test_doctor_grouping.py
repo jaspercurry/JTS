@@ -202,7 +202,7 @@ def test_check_grouping_snapcast_version_stdout_wins_over_stderr(monkeypatch):
 def test_check_grouping_household_credential_verdicts(
     monkeypatch, tmp_path, cfg_kwargs, secret_present, status, reason
 ):
-    import jasper.control.household_credential as hc
+    import jasper.multiroom.household_credential as hc
 
     secret = tmp_path / "household_secret"
     if secret_present:

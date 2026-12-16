@@ -513,7 +513,7 @@ def check_household_secret_readable() -> CheckResult:
 
     Complements ``grouping.check_grouping_household_credential``, which keys on
     ``is_paired()`` and therefore cannot distinguish absent from unreadable."""
-    from ...control import household_credential
+    from ...multiroom import household_credential
 
     label = "household secret readable"
     path = household_credential.SECRET_FILE
