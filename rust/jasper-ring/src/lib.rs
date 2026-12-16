@@ -206,8 +206,8 @@ pub struct RingMetrics {
 /// the life of its mapping, so this window decides only what a reader REPORTS
 /// and when a blocked writer gives up — never who may write a ring. The split
 /// matters because a heartbeat is stamped on PUBLISH: it correctly reports
-/// "nothing is flowing" the instant a renderer pauses, which is exactly what
-/// makes it wrong as an ownership test, since a paused renderer still owns its
+/// "nothing is flowing" the instant a writer pauses, which is exactly what
+/// makes it wrong as an ownership test, since a paused writer still owns its
 /// device. So `writer_alive:false` on an attached ring is an ordinary paused
 /// source, NOT an invitation to take the ring.
 ///
@@ -219,8 +219,8 @@ pub struct RingMetrics {
 /// **The window moved; it did not vanish.** A SIGKILLed writer's flock drops
 /// with its fd, but SIGKILL leaves `writer_pid` stamped and the heartbeat frozen
 /// at its last publish — so for up to this window the C secondary guard still
-/// refuses a fresh writer. A ring-writing renderer's `RestartSec` must therefore
-/// exceed it: librespot's 5 s clears it, and `jasper-camilla`'s 2 s sits on the
+/// refuses a fresh writer. A ring writer's `RestartSec` must therefore
+/// exceed it: snapclient's 3 s clears it, and `jasper-camilla`'s 2 s sits on the
 /// boundary for Ring B.
 pub const WRITER_LIVENESS_TIMEOUT_NS: u64 = 2_000_000_000;
 
