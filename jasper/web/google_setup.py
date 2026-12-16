@@ -43,11 +43,9 @@ from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 from ._common import (
     RESTART_CLAUSE,
-    access_log_line,
+    WizardHandler,
     begin_request,
     csrf_field_html,
-    dispatch_get,
-    dispatch_post,
     flash_error,
     form_guarded,
     send_html_response,
@@ -960,17 +958,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/default": form_guarded(functools.partial(_post_default, cfg)),
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info(
-                "%s - %s", self.address_string(), access_log_line(fmt, *args),
-            )
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

@@ -36,10 +36,9 @@ from jasper.local_sources.status import (
 from ..control.service_restart import bonded_follower_active
 from ._common import (
     JsonBodyError,
+    WizardHandler,
     begin_request,
     close_awaitable,
-    dispatch_get,
-    dispatch_post,
     first_match,
     prefix_route,
     read_json_object,
@@ -507,9 +506,21 @@ def _post_device_action(idle_hold: Any, action: str, handler: BaseHTTPRequestHan
 
 
 def _make_handler(*, idle_hold=systemd.no_hold) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
+    # The POST table stays local because device actions bind `idle_hold`.
+    _POST_ROUTES: RouteTable = {
+        "/power": _post_power,
+        "/discoverable": _post_discoverable,
+        "/scan": _post_scan,
+        "/pair": _post_pair,
+        "/connect": functools.partial(_post_device_action, idle_hold, "connect"),
+        "/disconnect": functools.partial(_post_device_action, idle_hold, "disconnect"),
+        "/forget": functools.partial(_post_device_action, idle_hold, "forget"),
+    }
+
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        get_resolve = _resolve_stream
 
         def _begin_sse(self) -> None:
             self.send_response(200)
@@ -529,12 +540,6 @@ def _make_handler(*, idle_hold=systemd.no_hold) -> type[BaseHTTPRequestHandler]:
                 return True
             except (BrokenPipeError, ConnectionResetError):
                 return False
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES, resolve=_resolve_stream)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="header")
 
         def _stream_devices(self) -> None:
             self._begin_sse()
@@ -575,17 +580,6 @@ def _make_handler(*, idle_hold=systemd.no_hold) -> type[BaseHTTPRequestHandler]:
             for event in _consume_device_mutation(mutation_id):
                 if not self._sse_write(event):
                     return
-
-    # The POST table stays local because device actions bind `idle_hold`.
-    _POST_ROUTES: RouteTable = {
-        "/power": _post_power,
-        "/discoverable": _post_discoverable,
-        "/scan": _post_scan,
-        "/pair": _post_pair,
-        "/connect": functools.partial(_post_device_action, idle_hold, "connect"),
-        "/disconnect": functools.partial(_post_device_action, idle_hold, "disconnect"),
-        "/forget": functools.partial(_post_device_action, idle_hold, "forget"),
-    }
 
     return Handler
 

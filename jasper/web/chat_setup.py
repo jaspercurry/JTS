@@ -15,11 +15,9 @@ from typing import Any
 from ..platform import systemd
 from jasper.voice.conversation_history import ConversationStore, read_settings, write_settings
 from ._common import (
+    WizardHandler,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     json_body,
-    read_json_body,
     send_html_response,
     send_json_response,
 )
@@ -56,27 +54,6 @@ def _parse_limit(query: dict[str, list[str]]) -> int | None:
     except ValueError:
         return None
     return max(0, min(value, MAX_LIMIT))
-
-
-class _Handler(BaseHTTPRequestHandler):
-    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-        logger.info("%s - %s", self.address_string(), fmt % args)
-
-    def _read_json(self) -> dict[str, Any] | None:
-        """Parse the request body, answering 400 and returning None on a
-        malformed one so `json_body` never dispatches it to a route."""
-        parsed, err = read_json_body(self, max_bytes=MAX_JSON_BYTES)
-        if err is not None:
-            send_json_response(self, {"error": err}, status=HTTPStatus.BAD_REQUEST)
-            return None
-        return parsed
-
-    # nginx strips the /assistant/chat/ prefix so we see "/" and "/data.json".
-    def do_GET(self) -> None:  # noqa: N802
-        dispatch_get(self, _GET_ROUTES)
-
-    def do_POST(self) -> None:  # noqa: N802
-        dispatch_post(self, _POST_ROUTES, guard="header")
 
 
 def _get_index(handler: _Handler) -> None:
@@ -202,6 +179,13 @@ def _post_clear(handler: _Handler) -> None:
 # unknown path 404s before the read/CSRF guard runs.
 _GET_ROUTES = {"/": _get_index, "/data.json": _get_data}
 _POST_ROUTES = {"/capture": _post_capture, "/clear": _post_clear}
+
+
+# nginx strips the /assistant/chat/ prefix so we see "/" and "/data.json".
+class _Handler(WizardHandler):
+    get_routes = _GET_ROUTES
+    post_routes = _POST_ROUTES
+    max_json_bytes = MAX_JSON_BYTES
 
 
 def _make_handler() -> type[BaseHTTPRequestHandler]:
