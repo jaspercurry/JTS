@@ -45,8 +45,8 @@ Not chosen:
 
 ## Consequences
 
-- A plan or a run that names the layout `rear_behind` is refused as an unknown layout, like every
-  other unknown name.
+- A plan or a run that names the layout `rear_behind` is refused with
+  `measurement_layout_not_offered`, like every other layout a preset does not offer.
 - A round banked with the layout `rear_behind` reads as before. No reader looks a banked round's
   layout up in the registry: the manifest and each take carry their own poses, the packet keeps the
   name as text, and the rear score still reads the take behind the cabinet.
