@@ -19,11 +19,9 @@ import functools
 import html
 import json
 import logging
-import os
 import re
 import urllib.parse
 import urllib.request
-from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -31,7 +29,7 @@ from jasper.control.service_restart import restart_voice_daemon
 from ..platform import systemd
 from jasper.platform.account_registry import ACCOUNT_NAME_PATTERN, valid_account_name
 from jasper.platform.atomic_io import write_env_file
-from jasper.platform.env_file import read_env_file
+from jasper.platform.env_file import delete_env_file, read_env_file
 from jasper.platform.env_load import GOOGLE_CREDENTIALS_ENV_PATH as CREDS_FILE
 from jasper.tools.google_creds import (
     GOOGLE_SCOPES,
@@ -101,13 +99,6 @@ def _write_creds_file(client_id: str, client_secret: str, *, path: str) -> None:
         "GOOGLE_CLIENT_ID": client_id,
         "GOOGLE_CLIENT_SECRET": client_secret,
     }, mode=SECRET_ENV_MODE, owner="JTS /assistant/google wizard")
-
-
-def _delete_creds_file(path: str) -> None:
-    # Not `env_file.delete_env_file`: that one warns and continues, and the
-    # reset handler must not report a cleared secret that is still on disk.
-    with suppress(FileNotFoundError):
-        os.unlink(path)
 
 
 # ----------------------------------------------------------------------
@@ -822,7 +813,7 @@ def _post_reset_credentials(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
 ) -> None:
     try:
-        _delete_creds_file(cfg["creds_path"])
+        delete_env_file(cfg["creds_path"])
     except OSError as e:
         logger.exception("could not delete credentials file")
         flash_error(handler, "Could not clear credentials", e)
@@ -884,9 +875,12 @@ def _post_remove(
     if removed is None:
         send_see_other(handler, "./", flash="Account not found")
         return
+    try:
+        delete_env_file(removed.token_path)
+    except OSError as e:
+        flash_error(handler, f"Could not remove {name}", e)
+        return
     registry.save()
-    with suppress(OSError):
-        os.unlink(removed.token_path)
     clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
     log_event(logger, "google.unlink", client=handler.address_string())
     send_see_other(handler, "./", flash=f"Removed {name}.{clause}")

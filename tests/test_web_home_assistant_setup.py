@@ -8,6 +8,7 @@ from __future__ import annotations
 from jasper.control.service_restart import RestartResult
 
 import http
+import os
 import json
 import shutil
 import subprocess
@@ -399,6 +400,36 @@ def test_post_disconnect_clears_and_restarts(monkeypatch):
 
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
     assert restarted["n"] == 1
+
+
+def test_disconnect_whose_delete_fails_flashes_a_failure(tmp_path, monkeypatch):
+    token = "d" * 64
+    restarts: list[None] = []
+    monkeypatch.setattr(
+        ha, "restart_voice_daemon",
+        lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
+    )
+    flash_error = Mock(wraps=ha.flash_error)
+    monkeypatch.setattr(ha, "flash_error", flash_error)
+    path = tmp_path / "home_assistant.env"
+    path.write_text("JASPER_HA_URL=http://ha.test:8123\n")
+
+    def unlink_fails(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "unlink", unlink_fails)
+    h, _ = make_real_handler(
+        ha._make_handler({"state_path": str(path)}), "/disconnect",
+        body=b"csrf_token=" + token.encode(),
+        headers={"Cookie": "jts_csrf=" + token},
+    )
+    h.do_POST()
+
+    flash_error.assert_called_once()
+    assert h.status == int(http.HTTPStatus.SEE_OTHER)
+    assert h.header_values("Location") == ["./"]
+    assert restarts == []
+    assert path.exists()
 
 
 def test_no_route_returns_the_stored_token(monkeypatch):
