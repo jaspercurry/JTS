@@ -36,7 +36,9 @@ from jasper.output.topology_store import save_output_topology
 from jasper.cli import tune, tune_run
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.platform import control_client
-from tests.active_speaker_fixtures import REAR_RECIPE_GEOMETRY, mono_output_topology, standard_design_draft
+from tests.active_speaker_fixtures import (
+    FRONT_AND_BEHIND_POSES, REAR_RECIPE_GEOMETRY, mono_output_topology, standard_design_draft,
+)
 from tests._log_events import event_field_maps
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_active_speaker_program_admission import _profile_and_targets
@@ -176,18 +178,19 @@ def test_the_dry_run_publishes_each_drivers_cap_and_its_source(monkeypatch):
     (layout, name, preset, poses)
     for layout in ("full_range_passive", "active_2_way", "active_3_way", "cardioid")
     for name, preset, poses in (
-        ("rear", "rear/express", "rear_express"), ("rear", "rear/express", "rear_wide"),
-        ("rear", "rear/express", "rear_behind"), ("rear", "rear/pair", "rear_express"),
-        ("rear", "rear/pair", "rear_behind"), ("front_rear", "front_rear/express", "tournament_express"),
-        ("branches", "branches/express", "tournament_express"))
-] + [("active_2_way", name, preset, poses) for name, preset, poses in (
+        ("rear", "rear/express", {"layout": "rear_express"}), ("rear", "rear/express", {"layout": "rear_wide"}),
+        ("rear", "rear/express", {"poses": FRONT_AND_BEHIND_POSES}), ("rear", "rear/pair", {"layout": "rear_express"}),
+        ("rear", "rear/pair", {"poses": FRONT_AND_BEHIND_POSES}),
+        ("front_rear", "front_rear/express", {"layout": "tournament_express"}),
+        ("branches", "branches/express", {"layout": "tournament_express"}))
+] + [("active_2_way", name, preset, {"layout": poses}) for name, preset, poses in (
     ("speaker", "speaker/mark", "speaker_mark"), ("room", "room/seat", "room_quick"))])
 def test_preflight_requires_declared_capture_targets(monkeypatch, tuning_profile, layout, name, preset, poses):
     topology = _rear_pair("mono")[1] if layout == "cardioid" else mono_output_topology(mode=layout)
     context = _live_context(monkeypatch, topology)
     role_targets, roles = context.role_targets, context.roles_bands
     candidate = _room_candidate(tuning_profile)
-    selected = run_preset(preset, poses)
+    selected = run_preset(preset, **poses)
     plan = request_for_preset(selected, mover=selected.mover or "human",
                                candidates=(candidate.fingerprint,) if name in {"rear", "front_rear", "branches"} else ())
     monkeypatch.setattr(preflight_live, "named_base", lambda name, **_: SimpleNamespace(candidate=candidate, fingerprint=name))

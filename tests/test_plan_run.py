@@ -68,6 +68,7 @@ from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S
 from jasper.camilla.volume_owner import ClaimKind, volume_owner
 from jasper.platform.json_fields import CodedFieldError
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
+from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 from tests.crossover_v2_fixtures import (
     FakeSeams as FlowSeams, _conductor, _loc, _measure_analysis, _phase_program, _verify_analysis, _roles,
 )
@@ -1110,11 +1111,11 @@ def test_a_near_field_round_shows_drivers_of_one_size_that_play_apart(caplog):
 
 
 def test_a_close_driverless_spot_turns_itself_down_once():
-    """rear_behind's spot 0.1 m behind the cabinet reads louder than the mark. It
+    """A spot 0.1 m behind the cabinet reads louder than the mark. It
     plays one probe of its own summed sweep, and its take is turned down to 80 dB;
     the mark before it probes and levels its own set (ADR-0403, ADR-0423)."""
     result, fakes, selected, gate = _run_levelled(
-        ac.request_for_preset(run_preset("rear/express", "rear_behind")), (75.0, 79.0, 92.0, 80.0))
+        ac.request_for_preset(run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES)), (75.0, 79.0, 92.0, 80.0))
 
     assert result.status == "complete"
     assert fakes.play.stimulus_dbfs == [None, -38.0, None, -55.0]
@@ -1385,7 +1386,7 @@ def test_a_branch_set_whose_first_take_never_lands_carries_both_branches_level()
 def test_a_close_set_that_finds_no_level_plays_no_more_takes():
     """The behind spot's probe never reads over the room, so its set found no
     level. The rest of the set does not play (ADR-0361 §3, ADR-0403 §3)."""
-    request = ac.request_for_preset(_repeated(run_preset("rear/express", "rear_behind")))
+    request = ac.request_for_preset(_repeated(run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES)))
 
     result, fakes, _, _ = _run_levelled(request, (75.0, 79.0, 79.0) + (70.0,) * 8,
                                         verdicts=lambda take: _UNHEARD if take >= 4 else None)
@@ -1436,7 +1437,7 @@ def test_a_redo_as_a_set_finds_no_level_plays_the_rest_at_the_level_it_then_land
     """The behind spot's probe is never heard, and the operator presses Redo just
     as that take is left unmeasured. The redone take lands, and the rest of the
     set plays at its level, not skipped as level_unsolved (ADR-0403 §3)."""
-    request = ac.request_for_preset(_repeated(run_preset("rear/express", "rear_behind")))
+    request = ac.request_for_preset(_repeated(run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES)))
 
     result, fakes, _, _ = _run_levelled(request, (75.0, 79.0, 79.0) + (70.0,) * 4 + (92.0, 80.0, 80.0),
                                         verdicts=lambda take: _UNHEARD if 4 <= take <= 7 else None,
@@ -1450,7 +1451,7 @@ def test_a_close_set_whose_first_take_never_lands_plays_on_at_its_last_solved_le
     """A close set's first take that reads loud at every level is left unmeasured
     once its retakes are spent. The rest of its set plays at the last level solved
     for it, never at the take's ceiling (ADR-0403)."""
-    request = ac.request_for_preset(_repeated(run_preset("rear/express", "rear_behind")))
+    request = ac.request_for_preset(_repeated(run_preset("rear/express", poses=FRONT_AND_BEHIND_POSES)))
 
     result, fakes, _, _ = _run_levelled(request, (75.0, 79.0, 79.0, 92.0) + (86.0,) * 3 + (80.0,))
 
