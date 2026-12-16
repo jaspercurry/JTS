@@ -18,7 +18,6 @@ WEATHER_ENV_OWNER = "JTS /assistant/weather wizard"
 WEATHER_LAT_ENV = "JASPER_WEATHER_LAT"
 WEATHER_LON_ENV = "JASPER_WEATHER_LON"
 WEATHER_DISPLAY_NAME_ENV = "JASPER_WEATHER_DISPLAY_NAME"
-WEATHER_DEFAULT_LOCATION_ENV = "JASPER_DEFAULT_LOCATION"
 WEATHER_UNITS_ENV = "JASPER_WEATHER_UNITS"
 
 
@@ -82,12 +81,10 @@ def weather_env_for_location(
     units: str | None = None,
 ) -> dict[str, str]:
     """Weather env entries for a saved coordinate location."""
-    display = loc.display_name or f"{loc.lat:.3f}, {loc.lon:.3f}"
     out = {
         WEATHER_LAT_ENV: f"{loc.lat:.3f}",
         WEATHER_LON_ENV: f"{loc.lon:.3f}",
-        WEATHER_DISPLAY_NAME_ENV: display,
-        WEATHER_DEFAULT_LOCATION_ENV: display,
+        WEATHER_DISPLAY_NAME_ENV: loc.display_name or f"{loc.lat:.3f}, {loc.lon:.3f}",
     }
     if units:
         out[WEATHER_UNITS_ENV] = units

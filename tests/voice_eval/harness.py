@@ -136,7 +136,6 @@ def _build_test_registry(
         test_state["volume_coordinator"] = volume_coordinator
 
     weather = WeatherClient(
-        cfg.weather_default_location,
         cfg.weather_units,
         default_lat=cfg.weather_default_lat,
         default_lon=cfg.weather_default_lon,
