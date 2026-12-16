@@ -27,17 +27,16 @@ from typing import Any, Mapping
 from dbus_next.errors import DBusError  # type: ignore
 
 from ..platform import systemd
-from jasper.local_sources.bluetooth_availability import (
-    BLUETOOTH_CONTROL_PLANE_UNIT,
-    BluetoothAvailability,
-    bluetooth_unavailable_reason,
-    probe_bluetooth_availability,
+from jasper.local_sources.bluetooth_availability import BLUETOOTH_CONTROL_PLANE_UNIT
+from jasper.local_sources.status import (
+    bluetooth_state,
+    bonded_follower_park_reason,
+    enable_blocker,
 )
 from ..control.service_restart import bonded_follower_active
 from ._common import (
     JsonBodyError,
     begin_request,
-    bonded_follower_park_reason,
     close_awaitable,
     dispatch_get,
     dispatch_post,
@@ -60,7 +59,7 @@ from ..bluetooth.models import BluetoothActionResult
 from jasper.platform.log_event import log_event
 from ..local_sources.registry import local_source_lifecycle
 from jasper.local_sources.music_sources import Source
-from jasper.platform.service_units import read_unit_states, unit_active, unit_loaded
+from jasper.platform.service_units import read_unit_states, unit_active
 from jasper.local_sources.source_intent import (
     request_source_intent,
     source_intent_enabled,
@@ -116,71 +115,6 @@ def _normalize_mutation_id(value: object, *, url_encoded: bool = False) -> str |
     return candidate if _MUTATION_ID_RE.fullmatch(candidate) else None
 
 
-def _installed_unit_reader(
-    records: Mapping[str, dict[str, Any]] | None,
-) -> Callable[[str], bool]:
-    """``probe_bluetooth_availability``'s "is it installed" reader over ONE
-    ``read_unit_states`` batch. A failed batch (``None``) reads every unit as
-    not installed — the same fail-soft rule as an empty one."""
-    records_map = records or {}
-    return lambda unit: unit_loaded(records_map.get(unit))
-
-
-def _effective_bluetooth_state(
-    *,
-    desired: bool,
-    powered: bool | None,
-    parked: bool = False,
-    availability: BluetoothAvailability | None = None,
-    records: Mapping[str, dict[str, Any]] | None = None,
-) -> tuple[str, str]:
-    """Compare desired intent with radio and source-resource truth.
-
-    ``records`` is one ``read_unit_states`` batch over ``_STATE_UNITS``
-    (shared with ``availability``'s own probe when the caller supplies
-    neither); None (systemctl unavailable) reads every unit as not active,
-    same fail-soft rule as an empty batch.
-    """
-    if parked:
-        return "parked", ""
-    records_map = records or {}
-    active = {
-        unit: unit_active(records_map.get(unit))
-        for unit in _BLUETOOTH_LIFECYCLE.runtime_units
-    }
-    reasons: list[str] = []
-    hardware = availability or probe_bluetooth_availability(
-        _installed_unit_reader(records_map)
-    )
-    if hardware.error:
-        reasons.append(f"Bluetooth availability probe is incomplete: {hardware.error}")
-    any_soft_blocked = hardware.any_soft_blocked
-    fully_soft_blocked = hardware.all_soft_blocked
-    if desired:
-        if any_soft_blocked is True:
-            reasons.append("the radio is RF-killed")
-        if powered is False:
-            reasons.append("BlueZ reports the adapter powered off")
-        elif powered is None:
-            reasons.append("BlueZ adapter state is unavailable")
-        inactive = [unit for unit, running in active.items() if not running]
-        if inactive:
-            reasons.append(f"required services are inactive: {', '.join(inactive)}")
-        effective = "on" if not reasons else "degraded"
-    else:
-        still_active = [unit for unit, running in active.items() if running]
-        if still_active:
-            reasons.append(f"services are still active: {', '.join(still_active)}")
-        if powered is True:
-            reasons.append("BlueZ still reports the adapter powered on")
-        elif powered is None:
-            reasons.append("BlueZ adapter state is unavailable")
-        if fully_soft_blocked is False:
-            reasons.append("the radio is not RF-killed")
-        effective = "off" if not reasons else "degraded"
-    return effective, "; ".join(reasons)
-
-
 def _annotate_pairing_readiness(
     payload: dict[str, Any],
     records: Mapping[str, dict[str, Any]] | None,
@@ -227,68 +161,37 @@ def _bluetooth_state_snapshot() -> tuple[dict[str, Any], int]:
         }, HTTPStatus.BAD_GATEWAY)
 
     park_reason = bonded_follower_park_reason()
-    parked = bool(park_reason)
     records = read_unit_states(_STATE_UNITS, timeout=STATE_PROBE_TIMEOUT_SEC)
-    availability = probe_bluetooth_availability(_installed_unit_reader(records))
     try:
-        raw = engine_loop.dispatch().run(
+        state = dict(engine_loop.dispatch().run(
             adapter_state(),
             timeout_sec=STATE_PROBE_TIMEOUT_SEC,
-        )
+        ))
+        powered: bool | None = bool(state.get("powered", False))
     except (DBusError, OSError, RuntimeError, asyncio.TimeoutError) as exc:
-        effective, degraded_reason = _effective_bluetooth_state(
-            desired=desired,
-            powered=None,
-            parked=parked,
-            availability=availability,
-            records=records,
-        )
-        if not availability.available and not parked:
-            effective = "unavailable"
-        payload: dict[str, Any] = {
-            "error": str(exc),
-            "powered": None,
-            "desired": desired,
-            "effective": effective,
-            "available": availability.available,
-            "parked": parked,
-            "discoverable": False,
-            "discovering": False,
-        }
-        if degraded_reason:
-            payload["degradedReason"] = degraded_reason
-        if not availability.available:
-            payload["unavailableReason"] = bluetooth_unavailable_reason(availability)
-        if parked:
-            payload["parkReason"] = park_reason
-        return payload, HTTPStatus.OK
-
-    state = dict(raw)
-    powered = bool(state.get("powered", False))
-    state["desired"] = desired
-    state["available"] = availability.available
-    state["parked"] = parked
-    effective, degraded_reason = _effective_bluetooth_state(
-        desired=desired,
-        powered=powered,
-        parked=parked,
-        availability=availability,
-        records=records,
+        state = {"error": str(exc), "discoverable": False, "discovering": False}
+        powered = None
+    verdict, reasons = bluetooth_state(
+        desired=desired, powered=powered, records=records, parked=bool(park_reason),
     )
-    if not availability.available and not parked:
-        effective = "unavailable"
-    if not availability.available:
-        state["unavailableReason"] = bluetooth_unavailable_reason(availability)
-    state["effective"] = effective
-    if degraded_reason:
-        state["degradedReason"] = degraded_reason
-    else:
-        state.pop("degradedReason", None)
-    if parked:
-        state["parkReason"] = park_reason
-    else:
-        state.pop("parkReason", None)
-    _annotate_pairing_readiness(state, records)
+    state.update(
+        powered=powered,
+        desired=desired,
+        effective=verdict["effective"],
+        available=verdict["available"],
+        parked=bool(park_reason),
+    )
+    for key, value in (
+        ("degradedReason", "; ".join(reasons)),
+        ("unavailableReason", verdict.get("unavailableReason", "")),
+        ("parkReason", park_reason),
+    ):
+        if value:
+            state[key] = value
+        else:
+            state.pop(key, None)
+    if "error" not in state:
+        _annotate_pairing_readiness(state, records)
     return state, HTTPStatus.OK
 
 
@@ -488,15 +391,11 @@ def _prepare_action(handler: BaseHTTPRequestHandler, path: str) -> dict[str, Any
             )
             return None
     if (path == "/power" and body.get("on") is True) or activates_radio:
-        availability = probe_bluetooth_availability(
-            _installed_unit_reader(
-                read_unit_states(_STATE_UNITS, timeout=STATE_PROBE_TIMEOUT_SEC)
-            )
-        )
-        if not availability.available:
+        blocker = enable_blocker(Source.BLUETOOTH)
+        if blocker:
             send_json_response(
                 handler,
-                {"error": bluetooth_unavailable_reason(availability)},
+                {"error": blocker},
                 status=HTTPStatus.CONFLICT,
             )
             return None

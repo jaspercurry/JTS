@@ -32,6 +32,7 @@ from jasper.output.classify import current_usb_data_role
 from jasper.platform.service_units import read_unit_states, unit_active, unit_activating, unit_loaded
 from jasper.local_sources.source_intent import read_source_intents
 from jasper.output.usbgadget import uac2_card_present
+from ..grouping.config import LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER
 from .markers import local_sources_allowed
 from .registry import local_source_lifecycle
 
@@ -223,8 +224,9 @@ def _systemd_source_state(
     )
 
 
-async def _bt_state() -> tuple[bool, bool]:
-    """Return (powered, has_paired_hid) from the BlueZ control plane.
+async def _bt_state() -> tuple[bool | None, bool]:
+    """Return (powered, has_paired_hid) from the BlueZ control plane;
+    powered is None when BlueZ cannot be read.
 
     Hardware availability is probed independently so an intentionally RF-killed
     adapter remains available to turn back on. ``has_paired_hid`` is true when
@@ -249,10 +251,10 @@ async def _bt_state() -> tuple[bool, bool]:
             logger.debug("has_paired_hid probe failed: %s", e)
         return powered, hid
     except Exception as e:  # noqa: BLE001
-        # A stopped/wedged control plane is effective-off, not proof that the
+        # A stopped/wedged control plane is unknown, not proof that the
         # hardware is absent. The independent sysfs/unit probe owns available.
         logger.debug("bluetooth state probe failed: %s", e)
-        return False, False
+        return None, False
 
 
 def _bluetooth_units() -> tuple[str, ...]:
@@ -267,6 +269,82 @@ def _bluetooth_availability(
     """Adapter and activation-unit availability over one ``read_unit_states``
     batch that covers ``_bluetooth_units()``."""
     return probe_bluetooth_availability(lambda unit: unit_loaded(records.get(unit)))
+
+
+def bonded_follower_park_reason() -> str:
+    """Bounded presentation reason local sources (and Bluetooth) are parked,
+    or "" when not parked.
+
+    One of two values: ``"bonded_follower"`` (this speaker is an active
+    bonded follower) or ``"role_transition_in_progress"`` (any other
+    reconciler-reported reason, collapsed so no client sees the reconciler's
+    internal `blocked_reason` vocabulary).
+    """
+    allowed, reason = local_sources_allowed()
+    if allowed:
+        return ""
+    if reason == LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER:
+        return reason
+    return "role_transition_in_progress"
+
+
+def bluetooth_state(
+    *,
+    desired: bool,
+    powered: bool | None,
+    records: Mapping[str, dict[str, Any]] | None,
+    parked: bool,
+) -> tuple[dict[str, bool | str], tuple[str, ...]]:
+    """The one Bluetooth verdict: the ``/sources/`` state row and every
+    reason it is degraded.
+
+    ``powered`` is None when BlueZ cannot be read; ``records`` is one
+    ``read_unit_states`` batch over ``_bluetooth_units()`` (None when
+    systemctl was unreachable). Every desired-vs-observed mismatch is a
+    reason, so observed equals desired exactly when there is none.
+    """
+    records_map = records or {}
+    availability = _bluetooth_availability(records_map)
+    available, unavailable_reason = _source_availability(
+        Source.BLUETOOTH, records=records, bluetooth=availability,
+    )
+    active = {
+        unit: unit_active(records_map.get(unit)) for unit in BLUETOOTH_RUNTIME_UNITS
+    }
+    reasons: list[str] = []
+    if availability.error:
+        reasons.append(f"RF-kill state is unreadable: {availability.error}")
+    if desired:
+        if availability.any_soft_blocked is True:
+            reasons.append("the Bluetooth radio is RF-killed")
+        if powered is not True:
+            reasons.append(
+                "BlueZ reports the adapter powered off" if powered is False
+                else "BlueZ adapter state is unavailable"
+            )
+        inactive = [unit for unit, running in active.items() if not running]
+        if inactive:
+            reasons.append(f"required services are inactive: {', '.join(inactive)}")
+    else:
+        still_active = [unit for unit, running in active.items() if running]
+        if still_active:
+            reasons.append(f"services are still active: {', '.join(still_active)}")
+        if powered is not False:
+            reasons.append(
+                "BlueZ still reports the adapter powered on" if powered
+                else "BlueZ adapter state is unavailable"
+            )
+        if availability.all_soft_blocked is False:
+            reasons.append("the Bluetooth radio is not RF-killed")
+    state = _source_state(
+        desired=desired,
+        observed=desired,
+        available=available,
+        parked=parked,
+        unavailable_reason=unavailable_reason,
+        degraded_reason="; ".join(reasons),
+    )
+    return state, () if parked else tuple(reasons)
 
 
 def sources_parked() -> bool:
@@ -304,7 +382,7 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
             "Bluetooth state probe exceeded %.1fs",
             _BLUETOOTH_STATE_TIMEOUT_SEC,
         )
-        bt_powered, bt_has_hid = False, False
+        bt_powered, bt_has_hid = None, False
     parked = sources_parked()
     usbsink_available, usbsink_reason = _source_availability(
         Source.USBSINK, records=records,
@@ -370,40 +448,12 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
                 "USB Audio Input's direct fan-in capture lane is not healthy "
                 f"({usbsink_direct_sample.health or 'unknown'})."
             )
-    bt_availability = _bluetooth_availability(records_map)
-    bt_any_soft_blocked = bt_availability.any_soft_blocked
-    bt_all_soft_blocked = bt_availability.all_soft_blocked
-    bt_rfkill_error = bt_availability.error
-    bt_unit_active = {
-        unit: unit_active(records_map.get(unit)) for unit in BLUETOOTH_RUNTIME_UNITS
-    }
-    bt_runtime_active = all(bt_unit_active.values())
-    bt_available_for_role, bt_unavailable_reason = _source_availability(
-        Source.BLUETOOTH, records=records, bluetooth=bt_availability,
+    bt_state, _ = bluetooth_state(
+        desired=intents[Source.BLUETOOTH],
+        powered=bt_powered,
+        records=records,
+        parked=parked,
     )
-    bt_desired = intents[Source.BLUETOOTH]
-    bt_observed_on = (
-        bt_powered and bt_runtime_active and bt_any_soft_blocked is not True
-    )
-    bt_degraded: list[str] = []
-    if bt_rfkill_error:
-        bt_degraded.append(f"RF-kill state is unreadable: {bt_rfkill_error}")
-    if bt_desired:
-        if bt_any_soft_blocked is True:
-            bt_degraded.append("the Bluetooth radio is RF-killed")
-        if not bt_powered:
-            bt_degraded.append("BlueZ reports the adapter powered off")
-        inactive = [unit for unit in BLUETOOTH_RUNTIME_UNITS if not bt_unit_active[unit]]
-        if inactive:
-            bt_degraded.append(f"required services are inactive: {', '.join(inactive)}")
-    else:
-        active = [unit for unit, is_active in bt_unit_active.items() if is_active]
-        if active:
-            bt_degraded.append(f"services are still active: {', '.join(active)}")
-        if bt_powered:
-            bt_degraded.append("BlueZ still reports the adapter powered on")
-        if bt_all_soft_blocked is False:
-            bt_degraded.append("the Bluetooth radio is not RF-killed")
     return {
         # Sibling key, not a source: the JS iterates a fixed SOURCES list,
         # so this rides alongside safely. Bonded followers are parked by the
@@ -415,17 +465,7 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
             desired=intents[Source.AIRPLAY], parked=parked,
             records=records,
         ),
-        "bluetooth": {
-            **_source_state(
-                desired=bt_desired,
-                observed=bt_observed_on,
-                available=bt_available_for_role,
-                parked=parked,
-                unavailable_reason=bt_unavailable_reason,
-                degraded_reason="; ".join(bt_degraded),
-            ),
-            "hasPairedHid": bt_has_hid,
-        },
+        "bluetooth": {**bt_state, "hasPairedHid": bt_has_hid},
         "spotify_connect": _systemd_source_state(
             Source.SPOTIFY,
             desired=intents[Source.SPOTIFY], parked=parked,
@@ -455,4 +495,10 @@ def enable_blocker(source: Source) -> str:
     return "" if available else reason
 
 
-__all__ = ["read_source_status", "enable_blocker", "sources_parked"]
+__all__ = [
+    "bluetooth_state",
+    "bonded_follower_park_reason",
+    "enable_blocker",
+    "read_source_status",
+    "sources_parked",
+]
