@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared wizard CLI contracts through each caller's ``main()``."""
+"""The wizard CLI contracts through jasper-correction-web's ``main()``."""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler
@@ -12,38 +12,12 @@ from typing import Any
 import pytest
 
 from jasper.platform import systemd as _systemd
-from jasper.web import (
-    bluetooth_setup,
-    chat_setup,
-    correction_setup,
-    system_setup,
-)
+from jasper.web import correction_setup
 
-# module, console-script prog, ExecStart default port, and the idle threshold
-# the wizard asks the runner for.
-WIZARDS = [
-    (
-        bluetooth_setup, "jasper-bluetooth-web", 8769,
-        _systemd.DEFAULT_IDLE_SHUTDOWN_SEC,
-    ),
-    (
-        chat_setup, "jasper-chat-web", 8787,
-        chat_setup.IDLE_SHUTDOWN_SEC,
-    ),
-    (
-        correction_setup, "jasper-correction-web", 8770,
-        _systemd.DEFAULT_IDLE_SHUTDOWN_SEC,
-    ),
-    (
-        system_setup, "jasper-system-web", 8772,
-        system_setup.IDLE_SHUTDOWN_SEC,
-    ),
-]
+# module, console-script prog, ExecStart default port.
+WIZARDS = [(correction_setup, "jasper-correction-web", 8770)]
 
-_COLUMNS = "module, prog, default_port, idle_sec"
-
-# The two whose routes start work they do not await, so they need the hold.
-_HOLDERS = [row for row in WIZARDS if row[0] in (bluetooth_setup, correction_setup)]
+_COLUMNS = "module, prog, default_port"
 
 
 class _RecordingTracker:
@@ -67,11 +41,6 @@ class _RecordingTracker:
         self.stopped = True
 
 
-class _FakeDispatcher:
-    def start(self) -> None:
-        pass
-
-
 @pytest.fixture(name="wizard_harness")
 def wizard_harness_fixture(monkeypatch):
     record: dict[str, Any] = {"events": []}
@@ -91,9 +60,7 @@ def wizard_harness_fixture(monkeypatch):
         lambda: record["events"].append("stopping"),
     )
 
-    # Pre-start hooks reach real hardware/state: the dispatcher opens a D-Bus
-    # loop thread, startup recovery talks to CamillaDSP.
-    monkeypatch.setattr(bluetooth_setup, "_AsyncDispatcher", _FakeDispatcher)
+    # Startup recovery talks to CamillaDSP.
     monkeypatch.setattr(
         correction_setup, "_recover_crossover_state", lambda: None
     )
@@ -130,7 +97,7 @@ def wizard_harness_fixture(monkeypatch):
 
 @pytest.mark.parametrize(_COLUMNS, WIZARDS)
 def test_main_binds_the_execstart_defaults(
-    wizard_harness, module, prog, default_port, idle_sec
+    wizard_harness, module, prog, default_port
 ):
     record = wizard_harness(module, [])
     assert module.main([]) == 0
@@ -141,7 +108,7 @@ def test_main_binds_the_execstart_defaults(
 
 @pytest.mark.parametrize(_COLUMNS, WIZARDS)
 def test_main_serves_the_inherited_listener_not_a_fresh_bind(
-    wizard_harness, module, prog, default_port, idle_sec
+    wizard_harness, module, prog, default_port
 ):
     inherited = object()
     record = wizard_harness(module, [inherited])
@@ -150,19 +117,17 @@ def test_main_serves_the_inherited_listener_not_a_fresh_bind(
 
 
 @pytest.mark.parametrize(_COLUMNS, WIZARDS)
-def test_main_builds_the_tracker_this_wizard_asked_for(
-    wizard_harness, module, prog, default_port, idle_sec
+def test_main_starts_the_idle_tracker(
+    wizard_harness, module, prog, default_port
 ):
     record = wizard_harness(module, [])
     assert module.main([]) == 0
-    tracker = record["tracker"]
-    assert tracker.idle_threshold_sec == idle_sec
-    assert tracker.started
+    assert record["tracker"].started
 
 
-@pytest.mark.parametrize(_COLUMNS, _HOLDERS)
+@pytest.mark.parametrize(_COLUMNS, WIZARDS)
 def test_a_wizard_with_background_work_gets_the_trackers_hold(
-    wizard_harness, module, prog, default_port, idle_sec
+    wizard_harness, module, prog, default_port
 ):
     record = wizard_harness(module, [])
     assert module.main([]) == 0
@@ -172,7 +137,7 @@ def test_a_wizard_with_background_work_gets_the_trackers_hold(
 @pytest.mark.parametrize(_COLUMNS, WIZARDS)
 @pytest.mark.parametrize("serve_error", [None, KeyboardInterrupt(), RuntimeError()])
 def test_main_releases_listener_and_idle_tracker_on_exit(
-    wizard_harness, module, prog, default_port, idle_sec, serve_error
+    wizard_harness, module, prog, default_port, serve_error
 ):
     record = wizard_harness(module, [], serve_error=serve_error)
     if isinstance(serve_error, RuntimeError):
@@ -187,7 +152,7 @@ def test_main_releases_listener_and_idle_tracker_on_exit(
 
 @pytest.mark.parametrize(_COLUMNS, WIZARDS)
 def test_usage_errors_name_the_console_script(
-    capsys, wizard_harness, module, prog, default_port, idle_sec
+    capsys, wizard_harness, module, prog, default_port
 ):
     with pytest.raises(SystemExit) as exc:
         module.main(["--no-such-flag"])

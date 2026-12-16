@@ -141,9 +141,8 @@ create_jasper_service_users() {
         usermod -aG systemd-journal jasper-control 2>/dev/null || true
     fi
     # jasper-web (the wizard HTTP servers) drops to non-root too.
-    # One account serves every nginx-fronted wizard unit — jasper-web,
-    # jasper-chat-web, jasper-correction-web, jasper-bluetooth-web,
-    # jasper-system-web — because they share state files, the jasper-secrets
+    # One account serves both nginx-fronted wizard units — jasper-web and
+    # jasper-correction-web — because they share state files, the jasper-secrets
     # compartment for the tuning LLM key, and the restart broker's client list.
     # The /wifi/ page drives NetworkManager: its privileged restarts/reboots are
     # NOT needed, but its NM writes are granted by polkit

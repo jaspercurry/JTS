@@ -11,19 +11,17 @@ renders the page shell and proxies the JSON. Polling is client-side (fetch
 Wake detection and AEC controls live on /assistant/wake/; voice spend status
 and cap settings on /assistant/voice/. /system/ carries no AEC controls.
 
-Socket-activated like the other wizards, with a longer idle window (30 min)
-since the dashboard may be left open in a tab for monitoring.
+Hosted by jasper-web (`jasper/web/__main__.py`); its idle exit and cold
+start apply.
 """
 from __future__ import annotations
 
 import logging
-import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from ..platform import systemd
-from . import _wizard_cli
 from ._common import (
     DEFAULT_CONTROL_BASE,
     begin_request,
@@ -38,13 +36,6 @@ from ._common import (
 from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
-
-
-# Longer than the other wizards' 10-min default. The dashboard is a
-# monitoring surface; some users will leave it open in a tab. 30 min
-# strikes a balance between not respawning constantly + not lingering
-# resident forever.
-IDLE_SHUTDOWN_SEC = 1800.0
 
 
 def _render_page(csrf_token: str = "", *, view: str = "system") -> bytes:
@@ -146,29 +137,3 @@ def make_server(target, *, control_base: str = DEFAULT_CONTROL_BASE) -> Threadin
     """Build the dashboard server. `target` is a socket / (host, port)
     tuple / int port per systemd.make_http_server's contract."""
     return systemd.make_http_server(target, _make_handler(control_base))
-
-
-def main(argv: list[str] | None = None) -> int:
-    return _wizard_cli.run_wizard_cli(
-        "jasper-system-web",
-        "Status dashboard at /system/ and /system/audio/ for JTS",
-        8772,
-        argv,
-        make_server=make_server,
-        extra=lambda parser: parser.add_argument(
-            "--control-base",
-            default=os.environ.get(
-                "JASPER_CONTROL_BASE", DEFAULT_CONTROL_BASE,
-            ),
-            help="jasper-control HTTP base URL (default 127.0.0.1:8780)",
-        ),
-        start=lambda args, _tracker: {"control_base": args.control_base},
-        detail=lambda args: (
-            f"control={args.control_base}, idle={int(IDLE_SHUTDOWN_SEC)}s"
-        ),
-        idle_threshold_sec=IDLE_SHUTDOWN_SEC,
-    )
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

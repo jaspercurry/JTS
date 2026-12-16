@@ -1092,7 +1092,7 @@ echo \"streambox probes failed: control=\$control root=\$root system=\$system so
         echo " answering at http://${HOSTNAME_FOR_INSTALL}/."             >&2
         echo " Diagnose on the Pi:"                                       >&2
         echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe"        >&2
-        echo "   systemctl status nginx jasper-control jasper-web.socket jasper-system-web.socket" >&2
+        echo "   systemctl status nginx jasper-control jasper-web.socket" >&2
         echo "   journalctl -u jasper-control -n 120 --no-pager"          >&2
         echo "─────────────────────────────────────────────────────────────" >&2
         exit 1

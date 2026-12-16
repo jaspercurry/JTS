@@ -2257,7 +2257,7 @@ def test_low_memory_build_parks_runtime_units_before_python_and_rust_builds():
     )
     assert "park_low_memory_build_units" in systemd_units
     assert "jasper-control.service" in systemd_units
-    assert "jasper-system-web.service" in systemd_units
+    assert "jasper-web.service" in systemd_units
     assert "jasper-fanin.service" in systemd_units
 
 
@@ -2656,7 +2656,7 @@ def test_aborted_install_restores_units_from_both_park_phases(tmp_path):
         "jasper-fanin.service",
         "jasper-camilla.service",
         "jasper-control.service",
-        "jasper-system-web.service",
+        "jasper-web.service",
     ]
     run = _run_park_cycle(
         tmp_path,
@@ -2804,10 +2804,10 @@ def test_unpark_skips_a_unit_this_install_turned_off(tmp_path, verb, state):
         tmp_path,
         active=[
             "librespot.service",
-            "jasper-system-web.service",
+            "jasper-web.service",
             "jasper-control.service",
         ],
-        enablement={"jasper-system-web.service": "static"},
+        enablement={"jasper-web.service": "static"},
         scenario=f"systemctl {verb} librespot.service; mark_trap; exit 1",
     )
 
@@ -2816,7 +2816,7 @@ def test_unpark_skips_a_unit_this_install_turned_off(tmp_path, verb, state):
     assert "librespot.service" not in run.active
     assert f"state={state}" in run.syslog, run.syslog
     # `static` is not a deliberate-off state.
-    assert "jasper-system-web.service" in run.active
+    assert "jasper-web.service" in run.active
     assert "jasper-control.service" in run.active
 
 
