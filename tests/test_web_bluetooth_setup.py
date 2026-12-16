@@ -1096,6 +1096,37 @@ def test_engine_bootstrap_defers_environment_failures_and_crashes_on_bugs(
         dispatcher._thread.join(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
 
+def test_failed_dispatcher_start_keeps_one_dispatcher_and_one_loop(monkeypatch):
+    made: list[bluetooth_setup._AsyncDispatcher] = []
+    real_init = bluetooth_setup._AsyncDispatcher.__init__
+
+    def _counting_init(self) -> None:
+        real_init(self)
+        made.append(self)
+
+    async def _failing_start() -> None:
+        raise RuntimeError("bluez wedged")
+
+    monkeypatch.setattr(bluetooth_setup._AsyncDispatcher, "__init__", _counting_init)
+    monkeypatch.setattr(engine_module.BluetoothEngine, "start", lambda self: _failing_start())
+    monkeypatch.setattr(bluetooth_setup, "DISPATCH", None)
+    monkeypatch.setattr(bluetooth_setup, "_STARTING", None)
+    try:
+        for _ in range(3):
+            with pytest.raises(RuntimeError):
+                bluetooth_setup._dispatch()
+
+        assert len(made) == 1
+        assert sum(d._thread.is_alive() for d in made) == 1
+        assert bluetooth_setup.DISPATCH is None
+    finally:
+        for dispatcher in made:
+            loop = dispatcher._loop
+            assert loop is not None
+            loop.call_soon_threadsafe(loop.stop)
+            dispatcher._thread.join(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+
+
 def test_pair_stream_allows_one_consumer_and_close_cleans_driver(monkeypatch):
     mac = "AA:BB:CC:DD:EE:FF"
     queue: asyncio.Queue[dict | None] = asyncio.Queue()
