@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FRAGMENT = ROOT / "deploy" / "lib" / "install" / "systemd-units.sh"
 BUILD_SANDBOX = ROOT / "deploy" / "lib" / "install" / "build-sandbox.sh"
 _REAL_INSTALL = shutil.which("install") or "/usr/bin/install"
+_REAL_SYNC = shutil.which("sync") or "/bin/sync"
+_REAL_MV = shutil.which("mv") or "/bin/mv"
 
 EXPECTED_DSTS = (
     "jasper-camilla-topology-gate",
@@ -112,6 +114,7 @@ systemctl() {{
 }}
 {_RM_ESCAPE_GUARD_SHIM.format(tmp_path=tmp_path, rm_log=rm_log)}
 source "{FRAGMENT}"
+install_file_atomic() {{ install "$@"; }}
 install_local_audio_graph_unit_files
 """
 
@@ -244,10 +247,8 @@ def test_usbsink_units_both_roll_back_after_later_staging_failure(
 set -euo pipefail
 REPO_DIR="{ROOT}"
 SYSTEMD_DIR="{systemd_dir}"
-source "{FRAGMENT}"
+source "{_rooted_fragment(tmp_path)}"
 systemctl() {{ return 0; }}
-# The production helper also installs non-systemd support files.  They are
-# outside this transaction regression's scope and must not touch the host.
 install_usb_network_files() {{ return 0; }}
 install_transaction_dir="{transaction}"
 mkdir -p "$install_transaction_dir"
@@ -255,13 +256,7 @@ declare -a install_transaction_paths=()
 declare -a install_transaction_existed=()
 set -E
 trap '_rollback_unit_install_transaction' ERR
-install() {{
-  local destination="${{!#}}"
-  case "$destination" in
-    "$SYSTEMD_DIR"/*|"$SYSTEMD_DIR"/) _transactional_unit_install "$@" ;;
-    *) return 0 ;;
-  esac
-}}
+install() {{ _transactional_unit_install "$@"; }}
 install_usbsink_unit_files
 install -m 0644 "{tmp_path / 'missing.service'}" \
     "$SYSTEMD_DIR/later.service"
@@ -1198,30 +1193,73 @@ def test_both_profiles_close_the_install_window_between_staging_and_runtime(
     assert all(cleared < first(f"fn {name}") for name in post_commit)
 
 
+def _rooted_fragment(tmp_path: Path) -> Path:
+    """The fragment with only its host roots moved under tmp_path; every stage
+    helper and the rollback run unchanged."""
+    fragment = tmp_path / "systemd-units.sh"
+    source = FRAGMENT.read_text()
+    for root in ("/etc/", "/usr/local/", "/var/lib/", "/sys/"):
+        source = source.replace(root, f"{tmp_path}{root}")
+    fragment.write_text(source)
+    for directory in ("usr/local/sbin", "usr/local/bin", "usr/local/lib/jasper"):
+        (tmp_path / directory).mkdir(parents=True, exist_ok=True)
+    return fragment
+
+
+# PATH stubs for the three steps of one file write: `install` logs each copy;
+# each stub runs the real tool inside the temp root and fails once when
+# JTS_STUB_STEP names it and its target names JTS_STUB_FAIL_NAME.
+_STUB_FAULT = """\
+fault() {
+  [[ -n "${JTS_STUB_STEP:-}" && "$1" == "$JTS_STUB_STEP" ]] || return 1
+  [[ "$2" == *"$JTS_STUB_FAIL_NAME"* && ! -e "$JTS_STUB_CALLS.fault" ]] || return 1
+  : > "$JTS_STUB_CALLS.fault"
+}
+"""
+
+
 def _stage_rollback_harness(tmp_path: Path, stage: str, shims: str = "", tail: str = "") -> str:
+    fragment = _rooted_fragment(tmp_path)
+    root = shlex.quote(str(tmp_path))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    stub = bin_dir / "install"
-    stub.write_text(
-        "#!/usr/bin/env bash\n"
-        'args=(); while (( $# )); do\n'
-        '  case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac\n'
-        'done; set -- "${args[@]}"\n'
-        'dst="${!#}"\n'
-        'printf \'%s\\t%s\\n\' "$1" "$dst" >> "$JTS_STUB_CALLS"\n'
-        'if [[ "$dst" == "$JTS_STUB_FAIL" ]]; then exit 1; fi\n'
-        f'case "$dst" in {shlex.quote(str(tmp_path))}/*)'
-        f' exec {shlex.quote(_REAL_INSTALL)} "$@" ;; esac\n'
-        "exit 0\n",
-        encoding="utf-8",
-    )
-    stub.chmod(0o755)
+    stubs = {
+        "install": (
+            'args=(); while (( $# )); do\n'
+            '  case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac\n'
+            'done; set -- "${args[@]}"\n'
+            'dst="${!#}"\n'
+            'printf \'%s\\t%s\\t%s\\n\' "$1" "${@: -2:1}" "$dst" >> "$JTS_STUB_CALLS"\n'
+            '[[ "$1" == -d ]] || ! fault install "$dst" || exit 1\n'
+            f'case "$dst" in {root}/*) exec {shlex.quote(_REAL_INSTALL)} "$@" ;; esac\n'
+            "exit 0\n"
+        ),
+        "sync": f'fault sync "${{!#}}" && exit 1\nexec {shlex.quote(_REAL_SYNC)} "$@"\n',
+        "mv": (
+            f'case "${{!#}}" in {root}/*) ;; *) echo "REFUSED ${{!#}}" >> {root}/rm.log; exit 1 ;; esac\n'
+            f'fault mv "${{!#}}" && exit 1\nexec {shlex.quote(_REAL_MV)} "$@"\n'
+        ),
+    }
+    for name, body in stubs.items():
+        stub = bin_dir / name
+        stub.write_text(f"#!/usr/bin/env bash\n{_STUB_FAULT}{body}", encoding="utf-8")
+        stub.chmod(0o755)
     return f"""{_shim_preamble(tmp_path)}
 {_transaction_recorder(tmp_path)}
 {shims}
 _with_unit_install_transaction {stage}
 {tail}
-"""
+""".replace(f'source "{FRAGMENT}"', f'source "{fragment}"')
+
+
+def _stub_env(tmp_path: Path, step: str = "", fail_name: str = "") -> dict[str, str]:
+    return {
+        **os.environ,
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "JTS_STUB_CALLS": str(tmp_path / "install.calls"),
+        "JTS_STUB_STEP": step,
+        "JTS_STUB_FAIL_NAME": fail_name,
+    }
 
 
 @pytest.mark.parametrize(
@@ -1241,34 +1279,37 @@ _with_unit_install_transaction {stage}
         ),
     ),
 )
+@pytest.mark.parametrize("step", ["install", "sync", "mv"])
 def test_a_failed_stage_rolls_the_whole_profile_generation_back(
-    tmp_path, stage, seeded, staged_new, fail_unit
+    tmp_path, stage, seeded, staged_new, fail_unit, step
 ):
     systemd_dir = tmp_path / "systemd"
     systemd_dir.mkdir()
-    (systemd_dir / seeded).write_text("old generation\n", encoding="utf-8")
+    for name in (seeded, fail_unit):
+        (systemd_dir / name).write_text("old generation\n", encoding="utf-8")
+        (systemd_dir / name).chmod(0o640)
     calls = tmp_path / "install.calls"
-    env = os.environ.copy()
-    env["PATH"] = f"{tmp_path / 'bin'}:{env['PATH']}"
-    env["JTS_STUB_CALLS"] = str(calls)
-    env["JTS_STUB_FAIL"] = str(systemd_dir / fail_unit)
 
     result = subprocess.run(
         ["bash", "-c", _stage_rollback_harness(tmp_path, stage)],
         capture_output=True,
         text=True,
         timeout=60,
-        env=env,
+        env=_stub_env(tmp_path, step, fail_unit),
     )
 
     assert result.returncode != 0
+    assert Path(f"{calls}.fault").exists(), "the injected fault never fired"
     _assert_no_rm_escaped(tmp_path)
-    assert (systemd_dir / seeded).read_text(encoding="utf-8") == "old generation\n"
+    for name in (seeded, fail_unit):
+        assert (systemd_dir / name).read_text(encoding="utf-8") == "old generation\n"
+        assert (systemd_dir / name).stat().st_mode & 0o777 == 0o640
     assert not (systemd_dir / staged_new).exists()
+    assert not [p.name for p in systemd_dir.iterdir() if p.name.startswith(".")]
     assert not (tmp_path / "txn").exists()
     promoted = {
         destination
-        for mode, destination in (
+        for mode, _source, destination in (
             line.split("\t") for line in calls.read_text().splitlines()
         )
         if mode != "-d"
@@ -1289,12 +1330,6 @@ def test_a_failed_stage_rolls_the_whole_profile_generation_back(
 @pytest.mark.parametrize("fault", ["network", "late", "verify", None])
 @pytest.mark.parametrize("pending", [False, True])
 def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fault, pending):
-    # Rewrite only host roots; all stage helpers and rollback run unchanged.
-    fragment = tmp_path / "systemd-units.sh"
-    source = FRAGMENT.read_text()
-    for root in ("/etc/", "/usr/local/", "/var/lib/", "/sys/"):
-        source = source.replace(root, f"{tmp_path}{root}")
-    fragment.write_text(source)
     systemd = tmp_path / "systemd"
     retired = systemd / "jasper-wiim-remote-mic.service"
     link = systemd / "multi-user.target.wants/jasper-wiim-remote-mic.service"
@@ -1314,10 +1349,8 @@ def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fa
     link.parent.mkdir(parents=True)
     link.symlink_to(retired)
     (tmp_path / "sys/class/net/usb0").mkdir(parents=True)
-    for directory in ("usr/local/sbin", "usr/local/bin", "usr/local/lib/jasper"):
-        (tmp_path / directory).mkdir(parents=True)
-    late = (systemd / "jts-mic.slice" if profile == "full" else
-            tmp_path / "etc/udev/rules.d/99-jasper-bluetooth-adapter.rules")
+    late = (ROOT / "deploy/systemd/jts-mic.slice" if profile == "full" else
+            ROOT / "deploy/udev/99-jasper-bluetooth-adapter.rules")
     shims = f'''
 record_activation() {{
     local phase=staging
@@ -1355,21 +1388,23 @@ python3() {{
 '''
     script = _stage_rollback_harness(
         tmp_path, f"_stage_{profile}_unit_files", shims, "activate_staged_unit_files"
-    ).replace(f'source "{FRAGMENT}"', f'source "{fragment}"')
+    )
     result = subprocess.run(
         ["bash", "-c", script], capture_output=True, text=True, timeout=30,
-        env={**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}",
-             "JTS_STUB_CALLS": str(tmp_path / "install.calls"),
-             "JTS_STUB_FAIL": str(late) if fault == "late" else ""},
+        env=_stub_env(tmp_path, *(("install", late.name) if fault == "late" else ())),
     )
     assert result.returncode == (1 if fault else 0), result.stderr
     _assert_no_rm_escaped(tmp_path)
     assert not (tmp_path / "txn").exists()
-    copies = (tmp_path / "install.calls").read_text()
+    copied = {
+        source for _mode, source, _destination in (
+            line.split("\t") for line in (tmp_path / "install.calls").read_text().splitlines()
+        )
+    }
     if fault == "late":
-        assert str(late) in copies
+        assert str(late) in copied
     if fault in ("verify", None):
-        assert str(systemd / "jasper-dac-init.service") in copies
+        assert str(ROOT / "deploy/systemd/jasper-dac-init.service") in copied
     issued = (tmp_path / "activation.log").read_text().splitlines()
     mutations = [call for call in issued if not call.endswith("systemctl daemon-reload")]
     assert all(call.startswith("committed ") for call in mutations), issued
@@ -1468,6 +1503,7 @@ install() {{
   [[ "$1" == "-d" ]] || printf '%s\\t%s\\n' "${{@: -2:1}}" "$dst" >> "{calls}"
   return 0
 }}
+install_file_atomic() {{ install "$@"; }}
 systemctl() {{ return 0; }}
 install_usb_network_files() {{ return 0; }}
 reload_audio_recovery_udev_rules_for_install() {{ return 0; }}

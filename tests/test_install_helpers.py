@@ -1123,6 +1123,42 @@ def test_mic_device_candidates_is_never_seeded_in_env_example():
 _SYSTEMD_UNITS_LIB = _INSTALL_LIB_DIR / "systemd-units.sh"
 
 
+def test_an_installed_file_is_old_or_new_after_a_kill_before_the_rename(tmp_path):
+    """systemd reads a zero-length unit as masked (#6462): a run killed after
+    the staged copy keeps the old bytes, the staged copy is a name systemd,
+    udev and nginx skip, and the next run replaces both."""
+    source = tmp_path / "new.service"
+    source.write_text("new generation\n", encoding="utf-8")
+    destination_dir = tmp_path / "systemd"
+    destination_dir.mkdir()
+    destination = destination_dir / "jasper-x.service"
+    destination.write_text("old generation\n", encoding="utf-8")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "mv").write_text('#!/usr/bin/env bash\nkill -KILL "$PPID"\n', encoding="utf-8")
+    (bindir / "mv").chmod(0o755)
+    write = (
+        f"source {shlex.quote(str(_SYSTEMD_UNITS_LIB))}; "
+        f"install_file_atomic -m 0640 {shlex.quote(str(source))} "
+        f"{shlex.quote(str(destination))}"
+    )
+
+    killed = run_bash(["-c", f"export PATH={shlex.quote(str(bindir))}:$PATH; {write}"], timeout=15)
+
+    assert killed.returncode != 0
+    assert destination.read_text(encoding="utf-8") == "old generation\n"
+    [leftover] = [p for p in destination_dir.iterdir() if p != destination]
+    assert leftover.name.startswith(".")
+    assert not leftover.name.endswith((".service", ".conf", ".rules"))
+
+    done = run_bash(["-c", write], timeout=15)
+
+    assert done.returncode == 0, done.stderr
+    assert destination.read_text(encoding="utf-8") == "new generation\n"
+    assert destination.stat().st_mode & 0o777 == 0o640
+    assert list(destination_dir.iterdir()) == [destination]
+
+
 def test_outputd_readiness_restart_clears_prior_attempts_or_refuses(tmp_path):
     """The direct readiness restart starts with a fresh counter; if the reset
     fails, the installer does not spend another start attempt."""
