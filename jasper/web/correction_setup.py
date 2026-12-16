@@ -48,9 +48,8 @@ from ..platform.systemd import no_hold
 
 from ._common import (
     RouteFn,
+    WizardHandler,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     route_path,
     send_html_response,
     send_json_response,
@@ -63,13 +62,10 @@ from .correction_runtime import (
 )
 
 
-class _Handler(BaseHTTPRequestHandler):
+class _Handler(WizardHandler):
     #: Bound per server by :func:`_make_handler_class`.
     hostname: str
     idle_hold: Callable[[str], AbstractContextManager[Any]]
-
-    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-        logger.info("%s - %s", self.address_string(), fmt % args)
 
     def _send_json(
         self, payload: dict[str, Any], *, status: int = 200,
@@ -109,14 +105,6 @@ class _Handler(BaseHTTPRequestHandler):
         self, exc: BaseException, *, status: int = 400,
     ) -> None:
         self._send_json(refusal_envelope(exc), status=status)
-
-    # --- routes ---
-
-    def do_GET(self) -> None:  # noqa: N802
-        dispatch_get(self, _GET_ROUTES)
-
-    def do_POST(self) -> None:  # noqa: N802
-        dispatch_post(self, _POST_ROUTES, guard="header", run=_run_post_route)
 
 
 # ---------------------------------------------------------------------------
@@ -449,7 +437,7 @@ def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
     route(handler)
 
 
-# do_GET / do_POST dispatch through these exact-path tables
+# The per-server handler dispatches through these exact-path tables
 # (path -> callable taking the handler).
 
 _GET_ROUTES = {
@@ -460,7 +448,7 @@ _GET_ROUTES = {
     "/crossover/envelope": _get_crossover_envelope,
 }
 
-# Mutating routes this handler accepts. Membership gates the 404 above;
+# Mutating routes this handler accepts. Membership gates the 404;
 # deleting a line would otherwise 404 a route silently.
 _POST_ROUTES = {
     "/crossover/capture-cancel": _dispatch_crossover,
@@ -498,7 +486,9 @@ def _make_handler_class(
     """
 
     class _BoundHandler(_Handler):
-        pass
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_run = _run_post_route
 
     _BoundHandler.hostname = hostname
     _BoundHandler.idle_hold = staticmethod(idle_hold)

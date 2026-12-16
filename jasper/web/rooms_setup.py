@@ -46,9 +46,8 @@ from jasper.platform.atomic_io import locked_transform_env_file
 from ..multiroom import peers as rooms_peers
 from ..control.service_restart import restart_systemd_units
 from ._common import (
+    WizardHandler,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     local_web_host,
     read_json_body,
     send_html_response,
@@ -1150,18 +1149,12 @@ _POST_ROUTES = {
 }
 
 
-class _Handler(BaseHTTPRequestHandler):
+class _Handler(WizardHandler):
     """No state paths are captured here, so every request re-reads mDNS,
     grouping and peering.env."""
 
-    def log_message(self, fmt, *args):  # noqa: ANN001, A003
-        logger.info("rooms-wizard: " + fmt, *args)
-
-    def do_GET(self):  # noqa: N802
-        dispatch_get(self, _GET_ROUTES)
-
-    def do_POST(self):  # noqa: N802
-        dispatch_post(self, _POST_ROUTES, guard="header")
+    get_routes = _GET_ROUTES
+    post_routes = _POST_ROUTES
 
 
 def _make_handler():

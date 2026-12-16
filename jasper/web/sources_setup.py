@@ -22,9 +22,8 @@ from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, Source
 from jasper.local_sources.source_intent import request_source_intent, source_intent_enabled
 from ._common import (
     JsonBodyError,
+    WizardHandler,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     read_json_object,
     send_html_response,
     send_json_response,
@@ -174,23 +173,6 @@ def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
     )
 
 
-class _Handler(BaseHTTPRequestHandler):
-    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-        logger.info("%s - %s", self.address_string(), fmt % args)
-
-    def _read_json(self) -> dict[str, Any]:
-        try:
-            return read_json_object(self, max_bytes=_JSON_BODY_LIMIT)
-        except JsonBodyError:
-            return {}
-
-    def do_GET(self) -> None:  # noqa: N802
-        dispatch_get(self, _GET_ROUTES)
-
-    def do_POST(self) -> None:  # noqa: N802
-        dispatch_post(self, _POST_ROUTES, guard="header")
-
-
 def _get_index(handler: _Handler) -> None:
     ctx = begin_request(handler)
     send_html_response(
@@ -303,6 +285,17 @@ def _post_reset_airplay(handler: _Handler) -> None:
 
 _GET_ROUTES = {"/": _get_index, "/state": _get_state}
 _POST_ROUTES = {"/set": _post_set, "/airplay/reset": _post_reset_airplay}
+
+
+class _Handler(WizardHandler):
+    get_routes = _GET_ROUTES
+    post_routes = _POST_ROUTES
+
+    def _read_json(self) -> dict[str, Any]:
+        try:
+            return read_json_object(self, max_bytes=_JSON_BODY_LIMIT)
+        except JsonBodyError:
+            return {}
 
 
 def _make_handler() -> type[BaseHTTPRequestHandler]:

@@ -56,10 +56,9 @@ from jasper.platform.env_file import read_env_file
 from ..platform import systemd
 from ._common import (
     RESTART_CLAUSE,
+    WizardHandler,
     api_key_token_is_valid,
     begin_request,
-    dispatch_get,
-    dispatch_post,
     form_guarded,
     send_html_response,
     send_rejected_form,
@@ -624,15 +623,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/pricing-import": _post_pricing_import,
     }
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, _GET_ROUTES)
-
-        def do_POST(self) -> None:  # noqa: N802
-            dispatch_post(self, _POST_ROUTES, guard="per-body")
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_guard = "per-body"
 
     return Handler
 

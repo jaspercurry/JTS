@@ -11,21 +11,19 @@ shell lives in `chrome.py`.
 
 ## Conventions for new wizards
 
-A wizard is two route tables of bare `handler_fn(handler)` callables and a
-dispatcher that hands them to the shared seam:
+A wizard is one `WizardHandler` subclass holding two route tables of bare
+`handler_fn(handler)` callables, which the base hands to the shared seam:
 
     _GET_ROUTES = {"/": _get_index, "/state": _get_state}
     _POST_ROUTES = {"/save": _post_save, "/clear": _post_clear}
 
-    def do_GET(self):
-        dispatch_get(self, _GET_ROUTES)
-
-    def do_POST(self):
-        dispatch_post(self, _POST_ROUTES, guard="header")
+    class _Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
 
 Unknown paths 404 before any guard, never revealing CSRF state. `route_path`
 makes `/save`, `/save/` and `/save?x=1` one key. A prefix family such as
-`/pair/<addr>/stream` passes `resolve=`, a `path -> callable or None` hook that
+`/pair/<addr>/stream` sets `get_resolve`, a `path -> callable or None` hook that
 may only inspect the path string (no I/O, no state lookup), because it runs
 ahead of every guard on a request that has proved nothing. Wear
 `@resolve_samples({...})` on that hook: the generic route pins drive one sample
@@ -33,8 +31,8 @@ path per prefix family, so a family that names no sample is pinned by nothing.
 A family shaped `prefix + <param> + suffix` is `prefix_route(...)` rather than
 a hand-rolled hook; several compose with `first_match(...)`.
 
-`guard="header"` runs `guard_mutating_request` ahead of any body read, and
-those POST bodies wear `@json_body`. `guard="per-body"` lets each body declare
+`post_guard = "header"` runs `guard_mutating_request` ahead of any body read,
+and those POST bodies wear `@json_body`. `post_guard = "per-body"` lets each body declare
 `@form_guarded` (token in the form body), `@header_guarded` (token in the
 header) or `@read_guarded` (read-only probe: no token, cross-site navigations
 refused). A GET that changes state is a table entry wrapped in
@@ -76,7 +74,7 @@ import secrets
 import urllib.parse
 from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from ..control.service_restart import (
     RestartOutcome,
@@ -326,13 +324,6 @@ def read_json_body(
 # it is dropped from the record rather than left to the journal redactor to
 # recognise (non-negotiable 3).
 _QUERY_STRING_RE = re.compile(r"\?\S*")
-
-
-def access_log_line(fmt: str, *args: Any) -> str:
-    """The stdlib access-log line with its query string dropped. A wizard
-    whose routes carry a secret in the query string (the OAuth callbacks)
-    renders its `log_message` through this."""
-    return _QUERY_STRING_RE.sub("", fmt % args)
 
 
 def route_path(request_path: str) -> str:
@@ -734,9 +725,9 @@ def read_guarded(
 
 def json_body(fn: Callable[[Any, dict[str, Any]], None]) -> Callable[[Any], None]:
     """Wrap a JSON route body as the bare `handler_fn(handler)` a wizard
-    route table holds. The wizard's own `_read_json()` returns the parsed
+    route table holds. The handler's `_read_json()` returns the parsed
     object, or None once it has already answered the client itself; a wizard
-    may instead coerce a bad body to {} (wifi_setup)."""
+    may instead coerce a bad body to {} (wifi_setup, sources_setup)."""
     @functools.wraps(fn)
     def route(handler: Any) -> None:
         body = handler._read_json()
@@ -848,6 +839,43 @@ def dispatch_post(
         run(handler, route, path)
         return
     route(handler)
+
+
+class WizardHandler(BaseHTTPRequestHandler):
+    """One wizard page's handler. Each page declares its OWN subclass and never
+    shares it: `systemd.install_request_idle_bump` patches the class per
+    server. Callables are read off the class, so a function attribute stays
+    unbound."""
+
+    get_routes: ClassVar[RouteTable] = {}
+    post_routes: ClassVar[RouteTable] = {}
+    post_guard: ClassVar[Literal["header", "per-body"]] = "header"
+    get_resolve: ClassVar[Resolver | None] = None
+    post_run: ClassVar[Runner | None] = None
+    max_json_bytes: ClassVar[int] = 4096
+
+    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+        logging.getLogger(type(self).__module__).info(
+            "%s - %s", self.address_string(), _QUERY_STRING_RE.sub("", fmt % args),
+        )
+
+    def do_GET(self) -> None:  # noqa: N802
+        dispatch_get(self, self.get_routes, resolve=type(self).get_resolve)
+
+    def do_POST(self) -> None:  # noqa: N802
+        dispatch_post(
+            self, self.post_routes, guard=self.post_guard, run=type(self).post_run,
+        )
+
+    def _read_json(self) -> dict[str, Any] | None:
+        """The body `json_body` hands a route, or None after answering 400."""
+        parsed, err = read_json_body(self, max_bytes=self.max_json_bytes)
+        if err is not None:
+            send_json_response(
+                self, {"error": err}, status=http.HTTPStatus.BAD_REQUEST,
+            )
+            return None
+        return parsed
 
 
 # ---------------------------------------------------------------------------
