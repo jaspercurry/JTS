@@ -16,7 +16,7 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
-from ..voice.config import Config, VoiceProviderNotConfigured
+from ..config import Config, VoiceProviderNotConfigured
 from jasper.platform.env_load import load_env_files
 from jasper.platform.log_event import log_event
 from .generator import (

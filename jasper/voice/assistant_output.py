@@ -29,8 +29,9 @@ from jasper.volume.assistant_volume import (
 )
 from jasper.voice.tts_playout import TtsPlayout
 from .config import Config
-from ..cues import AudioCueManager, registry
-from ..cues.manager import (
+from .cues import registry
+from .cues.manager import (
+    AudioCueManager,
     REASON_BUSY,
     REASON_OUTPUT_ACTIVE,
     REASON_UNKNOWN_SLUG,

@@ -98,7 +98,7 @@ def _cmd_play(args) -> int:
         print(f"error: unknown cue slug: {args.slug!r}", file=sys.stderr)
         return 2
 
-    from ..platform import control_client as control
+    from jasper.platform import control_client as control
 
     url = f"{control.DEFAULT_BASE_URL}/cue/play"
     try:

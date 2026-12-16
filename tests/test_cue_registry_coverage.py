@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from jasper.cues.registry import CUES
+from jasper.voice.cues.registry import CUES
 
 ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "jasper"
@@ -26,17 +26,17 @@ _REGISTRY_CONST = re.compile(
 
 
 def _played_slugs() -> dict[str, list[str]]:
-    """slug -> repo-relative files that play it (jasper/cues/ excluded —
+    """slug -> repo-relative files that play it (jasper/voice/cues/ excluded —
     the registry/manager package defines cues, it doesn't consume them)."""
     registry_consts = [
         (re.compile(rf"\b{name}\b"), slug)
         for name, slug in _REGISTRY_CONST.findall(
-            (PKG / "cues" / "registry.py").read_text(encoding="utf-8")
+            (PKG / "voice" / "cues" / "registry.py").read_text(encoding="utf-8")
         )
     ]
     found: dict[str, list[str]] = {}
     for py in sorted(PKG.rglob("*.py")):
-        if PKG / "cues" in py.parents:
+        if PKG / "voice" / "cues" in py.parents:
             continue
         text = py.read_text(encoding="utf-8")
         rel = str(py.relative_to(ROOT))
@@ -51,7 +51,7 @@ def test_every_registered_cue_is_played_somewhere():
     played = _played_slugs()
     orphans = [c.slug for c in CUES if c.slug not in played]
     assert not orphans, (
-        f"CueDef(s) registered in jasper/cues/registry.py with no play "
+        f"CueDef(s) registered in jasper/voice/cues/registry.py with no play "
         f"site anywhere in jasper/: {orphans}. Wire `cues.play(\"<slug>\")` "
         "into the failure path the cue announces (see docs/extensibility.md "
         "'no silent failure -> audible cue'), or delete the "
@@ -69,7 +69,7 @@ def test_every_played_slug_is_registered():
     }
     assert not phantoms, (
         f"play site(s) reference cue slug(s) missing from CUES in "
-        f"jasper/cues/registry.py: {phantoms}. The manager has no baked WAV "
+        f"jasper/voice/cues/registry.py: {phantoms}. The manager has no baked WAV "
         "for an unregistered slug, so the speaker stays silent on exactly "
         "the failure the cue was meant to announce. Register a CueDef (or "
         "fix the typo)."
