@@ -48,6 +48,7 @@ JASPER_RUST_LOW_MEMORY_BUILD=1
 chown() {{ :; }}
 sudo() {{ [[ "$1 $2 $3" == '-u test-build-user -H' ]]; shift 3; "$@"; }}
 install() {{ shift 6; command install -m 0755 "$@"; }}
+install_file_atomic() {{ install "$@"; }}
 run_contained_build() {{ shift 2; "$@"; }}
 cargo() {{
     printf '%s|%s|%s|%s|%s|%s\\n' "$PWD" "$*" "$CARGO_BUILD_JOBS" \\

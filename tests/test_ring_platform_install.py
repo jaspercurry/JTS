@@ -124,6 +124,7 @@ def test_conf_asset_echoes_state_what_was_placed_not_what_the_box_is_doing(tmp_p
     proc = _run_sh(
         tmp_path,
         "install() { :; }\n"
+        "install_file_atomic() { :; }\n"
         "systemd-tmpfiles() { :; }\n"
         "install_jts_ring_conf_assets\n",
     )
