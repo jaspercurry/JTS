@@ -27,6 +27,7 @@ REASON_CUE_CACHE_FALLBACK_ONLY = "cue_cache_fallback_only"
 REASON_CUE_CACHE_STALE = "cue_cache_stale"
 REASON_CUE_DELIVERY_UNAVAILABLE = "cue_delivery_unavailable"
 REASON_CUE_DELIVERY_NO_MANAGER = "cue_delivery_no_manager"
+REASON_CUE_DELIVERY_VOICE_NOT_RUNNING = "cue_delivery_voice_not_running"
 REASON_CUE_DELIVERY_FAILED = "cue_delivery_failed"
 
 _REMEDY = "Run `jasper-cues regenerate`."
@@ -98,6 +99,15 @@ def check_cue_delivery() -> CheckResult:
         )
     state = payload.get("cues")
     if state is None:
+        voice = payload.get("voice")
+        if not (isinstance(voice, dict) and voice.get("reachable")):
+            return CheckResult(
+                "cue delivery",
+                "skipped",
+                "jasper-voice is not running (parked, stopped or unreachable) "
+                "— no cue delivery to judge",
+                reason=REASON_CUE_DELIVERY_VOICE_NOT_RUNNING,
+            )
         if evidence.install_profile_is_streambox():
             return CheckResult(
                 "cue delivery",

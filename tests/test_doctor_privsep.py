@@ -224,7 +224,7 @@ def test_unit_runtime_identity_batches_user_group_across_daemons(monkeypatch):
 
 def test_unit_runtime_identity_is_none_when_a_property_is_unreadable(monkeypatch):
     """A LoadState success with a broken User/Group/SupplementaryGroups read
-    must not misclassify as 'runs as root' or 'not installed' — it is
+    must not misclassify as 'not installed' — it is
     unknown, like a full systemctl failure."""
     from jasper.cli.doctor import _evidence
 
@@ -248,7 +248,7 @@ def test_unit_runtime_identity_is_none_when_a_property_is_unreadable(monkeypatch
         ({}, "ok", privsep.REASON_INPUTS_READABLE),
         (
             {"jasper-voice": ("skipped", privsep.REASON_UNIT_NOT_INSTALLED),
-             "jasper-web": ("skipped", privsep.REASON_UNIT_RUNS_AS_ROOT)},
+             "jasper-web": ("skipped", privsep.REASON_USER_NOT_RESOLVABLE)},
             "ok", privsep.REASON_INPUTS_READABLE,
         ),
         (
@@ -273,7 +273,7 @@ def test_merged_check_rolls_up_the_manifest(
 ):
     """One row for the whole spec table: `ok` unless a unit's declared inputs
     are unreadable (`warn`, naming every such unit); a unit skipped for this
-    profile (not installed, runs as root, ...) never fails the row alone. When
+    profile (not installed, user not resolvable, ...) never fails the row alone. When
     every unit is skipped (e.g. no systemctl), the row itself reports skipped
     rather than ok (ADR-0233 rule 3: a check that did not run says skipped)."""
     def fake_check_daemon(unit: str) -> CheckResult:

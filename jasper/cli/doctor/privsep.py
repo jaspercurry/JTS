@@ -65,7 +65,6 @@ from ._shared import CheckResult, systemctl_unavailable_result
 # Machine-stable codes naming which branch of a privsep check produced a
 # result (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_UNIT_NOT_INSTALLED = "daemon_reads_unit_not_installed"
-REASON_UNIT_RUNS_AS_ROOT = "daemon_reads_unit_runs_as_root"
 REASON_USER_NOT_RESOLVABLE = "daemon_reads_user_not_resolvable"
 REASON_NO_DECLARED_INPUTS = "daemon_reads_no_declared_inputs"
 
@@ -372,8 +371,8 @@ def unit_runtime_identity(unit: str) -> dict[str, str] | None:
     ``unit``, or ``None`` when systemctl is unavailable (dev / non-Linux
     host) so callers can fall through to a skipped-ok path.
 
-    Reads the *runtime* identity, not the manifest's, so a unit that runs as
-    root self-skips and any live unit edit is honoured."""
+    Reads the *runtime* identity, not the manifest's, so any live unit edit
+    is honoured."""
     state = evidence.unit_state(f"{unit}.service")
     if state is None:
         return None
@@ -418,10 +417,9 @@ def resolve_identity(
 def _resolve_runtime(
     unit: str, label: str
 ) -> tuple[int, frozenset[int], str] | CheckResult:
-    """Shared front half: returns ``(uid, gids, user)`` for a running non-root
+    """Shared front half: returns ``(uid, gids, user)`` for a running
     daemon, or an early-return ``CheckResult`` (skip-ok) when systemctl is
-    unavailable, the unit isn't installed, it runs as root, or its user can't be
-    resolved."""
+    unavailable, the unit isn't installed, or its user can't be resolved."""
     info = unit_runtime_identity(unit)
     if info is None:
         return systemctl_unavailable_result(label)
@@ -431,11 +429,6 @@ def _resolve_runtime(
             reason=REASON_UNIT_NOT_INSTALLED,
         )
     user = info.get("User", "").strip()
-    if user in ("", "root"):
-        return CheckResult(
-            label, "skipped", f"{unit} runs as root (reads all inputs; n/a)",
-            reason=REASON_UNIT_RUNS_AS_ROOT,
-        )
     resolved = resolve_identity(
         user,
         info.get("Group", "").strip() or "jasper",
@@ -473,8 +466,8 @@ def _check_daemon(unit: str) -> CheckResult:
     return _classify_readable_inputs(label, spec.paths, uid, gids, user)
 
 
-# skipped < ok < warn: a unit skipped (not installed for this profile, runs
-# as root, systemctl unavailable, ...) must never outrank an actual warn, nor
+# skipped < ok < warn: a unit skipped (not installed for this profile,
+# systemctl unavailable, ...) must never outrank an actual warn, nor
 # stop the row from being ok when nothing else is wrong.
 _STATUS_RANK: dict[str, int] = {"skipped": 0, "ok": 1, "warn": 2, "fail": 3}
 
@@ -484,7 +477,7 @@ def check_daemon_readable_inputs() -> CheckResult:
     """Every non-root daemon in MANIFEST must be able to read its declared
     runtime inputs. One row for the whole manifest: `ok` unless some daemon's
     inputs are unreadable, in which case `warn` names every offending daemon.
-    A daemon skipped (not installed for this profile, runs as root, ...)
+    A daemon skipped (not installed for this profile, user not resolvable, ...)
     never drags the row down by itself."""
     label = "daemon reads"
     results = [(unit, _check_daemon(unit)) for unit in _MANIFEST_UNITS]

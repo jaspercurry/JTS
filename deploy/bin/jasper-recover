@@ -41,6 +41,8 @@ CAPTURE_MAX_LINES=200
 # Seconds for voice's park cue: interpreter start plus the player's own 12 s cap.
 CUE_TIMEOUT_SEC=30
 PARK_CUE_SLUG=voice_assets_missing
+# jasper-cues park's exit while a measurement hold defers the cue (EX_TEMPFAIL).
+CUE_DEFERRED_RC=75
 # jasper-cues lives in the venv; appended so a PATH entry ahead of it wins.
 PATH="${PATH}:/opt/jasper/.venv/bin"
 
@@ -210,12 +212,16 @@ owes_cue() {
 }
 
 # Voice cannot play its own cue while it is down, so the cue goes straight to
-# fan-in's TTS socket (the normal output path). A cue that fails stays owed
-# for the next pass.
+# fan-in's TTS socket (the normal output path). A cue that fails, or that a
+# live measurement hold defers (ADR-0499), stays owed for the next pass.
 play_owed_cue() {
     local unit="$1" rc
     timeout "$CUE_TIMEOUT_SEC" jasper-cues park "$PARK_CUE_SLUG" >/dev/null 2>&1
     rc=$?
+    if (( rc == CUE_DEFERRED_RC )); then
+        log "cue_deferred unit=${unit} reason=measurement_hold cue=owed"
+        return 0
+    fi
     if (( rc != 0 )); then
         log "cue_failed unit=${unit} rc=${rc} cue=owed"
         return 0

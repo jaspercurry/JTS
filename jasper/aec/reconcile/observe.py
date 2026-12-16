@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Mapping
@@ -29,19 +30,49 @@ def card_id(spec: str) -> str:
     return match.group(1) if match else spec
 
 
+# udev reconciles on a card's controlC* add, which snd-usb-audio publishes a
+# moment before the card's stream0. A card directory without stream0 is still
+# registering, not absent; a pass that read that gap parked voice and nothing
+# re-ran it.
+CARD_SETTLE_BUDGET_SEC = 3.0
+CARD_SETTLE_POLL_SEC = 0.1
+
+
+def _await_card_registration(cards: tuple[str, ...], asound_root: Path, log) -> None:
+    def registering() -> list[str]:
+        return [
+            card for card in dict.fromkeys(cards)
+            if card and (asound_root / card).is_dir()
+            and not (asound_root / card / "stream0").is_file()
+        ]
+
+    pending = waited = registering()
+    if not pending:
+        return
+    started = time.monotonic()
+    while pending and time.monotonic() < started + CARD_SETTLE_BUDGET_SEC:
+        time.sleep(CARD_SETTLE_POLL_SEC)
+        pending = registering()
+    log(
+        f"event=aec_reconcile.mic_card_registering cards={','.join(pending) or '-'} "
+        f"state={'timeout' if pending else 'settled' if all((asound_root / c / 'stream0').is_file() for c in waited) else 'removed'} "
+        f"waited_ms={int((time.monotonic() - started) * 1000)}"
+    )
+
+
 def observe(values: Mapping[str, str], asound_root: Path, log) -> Observation:
+    named = (
+        *xvf3800.ALSA_CARD_NAMES,
+        *(card_id(value) for value in values.get("JASPER_MIC_DEVICE_CANDIDATES", "").replace(",", " ").split()),
+        card_id(values.get("JASPER_AEC_MIC_DEVICE", "")),
+    )
+    _await_card_registration(named, asound_root, log)
     mic = None
     try:
         mic = xvf3800.detect_runtime_profile(asound_root=asound_root)
     except (OSError, ValueError) as exc:
         log(f"event=aec_reconcile.mic_profile status=failed error={exc}")
-    candidates = values.get("JASPER_MIC_DEVICE_CANDIDATES", "")
-    cards = dict.fromkeys((
-        *xvf3800.ALSA_CARD_NAMES,
-        *(card_id(value) for value in candidates.replace(",", " ").split()),
-        card_id(values.get("JASPER_AEC_MIC_DEVICE", "")),
-        mic.alsa_card_name if mic else "",
-    ))
+    cards = dict.fromkeys((*named, mic.alsa_card_name if mic else ""))
     channels = {}
     measurement = set()
     registered = None

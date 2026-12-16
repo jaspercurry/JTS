@@ -244,6 +244,11 @@ def notify_watchdog() -> None:
     _notify("WATCHDOG=1")
 
 
+def notify_extend_timeout(seconds: float) -> None:
+    """Keep the current start or stop phase alive `seconds` more from now."""
+    _notify(f"EXTEND_TIMEOUT_USEC={int(seconds * 1_000_000)}")
+
+
 class IdleShutdownTracker:
     """Tracks completed activity and exits only when no request is in flight.
 
