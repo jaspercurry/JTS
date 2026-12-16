@@ -114,8 +114,8 @@ install_camilladsp() {
         curl -fsSL --retry 3 --retry-connrefused --max-time 300 \
             -o "${tmpdir}/${CAMILLA_TARBALL}" "${CAMILLA_URL}"
         echo "${CAMILLA_SHA256}  ${tmpdir}/${CAMILLA_TARBALL}" | sha256sum -c -
-        tar -xzf "${tmpdir}/${CAMILLA_TARBALL}" -C "${CAMILLA_DIR}" camilladsp
-        chmod +x "${CAMILLA_DIR}/camilladsp"
+        tar -xzf "${tmpdir}/${CAMILLA_TARBALL}" -C "${tmpdir}" camilladsp
+        install_file_atomic -m 0755 "${tmpdir}/camilladsp" "${CAMILLA_DIR}/camilladsp"
         rm -rf "${tmpdir}"
         echo "Installed CamillaDSP to ${CAMILLA_DIR}/camilladsp"
     fi

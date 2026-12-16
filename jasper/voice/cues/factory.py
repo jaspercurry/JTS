@@ -119,7 +119,7 @@ def build_env_cue_manager(
     """Build a cue manager from the environment, with no usable Config needed.
 
     Shared by `jasper-cues` and the voice daemon's boot-park cue
-    (`daemon_main._announce_park_at_boot`). Both run where
+    (`park.play_park_cue`). Both run where
     `Config.from_env()` can raise `VoiceProviderNotConfigured` — no provider
     chosen yet, or its key is transiently unreadable (a secrets file read
     without sudo comes back empty the same way `_env(required=True)` sees a

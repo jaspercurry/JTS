@@ -214,7 +214,9 @@ def test_play_reports_unreachable_on_control_error(cli_env, capsys):
     assert "/cue/play" in err
 
 
-@pytest.mark.parametrize(("result", "code"), [("ok", 0), ("timeout", 1), ("play_error", 1)])
+@pytest.mark.parametrize(
+    ("result", "code"), [("ok", 0), ("timeout", 1), ("play_error", 1), ("deferred", 75)],
+)
 def test_park_exits_0_only_when_the_cue_played(monkeypatch, result, code):
     played: list[str] = []
 

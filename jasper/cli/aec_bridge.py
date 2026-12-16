@@ -646,18 +646,10 @@ def _park(code: int, reason: str, detail: str) -> int:
     )
     if code == os.EX_NOINPUT:
         return code
-    from ..voice.cues.park import play_park_cue  # lazy: config-fault cue stack is not needed by the steady-state bridge
+    from ..voice.cues.park import announce_park  # lazy: config-fault cue stack is not needed by the steady-state bridge
     from ..voice.cues.registry import VOICE_ASSETS_MISSING_CUE_SLUG  # lazy: config-fault cue stack is not needed by the steady-state bridge
 
-    slug = VOICE_ASSETS_MISSING_CUE_SLUG
-    result = play_park_cue(slug, logger=logger)
-    log_event(
-        logger,
-        "aec_bridge.park_cue",
-        slug=slug,
-        result=result,
-        level=logging.INFO if result == "ok" else logging.WARNING,
-    )
+    announce_park(VOICE_ASSETS_MISSING_CUE_SLUG, event="aec_bridge.park_cue", logger=logger)
     return code
 
 

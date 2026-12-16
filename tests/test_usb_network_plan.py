@@ -116,7 +116,7 @@ def test_boot_critical_plan_projection_and_marker_writes_are_durable(
         calls.append((Path(path), mode, durable))
         return real_write(path, text, mode=mode, durable=durable, **kwargs)
 
-    monkeypatch.setattr(atomic_io, "atomic_write_text", record_write)
+    monkeypatch.setattr(usb_network, "atomic_write_text", record_write)
     plan = derive_plan("10000000abcdef01")
     plan_path = tmp_path / "state" / "plan.json"
     nm_path = tmp_path / "etc" / "jts-usb.nmconnection"

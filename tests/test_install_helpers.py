@@ -1195,33 +1195,49 @@ install_alsa
 """
 
 
+_CAMILLA_SITE = """
+CAMILLA_DIR="$ROOT/opt/camilladsp"
+CAMILLA_CONF="$ROOT/etc/camilladsp"
+CAMILLA_VERSION=v0 CAMILLA_TARBALL=c.tar.gz CAMILLA_URL=unused CAMILLA_SHA256=0
+ensure_state_dir() { :; }
+curl() { : > "${@: -2:1}"; }
+sha256sum() { cat > /dev/null; }
+tar() { printf 'new\\n' > "${@: -2:1}/camilladsp"; }
+install_camilladsp
+"""
+_AUDIO_PATH_SITES = [
+    ("rust-daemons.sh", _RUST_DAEMON_SITE, "opt/jasper/bin/jasper-fanin", 0o755),
+    ("ring-platform.sh", _RING_IOPLUG_SITE, "plugins/libasound_module_pcm_jts_ring.so", 0o644),
+    ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/60-jts-ring.conf", 0o644),
+    ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/62-jts-ring-grouping.conf", 0o644),
+    ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/63-jts-ring-dac-content.conf", 0o644),
+    ("ring-platform.sh", _RING_CONF_SITE, "etc/tmpfiles.d/jts-ring.conf", 0o644),
+    ("alsa.sh", _ALSA_SITE, "etc/modules-load.d/snd-aloop.conf", 0o644),
+    ("alsa.sh", _ALSA_SITE, "etc/modprobe.d/snd-aloop.conf", 0o644),
+    ("alsa.sh", _ALSA_SITE, "usr/local/sbin/jasper-render-asound-conf", 0o755),
+    ("alsa.sh", _ALSA_SITE, "etc/jasper/asoundrc.jasper.source", 0o644),
+    ("dsp-runtime.sh", _CAMILLA_SITE, "opt/camilladsp/camilladsp", 0o755),
+]
+
+
 @pytest.mark.parametrize(
-    ("lib", "site", "destination"),
-    [
-        ("rust-daemons.sh", _RUST_DAEMON_SITE, "opt/jasper/bin/jasper-fanin"),
-        ("ring-platform.sh", _RING_IOPLUG_SITE, "plugins/libasound_module_pcm_jts_ring.so"),
-        ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/60-jts-ring.conf"),
-        ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/62-jts-ring-grouping.conf"),
-        ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/63-jts-ring-dac-content.conf"),
-        ("ring-platform.sh", _RING_CONF_SITE, "etc/tmpfiles.d/jts-ring.conf"),
-        ("alsa.sh", _ALSA_SITE, "etc/modules-load.d/snd-aloop.conf"),
-        ("alsa.sh", _ALSA_SITE, "etc/modprobe.d/snd-aloop.conf"),
-        ("alsa.sh", _ALSA_SITE, "usr/local/sbin/jasper-render-asound-conf"),
-        ("alsa.sh", _ALSA_SITE, "etc/jasper/asoundrc.jasper.source"),
-    ],
-    ids=lambda value: value if "/" in value else None,
+    ("lib", "site", "destination", "mode"),
+    _AUDIO_PATH_SITES,
+    ids=[row[2] for row in _AUDIO_PATH_SITES],
 )
-def test_an_audio_path_file_keeps_its_old_bytes_when_the_rename_fails(
-    tmp_path, lib, site, destination
+def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
+    tmp_path, lib, site, destination, mode
 ):
     """The binaries, ring plugin and ALSA/kmod/tmpfiles files the audio path
     starts from are promoted by flush and rename (#6462): a run that dies
-    before the rename leaves the old file whole and no staged copy."""
+    before the rename leaves the old file whole, not executable and with no
+    staged copy; a good run leaves the mode that non-root renderers need."""
     root = tmp_path / "root"
     target = root / destination
     for directory in (target.parent, root / "usr/local/sbin"):
         directory.mkdir(parents=True, exist_ok=True)
     target.write_text("old generation\n", encoding="utf-8")
+    target.chmod(0o600)
     text = re.sub(
         "/(etc|usr/local|var)/",
         lambda m: f"{root}{m.group(0)}",
@@ -1239,7 +1255,8 @@ def test_an_audio_path_file_keeps_its_old_bytes_when_the_rename_fails(
             f'done; exec {shlex.quote(shutil.which("install") or "/usr/bin/install")} "${{args[@]}}"\n'
         ),
         "mv": (
-            f'if [[ "${{!#}}" == {shlex.quote(str(target))} ]]; then : > {shlex.quote(str(fault))}; exit 1; fi\n'
+            f'if [[ -n "${{JTS_FAIL_RENAME:-}}" && "${{!#}}" == {shlex.quote(str(target))} ]]; then\n'
+            f'  : > {shlex.quote(str(fault))}; exit 1\nfi\n'
             f'exec {shlex.quote(shutil.which("mv") or "/bin/mv")} "$@"\n'
         ),
     }
@@ -1256,12 +1273,20 @@ def test_an_audio_path_file_keeps_its_old_bytes_when_the_rename_fails(
         f"source {shlex.quote(str(rooted_lib))}\n{site}"
     )
 
-    result = run_bash(["-c", script], timeout=30)
+    failed = run_bash(["-c", f"export JTS_FAIL_RENAME=1\n{script}"], timeout=30)
 
-    assert result.returncode != 0
-    assert fault.exists(), result.stderr
+    assert failed.returncode != 0
+    assert fault.exists(), failed.stderr
     assert target.read_text(encoding="utf-8") == "old generation\n"
+    assert target.stat().st_mode & 0o777 == 0o600
     assert not [p.name for p in target.parent.iterdir() if p.name.startswith(".")]
+
+    # Later steps of the same function may stop the run; only this
+    # destination is judged.
+    run_bash(["-c", script], timeout=30)
+
+    assert target.read_text(encoding="utf-8") != "old generation\n"
+    assert target.stat().st_mode & 0o777 == mode
 
 
 def test_outputd_readiness_restart_clears_prior_attempts_or_refuses(tmp_path):
