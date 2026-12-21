@@ -69,7 +69,7 @@ impl OutputdState {
         // Ring B honesty contract: under the shm_ring
         // content source, outputd reads the post-DSP program from an n-slot SHM
         // ping-pong ring, NOT an ALSA capture PCM — so `content.buffer_frames`
-        // above is a synthetic period-sized stand-in (neither sink opens a content
+        // above is a synthetic period-sized stand-in (outputd opens no content
         // PCM at all — ADR-0100 leaves the ring as outputd's one upstream).
         // This sub-block reports the TRUE Ring B capacity that
         // outputd requires of the writer — n_slots x slot_frames — so the synthetic

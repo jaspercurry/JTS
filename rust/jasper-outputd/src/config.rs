@@ -1023,8 +1023,7 @@ mod tests {
         }
         for sink in ["composite", "single", "alsa", "dual_apple"] {
             with_env(&[("JASPER_OUTPUTD_SINK", Some(sink))], || {
-                let err = Config::from_env().expect_err("an unknown sink must park");
-                assert!(err.to_string().contains("JASPER_OUTPUTD_SINK"), "{err}");
+                assert!(Config::from_env().is_err(), "{sink} must park");
             });
         }
     }

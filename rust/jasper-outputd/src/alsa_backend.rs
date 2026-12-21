@@ -134,8 +134,7 @@ fn final_sink_startup<T>(result: Result<T>) -> Result<T> {
 }
 
 /// The `NegotiatedPcm` reported in place of a content lane that was never opened
-/// — one stand-in for both sinks, so `/state` keeps one vocabulary whatever the
-/// transport.
+/// — so `/state` keeps the same `content` shape as an opened lane.
 ///
 /// `buffer_frames = period_frames` is deliberate: there is no ALSA capture ring
 /// here at all, so this is a period-sized stand-in, **NOT** a real jitter buffer.
