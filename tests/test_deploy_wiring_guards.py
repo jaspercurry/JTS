@@ -30,8 +30,7 @@ _INSTALL_SCRIPTS = installer_shell_paths()
 
 # deploy/ subtrees whose files are install-owned artifacts: each file
 # must be staged onto the Pi by an install step. Docs-only or laptop-side
-# content (e.g. deploy/provenance.toml is read by CI, not installed)
-# stays out of scope.
+# content stays out of scope.
 _SHIPPED_GLOBS = (
     "systemd/**/*",
     "udev/*.rules",
