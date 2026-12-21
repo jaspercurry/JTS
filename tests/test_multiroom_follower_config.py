@@ -36,7 +36,7 @@ from jasper.grouping.config import GroupingConfig
 # uses (the only difference is driver_domain + the loopback capture).
 from tests.test_active_speaker_baseline_profile import (
     _draft,
-    _dual_apple_topology,
+    _dac8x_topology,
     _valid_config,
 )
 from jasper.active_speaker.crossover_preview import build_crossover_preview
@@ -135,7 +135,7 @@ def test_program_channel_for_fail_closed() -> None:
 
 
 def test_apply_emits_reproves_applies_and_stashes(monkeypatch, tmp_path) -> None:
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -217,7 +217,7 @@ def test_apply_live_proof_failure_rolls_back_before_unlock(
 def test_apply_threads_pair_trim_into_driver_domain(monkeypatch, tmp_path) -> None:
     """Active followers clear outputd's dac_content trim lane, so grouping trim
     must be emitted into the relocated driver-domain graph."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -236,7 +236,7 @@ def test_apply_threads_pair_trim_into_driver_domain(monkeypatch, tmp_path) -> No
 def test_apply_refuses_unprovable_graph_no_emit(monkeypatch, tmp_path) -> None:
     """Invariant 5 (re-proof path): if the EMITTED driver-only graph cannot be
     re-proven, refuse to bond — CamillaDSP is never loaded."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -272,7 +272,7 @@ def test_apply_emit_gate_refusal_surfaces_as_follower_error(
     falls_back_to_solo) instead of the oneshot crashing."""
     import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
 
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -653,7 +653,7 @@ def test_restore_refuses_candidate_when_reproof_has_no_graph(
 
 def test_precheck_fails_closed_on_unreadable_topology(monkeypatch, tmp_path) -> None:
     """The re-proof must use the STRICT topology loader."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)

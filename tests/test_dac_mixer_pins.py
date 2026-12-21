@@ -14,7 +14,6 @@ import pytest
 
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_ID,
     HIFIBERRY_DAC8X_STUDIO_ID,
     HIFIBERRY_STUDIO_MIXER_CONTROLS,
     MixerControl,
@@ -24,7 +23,6 @@ from jasper.output.hat_eeprom import HatEeprom
 from jasper.cli.doctor import audio
 from jasper.output import classify as output_hardware
 from jasper.output.classify import (
-    OutputCardFact,
     OutputHardwareState,
     write_state,
 )
@@ -107,7 +105,7 @@ def studio_cget(
     return canned
 
 
-def record_dac(profile_id: str, card_id: str, *, children: int = 0) -> None:
+def record_dac(profile_id: str, card_id: str) -> None:
     write_state(
         OutputHardwareState(
             profile_id=profile_id,
@@ -115,10 +113,6 @@ def record_dac(profile_id: str, card_id: str, *, children: int = 0) -> None:
             status="ready",
             physical_output_count=8,
             selected_card_id=card_id,
-            child_devices=tuple(
-                OutputCardFact(card_id=f"{card_id}{index}", device_id=profile_id)
-                for index in range(children)
-            ),
         ),
         os.environ["JASPER_OUTPUT_HARDWARE_STATE_PATH"],
     )
@@ -398,41 +392,6 @@ def test_doctor_reads_a_percent_pin_through_the_simple_mixer(
 
     assert audio.check_dac_mixer_pins().status == expected
     assert calls == [["amixer", "-c", "AppleA", "sget", "Headphone"]]
-
-
-def test_a_composite_missing_a_card_is_never_half_pinned() -> None:
-    """Pairing a composite's control groups with fewer cards than it declares
-    children would pin part of the pair and report success for the rest."""
-
-    record_dac(DUAL_APPLE_USB_C_DAC_4CH_ID, "Apple", children=1)
-
-    with pytest.raises(ValueError):
-        output_hardware.mixer_pins_for_state(output_hardware.load_state())
-
-
-def test_doctor_checks_every_card_of_a_composite_dac(monkeypatch) -> None:
-    """A composite pairs one control group per child, so both dongles of the
-    4-channel pair are read, and one drifted card fails the check."""
-
-    record_dac(DUAL_APPLE_USB_C_DAC_4CH_ID, "Apple", children=2)
-    calls: list[list[str]] = []
-
-    def fake_run(cmd, *_args, **_kwargs):
-        calls.append(cmd)
-        low = cmd[2] == "Apple1"
-        return SimpleNamespace(
-            returncode=0,
-            stdout=f"Mono: Playback 90 [{75 if low else 100}%] [0.00dB] [on]\n",
-            stderr="",
-        )
-
-    monkeypatch.setattr(audio, "run", fake_run)
-
-    assert audio.check_dac_mixer_pins().status == "fail"
-    assert calls == [
-        ["amixer", "-c", "Apple0", "sget", "Headphone"],
-        ["amixer", "-c", "Apple1", "sget", "Headphone"],
-    ]
 
 
 def test_doctor_skips_a_dac_that_declares_no_pins(monkeypatch) -> None:

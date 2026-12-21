@@ -612,67 +612,59 @@
    ]
   },
   "hardware": {
-   "child_devices": [
-    {
-     "card_id": "A",
-     "child_id": "apple_dac_1",
-     "controller": "xhci-hcd.1",
-     "device_id": "apple_usb_c_dongle",
-     "device_label": "Apple USB-C audio adapter",
-     "physical_output_indexes": [
-      0,
-      1
-     ],
-     "serial": "DWH00000000000002",
-     "stable_path": "/sys/devices/platform/axi/1000120000.pcie/1f00300000.usb/xhci-hcd.1/usb3/3-1",
-     "usb_path": "3-1"
-    },
-    {
-     "card_id": "A_1",
-     "child_id": "apple_dac_2",
-     "controller": "xhci-hcd.1",
-     "device_id": "apple_usb_c_dongle",
-     "device_label": "Apple USB-C audio adapter",
-     "physical_output_indexes": [
-      2,
-      3
-     ],
-     "serial": "DWH00000000000003",
-     "stable_path": "/sys/devices/platform/axi/1000120000.pcie/1f00300000.usb/xhci-hcd.1/usb3/3-2",
-     "usb_path": "3-2"
-    }
-   ],
-   "clock_domain_id": "profile:dual-apple-usb-c-dac-4ch",
-   "clock_domain_label": "Dual Apple USB-C DAC pair (measured sync required)",
-   "device_id": "dual_apple_usb_c_dac_4ch",
-   "device_label": "Dual Apple USB-C DAC 4-channel pair",
+   "device_id": "hifiberry_dac8x",
+   "device_label": "HiFiBerry DAC8x",
    "outputs": [
     {
-     "human_label": "Apple DAC A left",
+     "human_label": "DAC output 1",
      "index": 0,
      "state": "unused",
-     "terminal_label": "A-L"
+     "terminal_label": "1"
     },
     {
-     "human_label": "Apple DAC A right",
+     "human_label": "DAC output 2",
      "index": 1,
      "state": "unused",
-     "terminal_label": "A-R"
+     "terminal_label": "2"
     },
     {
-     "human_label": "Apple DAC B left",
+     "human_label": "DAC output 3",
      "index": 2,
      "state": "unused",
-     "terminal_label": "B-L"
+     "terminal_label": "3"
     },
     {
-     "human_label": "Apple DAC B right",
+     "human_label": "DAC output 4",
      "index": 3,
      "state": "unused",
-     "terminal_label": "B-R"
+     "terminal_label": "4"
+    },
+    {
+     "human_label": "DAC output 5",
+     "index": 4,
+     "state": "unused",
+     "terminal_label": "5"
+    },
+    {
+     "human_label": "DAC output 6",
+     "index": 5,
+     "state": "unused",
+     "terminal_label": "6"
+    },
+    {
+     "human_label": "DAC output 7",
+     "index": 6,
+     "state": "unused",
+     "terminal_label": "7"
+    },
+    {
+     "human_label": "DAC output 8",
+     "index": 7,
+     "state": "unused",
+     "terminal_label": "8"
     }
    ],
-   "physical_output_count": 4
+   "physical_output_count": 8
   },
   "kind": "jts_output_topology",
   "name": "Speaker outputs",

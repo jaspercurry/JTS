@@ -41,7 +41,7 @@ def resolve_ring_wire(topology: Any = None) -> RingWire:
     - ``ring_a_channels`` — :data:`RING_A_CHANNELS` on every box.
     - ``ring_b_channels`` — from
       :func:`~jasper.active_speaker.output_contract.ring_channels_for_topology`.
-      A topology with no ring width (roleful, composite, explicit mono) falls
+      A topology with no ring width (roleful, explicit mono) falls
       back to the shipped stereo declaration, which is what that box's conf.d
       says and what an open-probe of it must ask for.
     - ``period_frames`` — :data:`RING_SLOT_FRAMES`, fan-in's compile-time slot

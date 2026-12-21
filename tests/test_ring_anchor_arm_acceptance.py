@@ -28,10 +28,7 @@ from jasper.fanin.coupling import (
 from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
 from tests._log_events import event_field_maps
 
-# The canonical saved dual-Apple composite: 4 outputs, left woofer/tweeter on
-# 0/1, right on 2/3. Reused rather than re-fabricated so this file cannot drift
-# from the shape P8b item 1b actually made ring-armable.
-from tests.test_composite_ring_arm_enabling import _composite_active_2way
+from tests.active_speaker_fixtures import _active_topology
 
 # The sibling suite's arm-spine setup (env isolation + every ring PREFLIGHT
 # forced to pass), so the two arm-level tests below exercise the spine rather
@@ -141,7 +138,11 @@ def _stage_box(
         "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH", str(metadata)
     )
 
-    monkeypatch.setattr(rh, "load_topology_for_wire", _composite_active_2way)
+    monkeypatch.setattr(
+        rh,
+        "load_topology_for_wire",
+        lambda *a, **k: _active_topology("stereo", "active_2_way"),
+    )
     return graph
 
 

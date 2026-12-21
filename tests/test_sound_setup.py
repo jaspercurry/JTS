@@ -47,7 +47,7 @@ from jasper.active_speaker.runtime_convergence import PARK_SKIPPED, park_and_com
 from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_UNCONFIGURED
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_ID, all_profiles as dac_all_profiles,
+    all_profiles as dac_all_profiles,
 )
 from jasper.platform.biquad import PeqFilter
 from jasper.camilla.client import CamillaController, CamillaUnavailable
@@ -1876,103 +1876,6 @@ def test_apply_measured_crossover_geometry_refuses_an_unreconcilable_declaration
             configured=_geometry(5500, 48),
             selected=_geometry(5500, 24),
         )
-
-
-LEFT_APPLE_SERIAL = "DWH00000000000001"
-RIGHT_APPLE_SERIAL = "DWH00000000000002"
-
-
-def _apple_cards(*serials: str) -> list[OutputCardFact]:
-    """The commissioned pair's cards, one per serial, on their fixed USB ports."""
-
-    return [
-        OutputCardFact(
-            card_id=card_id,
-            device_id=APPLE_USB_C_DONGLE_ID,
-            serial=serial,
-            usb_path=usb_path,
-            busnum="1",
-            controller="xhci-hcd.0",
-            endpoint_sync="SYNC",
-        )
-        for card_id, usb_path, serial in zip(
-            ("A", "A_1"), ("usb1/1-2", "usb1/1-1"), serials
-        )
-    ]
-
-
-def _observe_apple_cards(*serials: str) -> None:
-    """The reconciler's record of those cards, at the path conftest isolates."""
-    write_output_hardware_state(classify_output_cards(_apple_cards(*serials)))
-
-
-def _dual_apple_hardware() -> dict:
-    return {
-        "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
-        "physical_output_count": 4,
-        "child_devices": [
-            {
-                "child_id": "left_dac",
-                "device_id": "apple_usb_c_dongle",
-                "device_label": "Apple USB-C audio adapter",
-                "serial": LEFT_APPLE_SERIAL,
-                "physical_output_indexes": [0, 1],
-            },
-            {
-                "child_id": "right_dac",
-                "device_id": "apple_usb_c_dongle",
-                "device_label": "Apple USB-C audio adapter",
-                "serial": RIGHT_APPLE_SERIAL,
-                "physical_output_indexes": [2, 3],
-            },
-        ],
-    }
-
-
-def test_sound_output_topology_save_accepts_a_cross_child_speaker_group(tmp_path: Path):
-    """The save door persists a layout its own evaluation warns about."""
-
-    path = tmp_path / "output_topology.json"
-    _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
-
-    sound_active_speaker._save_output_topology_payload({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "dual_apple_pair",
-        "name": "Dual Apple cross-child mono",
-        "status": "draft",
-        "hardware": _dual_apple_hardware(),
-        "speaker_groups": [
-            {
-                "id": "mono",
-                "label": "Mono speaker",
-                "kind": "mono",
-                "mode": "active_2_way",
-                "channels": [
-                    {
-                        "role": "woofer",
-                        # Output 1 belongs to the left dongle...
-                        "physical_output_index": 0,
-                    },
-                    {
-                        "role": "tweeter",
-                        # ...and output 3 belongs to the right one.
-                        "physical_output_index": 2,
-                        "startup_muted": True,
-                        "protection_required": True,
-                    },
-                ],
-            },
-        ],
-        "routing": {"mono_group_id": "mono"},
-    })
-
-    topology = sound_setup._output_topology_payload()["output_topology"]
-
-    # Accepted, not refused: it persisted and it is not blocked.
-    assert path.exists()
-    assert topology["status"] == "valid"
-    assert topology["safety"]["blockers"] == []
 
 
 def test_sound_output_topology_save_validates_and_persists_complete_contract(tmp_path: Path):

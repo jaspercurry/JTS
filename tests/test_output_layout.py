@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE,
-    DUAL_APPLE_USB_C_DAC_4CH,
     HIFIBERRY_DAC8X,
 )
 from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
@@ -85,31 +84,6 @@ def test_no_active_lane_single_dac_is_missing_without_direct_fallback() -> None:
     assert layout.playback_device_source == MISSING_SOURCE
     assert layout.transport_channel_count == 0
     assert layout.subwoofer_supported is False
-
-
-def test_dual_apple_uses_the_active_ring() -> None:
-    children = [
-        {
-            "child_id": "apple_dac_1",
-            "device_id": "apple_usb_c_dongle",
-            "device_label": "A",
-            "physical_output_indexes": [0, 1],
-            "card_id": "AppleA",
-        },
-        {
-            "child_id": "apple_dac_2",
-            "device_id": "apple_usb_c_dongle",
-            "device_label": "B",
-            "physical_output_indexes": [2, 3],
-            "card_id": "AppleB",
-        },
-    ]
-    layout = resolve_output_layout(
-        _topology(DUAL_APPLE_USB_C_DAC_4CH.id, 4, children=children),
-    )
-    assert layout.playback_device == RING_ACTIVE_PLAYBACK_DEVICE
-    assert layout.playback_device_source == OUTPUTD_ACTIVE_LANE_SOURCE
-    assert layout.transport_channel_count == 4
 
 
 def test_explicit_override_wins_over_profile() -> None:

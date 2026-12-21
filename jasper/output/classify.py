@@ -23,7 +23,7 @@ from jasper.output.dac import (
     GENERIC_USB_STEREO,
     DacProfile,
     MixerControl,
-    mixer_control_groups_for,
+    mixer_controls_for,
     by_id as _dac_profile_by_id,
     label_for as _dac_label_for,
 )
@@ -352,7 +352,7 @@ def _registered_single_dac_cards(
         if _is_apple_output_card(card):
             continue
         profile = _dac_profile_by_id(card.device_id)
-        if profile is not None and profile.kind == "single":
+        if profile is not None:
             out.append((card, profile))
     return tuple(out)
 
@@ -562,8 +562,8 @@ def mixer_pins_for_state(
 ) -> tuple[tuple[str, MixerControl], ...]:
     """``(card_id, control)`` for every mixer pin the OBSERVED profile declares.
 
-    The one place the registry's per-child mixer policy is paired with the
-    cards the reconciler actually saw, so ``jasper-dac-init`` applies and
+    The one place the registry's mixer policy is paired with the
+    card the reconciler actually saw, so ``jasper-dac-init`` applies and
     ``jasper-doctor`` verifies the same list. Keyed on
     :attr:`OutputHardwareState.observed_profile_id`, not the driven lane: a
     hardware gain stage is worth pinning whenever the board is present, and a
@@ -575,19 +575,10 @@ def mixer_pins_for_state(
     profile_id = state.observed_profile_id
     if profile_id is None:
         return ()
-    groups = mixer_control_groups_for(profile_id)
-    if not groups:
+    card = state.selected_card_id or ""
+    if not card:
         return ()
-    if len(groups) == 1:
-        cards: list[str] = [state.selected_card_id or ""]
-    else:
-        cards = [child.card_id for child in state.child_devices]
-    return tuple(
-        (card, control)
-        for controls, card in zip(groups, cards, strict=True)
-        if card
-        for control in controls
-    )
+    return tuple((card, control) for control in mixer_controls_for(profile_id))
 
 
 def active_dac_profile_id(path: str | Path | None = None) -> str | None:

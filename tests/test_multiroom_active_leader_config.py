@@ -45,7 +45,7 @@ from tests.test_bass_extension_dynamic import _descriptor
 # driver-domain build is identical, only the config/state paths differ).
 from tests.test_active_speaker_baseline_profile import (
     _draft,
-    _dual_apple_topology,
+    _dac8x_topology,
     _valid_config,
 )
 from jasper.active_speaker.crossover_preview import build_crossover_preview
@@ -152,7 +152,7 @@ def test_precheck_emits_reproves_both_configs(monkeypatch, tmp_path) -> None:
     )
     from jasper.grouping.snapfifo import SNAPFIFO
 
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -207,7 +207,7 @@ def test_leader_bake_captures_ring_a_and_keeps_the_snapfifo_sink(
     from jasper.route.ring_wire import resolve_ring_wire
     from jasper.grouping.snapfifo import SNAPFIFO
 
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -231,7 +231,7 @@ def test_precheck_fails_closed_on_a_corrupt_topology(monkeypatch, tmp_path) -> N
     """An unreadable topology.json (the 2026-05-23 filesystem-loss class) refuses
     the bond under its own reason and emits neither config."""
 
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -254,7 +254,7 @@ def test_precheck_threads_pair_trim_into_leader_crossover(
     monkeypatch, tmp_path,
 ) -> None:
     """The leader plays through camilla#2, so pair trim belongs in that graph."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -270,7 +270,7 @@ def test_precheck_threads_pair_trim_into_leader_crossover(
 
 
 def test_precheck_refuses_uncommissioned_box_no_emit(monkeypatch, tmp_path) -> None:
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     for driver in draft["driver_research"]["drivers"]:
         driver.pop("recommended_highpass_hz", None)
@@ -296,7 +296,7 @@ def test_precheck_refuses_uncommissioned_box_no_emit(monkeypatch, tmp_path) -> N
 def test_pair_preserves_applied_tune_without_old_measurements(
     monkeypatch, tmp_path, role, stage,
 ):
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     applied = declared_profile_fixture(
@@ -359,7 +359,7 @@ def test_pair_preserves_applied_tune_without_old_measurements(
 def test_precheck_refuses_unprovable_crossover_graph(monkeypatch, tmp_path) -> None:
     """If camilla#2's emitted driver-domain graph cannot be re-proven, refuse to
     bond (no full-range emit) — the bake re-prove is never reached."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -392,7 +392,7 @@ def test_precheck_emit_gate_refusal_surfaces_as_leader_error(
     falls_back_to_solo) instead of the oneshot crashing."""
     import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
 
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -415,7 +415,7 @@ def test_precheck_emit_gate_refusal_surfaces_as_leader_error(
 
 def test_precheck_refuses_unprovable_bake_graph(monkeypatch, tmp_path) -> None:
     """A refused program bake prevents the leader from bonding."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -443,7 +443,7 @@ def test_precheck_fails_closed_on_unreadable_topology(monkeypatch, tmp_path) -> 
     """A corrupt/unreadable topology.json (the filesystem-loss class) must make
     precheck REFUSE — not fall through to an empty draft where a flat full-range
     graph would re-prove allowed and reach the tweeter."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -462,7 +462,7 @@ def test_precheck_bad_channel_fails_closed_as_leader_error(monkeypatch, tmp_path
     """A single active 2-way leader plays ONE inter-speaker channel; stereo/sub
     fail closed. The shared program_channel_for raises a follower-flavoured error
     that the leader arm re-raises as ActiveLeaderError (reason preserved)."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
@@ -476,7 +476,7 @@ def test_precheck_bad_channel_fails_closed_as_leader_error(monkeypatch, tmp_path
 def test_precheck_fails_closed_when_snapcast_missing(monkeypatch, tmp_path) -> None:
     """JTS5 incident (2026-06-23): an active leader hosts the wire (snapserver) +
     plays its own channel (snapclient)."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)

@@ -206,9 +206,8 @@ def test_live_output_failure_keeps_priority_over_the_parked_reason() -> None:
 )
 def test_setup_hint_fires_for_absent_or_non_alsa_output(outputd: dict | None) -> None:
     """Both halves of "outputd is not delivering" get the same hint: never
-    started at all (``outputd is None``), and the dual-Apple
-    ``action=park_until_active_graph`` path that keeps its socket alive on a
-    ``fake`` backend without ever opening ALSA.
+    started at all (``outputd is None``), and a parked outputd that keeps its
+    socket alive on a ``fake`` backend without ever opening ALSA.
     """
     health = compose_audio_health(
         airplay=_airplay(),
@@ -226,7 +225,7 @@ def test_setup_hint_fires_for_absent_or_non_alsa_output(outputd: dict | None) ->
         == audio_signal_path.UNDECLARED_HARDWARE_HEADLINE
     )
     detail = health["overall"]["detail"]
-    assert "Dual Apple USB-C DAC 4-channel pair" in detail
+    assert "HiFiBerry DAC8x" in detail
     assert "/sound/speaker/" in detail
 
 
@@ -242,11 +241,11 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
     )
     write_output_hardware_state(
         OutputHardwareState(
-            profile_id="dual_apple_usb_c_dac_4ch",
-            profile_label="Dual Apple USB-C DAC 4-channel pair",
+            profile_id="hifiberry_dac8x",
+            profile_label="HiFiBerry DAC8x",
             status="ready",
-            physical_output_count=4,
-            apple_dac_count=2,
+            physical_output_count=8,
+            apple_dac_count=0,
         ),
         path=tmp_path / "output_hardware.json",
     )
@@ -268,7 +267,7 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
         health["overall"]["headline"]
         == audio_signal_path.UNDECLARED_HARDWARE_HEADLINE
     )
-    assert "Dual Apple USB-C DAC 4-channel pair" in health["overall"]["detail"]
+    assert "HiFiBerry DAC8x" in health["overall"]["detail"]
 
 
 @pytest.mark.parametrize(
@@ -300,11 +299,8 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
                 issues=(
                     {
                         "severity": "blocker",
-                        "code": "dual_apple_usb_topology_mismatch",
-                        "message": (
-                            "two Apple DACs are present but not on the same "
-                            "USB controller/bus"
-                        ),
+                        "code": "multiple_registered_output_dacs",
+                        "message": "two registered output DACs are attached",
                     },
                 ),
             ),

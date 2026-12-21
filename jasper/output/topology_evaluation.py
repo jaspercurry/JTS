@@ -20,73 +20,6 @@ if TYPE_CHECKING:
     from jasper.output.topology import OutputTopology
 
 
-# The stable code for "one speaker's drivers are split across two child DACs of
-# a composite output device". Shared vocabulary: the /sound/ wizard keys its
-# disclosure notice off this exact string. See ``cross_child_group_verdicts``.
-CROSS_CHILD_GROUP_CODE = "speaker_group_spans_child_devices"
-
-
-def cross_child_group_verdicts(topology: OutputTopology) -> list[dict[str, Any]]:
-    """Return one verdict per speaker group whose drivers span two child DACs.
-
-    A composite output device (``hardware.child_devices``) is two or more
-    physically separate DACs driven from one process. Their clocks are NOT
-    corrected against each other: the composite clock contract is
-    ``measured_sync_required``, and ``PairedCompositeSink`` detects divergence
-    and fails closed rather than resampling it away. A speaker group whose
-    woofer sits on one child and whose tweeter on another puts that uncorrected
-    seam INSIDE a crossover, where inter-driver drift walks the crossover null.
-    The supported shape is one child DAC per speaker.
-
-    This is a FIDELITY verdict, not a hearing-safety one: every lane still
-    drives, nothing is at risk of damage, and the household may have a reason.
-    So it is reported at ``warning`` severity — it never joins ``blockers`` and
-    therefore never refuses the save or moves the topology to ``blocked``.
-
-    ``child_ids`` is sorted so it is comparable regardless of the order the
-    group happens to list its channels in.
-    """
-
-    children = topology.hardware.child_devices
-    if len(children) < 2:
-        return []
-    # Safe as a flat map: OutputHardware.validate() already refuses a physical
-    # output claimed by more than one child.
-    owner_by_index: dict[int, str] = {
-        index: child.child_id
-        for child in children
-        for index in child.physical_output_indexes
-    }
-    verdicts: list[dict[str, Any]] = []
-    for group in topology.speaker_groups:
-        owners: set[str] = set()
-        for channel in group.channels:
-            index = channel.physical_output_index
-            if index is None:
-                continue
-            owner = owner_by_index.get(index)
-            # An index no child claims is a DIFFERENT defect, owned by the
-            # composite's own output-map check.
-            if owner is not None:
-                owners.add(owner)
-        if len(owners) < 2:
-            continue
-        child_ids = sorted(owners)
-        verdicts.append({
-            "severity": "warning",
-            "code": CROSS_CHILD_GROUP_CODE,
-            "message": (
-                f"{group.label} is split across DACs {', '.join(child_ids)}; "
-                "keep every driver of one speaker on one DAC so its crossover "
-                "does not straddle two uncorrected clocks"
-            ),
-            "group_id": group.id,
-            "group_label": group.label,
-            "child_ids": child_ids,
-        })
-    return verdicts
-
-
 def evaluate_output_topology(topology: OutputTopology) -> dict[str, Any]:
     """Return deterministic safety/validity evidence for a topology."""
 
@@ -193,8 +126,6 @@ def evaluate_output_topology(topology: OutputTopology) -> dict[str, Any]:
                             f"{group.label} tweeter must require protection",
                         )
                     )
-
-    warnings.extend(cross_child_group_verdicts(topology))
 
     group_ids = {group.id for group in topology.speaker_groups}
     if topology.routing.main_left_group_id and topology.routing.main_left_group_id not in group_ids:

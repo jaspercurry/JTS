@@ -6,6 +6,7 @@
 See ADR-0233.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,7 @@ from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
+    write_state,
 )
 
 
@@ -148,6 +150,33 @@ def test_apple_dongle_check_ok_for_a_partial_record_naming_its_card(monkeypatch)
 
     assert result.status == "ok"
     assert result.reason == ""
+
+
+def test_apple_dongle_check_defers_to_the_blocked_record_for_two_dongles(
+    monkeypatch,
+):
+    """Two dongles enumerate two cards, so the jack advice is the wrong cause:
+    the row points at the record's blocker instead."""
+    write_state(
+        classify_output_cards([
+            OutputCardFact(card_id="A", device_id="apple_usb_c_dongle"),
+            OutputCardFact(card_id="A_1", device_id="apple_usb_c_dongle"),
+        ]),
+        os.environ["JASPER_OUTPUT_HARDWARE_STATE_PATH"],
+    )
+    monkeypatch.setattr(
+        audio,
+        "run",
+        _lsusb_only(
+            "Bus 001 Device 002: ID 05ac:110a Apple\n"
+            "Bus 001 Device 003: ID 05ac:110a Apple\n"
+        ),
+    )
+
+    result = audio.check_apple_dongle_audio()
+
+    assert result.status == "skipped"
+    assert result.reason == audio.REASON_OUTPUT_HARDWARE_BLOCKED
 
 
 def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
@@ -473,25 +502,6 @@ _I2S_STATE = OutputHardwareState(
     ),
 )
 
-# A partial record — e.g. a saved topology mismatch (apply_saved_topology_policy)
-# — still NAMES this I2S DAC; the check asks what hardware was observed, not
-# whether the reconciler is driving it.
-_I2S_STATE_PARTIAL = OutputHardwareState(
-    profile_id="hifiberry_dac8x",
-    profile_label="HiFiBerry DAC8x",
-    status="partial",
-    physical_output_count=8,
-    child_devices=(
-        OutputCardFact(
-            card_id="DAC8x",
-            device_id="hifiberry_dac8x",
-            endpoint_sync=None,
-            has_playback=True,
-        ),
-    ),
-)
-
-
 def test_dac_sync_mode_skips_before_probing_when_no_xvf_mic(monkeypatch):
     """Chip-AEC is moot without the mic, so the output probe must not run."""
     monkeypatch.setattr(audio.xvf3800, "is_present", lambda: False)
@@ -518,10 +528,9 @@ def test_dac_sync_mode_skips_before_probing_when_no_xvf_mic(monkeypatch):
         # A HiFiBerry/I2S HAT is a known profile with no USB endpoint sync
         # tag, so there is no USB sync mode to classify at all.
         (_I2S_STATE, "skipped", audio.REASON_DAC_SYNC_I2S),
-        (_I2S_STATE_PARTIAL, "skipped", audio.REASON_DAC_SYNC_I2S),
         (None, "warn", audio.REASON_OUTPUT_HARDWARE_STATE_UNAVAILABLE),
     ],
-    ids=["sync", "adaptive", "async", "i2s", "i2s-partial", "state-unavailable"],
+    ids=["sync", "adaptive", "async", "i2s", "state-unavailable"],
 )
 def test_check_dac_usb_sync_mode_verdicts(monkeypatch, state, status, reason):
     monkeypatch.setattr(audio.xvf3800, "is_present", lambda: True)

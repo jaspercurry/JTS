@@ -95,13 +95,11 @@ def test_asoundrc_no_longer_declares_any_camilla_to_outputd_lane():
 
 
 def test_every_single_dac_profile_renders_raw_hw_with_no_plug():
-    """Every registered single DAC profile renders `outputd_dac` as a raw
-    `type hw` block, never `type plug` — structurally, so the loop covers any
-    future single DAC profile automatically."""
+    """Every registered DAC profile renders `outputd_dac` as a raw `type hw`
+    block, never `type plug` — structurally, so the loop covers any future
+    DAC profile automatically."""
     render_lib = REPO / "deploy" / "lib" / "jasper-asound-render.sh"
     for profile in dac.all_profiles():
-        if profile.kind != "single":
-            continue
         env = os.environ.copy()
         env.update({
             "OUTPUT_DAC_ID": profile.id,
