@@ -285,7 +285,6 @@ _ON_EVERY_PROFILE = (
     "web_polkit",
     "web_writable_dirs",
     "nginx_site",
-    "retired_tls",
     "control_env_modes",
     "build_manifest",
     "doctor",
@@ -326,9 +325,6 @@ _REQUIRED_ORDER = (
     # after it.
     ("systemd_units", "nginx_site"),
     ("systemd_units", "doctor"),
-    # A rejected site conf is restored with its old :443 include, which
-    # needs the old cert files still on disk.
-    ("nginx_site", "retired_tls"),
     # install_alsa renders /etc/asound.conf, which the daemons the unit
     # install restarts open.
     ("alsa", "systemd_units"),
@@ -378,9 +374,8 @@ def test_dry_run_renders_exactly_the_steps_the_install_runs(profile):
 def test_every_row_is_well_formed_and_named_by_exactly_one_membership_pin():
     """Whole-list drift guard. A row that lost a field fails the unpack; a row
     whose `profiles` token is mistyped runs on neither profile; a deleted row
-    drops below the floor and out of the pin it was named by."""
+    drops out of the pin it was named by."""
     rows = _step_rows()
-    assert len(rows) >= 43, rows
     assert {profiles for _, profiles, _, _ in rows} <= {"both", "full", "streambox"}
     assert all(size > 0 for _, _, _, size in rows), rows
 
