@@ -19,10 +19,10 @@ from jasper.voice.model_downloads import (
     DEFAULT_RETRIES,
     DEFAULT_TIMEOUT_SECONDS,
     StageAsset,
-    active_wake_model,
     stage_model_assets,
 )
 from jasper.voice.wake_models import (
+    active_wake_model,
     openwakeword_stage_assets,
     seed_default_wake_model_env,
     wake_model_stage_assets,

@@ -20,7 +20,7 @@ import pytest
 
 from jasper.control import aec_endpoints
 from jasper.platform import atomic_io
-from jasper.voice import model_downloads, wake_models
+from jasper.voice import wake_models
 from jasper.voice.config import Config
 from jasper.web import _common, wake_setup
 from jasper.control.service_restart import RestartOutcome
@@ -232,7 +232,7 @@ def test_every_reader_of_an_unset_wake_model_resolves_the_registry_default(
     assert Config.from_env().wake_model == expected
     assert wake_setup._active_model({}) == expected
     assert aec_endpoints._read_wake_word_status()["model"] == expected
-    assert model_downloads.active_wake_model(
+    assert wake_models.active_wake_model(
         env={},
         jasper_env_path=str(tmp_path / "absent-jasper.env"),
         wake_env_path=str(tmp_path / "absent-wake.env"),

@@ -19,7 +19,6 @@ from typing import Any, Callable
 from jasper.voice import wake_models
 from jasper.platform.env_load import env_file_path, merged_env_files
 from jasper.platform.logging_setup import configure_logging
-from jasper.voice.model_downloads import active_wake_model
 from jasper.voice import model_discovery
 from jasper.voice.catalog import PROVIDERS, VALID_PROVIDER_IDS, default_voice_id
 from jasper.voice.provider_state import (
@@ -109,7 +108,7 @@ def _voice_view() -> dict[str, Any]:
 
 
 def _wake_view() -> dict[str, Any]:
-    active = active_wake_model(
+    active = wake_models.active_wake_model(
         env={}, jasper_env_path=env_file_path(),
         wake_env_path=wake_models.WAKE_MODEL_FILE,
     )

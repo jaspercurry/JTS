@@ -28,10 +28,17 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Iterable
 
 from jasper.platform.atomic_io import atomic_write_text, locked_update_env_file
-from jasper.platform.env_load import WAKE_MODEL_ENV_PATH, env_file_path, merged_env_files
+from jasper.platform.env_load import (
+    BASE_ENV_PATH,
+    WAKE_MODEL_ENV_PATH,
+    env_file_path,
+    merged_env_files,
+    parse_env_file,
+)
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
@@ -207,7 +214,7 @@ REGISTRY: tuple[WakeModelEntry, ...] = (
         pronunciation='Say "Hey Jarvis"',
         description=(
             "Original openWakeWord-bundled model. Requires the "
-            '“hey” precursor. Pre-2026-05 default for JTS.'
+            '“hey” precursor.'
         ),
         model="hey_jarvis",
         fa_per_hour=0.5,
@@ -314,6 +321,20 @@ def default() -> WakeModelEntry:
             "update jasper/voice/wake_models.py"
         )
     return entry
+
+
+def active_wake_model(
+    *,
+    env: Mapping[str, str] = os.environ,
+    jasper_env_path: str = BASE_ENV_PATH,
+    wake_env_path: str = WAKE_MODEL_ENV_PATH,
+) -> str:
+    """The model the voice daemon loads: wake file, then jasper.env, then
+    the process env, then :func:`default`."""
+    model = env.get("JASPER_WAKE_MODEL", "").strip()
+    model = parse_env_file(jasper_env_path).get("JASPER_WAKE_MODEL", model).strip()
+    model = parse_env_file(wake_env_path).get("JASPER_WAKE_MODEL", model).strip()
+    return model or default().model
 
 
 # ---- Selecting a model (ADR-0350) ---------------------------------------
@@ -470,8 +491,12 @@ def seed_default_wake_model_env() -> None:
         return
     entry = default()
     if not os.path.exists(entry.model):
-        # No stock fallback: a fresh speaker without its default model would
-        # not wake, so the install stops here and a re-run retries the fetch.
+        stated = active_wake_model(jasper_env_path=env_file_path(), wake_env_path=WAKE_MODEL_FILE)
+        if stated != entry.model:
+            print(f"  skipping wake_model.env seed: default file missing, {stated} stays active")
+            return
+        # No stock fallback: a speaker left on a missing default would not
+        # wake, so the install stops here and a re-run retries the fetch.
         raise SystemExit(
             f"default wake model {entry.key} missing ({entry.model}); "
             "re-run install.sh once online"

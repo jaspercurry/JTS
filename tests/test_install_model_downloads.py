@@ -132,6 +132,8 @@ def test_seed_names_the_default_or_stops_the_install(
     entry = dataclasses.replace(wake_models.default(), model=str(model))
     monkeypatch.setattr(wake_models, "default", lambda: entry)
     monkeypatch.setattr(wake_models, "WAKE_MODEL_FILE", str(wake_env))
+    monkeypatch.setenv("JASPER_ENV_FILE", str(tmp_path / "absent-jasper.env"))
+    monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
 
     if model_present:
         wake_models.seed_default_wake_model_env()
@@ -141,3 +143,22 @@ def test_seed_names_the_default_or_stops_the_install(
             wake_models.seed_default_wake_model_env()
         assert exc.value.code != 0
         assert not wake_env.exists()
+
+
+def test_seed_leaves_a_stated_model_alone_when_the_default_is_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """An upgraded speaker whose jasper.env states another model keeps it:
+    a failed default fetch neither stops the install nor writes a wake file."""
+    jasper_env = tmp_path / "jasper.env"
+    jasper_env.write_text("JASPER_WAKE_MODEL=hey_jarvis\n")
+    wake_env = tmp_path / "wake_model.env"
+    entry = dataclasses.replace(wake_models.default(), model=str(tmp_path / "absent.onnx"))
+    monkeypatch.setattr(wake_models, "default", lambda: entry)
+    monkeypatch.setattr(wake_models, "WAKE_MODEL_FILE", str(wake_env))
+    monkeypatch.setenv("JASPER_ENV_FILE", str(jasper_env))
+    monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
+
+    wake_models.seed_default_wake_model_env()
+
+    assert not wake_env.exists()

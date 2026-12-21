@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.voice import model_downloads
+from jasper.voice import model_downloads, wake_models
 from tests.download_response_fixtures import FakeResponse
 
 
@@ -23,7 +23,7 @@ def test_active_wake_model_uses_canonical_env_file_precedence(tmp_path: Path):
     jasper_env.write_text('JASPER_WAKE_MODEL="timer"\n')
     wake_env.write_text("JASPER_WAKE_MODEL='hey_mycroft'\n")
 
-    assert model_downloads.active_wake_model(
+    assert wake_models.active_wake_model(
         env={"JASPER_WAKE_MODEL": "hey_jarvis"},
         jasper_env_path=str(jasper_env),
         wake_env_path=str(wake_env),
