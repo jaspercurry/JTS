@@ -209,12 +209,6 @@ create_jasper_service_users() {
         # match each unit. Takes effect on the daemon's next start, which the
         # deploy performs.
         usermod -aG jts-ring jasper-control 2>/dev/null || true
-        # The renderer users were members while the per-renderer ring ingress
-        # existed; nothing arms it any more, so drop the stale grant on an
-        # upgraded box (a fresh box never had it).
-        # REMOVAL CONDITION: every box has taken one install after this lands.
-        gpasswd -d pi jts-ring 2>/dev/null || true
-        gpasswd -d shairport-sync jts-ring 2>/dev/null || true
     fi
     echo "  Service users ready: jasper-voice, jasper-mux, jasper-input, jasper-usbmic, jasper-control, jasper-web, jasper-recon (group: jasper), librespot, jasper-build (no JTS group); secrets: jasper-secrets = voice+web; intsecrets: jasper-intsecrets = voice+control+mux+web; jts-ring = jasper-web + jasper-control, both header READERS"
 }

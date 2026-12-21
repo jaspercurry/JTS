@@ -285,7 +285,6 @@ _ON_EVERY_PROFILE = (
     "web_polkit",
     "web_writable_dirs",
     "nginx_site",
-    "retired_tls",
     "control_env_modes",
     "build_manifest",
     "doctor",
@@ -326,9 +325,6 @@ _REQUIRED_ORDER = (
     # after it.
     ("systemd_units", "nginx_site"),
     ("systemd_units", "doctor"),
-    # A rejected site conf is restored with its old :443 include, which
-    # needs the old cert files still on disk.
-    ("nginx_site", "retired_tls"),
     # install_alsa renders /etc/asound.conf, which the daemons the unit
     # install restarts open.
     ("alsa", "systemd_units"),
