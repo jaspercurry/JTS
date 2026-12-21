@@ -11,7 +11,6 @@ stage, ``MIC_GAIN`` included.
 """
 from __future__ import annotations
 
-from contextlib import suppress
 from functools import partial
 import logging
 import math
@@ -20,7 +19,6 @@ import signal
 import sys
 import threading
 import time
-import wave
 from queue import Queue, Empty
 from pathlib import Path
 from typing import Optional
@@ -239,49 +237,6 @@ def _publish_capture_plan(
         "udp outputs: %s frame=%d samples (%d bytes)",
         " ".join(output_parts), OUT_FRAME_SAMPLES, OUT_FRAME_BYTES,
     )
-
-
-def _open_debug_wavs(debug_dir: str) -> tuple[wave.Wave_write, ...] | None:
-    """Open the capture-lane, pre-gain primary-beam and reference WAVs."""
-    if not debug_dir:
-        return None
-    try:
-        os.makedirs(debug_dir, exist_ok=True)
-        wavs = []
-        for name in ("mic_ch1", "aec_output", "ref"):
-            wav = wave.open(f"{debug_dir}/{name}.wav", "wb")
-            wav.setnchannels(1)
-            wav.setsampwidth(2)
-            wav.setframerate(SAMPLE_RATE)
-            wavs.append(wav)
-        logger.warning(
-            "DEBUG RECORD MODE: writing mic/aec/ref WAVs to %s "
-            "until shutdown",
-            debug_dir,
-        )
-    except OSError as e:
-        logger.error(
-            "failed to open debug record dir %s: %s; skipping",
-            debug_dir, e,
-        )
-        return None
-    return tuple(wavs)
-
-
-def _write_debug_wavs(
-    wavs: tuple[wave.Wave_write, ...],
-    mic_bytes: bytes, aec_bytes: bytes, ref_bytes: bytes,
-) -> bool:
-    """Append one frame to each debug WAV; False once a write fails."""
-    mic_wav, aec_wav, ref_wav = wavs
-    try:
-        mic_wav.writeframes(mic_bytes)
-        aec_wav.writeframes(aec_bytes)
-        ref_wav.writeframes(ref_bytes)
-    except OSError as e:
-        logger.error("debug wav write failed: %s", e)
-        return False
-    return True
 
 
 def _check_mic_stall(consecutive_empty_sec: int, stall_restart_sec: int) -> None:
@@ -542,9 +497,6 @@ def _aec_loop(
     order; the mic queue paces the loop and feeds both stall watchdogs. The
     primary beam goes out on the `on` leg after the post gain; a missing
     primary frame skips the iteration.
-
-    With `JASPER_AEC_DEBUG_RECORD_DIR` set, the capture lane, the pre-gain
-    primary beam and the reference are also written to WAV files there.
     """
     config = config or BridgeConfig.from_env()
     chip_beam_plan = chip_beam_plan or config.chip_beam_plan
@@ -577,7 +529,6 @@ def _aec_loop(
     frames_processed = 0
     chip_primary_missing_log = DropLogDebouncer()
     window = _RmsWindow(chip_primary_leg=chip_aec_primary_leg)
-    debug_wavs = _open_debug_wavs(config.debug_record_dir)
 
     try:
         while not _shutdown.is_set():
@@ -608,10 +559,6 @@ def _aec_loop(
                 continue
             usb_host_mic.select(raw0_bytes, chip_frames)
 
-            if debug_wavs is not None and not _write_debug_wavs(
-                debug_wavs, mic_bytes, primary, ref_bytes,
-            ):
-                debug_wavs = None
             clean, clipped_samples, total_samples = _apply_mic_output_gain(
                 primary,
                 mic_gain_lin,
@@ -629,9 +576,6 @@ def _aec_loop(
     finally:
         for emitter in emitters.values():
             emitter.close()
-        for wav in debug_wavs or ():
-            with suppress(OSError):
-                wav.close()
 
 
 def _park(code: int, reason: str, detail: str) -> int:

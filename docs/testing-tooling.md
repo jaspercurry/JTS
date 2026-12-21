@@ -27,7 +27,6 @@ restate either.
 | Test the assistant's *behavior* (does it call the right tool) | [Voice-eval (paid LLM tests)](#voice-eval-paid-llm-tests) |
 | Count wake-word detections on captured audio offline | [Wake-word scoring (offline)](#wake-word-scoring-offline) |
 | Pull production wake events + clips off the Pi | [Wake-event telemetry (production)](#wake-event-telemetry-production) |
-| Capture the AEC bridge's three streams | [Capture: 3-stream bridge captures](#capture-3-stream-bridge-captures) |
 | Generate a fixed audio test track | [Test-track generation](#test-track-generation) |
 | Diagnose a bridge / AEC issue forensically | [AEC / bridge forensics](#aec--bridge-forensics) |
 | Read the reverse `JTS Mic` emit→ALSA-write latency | [USB microphone export latency](#usb-microphone-export-latency) |
@@ -168,7 +167,6 @@ Live Pi state without modifying anything:
 | [`scripts/tail-pi-logs.sh`](../scripts/tail-pi-logs.sh) | Live tail of all `jasper-*` units |
 | [`scripts/jasper-trace.sh`](../scripts/jasper-trace.sh) | Filtered live tail of `event=` lines only (duck transitions, source preempts, volume routing, wake/turn boundaries) |
 | [`scripts/airplay-latency-probe.sh`](../scripts/airplay-latency-probe.sh) | Read-only capture of the AirPlay latency budget + AP2 stream type a real sender negotiates, so you know whether a bonded leader's downstream delay fits. No config change, no restart |
-| [`scripts/jasper-pipe-probe`](../scripts/jasper-pipe-probe) | Renderer clock-integrity instrument: `gen-wav`/`gen-click` write the probe WAVs, `capture` pulls outputd's post-DSP `:9891` reference tap and writes an `OUT.raw.json` manifest (tap geometry, reject tallies, `all_zero`, `START_MONOTONIC_NS`), `analyze` prints per-second dominant frequency / THD+N / phase-glitch count / pitch-offset ppm (a meter — always exits 0), and `latency` measures one lane's launch-to-tap delay for before/after only. **Exits 4** unless `/var/lib/jasper/build.txt` names this checkout's commit (`--allow-skew` overrides) and **exits 3** when the instrument was blind; an all-zero tap is reported, not failed |
 | `ssh pi@jts.local sudo bash jts/scripts/pi-bundle.sh` | One-shot full diagnostic dump as a tarball |
 
 Read-only `jasper-active-speaker` verbs (none of them plays sound):
@@ -259,28 +257,8 @@ SQLite at `/var/lib/jasper/wake-events/wake-events.sqlite3` plus per-event WAVs
 | [`scripts/fetch-wake-events.sh`](../scripts/fetch-wake-events.sh) | Consistent SQLite snapshot + all WAVs to `./wake-events/<UTC-ts>/`, with `index.csv` / `index.tsv` |
 | [`scripts/audit-wake-events.sh`](../scripts/audit-wake-events.sh) | WAV integrity + cross-leg parity (xcorr alignment) + DB column populated counts (wraps `scripts/_audit_wake_events.py`) |
 
-**Production telemetry only.** Controlled-lab WAVs (from `wake-rate-test.sh` or
-`capture-reference-condition.sh`) have a different schema and different
-assumptions — score them offline instead of ingesting them here.
-
----
-
-## Capture: 3-stream bridge captures
-
-Both use the AEC bridge's debug-record mode (`JASPER_AEC_DEBUG_RECORD_DIR`, see
-[`jasper/cli/aec_bridge.py`](../jasper/cli/aec_bridge.py) `_aec_loop` — three
-time-aligned WAVs: `mic_ch1` capture lane, `aec_output` pre-gain primary chip beam, `ref` playback
-reference) through one helper, `aec_debug_record_capture` in
-[`scripts/_lib.sh`](../scripts/_lib.sh), and stop `jasper-voice` during
-capture. Outputs are renamed `aec-off.wav` / `aec-on.wav` / `reference.wav`.
-
-| Tool | Methodology | Output | When |
-|---|---|---|---|
-| [`scripts/wake-rate-test.sh`](../scripts/wake-rate-test.sh) | Fixed track played from a phone; cross-correlation locates each utterance; per-utterance detection status | `logs/wake-rate/<session>/test-<N>/` | Reproducible cross-session A/B of bridge configs, AEC engines or wake models |
-| [`scripts/capture-reference-condition.sh`](../scripts/capture-reference-condition.sh) | Live speech, one capture per stylistic condition (whisper-quiet, music-yell, …) | `reference-conditions/<condition>/` | Personalized baseline covering real speech variation. User-private, gitignored |
-
-A new bridge capture calls the same helper, as
-`scripts/verify-ref-no-silence-bug.sh` does.
+**Production telemetry only.** Controlled-lab WAVs have a different schema and
+different assumptions — score them offline instead of ingesting them here.
 
 ---
 
@@ -299,8 +277,7 @@ bash scripts/make-wake-test-track.sh <slug>
 ```
 
 TTS-based fixed track (N × phrase, fixed gaps) for "the same N utterances every
-time". Output lands at `logs/wake-test-track/<slug>/<slug>.wav`, which
-`wake-rate-test.sh` finds automatically. Helper:
+time". Output lands at `logs/wake-test-track/<slug>/<slug>.wav`. Helper:
 [`scripts/_make_wake_test_track.py`](../scripts/_make_wake_test_track.py).
 
 ---
@@ -309,7 +286,6 @@ time". Output lands at `logs/wake-test-track/<slug>/<slug>.wav`, which
 
 | Tool | Purpose |
 |---|---|
-| [`scripts/verify-ref-no-silence-bug.sh`](../scripts/verify-ref-no-silence-bug.sh) | Verifies the ref-path fixes (resampler HF loss, silence fallback, drain-newest dup-frame) are active on the deployed build |
 | [`scripts/xvf-interrogate.sh`](../scripts/xvf-interrogate.sh) | Deep XVF3800 dump — USB descriptors, ALSA card state, all chip params, RMS levels, tagged by chip iSerial |
 
 If you write a forensic analyzer and use it more than twice, promote it to
@@ -462,10 +438,7 @@ arm's path is clear (`--attest-rig-clear`); a power sign voids it.
 Default to extending. Add a new tool only for **a different audio source** the
 existing ones can't reach (phone relay vs. XVF over USB-UAC2 vs. a Bluetooth
 remote mic), **a different output audience**, or **a fundamentally different
-question**. A flag on an existing tool is almost always cheaper than a new file
-— especially watch for re-implementing the systemd drop-in / debug-record /
-bridge-stop dance, which `wake-rate-test.sh` and `capture-reference-condition.sh`
-already own.
+question**. A flag on an existing tool is almost always cheaper than a new file.
 
 Add a tool here in the same PR that adds it, and delete its row in the same PR
 that deletes it — a row for a file that no longer exists is stale prose. Strike

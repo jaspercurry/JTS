@@ -50,7 +50,6 @@ class BridgeConfig:
     mic_device: str
     mic_gain_db: float
     stall_restart_sec: int
-    debug_record_dir: str
     chip_beam_plan: _mic_profile.ChipBeamPlan | None
     chip_aec_primary_leg: str
     chip_reference_pcm: str
@@ -75,7 +74,6 @@ class BridgeConfig:
             ),
             mic_gain_db=float(os.environ.get("JASPER_AEC_MIC_GAIN_DB", AEC_MIC_GAIN_DB_DEFAULT)),
             stall_restart_sec=int(float(os.environ.get("JASPER_AEC_STALL_RESTART_SEC", "5"))),
-            debug_record_dir=os.environ.get("JASPER_AEC_DEBUG_RECORD_DIR", "").strip(),
             chip_beam_plan=chip_beam_plan,
             chip_aec_primary_leg=_chip_aec_primary_leg(chip_beam_plan),
             chip_reference_pcm=os.environ.get("JASPER_OUTPUTD_CHIP_REF_PCM", "").strip(),
