@@ -51,10 +51,7 @@ def test_generic_usb_stereo_writes_no_mixer_and_arms_no_active_lane() -> None:
     assert dac.active_outputd_lane_channels_for(GENERIC_USB_STEREO.id) is None
     assert GENERIC_USB_STEREO.usb_ids == ()
     assert GENERIC_USB_STEREO.latency_floor is None
-    assert (GENERIC_USB_STEREO.final_edge_format, GENERIC_USB_STEREO.outputd_sink) == (
-        "S16_LE",
-        "single_alsa",
-    )
+    assert GENERIC_USB_STEREO.final_edge_format == "S16_LE"
     assert dac.profile_for_card_label("Some USB Audio DAC") is None
 
 
@@ -87,7 +84,6 @@ def test_apple_usb_c_dongle_profile_captures_current_mixer_policy() -> None:
         "Single Apple USB audio device clock"
     )
     assert APPLE_USB_C_DONGLE.clock_domain_contract == "single_device"
-    assert APPLE_USB_C_DONGLE.outputd_sink == "single_alsa"
     assert APPLE_USB_C_DONGLE.supports_active_outputd_lane is True
     assert APPLE_USB_C_DONGLE.active_outputd_lane_channels == 2
     assert APPLE_USB_C_DONGLE.usb_ids == (APPLE_DONGLE_USB_ID,)
@@ -108,7 +104,6 @@ def test_hifiberry_dac8x_base_and_studio_share_one_set_of_values() -> None:
         "Single HiFiBerry DAC8x device clock"
     )
     assert HIFIBERRY_DAC8X.clock_domain_contract == "single_device"
-    assert HIFIBERRY_DAC8X.outputd_sink == "single_alsa"
     assert HIFIBERRY_DAC8X.connection == "i2s"
     # Stage 2: the DAC-agnostic transport carries a coherent 8-channel single
     # DAC, so the DAC8x declares the active outputd lane at its full width.
@@ -417,7 +412,6 @@ def test_dual_apple_profile_is_first_class_composite_four_output_dac() -> None:
     assert DUAL_APPLE_USB_C_DAC_4CH.clock_domain_contract == (
         "measured_sync_required"
     )
-    assert DUAL_APPLE_USB_C_DAC_4CH.outputd_sink == "composite"
     assert DUAL_APPLE_USB_C_DAC_4CH.connection == "usb"
     assert DUAL_APPLE_USB_C_DAC_4CH.child_profile_ids == (
         APPLE_USB_C_DONGLE_ID,
@@ -444,7 +438,6 @@ def test_profile_validation_rejects_bad_static_shapes() -> None:
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
             clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             connection="spi",  # type: ignore[arg-type]
         )
@@ -458,7 +451,6 @@ def test_profile_validation_rejects_bad_static_shapes() -> None:
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
             clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
         )
 
@@ -471,7 +463,6 @@ def test_profile_validation_rejects_bad_static_shapes() -> None:
             coherent_clock_domain=False,
             clock_domain_label="Bad clock",
             clock_domain_contract="measured_sync_required",
-            outputd_sink="composite",
             supported_card_matches=("usb",),
             child_profile_ids=(APPLE_USB_C_DONGLE_ID,),
         )
@@ -488,7 +479,6 @@ def test_profile_validation_rejects_bad_static_shapes() -> None:
             coherent_clock_domain=False,
             clock_domain_label="Bad clock",
             clock_domain_contract="measured_sync_required",
-            outputd_sink="composite",
             supported_card_matches=("usb",),
             child_profile_ids=(APPLE_USB_C_DONGLE_ID, APPLE_USB_C_DONGLE_ID),
             mixer_controls=APPLE_USB_C_DONGLE.mixer_controls,
@@ -503,7 +493,6 @@ def test_profile_validation_rejects_bad_static_shapes() -> None:
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
             clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             supports_active_outputd_lane=True,
         )
@@ -519,7 +508,6 @@ def test_active_lane_width_stays_within_physical_outputs() -> None:
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
             clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             supports_active_outputd_lane=True,
             active_outputd_lane_channels=4,
@@ -534,7 +522,6 @@ def test_active_lane_width_stays_within_physical_outputs() -> None:
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
             clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             active_outputd_lane_channels=2,
         )
@@ -695,7 +682,6 @@ def test_the_accepted_final_edge_format_set_is_exactly_what_outputd_parses() -> 
             coherent_clock_domain=True,
             clock_domain_label="Accepted clock",
             clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("accepted",),
             final_edge_format=value,
         )
@@ -715,7 +701,6 @@ def test_the_accepted_final_edge_format_set_is_exactly_what_outputd_parses() -> 
                 coherent_clock_domain=True,
                 clock_domain_label="Rejected clock",
                 clock_domain_contract="single_device",
-                outputd_sink="alsa",
                 supported_card_matches=("rejected",),
                 final_edge_format=rejected,
             )
@@ -816,7 +801,6 @@ def test_final_edge_format_rejects_unsupported_value() -> None:
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
             clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             final_edge_format="FLOAT_LE",
         )
@@ -844,33 +828,6 @@ def test_final_edge_format_for_round_trips_for_bash() -> None:
     # above, so a new profile cannot introduce an unparseable value.
     for profile in dac.all_profiles():
         assert dac.final_edge_format_for(profile.id) in dac.FINAL_EDGE_FORMATS
-
-
-def test_every_registry_row_declares_a_sink_outputd_can_parse() -> None:
-    """The reconciler writes ``outputd_sink`` verbatim into JASPER_OUTPUTD_SINK
-    off the SAME probe as the edge format (ADR-0235 R1), so a spelling outputd's
-    parser does not know parks the final-output owner at exit 78 exactly as an
-    unknown format does.
-    """
-    rust_arms = set(
-        _rust_env_match_literals(
-            'let sink_mode = match env_str("JASPER_OUTPUTD_SINK", "single_alsa")',
-            "JASPER_OUTPUTD_SINK",
-        )
-    )
-    # The literal is the non-vacuity proof that the parser found a real block.
-    assert "composite" in rust_arms, (
-        "outputd's JASPER_OUTPUTD_SINK arm block parsed to "
-        f"{sorted(rust_arms)} — the regex is probably reading the wrong block"
-    )
-    emitted = {profile.outputd_sink for profile in dac.all_profiles()}
-    assert emitted <= rust_arms, (
-        "the outputd sink vocabulary drifted between its two owners. "
-        f"jasper/output/dac.py emits {sorted(emitted)}; "
-        f"rust/jasper-outputd/src/config.rs parses {sorted(rust_arms)}. "
-        "Registry-only (emitted but unparseable -> parked final-output owner "
-        f"at exit 78): {sorted(emitted - rust_arms)}"
-    )
 
 
 def _all_attr_matches(text: str, attr: str, key: str) -> list[str]:

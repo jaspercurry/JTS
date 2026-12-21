@@ -391,7 +391,6 @@ def register_passive_only_dac(monkeypatch) -> DacProfile:
         coherent_clock_domain=True,
         clock_domain_label="Single bench passive-only device clock",
         clock_domain_contract="single_device",
-        outputd_sink="alsa",
         supported_card_matches=("bench passive only",),
         supports_active_outputd_lane=False,
     )

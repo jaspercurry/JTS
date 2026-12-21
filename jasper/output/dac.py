@@ -136,11 +136,6 @@ class DacProfile:
     coherent_clock_domain: bool
     clock_domain_label: str
     clock_domain_contract: ClockDomainContract
-    # Emitted VERBATIM as JASPER_OUTPUTD_SINK by jasper-audio-hardware-reconcile
-    # (ADR-0235 R1). outputd accepts only the spellings its config.rs parser
-    # lists and parks at exit 78 on any other, so a new row's value must be one
-    # of them (pinned by test_every_registry_row_declares_a_sink_outputd_can_parse).
-    outputd_sink: str
     supported_card_matches: tuple[str, ...]
     # Card labels a driver emits for MORE THAN ONE board, routable only when
     # the fitted HAT's EEPROM product is one of `hat_products`. Kept apart
@@ -242,8 +237,6 @@ class DacProfile:
             raise ValueError(
                 f"{self.id}: unsupported final_edge_format {self.final_edge_format!r}"
             )
-        if not self.outputd_sink.strip():
-            raise ValueError(f"{self.id}: outputd_sink is required")
         if (
             not self.supported_card_matches
             and not self.child_profile_ids
@@ -337,7 +330,6 @@ APPLE_USB_C_DONGLE = DacProfile(
     coherent_clock_domain=True,
     clock_domain_label="Single Apple USB audio device clock",
     clock_domain_contract="single_device",
-    outputd_sink="single_alsa",
     supported_card_matches=("usb-c to 3.5mm",),
     usb_ids=(APPLE_DONGLE_USB_ID,),
     mixer_controls=(APPLE_HEADPHONE_CONTROL,),
@@ -382,7 +374,6 @@ HIFIBERRY_DAC8X = DacProfile(
     coherent_clock_domain=True,
     clock_domain_label="Single HiFiBerry DAC8x device clock",
     clock_domain_contract="single_device",
-    outputd_sink="single_alsa",
     connection="i2s",
     # Exactly the one string the kernel emits for this board, and nothing
     # fuzzier. `rpi-simple-soundcard.c` binds compatible
@@ -522,7 +513,6 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
     coherent_clock_domain=True,
     clock_domain_label="Single InnoMaker HiFi AMP Pro device clock",
     clock_domain_contract="single_device",
-    outputd_sink="single_alsa",
     connection="i2s",
     supported_card_matches=(
         r"\bsnd_rpi_merus_amp\b",
@@ -581,7 +571,6 @@ DUAL_APPLE_USB_C_DAC_4CH = DacProfile(
     coherent_clock_domain=False,
     clock_domain_label="Dual Apple USB-C DAC pair (measured sync required)",
     clock_domain_contract="measured_sync_required",
-    outputd_sink="composite",
     supported_card_matches=("usb-c to 3.5mm",),
     usb_ids=(APPLE_DONGLE_USB_ID,),
     child_profile_ids=(APPLE_USB_C_DONGLE_ID, APPLE_USB_C_DONGLE_ID),
@@ -643,7 +632,6 @@ GENERIC_USB_STEREO = DacProfile(
     coherent_clock_domain=True,
     clock_domain_label="Single USB audio device clock",
     clock_domain_contract="single_device",
-    outputd_sink="single_alsa",
     supported_card_matches=(),
 )
 

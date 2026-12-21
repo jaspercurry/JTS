@@ -59,39 +59,34 @@ def active_lane_channels_for_dac(run: Pass, dac_id: str) -> tuple[int | None, bo
     return None, bool(known)
 
 
-def final_edge_format_for_dac(run: Pass, dac_id: str) -> tuple[str, str]:
-    """A recognized DAC's declared final-edge ALSA format AND its outputd
-    sink kind, from ONE profile lookup (ADR-0235 R1).
-
-    BOTH or NEITHER: outputd's ``env_str`` defaults only on an UNSET key,
-    so an empty JASPER_OUTPUTD_SINK fails its config parse and parks it at
-    exit 78. Resolved BY ID off whichever profile the caller armed.
-    """
+def final_edge_format_for_dac(run: Pass, dac_id: str) -> str:
+    """A recognized DAC's declared final-edge ALSA format, resolved BY ID off
+    whichever profile the caller armed (ADR-0235 R1). Empty when the registry
+    cannot answer."""
     if not dac_id:
-        return "", ""
+        return ""
     try:
         # lazy: patch target — the tests replace it on the source
         # module, which only a per-call import sees.
-        from jasper.output.dac import by_id, final_edge_format_for
+        from jasper.output.dac import final_edge_format_for
 
         fmt = final_edge_format_for(dac_id)
-        profile = by_id(dac_id)
     # noqa reason: any failure preserves the previous edge format; writing a
     # guess would silently narrow a wide DAC edge.
     except Exception:  # noqa: BLE001
         run.mark_degraded()
-        return "", ""
-    if fmt and profile is not None:
-        return fmt, profile.outputd_sink
-    return "", ""
+        return ""
+    return fmt or ""
 
 
 def dac_format_actions_for_recognized(
     run: Pass, dac_id: str
 ) -> tuple[list[EnvAction], str]:
-    """A recognized DAC's declared edge format AND sink as env actions, plus
-    the format the file will state — or NO actions when the registry probe
-    is unavailable, since one lookup answers both and they degrade together.
+    """A recognized DAC's declared edge format AND the sink as env actions,
+    plus the format the file will state — or NO actions when the registry
+    probe is unavailable, so the two keys degrade together. outputd's
+    ``env_str`` defaults only on an UNSET key, so an empty
+    JASPER_OUTPUTD_SINK would fail its config parse.
 
     Empty is a MEANINGFUL value on the format key (outputd reads it as
     S16_LE), so writing it on a lost probe would silently NARROW a wide
@@ -99,7 +94,7 @@ def dac_format_actions_for_recognized(
     option: on a same-pass id change the stale value parks outputd at exit
     78 rather than converting audio wrongly.
     """
-    dac_format, dac_sink = final_edge_format_for_dac(run, dac_id)
+    dac_format = final_edge_format_for_dac(run, dac_id)
     if not dac_format:
         preserved = read_env_file(run.outputd_env_target).get(
             "JASPER_OUTPUTD_DAC_FORMAT", ""
@@ -114,7 +109,7 @@ def dac_format_actions_for_recognized(
         return [], preserved
     return [
         ("JASPER_OUTPUTD_DAC_FORMAT", dac_format),
-        ("JASPER_OUTPUTD_SINK", dac_sink),
+        ("JASPER_OUTPUTD_SINK", "single_alsa"),
     ], dac_format
 
 
