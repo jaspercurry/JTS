@@ -670,6 +670,22 @@ def check_apple_dongle_audio() -> CheckResult:
         for usb_id in usb_ids
     )
     if dac_id == "unknown":
+        recorded = _apple_dongle_cards_from_state(state)
+        if recorded and state is not None:
+            # The cards enumerated, so the jack is loaded; the record names no
+            # DAC because it is blocked (e.g. two dongles attached).
+            blockers = [
+                str(item.get("code") or "unknown")
+                for item in state.issues
+                if item.get("severity") == "blocker"
+            ]
+            return CheckResult(
+                "Apple dongle", "skipped",
+                f"Apple audio cards {','.join(recorded)} are in the record, "
+                f"which is blocked ({','.join(blockers) or state.status}); "
+                "see Output hardware state",
+                reason=REASON_OUTPUT_HARDWARE_BLOCKED,
+            )
         if usb_count == 0:
             return CheckResult(
                 "Apple dongle", "skipped",
