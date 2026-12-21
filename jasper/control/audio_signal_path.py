@@ -30,7 +30,6 @@ from ._health_sources import SOURCE_LABELS
 from .transport_eligibility import (
     PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE,
     PARK_MONO_FULL_RANGE,
-    PARK_PASSIVE_STEREO_COMPOSITE,
     PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
 )
 
@@ -106,10 +105,6 @@ PARKED_DETAIL = (
 # cannot silently orphan a row. A class with no row here contributes no
 # sentence; a park set with no rows at all degrades whole to PARKED_DETAIL.
 _PARK_MESSAGES: dict[str, str] = {
-    PARK_PASSIVE_STEREO_COMPOSITE: (
-        "This speaker sends sound to two sound cards at once, and JTS can no "
-        "longer drive that pair together. The speaker layout is at /sound/speaker/."
-    ),
     PARK_MONO_FULL_RANGE: (
         "This speaker is set up as a single mono output, and JTS now needs at "
         "least two channels. The speaker layout is at /sound/speaker/."

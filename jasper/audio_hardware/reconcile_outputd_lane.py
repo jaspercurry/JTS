@@ -4,7 +4,7 @@
 
 """outputd's runtime lane, as the reconcile pass writes it into the
 outputd.env stage: the content and DAC-edge formats, the backend, sink and
-PCM keys for a single, composite or parked DAC, and the active-lane pair.
+PCM keys for a single or parked DAC, and the active-lane pair.
 The reconcile pass is the single writer of outputd.env.
 
 Each step takes the pass: it reads the role policy's verdict and the graph
@@ -65,10 +65,7 @@ def final_edge_format_for_dac(run: Pass, dac_id: str) -> tuple[str, str]:
 
     BOTH or NEITHER: outputd's ``env_str`` defaults only on an UNSET key,
     so an empty JASPER_OUTPUTD_SINK fails its config parse and parks it at
-    exit 78. Resolved BY ID off whichever profile the caller armed, never
-    through a composite's children — outputd's paired composite sink has no
-    packed-24 child write path, which is why the dual-Apple composite
-    declares S16_LE though both its children declare S24_3LE.
+    exit 78. Resolved BY ID off whichever profile the caller armed.
     """
     if not dac_id:
         return "", ""
@@ -180,47 +177,10 @@ def apply_audio_runtime_env(run: Pass) -> bool:
             outputd_env=run.outputd_env_file,
         )
     changed = run.set_env_file_var(target, prelude)
-    composite = run.observed.kind == "composite"
-    if composite and run.output_dac_recognized:
-        changed = _apply_composite_runtime_env(run, content_format) or changed
-    elif run.output_dac_recognized:
+    if run.output_dac_recognized:
         changed = _apply_single_runtime_env(run, content_format) or changed
     else:
         changed = _apply_parked_runtime_env(run, content_format) or changed
-    return changed
-
-
-def _apply_composite_runtime_env(run: Pass, content_format: str) -> bool:
-    target = run.outputd_env_target
-    run.outputd_active_mode = False
-    run.outputd_active_channels = ""
-    actions: list[EnvAction] = [
-        ("JASPER_OUTPUTD_BACKEND", "alsa"),
-        ("JASPER_OUTPUTD_DAC_PCM", run.output_dac_id),
-        ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", run.dual_apple_dac_a_pcm),
-        ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", run.dual_apple_dac_b_pcm),
-    ]
-    format_actions, dac_format = dac_format_actions_for_recognized(
-        run, run.output_dac_id
-    )
-    actions += format_actions
-    # Composite width is fixed at 4 (two stereo children); clear the
-    # single-sink width knob so a stale value cannot reach outputd, which
-    # rejects != 4 on this sink.
-    actions.append(("JASPER_OUTPUTD_ACTIVE_CHANNELS", ""))
-    changed = run.set_env_file_var(target, actions)
-    changed = (
-        set_outputd_active_lane_pair(run, "1", run.dual_apple_active_endpoint_device)
-        or changed
-    )
-    run.log(
-        "runtime_env",
-        mode="dual_apple",
-        content_format=content_format or "unset",
-        dac_format=dac_format or "unset",
-        outputd_env=run.outputd_env_file,
-        changed=int(changed),
-    )
     return changed
 
 
@@ -264,8 +224,6 @@ def _apply_single_runtime_env(run: Pass, content_format: str) -> bool:
     actions: list[EnvAction] = [
         ("JASPER_OUTPUTD_BACKEND", "alsa"),
         ("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
-        ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", ""),
-        ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", ""),
     ]
     format_actions, dac_format = dac_format_actions_for_recognized(
         run, run.output_dac_id
@@ -326,8 +284,6 @@ def _apply_parked_runtime_env(run: Pass, content_format: str) -> bool:
             ("JASPER_OUTPUTD_BACKEND", "fake"),
             ("JASPER_OUTPUTD_SINK", "single_alsa"),
             ("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
-            ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", ""),
-            ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", ""),
             # Unrecognized/parked: no profile to query, so clear rather than
             # query. Explicit empty, not omitted: this reconciler-owned file
             # always states a definitive value for every conditional key, so

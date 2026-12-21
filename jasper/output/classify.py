@@ -20,8 +20,6 @@ from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE,
     APPLE_USB_C_DONGLE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH,
-    DUAL_APPLE_USB_C_DAC_4CH_ID,
     GENERIC_USB_STEREO,
     DacProfile,
     MixerControl,
@@ -231,20 +229,15 @@ class OutputHardwareState:
         Answers "what does the box play through" — the right question for
         config emission (the conf.d floor render), never for diagnostics,
         which want :attr:`observed_profile_id` instead. Mirrors
-        ``apply_observed_single_policy`` /
-        ``apply_observed_composite_policy`` in
-        ``jasper/audio_hardware/reconcile_hardware.py`` bit for bit: a single
-        DAC counts only while this record is ``ready`` AND names the card it
-        selected; the dual-Apple composite counts as soon as it is named,
-        parked or not, because its helper services are driven either way.
-        Pinned against the reconciler by
+        ``apply_observed_single_policy`` in
+        ``jasper/audio_hardware/reconcile_hardware.py`` bit for bit: a DAC
+        counts only while this record is ``ready`` AND names the card it
+        selected. Pinned against the reconciler by
         ``test_env_publication_names_the_dac_the_record_names``.
         """
         observed = self.observed_profile_id
         if observed is None:
             return None
-        if observed == DUAL_APPLE_USB_C_DAC_4CH_ID:
-            return observed
         if self.status == "ready" and self.selected_card_id:
             return observed
         return None
@@ -351,17 +344,6 @@ def detected_hardware_adoption_precondition(
     }
 
 
-def _same_usb_bus(cards: tuple[OutputCardFact, ...]) -> bool | None:
-    buses: list[tuple[str, str]] = []
-    for card in cards:
-        if not card.controller or not card.busnum:
-            return None
-        buses.append((card.controller, card.busnum))
-    if not buses:
-        return None
-    return len(set(buses)) == 1
-
-
 def _registered_single_dac_cards(
     cards: tuple[OutputCardFact, ...],
 ) -> tuple[tuple[OutputCardFact, DacProfile], ...]:
@@ -429,6 +411,12 @@ def classify_output_cards(
             apple_dac_count=len(apple),
             observed_at=observed_at,
         )
+    if len(apple) > 1 and not registered_single_dacs:
+        # Two or more Apple dongles are two DACs like any other pair: JTS
+        # drives one final-output device.
+        registered_single_dacs = tuple(
+            (card, APPLE_USB_C_DONGLE) for card in apple
+        )
     if len(registered_single_dacs) > 1:
         labels = ", ".join(
             f"{card.card_id}:{profile.id}"
@@ -452,81 +440,11 @@ def classify_output_cards(
             observed_at=observed_at,
         )
 
-    if len(apple) == 2:
-        issues: list[dict[str, str]] = []
-        status = "ready"
-        # Only the composite's own row decides whether mismatched USB
-        # buses block it (DacProfile.requires_same_usb_bus, ADR-0235 R1).
-        requires_same_bus = DUAL_APPLE_USB_C_DAC_4CH.requires_same_usb_bus
-        same_bus = _same_usb_bus(apple) if requires_same_bus else True
-        if same_bus is False:
-            status = "partial"
-            issues.append(_issue(
-                "blocker",
-                "dual_apple_usb_topology_mismatch",
-                "two Apple DACs are present but not on the same USB controller/bus",
-            ))
-        elif same_bus is None:
-            status = "partial"
-            issues.append(_issue(
-                "blocker",
-                "dual_apple_usb_topology_unknown",
-                "two Apple DACs are present but USB controller/bus facts are unavailable",
-            ))
-        missing_identity = [
-            card.card_id for card in apple
-            if not (card.serial or card.stable_path or card.usb_path)
-        ]
-        if missing_identity:
-            status = "partial"
-            issues.append(_issue(
-                "blocker",
-                "dual_apple_stable_identity_missing",
-                "two Apple DACs are present but at least one child lacks stable identity",
-            ))
-        if any(card.endpoint_sync and card.endpoint_sync.lower() != "sync" for card in apple):
-            status = "partial"
-            issues.append(_issue(
-                "blocker",
-                "dual_apple_endpoint_not_synchronous",
-                "dual Apple profile requires synchronous USB Audio playback endpoints",
-            ))
-        return OutputHardwareState(
-            profile_id=DUAL_APPLE_USB_C_DAC_4CH_ID,
-            profile_label=DUAL_APPLE_USB_C_DAC_4CH.label,
-            status=status,
-            physical_output_count=DUAL_APPLE_USB_C_DAC_4CH.physical_output_count,
-            selected_card_id=None,
-            selected_pcm=None,
-            apple_dac_count=2,
-            child_devices=apple,
-            issues=tuple(issues),
-            observed_at=observed_at,
-        )
-
     if len(apple) == 1:
         return _single_dac_state(
             apple[0],
             APPLE_USB_C_DONGLE,
             apple_dac_count=1,
-            observed_at=observed_at,
-        )
-
-    if len(apple) > 2:
-        return OutputHardwareState(
-            profile_id="unknown",
-            profile_label="Unsupported Apple USB-C DAC set",
-            status="partial",
-            physical_output_count=0,
-            apple_dac_count=len(apple),
-            child_devices=apple,
-            issues=(
-                _issue(
-                    "blocker",
-                    "too_many_apple_dacs",
-                    "more than two Apple DACs are attached; 3-DAC/subwoofer output is not supported yet",
-                ),
-            ),
             observed_at=observed_at,
         )
 
@@ -573,9 +491,6 @@ class ObservedOutput:
 
     profile_id: str = ""
     status: str = ""
-    #: The registry's SHAPE for the observed profile. A composite is routed
-    #: onto the paired sink through this, so no profile id is spelled there.
-    kind: str = ""
     selected_card_id: str = ""
     child_device_ids: tuple[str, ...] = ()
     apple_card_ids: tuple[str, ...] = ()
@@ -584,11 +499,6 @@ class ObservedOutput:
     #: ``None`` when there is no port-role record at all. The rest of that
     #: record is emitted by USB-role reconciliation (ADR-0235 R4).
     management_transport_available: bool | None = None
-    dual_mapping_ok: bool = False
-    dual_mapping_reason: str = ""
-    dual_order_source: str = ""
-    dual_dac_a_pcm: str = ""
-    dual_dac_b_pcm: str = ""
 
     @property
     def valid(self) -> bool:
@@ -672,8 +582,6 @@ def mixer_pins_for_state(
         cards: list[str] = [state.selected_card_id or ""]
     else:
         cards = [child.card_id for child in state.child_devices]
-    # strict: a composite whose observed cards do not match its declared
-    # children is a mismatch to report, never a list to silently shorten.
     return tuple(
         (card, control)
         for controls, card in zip(groups, cards, strict=True)

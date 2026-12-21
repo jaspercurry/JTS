@@ -136,7 +136,6 @@ pcm.correction_substream {
 }
 
 # DAC alias for jasper-outputd once it owns the final speaker boundary. The
-# installer/reconciler renders parked states as a silent null PCM; live
-# composite output opens its child hw PCMs directly.
+# installer/reconciler renders parked states as a silent null PCM.
 __OUTPUTD_DAC_PCM_BLOCK__
 __OUTPUTD_DAC_CTL_BLOCK__

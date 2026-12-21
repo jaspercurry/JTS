@@ -18,8 +18,6 @@ Roles, and what each one owns:
   helpers disabled
 - Apple USB-C dongle present -> ``outputd_dac`` targets Apple, Apple helpers
   enabled
-- a declared dual-Apple composite -> the paired sink, once its child order and
-  the live graph both prove out
 - no recognized output DAC -> Apple helpers disabled, an unknown/fallback id
   recorded, and the output units parked
 
@@ -177,12 +175,6 @@ class Pass:
         # the one thing that has to re-run it.
         self.record_changed = False
         self.observed = ObservedOutput()
-        self.dual_apple_dac_a_pcm = ""
-        self.dual_apple_dac_b_pcm = ""
-        self.dual_apple_order_source = ""
-        # The endpoint device an accepted composite graph reports. Empty means
-        # NO ring marker (the pair below fails closed by positive equality).
-        self.dual_apple_active_endpoint_device = ""
         self.i2s_hat_desired_profile = ""
         # None until reconcile_i2s_hat_boot decides; then whether THIS pass
         # moved the managed boot block.
@@ -267,7 +259,7 @@ class Pass:
             try:
                 # lazy: import cost — 2k lines a single-DAC install pass
                 # never needs (ADR-0226).
-                from jasper.output.topology_store import load_output_topology_strict  # lazy: topology parse cost on composite paths
+                from jasper.output.topology_store import load_output_topology_strict  # lazy: topology parse cost
 
                 self._topology = load_output_topology_strict(
                     self.output_topology_path
@@ -353,7 +345,6 @@ class Pass:
         if self.print_env:
             hardware.observe_output_hardware_state(self, write=False)
             hardware.apply_observed_single_policy(self)
-            hardware.apply_observed_composite_policy(self)
             self.print_role_env()
             return 0
         render.open_runtime_graph_attempt(self)
@@ -364,7 +355,6 @@ class Pass:
             units.restart_dac_init_for_record_change(self)
             return 74
         hardware.apply_observed_single_policy(self)
-        hardware.apply_observed_composite_policy(self)
 
         env_changed = 0
         # dac_env_changed tracks ONLY a DAC-identity/card move — the class of
