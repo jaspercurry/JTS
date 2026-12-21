@@ -133,7 +133,7 @@ def main() -> int:
     print(f"\nFiles in {OUT_DIR}:")
     for f in sorted(OUT_DIR.iterdir()):
         print(f"  {f.name}  ({f.stat().st_size / 1024:.1f} KB)")
-    print(f"\nTrack length: {track_dur:.1f}s — feed this to wake-rate-test.sh as DURATION")
+    print(f"\nTrack length: {track_dur:.1f}s — record at least this long with capture-chip-mic.sh")
     return 0
 
 
