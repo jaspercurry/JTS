@@ -1121,7 +1121,7 @@ class _WriterStream:
         self.clock.now += self.reply_latency
         return {
             "backend": "alsa",
-            "sink_mode": "single",
+            "sink_mode": "single_alsa",
             "dac": {
                 "pcm": "hw:CARD=DAC8x,DEV=0",
                 "format": "S32_LE",

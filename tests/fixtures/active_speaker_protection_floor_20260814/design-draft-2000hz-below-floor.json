@@ -493,7 +493,7 @@
  },
  "next_step": "Review the crossover settings before preparing a no-audio preview.",
  "operator_inputs": {
-  "notes": "jts.local dual-Apple lab box. Both Apple USB-C dongles carry 8 ohm resistive dummy loads on their 3.5 mm jacks. No real drivers are attached. Declaration exists to exercise the declaration ladder up to crossover-preview only; this box is NOT to be armed.",
+  "notes": "jts.local DAC8x lab box. The outputs carry 8 ohm resistive dummy loads. No real drivers are attached. Declaration exists to exercise the declaration ladder up to crossover-preview only; this box is NOT to be armed.",
   "target_models": {
    "left:tweeter": "8 ohm resistive dummy load (lab bring-up)",
    "left:woofer": "8 ohm resistive dummy load (lab bring-up)",
