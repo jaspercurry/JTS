@@ -169,37 +169,6 @@ def _subwoofer_topology(*, device_label: str = "HiFiBerry DAC8x") -> OutputTopol
     )
 
 
-def _dual_apple_stereo() -> OutputTopology:
-    """Composite (dual-Apple) stereo: L on output 0, R on output 2."""
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "dual",
-        "name": "Dual Apple",
-        "status": "draft",
-        "hardware": {
-            "device_id": "dual_apple_usb_c_dac_4ch",
-            "device_label": "Dual Apple",
-            "physical_output_count": 4,
-            "child_devices": [
-                {"child_id": "a", "device_id": "apple_usb_c_dongle",
-                 "device_label": "Apple A", "physical_output_indexes": [0, 1]},
-                {"child_id": "b", "device_id": "apple_usb_c_dongle",
-                 "device_label": "Apple B", "physical_output_indexes": [2, 3]},
-            ],
-        },
-        "speaker_groups": [
-            {"id": "left", "label": "Left", "kind": "left",
-             "mode": "full_range_passive",
-             "channels": [{"role": "full_range", "physical_output_index": 0}]},
-            {"id": "right", "label": "Right", "kind": "right",
-             "mode": "full_range_passive",
-             "channels": [{"role": "full_range", "physical_output_index": 2}]},
-        ],
-        "routing": {"main_left_group_id": "left", "main_right_group_id": "right"},
-    })
-
-
 def driver_domain_graph(preset, *, playback_device, program_channel, pair_trim_db=0.0,
                         bass_extension=None, **kwargs):
     """Relocate a baseline for verifier tests, preserving its text-mutation seams."""
@@ -386,12 +355,9 @@ def register_passive_only_dac(monkeypatch) -> DacProfile:
     profile = DacProfile(
         id=PASSIVE_ONLY_DAC_ID,
         label=PASSIVE_ONLY_DAC_LABEL,
-        kind="single",
         physical_output_count=2,
         coherent_clock_domain=True,
         clock_domain_label="Single bench passive-only device clock",
-        clock_domain_contract="single_device",
-        outputd_sink="alsa",
         supported_card_matches=("bench passive only",),
         supports_active_outputd_lane=False,
     )

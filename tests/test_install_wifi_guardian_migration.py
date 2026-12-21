@@ -10,8 +10,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
-
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS_LIB = ROOT / "deploy" / "lib" / "install" / "state-and-secrets.sh"
@@ -260,44 +258,3 @@ def test_migrate_wifi_guardian_psk_not_in_stdout(tmp_path):
     # The file does contain it.
     assert secret_psk in (tmp_path / "secrets" / "wifi_guardian.env").read_text()
 
-
-@pytest.mark.parametrize("case", ["new_absent", "new_exists", "old_is_symlink"])
-def test_move_wifi_guardian_stash_out_of_voice_state_dir(tmp_path, case):
-    """An upgrade moves the voice-owned stash into the secrets compartment
-    with its mode kept; the old path wins over a stale new-path stash; a
-    symlink at the old path is never followed."""
-    state_dir, secrets_dir = tmp_path / "state", tmp_path / "secrets"
-    state_dir.mkdir()
-    secrets_dir.mkdir()
-    old, new = state_dir / "wifi_guardian.env", secrets_dir / "wifi_guardian.env"
-    outside = tmp_path / "outside.env"
-    if case == "old_is_symlink":
-        outside.write_text("JASPER_WIFI_SSID=Outside\n")
-        old.symlink_to(outside)
-    else:
-        old.write_text("JASPER_WIFI_SSID=Old\n")
-        old.chmod(0o600)
-    if case == "new_exists":
-        new.write_text("JASPER_WIFI_SSID=New\n")
-    helper = subprocess.run(
-        ["sed", "-n", "/^move_wifi_guardian_stash()/,/^}/p", str(MIGRATIONS_LIB)],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    proc = subprocess.run(
-        ["/bin/bash", "-c", f"{helper}\nmove_wifi_guardian_stash"],
-        env={
-            "PATH": "/usr/bin:/bin",
-            "STATE_DIR": str(state_dir),
-            "SECRETS_DIR": str(secrets_dir),
-        },
-        capture_output=True, text=True,
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    if case == "old_is_symlink":
-        assert not new.exists() and not new.is_symlink()
-        assert outside.read_text() == "JASPER_WIFI_SSID=Outside\n"
-    else:
-        assert not old.exists()
-        assert _stash_lines(tmp_path)["JASPER_WIFI_SSID"] == "Old"
-        assert os.stat(new).st_mode & 0o777 == 0o600

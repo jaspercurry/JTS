@@ -14,14 +14,13 @@
 mod snapshot;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
 use crate::aec_clock::SroEstimator;
-use crate::alsa_backend::composite::CompositeStatus;
 use crate::alsa_backend::{IoCounters, NegotiatedPcm};
 use crate::config::Config;
 use crate::dac_content::DacContentMetrics;
@@ -141,7 +140,6 @@ impl ChipRefWriteRing {
 pub struct OutputdState {
     started_at: Instant,
     backend: String,
-    sink_mode: String,
     /// The scheduler policy the KERNEL gave this process, latched once at
     /// startup (`jasper_daemon::sched_policy_name`). The unit asks for
     /// `CPUSchedulingPolicy=fifo`; a daemon that silently landed on `SCHED_OTHER`
@@ -178,21 +176,6 @@ pub struct OutputdState {
     /// outputd is running, never against a declaration it could disagree with.
     negotiated_dac_format: OnceLock<&'static str>,
     negotiated_dac_channels: OnceLock<u32>,
-    dual_dac_a_pcm: Option<String>,
-    dual_dac_b_pcm: Option<String>,
-    dual_linked: AtomicBool,
-    dual_delay_delta_frames: AtomicI64,
-    dual_delay_delta_baseline_frames: AtomicI64,
-    dual_delay_delta_error_frames: AtomicI64,
-    dual_max_delay_delta_frames: AtomicI64,
-    /// Per-child xrun attribution and the group's recovery bookkeeping, from
-    /// `CompositeStatus`. Rendered only inside the already-conditional
-    /// `dual_apple` block, so a single-DAC box's snapshot is unchanged.
-    dual_dac_a_xruns: AtomicU64,
-    dual_dac_b_xruns: AtomicU64,
-    dual_group_recoveries: AtomicU64,
-    dual_delay_baseline_relatches: AtomicU64,
-    dual_reprime_alignment_failures: AtomicU64,
     chip_ref_pcm: Option<String>,
     reference_udp_target: Option<String>,
     reference_udp_active: AtomicBool,
@@ -373,7 +356,6 @@ impl OutputdState {
         Self {
             started_at,
             backend: config.backend.as_str().to_string(),
-            sink_mode: config.sink_mode.as_str().to_string(),
             sched_policy: OnceLock::new(),
             declared_content_format: config.content_format.as_str().to_string(),
             declared_content_channels: u64::from(config.content_channels),
@@ -381,18 +363,6 @@ impl OutputdState {
             declared_dac_format: config.declared_dac_format.as_str().to_string(),
             negotiated_dac_format: OnceLock::new(),
             negotiated_dac_channels: OnceLock::new(),
-            dual_dac_a_pcm: config.dual_dac_a_pcm.clone(),
-            dual_dac_b_pcm: config.dual_dac_b_pcm.clone(),
-            dual_linked: AtomicBool::new(false),
-            dual_delay_delta_frames: AtomicI64::new(pack_optional_i64(None)),
-            dual_delay_delta_baseline_frames: AtomicI64::new(pack_optional_i64(None)),
-            dual_delay_delta_error_frames: AtomicI64::new(pack_optional_i64(None)),
-            dual_max_delay_delta_frames: AtomicI64::new(config.dual_max_delay_delta_frames),
-            dual_dac_a_xruns: AtomicU64::new(0),
-            dual_dac_b_xruns: AtomicU64::new(0),
-            dual_group_recoveries: AtomicU64::new(0),
-            dual_delay_baseline_relatches: AtomicU64::new(0),
-            dual_reprime_alignment_failures: AtomicU64::new(0),
             chip_ref_pcm: config.chip_ref_pcm.clone(),
             reference_udp_target: config.reference_udp_target.clone(),
             reference_udp_active: AtomicBool::new(false),
@@ -581,34 +551,6 @@ impl OutputdState {
         &self.heartbeat
     }
 
-    pub fn mark_dual_apple_status(&self, status: &CompositeStatus) {
-        self.dual_linked.store(status.linked, Ordering::Relaxed);
-        self.dual_delay_delta_frames.store(
-            pack_optional_i64(status.delay_delta_frames),
-            Ordering::Relaxed,
-        );
-        self.dual_delay_delta_baseline_frames.store(
-            pack_optional_i64(status.delay_delta_baseline_frames),
-            Ordering::Relaxed,
-        );
-        self.dual_delay_delta_error_frames.store(
-            pack_optional_i64(status.delay_delta_error_frames),
-            Ordering::Relaxed,
-        );
-        self.dual_max_delay_delta_frames
-            .store(status.max_delay_delta_frames, Ordering::Relaxed);
-        self.dual_dac_a_xruns
-            .store(status.dac_a_xruns, Ordering::Relaxed);
-        self.dual_dac_b_xruns
-            .store(status.dac_b_xruns, Ordering::Relaxed);
-        self.dual_group_recoveries
-            .store(status.group_recoveries, Ordering::Relaxed);
-        self.dual_delay_baseline_relatches
-            .store(status.delay_baseline_relatches, Ordering::Relaxed);
-        self.dual_reprime_alignment_failures
-            .store(status.reprime_alignment_failures, Ordering::Relaxed);
-    }
-
     pub fn mark_dac_delay(&self, delay_frames: u64) {
         let uptime_ms = self.uptime_ms();
         self.dac_snd_pcm_delay_frames
@@ -755,9 +697,7 @@ impl OutputdState {
                     // so only feed once ~1 s of chip-ref frames has elapsed.
                     // `mark_chip_ref_write` is called only from the single
                     // chip-ref writer thread, so this load/compare/store gate
-                    // needs no compare-and-swap. (Single-DAC today; a future
-                    // multi-clock-domain composite sink would need a per-child
-                    // estimator + tick path, not one shared estimator.)
+                    // needs no compare-and-swap.
                     // A /state read holding the estimator defers the sample to
                     // the next write: `sro_last_fed` only advances on a feed.
                     let interval = u64::from(chip_ref_rate.max(1));
@@ -873,7 +813,8 @@ impl OutputdState {
         buf.push(',');
         push_kv_str(&mut buf, "backend", &self.backend);
         buf.push(',');
-        push_kv_str(&mut buf, "sink_mode", &self.sink_mode);
+        // One sink shape; the key stays because Python readers key on it.
+        push_kv_str(&mut buf, "sink_mode", "single_alsa");
         buf.push(',');
         push_kv_str(&mut buf, "sched_policy", self.sched_policy());
         buf.push(',');
@@ -888,7 +829,6 @@ impl OutputdState {
         self.tts_json(&mut buf);
 
         let dac_delay_frames = self.dac_json(&mut buf, sample_rate, uptime_ms, dac_xrun_count);
-        self.dual_apple_json(&mut buf);
 
         self.mix_json(&mut buf);
 
@@ -951,20 +891,6 @@ impl StateServer {
     }
 }
 
-const PACKED_I64_NONE: i64 = i64::MIN;
-
-fn pack_optional_i64(value: Option<i64>) -> i64 {
-    value.unwrap_or(PACKED_I64_NONE)
-}
-
-fn unpack_optional_i64(value: i64) -> Option<i64> {
-    if value == PACKED_I64_NONE {
-        None
-    } else {
-        Some(value)
-    }
-}
-
 fn unpack_optional_u64(value: u64) -> Option<u64> {
     if value == OPTIONAL_U64_NONE {
         None
@@ -996,19 +922,15 @@ fn rate_per_hour(count: u64, uptime_ms: u64) -> f64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::config::{BackendMode, Config, ContentBridgeMode, SinkMode};
+    use crate::config::{BackendMode, Config, ContentBridgeMode};
 
     pub(crate) fn test_config() -> Config {
         Config {
             backend: BackendMode::Alsa,
-            sink_mode: SinkMode::SingleAlsa,
             content_channels: 2,
             content_format: SampleFormat::S16Le,
             dac_pcm: "outputd_dac".to_string(),
             declared_dac_format: SampleFormat::S16Le,
-            dual_dac_a_pcm: None,
-            dual_dac_b_pcm: None,
-            dual_max_delay_delta_frames: 2,
             sample_rate: 48_000,
             period_frames: 1024,
             dac_buffer_frames: 3072,
@@ -1029,19 +951,6 @@ pub(crate) mod tests {
             tts_program_duck_db: -25.0,
             active_lane: false,
             ring_active_endpoint: false,
-        }
-    }
-
-    fn dual_test_config() -> Config {
-        Config {
-            sink_mode: SinkMode::Composite,
-            // The armed composite shape: the ring endpoint, and NO content PCM.
-            ring_active_endpoint: true,
-            content_channels: 4,
-            dac_pcm: "dual_apple_usb_c_dac_4ch".to_string(),
-            dual_dac_a_pcm: Some("hw:CARD=A,DEV=0".to_string()),
-            dual_dac_b_pcm: Some("hw:CARD=B,DEV=0".to_string()),
-            ..test_config()
         }
     }
 
@@ -1130,7 +1039,9 @@ pub(crate) mod tests {
                 shm_ring: Some("/dev/shm/jts-ring/active-content.ring".to_string()),
                 chip_ref_pcm: Some("hw:CARD=Array,DEV=0".to_string()),
                 reference_udp_target: Some("127.0.0.1:18200".to_string()),
-                ..dual_test_config()
+                ring_active_endpoint: true,
+                content_channels: 4,
+                ..test_config()
             },
         ] {
             let state = OutputdState::new(&cfg);
@@ -1171,20 +1082,6 @@ pub(crate) mod tests {
             state.mark_dac_content(DacContentMetrics {
                 serving_fifo: true,
                 fifo_periods: 23,
-            });
-            state.mark_dual_apple_status(&CompositeStatus {
-                dac_a_pcm: "hw:CARD=A,DEV=0".to_string(),
-                dac_b_pcm: "hw:CARD=B,DEV=0".to_string(),
-                linked: true,
-                delay_delta_frames: Some(-7),
-                delay_delta_baseline_frames: Some(-5),
-                delay_delta_error_frames: Some(-2),
-                max_delay_delta_frames: 2,
-                dac_a_xruns: 31,
-                dac_b_xruns: 17,
-                group_recoveries: 43,
-                delay_baseline_relatches: 29,
-                reprime_alignment_failures: 11,
             });
             let metrics = TtsMetrics::new(96_000);
             metrics.pending_frames.store(123, Ordering::Relaxed);
@@ -1238,7 +1135,7 @@ pub(crate) mod tests {
             capture(&state);
         }
         assert!(expected.next().is_none());
-        assert_eq!(hash, 5_156_831_294_688_869_413);
+        assert_eq!(hash, 17_109_198_936_770_517_440);
     }
 
     /// The scripted snapshots above, pinned byte for byte, are the shapes the
@@ -1560,157 +1457,6 @@ pub(crate) mod tests {
             j.contains(r#""dac":{"pcm":"outputd_dac","format":"S16_LE""#),
             "the DAC edge must not inherit the content lane's width in {j}"
         );
-    }
-
-    #[test]
-    fn snapshot_json_contains_dual_apple_runtime_health() {
-        let state = OutputdState::new(&dual_test_config());
-        state.mark_dual_apple_status(&CompositeStatus {
-            dac_a_pcm: "hw:CARD=A,DEV=0".to_string(),
-            dac_b_pcm: "hw:CARD=B,DEV=0".to_string(),
-            linked: true,
-            delay_delta_frames: Some(7),
-            delay_delta_baseline_frames: Some(5),
-            delay_delta_error_frames: Some(2),
-            max_delay_delta_frames: 2,
-            dac_a_xruns: 31,
-            dac_b_xruns: 17,
-            group_recoveries: 43,
-            delay_baseline_relatches: 29,
-            reprime_alignment_failures: 11,
-        });
-
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        for needle in [
-            r#""sink_mode":"dual_apple""#,
-            r#""dual_apple":{"dac_a_pcm":"hw:CARD=A,DEV=0""#,
-            r#""dac_b_pcm":"hw:CARD=B,DEV=0""#,
-            r#""linked":true"#,
-            r#""delay_delta_frames":7"#,
-            r#""delay_delta_baseline_frames":5"#,
-            r#""delay_delta_error_frames":2"#,
-            r#""max_delay_delta_frames":2"#,
-            // The #2255 recovery bookkeeping. Pairwise-distinct values, and
-            // none of them a small integer that another field in this snapshot
-            // also happens to hold: a wire-up that stored the same source into
-            // two keys, or read the wrong atomic, has to show up as a wrong
-            // NUMBER rather than coincide with a right one.
-            r#""dac_a_xruns":31"#,
-            r#""dac_b_xruns":17"#,
-            r#""group_recoveries":43"#,
-            r#""delay_baseline_relatches":29"#,
-            r#""reprime_alignment_failures":11"#,
-        ] {
-            assert!(j.contains(needle), "missing {needle} in {j}");
-        }
-    }
-
-    #[test]
-    fn dual_apple_recovery_counters_are_absent_from_a_single_dac_snapshot() {
-        // The recovery bookkeeping rides the already-conditional `dual_apple`
-        // block, so a single-DAC box's snapshot must not grow a byte of it.
-        // Asserted rather than assumed: the block is conditional, and a key
-        // pushed one `}` too late would land in every box's `/state`.
-        let state = OutputdState::new(&test_config());
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        for needle in [
-            "dual_apple",
-            "dac_a_xruns",
-            "dac_b_xruns",
-            "group_recoveries",
-            "delay_baseline_relatches",
-            "reprime_alignment_failures",
-        ] {
-            assert!(!j.contains(needle), "unexpected {needle} in {j}");
-        }
-    }
-
-    #[test]
-    fn a_composite_reports_the_width_its_children_negotiated_not_a_constant() {
-        // STATUS honesty for the composite transport: `dac.format` must report
-        // what the children actually negotiated, not a constant — the doctor
-        // and the chip-AEC alignment identity both certify against it. Both
-        // halves are asserted here: the DECLARED echo before the sink opens,
-        // and the NEGOTIATED value after, on the same composite config.
-        let state = OutputdState::new(&Config {
-            declared_dac_format: SampleFormat::S32Le,
-            ..dual_test_config()
-        });
-
-        let declared = state.snapshot_json();
-        let _ = parse_snapshot_json(&declared);
-        assert!(
-            declared.contains(r#""dac":{"pcm":"dual_apple_usb_c_dac_4ch","format":"S32_LE""#),
-            "a composite's declared child width must reach the wire: {declared}"
-        );
-
-        // What the children actually came up at wins, exactly as it does for the
-        // coherent sink — including this half-negotiated shape, where a wide
-        // declaration met two dongles that only offer S16.
-        state.set_dac_format(SampleFormat::S16Le);
-        let negotiated = state.snapshot_json();
-        let _ = parse_snapshot_json(&negotiated);
-        assert!(
-            negotiated.contains(r#""dac":{"pcm":"dual_apple_usb_c_dac_4ch","format":"S16_LE""#),
-            "a composite's negotiated child width must win: {negotiated}"
-        );
-    }
-
-    #[test]
-    fn the_ring_content_hop_reports_one_shape_on_both_sinks() {
-        // The /state `content` block is ONE vocabulary across both sinks —
-        // never a second shape invented for the composite.
-        //
-        // What the ring hop means at this layer, on either sink: `source` is
-        // shm_ring; `format` is the DECLARATION, because the ring's own attach
-        // is what validates it (nothing here negotiates); and `buffer_frames`
-        // is the period-sized SYNTHETIC, not a jitter buffer, with the true
-        // ring capacity carried beside it in `content.ring`.
-        //
-        // Both states are driven identically here, so any field where the
-        // composite answered differently would show up as a diff.
-        let ring = |base: Config| Config {
-            content_bridge_mode: ContentBridgeMode::ShmRing,
-            shm_ring: Some("/dev/shm/jts-ring/active.ring".to_string()),
-            ..base
-        };
-        let coherent = OutputdState::new(&ring(test_config()));
-        let composite = OutputdState::new(&ring(dual_test_config()));
-        // The stand-in `AlsaBackend::new` and `PairedCompositeSink::new` both
-        // report in place of a lane neither opens: `buffer_frames` ==
-        // `period_frames` (see `synthetic_content_negotiated`, their shared
-        // owner).
-        let synthetic = NegotiatedPcm {
-            sample_rate: 48_000,
-            channels: 2,
-            period_frames: 1024,
-            buffer_frames: 1024,
-        };
-        let dac = NegotiatedPcm {
-            sample_rate: 48_000,
-            channels: 2,
-            period_frames: 1024,
-            buffer_frames: 3072,
-        };
-        coherent.set_negotiated(synthetic, dac);
-        composite.set_negotiated(synthetic, dac);
-
-        let a = parse_snapshot_json(&coherent.snapshot_json())["content"].clone();
-        let b = parse_snapshot_json(&composite.snapshot_json())["content"].clone();
-
-        assert_eq!(a, b, "the content hop must report ONE shape on both sinks");
-
-        // And the shape is the ring's, not merely a matching pair of wrong
-        // blocks: the source names the ring, the format is the declaration, and
-        // buffer_frames is the period-sized synthetic sitting beside the ring's
-        // true capacity.
-        assert_eq!(b["source"], "shm_ring");
-        assert_eq!(b["format"], "S16_LE");
-        assert_eq!(b["period_frames"], 1024);
-        assert_eq!(b["buffer_frames"], 1024);
-        assert_eq!(b["ring"]["capacity_frames"], 2048);
     }
 
     #[test]

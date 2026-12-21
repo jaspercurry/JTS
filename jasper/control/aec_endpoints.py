@@ -157,7 +157,7 @@ def _read_wake_word_status() -> dict[str, Any]:
     state = read_env_file(_WAKE_MODEL_FILE)
     model = (state.get("JASPER_WAKE_MODEL") or "").strip()
     if not model:
-        model = os.environ.get("JASPER_WAKE_MODEL", "").strip() or "hey_jarvis"
+        model = os.environ.get("JASPER_WAKE_MODEL", "").strip() or wake_models.default().model
     entry = wake_models.by_model(model)
     return {
         "model": model,

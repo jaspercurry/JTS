@@ -23,11 +23,9 @@ APPLE_USB_C_DONGLE_ID = "apple_usb_c_dongle"
 HIFIBERRY_DAC8X_ID = "hifiberry_dac8x"
 HIFIBERRY_DAC8X_STUDIO_ID = "hifiberry_dac8x_studio"
 INNOMAKER_HIFI_AMP_PRO_ID = "innomaker_hifi_amp_pro"
-DUAL_APPLE_USB_C_DAC_4CH_ID = "dual_apple_usb_c_dac_4ch"
 GENERIC_USB_STEREO_ID = "generic_usb_stereo"
 
-# Apple's assigned vendor:product id for the USB-C -> 3.5mm dongle (both the
-# single and dual profiles are this same silicon). udev cannot import a
+# Apple's assigned vendor:product id for the USB-C -> 3.5mm dongle. udev cannot import a
 # Python constant, so deploy/udev/99-jasper-apple-dongle.rules (padded
 # "05ac"/"110a" ATTR match) and deploy/udev/99-jasper-audio-hardware-
 # reconcile.rules (unpadded "5ac/110a" PRODUCT-env match on remove, see that
@@ -36,13 +34,7 @@ GENERIC_USB_STEREO_ID = "generic_usb_stereo"
 # together by test_dac_profiles.py::test_apple_dongle_usb_id_matches_udev_rules.
 APPLE_DONGLE_USB_ID = "05ac:110a"
 
-DacKind = Literal["single", "composite"]
 DacConnection = Literal["usb", "i2s"]
-ClockDomainContract = Literal[
-    "single_device",
-    "independent",
-    "measured_sync_required",
-]
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
 # The only values ``DacProfile.__post_init__`` accepts for ``final_edge_format``.
@@ -131,16 +123,9 @@ class DacProfile:
 
     id: str
     label: str
-    kind: DacKind
     physical_output_count: int
     coherent_clock_domain: bool
     clock_domain_label: str
-    clock_domain_contract: ClockDomainContract
-    # Emitted VERBATIM as JASPER_OUTPUTD_SINK by jasper-audio-hardware-reconcile
-    # (ADR-0235 R1). outputd accepts only the spellings its config.rs parser
-    # lists and parks at exit 78 on any other, so a new row's value must be one
-    # of them (pinned by test_every_registry_row_declares_a_sink_outputd_can_parse).
-    outputd_sink: str
     supported_card_matches: tuple[str, ...]
     # Card labels a driver emits for MORE THAN ONE board, routable only when
     # the fitted HAT's EEPROM product is one of `hat_products`. Kept apart
@@ -156,8 +141,6 @@ class DacProfile:
     # temporary absence of a USB device.
     connection: DacConnection = "usb"
     usb_ids: tuple[str, ...] = ()
-    child_profile_ids: tuple[str, ...] = ()
-    requires_same_usb_bus: bool = False
     supports_active_outputd_lane: bool = False
     active_outputd_lane_channels: int | None = None
     mixer_controls: tuple[MixerControl, ...] = ()
@@ -175,21 +158,8 @@ class DacProfile:
     # of being silently converted, so this field is load-bearing.
     #
     # S24_3LE is 24 bits in three PACKED bytes — not ALSA's 4-byte-word S24_LE,
-    # which is NOT accepted. outputd carries it on the coherent single-DAC sink
-    # only: `AlsaBackend::write_dac_period`'s packed arm stages bytes and writes
-    # through `io_bytes()`. The paired COMPOSITE sink has no packed-24 child
-    # write path, so `ChildPeriods::new` refuses an S24_3LE child edge and parks
-    # the unit at EX_CONFIG 78 before any PCM opens (#2249).
-    #
-    # That capability gap is why a composite profile and a child profile may
-    # declare DIFFERENT widths, and why that divergence is safe rather than a
-    # registry lie: this value is read by id, off whichever profile is ARMED
-    # (final_edge_format_for -> by_id, emitted once as JASPER_OUTPUTD_DAC_FORMAT),
-    # so a composite's own declaration is what outputd asks BOTH its children
-    # for — a child profile's declaration is never consulted while the composite
-    # is armed, and vice versa. The invariant that survives is narrower than
-    # equality: no composite declares a width its transport refuses. Pinned by
-    # test_a_composite_never_declares_a_width_its_transport_refuses.
+    # which is NOT accepted. `AlsaBackend::write_dac_period`'s packed arm stages
+    # bytes and writes through `io_bytes()`.
     final_edge_format: str = "S16_LE"
     # The DAC's measured stable buffer floor, or None to use the global
     # default (non-breaking: an undeclared DAC keeps shipping the conservative
@@ -207,8 +177,6 @@ class DacProfile:
             raise ValueError(f"unsupported DAC profile id: {self.id!r}")
         if not self.label.strip():
             raise ValueError(f"{self.id}: label is required")
-        if self.kind not in ("single", "composite"):
-            raise ValueError(f"{self.id}: unsupported kind {self.kind!r}")
         if self.connection not in ("usb", "i2s"):
             raise ValueError(
                 f"{self.id}: unsupported DAC connection {self.connection!r}"
@@ -229,29 +197,12 @@ class DacProfile:
             raise ValueError(f"{self.id}: physical_output_count must be >= 0")
         if not self.clock_domain_label.strip():
             raise ValueError(f"{self.id}: clock_domain_label is required")
-        if self.clock_domain_contract not in (
-            "single_device",
-            "independent",
-            "measured_sync_required",
-        ):
-            raise ValueError(
-                f"{self.id}: unsupported clock_domain_contract "
-                f"{self.clock_domain_contract!r}"
-            )
         if self.final_edge_format not in FINAL_EDGE_FORMATS:
             raise ValueError(
                 f"{self.id}: unsupported final_edge_format {self.final_edge_format!r}"
             )
-        if not self.outputd_sink.strip():
-            raise ValueError(f"{self.id}: outputd_sink is required")
-        if (
-            not self.supported_card_matches
-            and not self.child_profile_ids
-            and self.id != GENERIC_USB_STEREO_ID
-        ):
-            raise ValueError(
-                f"{self.id}: supported_card_matches or child_profile_ids required"
-            )
+        if not self.supported_card_matches and self.id != GENERIC_USB_STEREO_ID:
+            raise ValueError(f"{self.id}: supported_card_matches required")
         for pattern in self.supported_card_matches:
             re.compile(pattern, re.IGNORECASE)
         for pattern in self.eeprom_gated_card_matches:
@@ -259,30 +210,6 @@ class DacProfile:
         if self.eeprom_gated_card_matches and not self.hat_products:
             raise ValueError(
                 f"{self.id}: eeprom_gated_card_matches requires hat_products"
-            )
-        if self.kind == "single" and self.child_profile_ids:
-            raise ValueError(f"{self.id}: single DAC profile cannot have children")
-        if self.kind == "composite" and len(self.child_profile_ids) < 2:
-            raise ValueError(f"{self.id}: composite DAC profile needs children")
-        if self.kind == "composite" and self.mixer_controls:
-            raise ValueError(
-                f"{self.id}: composite mixer controls must come from children"
-            )
-        if self.requires_same_usb_bus and self.kind != "composite":
-            raise ValueError(f"{self.id}: same-bus requirement only fits composites")
-        if self.kind == "single" and self.clock_domain_contract != "single_device":
-            raise ValueError(
-                f"{self.id}: single DAC profiles use single_device clock contract"
-            )
-        if self.kind == "composite" and self.clock_domain_contract == "single_device":
-            raise ValueError(
-                f"{self.id}: composite DAC profile cannot use single_device "
-                "clock contract"
-            )
-        if self.coherent_clock_domain and self.clock_domain_contract != "single_device":
-            raise ValueError(
-                f"{self.id}: coherent_clock_domain only describes single-device "
-                "clock domains"
             )
         if self.supports_active_outputd_lane:
             if self.active_outputd_lane_channels is None:
@@ -332,12 +259,9 @@ HIFIBERRY_STUDIO_MIXER_CONTROLS = (
 APPLE_USB_C_DONGLE = DacProfile(
     id=APPLE_USB_C_DONGLE_ID,
     label="Apple USB-C audio adapter",
-    kind="single",
     physical_output_count=2,
     coherent_clock_domain=True,
     clock_domain_label="Single Apple USB audio device clock",
-    clock_domain_contract="single_device",
-    outputd_sink="single_alsa",
     supported_card_matches=("usb-c to 3.5mm",),
     usb_ids=(APPLE_DONGLE_USB_ID,),
     mixer_controls=(APPLE_HEADPHONE_CONTROL,),
@@ -364,10 +288,6 @@ APPLE_USB_C_DONGLE = DacProfile(
     # 8 bits of the wire instead of 16, quantizing once to 24 significant bits
     # (round-to-nearest, saturating) rather than to 16.
     #
-    # This declaration governs a SINGLE armed dongle only. The dual-dongle
-    # composite that lists this profile as its child declares its own width and
-    # stays where its transport can drive it — see DUAL_APPLE_USB_C_DAC_4CH.
-    #
     # Consequence: `AlignmentIdentity.output_format` records this field for
     # forensics only — ADR-0190 excludes it from comparison, so it never
     # diverges or nags a fleet holding the old S16_LE edge.
@@ -377,12 +297,9 @@ APPLE_USB_C_DONGLE = DacProfile(
 HIFIBERRY_DAC8X = DacProfile(
     id=HIFIBERRY_DAC8X_ID,
     label="HiFiBerry DAC8x",
-    kind="single",
     physical_output_count=8,
     coherent_clock_domain=True,
     clock_domain_label="Single HiFiBerry DAC8x device clock",
-    clock_domain_contract="single_device",
-    outputd_sink="single_alsa",
     connection="i2s",
     # Exactly the one string the kernel emits for this board, and nothing
     # fuzzier. `rpi-simple-soundcard.c` binds compatible
@@ -517,12 +434,9 @@ HIFIBERRY_DAC8X_STUDIO = replace(
 INNOMAKER_HIFI_AMP_PRO = DacProfile(
     id=INNOMAKER_HIFI_AMP_PRO_ID,
     label="InnoMaker HiFi AMP Pro",
-    kind="single",
     physical_output_count=2,
     coherent_clock_domain=True,
     clock_domain_label="Single InnoMaker HiFi AMP Pro device clock",
-    clock_domain_contract="single_device",
-    outputd_sink="single_alsa",
     connection="i2s",
     supported_card_matches=(
         r"\bsnd_rpi_merus_amp\b",
@@ -573,62 +487,6 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
     dtoverlay="merus-amp",
 )
 
-DUAL_APPLE_USB_C_DAC_4CH = DacProfile(
-    id=DUAL_APPLE_USB_C_DAC_4CH_ID,
-    label="Dual Apple USB-C DAC 4-channel pair",
-    kind="composite",
-    physical_output_count=4,
-    coherent_clock_domain=False,
-    clock_domain_label="Dual Apple USB-C DAC pair (measured sync required)",
-    clock_domain_contract="measured_sync_required",
-    outputd_sink="composite",
-    supported_card_matches=("usb-c to 3.5mm",),
-    usb_ids=(APPLE_DONGLE_USB_ID,),
-    child_profile_ids=(APPLE_USB_C_DONGLE_ID, APPLE_USB_C_DONGLE_ID),
-    requires_same_usb_bus=True,
-    supports_active_outputd_lane=True,
-    active_outputd_lane_channels=4,
-    # THE CHILDREN'S FLOOR, INHERITED VERBATIM. Both children ARE
-    # APPLE_USB_C_DONGLE (``child_profile_ids``), so the empirically-measured
-    # Apple floor is this composite's floor: the same silicon, driven at the
-    # same rate, twice. Declaring a DIFFERENT number here would claim a timing
-    # property no dongle was measured at — pinned by
-    # ``test_composite_floor_equals_its_children``.
-    #
-    # Declaring it also BUYS the conf.d render: ``ring_conf_wire_report``
-    # renders ONLY from a declared floor (an absent one skips with
-    # ``reason no_declared_floor``), so without it the ACTIVE block would keep
-    # the ioplug's default 2 channels whatever the topology resolved. The floor
-    # was measured on ONE dongle; period 64 / buffer 128 gave bridge xruns
-    # there, so the margin is thin.
-    latency_floor=LatencyFloor(
-        outputd_dac_buffer_frames=256,
-    ),
-    # Stays at the S16_LE default while its child profile
-    # (APPLE_USB_C_DONGLE, same silicon) declares S24_3LE, and the divergence is
-    # a TRANSPORT fact, not a hardware one. outputd's paired composite sink has
-    # no packed-24 child write path: `ChildPeriods` holds an i16 pair or an i32
-    # pair, `deinterleave_4ch_to_dual_stereo<T: ChildEdgeSample>` is generic over
-    # the sample type, and Rust has no 3-byte integer for `T` to be. So
-    # `ChildPeriods::new` refuses an S24_3LE child edge outright and
-    # `PairedCompositeSink::new` parks the unit at EX_CONFIG 78 before opening
-    # either dongle (#2249). Declaring the packed edge here would ship a profile
-    # this daemon cannot run — a silent speaker on every dual-Apple box.
-    #
-    # Nothing leaks across that boundary: the reconciler emits
-    # JASPER_OUTPUTD_DAC_FORMAT from the ARMED profile's own id
-    # (final_edge_format_for -> by_id), and outputd asks both children for that
-    # one value, so an armed composite opens both dongles here at S16_LE
-    # regardless of what the child profile declares for its own single-dongle
-    # case.
-    #
-    # What moves this: a packed-24 child write path in the paired sink (#2257).
-    # Until then the surviving invariant is the narrower one stated on
-    # final_edge_format's doc: no composite declares a width its transport
-    # refuses.
-)
-
-
 # Any one USB playback card no other row claims. It matches no label: the
 # classifier picks it only when nothing registered is attached. No mixer pins
 # (the DAC's own hardware level stays where its owner left it), no active lane
@@ -638,12 +496,9 @@ DUAL_APPLE_USB_C_DAC_4CH = DacProfile(
 GENERIC_USB_STEREO = DacProfile(
     id=GENERIC_USB_STEREO_ID,
     label="Generic USB stereo DAC",
-    kind="single",
     physical_output_count=2,
     coherent_clock_domain=True,
     clock_domain_label="Single USB audio device clock",
-    clock_domain_contract="single_device",
-    outputd_sink="single_alsa",
     supported_card_matches=(),
 )
 
@@ -653,7 +508,6 @@ REGISTRY: tuple[DacProfile, ...] = (
     HIFIBERRY_DAC8X,
     HIFIBERRY_DAC8X_STUDIO,
     INNOMAKER_HIFI_AMP_PRO,
-    DUAL_APPLE_USB_C_DAC_4CH,
     GENERIC_USB_STEREO,
 )
 
@@ -664,12 +518,6 @@ def _build_index(profiles: tuple[DacProfile, ...]) -> dict[str, DacProfile]:
         if profile.id in out:
             raise ValueError(f"duplicate DAC profile id: {profile.id}")
         out[profile.id] = profile
-    for profile in profiles:
-        for child_id in profile.child_profile_ids:
-            if child_id not in out:
-                raise ValueError(
-                    f"{profile.id}: unknown child DAC profile id {child_id!r}"
-                )
     return out
 
 
@@ -736,15 +584,6 @@ def physical_output_count_for(profile_id: str) -> int | None:
     return profile.physical_output_count
 
 
-def kind_for(profile_id: str) -> DacKind | None:
-    """Return the declared shape — single or composite — for a known profile."""
-
-    profile = by_id(profile_id)
-    if profile is None:
-        return None
-    return profile.kind
-
-
 def label_for(profile_id: str) -> str | None:
     """Return the display label for a known profile."""
 
@@ -761,15 +600,6 @@ def clock_domain_label_for(profile_id: str) -> str | None:
     if profile is None:
         return None
     return profile.clock_domain_label
-
-
-def clock_domain_contract_for(profile_id: str) -> ClockDomainContract | None:
-    """Return the clock-domain contract for a known profile."""
-
-    profile = by_id(profile_id)
-    if profile is None:
-        return None
-    return profile.clock_domain_contract
 
 
 def _matches_any(patterns: tuple[str, ...], text: str) -> bool:
@@ -802,15 +632,11 @@ def profile_for_card_label(
     if not text:
         return None
     for profile in REGISTRY:
-        if profile.kind != "single":
-            continue
         if _matches_any(profile.supported_card_matches, text):
             return profile
     if hat is None:
         return None
     for profile in REGISTRY:
-        if profile.kind != "single":
-            continue
         if not _declares_hat_product(profile, hat):
             continue
         if _matches_any(profile.eeprom_gated_card_matches, text):
@@ -832,7 +658,7 @@ def profile_for_hat(hat: HatEeprom | None) -> DacProfile | None:
         (
             profile
             for profile in REGISTRY
-            if profile.kind == "single" and _declares_hat_product(profile, hat)
+            if _declares_hat_product(profile, hat)
         ),
         None,
     )
@@ -886,25 +712,8 @@ def latency_floor_for(profile_id: str) -> LatencyFloor | None:
     return profile.latency_floor
 
 
-def mixer_control_groups_for(
-    profile_id: str,
-) -> tuple[tuple[MixerControl, ...], ...] | None:
-    """Return mixer policies grouped by physical DAC child.
-
-    A single DAC returns one group. A composite profile returns one
-    group for each child profile, preserving cardinality for callers
-    that need to pin or monitor child-device controls.
-    """
+def mixer_controls_for(profile_id: str) -> tuple[MixerControl, ...]:
+    """Return the mixer policy a known profile declares (empty if unknown)."""
 
     profile = by_id(profile_id)
-    if profile is None:
-        return None
-    if profile.kind == "single":
-        return (profile.mixer_controls,)
-    groups: list[tuple[MixerControl, ...]] = []
-    for child_id in profile.child_profile_ids:
-        child = by_id(child_id)
-        if child is None:
-            return None
-        groups.append(child.mixer_controls)
-    return tuple(groups)
+    return profile.mixer_controls if profile is not None else ()

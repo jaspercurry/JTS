@@ -198,10 +198,6 @@ Two operational notes:
   maintainer build entry points. It selects the whole `deploy` tree
   (plus `scripts`) by shebang/extension,
   so a shell script added anywhere under `deploy/` is auto-covered.
-- **Supply-chain provenance** (`python3 scripts/check-provenance.py`) —
-  required when touching install/build fetches, wake/DTLN model
-  registries, or Python direct URL
-  dependencies.
 - **Voice-eval suite** (`pytest tests/voice_eval/regression/`) —
   opens **paid** real-time LLM sessions; see
   [`tests/voice_eval/README.md`](../tests/voice_eval/README.md) for the

@@ -44,20 +44,6 @@
     "transport": "string",
     "trim_db": "number"
   },
-  "dual_apple": {
-    "dac_a_pcm": "string",
-    "dac_a_xruns": "number",
-    "dac_b_pcm": "string",
-    "dac_b_xruns": "number",
-    "delay_baseline_relatches": "number",
-    "delay_delta_baseline_frames": "null|number",
-    "delay_delta_error_frames": "null|number",
-    "delay_delta_frames": "null|number",
-    "group_recoveries": "number",
-    "linked": "bool",
-    "max_delay_delta_frames": "number",
-    "reprime_alignment_failures": "number"
-  },
   "mix": {
     "clipped_samples": "number",
     "last_period_clipped_samples": "number",

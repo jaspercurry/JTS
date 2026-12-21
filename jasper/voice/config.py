@@ -15,6 +15,7 @@ from jasper.volume import volume_persistence as _volume_persistence
 from jasper.local_sources.spotify_accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import VOICE_PROVIDER_ENV_PATH, parse_bool_value
+from jasper.voice import wake_models
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
 from jasper.tools.location_state import (
     WEATHER_DISPLAY_NAME_ENV,
@@ -198,9 +199,7 @@ def _parse_provider_env(
 
 def _parse_wake_input_env() -> dict[str, Any]:
     return dict(
-        # See jasper/voice/wake_models.py for the picker and install assets.
-        # The fallback is a required hash-checked openWakeWord package asset.
-        wake_model=_env("JASPER_WAKE_MODEL", "hey_jarvis"),
+        wake_model=_env("JASPER_WAKE_MODEL", wake_models.default().model),
         wake_threshold=_env_float("JASPER_WAKE_THRESHOLD", 0.3),
         # PortAudio accepts an index or device-name substring; it rejects
         # ALSA "plughw:" syntax. Empty selects its default device.

@@ -16,8 +16,6 @@ from jasper.output.dac import (
     APPLE_DONGLE_USB_ID,
     APPLE_USB_C_DONGLE,
     APPLE_USB_C_DONGLE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH,
-    DUAL_APPLE_USB_C_DAC_4CH_ID,
     GENERIC_USB_STEREO,
     HIFIBERRY_DAC8X,
     HIFIBERRY_DAC8X_ID,
@@ -40,7 +38,6 @@ def test_registry_contains_current_output_profiles_in_stable_order() -> None:
         HIFIBERRY_DAC8X,
         HIFIBERRY_DAC8X_STUDIO,
         INNOMAKER_HIFI_AMP_PRO,
-        DUAL_APPLE_USB_C_DAC_4CH,
         GENERIC_USB_STEREO,
     )
 
@@ -51,10 +48,7 @@ def test_generic_usb_stereo_writes_no_mixer_and_arms_no_active_lane() -> None:
     assert dac.active_outputd_lane_channels_for(GENERIC_USB_STEREO.id) is None
     assert GENERIC_USB_STEREO.usb_ids == ()
     assert GENERIC_USB_STEREO.latency_floor is None
-    assert (GENERIC_USB_STEREO.final_edge_format, GENERIC_USB_STEREO.outputd_sink) == (
-        "S16_LE",
-        "single_alsa",
-    )
+    assert GENERIC_USB_STEREO.final_edge_format == "S16_LE"
     assert dac.profile_for_card_label("Some USB Audio DAC") is None
 
 
@@ -63,31 +57,21 @@ def test_lookup_helpers_are_pure_and_unknown_safe() -> None:
     assert dac.by_id("unknown_usb_dac") is None
     assert dac.is_known_profile_id(HIFIBERRY_DAC8X_ID) is True
     assert dac.is_known_profile_id("unknown_usb_dac") is False
-    assert dac.physical_output_count_for(DUAL_APPLE_USB_C_DAC_4CH_ID) == 4
+    assert dac.physical_output_count_for(HIFIBERRY_DAC8X_ID) == 8
     assert dac.physical_output_count_for("unknown_usb_dac") is None
     assert dac.active_outputd_lane_channels_for(APPLE_USB_C_DONGLE_ID) == 2
     assert dac.active_outputd_lane_channels_for(HIFIBERRY_DAC8X_ID) == 8
     assert dac.active_outputd_lane_channels_for(HIFIBERRY_DAC8X_STUDIO_ID) == 8
     assert dac.active_outputd_lane_channels_for(INNOMAKER_HIFI_AMP_PRO_ID) == 2
-    assert dac.active_outputd_lane_channels_for(DUAL_APPLE_USB_C_DAC_4CH_ID) == 4
     assert dac.active_outputd_lane_channels_for("unknown_usb_dac") is None
-    assert dac.clock_domain_contract_for(APPLE_USB_C_DONGLE_ID) == "single_device"
-    assert (
-        dac.clock_domain_contract_for(DUAL_APPLE_USB_C_DAC_4CH_ID)
-        == "measured_sync_required"
-    )
-    assert dac.clock_domain_contract_for("unknown_usb_dac") is None
 
 
 def test_apple_usb_c_dongle_profile_captures_current_mixer_policy() -> None:
-    assert APPLE_USB_C_DONGLE.kind == "single"
     assert APPLE_USB_C_DONGLE.physical_output_count == 2
     assert APPLE_USB_C_DONGLE.coherent_clock_domain is True
     assert APPLE_USB_C_DONGLE.clock_domain_label == (
         "Single Apple USB audio device clock"
     )
-    assert APPLE_USB_C_DONGLE.clock_domain_contract == "single_device"
-    assert APPLE_USB_C_DONGLE.outputd_sink == "single_alsa"
     assert APPLE_USB_C_DONGLE.supports_active_outputd_lane is True
     assert APPLE_USB_C_DONGLE.active_outputd_lane_channels == 2
     assert APPLE_USB_C_DONGLE.usb_ids == (APPLE_DONGLE_USB_ID,)
@@ -101,14 +85,11 @@ def test_apple_usb_c_dongle_profile_captures_current_mixer_policy() -> None:
 def test_hifiberry_dac8x_base_and_studio_share_one_set_of_values() -> None:
     assert HIFIBERRY_DAC8X.id == "hifiberry_dac8x"
     assert HIFIBERRY_DAC8X.label == "HiFiBerry DAC8x"
-    assert HIFIBERRY_DAC8X.kind == "single"
     assert HIFIBERRY_DAC8X.physical_output_count == 8
     assert HIFIBERRY_DAC8X.coherent_clock_domain is True
     assert HIFIBERRY_DAC8X.clock_domain_label == (
         "Single HiFiBerry DAC8x device clock"
     )
-    assert HIFIBERRY_DAC8X.clock_domain_contract == "single_device"
-    assert HIFIBERRY_DAC8X.outputd_sink == "single_alsa"
     assert HIFIBERRY_DAC8X.connection == "i2s"
     # Stage 2: the DAC-agnostic transport carries a coherent 8-channel single
     # DAC, so the DAC8x declares the active outputd lane at its full width.
@@ -342,7 +323,7 @@ def test_every_single_profile_label_matches_exactly_one_profile() -> None:
     single_ids = {
         profile.id
         for profile in dac.all_profiles()
-        if profile.kind == "single" and profile.id != GENERIC_USB_STEREO.id
+        if profile.id != GENERIC_USB_STEREO.id
     }
     assert set(_PROFILE_LABEL_SAMPLES) == single_ids, (
         "every single-kind profile needs label samples; missing "
@@ -361,8 +342,7 @@ def test_every_single_profile_label_matches_exactly_one_profile() -> None:
             matching = [
                 profile.id
                 for profile in dac.all_profiles()
-                if profile.kind == "single"
-                and any(
+                if any(
                     re.search(pattern, label, re.IGNORECASE)
                     for pattern in (
                         profile.supported_card_matches
@@ -382,7 +362,6 @@ def test_every_single_profile_label_matches_exactly_one_profile() -> None:
 def test_innomaker_hifi_amp_pro_declares_the_width_two_active_i2s_shape() -> None:
     profile = INNOMAKER_HIFI_AMP_PRO
 
-    assert profile.kind == "single"
     assert profile.physical_output_count == 2
     assert profile.connection == "i2s"
     assert profile.dtoverlay == "merus-amp"
@@ -407,44 +386,14 @@ def test_innomaker_hifi_amp_pro_declares_the_width_two_active_i2s_shape() -> Non
     )
 
 
-def test_dual_apple_profile_is_first_class_composite_four_output_dac() -> None:
-    assert DUAL_APPLE_USB_C_DAC_4CH.kind == "composite"
-    assert DUAL_APPLE_USB_C_DAC_4CH.physical_output_count == 4
-    assert DUAL_APPLE_USB_C_DAC_4CH.coherent_clock_domain is False
-    assert DUAL_APPLE_USB_C_DAC_4CH.clock_domain_label == (
-        "Dual Apple USB-C DAC pair (measured sync required)"
-    )
-    assert DUAL_APPLE_USB_C_DAC_4CH.clock_domain_contract == (
-        "measured_sync_required"
-    )
-    assert DUAL_APPLE_USB_C_DAC_4CH.outputd_sink == "composite"
-    assert DUAL_APPLE_USB_C_DAC_4CH.connection == "usb"
-    assert DUAL_APPLE_USB_C_DAC_4CH.child_profile_ids == (
-        APPLE_USB_C_DONGLE_ID,
-        APPLE_USB_C_DONGLE_ID,
-    )
-    assert DUAL_APPLE_USB_C_DAC_4CH.usb_ids == (APPLE_DONGLE_USB_ID,)
-    assert DUAL_APPLE_USB_C_DAC_4CH.requires_same_usb_bus is True
-    assert DUAL_APPLE_USB_C_DAC_4CH.supports_active_outputd_lane is True
-    assert DUAL_APPLE_USB_C_DAC_4CH.active_outputd_lane_channels == 4
-    assert DUAL_APPLE_USB_C_DAC_4CH.mixer_controls == ()
-    assert dac.mixer_control_groups_for(DUAL_APPLE_USB_C_DAC_4CH_ID) == (
-        APPLE_USB_C_DONGLE.mixer_controls,
-        APPLE_USB_C_DONGLE.mixer_controls,
-    )
-
-
 def test_profile_validation_rejects_bad_static_shapes() -> None:
     with pytest.raises(ValueError, match="unsupported DAC connection"):
         DacProfile(
             id="bad_connection",
             label="Bad",
-            kind="single",
             physical_output_count=2,
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
-            clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             connection="spi",  # type: ignore[arg-type]
         )
@@ -453,57 +402,22 @@ def test_profile_validation_rejects_bad_static_shapes() -> None:
         DacProfile(
             id="../bad",
             label="Bad",
-            kind="single",
             physical_output_count=2,
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
-            clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
-        )
-
-    with pytest.raises(ValueError, match="composite DAC profile needs children"):
-        DacProfile(
-            id="bad_composite",
-            label="Bad composite",
-            kind="composite",
-            physical_output_count=4,
-            coherent_clock_domain=False,
-            clock_domain_label="Bad clock",
-            clock_domain_contract="measured_sync_required",
-            outputd_sink="composite",
-            supported_card_matches=("usb",),
-            child_profile_ids=(APPLE_USB_C_DONGLE_ID,),
         )
 
     with pytest.raises(ValueError, match="mixer target_percent"):
         dac.MixerControl("Headphone", target_percent=101)
 
-    with pytest.raises(ValueError, match="composite mixer controls"):
-        DacProfile(
-            id="bad_composite_mixer",
-            label="Bad composite mixer",
-            kind="composite",
-            physical_output_count=4,
-            coherent_clock_domain=False,
-            clock_domain_label="Bad clock",
-            clock_domain_contract="measured_sync_required",
-            outputd_sink="composite",
-            supported_card_matches=("usb",),
-            child_profile_ids=(APPLE_USB_C_DONGLE_ID, APPLE_USB_C_DONGLE_ID),
-            mixer_controls=APPLE_USB_C_DONGLE.mixer_controls,
-        )
-
     with pytest.raises(ValueError, match="active_outputd_lane_channels is required"):
         DacProfile(
             id="bad_active_missing_width",
             label="Bad active",
-            kind="single",
             physical_output_count=2,
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
-            clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             supports_active_outputd_lane=True,
         )
@@ -514,12 +428,9 @@ def test_active_lane_width_stays_within_physical_outputs() -> None:
         DacProfile(
             id="bad_active_too_wide",
             label="Bad active",
-            kind="single",
             physical_output_count=2,
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
-            clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             supports_active_outputd_lane=True,
             active_outputd_lane_channels=4,
@@ -529,21 +440,12 @@ def test_active_lane_width_stays_within_physical_outputs() -> None:
         DacProfile(
             id="bad_inactive_width",
             label="Bad active",
-            kind="single",
             physical_output_count=2,
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
-            clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             active_outputd_lane_channels=2,
         )
-
-
-def test_registry_children_reference_known_profiles() -> None:
-    known = {profile.id for profile in dac.all_profiles()}
-    for profile in dac.all_profiles():
-        assert set(profile.child_profile_ids) <= known
 
 
 # --- #27 per-DAC latency floor ------------------------------------------------
@@ -690,12 +592,9 @@ def test_the_accepted_final_edge_format_set_is_exactly_what_outputd_parses() -> 
         profile = DacProfile(
             id="accepted_final_edge_format",
             label="Accepted",
-            kind="single",
             physical_output_count=2,
             coherent_clock_domain=True,
             clock_domain_label="Accepted clock",
-            clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("accepted",),
             final_edge_format=value,
         )
@@ -710,12 +609,9 @@ def test_the_accepted_final_edge_format_set_is_exactly_what_outputd_parses() -> 
             DacProfile(
                 id="rejected_final_edge_format",
                 label="Rejected",
-                kind="single",
                 physical_output_count=2,
                 coherent_clock_domain=True,
                 clock_domain_label="Rejected clock",
-                clock_domain_contract="single_device",
-                outputd_sink="alsa",
                 supported_card_matches=("rejected",),
                 final_edge_format=rejected,
             )
@@ -733,70 +629,6 @@ def test_final_edge_format_matches_known_hardware() -> None:
     # outputd's i32 program spine straight through with zero narrowing.
     assert HIFIBERRY_DAC8X.final_edge_format == "S32_LE"
     assert INNOMAKER_HIFI_AMP_PRO.final_edge_format == "S32_LE"
-    # The composite's declaration became load-bearing when outputd started
-    # requesting it on BOTH children (wide-output-path PR-5): every live
-    # dual-Apple box opens its two dongles at exactly this value, so an
-    # unintended flip here is an unintended change to real hardware. It stays
-    # S16_LE while its child declares S24_3LE above — see
-    # test_a_composite_never_declares_a_width_its_transport_refuses for why that
-    # divergence is the correct state and not drift.
-    assert DUAL_APPLE_USB_C_DAC_4CH.final_edge_format == "S16_LE"
-
-
-def test_a_composite_never_declares_a_width_its_transport_refuses() -> None:
-    """No composite may declare ``S24_3LE``: the paired sink cannot drive it."""
-    composites = [p for p in dac.all_profiles() if p.kind == "composite"]
-    # Non-vacuity: a registry with no composite profile would satisfy the loop
-    # below by never running it.
-    assert composites, "expected at least one composite profile"
-    for profile in composites:
-        assert profile.final_edge_format != "S24_3LE", (
-            f"{profile.id} declares S24_3LE, which outputd's paired composite "
-            f"sink refuses at open (ChildPeriods::new -> EX_CONFIG 78 park): "
-            f"the transport has no packed-24 child write path, so this ships a "
-            f"speaker that cannot start"
-        )
-
-
-def test_a_composite_may_diverge_from_its_child_only_at_that_capability_gap() -> None:
-    """The single/composite split model, asserted where it actually bites."""
-    diverging: list[tuple[str, str, str, str]] = []
-    for profile in dac.all_profiles():
-        if profile.kind != "composite":
-            continue
-        for child_id in profile.child_profile_ids:
-            child = dac.by_id(child_id)
-            assert child is not None, f"{profile.id}: unknown child {child_id!r}"
-            if child.final_edge_format != profile.final_edge_format:
-                diverging.append(
-                    (
-                        profile.id,
-                        profile.final_edge_format,
-                        child.id,
-                        child.final_edge_format,
-                    )
-                )
-
-    for composite_id, composite_fmt, child_id, child_fmt in diverging:
-        assert child_fmt == "S24_3LE" and composite_fmt != "S24_3LE", (
-            f"{composite_id} declares {composite_fmt!r} but child {child_id} "
-            f"declares {child_fmt!r}; the only divergence this registry permits "
-            f"is a child on the packed S24_3LE edge that the paired composite "
-            f"transport cannot drive"
-        )
-
-    # The live case, named — so removing it is a deliberate edit rather than a
-    # loop that quietly stops finding anything to check.
-    assert (
-        DUAL_APPLE_USB_C_DAC_4CH.id,
-        DUAL_APPLE_USB_C_DAC_4CH.final_edge_format,
-        APPLE_USB_C_DONGLE.id,
-        APPLE_USB_C_DONGLE.final_edge_format,
-    ) in diverging, (
-        "the dual-Apple composite and its Apple dongle child no longer diverge; "
-        "if the paired sink gained a packed-24 child write path, move the "
-        "composite to S24_3LE and delete this assertion in that same PR"
-    )
 
 
 def test_final_edge_format_rejects_unsupported_value() -> None:
@@ -811,12 +643,9 @@ def test_final_edge_format_rejects_unsupported_value() -> None:
         DacProfile(
             id="bad_final_edge_format",
             label="Bad",
-            kind="single",
             physical_output_count=2,
             coherent_clock_domain=True,
             clock_domain_label="Bad clock",
-            clock_domain_contract="single_device",
-            outputd_sink="alsa",
             supported_card_matches=("bad",),
             final_edge_format="FLOAT_LE",
         )
@@ -826,51 +655,10 @@ def test_final_edge_format_for_round_trips_for_bash() -> None:
     assert dac.final_edge_format_for(INNOMAKER_HIFI_AMP_PRO_ID) == "S32_LE"
     assert dac.final_edge_format_for(APPLE_USB_C_DONGLE_ID) == "S24_3LE"
     assert dac.final_edge_format_for("no_such_dac") is None
-    # The lookup is BY ID, off whichever profile the reconciler armed — it never
-    # walks into child_profile_ids. That is what keeps the Apple dongle's packed
-    # S24_3LE edge out of a dual-Apple box, whose paired transport refuses it:
-    # asking for the composite's id answers with the COMPOSITE's declaration
-    # even though its two children are that very dongle profile.
-    assert dac.final_edge_format_for(DUAL_APPLE_USB_C_DAC_4CH_ID) == "S16_LE"
-    assert dac.by_id(DUAL_APPLE_USB_C_DAC_4CH_ID) is not None
-    assert dac.by_id(DUAL_APPLE_USB_C_DAC_4CH_ID).child_profile_ids == (  # type: ignore[union-attr]
-        APPLE_USB_C_DONGLE_ID,
-        APPLE_USB_C_DONGLE_ID,
-    )
-    # Whatever it prints, `jasper-audio-hardware-reconcile` writes verbatim into
-    # JASPER_OUTPUTD_DAC_FORMAT, so every reachable answer must be a value
-    # outputd's config parser accepts — or the emit parks the final-output owner
-    # at exit 78. Enumerated over the whole registry, not just the two named
-    # above, so a new profile cannot introduce an unparseable value.
+    # `jasper-audio-hardware-reconcile` writes the answer verbatim into
+    # JASPER_OUTPUTD_DAC_FORMAT; an unparseable value parks outputd at exit 78.
     for profile in dac.all_profiles():
         assert dac.final_edge_format_for(profile.id) in dac.FINAL_EDGE_FORMATS
-
-
-def test_every_registry_row_declares_a_sink_outputd_can_parse() -> None:
-    """The reconciler writes ``outputd_sink`` verbatim into JASPER_OUTPUTD_SINK
-    off the SAME probe as the edge format (ADR-0235 R1), so a spelling outputd's
-    parser does not know parks the final-output owner at exit 78 exactly as an
-    unknown format does.
-    """
-    rust_arms = set(
-        _rust_env_match_literals(
-            'let sink_mode = match env_str("JASPER_OUTPUTD_SINK", "single_alsa")',
-            "JASPER_OUTPUTD_SINK",
-        )
-    )
-    # The literal is the non-vacuity proof that the parser found a real block.
-    assert "composite" in rust_arms, (
-        "outputd's JASPER_OUTPUTD_SINK arm block parsed to "
-        f"{sorted(rust_arms)} — the regex is probably reading the wrong block"
-    )
-    emitted = {profile.outputd_sink for profile in dac.all_profiles()}
-    assert emitted <= rust_arms, (
-        "the outputd sink vocabulary drifted between its two owners. "
-        f"jasper/output/dac.py emits {sorted(emitted)}; "
-        f"rust/jasper-outputd/src/config.rs parses {sorted(rust_arms)}. "
-        "Registry-only (emitted but unparseable -> parked final-output owner "
-        f"at exit 78): {sorted(emitted - rust_arms)}"
-    )
 
 
 def _all_attr_matches(text: str, attr: str, key: str) -> list[str]:

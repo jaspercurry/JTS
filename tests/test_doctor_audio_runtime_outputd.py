@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from jasper.route import observe as route_observe
-from jasper.output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.cli.doctor import audio_runtime_outputd
 
 from ._doctor_audio_runtime_fixtures import (
@@ -37,12 +36,10 @@ def _patch_ring_coupled_box(
     """Put the box on the shm_ring coupling, the way a converged box actually is.
 
     #2285 P2: the ACTIVE snd-aloop endpoint is retired, so the roleful shapes
-    below (composite, active single-ALSA) no longer have a direct-bridge form to
-    model. The reconciler no longer states ``JASPER_OUTPUTD_CONTENT_PCM`` at all
-    — it REMOVES the key, so ABSENT is the converged steady state for every box
-    shape — and ``Config::from_env`` refuses a composite sink on the DIRECT
-    bridge outright (EX_CONFIG), so a composite box that is running at all is a
-    ring box. ``active_endpoint=True`` adds the reconciler's endpoint marker,
+    below (active single-ALSA) no longer have a direct-bridge form to model. The
+    reconciler no longer states ``JASPER_OUTPUTD_CONTENT_PCM`` at all — it
+    REMOVES the key, so ABSENT is the converged steady state for every box
+    shape. ``active_endpoint=True`` adds the reconciler's endpoint marker,
     which is what selects the ACTIVE-ring transport shape rather than the
     full-range stereo Ring B — the marker, never the observed device.
 
@@ -535,9 +532,7 @@ def _transport_health(env: dict[str, str], *, content_source: str):
         payload["content"],
         payload["dac"],
         outputd_env=env,
-        sink_mode=payload["sink_mode"],
         active_channels=None,
-        expected_dac_pcm=payload["dac"]["pcm"],
     )
 
 
@@ -624,10 +619,10 @@ _OUTPUTD_DAC_NULL = "pcm.outputd_dac {\n    type null\n}\n"
             audio_runtime_outputd.REASON_OUTPUTD_DAC_RENDER_UNRESOLVED,
         ),
         (
-            # A composite sink opens the dual-Apple 4ch PCM, not outputd_dac,
-            # so the check must skip without ever reading /etc/asound.conf.
+            # outputd opens some other PCM, not outputd_dac, so the check must
+            # skip without ever reading /etc/asound.conf.
             "alsa",
-            DUAL_APPLE_USB_C_DAC_4CH_ID,
+            "hw:CARD=Other,DEV=0",
             _OUTPUTD_DAC_NULL,
             "skipped",
             audio_runtime_outputd.REASON_OUTPUTD_DAC_RENDER_NOT_OPENED,
@@ -639,7 +634,7 @@ _OUTPUTD_DAC_NULL = "pcm.outputd_dac {\n    type null\n}\n"
         "backend-unset-is-alsa",
         "not-alsa",
         "conf-absent",
-        "composite-sink-skip",
+        "other-pcm-skip",
     ],
 )
 def test_outputd_dac_render_reads_the_rendered_alsa_config(
@@ -756,38 +751,6 @@ def _case_tts_ceiling(overrides):
     return _case
 
 
-def _case_dual_apple_pcm_link_missing(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(
-            sink_mode="dual_apple",
-            dac_pcm=DUAL_APPLE_USB_C_DAC_4CH_ID,
-            dual_apple_status={
-                "dac_a_pcm": "hw:CARD=A,DEV=0",
-                "dac_b_pcm": "hw:CARD=A_1,DEV=0",
-                "linked": False,
-                "delay_delta_frames": 0,
-                "delay_delta_baseline_frames": 0,
-                "delay_delta_error_frames": 0,
-                "max_delay_delta_frames": 2,
-            },
-        ),
-    )
-    _patch_ring_coupled_box(monkeypatch, tmp_path, active_endpoint=True)
-
-
-def _case_dual_apple_status_ok(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(
-            sink_mode="dual_apple", dac_pcm=DUAL_APPLE_USB_C_DAC_4CH_ID
-        ),
-    )
-    _patch_ring_coupled_box(monkeypatch, tmp_path, active_endpoint=True)
-
-
 def _case_fake_backend(monkeypatch, tmp_path):
     _seed_units()
     _patch_status_reader(monkeypatch, _outputd_status_payload(backend="fake"))
@@ -838,8 +801,6 @@ _SILENT = {"speaker_silent": True}
         pytest.param(_case_transport_evidence_parked, "ok", "", None, id="test_outputd_service_ok_while_the_box_is_parked"),
         pytest.param(_case_tts_ceiling({"connections_rejected": 3}), "ok", _R.REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED, None, id="test_outputd_service_reports_tts_ceiling_counters_without_escalating[connections-rejected]"),
         pytest.param(_case_tts_ceiling({"frame_timeouts": 2}), "ok", _R.REASON_OUTPUTD_TTS_FRAME_TIMEOUTS, None, id="test_outputd_service_reports_tts_ceiling_counters_without_escalating[frame-timeouts]"),
-        pytest.param(_case_dual_apple_pcm_link_missing, "warn", _R.REASON_OUTPUTD_DUAL_APPLE_NOT_LINKED, None, id="test_outputd_service_warns_when_dual_apple_pcm_link_missing"),
-        pytest.param(_case_dual_apple_status_ok, "ok", "", None, id="test_outputd_service_ok_with_dual_apple_status"),
         pytest.param(_case_fake_backend, "fail", _R.REASON_OUTPUTD_BACKEND_NOT_ALSA, None, id="test_outputd_service_fails_on_fake_backend"),
         pytest.param(_case_marker_armed_member_ok, "ok", "", None, id="test_outputd_service_ok_on_a_marker_armed_member"),
     ],

@@ -1760,20 +1760,6 @@ def test_install_asound_renderer_renders_direct_outputd_dac(tmp_path: Path):
     _assert_no_empty_alsa_card(rendered)
 
 
-def test_install_asound_renderer_dual_apple_parks_outputd_dac(tmp_path: Path):
-    rendered, stderr = _render_install_asound_template(
-        tmp_path,
-        output_dac_id="dual_apple_usb_c_dac_4ch",
-        output_dac_card="",
-    )
-
-    assert stderr == ""
-    assert "type null" in rendered
-    assert "type route" not in rendered
-    assert "ctl.outputd_dac" not in rendered
-    _assert_no_empty_alsa_card(rendered)
-
-
 def test_install_asound_renderer_unknown_output_parks_outputd_dac(tmp_path: Path):
     rendered, stderr = _render_install_asound_template(
         tmp_path,
@@ -3268,31 +3254,19 @@ def test_exit_trap_finishes_the_unpark_when_its_own_logging_fails(tmp_path):
     assert run.returncode == 5, run.stderr
 
 
-@pytest.mark.parametrize(
-    "array, step",
-    [
-        ("JASPER_RETIRED_FILES", "retire_leftovers"),
-        ("JASPER_RETIRED_TLS_PATHS", "retire_tls_leftovers"),
-    ],
-)
-def test_retire_steps_remove_only_listed_paths_and_are_idempotent(tmp_path, array, step):
+def test_retire_leftovers_removes_only_listed_paths_and_is_idempotent(tmp_path):
     retired = tmp_path / "retired.json"
     retired.write_text("obsolete")
     current = tmp_path / "current.json"
     current.write_text("current")
     paths = [retired, tmp_path / "absent.json"]
-    if step == "retire_tls_leftovers":
-        ca_dir = tmp_path / "ca"
-        ca_dir.mkdir()
-        (ca_dir / "ca.key").write_text("key")
-        paths.append(ca_dir)
     result = run_bash(
         [
             "-euc",
             f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'retirements.sh'))}\n"
             "systemctl() { :; }\n"
-            f"{array}=({' '.join(shlex.quote(str(p)) for p in paths)})\n"
-            f"{step}\n{step}\n",
+            f"JASPER_RETIRED_FILES=({' '.join(shlex.quote(str(p)) for p in paths)})\n"
+            "retire_leftovers\nretire_leftovers\n",
         ],
         timeout=15,
     )

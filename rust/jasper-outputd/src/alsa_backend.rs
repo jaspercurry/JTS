@@ -18,8 +18,6 @@ use crate::config::Config;
 use crate::types::{narrow_period, narrow_period_i24_le, SampleFormat};
 use jasper_pcm::{ProgramSample, CHANNELS};
 
-pub mod composite;
-
 const MAX_RECOVERIES_PER_PERIOD: u32 = 3;
 
 /// What the write loop does after one recovery attempt.
@@ -46,15 +44,8 @@ pub(crate) fn xrun_policy(recoveries_so_far_including_this_one: u32) -> XrunActi
 /// `(buffer / period) - 1`, floored at one period: deliberately ONE PERIOD OF
 /// BUFFER HEADROOM below a full buffer, because `manual_start` sets
 /// `start_threshold = buffer_frames`. Filling the buffer would make ALSA START
-/// the stream by itself — and on a linked composite that auto-start fires when
-/// the FIRST child's buffer fills, before the second child has been primed at
-/// all, baking a period of permanent A/B skew into the pair. Priming below the
-/// threshold is what makes the following `snd_pcm_start` the only thing that
-/// starts either child.
-///
-/// Used by BOTH the startup prime (`main.rs`) and the composite's post-recovery
-/// re-prime, from here, so the depth that makes the startup path safe is the
-/// same number the recovery path re-establishes alignment with.
+/// the stream by itself; priming below the threshold is what makes the
+/// following `snd_pcm_start` the only thing that starts the DAC.
 pub fn prime_periods(buffer_frames: u32, period_frames: u32) -> u32 {
     if period_frames == 0 {
         return 1;
@@ -143,8 +134,7 @@ fn final_sink_startup<T>(result: Result<T>) -> Result<T> {
 }
 
 /// The `NegotiatedPcm` reported in place of a content lane that was never opened
-/// — one stand-in for both sinks, so `/state` keeps one vocabulary whatever the
-/// transport.
+/// — so `/state` keeps the same `content` shape as an opened lane.
 ///
 /// `buffer_frames = period_frames` is deliberate: there is no ALSA capture ring
 /// here at all, so this is a period-sized stand-in, **NOT** a real jitter buffer.
@@ -389,7 +379,7 @@ struct PcmConfig<'a> {
     negotiate_channels: bool,
     /// The format to REQUEST from ALSA for this PCM. Every role that varies it
     /// reads one of TWO independent declarations: the final-edge roles
-    /// ([`is_final_edge_role`] — `dac` and both composite children) take the
+    /// ([`is_final_edge_role`] — `dac`) take the
     /// registry-declared edge (`Config::declared_dac_format`), and the `content`
     /// / `active_content` lanes take `Config::content_format`. Both default to
     /// `S16Le`. The one remaining role, `chip_ref`, passes `S16Le` explicitly by
@@ -506,11 +496,7 @@ fn configure_pcm(config: PcmConfig<'_>) -> Result<NegotiatedPcm> {
         // tests/test_outputd_wiring.py::test_every_single_dac_profile_renders_raw_hw_with_no_plug
         // drives the render script for every registered single DAC profile and
         // asserts a raw `type hw` block with no `plug` in the output.
-        //
-        // The COMPOSITE CHILDREN reach here on the same terms and with the same
-        // scope: `jasper.output.classify` hands the reconciler each child as a
-        // raw `hw:CARD=<card>,DEV=<n>` alias, so a child's client edge is its
-        // hardware edge too.
+
         let current = pcm
             .hw_params_current()
             .context("reading installed outputd DAC HwParams")?;
@@ -558,8 +544,7 @@ fn configure_pcm(config: PcmConfig<'_>) -> Result<NegotiatedPcm> {
     Ok(negotiated)
 }
 
-/// The roles whose PCM is a FINAL HARDWARE EDGE: the coherent single DAC, and
-/// each child of a paired composite.
+/// The roles whose PCM is a FINAL HARDWARE EDGE: the coherent single DAC.
 ///
 /// A named predicate rather than an inline `matches!` inside `configure_pcm`,
 /// which cannot be called without a live PCM and so cannot be unit-tested at
@@ -567,15 +552,14 @@ fn configure_pcm(config: PcmConfig<'_>) -> Result<NegotiatedPcm> {
 /// here on purpose, and one that is not (the content lanes, `chip_ref`) cannot
 /// fall in by resembling a name.
 fn is_final_edge_role(role: &str) -> bool {
-    matches!(role, "dac" | "dual_dac_a" | "dual_dac_b")
+    role == "dac"
 }
 
 /// Fail closed unless the format ALSA installed on OUTPUTD'S OWN CLIENT EDGE
 /// is exactly the one requested.
 ///
 /// Scope: the client edge equals the hardware edge only on a raw `hw:` device —
-/// true for every registered single DAC, and for both composite children, which
-/// the reconciler passes as raw `hw:CARD=…` aliases. See `configure_pcm`'s
+/// true for every registered single DAC. See `configure_pcm`'s
 /// final-edge readback comment for why a `plug` would defeat this check, and for
 /// the regression test that keeps one from coming back.
 ///
@@ -586,8 +570,7 @@ fn is_final_edge_role(role: &str) -> bool {
 /// `configure_pcm`'s final-edge roles ([`is_final_edge_role`]), every one of
 /// whose callers wraps it in `final_sink_startup` — so a mismatch parks the unit
 /// at EX_CONFIG 78 rather than restart-looping against hardware that cannot
-/// change. With three edges in play, `role` is a parameter because "which edge
-/// moved" is only answerable if the message says which one it was.
+/// change.
 ///
 /// It is NOT redundant with `alsa`'s own `io_i16`/`io_i32` format check. That
 /// one runs per period, deep on the audio path, and reports an opaque
@@ -1080,17 +1063,14 @@ mod tests {
     fn dac_format_readback_accepts_a_packed_24_edge_that_installed_what_it_asked_for() {
         // This is the only format proof the packed write path has —
         // `io_bytes()` does no per-period verification, unlike the typed
-        // `io_i16`/`io_i32` handles — so it has to hold for the single DAC and
-        // for both composite children.
-        for role in ["dac", "dual_dac_a", "dual_dac_b"] {
-            verify_dac_format(
-                role,
-                "hw:CARD=A,DEV=0",
-                SampleFormat::S24_3Le,
-                Format::S243LE,
-            )
-            .unwrap();
-        }
+        // `io_i16`/`io_i32` handles.
+        verify_dac_format(
+            "dac",
+            "hw:CARD=A,DEV=0",
+            SampleFormat::S24_3Le,
+            Format::S243LE,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1112,79 +1092,13 @@ mod tests {
     }
 
     #[test]
-    fn the_final_edge_readback_covers_the_single_dac_and_both_composite_children() {
-        // The role set `configure_pcm`'s edge readback branches on. Every role
-        // that requests a declared HARDWARE width has to be in here — a bare
-        // `role == "dac"` would let both composite children open with no format
-        // proof at all — and nothing else may be.
-        for role in ["dac", "dual_dac_a", "dual_dac_b"] {
-            assert!(is_final_edge_role(role), "{role} is a final hardware edge");
-        }
-        // The content roles have no lane to read back at all, `chip_ref` has an
-        // exact whole-geometry check, and the fake backend opens nothing. None
-        // of them may fall into the edge branch — nor may a name that merely
-        // resembles a child role.
-        for role in [
-            "content",
-            "active_content",
-            "chip_ref",
-            "dual_dac",
-            "dual_dac_c",
-            "",
-        ] {
+    fn the_final_edge_readback_covers_only_the_dac() {
+        // The role set `configure_pcm`'s edge readback branches on. The content
+        // roles have no lane to read back at all, `chip_ref` has an exact
+        // whole-geometry check, and the fake backend opens nothing.
+        assert!(is_final_edge_role("dac"));
+        for role in ["content", "active_content", "chip_ref", ""] {
             assert!(!is_final_edge_role(role), "{role} is not a hardware edge");
-        }
-    }
-
-    #[test]
-    fn child_dac_format_readback_accepts_and_rejects_per_child_naming_the_role() {
-        // Each child proves its own edge, and its message says WHICH child: a
-        // composite whose A came up S16 and whose B came up S32 is a real
-        // failure mode (two independently-negotiating USB devices), and an
-        // operator cannot act on "a DAC installed the wrong format".
-        //
-        // The role assertion matches the SENTENCE POSITION, not the bare
-        // substring: the child PCM alias could itself contain the role token,
-        // and `text.contains(role)` would then be satisfied by the PCM name
-        // alone and stay green with the role hardcoded to the wrong child.
-        for (role, pcm) in [
-            ("dual_dac_a", "hw:CARD=A,DEV=0"),
-            ("dual_dac_b", "hw:CARD=B,DEV=0"),
-        ] {
-            verify_dac_format(role, pcm, SampleFormat::S16Le, Format::S16LE).unwrap();
-            verify_dac_format(role, pcm, SampleFormat::S32Le, Format::S32LE).unwrap();
-
-            let err = verify_dac_format(role, pcm, SampleFormat::S32Le, Format::S16LE).unwrap_err();
-            let text = err.to_string();
-            assert!(text.contains(&format!("outputd {role} PCM")), "{text}");
-            assert!(text.contains(pcm), "{text}");
-            assert!(text.contains("S16LE"), "{text}");
-            assert!(text.contains("S32_LE"), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_child_format_mismatch_parks_the_unit_instead_of_restart_looping() {
-        // Both children's `configure_pcm` calls are wrapped in
-        // `final_sink_startup`, so the readback inherits the park class: a
-        // dongle that installs a width other than the one requested will install
-        // it again on the next start, and this unit's restart loop escalates to
-        // StartLimitAction=reboot.
-        for role in ["dual_dac_a", "dual_dac_b"] {
-            let error = final_sink_startup(verify_dac_format(
-                role,
-                "hw:CARD=A,DEV=0",
-                SampleFormat::S32Le,
-                Format::S16LE,
-            ))
-            .unwrap_err();
-
-            assert!(
-                error
-                    .downcast_ref::<FinalSinkStartupConfigError>()
-                    .is_some(),
-                "{role} mismatch must park, not restart-loop"
-            );
         }
     }
 
@@ -1218,8 +1132,6 @@ mod tests {
         assert!(err.to_string().contains("buffer_frames: 256"));
     }
 
-    // ---- The composite's bounded, linked-group xrun recovery ----
-
     #[test]
     fn prime_periods_leave_one_period_of_buffer_headroom() {
         assert_eq!(prime_periods(3072, 1024), 2);
@@ -1231,12 +1143,9 @@ mod tests {
 
     #[test]
     fn the_prime_depth_always_stays_below_the_auto_start_threshold() {
-        // The property the recovery model rests on, asserted as a property
-        // rather than as three example rows: `manual_start` sets
-        // `start_threshold = buffer_frames`, so a prime that reaches the buffer
-        // AUTO-STARTS the linked group when the FIRST child fills — before the
-        // second is primed. Every geometry with room for two periods must leave
-        // headroom.
+        // `manual_start` sets `start_threshold = buffer_frames`, so a prime
+        // that reaches the buffer AUTO-STARTS the DAC before `snd_pcm_start`.
+        // Every geometry with room for two periods must leave headroom.
         for buffer in [256u32, 512, 1024, 2048, 3072, 4096, 8192] {
             for period in [64u32, 128, 256, 512, 1024] {
                 if buffer < 2 * period {
@@ -1249,8 +1158,7 @@ mod tests {
                 assert!(
                     primed < buffer,
                     "prime of {primed} frames reaches start_threshold {buffer} \
-                     (buffer={buffer} period={period}) — the group would auto-start \
-                     before both children are primed"
+                     (buffer={buffer} period={period}) — the DAC would auto-start"
                 );
             }
         }

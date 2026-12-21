@@ -36,10 +36,7 @@ pub use jasper_tts_protocol::{AssistantProfile, SegmentKind};
 ///
 /// `S24_3Le` is **declared by the single Apple USB-C dongle profile**, so a
 /// single-dongle box resolves it at its DAC edge — that adapter advertises only
-/// `S16_LE` and `S24_3LE` at 48 kHz, making the packed edge its widest wire.
-/// The `dual_apple_usb_c_dac_4ch` composite does **not** declare it: the paired
-/// sink has no packed-24 child write path and refuses that width at open (see
-/// `alsa_backend::composite::ChildPeriods::new`); jaspercurry/JTS#2257 is the unlock. Its
+/// `S16_LE` and `S24_3LE` at 48 kHz, making the packed edge its widest wire. Its
 /// write path is genuinely different — three packed bytes per sample, so no
 /// `IO<'_, S>` sample type can carry it — which is why it landed on its own
 /// ahead of the registry flip (wide-output-path D9).
@@ -72,10 +69,7 @@ impl SampleFormat {
 /// message has a single author instead of one copy per S16 ingress (the content
 /// lane, the SHM ring, the round-trip FIFO).
 ///
-/// `Result` rather than `debug_assert!`, for two reasons. It matches the sibling
-/// scratch-buffer check in `alsa_backend::composite` — `deinterleave_4ch_to_dual_stereo`
-/// bails on "scratch buffers are smaller than content period" — so the audio path
-/// keeps ONE failure idiom. And a debug assertion would not run where it matters:
+/// `Result` rather than `debug_assert!`: a debug assertion would not run where it matters:
 /// CI builds this crate with `cargo test --release`, where debug assertions are
 /// compiled out, so its regression test would silently never fire (verified — the
 /// `#[should_panic]` form fails there with "test did not panic as expected").
@@ -99,13 +93,6 @@ pub fn widen_period(samples: &[i16], out: &mut [ProgramSample]) -> Result<()> {
 /// `jasper_pcm::narrow_i32_to_i16_round_slice`; the truncating
 /// `s32_high_word_to_s16` is UAC2 *capture* semantics and must never appear on an
 /// output path.
-///
-/// It is not the only i32→i16 conversion in the crate: a composite sink's S16
-/// children are narrowed by the SCALAR `narrow_i32_to_i16_round` inside
-/// `alsa_backend::composite::deinterleave_4ch_to_dual_stereo`, because that conversion is
-/// strided (one 4-channel period fans out into two stereo ones) and has no whole
-/// slice to hand this wrapper. Same rounding primitive, same rails; only the
-/// traversal differs.
 pub fn narrow_period(samples: &[ProgramSample], out: &mut [i16]) -> Result<()> {
     if !jasper_pcm::narrow_i32_to_i16_round_slice(samples, out) {
         anyhow::bail!(

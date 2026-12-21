@@ -7,9 +7,8 @@
 # Rename a speaker — the supported way to change a JTS hostname.
 #
 # A speaker's name fans out into the OS hostname, Avahi's mDNS
-# advertisement, JASPER_HOSTNAME (management allowlist, spoken URLs,
-# OAuth bounce), and the measurement pages' TLS cert SAN. Renaming by hand
-# (`hostnamectl` alone) converges only the first two and leaves the
+# advertisement and JASPER_HOSTNAME (management allowlist, spoken URLs,
+# OAuth bounce). Renaming by hand (`hostnamectl` alone) converges only the first two and leaves the
 # rest drifted. This script converges all of them in one deliberate
 # operation:
 #
@@ -20,9 +19,8 @@
 #   4. Pi: restart avahi-daemon (re-advertise) + run
 #      jasper-identity-reconcile (refresh identity.env immediately)
 #   5. laptop: .env.local + CLAUDE.local.md flip (scripts/use shape)
-#   6. full deploy under the new name — regenerates the TLS leaf cert
-#      SAN and ends with the management-surface verification probe, so
-#      a rename that breaks the UI fails loudly here, not days later
+#   6. full deploy under the new name — ends with the management-surface
+#      verification probe, so a rename that breaks the UI fails loudly here, not days later
 #      (skip with --no-deploy if you must, e.g. offline)
 #
 # Usage:
@@ -143,11 +141,10 @@ for attempt in 1 2 3 4 5 6; do
 done
 
 if [[ "$DEPLOY" == "1" ]]; then
-    # Full deploy under the new identity: regenerates the TLS leaf cert
-    # (SAN = new hostname), restarts daemons so Config.hostname-derived
+    # Full deploy under the new identity: restarts daemons so Config.hostname-derived
     # surfaces (spoken URLs, OAuth bounce) pick up the change, and ends
     # with the management-surface probe under the new Host.
-    echo "==> Deploying under the new identity (cert SAN, daemon restarts, verification)"
+    echo "==> Deploying under the new identity (daemon restarts, verification)"
     PI_HOST="$NEW_FQDN" PI_USER="$PI_USER" JASPER_HOSTNAME="$NEW_FQDN" \
         bash "${SCRIPT_DIR}/deploy-to-pi.sh"
     # jasper-voice bakes Config.hostname into spoken management URLs at
@@ -156,7 +153,7 @@ if [[ "$DEPLOY" == "1" ]]; then
     ssh "${SSH_OPTS[@]}" "$NEW_TARGET" "sudo -n systemctl try-restart jasper-voice" \
         >/dev/null 2>&1 || true
 else
-    echo "==> --no-deploy: cert SAN + daemon env are still on the old name."
+    echo "==> --no-deploy: daemon env is still on the old name."
     echo "    Finish later with: bash scripts/deploy-to-pi.sh"
 fi
 

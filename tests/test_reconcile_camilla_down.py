@@ -28,7 +28,7 @@ from jasper.sound.profile import SoundProfile, save_profile
 from jasper.sound.runtime import reconcile_current_dsp
 from tests.test_active_speaker_baseline_profile import (
     _draft,
-    _dual_apple_topology,
+    _dac8x_topology,
 )
 from tests.active_speaker_fixtures import declare_applied_fixture
 from tests.sound_camilla_fixtures import FakeCamilla
@@ -134,7 +134,7 @@ def _flat_streambox(tmp_path: Path, monkeypatch):
 
 
 def _roleful_box(tmp_path: Path, monkeypatch):
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     config_dir = tmp_path / "configs"
     config_dir.mkdir(parents=True, exist_ok=True)

@@ -77,12 +77,12 @@ def _active_model(state: dict[str, str]) -> str:
     Order of preference:
       1. wake_model.env (wizard-managed)
       2. process env (systemd already merged /etc/jasper/jasper.env)
-      3. compiled-in default ("hey_jarvis")
+      3. the registry default (``wake_models.default()``)
     """
     val = state.get("JASPER_WAKE_MODEL", "").strip()
     if val:
         return val
-    return os.environ.get("JASPER_WAKE_MODEL", "").strip() or "hey_jarvis"
+    return os.environ.get("JASPER_WAKE_MODEL", "").strip() or wake_models.default().model
 
 
 # ----------------------------------------------------------------------

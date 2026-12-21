@@ -214,26 +214,12 @@ ensure_intsecrets_dir() {
     install -d -m 2770 -g jasper-intsecrets "${INTSECRETS_DIR}"
 }
 
-# One-time move of the WiFi PSK stash out of jasper-voice's StateDirectory,
-# whose restart re-chowns that tree to jasper-voice. migrate_wifi_guardian
-# cannot stand in for it: it re-seeds only when WiFi is up at install time.
-# A same-filesystem rename keeps the inode and mode 0600. The old path wins:
-# a file there can only come from an older build, so it is the newer one.
-# REMOVAL CONDITION: every box has taken one install after this lands.
-move_wifi_guardian_stash() {
-    local old="${STATE_DIR}/wifi_guardian.env" new="${SECRETS_DIR}/wifi_guardian.env"
-    [[ -f "${old}" && ! -L "${old}" ]] || return 0
-    mv -f -- "${old}" "${new}"
-}
-
 # Re-assert ownership and modes across the jasper-secrets
 # compartment (Google OAuth token tree + client secret + the LLM API keys +
 # the WiFi guardian stash) on every deploy, and run the two key relocations
 # that still have a producer.
 #
-# This is a CONFIDENTIALITY re-assert. Apart from the one-time stash move
-# below, nothing is moved out of the broad /var/lib/jasper StateDirectory.
-# What remains is drift repair — a manual `chmod o+r`, a
+# This is a CONFIDENTIALITY re-assert: drift repair — a manual `chmod o+r`, a
 # backup restore, or a file an older build created under the wrong owner:group
 # would otherwise survive indefinitely, which is exactly what jasper-doctor's
 # check_jasper_secrets_compartment FAILs on.
@@ -242,7 +228,6 @@ move_wifi_guardian_stash() {
 reassert_secrets_compartment_perms() {
     getent group jasper-secrets >/dev/null 2>&1 || return 0
     ensure_secrets_dir
-    move_wifi_guardian_stash
 
     local new_google="${SECRETS_DIR}/google"
     local new_creds="${SECRETS_DIR}/google_credentials.env"

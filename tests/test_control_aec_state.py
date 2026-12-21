@@ -123,7 +123,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     errors: list[BaseException] = []
 
     def pausing_atomic_write(path, text, **kwargs):
-        if "JASPER_WAKE_MODEL=alexa" in text and not model_write_paused.is_set():
+        if "JASPER_WAKE_MODEL=hey_mycroft" in text and not model_write_paused.is_set():
             model_write_paused.set()
             assert release_model_write.wait(timeout=2)
         return real_atomic_write(path, text, **kwargs)
@@ -131,7 +131,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     def write_model():
         try:
             wake_models.select_wake_model(
-                "alexa", via="wizard", path=str(wake_model_file),
+                "hey_mycroft", via="wizard", path=str(wake_model_file),
             )
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
@@ -159,7 +159,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     assert not threshold_thread.is_alive()
     assert not errors
     assert wake_setup._load_state(str(wake_model_file)) == {
-        "JASPER_WAKE_MODEL": "alexa",
+        "JASPER_WAKE_MODEL": "hey_mycroft",
         "JASPER_WAKE_THRESHOLD": "0.42",
     }
 

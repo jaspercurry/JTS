@@ -51,7 +51,6 @@ from jasper.active_speaker.declaration_vocabulary import (
     supported_declaration_slopes_db_per_octave,
 )
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
-from jasper.output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.output.topology import OutputTopology
 from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import (
@@ -66,30 +65,6 @@ from tests.test_active_speaker_profile import _two_way_preset
 
 def _topology() -> OutputTopology:
     return mono_output_topology()
-
-
-def _dual_apple_topology() -> OutputTopology:
-    raw = _topology().to_dict()
-    raw["hardware"] = {
-        "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
-        "device_label": "Dual Apple USB-C DAC 4-channel pair",
-        "physical_output_count": 4,
-        "child_devices": [
-            {
-                "child_id": "apple_dac_1",
-                "device_id": "apple_usb_c_dongle",
-                "device_label": "Apple USB-C audio adapter",
-                "physical_output_indexes": [0, 1],
-            },
-            {
-                "child_id": "apple_dac_2",
-                "device_id": "apple_usb_c_dongle",
-                "device_label": "Apple USB-C audio adapter",
-                "physical_output_indexes": [2, 3],
-            },
-        ],
-    }
-    return OutputTopology.from_mapping(raw)
 
 
 def _three_way_topology() -> OutputTopology:
@@ -812,31 +787,6 @@ def test_stage_protected_startup_config_honors_saved_role_mapping(
     tweeter_chain = next(step for step in graph["pipeline"]
                          if step.get("type") == "Filter" and "as_tweeter_protective_hp" in step.get("names", []))
     assert tweeter_chain["channels"] == [0]
-
-
-def test_stage_protected_startup_config_uses_outputd_active_lane_for_dual_apple(
-    tmp_path: Path,
-) -> None:
-    out = tmp_path / "active_staged.yml"
-    meta = tmp_path / "active_staged.json"
-
-    payload = stage_protected_startup_config(
-        _dual_apple_topology(),
-        config_path=out,
-        metadata_path=meta,
-        validate=_valid_config,
-        created_at="2026-06-03T12:00:00Z",
-    )
-
-    assert payload["status"] == "staged"
-    # The lane is reached over the ACTIVE RING since #2285 P2. The SOURCE is
-    # invariant and stays asserted; the emitted YAML names the same device, so
-    # the text assertion re-points with the payload rather than being dropped.
-    assert payload["config"]["playback_device"] == RING_ACTIVE_PLAYBACK_DEVICE
-    assert payload["config"]["playback_device_source"] == "outputd_active_lane"
-    assert f'device: "{RING_ACTIVE_PLAYBACK_DEVICE}"' in out.read_text(
-        encoding="utf-8"
-    )
 
 
 def test_stage_without_physical_cap_keeps_software_highpass(

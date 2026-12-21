@@ -10,7 +10,6 @@ import shlex
 import shutil
 import stat
 import subprocess
-import sys
 import textwrap
 
 import pytest
@@ -23,14 +22,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_NAMES = (
     "tail-pi-logs.sh",
     "jasper-trace.sh",
-    "verify-ref-no-silence-bug.sh",
-    "wake-rate-test.sh",
 )
 INVOCATIONS = {
     "tail-pi-logs.sh": (["jasper-voice"], 0),
     "jasper-trace.sh": ([], 0),
-    "verify-ref-no-silence-bug.sh": ([], 1),
-    "wake-rate-test.sh": (["1"], 23),
     "rename-speaker.sh": (["jts4", "--no-deploy"], 0),
 }
 
@@ -81,10 +76,8 @@ def script_repo(tmp_path: Path) -> tuple[Path, Path, Path]:
         "rename-speaker.sh",
         "_lib.sh",
         "_diagnostic_redaction.sh",
-        "_wake_audio_metrics.py",
     ):
         shutil.copy2(ROOT / "scripts" / name, scripts / name)
-    (scripts / "_offline_wake_count.py").write_text("# test stub\n", encoding="utf-8")
 
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
@@ -98,9 +91,6 @@ def script_repo(tmp_path: Path) -> tuple[Path, Path, Path]:
             printf 'ssh' >> "$FAKE_COMMAND_LOG"
             for arg in "$@"; do printf '\t%s' "$arg" >> "$FAKE_COMMAND_LOG"; done
             printf '\n' >> "$FAKE_COMMAND_LOG"
-            if [[ "${FAKE_SSH_FAIL:-0}" == "1" ]]; then
-                exit 23
-            fi
             """
         ),
     )
@@ -143,13 +133,8 @@ def _run_script(
         {
             "PATH": f"{fake_bin}{os.pathsep}{env['PATH']}",
             "FAKE_COMMAND_LOG": str(log),
-            "SESSION": "contract-test",
-            "DURATION": "0",
         }
     )
-    if name == "verify-ref-no-silence-bug.sh":
-        env["FAKE_SSH_FAIL"] = "1"
-
     default_args, _expected_status = INVOCATIONS[name]
     result = run_bash(
         [
@@ -193,93 +178,6 @@ printf 'event=kept\\n'
         )]
     )
     assert log.read_bytes().split(b"\0")[:-1] == [arg.encode() for arg in expected]
-
-
-@pytest.mark.parametrize(
-    ("name", "remote_prefix"),
-    [
-        ("verify-ref-no-silence-bug.sh", "/tmp/ref-verify-"),
-        ("wake-rate-test.sh", "/tmp/wake-rate-"),
-    ],
-)
-def test_capture_scripts_clean_their_bounded_remote_directory_on_exit(
-    script_repo: tuple[Path, Path, Path],
-    name: str,
-    remote_prefix: str,
-) -> None:
-    """The EXIT trap fires the shared guard exactly once, against this
-    script's own scratch directory only."""
-    result, calls = _run_script(
-        script_repo,
-        name,
-        env_local=None,
-        inherited={"PI_HOST": "explicit.invalid", "PI_USER": "operator"},
-    )
-
-    assert result.returncode == INVOCATIONS[name][1], result.stdout + result.stderr
-    rm_calls = [line for line in calls.splitlines() if "rm -rf --" in line]
-    assert len(rm_calls) == 1
-    assert "operator@explicit.invalid" in rm_calls[0]
-    assert remote_prefix in rm_calls[0]
-
-
-@pytest.mark.parametrize(
-    ("voice", "fault"),
-    [("stop", None), ("stop", "restart-fails"), ("stop", "session-dropped"), ("keep", None)],
-)
-def test_aec_debug_record_capture_restores_the_bridge_and_voice(
-    tmp_path: Path, voice: str, fault: str | None,
-) -> None:
-    """The bridge records under the debug drop-in; after any exit (a clean
-    run, a failed restart, a dropped ssh session) the drop-in is gone, the
-    bridge restarts without it, and a stopped jasper-voice starts again."""
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    # Runs the remote program here; a dropped session leaves its output
-    # channel with no reader, as sshd does when the laptop end dies.
-    _write_executable(fake_bin / "ssh", textwrap.dedent(f"""\
-        #!{sys.executable}
-        import os, subprocess, sys
-        program = sys.stdin.read().replace("/run/systemd/system", os.environ["FAKE_RUN"])
-        sink = None
-        if os.environ["FAKE_FAULT"] == "session-dropped":
-            reader, sink = os.pipe()
-            os.close(reader)
-        sys.exit(subprocess.run(["bash", "-c", sys.argv[-1]], input=program.encode(),
-                                stdout=sink, stderr=sink).returncode)
-        """))
-    _write_executable(fake_bin / "sudo", '#!/bin/bash\nexec "$@"\n')
-    _write_executable(fake_bin / "systemctl", textwrap.dedent("""\
-        #!/bin/bash
-        conf="$FAKE_RUN/jasper-aec-bridge.service.d/debug-record.conf"
-        printf '%s|%s\\n' "$*" "$(paste -sd' ' "$conf" 2>/dev/null)" >> "$FAKE_LOG"
-        [[ "$FAKE_FAULT" != restart-fails || "$1" != restart ]]
-        """))
-    run_dir, log, out = tmp_path / "run", tmp_path / "systemctl.log", tmp_path / "capture"
-    env = _env_without_target()
-    env.update({
-        "PI_HOST": "explicit.invalid",
-        "PATH": f"{fake_bin}{os.pathsep}{env['PATH']}",
-        "FAKE_RUN": str(run_dir),
-        "FAKE_LOG": str(log),
-        "FAKE_FAULT": fault or "",
-    })
-
-    result = run_bash(
-        ["-c", f'source "{ROOT / "scripts" / "_lib.sh"}"\n'
-               f'aec_debug_record_capture "{out}" 0 0 {voice} go'],
-        env=env, timeout=30,
-    )
-
-    calls = [line.split("|", 1) for line in log.read_text(encoding="utf-8").splitlines()]
-    bridge = [dropin.split() for cmd, dropin in calls if cmd == "restart jasper-aec-bridge.service"]
-    assert (result.returncode == 0) == (fault is None), result.stdout + result.stderr
-    assert bridge[0] == ["[Service]", f"Environment=JASPER_AEC_DEBUG_RECORD_DIR={out}"]
-    assert bridge[-1] == []
-    assert not (run_dir / "jasper-aec-bridge.service.d").exists()
-    assert [cmd for cmd, _ in calls if "jasper-voice" in cmd] == (
-        ["stop jasper-voice.service", "start jasper-voice.service"] if voice == "stop" else []
-    )
 
 
 @pytest.mark.parametrize("name", SCRIPT_NAMES)

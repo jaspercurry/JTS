@@ -31,13 +31,14 @@ later records' Status lines too.
 | [0351](0351-a-source-scan-test-stays-only-with-a-non-negotiable-tie.md) | A source-scan test stays only with a non-negotiable or recurrence tie; the tied set is locked | amended by 0378 |
 | [0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) | The gating-v2 and room-correction regime plans are archived; D5's boost evidence lives in `room_limits.py` | accepted; its archive folder deleted by 0457; §2 superseded by 0461 |
 | [0378](0378-lock-the-test-environment-recurrence-pin.md) | Lock the existing test-environment setup recurrence pin | accepted |
-| [0453](0453-the-2026-12-08-cleanup-review-is-closed.md) | The 2026-12-08 clean-up review is closed: its owner rulings stand (chip AEC only, one input path, one echo-cancel reader, no wake corpus, Live kept with its talk-over cut on, dual Apple DAC trimmed, one web server, multiroom parked, cardioid untouched); open work lives on its `audit` tracking issue | accepted |
+| [0453](0453-the-2026-12-08-cleanup-review-is-closed.md) | The 2026-12-08 clean-up review is closed: its owner rulings stand (chip AEC only, one input path, one echo-cancel reader, no wake corpus, Live kept with its talk-over cut on, dual Apple DAC trimmed, one web server, multiroom parked, cardioid untouched); open work lives on its `audit` tracking issue | accepted; ruling 7 superseded by 0500 |
 | [0457](0457-the-historical-and-research-doc-folders-are-deleted.md) | The historical and research doc folders are deleted: `docs/historical/` and `docs/research/` leave HEAD, the tag `archive/docs-historical-research-2026-12-09` keeps them, and a future archive goes to a tag, not a folder | accepted |
 | [0489](0489-a-package-is-a-subject-and-web-control-and-cli-are-shells.md) | A package is a subject; `web`, `control` and `cli` are shells: the bucket packages dissolve into `volume`, `camilla`, `route` and `output`; one owner per fact, inside its subject's package; `platform` is plumbing only; the layers contract ranks every package; a move carries its tests and no shim; the tuning engine keeps its shape until after the first real session | accepted; amended by 0494 |
 | [0493](0493-the-measurement-window-is-its-own-package.md) | The measurement window is its own package: the window, the control hold and the voice lease are `jasper/measurement_window/` (`window`, `hold`, `voice_lease`), ranked one line above `platform`; `jasper/runtime/` is deleted | accepted; extends 0489 |
 | [0494](0494-a-package-init-file-holds-a-docstring-and-nothing-else.md) | A package init file holds a docstring and nothing else: no import, re-export, `__all__`, registry or function; a caller imports a name from its defining module; a registry is a `registry.py` module; exceptions by name: `cli/doctor/`, `turntable/vendor/` and the tuning engine | accepted; amends 0489 |
 | [0495](0495-the-leaf-grouping-facts-are-their-own-package.md) | The leaf grouping facts are their own package: the grouping config, the snapcast FIFO path, the member config and the effective role are `jasper/grouping/` (`config`, `snapfifo`, `member_config`, `effective_role`), ranked one line below `local_sources`; `jasper/multiroom/` keeps the feature | accepted; extends 0489 |
 | [0496](0496-the-cue-package-lives-inside-the-voice-package.md) | The cue package lives inside the voice package: `jasper/cues/` moves whole to `jasper/voice/cues/` (init holds a docstring only); the `cues`–`voice` package pair is gone; the `jasper-cues` command keeps its name; non-negotiable 6 names `jasper/voice/cues/registry.py` | accepted; extends 0489 |
+| [0500](0500-the-owner-rulings-of-2026-12-20.md) | The owner's rulings of 2026-12-20: two-dongle (dual Apple DAC) output is deleted, and the park class `passive_stereo_composite` with it; a one-time install step goes when each upgraded speaker has run it (the retire list stays until the household speaker's next install; the key moves are not one-time steps); the lab probe tools are deleted; the registry default is the only wake fallback and `alexa` leaves the registry; the installer is the one ledger of downloads; the old voice clips are deleted from the speakers; the git history is not rewritten | accepted |
 
 ### Deploy, install & system
 
@@ -49,7 +50,7 @@ later records' Status lines too.
 | [0172](0172-full-a-b-install-generations-stay-deferred.md) | Full A-B install generations stay deferred | accepted |
 | [0174](0174-install-window-oom-kills-are-surfaced-not-gated.md) | Install-window OOM kills are surfaced, not gated | accepted |
 | [0234](0234-detected-hardware-is-used-automatically.md) | Detected hardware is used automatically; only undetectable hardware gets a toggle | amended by 0448 |
-| [0235](0235-attached-hardware-one-owner-per-fact-and-no-facts-in-shell.md) | Attached hardware has one owner per fact, and the shell holds no hardware facts | accepted |
+| [0235](0235-attached-hardware-one-owner-per-fact-and-no-facts-in-shell.md) | Attached hardware has one owner per fact, and the shell holds no hardware facts | accepted; the `dual_apple` sink value superseded by 0500 |
 | [0241](0241-the-install-runs-as-a-transient-unit-and-the-deploy-exits-on-its-status.md) | The install runs as a transient unit and the deploy exits on its status | accepted |
 | [0242](0242-post-deploy-health-is-the-core-doctor-run-in-a-transient-unit.md) | Post-deploy health is the core doctor, run in a transient unit | amended by 0488 |
 | [0248](0248-post-deploy-health-gates-the-deploy.md) | Post-deploy health gates the deploy | accepted |
@@ -67,7 +68,7 @@ later records' Status lines too.
 
 | ADR | Decision | Status |
 |---|---|---|
-| [0100](0100-one-audio-transport.md) | One audio transport — the loopback route and its transition machinery are deleted | accepted |
+| [0100](0100-one-audio-transport.md) | One audio transport — the loopback route and its transition machinery are deleted | accepted; its composite-on-ring promise superseded by 0500 |
 | [0114](0114-a-jts-native-output-owner-not-pipewire.md) | A JTS-native output owner, not PipeWire — and not a fan-in content mirror | accepted |
 | [0122](0122-an-endpoints-layer-a-crossover-runs-in-camilladsp-not-outputd.md) | An endpoint's Layer-A crossover runs in CamillaDSP, not in outputd | accepted |
 | [0123](0123-an-active-leaders-crossover-runs-after-the-round-trip.md) | An active leader's crossover runs after the round-trip, in a second CamillaDSP | accepted |
@@ -75,9 +76,9 @@ later records' Status lines too.
 | [0125](0125-leader-tts-and-the-follower-cue-inject-pre-crossover.md) | Leader TTS and the follower fail-closed cue inject pre-crossover | accepted |
 | [0169](0169-the-outputd-ordering-guard-compares-recorded-instants-not-computed-ages.md) | the outputd ordering guard compares recorded instants, not computed ages | accepted |
 | [0175](0175-a-failed-camilla-recovery-parks-the-core-graph-once.md) | a failed Camilla recovery parks the core graph once | amended by 0264; its park superseded by 0487 |
-| [0178](0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md) | Every shape the ring cannot serve parks under its own name | amended by 0187 |
+| [0178](0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md) | Every shape the ring cannot serve parks under its own name | amended by 0187; the `passive_stereo_composite` class superseded by 0500 |
 | [0184](0184-a-resolvable-width-with-no-armed-endpoint-signals-rather-than-parks.md) | A resolvable width with no armed endpoint signals, it does not park | accepted |
-| [0189](0189-an-armed-endpoint-under-no-active-modes-discloses-on-non-composite-sinks.md) | An armed endpoint under no active modes discloses, on non-composite sinks | accepted |
+| [0189](0189-an-armed-endpoint-under-no-active-modes-discloses-on-non-composite-sinks.md) | An armed endpoint under no active modes discloses, on non-composite sinks | accepted; its composite exclusion superseded by 0500 |
 | [0220](0220-the-dac-content-marker-is-served-and-its-contradiction-parks.md) | The dac-content marker is served, and its contradiction parks | amended by 0262 |
 | [0236](0236-independent-subwoofers-are-deleted-a-dac-channel-sub-stays.md) | Independent subwoofers are deleted; a subwoofer on a DAC channel stays the active-speaker crossover's concern | accepted |
 | [0261](0261-the-grouping-and-dac-content-rings-are-128-frame-16-slot-s16-and-governed.md) | The grouping and dac-content rings are 128-frame, 16-slot, S16, and governed | partly superseded by 0490 |
@@ -86,7 +87,7 @@ later records' Status lines too.
 | [0264](0264-the-camilla-recovery-is-evidence-and-one-bounded-restart.md) | The Camilla recovery is evidence and one bounded restart | its park superseded by 0487; the evidence capture stands |
 | [0273](0273-a-graph-naming-the-retired-snd-aloop-lane-is-refused-not-preserved.md) | A graph naming the retired snd-aloop lane is refused, not preserved | accepted |
 | [0281](0281-renderer-ingress-is-aloop-lanes-plus-usb-direct-capture.md) | Renderer ingress is snd-aloop lanes plus USB direct capture — nothing else | accepted |
-| [0282](0282-the-pre-mix-lives-in-fan-in.md) | The pre-mix lives in fan-in, because CamillaDSP captures one device | accepted |
+| [0282](0282-the-pre-mix-lives-in-fan-in.md) | The pre-mix lives in fan-in, because CamillaDSP captures one device | accepted; the dual Apple profile superseded by 0500 |
 | [0409](0409-outputds-stop-hook-only-records-the-park.md) | outputd's stop hook only records the park: on exit 78 it writes the park record and runs or starts no reconcile pass (its inline pass could never write `/etc` inside outputd's sandbox) | accepted |
 | [0497](0497-the-ring-protocol-keeps-its-two-implementations-until-it-next-changes.md) | The ring protocol keeps its two implementations until it next changes: the C core in the ALSA plugin and the `jasper-ring` crate both stay; the one-implementation step (the plugin links the Rust crate through a C ABI) is parked, not rejected, and is taken up when a protocol change must be made in both copies; the spike branch stays as the reference | accepted |
 
@@ -123,7 +124,7 @@ later records' Status lines too.
 | [0151](0151-a-new-source-is-camilla-master-until-it-proves-an-observable-volume-surface.md) | A new source is Camilla-master until it proves an observable volume surface | accepted |
 | [0185](0185-latency-is-monitored-and-adapted-never-certified.md) | Latency is monitored and adapted, never certified | accepted; its "Measured, on demand" bullet superseded by 0453 |
 | [0191](0191-usb-transport-is-not-gated-on-derived-state.md) | USB transport is not gated on derived state | accepted |
-| [0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md) | The AirPlay offset ledger is four terms, not three | amended by 0266 |
+| [0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md) | The AirPlay offset ledger is four terms, not three | amended by 0266; its `jasper-pipe-probe` validation path superseded by 0500 |
 | [0221](0221-source-start-gates-are-marker-files-published-by-the-coordinator.md) | Source start gates are marker files published by the coordinator | accepted |
 | [0250](0250-the-host-clock-dll-block-is-deleted-not-ticked.md) | The host-clock `dll` block is deleted, not ticked | accepted |
 | [0314](0314-the-host-clock-has-one-correction-observable.md) | The host clock has one correction observable | accepted |

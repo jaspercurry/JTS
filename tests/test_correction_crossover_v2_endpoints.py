@@ -1413,10 +1413,10 @@ def _seed_baseline_apply_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda status: object())
     from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
 
-    from tests.test_active_speaker_baseline_profile import _draft, _dual_apple_topology
+    from tests.test_active_speaker_baseline_profile import _draft, _dac8x_topology
 
     monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     topology_path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
     save_output_topology(topology, topology_path)

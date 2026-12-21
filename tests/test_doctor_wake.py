@@ -34,7 +34,7 @@ _PACKAGE = _REQUIRED + (
     SimpleNamespace(
         key="hey_jarvis", filename="hey_jarvis_v0.1.onnx", download_sha256=_GOOD
     ),
-    SimpleNamespace(key="alexa", filename="alexa_v0.1.onnx", download_sha256=_GOOD),
+    SimpleNamespace(key="hey_mycroft", filename="hey_mycroft_v0.1.onnx", download_sha256=_GOOD),
 )
 
 _ALL_PRESENT = {

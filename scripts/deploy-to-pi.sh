@@ -213,7 +213,7 @@ resolve_speaker_hostname() {
 deploy-to-pi: PI_HOST is an IP address and the Pi hostname could not be queried.
 
 Set the speaker identity explicitly so the IP address is not used for
-JASPER_HOSTNAME/cert generation:
+JASPER_HOSTNAME:
 
     PI_HOST=${PI_HOST} JASPER_HOSTNAME=jts.local bash scripts/deploy-to-pi.sh
 EOF
@@ -782,9 +782,8 @@ if [[ "${SKIP_INSTALL:-}" == "1" ]]; then
 fi
 
 # The captured git info reaches install.sh as env vars because the rsync
-# excludes .git/. JASPER_HOSTNAME rides along so install.sh's TLS-cert
-# block gets the right CN/SAN: without it every redeploy to a non-default
-# Pi clobbers a correct cert with one for "jts.local". PI_HOST is only the
+# excludes .git/. JASPER_HOSTNAME rides along so install.sh seeds the
+# speaker's own name, not one derived from PI_HOST. PI_HOST is only the
 # SSH target — HOSTNAME_FOR_INSTALL is never derived from an IP.
 echo "==> Running install.sh on ${PI_HOST} (transcript: ~${PI_USER}/.jts-install.log)"
 

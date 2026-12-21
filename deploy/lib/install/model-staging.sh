@@ -42,5 +42,6 @@ stage_wake_models() {
 }
 
 seed_default_wake_model_env() {
-    "${INSTALL_DIR}/.venv/bin/python" -m jasper.cli.model_downloads seed-wake-default || true
+    # Fails the install when a fresh speaker has no default wake model file.
+    "${INSTALL_DIR}/.venv/bin/python" -m jasper.cli.model_downloads seed-wake-default
 }

@@ -18,7 +18,6 @@ from typing import Any, Mapping, cast
 
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_ID,
     clock_domain_label_for as _dac_clock_domain_label_for,
     label_for as _dac_label_for,
     physical_output_count_for as _dac_physical_output_count_for,
@@ -82,17 +81,9 @@ def _safe_id_fragment(value: str) -> str:
 
 
 def default_clock_domain_id(device_id: str, card_id: str | None = None) -> str:
-    """Return the default clock-domain id for an output device.
-
-    The measured dual-Apple pair is the one composite that gets a profile-keyed
-    id, because its two children share no single ALSA card. Generic multi-DAC
-    ALSA aggregation stays unsupported: ``clock_domain_report`` reports
-    ``multi_device_aggregate_supported`` false on every path.
-    """
+    """Return the default clock-domain id for an output device."""
 
     device_id = normalize_output_device_id(device_id)
-    if device_id == DUAL_APPLE_USB_C_DAC_4CH_ID:
-        return "profile:dual-apple-usb-c-dac-4ch"
     if card_id:
         return f"alsa:{_safe_id_fragment(card_id)}"
     if device_id:
@@ -107,7 +98,7 @@ def default_clock_domain_label(device_id: str) -> str:
 
 @dataclass(frozen=True)
 class OutputChildDevice:
-    """One serial-pinned member of a measured composite output device."""
+    """The physical device behind the output hardware, pinned by its identity."""
 
     child_id: str
     device_id: str

@@ -19,7 +19,6 @@ from jasper.active_speaker.playback_route import (
 from jasper.output import dac
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE,
-    DUAL_APPLE_USB_C_DAC_4CH,
     HIFIBERRY_DAC8X,
     INNOMAKER_HIFI_AMP_PRO,
 )
@@ -162,37 +161,6 @@ def test_innomaker_capability_reads_the_width_two_active_ring() -> None:
     assert cap.ready is True
 
 
-def test_dual_apple_capability_reads_outputd_lane_width() -> None:
-    children = [
-        {
-            "child_id": "apple_dac_1",
-            "device_id": "apple_usb_c_dongle",
-            "device_label": "A",
-            "physical_output_indexes": [0, 1],
-            "card_id": "AppleA",
-        },
-        {
-            "child_id": "apple_dac_2",
-            "device_id": "apple_usb_c_dongle",
-            "device_label": "B",
-            "physical_output_indexes": [2, 3],
-            "card_id": "AppleB",
-        },
-    ]
-    topo = _topology(
-        DUAL_APPLE_USB_C_DAC_4CH.id,
-        4,
-        children=children,
-        groups=_TWO_WAY_GROUP,
-        routing={"mono_group_id": "mono"},
-    )
-    cap = active_playback_route_capability(topo)
-
-    assert cap.playback_device_source == OUTPUTD_ACTIVE_LANE_SOURCE
-    assert cap.transport_channel_count == 4
-    assert cap.ready is True
-
-
 def test_explicit_lab_pcm_is_the_only_non_outputd_route() -> None:
     topo = _topology(GENERIC_SINGLE_DAC, 8, card_id="DAC8")
 
@@ -296,8 +264,8 @@ def test_unrecognized_dac_is_not_reported_as_a_gap() -> None:
 
 
 HIFIBERRY_PHYSICAL_OUTPUTS = 8
-DUAL_APPLE_ACTIVE_ROUTE_CHANNELS = dac.active_outputd_lane_channels_for(
-    dac.DUAL_APPLE_USB_C_DAC_4CH_ID
+DAC8X_ACTIVE_ROUTE_CHANNELS = dac.active_outputd_lane_channels_for(
+    dac.HIFIBERRY_DAC8X_ID
 )
 
 
@@ -386,25 +354,25 @@ def test_active_playback_route_capability_counts_subwoofer_output_lane() -> None
 def test_active_playback_route_capability_uses_actual_outputd_active_lane() -> None:
     raw = _left_topology().to_dict()
     raw["hardware"] = {
-        "device_id": "dual_apple_usb_c_dac_4ch",
-        "device_label": "Dual Apple USB-C DAC 4-channel pair",
-        "physical_output_count": 4,
+        "device_id": "hifiberry_dac8x",
+        "device_label": "HiFiBerry DAC8x",
+        "physical_output_count": HIFIBERRY_PHYSICAL_OUTPUTS,
     }
 
     capability = active_playback_route_capability(
         OutputTopology.from_mapping(raw)
     )
 
-    assert capability.transport_channel_count == DUAL_APPLE_ACTIVE_ROUTE_CHANNELS
+    assert capability.transport_channel_count == DAC8X_ACTIVE_ROUTE_CHANNELS
     assert capability.ready is True
 
 
 def test_active_playback_route_accepts_four_lane_layout() -> None:
     raw = _left_topology().to_dict()
     raw["hardware"] = {
-        "device_id": "dual_apple_usb_c_dac_4ch",
-        "device_label": "Dual Apple USB-C DAC 4-channel pair",
-        "physical_output_count": 4,
+        "device_id": "hifiberry_dac8x",
+        "device_label": "HiFiBerry DAC8x",
+        "physical_output_count": HIFIBERRY_PHYSICAL_OUTPUTS,
     }
     right = dict(raw["speaker_groups"][0])
     right["id"] = "right"
@@ -421,7 +389,7 @@ def test_active_playback_route_accepts_four_lane_layout() -> None:
         OutputTopology.from_mapping(raw)
     )
 
-    assert capability.transport_channel_count == DUAL_APPLE_ACTIVE_ROUTE_CHANNELS
+    assert capability.transport_channel_count == DAC8X_ACTIVE_ROUTE_CHANNELS
     assert capability.required_active_output_count == 4
     assert capability.fits_required_outputs is True
     assert capability.ready is True

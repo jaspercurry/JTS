@@ -19,7 +19,6 @@ from jasper.output.classify import (
 from jasper.output import dac
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_ID,
 )
 from jasper.output.usb_port_role import UsbPortRoleState
 from jasper.output.classify import (
@@ -28,7 +27,6 @@ from jasper.output.classify import (
     classify_output_cards,
     detected_hardware_adoption_precondition,
 )
-from tests.output_topology_fixtures import _dual_apple_observation
 
 
 def test_detected_hardware_adoption_requires_ready_usable_state() -> None:
@@ -184,12 +182,9 @@ def test_classify_registered_single_dac_uses_profile_contract(monkeypatch) -> No
     future = dac.DacProfile(
         id="future_balanced_dac",
         label="Future Balanced DAC",
-        kind="single",
         physical_output_count=6,
         coherent_clock_domain=True,
         clock_domain_label="Single future DAC device clock",
-        clock_domain_contract="single_device",
-        outputd_sink="alsa",
         supported_card_matches=("future balanced",),
     )
     base_lookup = output_hardware._dac_profile_by_id
@@ -222,109 +217,6 @@ def test_classify_registered_single_dac_uses_profile_contract(monkeypatch) -> No
     assert state.selected_pcm == "hw:CARD=FUTURE,DEV=0"
     assert state.apple_dac_count == 1
     assert [child.card_id for child in state.child_devices] == ["FUTURE"]
-
-
-def test_classify_dual_apple_as_exact_four_channel_profile_on_same_bus() -> None:
-    state = _dual_apple_observation()
-
-    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_ID
-    assert state.status == "ready"
-    assert state.physical_output_count == 4
-    assert state.selected_card_id is None
-    assert state.issues == ()
-
-
-def test_classify_dual_apple_blocks_wrong_usb_bus() -> None:
-    state = classify_output_cards([
-        OutputCardFact(
-            card_id="A",
-            device_id=APPLE_USB_C_DONGLE_ID,
-            serial="one",
-            busnum="1",
-            controller="xhci-hcd.0",
-        ),
-        OutputCardFact(
-            card_id="A_1",
-            device_id=APPLE_USB_C_DONGLE_ID,
-            serial="two",
-            busnum="3",
-            controller="xhci-hcd.1",
-        ),
-    ])
-
-    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_ID
-    assert state.status == "partial"
-    assert "dual_apple_usb_topology_mismatch" in {
-        issue["code"] for issue in state.issues
-    }
-
-
-def test_classify_dual_apple_blocks_missing_usb_topology_facts() -> None:
-    state = classify_output_cards([
-        OutputCardFact(
-            card_id="A",
-            device_id=APPLE_USB_C_DONGLE_ID,
-            serial="one",
-            busnum="1",
-            controller="xhci-hcd.0",
-        ),
-        OutputCardFact(
-            card_id="A_1",
-            device_id=APPLE_USB_C_DONGLE_ID,
-            serial="two",
-        ),
-    ])
-
-    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_ID
-    assert state.status == "partial"
-    assert "dual_apple_usb_topology_unknown" in {
-        issue["code"] for issue in state.issues
-    }
-
-
-@pytest.mark.parametrize(
-    ("requires_same_usb_bus", "expect_blocker"),
-    [(True, True), (False, False)],
-)
-def test_dual_apple_same_bus_gate_follows_the_composite_profile_field(
-    monkeypatch: pytest.MonkeyPatch,
-    requires_same_usb_bus: bool,
-    expect_blocker: bool,
-) -> None:
-    """The mismatched-bus blocker fires only when the ARMED composite profile
-    declares ``requires_same_usb_bus`` (ADR-0235 R1) — the classifier no
-    longer hardcodes the check."""
-    monkeypatch.setattr(
-        output_hardware,
-        "DUAL_APPLE_USB_C_DAC_4CH",
-        dataclasses.replace(
-            dac.DUAL_APPLE_USB_C_DAC_4CH,
-            requires_same_usb_bus=requires_same_usb_bus,
-        ),
-    )
-
-    state = classify_output_cards([
-        OutputCardFact(
-            card_id="A",
-            device_id=APPLE_USB_C_DONGLE_ID,
-            serial="one",
-            busnum="1",
-            controller="xhci-hcd.0",
-        ),
-        OutputCardFact(
-            card_id="A_1",
-            device_id=APPLE_USB_C_DONGLE_ID,
-            serial="two",
-            busnum="3",
-            controller="xhci-hcd.1",
-        ),
-    ])
-
-    has_blocker = "dual_apple_usb_topology_mismatch" in {
-        issue["code"] for issue in state.issues
-    }
-    assert has_blocker is expect_blocker
-    assert state.status == ("partial" if expect_blocker else "ready")
 
 
 _UNKNOWN_USB_DAC = OutputCardFact(card_id="Stranger", vendor_id="1234", product_id="5678")
@@ -378,7 +270,7 @@ _APPLE_CARD = OutputCardFact(
             _APPLE_CARD, card_id="A_1", serial="DWH00000000000002", usb_path="usb1/1-1",
         )],
     ],
-    ids=["hat_dac", "apple_dongle", "dual_apple"],
+    ids=["hat_dac", "apple_dongle", "two_apple_dongles"],
 )
 def test_a_registered_dac_wins_over_an_unregistered_usb_card(
     registered: list[OutputCardFact],
@@ -394,7 +286,7 @@ def test_a_registered_dac_wins_over_an_unregistered_usb_card(
     assert alone.profile_id != dac.GENERIC_USB_STEREO_ID
 
 
-def test_classify_more_than_two_apple_dacs_is_not_auto_promoted() -> None:
+def test_classify_several_apple_dacs_is_not_auto_promoted() -> None:
     state = classify_output_cards([
         OutputCardFact(card_id="A", device_id=APPLE_USB_C_DONGLE_ID),
         OutputCardFact(card_id="A_1", device_id=APPLE_USB_C_DONGLE_ID),
@@ -403,7 +295,9 @@ def test_classify_more_than_two_apple_dacs_is_not_auto_promoted() -> None:
 
     assert state.profile_id == "unknown"
     assert state.status == "partial"
-    assert "too_many_apple_dacs" in {issue["code"] for issue in state.issues}
+    assert "multiple_registered_output_dacs" in {
+        issue["code"] for issue in state.issues
+    }
 
 
 def test_active_dac_profile_id_reads_only_the_reconciler_record(
@@ -456,21 +350,6 @@ def test_active_dac_profile_id_reads_only_the_reconciler_record(
     )
     assert active_dac_profile_id(path) is None
     assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_ID
-    # The dual-Apple composite counts as ACTIVE as soon as it is named, parked
-    # or not, so observed and active agree here.
-    write_state(
-        OutputHardwareState(
-            profile_id=DUAL_APPLE_USB_C_DAC_4CH_ID, profile_label="Dual",
-            status="partial", physical_output_count=4,
-        ),
-        path,
-    )
-    assert active_dac_profile_id(path) == DUAL_APPLE_USB_C_DAC_4CH_ID
-    assert (
-        load_state(path).observed_profile_id
-        == DUAL_APPLE_USB_C_DAC_4CH_ID
-    )
-
     assert published_dac_id({}) == "unknown"
     assert (
         published_dac_id({"JASPER_AUDIO_DAC_ID": dac.HIFIBERRY_DAC8X_ID})

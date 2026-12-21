@@ -15,7 +15,7 @@ A hand-set `JASPER_WAKE_MODEL=/abs/path/to/foo.onnx` in `/etc/jasper/jasper.env`
 still loads; the wizard shows it as a `Custom` row so it is never silently
 overwritten.
 
-Adding a model: add a `WakeModelEntry`. A stock name (`alexa`) sets
+Adding a model: add a `WakeModelEntry`. A stock name (`hey_mycroft`) sets
 `bundled=True` with no `download_url`, and needs its ONNX asset in
 `OPENWAKEWORD_ASSETS`. An external `.onnx` sets `download_url`,
 `download_sha256` and `model` to the absolute path under
@@ -28,10 +28,17 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Iterable
 
 from jasper.platform.atomic_io import atomic_write_text, locked_update_env_file
-from jasper.platform.env_load import WAKE_MODEL_ENV_PATH, env_file_path, merged_env_files
+from jasper.platform.env_load import (
+    BASE_ENV_PATH,
+    WAKE_MODEL_ENV_PATH,
+    env_file_path,
+    merged_env_files,
+    parse_env_file,
+)
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
@@ -60,7 +67,7 @@ class WakeModelEntry:
     """One row in the wake-word picker.
 
     `model` is what gets passed to `WakeWordDetector(model_name=...)`:
-      - bundled openWakeWord names (`hey_jarvis`, `alexa`, ...) are
+      - bundled openWakeWord names (`hey_jarvis`, `hey_mycroft`, ...) are
         resolved by openwakeword.model.Model to its packaged ONNX
         bundle.
       - absolute paths to a `.onnx` file outside that bundle are
@@ -128,12 +135,6 @@ OPENWAKEWORD_ASSETS: tuple[OpenWakeWordAsset, ...] = (
         download_sha256="a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28",
     ),
     OpenWakeWordAsset(
-        key="alexa",
-        filename="alexa_v0.1.onnx",
-        download_url=f"{OPENWAKEWORD_RELEASE_BASE}/alexa_v0.1.onnx",
-        download_sha256="6ff566a01d12670e8d9e3c59da32651db1575d17272a601b7f8a39283dfbae3e",
-    ),
-    OpenWakeWordAsset(
         key="hey_mycroft",
         filename="hey_mycroft_v0.1.onnx",
         download_url=f"{OPENWAKEWORD_RELEASE_BASE}/hey_mycroft_v0.1.onnx",
@@ -169,13 +170,6 @@ OPENWAKEWORD_REQUIRED_RUNTIME_ASSET_KEYS = frozenset({
     "embedding_model",
     "melspectrogram",
     "silero_vad",
-})
-OPENWAKEWORD_FALLBACK_ASSET_KEYS = frozenset({
-    # Config.from_env falls back to "hey_jarvis" when no wizard/operator
-    # wake model is configured. Keep that package asset fail-fast at
-    # install time so a failed default-model download can still land on
-    # a working fresh install.
-    "hey_jarvis",
 })
 
 
@@ -220,24 +214,9 @@ REGISTRY: tuple[WakeModelEntry, ...] = (
         pronunciation='Say "Hey Jarvis"',
         description=(
             "Original openWakeWord-bundled model. Requires the "
-            '“hey” precursor. Pre-2026-05 default for JTS.'
+            '“hey” precursor.'
         ),
         model="hey_jarvis",
-        fa_per_hour=0.5,
-        source_url="https://github.com/dscripka/openWakeWord",
-        bundled=True,
-    ),
-    WakeModelEntry(
-        key="alexa",
-        label="Alexa",
-        pronunciation='Say "Alexa"',
-        description=(
-            "openWakeWord-bundled model. Highest accuracy of the stock "
-            "set per dscripka's benchmarks. Warning: any Amazon Echo in "
-            "earshot also triggers on this phrase, so don't pick this if "
-            "you have one in the same room."
-        ),
-        model="alexa",
         fa_per_hour=0.5,
         source_url="https://github.com/dscripka/openWakeWord",
         bundled=True,
@@ -248,7 +227,7 @@ REGISTRY: tuple[WakeModelEntry, ...] = (
         pronunciation='Say "Hey Mycroft"',
         description=(
             "openWakeWord-bundled model from the Mycroft AI project. "
-            "Stock alternative if Jarvis or Alexa don't suit."
+            "Stock alternative if Jarvis doesn't suit."
         ),
         model="hey_mycroft",
         fa_per_hour=0.5,
@@ -314,15 +293,6 @@ def required_openwakeword_assets() -> Iterable[OpenWakeWordAsset]:
     )
 
 
-def fallback_openwakeword_assets() -> Iterable[OpenWakeWordAsset]:
-    """Iterate stock assets needed for the compiled-in wake fallback."""
-    return (
-        asset
-        for asset in OPENWAKEWORD_ASSETS
-        if asset.key in OPENWAKEWORD_FALLBACK_ASSET_KEYS
-    )
-
-
 def openwakeword_asset_for_model(model: str) -> OpenWakeWordAsset | None:
     """Return the package asset for a bare stock wake-model string.
 
@@ -339,9 +309,11 @@ def openwakeword_asset_for_model(model: str) -> OpenWakeWordAsset | None:
 
 
 def default() -> WakeModelEntry:
-    """The entry install.sh seeds into a fresh /var/lib/jasper/wake_model.env.
-    Defined here (not as a constant) so changing DEFAULT_KEY is the
-    single edit needed to retarget the default."""
+    """The model a speaker runs when no wake file states one.
+
+    Every reader of ``JASPER_WAKE_MODEL`` falls back to ``default().model``,
+    and install.sh seeds it into a fresh /var/lib/jasper/wake_model.env.
+    """
     entry = by_key(DEFAULT_KEY)
     if entry is None:
         raise RuntimeError(
@@ -349,6 +321,20 @@ def default() -> WakeModelEntry:
             "update jasper/voice/wake_models.py"
         )
     return entry
+
+
+def active_wake_model(
+    *,
+    env: Mapping[str, str] = os.environ,
+    jasper_env_path: str = BASE_ENV_PATH,
+    wake_env_path: str = WAKE_MODEL_ENV_PATH,
+) -> str:
+    """The model the voice daemon loads: wake file, then jasper.env, then
+    the process env, then :func:`default`."""
+    model = env.get("JASPER_WAKE_MODEL", "").strip()
+    model = parse_env_file(jasper_env_path).get("JASPER_WAKE_MODEL", model).strip()
+    model = parse_env_file(wake_env_path).get("JASPER_WAKE_MODEL", model).strip()
+    return model or default().model
 
 
 # ---- Selecting a model (ADR-0350) ---------------------------------------
@@ -465,7 +451,6 @@ def openwakeword_stage_assets(
     from jasper.voice.model_downloads import StageAsset  # lazy: pulls ssl/urllib into runtime importers
 
     required_by_key = {asset.key for asset in required_openwakeword_assets()}
-    required_by_key.update(asset.key for asset in fallback_openwakeword_assets())
     if active_model:
         active_asset = openwakeword_asset_for_model(active_model)
         if active_asset is not None:
@@ -506,7 +491,15 @@ def seed_default_wake_model_env() -> None:
         return
     entry = default()
     if not os.path.exists(entry.model):
-        print(f"  skipping wake_model.env seed: default file missing ({entry.model})")
-        return
+        stated = active_wake_model(jasper_env_path=env_file_path(), wake_env_path=WAKE_MODEL_FILE)
+        if stated != entry.model:
+            print(f"  skipping wake_model.env seed: default file missing, {stated} stays active")
+            return
+        # No stock fallback: a speaker left on a missing default would not
+        # wake, so the install stops here and a re-run retries the fetch.
+        raise SystemExit(
+            f"default wake model {entry.key} missing ({entry.model}); "
+            "re-run install.sh once online"
+        )
     atomic_write_text(WAKE_MODEL_FILE, f"JASPER_WAKE_MODEL={entry.model}\n")
     print(f"  seeded {WAKE_MODEL_FILE} -> {entry.key} ({entry.model})")

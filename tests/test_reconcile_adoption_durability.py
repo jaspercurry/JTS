@@ -32,7 +32,7 @@ from jasper.sound.runtime import (
 )
 from tests.test_active_speaker_baseline_profile import (
     _draft,
-    _dual_apple_topology,
+    _dac8x_topology,
 )
 from tests._log_events import event_fields, event_records
 from tests.sound_camilla_fixtures import FakeCamilla
@@ -40,7 +40,7 @@ from tests.sound_camilla_fixtures import FakeCamilla
 
 def _reigning_candidate_box(tmp_path: Path, monkeypatch):
     """jts3's mid-series shape: a kept candidate is the running config."""
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     config_dir = tmp_path / "configs"
     config_dir.mkdir(parents=True, exist_ok=True)

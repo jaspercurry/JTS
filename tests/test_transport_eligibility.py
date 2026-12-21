@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""ADR-0178: the four named parks of the one-audio-transport rule."""
+"""ADR-0178: the named parks of the one-audio-transport rule."""
 
 from __future__ import annotations
 
@@ -23,18 +23,12 @@ from jasper.control.audio_signal_path import (
 from jasper.control.audio_state_issues import state_issues
 from jasper.control.transport_eligibility import (
     PARK_MONO_FULL_RANGE,
-    PARK_PASSIVE_STEREO_COMPOSITE,
     PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
 )
 from jasper.fanin.coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
 from jasper.output.topology import OutputTopology
 
-from tests.active_speaker_fixtures import _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
-from tests.test_composite_ring_arm_enabling import (
-    _composite_active_2way,
-    _composite_topology,
-)
-from tests.active_speaker_fixtures import _dual_apple_stereo
+from tests.active_speaker_fixtures import _active_group, _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
 
 #: The ring transport's arming marker, spelled as a LITERAL for the same
 #: reason the issue numbers below are: a case built from the constant it
@@ -117,54 +111,23 @@ def _mono_awaiting_its_output() -> OutputTopology:
     )
 
 
-def _composite_subwoofer_only() -> OutputTopology:
-    """A ROLEFUL composite whose ACTIVE ring width does not resolve."""
-    return _composite_topology(
-        [
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [{"role": "subwoofer", "physical_output_index": 0}],
-            }
-        ],
-        routing={"subwoofer_group_ids": ["sub"]},
-    )
-
-
-def _composite_stereo_plus_subwoofer() -> OutputTopology:
-    """The ADR-0189 exception: a COMPOSITE sink whose ACTIVE width resolves."""
-    return _composite_topology(
-        [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            },
-            {
-                "id": "right",
-                "label": "Right speaker",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 1}],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [{"role": "subwoofer", "physical_output_index": 2}],
-            },
-        ],
-        routing={
-            "main_left_group_id": "left",
-            "main_right_group_id": "right",
-            "subwoofer_group_ids": ["sub"],
+def _apple_active_2_way_mono() -> OutputTopology:
+    """An active-crossover layout saved on a USB DAC (one Apple dongle)."""
+    return OutputTopology.from_mapping({
+        "artifact_schema_version": 1,
+        "kind": "jts_output_topology",
+        "topology_id": "apple",
+        "name": "Apple speaker",
+        "status": "draft",
+        "hardware": {
+            "device_id": "apple_usb_c_dongle",
+            "device_label": "Apple USB-C audio adapter",
+            "physical_output_count": 2,
+            "card_id": "A",
         },
-    )
+        "speaker_groups": [_active_group("mono", "active_2_way", 0)],
+        "routing": {"mono_group_id": "mono"},
+    })
 
 
 def _classes(parks) -> set[str]:
@@ -182,17 +145,9 @@ def _by_class(parks, park_class):
 # The issue numbers and the remedy command are spelled as LITERALS, never as
 # the module's own constants: a case built from the constant it checks is
 # tautological — renumbering an issue would move both sides together and the
-# owner's ruling (#2982 / #3117 / #3118, and the one recorded command) would
+# owner's ruling (#3117 / #3118, and the one recorded command) would
 # stop being pinned by anything.
 _PARK_CASES = (
-    pytest.param(
-        _dual_apple_stereo(),
-        {},
-        PARK_PASSIVE_STEREO_COMPOSITE,
-        "#2982",
-        None,
-        id="passive_stereo_composite",
-    ),
     pytest.param(
         _mono_awaiting_its_output(),
         {},
@@ -238,25 +193,7 @@ def test_each_class_parks_naming_its_issue_or_remedy(
 # --- one kill test per class -------------------------------------------------
 
 
-def test_ring_armed_roleful_composite_does_not_park():
-    """THE kill test: jts.local's shape today — a ring-armed composite whose
-    roleful program rides the ACTIVE ring. No class may bite it."""
-    state = transport_eligibility.snapshot(_composite_active_2way(), _ARMED)
-    assert state["parks"] == []
-    assert state["status"] == "ok"
-
-
-def test_a_roleful_composite_with_no_active_ring_is_not_the_passive_park():
-    """A composite made roleful by one subwoofer output resolves no ACTIVE
-    ring width, so it reaches the composite branch — and must still not be
-    reported as the PASSIVE shape #2982 tracks.
-    See ADR-0178."""
-    state = transport_eligibility.snapshot(_composite_subwoofer_only(), {})
-    assert state["status"] == "unclassified"
-    assert state["parks"] == []
-
-
-def test_a_roleful_non_composite_shape_is_not_the_mono_park():
+def test_a_roleful_shape_is_not_the_mono_park():
     """A subwoofer-only box reaches the no-ring gate too. #3117 is the
     1-channel FULL-RANGE shape; anything else there gets no mono park."""
     state = transport_eligibility.snapshot(_subwoofer_topology(), {})
@@ -380,7 +317,6 @@ def test_unconfigured_topology_does_not_park():
     [
         pytest.param(_left_only(), id="left_only_half_saved"),
         pytest.param(_subwoofer_topology(), id="subwoofer_only"),
-        pytest.param(_composite_subwoofer_only(), id="composite_subwoofer_only"),
     ],
 )
 def test_configured_but_unnamed_is_disclosed_not_called_servable(topology):
@@ -699,7 +635,7 @@ def test_the_refusal_signal_reads_no_graph_off_its_own_gate(
     assert reads == []
 
 
-# --- ADR-0189: the seam's mirror, scoped by sink class ----------------------
+# --- ADR-0189: the seam's mirror ---------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -708,14 +644,7 @@ def test_the_refusal_signal_reads_no_graph_off_its_own_gate(
         pytest.param(
             _stereo_plus_subwoofer(), _ARMED, True,
             audio_runtime_ring.REASON_TRANSPORT_ENDPOINT_ARMED_WITHOUT_ACTIVE_MODE,
-            id="non_composite_armed",
-        ),
-        pytest.param(
-            _composite_stereo_plus_subwoofer(),
-            _ARMED,
-            False,
-            "",
-            id="composite_armed_is_served",
+            id="armed",
         ),
         pytest.param(
             _stereo_plus_subwoofer(), {}, False,
@@ -732,7 +661,7 @@ def test_the_refusal_signal_reads_no_graph_off_its_own_gate(
         pytest.param(_full_range_stereo(), _ARMED, False, "", id="no_active_ring"),
     ],
 )
-def test_an_armed_endpoint_under_no_active_modes_discloses_off_composite(
+def test_an_armed_endpoint_under_no_active_modes_discloses(
     monkeypatch, topology, env, armed_without_modes, expected_reason
 ):
     """ADR-0189: the fourth combination stops reporting the greenest verdict."""
@@ -843,7 +772,7 @@ def test_the_remedy_converges_the_marker_it_reads():
         ),
         pytest.param(
             "unknown", "unknown",
-            _composite_active_2way,
+            _apple_active_2_way_mono,
             False, False, id="not_recognized_saved_dac_is_usb",
         ),
     ],

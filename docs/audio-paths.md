@@ -311,8 +311,8 @@ introduces no second mixer, second output device or new volume model.
 Notes:
 
 - `master_gain` is the CamillaDSP mixer the graph changes WIDTH at — identity
-  on a flat stereo passive box, but carrying the mono fold, the active split
-  and the composite program-dest map on the shapes that need them
+  on a flat stereo passive box, but carrying the mono fold and the active
+  split on the shapes that need them
   (`jasper/sound/camilla_yaml.py`). Ducking never touches it; Camilla-side
   ducking operates on `main_volume`.
 - The voice loop owns the duck/restore lifecycle and sends it through

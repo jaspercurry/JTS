@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The four named parks of the one-audio-transport rule: the one answer to *which park*.
+"""The named parks of the one-audio-transport rule: the one answer to *which park*.
 
 Ring eligibility is read from ``jasper.active_speaker.output_contract``, never
 re-derived here. Topology and env are re-read per call, never from
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
 #: Park class tokens. Structured, matched by tests and by the web surface;
 #: the human prose beside them is presentation. See ADR-0178 for what each
 #: shape is and why it is a class of its own.
-PARK_PASSIVE_STEREO_COMPOSITE = "passive_stereo_composite"
 PARK_MONO_FULL_RANGE = "mono_full_range"
 PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED = "roleful_active_endpoint_unconverged"
 PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE = "dac_content_marker_beside_bridge"
@@ -34,7 +33,6 @@ PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE = "dac_content_marker_beside_bridge"
 #: The tracked rebuild issue each shape waits on, in the tree's ``#NNNN``
 #: spelling. ``roleful_active_endpoint_unconverged`` has none on purpose: it
 #: needs no rebuild, only the ladder below.
-ISSUE_COMPOSITE_ON_RING = "#2982"
 ISSUE_MONO_ON_RING = "#3117"
 ISSUE_GROUPED_ON_RING = "#3118"
 
@@ -143,8 +141,7 @@ class _Assessment:
     #: no active-crossover mode — the fourth combination of the same three
     #: facts, and the one ADR-0184 did not model.
     #: [ADR-0189](../../docs/adr/0189-an-armed-endpoint-under-no-active-modes-discloses-on-non-composite-sinks.md)
-    #: gives it its meaning and scopes it to NON-composite sinks. Operator-only:
-    #: NOT a park, NOT a household claim.
+    #: gives it its meaning. Operator-only: NOT a park, NOT a household claim.
     endpoint_armed_without_active_modes: bool
 
 
@@ -200,7 +197,6 @@ def _assess(
         active_ring_channels_for_topology,
         classify_output_contract,
         ring_channels_for_topology,
-        topology_sink_is_composite,
     )
     from jasper.fanin.coupling import (  # lazy: test patch boundary (tests/test_ring_active_endpoint.py)
         dac_content_marker_contradicted,
@@ -232,21 +228,7 @@ def _assess(
         # this saved layout. Name which shape it is; a shape with no name here
         # leaves `ring_unresolved` standing and is disclosed as unclassified
         # rather than reported servable.
-        if topology_sink_is_composite(topology) and not contract.requires_roleful_graph:
-            parks.append(
-                TransportPark(
-                    park_class=PARK_PASSIVE_STEREO_COMPOSITE,
-                    issue=ISSUE_COMPOSITE_ON_RING,
-                    remedy=None,
-                    detail=(
-                        "this box's sink spans two child DACs carrying a "
-                        "passive full-range program, which is neither the "
-                        "single coherent stereo sink Ring B drives nor a "
-                        "roleful graph the ACTIVE ring carries"
-                    ),
-                )
-            )
-        elif contract.classification == CONTRACT_NORMAL_MONO_FULL_RANGE:
+        if contract.classification == CONTRACT_NORMAL_MONO_FULL_RANGE:
             parks.append(
                 TransportPark(
                     park_class=PARK_MONO_FULL_RANGE,
@@ -302,7 +284,7 @@ def _assess(
         )
 
     # The coverage seam ADR-0184 records, and the ONLY new fact this module
-    # reports beyond the four classes. It is deliberately the complement of the
+    # reports beyond the named classes. It is deliberately the complement of the
     # class-(c) condition above — same width, same marker, `active_modes`
     # inverted — so the two can never both describe one box and ADR-0178's
     # double-report objection does not apply.
@@ -325,20 +307,15 @@ def _assess(
 
     # The fourth combination of the same three facts, and the last one with no
     # answer: width resolved, marker ARMED, no active modes (ADR-0189).
-    #
-    # SCOPED TO NON-COMPOSITE SINKS, which is the whole of the decision. The
-    # marker's writers arm it for an accepted active-speaker graph, so on a
+    # The marker's writers arm it for an accepted active-speaker graph, so on a
     # roleful box that declares no active mode the pair means one of two things
     # — reconfiguration lag, since the hardware reconciler disarms on its NEXT
     # pass rather than instantly, or a genuine mismatch. Neither deserves the
-    # greenest verdict. A composite sink is the exception and must stay silent:
-    # it is served with the marker armed and no active modes of its own, so a
-    # class-blind read here would warn on every healthy composite.
+    # greenest verdict.
     endpoint_armed_without_active_modes = bool(
         active_ring is not None
         and not contract.active_modes
         and endpoint_armed
-        and not topology_sink_is_composite(topology)
     )
 
     return _Assessment(
@@ -365,7 +342,7 @@ def snapshot(
         No ring serves this box: it emits NOTHING. Loud on every surface.
 
     ``{"status": "unclassified", "parked": False, "parks": []}``
-        Configured, no ring geometry of either kind, and none of the four
+        Configured, no ring geometry of either kind, and none of the named
         classes names it — a mid-commissioning layout with an unassigned lane,
         say. NOT a fifth class and not a household incident; it is the refusal
         to claim "the ring can serve this box" about a box the ring demonstrably
@@ -392,7 +369,7 @@ def snapshot(
 
     ``endpoint_armed_without_active_modes``
         A width resolves, the marker IS armed, the layout declares no active
-        mode, and the sink is not composite — ADR-0189. ``False`` when it
+        mode — ADR-0189. ``False`` when it
         cannot be assessed.
 
     Never raises.
