@@ -68,10 +68,12 @@ them.
 ## Consequences
 
 - A speaker with two Apple dongles plays nothing until one is unplugged.
-- No stored two-dongle layout is migrated, and none gets a refusal of its own. A stored active
-  layout on the deleted profile stays parked under `roleful_active_endpoint_unconverged`. A stored
-  passive one plays as plain stereo on the one dongle that is attached. A new setup repairs both.
-  No speaker stored such a layout.
+- No stored two-dongle layout is migrated, and none gets a refusal of its own. With one dongle
+  left, a stored layout takes the path of any layout whose saved device is not the attached one.
+  An active layout with a graph wider than the dongle stays parked under
+  `roleful_active_endpoint_unconverged`. An active layout with a graph that fits is armed on the
+  dongle (#6673: the reconciler does not compare the attached device with the saved one). A passive
+  layout plays as plain stereo. A new setup repairs each. No speaker stored such a layout.
 - `outputd.env` on an upgraded speaker can keep two empty `JASPER_OUTPUTD_DUAL_DAC_*` lines.
   Nothing reads them.
 - The frozen tuning paths keep a small number of readers of a paired sink (the list is on #6485,
