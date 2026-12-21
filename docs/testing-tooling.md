@@ -21,7 +21,7 @@ restate either.
 | Check JS↔Python math parity (PEQ, level trims) | [JS ↔ Python parity checks](#js--python-parity-checks) |
 | Run a lane from a worktree and be sure it exercised THAT copy | [DEEP-AUDIT-PLAYBOOK.md](DEEP-AUDIT-PLAYBOOK.md) item 4 — pin `PYTHONPATH` and confirm a known edit is visible; the venv's editable install hardcodes the main checkout's path, so an isolated worktree silently imports the LIVE tree |
 | Pin a documented invariant with a test | [Guard & contract test patterns](#guard--contract-test-patterns) |
-| Preview what install.sh would mutate, or check provenance | [Install and provenance](#install-and-provenance) |
+| Preview what install.sh would mutate | [Install dry run](#install-dry-run) |
 | Check live Pi state (services, config, mic, renderer clock) | [Pi-side diagnostics](#pi-side-diagnostics) |
 | Diagnose one correction run with synchronized UMIK audio | [Correction capture diagnostic](#correction-capture-diagnostic) |
 | Test the assistant's *behavior* (does it call the right tool) | [Voice-eval (paid LLM tests)](#voice-eval-paid-llm-tests) |
@@ -136,20 +136,16 @@ guard style.
 
 ---
 
-## Install and provenance
+## Install dry run
 
 ```sh
 bash deploy/install.sh --dry-run          # or JASPER_INSTALL_DRY_RUN=1
-python3 scripts/check-provenance.py
 ```
 
 - `--dry-run` exits before the root check and renders `install.sh`'s
   `INSTALL_STEPS` table for the resolved profile — one `name: phrase` line per
   step the real run would execute, in execution order. It is a planning
   surface; host-specific no-op decisions still live inside each step.
-- `check-provenance.py` validates [`deploy/provenance.toml`](../deploy/provenance.toml)
-  against `deploy/install.sh`, Python direct-URL dependencies, and the
-  wake model registries. Run it when touching install/build downloads.
 
 ---
 

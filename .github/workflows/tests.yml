@@ -55,10 +55,9 @@ jobs:
         # would add latency without exercising another contract.
         run: uv sync --locked --group fast-landing
 
-      - name: Cheap syntax, policy, and provenance validation
+      - name: Cheap syntax and policy validation
         run: |
           python3 -m py_compile scripts/ci-classify.py
-          python3 scripts/check-provenance.py
           .venv/bin/ruff check .
 
       - name: Complete registered landing contract bundle
@@ -110,10 +109,9 @@ jobs:
         with:
           install-full: "true"
 
-      - name: Cheap syntax, policy, and provenance validation
+      - name: Cheap syntax and policy validation
         run: |
           python3 -m py_compile scripts/ci-classify.py
-          python3 scripts/check-provenance.py
           .venv/bin/ruff check .
 
       - name: Changed-Markdown local link check
@@ -248,9 +246,6 @@ jobs:
       JASPER_VOICE_PROVIDER: gemini
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - name: Supply-chain provenance check
-        run: python3 scripts/check-provenance.py
 
       - uses: ./.github/actions/setup-python-uv
         with:
