@@ -1271,3 +1271,49 @@ async def test_partial_applied_record_refuses_sound_save(tmp_path, monkeypatch, 
     assert error.value.state.result == "prepare_failed"
     assert isinstance(error.value.__cause__, ValueError)
     assert cam.set_calls == []
+
+
+def test_a_declared_output_that_receives_no_program_is_refused():
+    """A wide graph that renders clean and plays silent is refused by name."""
+    from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
+    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.sound.flat_verifier import _flat_hard_muted_outputs
+    from tests.active_speaker_fixtures import _topology
+
+    mono_past_program = _topology(
+        [{
+            "id": "mono", "label": "Mono", "kind": "mono",
+            "mode": "full_range_passive",
+            "channels": [{"role": "full_range", "physical_output_index": 2}],
+        }],
+        {"mono_group_id": "mono"},
+    )
+    text = emit_flat_outputd_cutover_config(topology=mono_past_program, width=4)
+
+    assert _flat_hard_muted_outputs(text, 4) == frozenset({0, 1, 3})
+    fed = {
+        int(entry["dest"])
+        for entry in yaml.safe_load(text)["mixers"]["master_gain"]["mapping"]
+        if any(float(s["gain"]) > STARTUP_MUTE_GAIN_DB for s in entry["sources"])
+    }
+    assert 2 not in fed
+
+    graph = _classify_flat(text, mono_past_program)
+    assert graph.allowed is False
+    assert "flat_full_range_graph_declared_output_unfed" in {
+        issue["code"] for issue in graph.issues
+    }
+
+
+def test_a_non_composite_box_still_maps_by_index():
+    from jasper.active_speaker.output_contract import (
+        classify_output_contract,
+        flat_graph_program_dest_map,
+    )
+    from jasper.sound.camilla_yaml import flat_graph_channel_plan
+
+    stereo = _full_range_stereo()
+    contract = classify_output_contract(stereo)
+
+    assert flat_graph_program_dest_map(stereo, contract, width=2) == (0, 1)
+    assert flat_graph_channel_plan(stereo, width=2).program_dest_map is None
