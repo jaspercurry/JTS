@@ -374,7 +374,6 @@ def test_every_incident_row_stays_out_of_operator_register() -> None:
     assert {row["key"] for row in rows} == {
         "monitor.mux_status_unavailable",
         "path.transport_park.mono_full_range",
-        "path.transport_park.passive_stereo_composite",
         "path.transport_park.roleful_active_endpoint_unconverged",
         "path.transport_parked",
         "path.camilla_stopped",

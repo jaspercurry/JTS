@@ -27,6 +27,7 @@ import pytest
 from jasper.audio_hardware import reconcile as reconcile_module
 from jasper.audio_hardware import reconcile_env_files, reconcile_units
 from jasper.output.dac import final_edge_format_for
+from jasper.platform.env_file import read_env_file
 from jasper.audio_hardware.output_probe import observe as _REAL_OBSERVE
 from jasper.output.usb_port_role import (
     reconcile_boot_config as _real_boot_config,
@@ -462,11 +463,8 @@ def _fake_sys_output_card(
     return sys_class, proc_asound
 
 
-# (card index, /proc/asound id, USB serial). The composite's A/B order comes
-# from the saved topology's serials, so a listing whose card ids sort the
-# other way round is what proves the order is not enumeration order.
+# (card index, /proc/asound id, USB serial) of two attached Apple dongles.
 _DUAL_APPLE_CARDS = ((1, "A", "left"), (2, "A_1", "right"))
-_DUAL_APPLE_CARDS_SWAPPED = ((1, "B", "right"), (2, "A", "left"))
 
 
 def _dual_apple_cards(tmp_path: Path, cards=_DUAL_APPLE_CARDS) -> dict[str, str]:
@@ -507,46 +505,6 @@ def _topology_payload(
         "routing": routing or {},
         "safety": {},
     }
-
-
-def _dual_apple_topology(tmp_path: Path, *, active: bool = False) -> Path:
-    """The saved topology of a dual-Apple pair, pinning its child order."""
-    hardware: dict = {
-        "device_id": "dual_apple_usb_c_dac_4ch",
-        "device_label": "Dual Apple USB-C DAC 4-channel pair",
-        "physical_output_count": 4,
-        "child_devices": [
-            {
-                "child_id": "left",
-                "device_id": "apple_usb_c_dongle",
-                "device_label": "Apple USB-C audio adapter",
-                "serial": "left",
-                "physical_output_indexes": [0, 1],
-            },
-            {
-                "child_id": "right",
-                "device_id": "apple_usb_c_dongle",
-                "device_label": "Apple USB-C audio adapter",
-                "serial": "right",
-                "physical_output_indexes": [2, 3],
-            },
-        ],
-    }
-    if active:
-        from tests.active_speaker_fixtures import _active_topology
-
-        payload = _active_topology("stereo", "active_2_way").to_dict()
-        payload.update(
-            {"topology_id": "dual_apple", "name": "Dual Apple", "hardware": hardware}
-        )
-    else:
-        hardware["outputs"] = []
-        payload = _topology_payload(
-            topology_id="dual_apple", name="Dual Apple", hardware=hardware
-        )
-    topology_path = tmp_path / "output_topology.json"
-    topology_path.write_text(json.dumps(payload), encoding="utf-8")
-    return topology_path
 
 
 def _preset_and_topology(channels: int, *, strict: bool = False):
@@ -610,15 +568,6 @@ def _active_graph_env(
     if write_topology:
         out["JASPER_OUTPUT_TOPOLOGY_PATH"] = str(topology_path)
     return out
-
-
-def _active_dual_apple_env(tmp_path: Path, cards=_DUAL_APPLE_CARDS) -> dict[str, str]:
-    topology_path = _dual_apple_topology(tmp_path, active=True)
-    return {
-        **_dual_apple_cards(tmp_path, cards),
-        "JASPER_OUTPUT_TOPOLOGY_PATH": str(topology_path),
-        **_active_graph_env(tmp_path, write_topology=False),
-    }
 
 
 def _active_leader_graph_env(
@@ -728,8 +677,6 @@ _APPLE_STEADY_OUTPUTD_ENV: tuple[tuple[str, str], ...] = (
     ("JASPER_OUTPUTD_BACKEND", "alsa"),
     ("JASPER_OUTPUTD_SINK", "single_alsa"),
     ("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
-    ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", "''"),
-    ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", "''"),
     ("JASPER_OUTPUTD_CONTENT_FORMAT", "S32_LE"),
     ("JASPER_OUTPUTD_DAC_FORMAT", "S24_3LE"),
     ("JASPER_OUTPUTD_ACTIVE_CHANNELS", "''"),
@@ -1896,15 +1843,16 @@ def test_state_written_carries_the_classifier_blocker_codes(
 ) -> None:
     """The classifier's stderr is suppressed, so this event owns its verdict."""
     extra: dict[str, str] = {}
+    listing = APPLE_LISTING
     expected = "none"
     if blocked:
-        # One child of a saved dual-Apple pair is absent, so the record is
-        # partial and names which half is missing.
-        extra = _active_dual_apple_env(tmp_path, ((1, "A", "left"),))
-        expected = "saved_composite_partially_present"
+        # Two Apple dongles are two DACs: the record is partial.
+        extra = _dual_apple_cards(tmp_path)
+        listing = DUAL_APPLE_LISTING
+        expected = "multiple_registered_output_dacs"
 
     result = _run_reconcile(
-        tmp_path, APPLE_LISTING, "--reason", "test", extra_env=extra
+        tmp_path, listing, "--reason", "test", extra_env=extra
     )
 
     assert result.returncode == 0, result.stderr
@@ -1944,7 +1892,6 @@ def test_reconcile_arms_the_active_lane_at_the_graphs_own_width(
     assert "JASPER_OUTPUTD_BACKEND=alsa" in outputd_env
     assert "JASPER_OUTPUTD_SINK=single_alsa" in outputd_env
     assert "JASPER_OUTPUTD_DAC_PCM=outputd_dac" in outputd_env
-    assert "JASPER_OUTPUTD_DUAL_DAC_A_PCM=\n" in outputd_env
     # A ROLEFUL box reaches outputd over the ACTIVE RING, which outputd reads
     # as a FILE — it opens no content PCM at all, and ADR-0100 retired the key
     # with the lane.
@@ -2159,9 +2106,12 @@ def test_print_env_leaves_the_management_transport_marker_untouched(
         assert marker.read_text(encoding="utf-8") == starting_content
 
 
-def test_reconcile_dual_apple_records_profile_and_parks_until_dual_sink(
+def test_two_apple_dongles_park_like_any_two_dacs(
     tmp_path: Path,
 ):
+    """Two dongles are two DACs: the record is partial with the several-DACs
+    blocker, and outputd gets the parked single sink, never a sink it
+    cannot open."""
     result = _run_reconcile(
         tmp_path,
         DUAL_APPLE_LISTING,
@@ -2172,21 +2122,26 @@ def test_reconcile_dual_apple_records_profile_and_parks_until_dual_sink(
 
     assert result.returncode == 0, result.stderr
     env_text = _jasper_env(tmp_path)
-    assert "JASPER_AUDIO_DAC_ID=dual_apple_usb_c_dac_4ch" in env_text
-    assert "JASPER_AUDIO_DAC_CARD=\n" in env_text
-    assert "JASPER_OUTPUTD_SINK=single_alsa" in _outputd_env(tmp_path)
+    assert "JASPER_AUDIO_DAC_ID=unknown" in env_text
+    outputd_env = read_env_file(str(tmp_path / "outputd.env"))
+    assert outputd_env["JASPER_OUTPUTD_BACKEND"] == "fake"
+    assert outputd_env["JASPER_OUTPUTD_SINK"] == "single_alsa"
+    assert outputd_env["JASPER_OUTPUTD_DAC_PCM"] == "outputd_dac"
+    assert not any("DUAL_DAC" in key for key in outputd_env)
     assert not (tmp_path / "tts.env").exists()
     record = _output_hardware_record(tmp_path)
-    assert record["profile_id"] == "dual_apple_usb_c_dac_4ch"
+    assert record["profile_id"] == "unknown"
+    assert record["status"] == "partial"
+    assert [i["code"] for i in record["issues"] if i["severity"] == "blocker"] == [
+        "multiple_registered_output_dacs"
+    ]
     assert record["apple_dac_count"] == 2
     assert record["usb_data_role"]["desired_role"] == "peripheral"
     assert record["usb_data_role"]["gadget_available"] is True
     _assert_parked_outputd_dac_template(_template(tmp_path))
     assert _render_log(tmp_path) == "render\n"
     commands = _systemctl_log(tmp_path)
-    assert "enable --no-reload jasper-dac-init.service" in commands
     assert "stop jasper-voice.service jasper-outputd.service" in commands
-    assert stderr_event(result.stderr, "audio_hardware_reconcile.dual_apple_detected")["status"] == "ready"
     assert stderr_event(result.stderr, "hardware.usb_role_resolved") == {
         "topology": "separate_host_ports", "desired": "peripheral",
         "active": "peripheral", "gadget_available": "true",
@@ -2194,7 +2149,7 @@ def test_reconcile_dual_apple_records_profile_and_parks_until_dual_sink(
     }
     _assert_publications_agree(tmp_path)
     # --print-env's DONGLE_CARD truncates the observed Apple card ids to
-    # its first id ("A", not "A_1") on this same dual-Apple pair.
+    # its first id ("A", not "A_1").
     print_env_dir = tmp_path / "print_env"
     print_env_dir.mkdir()
     print_env_result = _run_reconcile(
@@ -2206,113 +2161,9 @@ def test_reconcile_dual_apple_records_profile_and_parks_until_dual_sink(
     assert "DONGLE_CARD=A" in print_env_result.stdout
 
 
-def test_reconcile_dual_apple_pins_pcm_order_from_saved_topology(tmp_path: Path):
-    result = _run_reconcile(
-        tmp_path,
-        DUAL_APPLE_LISTING,
-        "--reason",
-        "test",
-        extra_env=_active_dual_apple_env(tmp_path, _DUAL_APPLE_CARDS_SWAPPED),
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "JASPER_AUDIO_DAC_ID=dual_apple_usb_c_dac_4ch" in _jasper_env(tmp_path)
-    outputd_env = _outputd_env(tmp_path)
-    assert "JASPER_OUTPUTD_SINK=composite" in outputd_env
-    # The armed composite names ITSELF on the DAC_PCM key — outputd reads it
-    # back as the composite's label, not as a PCM to open.
-    assert "JASPER_OUTPUTD_DAC_PCM=dual_apple_usb_c_dac_4ch" in outputd_env
-    assert "JASPER_OUTPUTD_DUAL_DAC_A_PCM=hw:CARD=A,DEV=0" in outputd_env
-    assert "JASPER_OUTPUTD_DUAL_DAC_B_PCM=hw:CARD=B,DEV=0" in outputd_env
-    # The COMPOSITE's own declaration reaches outputd, not its children's.
-    # Both children are Apple dongles declaring the packed S24_3LE edge, and
-    # outputd's paired composite sink has NO packed-24 child write path:
-    # ChildPeriods::new refuses that width and PairedCompositeSink::new parks
-    # the unit at EX_CONFIG 78 before either dongle opens. So an S24_3LE
-    # emitted here is a silent speaker on every dual-Apple box. This is the
-    # tripwire for the single-vs-composite split: it fails the moment the
-    # emission starts resolving through child_profile_ids.
-    assert "JASPER_OUTPUTD_DAC_FORMAT=S16_LE" in outputd_env
-    assert "JASPER_OUTPUTD_DAC_FORMAT=S24_3LE" not in outputd_env
-    # A wide composite sink (4ch) is already fenced off outputd's stereo-only
-    # features by its channel width, so the 2-ch WIDTH knob stays cleared.
-    assert "JASPER_OUTPUTD_ACTIVE_CHANNELS=\n" in outputd_env
-    # The lane PAIR is staged, because the accepted graph names the ACTIVE
-    # RING. The two markers are one fact and outputd bails at startup on an
-    # incoherent pair, so both are asserted.
-    assert "JASPER_OUTPUTD_ACTIVE_LANE=1" in outputd_env
-    assert "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1" in outputd_env
-    _assert_parked_outputd_dac_template(_template(tmp_path))
-    assert stderr_event(result.stderr, "audio_hardware_reconcile.dual_apple_detected")["order_source"] == "saved_topology"
-
-
-def test_reconcile_parks_a_declared_composite_missing_one_child(tmp_path: Path):
-    """A surviving dongle must not become a stereo DAC while the graph layer
-    still reads the saved composite topology."""
-    extra_env = _active_dual_apple_env(tmp_path, ((1, "A", "left"),))
-
-    result = _run_reconcile(
-        tmp_path, APPLE_LISTING, "--reason", "test", extra_env=extra_env
-    )
-
-    assert result.returncode == 0, result.stderr
-    record = _output_hardware_record(tmp_path)
-    assert record["status"] == "partial"
-    blockers = [i for i in record["issues"] if i["severity"] == "blocker"]
-    assert [i["code"] for i in blockers] == ["saved_composite_partially_present"]
-    # The household-visible reason names the child that is gone.
-    assert "right" in blockers[0]["message"]
-    # The degraded state this issue is about: NOT recognized as a plain dongle.
-    assert "JASPER_AUDIO_DAC_ID=apple_usb_c_dongle" not in _jasper_env(tmp_path)
-    outputd_env = _outputd_env(tmp_path)
-    # The parked markers, not a live edge onto the surviving dongle.
-    assert "JASPER_OUTPUTD_BACKEND=fake" in outputd_env
-    assert "JASPER_OUTPUTD_BACKEND=alsa" not in outputd_env
-    assert "JASPER_OUTPUTD_DAC_FORMAT=\n" in outputd_env
-    _assert_parked_outputd_dac_template(_template(tmp_path))
-    commands = _systemctl_log(tmp_path)
-    assert "stop jasper-voice.service jasper-outputd.service" in commands
-    assert "--no-block restart jasper-outputd.service" not in commands
-    runtime = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
-    assert {(e["pass_reason"], e["mode"]) for e in runtime} == {("test", "parked")}
-    assert stderr_event(result.stderr, "audio_hardware_reconcile.output_parked") == {
-        "pass_reason": "test", "output_dac_id": "unknown", "output_dac_card": "A",
-        "recognized": "0", "observed_blockers": "saved_composite_partially_present",
-    }
-    _assert_publications_agree(tmp_path)
-
-    # Recovery is the udev chain re-running this script — no operator step.
-    commands_before = len(_systemctl_log(tmp_path))
-    _fake_sys_output_card(
-        tmp_path, card_index=2, card_id="B", usb_path="1-2", serial="right"
-    )
-    recovered = _run_reconcile(
-        tmp_path, DUAL_APPLE_LISTING, "--reason", "test", extra_env=extra_env
-    )
-
-    assert recovered.returncode == 0, recovered.stderr
-    record = _output_hardware_record(tmp_path)
-    assert record["status"] == "ready"
-    assert record["profile_id"] == "dual_apple_usb_c_dac_4ch"
-    assert record["issues"] == []
-    assert "JASPER_AUDIO_DAC_ID=dual_apple_usb_c_dac_4ch" in _jasper_env(tmp_path)
-    outputd_env = _outputd_env(tmp_path)
-    assert "JASPER_OUTPUTD_BACKEND=alsa" in outputd_env
-    assert "JASPER_OUTPUTD_SINK=composite" in outputd_env
-    assert "JASPER_OUTPUTD_DUAL_DAC_A_PCM=hw:CARD=A,DEV=0" in outputd_env
-    assert "JASPER_OUTPUTD_DUAL_DAC_B_PCM=hw:CARD=B,DEV=0" in outputd_env
-    commands = _systemctl_log(tmp_path)[commands_before:]
-    assert "--no-block restart jasper-outputd.service" in commands
-    assert (
-        "stop jasper-voice.service jasper-outputd.service" not in commands
-    )
-
-
 def test_reconcile_saved_single_topology_still_takes_the_single_dongle(
     tmp_path: Path,
 ):
-    """Passive composites have a separate record-level pin:
-    test_saved_passive_composite_missing_a_child_still_plays."""
     topology_path = tmp_path / "output_topology.json"
     topology_path.write_text(
         json.dumps(
@@ -2351,75 +2202,6 @@ def test_reconcile_saved_single_topology_still_takes_the_single_dongle(
     )
 
 
-def test_reconcile_dual_apple_defers_runtime_until_active_graph_is_loaded(
-    tmp_path: Path,
-):
-    result = _run_reconcile(
-        tmp_path,
-        DUAL_APPLE_LISTING,
-        "--reason",
-        "test",
-        extra_env={
-            **_dual_apple_cards(tmp_path, _DUAL_APPLE_CARDS_SWAPPED),
-            "JASPER_OUTPUT_TOPOLOGY_PATH": str(_dual_apple_topology(tmp_path)),
-        },
-    )
-
-    assert result.returncode == 0, result.stderr
-    env_text = _jasper_env(tmp_path)
-    assert "JASPER_AUDIO_DAC_ID=dual_apple_usb_c_dac_4ch" in env_text
-    assert "JASPER_AUDIO_DAC_CARD=\n" in env_text
-    outputd_env = _outputd_env(tmp_path)
-    assert "JASPER_OUTPUTD_BACKEND=fake" in outputd_env
-    assert "JASPER_OUTPUTD_SINK=single_alsa" in outputd_env
-    assert "JASPER_OUTPUTD_CONTENT_PCM" not in outputd_env
-    assert "JASPER_OUTPUTD_DUAL_DAC_A_PCM=\n" in outputd_env
-    # Parked/unrecognized: no profile to query, so the declared format clears
-    # too — explicit empty, matching how ACTIVE_CHANNELS/ACTIVE_LANE clear in
-    # this same branch. (A LOST probe is a different branch; see the
-    # dac_format_skip tests.)
-    assert "JASPER_OUTPUTD_DAC_FORMAT=\n" in outputd_env
-    assert (
-        _output_hardware_record(tmp_path)["profile_id"] == "dual_apple_usb_c_dac_4ch"
-    )
-    detected = stderr_event(result.stderr, "audio_hardware_reconcile.dual_apple_detected")
-    assert (detected["action"], detected["reason"]) == ("park_until_active_graph", "camilla_statefile_missing")
-    _assert_parked_outputd_dac_template(_template(tmp_path))
-    assert _render_log(tmp_path) == "render\n"
-    assert (
-        "stop jasper-voice.service jasper-outputd.service"
-        in _systemctl_log(tmp_path)
-    )
-
-
-def test_dual_apple_park_names_an_unavailable_active_graph_contract(tmp_path: Path):
-    result = _run_reconcile(
-        tmp_path,
-        DUAL_APPLE_LISTING,
-        "--reason",
-        "test",
-        extra_env={
-            **_dual_apple_cards(tmp_path),
-            "JASPER_OUTPUT_TOPOLOGY_PATH": str(_dual_apple_topology(tmp_path)),
-        },
-        patches={
-            "jasper.route.outputd_lane.outputd_active_lane_decision": (
-                _raises(RuntimeError("contract module unusable"))
-            )
-        },
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert stderr_event(
-        result.stderr, "audio_hardware_reconcile.dual_apple_detected"
-    ) == {
-        "pass_reason": "test",
-        "status": "ready",
-        "action": "park_until_active_graph",
-        "reason": "active_graph_contract_unavailable:RuntimeError:RuntimeError",
-    }
-
-
 @pytest.mark.parametrize(
     "listing",
     [APPLE_LISTING, DUAL_APPLE_LISTING, INNOMAKER_LISTING, DAC8X_STUDIO_LISTING, ""],
@@ -2429,29 +2211,6 @@ def test_env_publication_names_the_dac_the_record_names(tmp_path: Path, listing:
     result = _run_reconcile(tmp_path, listing, "--reason", "test")
 
     assert result.returncode == 0, result.stderr
-    _assert_publications_agree(tmp_path)
-
-
-def test_env_publication_agrees_on_a_classify_time_partial_dual_apple_record(
-    tmp_path: Path,
-):
-    """This partial verdict comes from USB endpoint classification, before
-    the active-graph gate exercised by the other composite cases."""
-    extra_env = _dual_apple_cards(tmp_path)
-    (tmp_path / "proc" / "asound" / "card2" / "stream0").write_text(
-        "Playback:\n  Endpoint: 0x01 (ASYNC)\n", encoding="utf-8"
-    )
-
-    result = _run_reconcile(
-        tmp_path, DUAL_APPLE_LISTING, "--reason", "test", extra_env=extra_env
-    )
-
-    assert result.returncode == 0, result.stderr
-    record = _output_hardware_record(tmp_path)
-    assert record["status"] == "partial"
-    assert [
-        issue["code"] for issue in record["issues"] if issue["severity"] == "blocker"
-    ] == ["dual_apple_endpoint_not_synchronous"]
     _assert_publications_agree(tmp_path)
 
 
@@ -2724,23 +2483,6 @@ def test_the_render_lib_resolves_the_checkout_sibling_before_the_installed_copy(
     override.write_text("", encoding="utf-8")
     with mock.patch.dict(os.environ, {"JASPER_ASOUND_RENDER_LIB": str(override)}):
         assert reconcile_module._resolve_asound_render_lib() == str(override)
-
-
-def test_print_env_arms_a_ready_dual_apple_composite(tmp_path: Path):
-    result = _run_reconcile(
-        tmp_path,
-        DUAL_APPLE_LISTING,
-        "--print-env",
-        extra_env=_active_dual_apple_env(tmp_path),
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "OUTPUT_DAC_ID=dual_apple_usb_c_dac_4ch" in result.stdout
-    fields = stderr_event(
-        result.stderr, "audio_hardware_reconcile.dual_apple_detected"
-    )
-    assert fields["action"] == "outputd_dual_sink"
-    assert fields["dac_a_pcm"] == _log_token("hw:CARD=A,DEV=0")
 
 
 @pytest.mark.parametrize(
@@ -3658,32 +3400,22 @@ def test_reconcile_leaves_content_format_alone_when_the_policy_probe_is_absent(
     assert {e["content_format"] for e in runtime} == {"unset"}
 
 
-@pytest.mark.parametrize("composite", [False, True], ids=["single-dac", "composite"])
 def test_reconcile_leaves_the_edge_format_alone_when_the_registry_probe_is_absent(
-    tmp_path: Path, composite: bool
+    tmp_path: Path,
 ):
     """Empty means S16_LE to outputd. Preserve the old format and sink when
-    the registry cannot answer, even if a single-to-dual upgrade made them
-    stale; an explicit unrecognized-DAC verdict is a separate path."""
-    extra_env: dict[str, str] = {}
-    listing = APPLE_LISTING
-    expected_dac_id = "apple_usb_c_dongle"
-    stale_sink = "single_alsa" if composite else "composite"
-    if composite:
-        listing = DUAL_APPLE_LISTING
-        expected_dac_id = "dual_apple_usb_c_dac_4ch"
-        extra_env = _active_dual_apple_env(tmp_path, _DUAL_APPLE_CARDS_SWAPPED)
-
+    the registry cannot answer, even when they are stale; an explicit
+    unrecognized-DAC verdict is a separate path."""
+    stale_sink = "stale"
     result = _run_reconcile(
         tmp_path,
-        listing,
+        APPLE_LISTING,
         "--reason",
         "test",
         initial_outputd_env=(
             "JASPER_OUTPUTD_DAC_FORMAT=S24_3LE\n"
             f"JASPER_OUTPUTD_SINK={stale_sink}\n"
         ),
-        extra_env=extra_env,
         patches=_EDGE_FORMAT_PROBE_FAILS,
     )
 
@@ -3695,12 +3427,10 @@ def test_reconcile_leaves_the_edge_format_alone_when_the_registry_probe_is_absen
     assert "JASPER_OUTPUTD_DAC_FORMAT=\n" not in outputd_env
     assert f"JASPER_OUTPUTD_SINK={stale_sink}" in outputd_env
     assert {(e["reason"], e["dac_id"], e["preserved"]) for e in stderr_events(result.stderr, "audio_hardware_reconcile.dac_format_skip")} == {
-        ("registry_probe_unavailable", expected_dac_id, "S24_3LE")
+        ("registry_probe_unavailable", "apple_usb_c_dongle", "S24_3LE")
     }
     runtime = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
     assert {e["dac_format"] for e in runtime} == {"S24_3LE"}
-    if composite:
-        assert {e["mode"] for e in runtime} == {"dual_apple"}
 
 
 # --- the DAC-swap edge into the coupling reconciler ---------------------------

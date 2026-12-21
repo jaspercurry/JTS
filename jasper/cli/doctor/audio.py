@@ -50,7 +50,6 @@ REASON_TTS_OUTPUTD_UNREACHABLE = "tts_outputd_unreachable"
 REASON_OUTPUT_HARDWARE_STATE_UNAVAILABLE = "output_hardware_state_unavailable"
 REASON_OUTPUT_HARDWARE_BLOCKED = "output_hardware_blocked"
 REASON_OUTPUT_HARDWARE_MISMATCH = "output_hardware_mismatch"
-REASON_OUTPUT_HARDWARE_CLOCK_BLOCKED = "output_hardware_clock_blocked"
 REASON_OUTPUT_HARDWARE_DEGRADED = "output_hardware_degraded"
 REASON_OUTPUT_HARDWARE_STRAY_APPLE_DONGLE = "output_hardware_stray_apple_dongle"
 
@@ -517,12 +516,6 @@ def check_active_speaker_output_hardware_match() -> CheckResult:
     if mismatch is None:
         return CheckResult("active speaker output hardware", "ok", detail)
 
-    if blockers := mismatch["clock_blockers"]:
-        detail += (
-            "; current-hardware clock blockers="
-            f"{','.join(issue['code'] for issue in blockers)}: "
-            f"{'; '.join(issue['message'] for issue in blockers)}"
-        )
     suffix = (
         "active speaker actions are blocked; reconnect the saved hardware "
         "or reconfigure the speaker layout"
@@ -533,11 +526,7 @@ def check_active_speaker_output_hardware_match() -> CheckResult:
         "active speaker output hardware",
         "fail" if contract.requires_roleful_graph else "warn",
         f"{detail}; {suffix}. Basic output hardware is reported separately.",
-        reason=(
-            REASON_OUTPUT_HARDWARE_MISMATCH
-            if mismatch["hardware_differs"]
-            else REASON_OUTPUT_HARDWARE_CLOCK_BLOCKED
-        ),
+        reason=REASON_OUTPUT_HARDWARE_MISMATCH,
     )
 
 
