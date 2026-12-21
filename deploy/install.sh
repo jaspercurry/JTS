@@ -23,8 +23,6 @@
 #     1GB also fits). SSH + Wi-Fi pre-configured via Imager.
 #   - Apple USB-C dongle plugged in. Speakers connected and the amp
 #     turned on.
-#   - /etc/jasper/jasper.env populated from .env.example with
-#     GEMINI_API_KEY set.
 
 set -euo pipefail
 

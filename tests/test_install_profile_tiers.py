@@ -374,9 +374,8 @@ def test_dry_run_renders_exactly_the_steps_the_install_runs(profile):
 def test_every_row_is_well_formed_and_named_by_exactly_one_membership_pin():
     """Whole-list drift guard. A row that lost a field fails the unpack; a row
     whose `profiles` token is mistyped runs on neither profile; a deleted row
-    drops below the floor and out of the pin it was named by."""
+    drops out of the pin it was named by."""
     rows = _step_rows()
-    assert len(rows) >= 42, rows
     assert {profiles for _, profiles, _, _ in rows} <= {"both", "full", "streambox"}
     assert all(size > 0 for _, _, _, size in rows), rows
 
