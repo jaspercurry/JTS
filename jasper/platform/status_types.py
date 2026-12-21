@@ -216,8 +216,6 @@ class OutputdStatus(TypedDict):
     content_bridge: dict[str, Any]
     dac: OutputdDac
     dac_content: OutputdDacContent
-    # Only when `sink_mode` is `dual_apple` (snapshot.rs `dual_apple_json`).
-    dual_apple: NotRequired[dict[str, Any]]
     mix: dict[str, Any]
     reference_outputs: OutputdReferenceOutputs
     rt_lock_skips: dict[str, Any]

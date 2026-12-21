@@ -116,7 +116,6 @@ def _fanin_status_payload(
 def _outputd_status_payload(
     *,
     backend: str = "alsa",
-    sink_mode: str = "single_alsa",
     dac_pcm: str = audio_runtime_outputd._OUTPUTD_EXPECTED_DAC_PCM,
     # Period-sized, because that is the honest synthetic every box publishes:
     # outputd opens no content ALSA PCM at all, so there is no negotiated
@@ -124,7 +123,6 @@ def _outputd_status_payload(
     content_buffer_frames: int = 1024,
     period_frames: int = 1024,
     progress_age_ms: int = 2,
-    dual_apple_status: dict | None = None,
     # THE default, because it is the only source a started daemon reports:
     # outputd attaches the ring or parks (ADR-0100). `alsa` stays reachable as
     # an argument so the checks that own the stale-env and split-transport
@@ -154,7 +152,7 @@ def _outputd_status_payload(
         }
     payload = {
         "backend": backend,
-        "sink_mode": sink_mode,
+        "sink_mode": "single_alsa",
         "content": content,
         "dac": {
             "pcm": dac_pcm,
@@ -197,21 +195,6 @@ def _outputd_status_payload(
         },
         "watchdog": {"last_progress_age_ms": progress_age_ms},
     }
-    if sink_mode == "dual_apple":
-        payload["dual_apple"] = dual_apple_status or {
-            "dac_a_pcm": "hw:CARD=A,DEV=0",
-            "dac_b_pcm": "hw:CARD=A_1,DEV=0",
-            "linked": True,
-            "delay_delta_frames": 0,
-            "delay_delta_baseline_frames": 0,
-            "delay_delta_error_frames": 0,
-            "max_delay_delta_frames": 2,
-            "dac_a_xruns": 0,
-            "dac_b_xruns": 0,
-            "group_recoveries": 0,
-            "delay_baseline_relatches": 0,
-            "reprime_alignment_failures": 0,
-        }
     if content_source == "shm_ring":
         content_ring = content["ring"]
         payload["shm_ring"] = {
