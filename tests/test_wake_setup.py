@@ -18,8 +18,10 @@ from pathlib import Path
 
 import pytest
 
+from jasper.control import aec_endpoints
 from jasper.platform import atomic_io
-from jasper.voice import wake_models
+from jasper.voice import model_downloads, wake_models
+from jasper.voice.config import Config
 from jasper.web import _common, wake_setup
 from jasper.control.service_restart import RestartOutcome
 from jasper.web._common import RESTART_CLAUSE
@@ -129,21 +131,11 @@ def test_openwakeword_assets_are_pinned():
         assert len(asset.download_sha256) == 64
 
 
-def test_openwakeword_fallback_asset_is_pinned():
-    """The compiled Config fallback is a load-bearing runtime model.
-    Keep it in the fail-fast install set even when the recommended
-    external Jarvis model download is unavailable on first install."""
-    fallback = list(wake_models.fallback_openwakeword_assets())
-    assert [asset.key for asset in fallback] == ["hey_jarvis"]
-    assert fallback[0].filename == "hey_jarvis_v0.1.onnx"
-
-
 def test_openwakeword_assets_cover_stock_model_names():
     """Operator-set stock names should continue to work even when they
     are not surfaced in the curated picker."""
     assets_by_key = {asset.key for asset in wake_models.openwakeword_assets()}
     assert {
-        "alexa",
         "hey_jarvis",
         "hey_mycroft",
         "hey_rhasspy",
@@ -217,8 +209,8 @@ def test_active_model_prefers_state_over_env(monkeypatch):
     wizard's view of "active" is the wake_model.env value — that's
     what the daemon will actually load."""
     monkeypatch.setenv("JASPER_WAKE_MODEL", "hey_mycroft")
-    state = {"JASPER_WAKE_MODEL": "alexa"}
-    assert wake_setup._active_model(state) == "alexa"
+    state = {"JASPER_WAKE_MODEL": "hey_jarvis"}
+    assert wake_setup._active_model(state) == "hey_jarvis"
 
 
 def test_active_model_falls_back_to_env(monkeypatch):
@@ -226,13 +218,25 @@ def test_active_model_falls_back_to_env(monkeypatch):
     assert wake_setup._active_model({}) == "hey_mycroft"
 
 
-def test_active_model_falls_back_to_hey_jarvis(monkeypatch):
-    """Empty wizard state + empty process env = the in-code default.
-    install.sh treats the matching openWakeWord package asset as
-    required, so this fallback does not depend on a best-effort
-    optional stock-model download."""
+def test_every_reader_of_an_unset_wake_model_resolves_the_registry_default(
+    monkeypatch, tmp_path: Path,
+):
+    """No wake file and no env value: the daemon, the picker, the control
+    status card and the install staging all name ``wake_models.default()``."""
     monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
-    assert wake_setup._active_model({}) == "hey_jarvis"
+    monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(aec_endpoints, "_WAKE_MODEL_FILE", str(tmp_path / "absent.env"))
+    expected = wake_models.default().model
+
+    assert Config.from_env().wake_model == expected
+    assert wake_setup._active_model({}) == expected
+    assert aec_endpoints._read_wake_word_status()["model"] == expected
+    assert model_downloads.active_wake_model(
+        env={},
+        jasper_env_path=str(tmp_path / "absent-jasper.env"),
+        wake_env_path=str(tmp_path / "absent-wake.env"),
+    ) == expected
 
 
 def test_is_available_for_present_bundled_asset(monkeypatch, tmp_path: Path):
@@ -297,27 +301,30 @@ def test_index_html_renders_all_registry_entries():
 
 def test_index_html_marks_active_row(monkeypatch):
     monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
-    state = {"JASPER_WAKE_MODEL": "alexa"}
+    state = {"JASPER_WAKE_MODEL": "hey_mycroft"}
     html = wake_setup._index_html(state).decode()
-    # The "alexa" radio must be checked, the others must not be.
-    alexa_idx = html.find('value="alexa"')
-    assert alexa_idx >= 0
-    # Look just at the radio input tag for alexa.
-    alexa_input_end = html.find(">", alexa_idx)
-    alexa_input = html[alexa_idx - 100 : alexa_input_end + 1]
-    assert "checked" in alexa_input
+    # The "hey_mycroft" radio must be checked, the others must not be.
+    active_idx = html.find('value="hey_mycroft"')
+    assert active_idx >= 0
+    # Look just at the radio input tag for hey_mycroft.
+    active_input_end = html.find(">", active_idx)
+    active_input = html[active_idx - 100 : active_input_end + 1]
+    assert "checked" in active_input
     # And an "active" badge appears in the same row.
     assert '<span class="badge badge--ok">active</span>' in html
 
 
-def test_index_html_renders_custom_row_for_unknown_active(monkeypatch):
-    """Operator pointed JASPER_WAKE_MODEL at a hand-rolled .onnx."""
-    custom_path = "/home/pi/hand-rolled/custom_wake.onnx"
+@pytest.mark.parametrize("stored", [
+    pytest.param("/home/pi/hand-rolled/custom_wake.onnx", id="hand_rolled_onnx"),
+    pytest.param("alexa", id="model_no_longer_in_registry"),
+])
+def test_index_html_renders_custom_row_for_unknown_active(monkeypatch, stored):
+    """A stored model the registry does not know shows as the Custom row."""
     monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
-    state = {"JASPER_WAKE_MODEL": custom_path}
-    html = wake_setup._index_html(state).decode()
+    html = wake_setup._index_html({"JASPER_WAKE_MODEL": stored}).decode()
+    assert f'value="{stored}"' not in html
     assert "Custom:" in html
-    assert custom_path in html
+    assert stored in html
 
 
 def test_index_html_renders_echo_status_card():
@@ -419,12 +426,12 @@ def test_http_post_save_persists_state(running_server, monkeypatch):
         wake_setup, "restart_voice_daemon",
         lambda: RestartResult(called.append("restart") or RestartOutcome.RAN),
     )
-    post_with_csrf(base, "/save", {"model": "alexa"})
+    post_with_csrf(base, "/save", {"model": "hey_mycroft"})
     # Wizard wrote the env file at mode 0644 (path-only, no secret).
     assert os.path.exists(state_path)
     assert os.stat(state_path).st_mode & 0o777 == 0o644
     assert wake_setup._load_state(state_path) == {
-        "JASPER_WAKE_MODEL": "alexa",
+        "JASPER_WAKE_MODEL": "hey_mycroft",
     }
     assert called == ["restart"]
 
@@ -438,13 +445,13 @@ def test_http_post_save_describes_the_restart_it_actually_got(
     base, state_path = running_server
     _stage_bundled_asset(monkeypatch, Path(state_path).parent)
     monkeypatch.setattr(wake_setup, "restart_voice_daemon", lambda: RestartResult(outcome))
-    jar = post_with_csrf(base, "/save", {"model": "alexa"})
+    jar = post_with_csrf(base, "/save", {"model": "hey_mycroft"})
     flash = next(
         urllib.parse.unquote(c.value)
         for c in jar if c.name == "jts_flash"
     )
-    entry = wake_models.by_model("alexa")
-    label = entry.label if entry else "alexa"
+    entry = wake_models.by_model("hey_mycroft")
+    label = entry.label if entry else "hey_mycroft"
     assert flash == f"Saved {label}.{RESTART_CLAUSE[outcome]}"
 
 
@@ -462,9 +469,9 @@ def test_http_post_save_preserves_existing_threshold(running_server, monkeypatch
     # Seed wake_model.env as if /sensitivity had previously landed.
     with open(state_path, "w") as f:
         f.write("JASPER_WAKE_THRESHOLD=0.42\nJASPER_WAKE_MODEL=jarvis_v2\n")
-    post_with_csrf(base, "/save", {"model": "alexa"})
+    post_with_csrf(base, "/save", {"model": "hey_mycroft"})
     state = wake_setup._load_state(state_path)
-    assert state["JASPER_WAKE_MODEL"] == "alexa"
+    assert state["JASPER_WAKE_MODEL"] == "hey_mycroft"
     assert state["JASPER_WAKE_THRESHOLD"] == "0.42"
     assert called == ["restart"]
 
@@ -484,11 +491,11 @@ def test_http_post_save_refusal_writes_nothing(running_server, monkeypatch, mode
     _stage_bundled_asset(monkeypatch, Path(state_path).parent, present=False)
     restarts = []
     monkeypatch.setattr(wake_setup, "restart_voice_daemon", lambda: RestartResult(restarts.append(1)))
-    Path(state_path).write_text("JASPER_WAKE_MODEL=alexa\n")
+    Path(state_path).write_text("JASPER_WAKE_MODEL=hey_mycroft\n")
 
     jar = post_with_csrf(base, "/save", {"model": model})
 
-    assert Path(state_path).read_text() == "JASPER_WAKE_MODEL=alexa\n"
+    assert Path(state_path).read_text() == "JASPER_WAKE_MODEL=hey_mycroft\n"
     assert restarts == []
     assert any(cookie.name == "jts_flash" for cookie in jar)
 

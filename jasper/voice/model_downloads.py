@@ -9,8 +9,8 @@ loads directly. Keep those fetches explicit and bounded: no indefinite
 socket waits, no unbounded response bodies, and no staging without a
 hash check when a SHA-256 is available.
 
-A leaf module: it does not know which registries (wake models,
-openWakeWord assets, ...) exist. Each registry builds its
+A leaf module for staging: it does not know which registries (wake
+models, openWakeWord assets, ...) exist. Each registry builds its
 own `list[StageAsset]` and calls `stage_model_assets`; the CLI wiring a
 `--registry` name to its provider lives in `jasper.cli.model_downloads`,
 which is free to import those registries. See #4726.
@@ -30,6 +30,7 @@ from pathlib import Path
 
 from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH, parse_env_file
 from jasper.platform.json_fields import sha256_file
+from jasper.voice.wake_models import default as default_wake_model
 
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -204,7 +205,7 @@ def active_wake_model(
     model = env.get("JASPER_WAKE_MODEL", "").strip()
     model = parse_env_file(jasper_env_path).get("JASPER_WAKE_MODEL", model).strip()
     model = parse_env_file(wake_env_path).get("JASPER_WAKE_MODEL", model).strip()
-    return model or "hey_jarvis"
+    return model or default_wake_model().model
 
 
 def _download_once(

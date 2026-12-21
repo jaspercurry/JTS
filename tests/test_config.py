@@ -66,7 +66,6 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     assert cfg.openai_noise_reduction == "auto"
     assert cfg.grok_model == catalog.default_model_id("grok")
     assert cfg.grok_voice == catalog.default_voice_id("grok")
-    assert cfg.wake_model == "hey_jarvis"
     assert cfg.response_stall_timeout_sec == 120
     # Idle context reset is opt-in (0 = disabled). Per-provider so the
     # cost/race tradeoffs can be tuned separately.

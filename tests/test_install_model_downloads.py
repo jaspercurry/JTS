@@ -5,7 +5,10 @@
 """Tests for installer-facing model staging helpers."""
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
+
+import pytest
 
 from jasper.voice.model_downloads import (
     DEFAULT_MAX_BYTES,
@@ -13,6 +16,7 @@ from jasper.voice.model_downloads import (
     StageAsset,
     stage_model_assets,
 )
+from jasper.voice import wake_models
 from jasper.voice.wake_models import openwakeword_stage_assets
 
 
@@ -103,14 +107,37 @@ def test_stage_uses_optional_retry_policy_and_counts_failures(tmp_path: Path) ->
     ]
 
 
-def test_openwakeword_runtime_fallback_and_active_assets_are_required(
+def test_openwakeword_runtime_and_active_assets_are_required(
     tmp_path: Path,
 ) -> None:
-    assets = openwakeword_stage_assets(tmp_path, active_model="alexa")
+    assets = openwakeword_stage_assets(tmp_path, active_model="hey_mycroft")
     required = {asset.key for asset in assets if asset.required}
     optional = {asset.key for asset in assets if not asset.required}
 
     assert {"embedding_model", "melspectrogram", "silero_vad"} <= required
-    assert "hey_jarvis" in required
-    assert "alexa" in required
-    assert "weather" in optional
+    assert "hey_mycroft" in required
+    assert {"hey_jarvis", "weather"} <= optional
+
+
+@pytest.mark.parametrize("model_present", [True, False])
+def test_seed_names_the_default_or_stops_the_install(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model_present: bool,
+) -> None:
+    """A fresh speaker has no stock fallback: without its default model file
+    the seed exits non-zero (install.sh stops) and writes nothing."""
+    model = tmp_path / "default.onnx"
+    if model_present:
+        model.write_bytes(b"model")
+    wake_env = tmp_path / "wake_model.env"
+    entry = dataclasses.replace(wake_models.default(), model=str(model))
+    monkeypatch.setattr(wake_models, "default", lambda: entry)
+    monkeypatch.setattr(wake_models, "WAKE_MODEL_FILE", str(wake_env))
+
+    if model_present:
+        wake_models.seed_default_wake_model_env()
+        assert wake_env.read_text() == f"JASPER_WAKE_MODEL={model}\n"
+    else:
+        with pytest.raises(SystemExit) as exc:
+            wake_models.seed_default_wake_model_env()
+        assert exc.value.code != 0
+        assert not wake_env.exists()

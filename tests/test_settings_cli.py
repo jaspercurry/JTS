@@ -51,7 +51,7 @@ CASES = {
         "voice.providers.grok.key": "unset",
         "voice.voice": "marin", "voice.barge_in": False,
         "wake.threshold": .65,
-        "wake.models.alexa": "available",
+        "wake.models.hey_mycroft": "available",
         "wake.models.jarvis_v2": "not_downloaded",
     }),
     "voice_without_flags_only_reads": Case(
@@ -93,13 +93,13 @@ CASES = {
         writes={"JASPER_VOICE_PROVIDER": "gemini"}, restart=REFUSED,
     ),
     "wake_model_writes_and_restarts": Case(
-        ["wake", "--model", "alexa"], 0, {"model": "alexa", "restart": "ran"},
-        writes={"JASPER_WAKE_MODEL": "alexa"}, event="wake.model",
+        ["wake", "--model", "hey_mycroft"], 0, {"model": "hey_mycroft", "restart": "ran"},
+        writes={"JASPER_WAKE_MODEL": "hey_mycroft"}, event="wake.model",
     ),
     "wake_with_no_provider_skips_the_restart": Case(
-        ["wake", "--model", "alexa"], 0,
+        ["wake", "--model", "hey_mycroft"], 0,
         {"restart": "skipped", "restart_reason": "provider_unset"},
-        writes={"JASPER_WAKE_MODEL": "alexa"}, provider="", restart=SKIPPED,
+        writes={"JASPER_WAKE_MODEL": "hey_mycroft"}, provider="", restart=SKIPPED,
     ),
     "unknown_wake_model_is_refused": Case(
         ["wake", "--model", "nope"], 1, {"reason": "unknown_model"},
@@ -128,11 +128,11 @@ CASES = {
         writes={"JASPER_WAKE_THRESHOLD": "0.43"}, event="wake.threshold",
     ),
     "threshold_and_model_save_together": Case(
-        ["wake", "--model", "alexa", "--threshold", "0.65"], 0, {"model": "alexa", "threshold": .65},
-        writes={"JASPER_WAKE_MODEL": "alexa", "JASPER_WAKE_THRESHOLD": "0.65"},
+        ["wake", "--model", "hey_mycroft", "--threshold", "0.65"], 0, {"model": "hey_mycroft", "threshold": .65},
+        writes={"JASPER_WAKE_MODEL": "hey_mycroft", "JASPER_WAKE_THRESHOLD": "0.65"},
     ),
     **{f"invalid_threshold_{value}_saves_nothing": Case(
-        ["wake", "--model", "alexa", "--threshold", value], 1, {"reason": "threshold_out_of_range"},
+        ["wake", "--model", "hey_mycroft", "--threshold", value], 1, {"reason": "threshold_out_of_range"},
     ) for value in ("-0.1", "1.1", "nan", "inf")},
     "not_root_is_refused": Case(["show"], 1, {"reason": "not_root"}, euid=1000),
 }

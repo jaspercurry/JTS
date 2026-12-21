@@ -114,7 +114,7 @@ EnvironmentFile=-/var/lib/jasper-secrets/google_routes.env
 # http://jts.local/assistant/wake/, or seeded by install.sh on a fresh install
 # to point at /var/lib/jasper/wake/jarvis_v2.onnx. Sourced AFTER
 # /etc/jasper/jasper.env so wizard-written values win. Optional via
-# the leading `-` — daemon falls back to bundled "hey_jarvis" when
+# the leading `-` — daemon falls back to wake_models.default() when
 # the file is missing. See jasper/voice/wake_models.py for the registry.
 EnvironmentFile=-/var/lib/jasper/wake_model.env
 # Home location (weather default and travel-time origin) + units written by
