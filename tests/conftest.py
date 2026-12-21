@@ -44,7 +44,7 @@ if sys.version_info < (3, 13):
 # checkout sits on whatever branch its own agent left it on.
 #
 # The failure mode that matters is not the loud one. On 2026-09-01 a worktree
-# lane reported 5 failures in test_jasper_pipe_probe_script because the main
+# lane reported 5 failures in a script test because the main
 # checkout was mid-refactor on another branch and had no `analytic_signal` —
 # an ImportError, so it was noticed. Had that branch merely CHANGED the
 # function's behavior instead of removing it, those tests would have PASSED

@@ -326,7 +326,6 @@ layers = [
   "grouping",
   "bluetooth",
   "camilla",
-  "route_latency",
   "chip_aec | peering",
   "output",
   "mics : xvf",
