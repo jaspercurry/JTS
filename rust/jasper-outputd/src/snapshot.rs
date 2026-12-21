@@ -2,12 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    frames_to_ms_opt, rate_per_hour, unpack_optional_i64, unpack_optional_u64, OutputdState,
-};
+use super::{frames_to_ms_opt, rate_per_hour, unpack_optional_u64, OutputdState};
 use jasper_daemon::json::{
-    event_age_ms, push_kv_bool, push_kv_f64, push_kv_f64_opt, push_kv_i64, push_kv_i64_opt,
-    push_kv_str, push_kv_str_opt, push_kv_u64, push_kv_u64_opt,
+    event_age_ms, push_kv_bool, push_kv_f64, push_kv_f64_opt, push_kv_str, push_kv_str_opt,
+    push_kv_u64, push_kv_u64_opt,
 };
 use std::sync::atomic::Ordering;
 
@@ -467,76 +465,6 @@ impl OutputdState {
         buf.push('}');
         buf.push(',');
         dac_delay_frames
-    }
-
-    pub(super) fn dual_apple_json(&self, buf: &mut String) {
-        if self.sink_mode == "dual_apple" {
-            buf.push_str(r#""dual_apple":{"#);
-            push_kv_str_opt(buf, "dac_a_pcm", self.dual_dac_a_pcm.as_deref());
-            buf.push(',');
-            push_kv_str_opt(buf, "dac_b_pcm", self.dual_dac_b_pcm.as_deref());
-            buf.push(',');
-            push_kv_bool(buf, "linked", self.dual_linked.load(Ordering::Relaxed));
-            buf.push(',');
-            push_kv_i64_opt(
-                buf,
-                "delay_delta_frames",
-                unpack_optional_i64(self.dual_delay_delta_frames.load(Ordering::Relaxed)),
-            );
-            buf.push(',');
-            push_kv_i64_opt(
-                buf,
-                "delay_delta_baseline_frames",
-                unpack_optional_i64(
-                    self.dual_delay_delta_baseline_frames
-                        .load(Ordering::Relaxed),
-                ),
-            );
-            buf.push(',');
-            push_kv_i64_opt(
-                buf,
-                "delay_delta_error_frames",
-                unpack_optional_i64(self.dual_delay_delta_error_frames.load(Ordering::Relaxed)),
-            );
-            buf.push(',');
-            push_kv_i64(
-                buf,
-                "max_delay_delta_frames",
-                self.dual_max_delay_delta_frames.load(Ordering::Relaxed),
-            );
-            buf.push(',');
-            push_kv_u64(
-                buf,
-                "dac_a_xruns",
-                self.dual_dac_a_xruns.load(Ordering::Relaxed),
-            );
-            buf.push(',');
-            push_kv_u64(
-                buf,
-                "dac_b_xruns",
-                self.dual_dac_b_xruns.load(Ordering::Relaxed),
-            );
-            buf.push(',');
-            push_kv_u64(
-                buf,
-                "group_recoveries",
-                self.dual_group_recoveries.load(Ordering::Relaxed),
-            );
-            buf.push(',');
-            push_kv_u64(
-                buf,
-                "delay_baseline_relatches",
-                self.dual_delay_baseline_relatches.load(Ordering::Relaxed),
-            );
-            buf.push(',');
-            push_kv_u64(
-                buf,
-                "reprime_alignment_failures",
-                self.dual_reprime_alignment_failures.load(Ordering::Relaxed),
-            );
-            buf.push('}');
-            buf.push(',');
-        }
     }
 
     pub(super) fn chip_ref_progress_json(

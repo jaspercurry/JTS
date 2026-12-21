@@ -19,12 +19,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use jasper_daemon::{ConfigClassError, NotifyState, EXIT_CONFIG};
-use jasper_outputd::alsa_backend::composite::PairedCompositeSink;
 use jasper_outputd::alsa_backend::{
-    prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters, NegotiatedPcm,
+    prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters,
 };
 use jasper_outputd::config::{
-    BackendMode, Config, SinkMode, ASSISTANT_REFERENCE_PATH, DAC_CONTENT_RING_SLOTS,
+    BackendMode, Config, ASSISTANT_REFERENCE_PATH, DAC_CONTENT_RING_SLOTS,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
 use jasper_outputd::core::{OutputCore, PeriodReport};
@@ -33,7 +32,6 @@ use jasper_outputd::reference::ReferenceSideOutputs;
 use jasper_outputd::shm_ring_source::ShmRingSource;
 use jasper_outputd::state::{OutputdState, StateServer};
 use jasper_outputd::tts::{spawn_tts_server, tts_channels, TtsBridge};
-use jasper_outputd::types::SampleFormat;
 use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::assistant_reference;
 use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
@@ -204,125 +202,6 @@ fn run_fake(
     Ok(())
 }
 
-enum RuntimeAlsaSink {
-    Single(AlsaBackend),
-    Composite(PairedCompositeSink),
-}
-
-impl RuntimeAlsaSink {
-    fn open(config: &Config) -> Result<Self> {
-        match config.sink_mode {
-            SinkMode::SingleAlsa => Ok(Self::Single(AlsaBackend::new(config)?)),
-            SinkMode::Composite => Ok(Self::Composite(PairedCompositeSink::new(config)?)),
-        }
-    }
-
-    fn content_channels(&self) -> u16 {
-        match self {
-            Self::Single(sink) => sink.content_channels(),
-            Self::Composite(_) => CHANNELS * 2,
-        }
-    }
-
-    fn content_negotiated(&self) -> NegotiatedPcm {
-        match self {
-            Self::Single(sink) => sink.content_negotiated,
-            Self::Composite(sink) => sink.content_negotiated,
-        }
-    }
-
-    fn dac_negotiated(&self) -> NegotiatedPcm {
-        match self {
-            Self::Single(sink) => sink.dac_negotiated,
-            Self::Composite(sink) => sink.dac_negotiated,
-        }
-    }
-
-    fn dac_channels(&self) -> u32 {
-        match self {
-            Self::Single(sink) => sink.dac_negotiated.channels,
-            Self::Composite(_) => u32::from(CHANNELS * 2),
-        }
-    }
-
-    /// The sample format this sink's final edge actually negotiated.
-    ///
-    /// Both transports answer from their own readback-verified state — the
-    /// composite from its `ChildPeriods`, which is the width its write path
-    /// actually writes. There is no hardcoded arm left here: while there was
-    /// one, a composite that negotiated any other width would have reported
-    /// `S16_LE` to STATUS and to the chip-AEC alignment identity regardless.
-    fn dac_format(&self) -> SampleFormat {
-        match self {
-            Self::Single(sink) => sink.dac_format(),
-            Self::Composite(sink) => sink.dac_format(),
-        }
-    }
-
-    fn counters(&self) -> IoCounters {
-        match self {
-            Self::Single(sink) => sink.counters(),
-            Self::Composite(sink) => sink.counters(),
-        }
-    }
-
-    fn write_period(&mut self, samples: &[ProgramSample]) -> Result<()> {
-        match self {
-            Self::Single(sink) => sink.write_dac_period(samples),
-            Self::Composite(sink) => sink.write_dual_period(samples),
-        }
-    }
-
-    fn start(&self) -> Result<()> {
-        match self {
-            Self::Single(sink) => sink.start_dac(),
-            Self::Composite(sink) => sink.start_dacs(),
-        }
-    }
-
-    fn dac_delay_frames(&self) -> Result<u64> {
-        match self {
-            Self::Single(sink) => sink.dac_delay_frames(),
-            Self::Composite(sink) => sink.dac_delay_frames(),
-        }
-    }
-
-    fn mark_runtime_status(&self, state: &OutputdState) {
-        if let Self::Composite(sink) = self {
-            state.mark_dual_apple_status(&sink.dual_status());
-        }
-    }
-
-    fn prime_context(&self) -> &'static str {
-        match self {
-            Self::Single(_) => "priming outputd DAC with silence",
-            Self::Composite(_) => "priming dual Apple DACs with silence",
-        }
-    }
-
-    fn primed_event(&self) -> &'static str {
-        match self {
-            Self::Single(_) => "outputd.alsa.primed",
-            Self::Composite(_) => "outputd.dual_apple.primed",
-        }
-    }
-
-    fn dac_delay_unavailable_event(&self) -> &'static str {
-        match self {
-            Self::Single(_) => "outputd.dac_delay_unavailable",
-            Self::Composite(_) => "outputd.dual_apple.dac_delay_unavailable",
-        }
-    }
-
-    fn is_composite(&self) -> bool {
-        matches!(self, Self::Composite(_))
-    }
-}
-
-fn state_counters(sink: &RuntimeAlsaSink) -> IoCounters {
-    sink.counters()
-}
-
 /// Read the DAC's `snd_pcm_delay` for the period just written, publish it to
 /// STATUS, and answer with the frames the TTS ledger drains against. On an
 /// unavailable delay it warns ONCE per process (`warned` is the run loop's
@@ -330,7 +209,7 @@ fn state_counters(sink: &RuntimeAlsaSink) -> IoCounters {
 ///
 /// Must be called AFTER the period write: the value is the queued depth
 /// including that write.
-fn observe_dac_delay(sink: &RuntimeAlsaSink, state: &OutputdState, warned: &mut bool) -> u64 {
+fn observe_dac_delay(sink: &AlsaBackend, state: &OutputdState, warned: &mut bool) -> u64 {
     match sink.dac_delay_frames() {
         Ok(frames) => {
             state.mark_dac_delay(frames);
@@ -338,10 +217,10 @@ fn observe_dac_delay(sink: &RuntimeAlsaSink, state: &OutputdState, warned: &mut 
         }
         Err(e) => {
             if !*warned {
-                log::warn!("event={} detail={e:#}", sink.dac_delay_unavailable_event());
+                log::warn!("event=outputd.dac_delay_unavailable detail={e:#}");
                 *warned = true;
             }
-            sink.dac_negotiated().buffer_frames as u64
+            sink.dac_negotiated.buffer_frames as u64
         }
     }
 }
@@ -352,17 +231,16 @@ fn run_alsa(
     once: bool,
     shutdown: &Arc<AtomicBool>,
 ) -> Result<()> {
-    let mut sink = RuntimeAlsaSink::open(config)?;
+    let mut sink = AlsaBackend::new(config)?;
     // Reference publication is a side output of the final DAC path. A missing
     // AEC consumer must degrade that consumer, never prevent the speaker from
     // reaching READY or writing the physical DAC.
     let mut ref_outputs = ReferenceSideOutputs::new(config, shutdown, Arc::clone(state));
-    state.set_negotiated(sink.content_negotiated(), sink.dac_negotiated());
+    state.set_negotiated(sink.content_negotiated, sink.dac_negotiated);
     // The final edge is open and its format is readback-verified: STATUS
     // `dac.format` stops echoing the declaration and reports what is running.
     state.set_dac_format(sink.dac_format());
-    state.set_dac_channels(sink.dac_channels());
-    sink.mark_runtime_status(state);
+    state.set_dac_channels(sink.dac_negotiated.channels);
     // The published reference is always stereo (a wide lane folds to L == R).
     let content_channels = sink.content_channels() as usize;
     let content_period_samples = (config.period_frames as usize) * content_channels;
@@ -511,7 +389,7 @@ fn run_alsa(
     // transition. <= 0 dB is enforced at config/control parse, so this can only
     // attenuate.
     let zero_period = vec![0 as ProgramSample; content_period_samples];
-    let dac_negotiated = sink.dac_negotiated();
+    let dac_negotiated = sink.dac_negotiated;
     let mut content_fill = ContentFill::new(
         if on_dac_content {
             "dac_content"
@@ -522,13 +400,12 @@ fn run_alsa(
     );
     let prime_periods = prime_periods(dac_negotiated.buffer_frames, dac_negotiated.period_frames);
     for _ in 0..prime_periods {
-        sink.write_period(&zero_period)
-            .context(sink.prime_context())?;
+        sink.write_dac_period(&zero_period)
+            .context("priming outputd DAC with silence")?;
     }
-    sink.start()?;
+    sink.start_dac()?;
     log::info!(
-        "event={} prime_periods={} buffer_frames={} period_frames={}",
-        sink.primed_event(),
+        "event=outputd.alsa.primed prime_periods={} buffer_frames={} period_frames={}",
         prime_periods,
         dac_negotiated.buffer_frames,
         dac_negotiated.period_frames,
@@ -607,8 +484,7 @@ fn run_alsa(
                 apply_linear_gain(&mut content_buf, f64::from(gain));
             }
             core.prepare_period_with_content(&content_buf);
-            sink.write_period(core.output_period())?;
-            sink.mark_runtime_status(state);
+            sink.write_dac_period(core.output_period())?;
             let dac_delay_frames = observe_dac_delay(&sink, state, &mut dac_delay_warning_logged);
             // The ledger drains against ACTUAL DAC progress — the honest
             // max_audio_played_ms barge-in has never had from fanin.
@@ -620,8 +496,7 @@ fn run_alsa(
             // Local TTS and a wide/roleful sink are MUTUALLY EXCLUSIVE BY
             // CONFIG, enforced loudly at startup: `config.rs` bails when
             // `tts_socket_path.is_some() && !is_full_range_stereo_lr_sink`, and
-            // that predicate is `sink_mode == SinkMode::SingleAlsa
-            // && content_channels == 2 && !active_lane`. So reaching this line
+            // that predicate is `content_channels == 2 && !active_lane`. So reaching this line
             // at all proves the sink is a full-range stereo L/R single-ALSA one
             // and `core.output_period()` is already the wire's own width —
             // exactly like the `content_channels == CHANNELS` byte-identical
@@ -629,14 +504,9 @@ fn run_alsa(
             // not a case to handle here.
             ref_outputs.publish(core.output_period(), reference_sequence);
             period_clipped_samples = report.clipped_samples;
-            state.mark_period(
-                state_counters(&sink),
-                reference_sequence,
-                report.clipped_samples,
-            );
+            state.mark_period(sink.counters(), reference_sequence, report.clipped_samples);
         } else {
-            sink.write_period(&content_buf)?;
-            sink.mark_runtime_status(state);
+            sink.write_dac_period(&content_buf)?;
             observe_dac_delay(&sink, state, &mut dac_delay_warning_logged);
             // Real clip accounting: the passthrough never clips, so a
             // full-scale sample means CamillaDSP hit the ceiling upstream —
@@ -646,10 +516,6 @@ fn run_alsa(
             if content_channels == CHANNELS as usize {
                 // Byte-identical stereo path: the content IS the reference.
                 ref_outputs.publish(&content_buf, next_reference_sequence);
-            } else if sink.is_composite() {
-                // Existing composite monitor contract: pairwise child averages.
-                fold_reference_pairwise_composite(&content_buf, &mut reference_buf);
-                ref_outputs.publish(&reference_buf, next_reference_sequence);
             } else {
                 // Wide sink: fold the driven lanes to the stereo reference.
                 fold_reference(&content_buf, content_channels, &mut reference_buf);
@@ -657,7 +523,7 @@ fn run_alsa(
             }
             reference_sequence = next_reference_sequence;
             period_clipped_samples = clipped;
-            state.mark_period(state_counters(&sink), reference_sequence, clipped);
+            state.mark_period(sink.counters(), reference_sequence, clipped);
         }
         if once {
             log::info!(
@@ -670,39 +536,6 @@ fn run_alsa(
         }
     }
     Ok(())
-}
-
-fn fold_reference_pairwise_composite(
-    samples_4ch: &[ProgramSample],
-    out_stereo: &mut [ProgramSample],
-) {
-    // PANIC-AUDITED: the composite is the daemon's own fixed 4-channel geometry
-    assert_eq!(samples_4ch.len() % 4, 0);
-    // PANIC-AUDITED: out_stereo is allocated by the same caller from that same fixed geometry
-    assert_eq!(
-        out_stereo.len(),
-        (samples_4ch.len() / 4) * (CHANNELS as usize)
-    );
-    for (frame, out) in samples_4ch
-        .chunks_exact(4)
-        .zip(out_stereo.chunks_exact_mut(2))
-    {
-        out[0] = average_pair(frame[0], frame[1]);
-        out[1] = average_pair(frame[2], frame[3]);
-    }
-}
-
-/// Clip-proof average of two program samples: accumulate in **i64**, halve, back
-/// to the spine.
-///
-/// Renamed from `average_i16` because the width moved. i64 is load-bearing at
-/// this width in a way it was not at i16: two i32 samples sum past the i32 rail,
-/// so an i32 accumulator would WRAP a correlated full-scale pair to the opposite
-/// rail — the loudest defect a fold can produce, and inaudible in a small
-/// fixture. `pairwise_composite_average_cannot_overflow_at_the_spine_rails`
-/// pins it.
-fn average_pair(a: ProgramSample, b: ProgramSample) -> ProgramSample {
-    (((a as i64) + (b as i64)) / 2) as ProgramSample
 }
 
 /// Fold an N-channel coherent-single DAC content period into the published
@@ -801,9 +634,8 @@ fn apply_linear_gain(samples: &mut [ProgramSample], gain: f64) {
 fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
     jasper_daemon::notify(NotifyState::Ready).context("notifying systemd READY=1")?;
     log::info!(
-        "event=outputd.ready backend={} sink_mode={} period_frames={} sched_policy={}",
+        "event=outputd.ready backend={} period_frames={} sched_policy={}",
         config.backend.as_str(),
-        config.sink_mode.as_str(),
         config.period_frames,
         state.sched_policy(),
     );
@@ -852,6 +684,7 @@ fn period_duration(period_frames: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jasper_outputd::types::SampleFormat;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -984,53 +817,6 @@ mod tests {
     /// A slice of S16 values at the spine's scale.
     fn wv(samples: &[i16]) -> Vec<ProgramSample> {
         samples.iter().copied().map(w).collect()
-    }
-
-    #[test]
-    fn fold_reference_pairwise_composite_matches_dual_active_reference_contract() {
-        let mut out = vec![0 as ProgramSample; 4];
-
-        fold_reference_pairwise_composite(
-            &wv(&[100, 300, 1000, 3000, -100, -300, -1000, -3000]),
-            &mut out,
-        );
-
-        // The pairwise child averages, exact at the spine's resolution (these
-        // particular averages are whole numbers either way).
-        assert_eq!(out, wv(&[200, 2000, -200, -2000]));
-    }
-
-    #[test]
-    fn pairwise_composite_average_cannot_overflow_at_the_spine_rails() {
-        // Why `average_pair` accumulates in i64. Two i32 samples sum past the i32
-        // rail, so an i32 accumulator wraps a correlated full-scale pair to the
-        // OPPOSITE rail — a full-scale polarity flip in the AEC reference, which
-        // would both mis-train the canceller and be inaudible in a small fixture.
-        // Untestable at i16, where two samples always fit the i32 accumulator;
-        // this is a guard the widening created the need for.
-        let mut out = vec![0 as ProgramSample; 2];
-        fold_reference_pairwise_composite(
-            &[
-                ProgramSample::MAX,
-                ProgramSample::MAX,
-                ProgramSample::MIN,
-                ProgramSample::MIN,
-            ],
-            &mut out,
-        );
-        assert_eq!(out, vec![ProgramSample::MAX, ProgramSample::MIN]);
-
-        // Anti-correlated full scale folds to silence, not to a rail.
-        fold_reference_pairwise_composite(
-            &[
-                ProgramSample::MAX,
-                ProgramSample::MIN,
-                ProgramSample::MIN,
-                ProgramSample::MAX,
-            ],
-            &mut out,
-        );
-        assert_eq!(out, vec![0, 0]);
     }
 
     #[test]
