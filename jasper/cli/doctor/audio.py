@@ -9,7 +9,7 @@ import os
 import re
 import shutil
 import socket
-from ...output.dac import APPLE_USB_C_DONGLE_ID, DUAL_APPLE_USB_C_DAC_4CH_ID, MixerControl, by_id as _dac_profile_for
+from ...output.dac import APPLE_USB_C_DONGLE_ID, MixerControl, by_id as _dac_profile_for
 from ...voice.config import Config
 from ...mics import xvf3800
 from jasper.output.classify import (
@@ -50,7 +50,6 @@ REASON_TTS_OUTPUTD_UNREACHABLE = "tts_outputd_unreachable"
 REASON_OUTPUT_HARDWARE_STATE_UNAVAILABLE = "output_hardware_state_unavailable"
 REASON_OUTPUT_HARDWARE_BLOCKED = "output_hardware_blocked"
 REASON_OUTPUT_HARDWARE_MISMATCH = "output_hardware_mismatch"
-REASON_OUTPUT_HARDWARE_CLOCK_BLOCKED = "output_hardware_clock_blocked"
 REASON_OUTPUT_HARDWARE_DEGRADED = "output_hardware_degraded"
 REASON_OUTPUT_HARDWARE_STRAY_APPLE_DONGLE = "output_hardware_stray_apple_dongle"
 
@@ -517,12 +516,6 @@ def check_active_speaker_output_hardware_match() -> CheckResult:
     if mismatch is None:
         return CheckResult("active speaker output hardware", "ok", detail)
 
-    if blockers := mismatch["clock_blockers"]:
-        detail += (
-            "; current-hardware clock blockers="
-            f"{','.join(issue['code'] for issue in blockers)}: "
-            f"{'; '.join(issue['message'] for issue in blockers)}"
-        )
     suffix = (
         "active speaker actions are blocked; reconnect the saved hardware "
         "or reconfigure the speaker layout"
@@ -533,11 +526,7 @@ def check_active_speaker_output_hardware_match() -> CheckResult:
         "active speaker output hardware",
         "fail" if contract.requires_roleful_graph else "warn",
         f"{detail}; {suffix}. Basic output hardware is reported separately.",
-        reason=(
-            REASON_OUTPUT_HARDWARE_MISMATCH
-            if mismatch["hardware_differs"]
-            else REASON_OUTPUT_HARDWARE_CLOCK_BLOCKED
-        ),
+        reason=REASON_OUTPUT_HARDWARE_MISMATCH,
     )
 
 
@@ -557,10 +546,7 @@ def _observed_output_dac_id(state: OutputHardwareState | None) -> str:
 
 
 def _apple_output_profile_active(profile_id: str) -> bool:
-    return profile_id in {
-        APPLE_USB_C_DONGLE_ID,
-        DUAL_APPLE_USB_C_DAC_4CH_ID,
-    }
+    return profile_id == APPLE_USB_C_DONGLE_ID
 
 
 def _apple_dongle_cards_from_state(
@@ -676,9 +662,7 @@ def check_apple_dongle_audio() -> CheckResult:
 
     # With nothing in its 3.5mm jack the dongle enumerates no audio card, so a
     # record naming no DAC cannot see it; the USB bus can.
-    profile = _dac_profile_for(
-        APPLE_USB_C_DONGLE_ID if dac_id == "unknown" else dac_id
-    )
+    profile = _dac_profile_for(APPLE_USB_C_DONGLE_ID)
     usb_ids = profile.usb_ids if profile is not None else ()
     p = run(["lsusb"])
     usb_count = sum(
@@ -701,16 +685,14 @@ def check_apple_dongle_audio() -> CheckResult:
             "`sudo systemctl start jasper-audio-hardware-reconcile`.",
             reason=REASON_APPLE_DONGLE_NO_AUDIO_CARD,
         )
-    expected_count = 2 if dac_id == DUAL_APPLE_USB_C_DAC_4CH_ID else 1
-    if usb_count < expected_count:
+    if usb_count == 0:
         return CheckResult(
             "Apple dongle", "fail",
-            f"expected {expected_count} Apple USB-C adapter(s), "
-            f"but lsusb shows {usb_count}",
+            "expected 1 Apple USB-C adapter, but lsusb shows 0",
             reason=REASON_APPLE_DONGLE_USB_MISSING,
         )
     cards = _apple_dongle_cards_from_state(state)
-    if len(cards) >= expected_count:
+    if cards:
         return CheckResult(
             "Apple dongle",
             "ok",
@@ -719,8 +701,8 @@ def check_apple_dongle_audio() -> CheckResult:
     return CheckResult(
         "Apple dongle",
         "warn",
-        f"USB present but only {len(cards)} Apple audio card(s) enumerated; "
-        "check analog loads on the 3.5mm jack(s).",
+        "USB present but no Apple audio card enumerated; "
+        "check the analog load on the 3.5mm jack.",
         reason=REASON_APPLE_DONGLE_CARDS_MISSING,
     )
 

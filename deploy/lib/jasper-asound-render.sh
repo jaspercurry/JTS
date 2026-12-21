@@ -31,9 +31,6 @@ jasper_asound_require_output_dac_card() {
 }
 
 jasper_asound_outputd_dac_parked() {
-    if [[ "${OUTPUT_DAC_ID:-}" == "dual_apple_usb_c_dac_4ch" ]]; then
-        return 0
-    fi
     if [[ "${OUTPUT_DAC_RECOGNIZED:-1}" != "1" ]]; then
         return 0
     fi

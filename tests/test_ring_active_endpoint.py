@@ -501,19 +501,18 @@ def test_the_accepted_device_rides_the_decision_so_the_marker_derives_from_it():
 
 
 @pytest.mark.parametrize(
-    "kind,recognized,endpoint,lane,marker",
+    "recognized,endpoint,lane,marker",
     [
-        pytest.param("single", True, RING_ACTIVE_PLAYBACK_DEVICE, "1", "1", id="single-active"),
-        pytest.param("single", True, None, "", "", id="single-passive"),
-        pytest.param("single", False, None, "", "", id="parked"),
-        pytest.param("composite", True, RING_ACTIVE_PLAYBACK_DEVICE, "1", "1", id="composite-active"),
-        pytest.param("single", True, "unknown", "1", "", id="single-unknown"),
-        pytest.param("single", True, "", "1", "", id="single-empty"),
-        pytest.param("single", True, RING_PLAYBACK_DEVICE, "1", "", id="single-stereo-ring"),
+        pytest.param(True, RING_ACTIVE_PLAYBACK_DEVICE, "1", "1", id="single-active"),
+        pytest.param(True, None, "", "", id="single-passive"),
+        pytest.param(False, None, "", "", id="parked"),
+        pytest.param(True, "unknown", "1", "", id="single-unknown"),
+        pytest.param(True, "", "1", "", id="single-empty"),
+        pytest.param(True, RING_PLAYBACK_DEVICE, "1", "", id="single-stereo-ring"),
     ],
 )
 def test_runtime_env_writes_both_lane_keys_from_the_accepted_endpoint(
-    tmp_path, monkeypatch, kind, recognized, endpoint, lane, marker,
+    tmp_path, monkeypatch, recognized, endpoint, lane, marker,
 ):
     target = tmp_path / "outputd.env"
     expected_path = DEFAULT_OUTPUTD_ACTIVE_RING_PATH if marker else DEFAULT_OUTPUTD_RING_PATH
@@ -525,12 +524,8 @@ def test_runtime_env_writes_both_lane_keys_from_the_accepted_endpoint(
     )
     monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(target))
     run = audio_hardware_reconcile.Pass(reason="test", print_env=False)
-    run.observed = audio_hardware_reconcile.ObservedOutput(kind=kind)
     run.output_dac_recognized = recognized
-    run.output_dac_id = (
-        "dual_apple_usb_c_dac_4ch" if kind == "composite" else "hifiberry_dac8x"
-    )
-    run.dual_apple_active_endpoint_device = endpoint or ""
+    run.output_dac_id = "hifiberry_dac8x"
     monkeypatch.setattr(
         run, "active_graph_status",
         lambda cap: (False, "active_graph_missing") if endpoint is None

@@ -64,10 +64,8 @@ from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
-    load_state as load_output_hardware_state,
     write_state as write_output_hardware_state,
 )
-from jasper.output.topology_observation import clock_domain_report
 from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import (
     ParametricBand,
@@ -456,7 +454,6 @@ def _household_fader(
     )
     client = _MinimalCamillaClient(db=percent_to_db(70))
     return client, _real_controller(client, tmp_path), hold
-
 
 
 _SOUND_MODULE = (
@@ -1932,127 +1929,6 @@ def _dual_apple_hardware() -> dict:
     }
 
 
-def _dual_apple_stereo_topology_raw(*, identity_verified: bool = True) -> dict:
-    """The commissioned dual-Apple stereo active pair, one cabinet per dongle."""
-
-    def group(group_id: str, kind: str, woofer: int, tweeter: int) -> dict:
-        woofer_channel: dict = {"role": "woofer", "physical_output_index": woofer}
-        tweeter_channel: dict = {
-            "role": "tweeter",
-            "physical_output_index": tweeter,
-            "startup_muted": True,
-            "protection_required": True,
-        }
-        if identity_verified:
-            woofer_channel["identity_verified"] = True
-            tweeter_channel["identity_verified"] = True
-        return {
-            "id": group_id,
-            "label": f"{group_id.title()} speaker",
-            "kind": kind,
-            "mode": "active_2_way",
-            "channels": [woofer_channel, tweeter_channel],
-        }
-
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "dual_apple_pair",
-        "name": "Dual Apple stereo active pair",
-        "status": "draft",
-        "hardware": _dual_apple_hardware(),
-        "speaker_groups": [
-            group("left", "left", 0, 1),
-            group("right", "right", 2, 3),
-        ],
-        "routing": {
-            "main_left_group_id": "left",
-            "main_right_group_id": "right",
-        },
-    }
-
-
-def _clock_report() -> dict:
-    return clock_domain_report(load_output_topology(), load_output_hardware_state())
-
-
-def test_sound_output_topology_payload_uses_observed_dual_apple_hardware_state():
-    _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
-
-    envelope = sound_setup._output_topology_payload()
-    payload = envelope["output_topology"]
-
-    assert payload["hardware"]["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_ID
-    assert payload["hardware"]["device_label"] == "Dual Apple USB-C DAC 4-channel pair"
-    assert payload["hardware"]["physical_output_count"] == 4
-    assert payload["hardware"]["child_devices"][0]["serial"] == LEFT_APPLE_SERIAL
-    assert _clock_report()["status"] == "dual_apple_composite_clock"
-    assert _clock_report()["composite_clock_supported"] is True
-    assert payload["safety"]["sound_tests_allowed"] is False
-
-
-@pytest.mark.parametrize(
-    ("observed", "observed_profile_id", "observed_output_count", "issue"),
-    [
-        pytest.param(
-            (LEFT_APPLE_SERIAL,),
-            APPLE_USB_C_DONGLE_ID,
-            2,
-            "dual_apple_observed_profile_mismatch",
-            id="one_unit_attached",
-        ),
-        pytest.param(
-            ("WRONGLEFTSERIAL", "WRONGRIGHTSERIAL"),
-            DUAL_APPLE_USB_C_DAC_4CH_ID,
-            4,
-            "dual_apple_observed_serial_mismatch",
-            id="wrong_pair_attached",
-        ),
-    ],
-)
-def test_a_saved_dual_apple_pair_blocks_its_clock_on_the_hardware_it_observes(
-    observed, observed_profile_id, observed_output_count, issue,
-):
-    """The saved 4-channel shape survives; the composite clock does not."""
-    _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
-    sound_active_speaker._save_output_topology_payload(_dual_apple_stereo_topology_raw())
-    _observe_apple_cards(*observed)
-
-    envelope = sound_setup._output_topology_payload()
-    payload = envelope["output_topology"]
-    clock = _clock_report()
-
-    assert payload["hardware"]["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_ID
-    assert payload["hardware"]["physical_output_count"] == 4
-    assert envelope["output_hardware"]["status"] == "ready"
-    assert envelope["output_hardware"]["profile_id"] == observed_profile_id
-    assert envelope["output_hardware"]["physical_output_count"] == (
-        observed_output_count
-    )
-    assert clock["status"] == "dual_apple_composite_clock_blocked"
-    assert issue in {entry["code"] for entry in clock["issues"]}
-    assert clock["composite_clock_supported"] is False
-    assert clock["coherent_physical_output_count"] == 0
-
-
-def test_sound_output_topology_save_accepts_measured_dual_apple_hardware():
-    _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
-
-    sound_active_speaker._save_output_topology_payload(
-        _dual_apple_stereo_topology_raw(identity_verified=False)
-    )
-    payload = sound_setup._output_topology_payload()
-
-    topology = payload["output_topology"]
-
-    assert topology["status"] == "valid"
-    assert topology["hardware"]["physical_output_count"] == 4
-    assert _clock_report()["status"] == "dual_apple_composite_clock"
-    assert _clock_report()["composite_clock_supported"] is True
-    assert _clock_report()["multi_device_aggregate_supported"] is False
-    assert topology["safety"]["sound_tests_allowed"] is False
-
-
 def test_sound_output_topology_save_accepts_a_cross_child_speaker_group(tmp_path: Path):
     """The save door persists a layout its own evaluation warns about."""
 
@@ -2115,7 +1991,6 @@ def test_sound_output_topology_save_validates_and_persists_complete_contract(tmp
     assert saved["speaker_groups"][0]["channels"][0]["human_output_label"] == (
         "DAC output 1"
     )
-    assert _clock_report()["status"] == "single_device_clock"
 
 
 def test_sound_output_topology_get_route_serves_the_draft(tmp_path: Path):

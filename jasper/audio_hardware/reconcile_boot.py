@@ -90,8 +90,8 @@ def sync_i2s_hat_reboot_marker(run: Pass) -> None:
     """State, not edge: an install-time pass can write the detected HAT's
     boot line before this service ever runs, so "changed this pass" is
     false while the kernel still runs the old overlay. Any registered I2S
-    profile, not just InnoMaker: a HAT can be the composite's child device
-    rather than the top-level profile_id."""
+    profile, not just InnoMaker: a HAT can be a child device of a
+    several-DAC record rather than the top-level profile_id."""
     desired = run.i2s_hat_desired_profile
     if run.i2s_hat_boot_changed is None or not run.observed.valid:
         return

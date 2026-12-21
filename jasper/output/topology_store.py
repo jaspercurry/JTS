@@ -18,7 +18,6 @@ from typing import Any
 
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_ID,
     label_for as _dac_label_for,
 )
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_text
@@ -43,35 +42,18 @@ OUTPUT_TOPOLOGY_LOCK_TIMEOUT_SEC = 15.0
 def topology_hardware_from_state(state: OutputHardwareState) -> dict[str, Any]:
     """Convert observed state into an ``OutputHardware`` JSON mapping."""
 
-    outputs = []
-    if state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_ID:
-        labels = (
-            ("Apple DAC A left", "A-L"),
-            ("Apple DAC A right", "A-R"),
-            ("Apple DAC B left", "B-L"),
-            ("Apple DAC B right", "B-R"),
-        )
-    else:
-        labels = tuple(  # type: ignore[assignment]
-            (f"DAC output {index + 1}", str(index + 1))
-            for index in range(state.physical_output_count)
-        )
-    for index in range(state.physical_output_count):
-        human_label, terminal_label = labels[index]
-        outputs.append({
+    outputs = [
+        {
             "index": index,
-            "human_label": human_label,
-            "terminal_label": terminal_label,
-        })
+            "human_label": f"DAC output {index + 1}",
+            "terminal_label": str(index + 1),
+        }
+        for index in range(state.physical_output_count)
+    ]
 
     child_devices = []
     for idx, child in enumerate(state.child_devices):
-        physical = (
-            [idx * 2, idx * 2 + 1]
-            if state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_ID
-            and idx < 2
-            else list(range(state.physical_output_count))
-        )
+        physical = list(range(state.physical_output_count))
         child_devices.append({
             "child_id": f"apple_dac_{idx + 1}"
             if child.device_id == APPLE_USB_C_DONGLE_ID

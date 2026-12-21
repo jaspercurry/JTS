@@ -21,21 +21,18 @@ from jasper.cli.doctor._evidence import evidence
 from jasper.voice.mic_presence import MIC_ABSENT_NO_LOCAL_OR_ACCESSORY, MicPresence
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_ID,
 )
 from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
-    write_state as write_output_hardware_state,
 )
 
 
 from ._sounddevice_stub import stub_sounddevice
-from .active_speaker_fixtures import mono_output_topology
+from .active_speaker_fixtures import _active_topology, mono_output_topology
 from .doctor_test_support import _fresh_cfg, record_active_dac
 from jasper.output.topology_observation import declared_hardware_mismatch
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.output.topology_store import save_output_topology
 
 
@@ -153,117 +150,12 @@ def test_apple_dongle_check_ok_for_a_partial_record_naming_its_card(monkeypatch)
     assert result.reason == ""
 
 
-def test_dual_apple_dongle_check_requires_two_audio_cards(monkeypatch):
-    state = OutputHardwareState(
-        profile_id=DUAL_APPLE_USB_C_DAC_4CH_ID,
-        profile_label="Dual Apple USB-C DAC 4-channel pair",
-        status="partial",
-        physical_output_count=4,
-        apple_dac_count=1,
-        child_devices=(
-            OutputCardFact(
-                card_id="A",
-                device_id=APPLE_USB_C_DONGLE_ID,
-            ),
-        ),
-    )
-
-    def fake_run(cmd, *args, **kwargs):
-        if cmd == ["lsusb"]:
-            return SimpleNamespace(
-                returncode=0,
-                stdout=(
-                    "Bus 001 Device 002: ID 05ac:110a Apple USB-C\n"
-                    "Bus 001 Device 003: ID 05ac:110a Apple USB-C\n"
-                ),
-                stderr="",
-            )
-        raise AssertionError(cmd)
-
-    evidence.seed("output_hardware_state", state)
-    monkeypatch.setattr(audio, "run", fake_run)
-
-    result = audio.check_apple_dongle_audio()
-
-    assert result.status == "warn"
-    assert result.reason == audio.REASON_APPLE_DONGLE_CARDS_MISSING
-
-
-def _dual_apple_topology():
-    return OutputTopology.from_mapping(
-        {
-            "artifact_schema_version": 1,
-            "kind": OUTPUT_TOPOLOGY_KIND,
-            "topology_id": "dual_apple_pair",
-            "name": "Dual Apple active pair",
-            "status": "draft",
-            "hardware": {
-                "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
-                "device_label": "Dual Apple USB-C DAC 4-channel pair",
-                "physical_output_count": 4,
-                "child_devices": [
-                    {
-                        "child_id": "left_dac",
-                        "device_id": APPLE_USB_C_DONGLE_ID,
-                        "device_label": "Apple USB-C audio adapter",
-                        "serial": "DWH00000000000001",
-                        "physical_output_indexes": [0, 1],
-                    },
-                    {
-                        "child_id": "right_dac",
-                        "device_id": APPLE_USB_C_DONGLE_ID,
-                        "device_label": "Apple USB-C audio adapter",
-                        "serial": "DWH00000000000002",
-                        "physical_output_indexes": [2, 3],
-                    },
-                ],
-            },
-            "speaker_groups": [
-                {
-                    "id": "left",
-                    "label": "Left speaker",
-                    "kind": "left",
-                    "mode": "active_2_way",
-                    "channels": [
-                        {"role": "woofer", "physical_output_index": 0},
-                        {
-                            "role": "tweeter",
-                            "physical_output_index": 1,
-                            "startup_muted": True,
-                            "protection_required": True,
-                        },
-                    ],
-                },
-                {
-                    "id": "right",
-                    "label": "Right speaker",
-                    "kind": "right",
-                    "mode": "active_2_way",
-                    "channels": [
-                        {"role": "woofer", "physical_output_index": 2},
-                        {
-                            "role": "tweeter",
-                            "physical_output_index": 3,
-                            "startup_muted": True,
-                            "protection_required": True,
-                        },
-                    ],
-                },
-            ],
-            "routing": {
-                "main_left_group_id": "left",
-                "main_right_group_id": "right",
-            },
-        }
-    )
-
-
 def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
     monkeypatch,
     tmp_path,
 ):
     topology_path = tmp_path / "output_topology.json"
-    save_output_topology(_dual_apple_topology(), path=topology_path)
+    save_output_topology(_active_topology("stereo", "active_2_way"), path=topology_path)
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
 
     state = OutputHardwareState(
@@ -292,52 +184,6 @@ def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
     assert output.reason == ""
     assert active.status == "fail"
     assert active.reason == audio.REASON_OUTPUT_HARDWARE_MISMATCH
-
-
-def test_active_speaker_hardware_match_checks_dual_apple_child_serials(
-    monkeypatch,
-    tmp_path,
-):
-    """The saved pair is attached, but the observed serials are not the banked
-    ones — a clock-domain blocker, distinct from a device_id mismatch."""
-
-    topology_path = tmp_path / "output_topology.json"
-    hardware_path = tmp_path / "output_hardware.json"
-    save_output_topology(_dual_apple_topology(), path=topology_path)
-    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
-    monkeypatch.setenv("JASPER_OUTPUT_HARDWARE_STATE_PATH", str(hardware_path))
-    write_output_hardware_state(
-        classify_output_cards(
-            [
-                OutputCardFact(
-                    card_id="A",
-                    device_id=APPLE_USB_C_DONGLE_ID,
-                    serial="WRONGLEFTSERIAL",
-                    usb_path="usb1/1-2",
-                    busnum="1",
-                    controller="xhci-hcd.0",
-                    endpoint_sync="SYNC",
-                ),
-                OutputCardFact(
-                    card_id="A_1",
-                    device_id=APPLE_USB_C_DONGLE_ID,
-                    serial="WRONGRIGHTSERIAL",
-                    usb_path="usb1/1-1",
-                    busnum="1",
-                    controller="xhci-hcd.0",
-                    endpoint_sync="SYNC",
-                ),
-            ]
-        ),
-        path=hardware_path,
-    )
-
-    output = audio.check_output_hardware_state()
-    active = audio.check_active_speaker_output_hardware_match()
-
-    assert output.status == "ok"
-    assert active.status == "fail"
-    assert active.reason == audio.REASON_OUTPUT_HARDWARE_CLOCK_BLOCKED
 
 
 @pytest.mark.parametrize(
@@ -372,7 +218,7 @@ def test_a_dac8x_overlay_switch_keeps_the_saved_topology(
     [("innomaker_hifi_amp_pro", 8), ("hifiberry_dac8x", 2)],
     ids=["device_only", "count_only"],
 )
-def test_hardware_that_differs_in_one_field_is_a_mismatch_not_a_clock_block(
+def test_hardware_that_differs_in_one_field_is_a_mismatch(
     monkeypatch, tmp_path, observed_id, observed_count
 ):
     topology_path = tmp_path / "output_topology.json"

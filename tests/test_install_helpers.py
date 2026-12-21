@@ -1760,20 +1760,6 @@ def test_install_asound_renderer_renders_direct_outputd_dac(tmp_path: Path):
     _assert_no_empty_alsa_card(rendered)
 
 
-def test_install_asound_renderer_dual_apple_parks_outputd_dac(tmp_path: Path):
-    rendered, stderr = _render_install_asound_template(
-        tmp_path,
-        output_dac_id="dual_apple_usb_c_dac_4ch",
-        output_dac_card="",
-    )
-
-    assert stderr == ""
-    assert "type null" in rendered
-    assert "type route" not in rendered
-    assert "ctl.outputd_dac" not in rendered
-    _assert_no_empty_alsa_card(rendered)
-
-
 def test_install_asound_renderer_unknown_output_parks_outputd_dac(tmp_path: Path):
     rendered, stderr = _render_install_asound_template(
         tmp_path,

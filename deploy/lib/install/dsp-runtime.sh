@@ -51,12 +51,7 @@ while time.monotonic() < deadline:
         data = json.loads(body.decode("utf-8", errors="replace"))
         if data.get("backend") != "alsa":
             raise RuntimeError(f"backend={data.get('backend')!r}, expected 'alsa'")
-        sink_mode = data.get("sink_mode") or "single_alsa"
-        expected_dac = (
-            "dual_apple_usb_c_dac_4ch"
-            if sink_mode == "dual_apple"
-            else "outputd_dac"
-        )
+        expected_dac = "outputd_dac"
         if data.get("dac", {}).get("pcm") != expected_dac:
             raise RuntimeError(
                 f"dac.pcm={data.get('dac', {}).get('pcm')!r}, expected {expected_dac!r}"
