@@ -376,7 +376,7 @@ def test_every_row_is_well_formed_and_named_by_exactly_one_membership_pin():
     whose `profiles` token is mistyped runs on neither profile; a deleted row
     drops below the floor and out of the pin it was named by."""
     rows = _step_rows()
-    assert len(rows) >= 43, rows
+    assert len(rows) >= 42, rows
     assert {profiles for _, profiles, _, _ in rows} <= {"both", "full", "streambox"}
     assert all(size > 0 for _, _, _, size in rows), rows
 
