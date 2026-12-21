@@ -362,14 +362,12 @@ def test_render_leaves_the_shipped_conf_byte_identical_for_every_ring_topology()
     import tempfile
 
     from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, _topology
-    from tests.active_speaker_fixtures import _dual_apple_stereo
 
     topologies = {
         "none": None,
         "unconfigured": _topology([]),
         "full_range_stereo": _full_range_stereo(),
         "full_range_mono": _full_range_mono(),
-        "composite": _dual_apple_stereo(),
     }
     for label, topology in topologies.items():
         tmp = Path(tempfile.mkdtemp()) / "60-jts-ring.conf"

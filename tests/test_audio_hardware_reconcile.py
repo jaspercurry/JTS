@@ -2042,7 +2042,7 @@ def test_reconcile_active_graph_does_not_render_route_aliases(tmp_path: Path):
     assert (complete["outputd_active_mode"], complete["outputd_active_channels"]) == ("1", "2")
 
 
-# --- the dual-Apple composite -------------------------------------------------
+# --- two Apple dongles -------------------------------------------------------
 
 
 def _assert_publications_agree(tmp_path: Path) -> None:

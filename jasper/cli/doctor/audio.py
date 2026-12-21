@@ -593,8 +593,8 @@ def check_dac_usb_sync_mode() -> CheckResult:
             reason=REASON_OUTPUT_HARDWARE_STATE_UNAVAILABLE,
         )
 
-    # Sync tags across the DAC's playback child cards (one for a single DAC,
-    # two for the dual-Apple pair). I2S DACs report "" (no USB tag).
+    # Sync tags across the DAC's playback child cards. I2S DACs report ""
+    # (no USB tag).
     syncs = [
         (child.card_id, (child.endpoint_sync or "").upper())
         for child in state.child_devices

@@ -4,15 +4,6 @@
 
 """Shared topology declarations and observed hardware inputs."""
 
-from jasper.output.dac import (
-    APPLE_USB_C_DONGLE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_ID,
-)
-from jasper.output.classify import (
-    OutputCardFact,
-    OutputHardwareState,
-    classify_output_cards,
-)
 from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
@@ -116,60 +107,3 @@ def _fingerprint_topology() -> OutputTopology:
     )
 
 
-def _dual_apple_hardware() -> dict:
-    hardware = {
-        "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
-        "device_label": "Dual Apple USB-C DAC 4-channel pair",
-        "physical_output_count": 4,
-        "child_devices": [
-            {
-                "child_id": "left_dac",
-                "device_id": APPLE_USB_C_DONGLE_ID,
-                "device_label": "Apple USB-C audio adapter",
-                "serial": "DWH00000000000001",
-                "card_id": "A",
-                "usb_path": "usb1/1-2",
-                "controller": "xhci-hcd.0",
-                "physical_output_indexes": [0, 1],
-            },
-            {
-                "child_id": "right_dac",
-                "device_id": APPLE_USB_C_DONGLE_ID,
-                "device_label": "Apple USB-C audio adapter",
-                "serial": "DWH00000000000002",
-                "card_id": "A_1",
-                "usb_path": "usb1/1-1",
-                "controller": "xhci-hcd.0",
-                "physical_output_indexes": [2, 3],
-            },
-        ],
-    }
-    return hardware
-
-
-def _dual_apple_observation(
-    *,
-    same_bus: bool = True,
-) -> OutputHardwareState:
-    """Classify the two attached Apple dongles the saved fixture pins."""
-
-    return classify_output_cards([
-        OutputCardFact(
-            card_id="A",
-            device_id=APPLE_USB_C_DONGLE_ID,
-            serial="DWH00000000000001",
-            usb_path="usb1/1-2",
-            busnum="1",
-            controller="xhci-hcd.0",
-            endpoint_sync="SYNC",
-        ),
-        OutputCardFact(
-            card_id="A_1",
-            device_id=APPLE_USB_C_DONGLE_ID,
-            serial="DWH00000000000002",
-            usb_path="usb1/1-1" if same_bus else "usb3/3-1",
-            busnum="1" if same_bus else "3",
-            controller="xhci-hcd.0" if same_bus else "xhci-hcd.1",
-            endpoint_sync="SYNC",
-        ),
-    ])

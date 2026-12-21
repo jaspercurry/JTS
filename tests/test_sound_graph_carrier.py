@@ -71,10 +71,10 @@ def classify_camilla_graph(*args, **kwargs):
 def _real_active_applied_baseline(tmp_path):
     from tests.test_active_speaker_baseline_profile import (
         _draft,
-        _dual_apple_topology,
+        _dac8x_topology,
     )
 
-    topology = _dual_apple_topology()
+    topology = _dac8x_topology()
     draft = _draft(topology)
     applied = declared_profile_fixture(
         topology,

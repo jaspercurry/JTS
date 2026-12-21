@@ -1118,8 +1118,7 @@ def check_ring_transport_park() -> CheckResult:
             )
         if state.get("endpoint_armed_without_active_modes"):
             # ADR-0189: the marker is armed on a layout that declares no active
-            # mode. Composite sinks are excluded in the classifier, so reaching
-            # here means reconfiguration lag or a genuine mismatch.
+            # mode: reconfiguration lag or a genuine mismatch.
             return CheckResult(
                 label,
                 "ok",

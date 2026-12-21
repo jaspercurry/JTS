@@ -226,10 +226,10 @@ class _FakeAirPlay:
 def _output_hardware(
     *,
     status: str = "ready",
-    profile_id: str = "dual_apple_usb_c_dac_4ch",
-    profile_label: str = "Dual Apple USB-C DAC 4-channel pair",
-    physical_output_count: int = 4,
-    apple_dac_count: int = 2,
+    profile_id: str = "hifiberry_dac8x",
+    profile_label: str = "HiFiBerry DAC8x",
+    physical_output_count: int = 8,
+    apple_dac_count: int = 0,
     issues: tuple[dict, ...] = (),
 ) -> OutputHardwareState:
     return OutputHardwareState(

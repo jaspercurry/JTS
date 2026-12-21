@@ -165,40 +165,6 @@ def _apple_dongle_passive_stereo():
     return OutputTopology.from_mapping(raw)
 
 
-def _dual_apple_stereo():
-    """A composite sink: TWO child devices, so >1 clock domain — no ring at all."""
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench",
-        "name": "Bench speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": "dual_apple_usb_c_dac_4ch",
-            "device_label": "Dual Apple",
-            "physical_output_count": 4,
-            "card_id": "A",
-            "child_devices": [
-                {
-                    "child_id": "a",
-                    "device_id": "apple_usb_c_dongle",
-                    "device_label": "Apple A",
-                    "physical_output_indexes": [0, 1],
-                },
-                {
-                    "child_id": "b",
-                    "device_id": "apple_usb_c_dongle",
-                    "device_label": "Apple B",
-                    "physical_output_indexes": [2, 3],
-                },
-            ],
-        },
-        "speaker_groups": [],
-        "routing": {},
-    })
-
-
 def _ring_file(path, *, channels=2, sample_format=None, period=128, n_slots=2):
     """Write a VALID ring header at a chosen geometry (the attach-compared axes)."""
     import struct
@@ -420,11 +386,10 @@ def test_an_unconfigured_shipped_default_has_no_ring_b_or_active_ring():
 @pytest.mark.parametrize(
     "name,factory",
     [
-        ("dual-apple composite", _dual_apple_stereo),
         ("subwoofer (single output, below the ring floor)", _subwoofer_topology),
     ],
 )
-def test_neither_ring_exists_for_composite_or_sub_only_topologies(name, factory):
+def test_neither_ring_exists_for_sub_only_topologies(name, factory):
     topo = factory()
     assert ring_channels_for_topology(topo) is None, name
     assert active_ring_channels_for_topology(topo) is None, name
@@ -815,7 +780,6 @@ def test_arm_two_admits_only_the_terminally_muted_anchor(
 ):
     """Arm 2, both polarities — and why it cannot be ``ring_endpoint_anchor_converged``."""
     from jasper.route import ring_readiness
-    from tests.test_composite_ring_arm_enabling import _composite_active_2way
     from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
 
     monkeypatch.setattr(
@@ -835,7 +799,7 @@ def test_arm_two_admits_only_the_terminally_muted_anchor(
     )
     monkeypatch.setattr(
         "jasper.output.topology_store.load_output_topology_strict",
-        _composite_active_2way,
+        lambda *a, **k: _active_topology("stereo", "active_2_way"),
     )
 
     ok, detail = ring_readiness.ring_roleful_unattended_ready()
@@ -874,7 +838,6 @@ def test_the_roleful_gate_does_not_ask_the_divergence_question(monkeypatch, tmp_
     """SCOPE PIN: ``applied_profile_displacement`` is phase 0c's, not this gate's."""
     import jasper.active_speaker.baseline_profile as bp
     from jasper.route import ring_readiness
-    from tests.test_composite_ring_arm_enabling import _composite_active_2way
     from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
 
     calls: list[str] = []
@@ -912,7 +875,8 @@ def test_the_roleful_gate_does_not_ask_the_divergence_question(monkeypatch, tmp_
         ),
     )
     monkeypatch.setattr(
-        "jasper.output.topology_store.load_output_topology_strict", _composite_active_2way
+        "jasper.output.topology_store.load_output_topology_strict",
+        lambda *a, **k: _active_topology("stereo", "active_2_way"),
     )
     outcomes.append(ring_readiness.ring_roleful_unattended_ready()[0])
 

@@ -16,7 +16,7 @@ from jasper.active_speaker.output_contract import (
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 
 from tests.active_speaker_fixtures import (
-    _dual_apple_stereo, _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology,
+    _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology,
     _topology,
 )
 
@@ -56,7 +56,6 @@ def test_stereo_ring_eligibility_implies_flat_dac_permission():
         _full_range_stereo(),
         _full_range_mono(),
         _subwoofer_topology(),
-        _dual_apple_stereo(),
     ] + [
         _active_topology(layout, mode)
         for layout in ("mono", "stereo")
@@ -83,7 +82,6 @@ def _eligibility_table():
         ("full_range_stereo", _full_range_stereo(), RING_STEREO_PROGRAM_CHANNELS),
         ("full_range_mono", _full_range_mono(), RING_STEREO_PROGRAM_CHANNELS),
         ("subwoofer", _subwoofer_topology(), None),
-        ("composite_dual_apple", _dual_apple_stereo(), None),
         ("active_2_way_stereo", _active_topology("stereo", "active_2_way"), None),
         ("active_3_way_mono", _active_topology("mono", "active_3_way"), None),
     ]
@@ -202,10 +200,6 @@ def test_empty_topology_is_ineligible_regardless_of_child_count():
     single = _apple_dongle_shipped_default()
     assert len(single.hardware.child_devices) == 1
     assert ring_channels_for_topology(single) is None
-
-    dual = _dual_apple_stereo()
-    assert len(dual.hardware.child_devices) == 2
-    assert ring_channels_for_topology(dual) is None
 
 
 def test_shipped_default_output_state_does_not_authorize_ring():

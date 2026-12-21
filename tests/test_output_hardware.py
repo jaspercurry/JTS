@@ -182,11 +182,9 @@ def test_classify_registered_single_dac_uses_profile_contract(monkeypatch) -> No
     future = dac.DacProfile(
         id="future_balanced_dac",
         label="Future Balanced DAC",
-        kind="single",
         physical_output_count=6,
         coherent_clock_domain=True,
         clock_domain_label="Single future DAC device clock",
-        clock_domain_contract="single_device",
         supported_card_matches=("future balanced",),
     )
     base_lookup = output_hardware._dac_profile_by_id

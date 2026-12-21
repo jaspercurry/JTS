@@ -262,7 +262,6 @@ def test_resolve_ring_wire_is_the_same_wide_wire_on_every_topology():
     from tests.active_speaker_fixtures import (
         _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology, _topology,
     )
-    from tests.active_speaker_fixtures import _dual_apple_stereo
 
     for label, topology in (
         ("none", None),
@@ -270,7 +269,6 @@ def test_resolve_ring_wire_is_the_same_wide_wire_on_every_topology():
         ("full_range_stereo", _full_range_stereo()),
         ("full_range_mono", _full_range_mono()),
         ("subwoofer", _subwoofer_topology()),
-        ("composite", _dual_apple_stereo()),
         ("active_2_way", _active_topology("stereo", "active_2_way")),
     ):
         wire = resolve_ring_wire(topology)

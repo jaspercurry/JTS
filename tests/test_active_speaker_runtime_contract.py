@@ -90,7 +90,7 @@ from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import (
     empty_protection, driver_domain_graph, mono_output_topology, passive_stereo_output_topology,
     _topology, _full_range_stereo, _full_range_mono,
-    _active_topology, _subwoofer_topology, _dual_apple_stereo,
+    _active_topology, _subwoofer_topology,
 )
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.output.topology_store import (
@@ -1773,47 +1773,6 @@ def test_a_hard_mute_never_makes_a_flat_graph_legal_for_a_roleful_topology() -> 
         }
 
 
-def _dual_apple_mono_topology(output_index: int) -> OutputTopology:
-    """Composite (dual-Apple) MONO, claiming an output INSIDE the graph width."""
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "dual-mono",
-        "name": "Dual Apple mono",
-        "status": "draft",
-        "hardware": {
-            "device_id": "dual_apple_usb_c_dac_4ch",
-            "device_label": "Dual Apple",
-            "physical_output_count": 4,
-            "child_devices": [
-                {"child_id": "a", "device_id": "apple_usb_c_dongle",
-                 "device_label": "Apple A", "physical_output_indexes": [0, 1]},
-                {"child_id": "b", "device_id": "apple_usb_c_dongle",
-                 "device_label": "Apple B", "physical_output_indexes": [2, 3]},
-            ],
-        },
-        "speaker_groups": [{
-            "id": "main", "label": "Main speaker", "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [
-                {"role": "full_range", "physical_output_index": output_index}
-            ],
-        }],
-        "routing": {"mono_group_id": "main"},
-    })
-
-
-def test_composite_stereo_is_judged_by_channel_COUNT_not_index() -> None:
-    """A working dual-Apple box sits on outputs 0 and 2 because outputd fans the
-    stereo program across the child DACs."""
-    topology = _dual_apple_stereo()
-
-    graph = classify_camilla_graph(topology=topology, text=_flat_yaml())
-
-    assert graph.allowed is True
-    assert graph.details["hard_muted_outputs"] == []
-
-
 def test_flat_graph_muted_outputs_declines_where_index_mapping_is_unproven() -> None:
     """The renderer's muted set is index-wise, so it is withheld wherever
     Camilla channel i is not physical output i, or the claim sits outside the
@@ -1832,21 +1791,6 @@ def test_flat_graph_muted_outputs_declines_where_index_mapping_is_unproven() -> 
     ) == frozenset()
     # A claim outside the width proves the graph is not addressing by index.
     assert flat_graph_muted_outputs(_full_range_mono_on(4), width=2) == frozenset()
-    # A composite sink lets outputd choose the mapping — never mute by index.
-    assert flat_graph_muted_outputs(
-        _dual_apple_stereo(), width=2
-    ) == frozenset()
-    # ...and this is the pair that actually PROVES the composite rule. The
-    # stereo composite above claims {0, 2}, which is out-of-width, so the
-    # claims-inside-width rule already forces the withhold and deleting the
-    # composite check would not change the answer. A composite MONO claiming an
-    # output INSIDE the width isolates it: without the composite check the
-    # renderer would mute the other channel, whose physical output outputd — not
-    # the index — decides.
-    for claimed in (0, 1):
-        assert flat_graph_muted_outputs(
-            _dual_apple_mono_topology(claimed), width=2
-        ) == frozenset(), claimed
 
 
 def test_mono_active_2way_rejects_flat_and_allows_guarded_graphs() -> None:
