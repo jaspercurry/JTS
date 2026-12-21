@@ -25,7 +25,6 @@ pub const CHIP_REF_BUFFER_FRAMES: u32 = 256;
 const _: () = assert!(SAMPLE_RATE % CHIP_REF_SAMPLE_RATE == 0);
 // PANIC-AUDITED: compile-time; two-period ALSA jitter margin.
 const _: () = assert!(CHIP_REF_BUFFER_FRAMES >= 2 * CHIP_REF_PERIOD_FRAMES);
-pub const DEFAULT_DUAL_MAX_DELAY_DELTA_FRAMES: i64 = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendMode {
@@ -100,30 +99,6 @@ pub const DAC_CONTENT_RING_SLOTS: u32 = 16;
 pub const ASSISTANT_REFERENCE_PATH: &str =
     "/var/lib/jasper/outputd_assistant_volume_reference.json";
 
-/// Final-output transport SHAPE — clock-domain shape, not DAC id. The
-/// transport dispatches on this; channel width + map ride as data, so a new
-/// DAC of an established shape adds no variant here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SinkMode {
-    /// One coherent ALSA device at any width (single Apple 2ch, DAC8x 8ch, …).
-    SingleAlsa,
-    /// Two clock-independent child DACs driven as one composite (dual Apple).
-    Composite,
-}
-
-impl SinkMode {
-    /// The `/state` wire value, read by the doctor, `/state` consumers and the
-    /// snapshot contracts. The composite shape's wire string stays
-    /// `dual_apple`; migrating it to a width-agnostic `composite` block is a
-    /// separate change.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::SingleAlsa => "single_alsa",
-            Self::Composite => "dual_apple",
-        }
-    }
-}
-
 impl ContentBridgeMode {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -136,7 +111,6 @@ impl ContentBridgeMode {
 #[derive(Debug, Clone)]
 pub struct Config {
     pub backend: BackendMode,
-    pub sink_mode: SinkMode,
     pub content_channels: u16,
     /// The DECLARED wire format of the post-DSP CONTENT hop — the SHM ring
     /// between CamillaDSP and outputd. [`crate::shm_ring_source::ShmRingSource`]
@@ -168,16 +142,9 @@ pub struct Config {
     ///
     /// Declared by the DAC registry (`DacProfile.final_edge_format`) and
     /// emitted by `jasper-audio-hardware-reconcile` as
-    /// `JASPER_OUTPUTD_DAC_FORMAT`, from the profile of whichever sink is armed
-    /// — so on a composite box this is the COMPOSITE profile's declaration, and
-    /// BOTH of its children request it. One value for the pair on purpose:
-    /// per-child divergence is not modelled, because the one registered
-    /// composite profile pairs two of the same dongle. The fake backend opens no
-    /// edge at all and converts nothing.
+    /// `JASPER_OUTPUTD_DAC_FORMAT`. The fake backend opens no edge at all and
+    /// converts nothing.
     pub declared_dac_format: SampleFormat,
-    pub dual_dac_a_pcm: Option<String>,
-    pub dual_dac_b_pcm: Option<String>,
-    pub dual_max_delay_delta_frames: i64,
     pub sample_rate: u32,
     pub period_frames: u32,
     pub dac_buffer_frames: u32,
@@ -227,7 +194,7 @@ pub struct Config {
     /// those features would WRONGLY arm on it — mixing / channel-picking
     /// post-crossover sends full-range audio to the tweeter (unsafe).
     ///
-    /// Wider active sinks (composite, >2ch) are already excluded from the
+    /// Wider active sinks (>2ch) are already excluded from the
     /// stereo-only features by their channel width. The reconciler sets the
     /// marker there anyway because it is also half of the `ring_active_ok`
     /// pair, which is what lets `from_env` admit the ACTIVE ring. Default false
@@ -245,7 +212,7 @@ impl Config {
     pub fn from_env() -> Result<Self> {
         let backend = parse_backend()?;
         let sample_rate = SAMPLE_RATE;
-        let sink_mode = parse_sink_mode()?;
+        parse_sink()?;
         // Every content source is a ring and the ring's slot IS one DAC period,
         // so outputd never holds a partial slot (ADR-0490). The fake backend
         // attaches no ring and opens no DAC: its cadence only sets its wakeups.
@@ -266,22 +233,15 @@ impl Config {
             "RING_SLOT_FRAMES",
         )?;
 
-        let default_dac_pcm = match sink_mode {
-            SinkMode::SingleAlsa => "outputd_dac",
-            SinkMode::Composite => "dual_apple_usb_c_dac_4ch",
-        };
-        let content_channels = parse_content_channels(sink_mode)?;
+        let content_channels = parse_content_channels()?;
         let declared_dac_format = parse_dac_format()?;
         let content_format = parse_content_format()?;
-        let (dual_dac_a_pcm, dual_dac_b_pcm, dual_max_delay_delta_frames) =
-            parse_composite_dac(sink_mode)?;
         let (dac_content_trim_db, dac_content_channel) =
-            parse_dac_content(&dac_content_ring, &declared_content_bridge, sink_mode)?;
+            parse_dac_content(&dac_content_ring, &declared_content_bridge)?;
         let tts_socket_path = env_optional("JASPER_OUTPUTD_TTS_SOCKET");
         let tts_program_duck_db = jasper_tts_protocol::program_duck_db_from_env()?;
-        let (active_lane, ring_active_endpoint, ring_active_ok) = parse_active_lane(sink_mode)?;
+        let (active_lane, ring_active_endpoint, ring_active_ok) = parse_active_lane()?;
         validate_stereo_lanes(
-            sink_mode,
             content_channels,
             active_lane,
             content_bridge_mode,
@@ -294,18 +254,13 @@ impl Config {
             ring_active_ok,
             ring_active_endpoint,
             active_lane,
-            sink_mode,
         )?;
         Ok(Self {
             backend,
-            sink_mode,
             content_channels,
             content_format,
-            dac_pcm: env_str("JASPER_OUTPUTD_DAC_PCM", default_dac_pcm),
+            dac_pcm: env_str("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
             declared_dac_format,
-            dual_dac_a_pcm,
-            dual_dac_b_pcm,
-            dual_max_delay_delta_frames,
             sample_rate,
             period_frames,
             dac_buffer_frames,
@@ -346,22 +301,18 @@ fn parse_backend() -> Result<BackendMode> {
     Ok(backend)
 }
 
-fn parse_sink_mode() -> Result<SinkMode> {
-    let sink_mode = match env_str("JASPER_OUTPUTD_SINK", "single_alsa")
+/// `single_alsa` (one coherent ALSA device at any width) is the only sink.
+fn parse_sink() -> Result<()> {
+    match env_str("JASPER_OUTPUTD_SINK", "single_alsa")
         .trim()
         .to_ascii_lowercase()
         .as_str()
     {
-        "single" | "single_alsa" | "alsa" => SinkMode::SingleAlsa,
-        "composite" => SinkMode::Composite,
+        "single_alsa" => Ok(()),
         other => {
-            anyhow::bail!(
-                "JASPER_OUTPUTD_SINK must be one of single_alsa, composite; got {:?}",
-                other
-            )
+            anyhow::bail!("JASPER_OUTPUTD_SINK must be single_alsa; got {:?}", other)
         }
-    };
-    Ok(sink_mode)
+    }
 }
 
 fn parse_content_source() -> Result<(Option<String>, Option<String>, ContentBridgeMode)> {
@@ -393,28 +344,13 @@ fn parse_content_source() -> Result<(Option<String>, Option<String>, ContentBrid
     ))
 }
 
-fn parse_content_channels(sink_mode: SinkMode) -> Result<u16> {
+fn parse_content_channels() -> Result<u16> {
     let active_channels = env_optional_u16(
         "JASPER_OUTPUTD_ACTIVE_CHANNELS",
         2,
         jasper_ring::MAX_RING_CHANNELS as u16,
     )?;
-    let content_channels = match sink_mode {
-        SinkMode::SingleAlsa => active_channels.unwrap_or(2),
-        SinkMode::Composite => {
-            if let Some(width) = active_channels {
-                if width != 4 {
-                    anyhow::bail!(
-                        "JASPER_OUTPUTD_ACTIVE_CHANNELS={} is invalid for the \
-                         composite sink, which is fixed at 4 (two stereo children)",
-                        width
-                    );
-                }
-            }
-            4
-        }
-    };
-    Ok(content_channels)
+    Ok(active_channels.unwrap_or(2))
 }
 
 fn parse_dac_format() -> Result<SampleFormat> {
@@ -449,30 +385,9 @@ fn parse_content_format() -> Result<SampleFormat> {
     Ok(content_format)
 }
 
-fn parse_composite_dac(sink_mode: SinkMode) -> Result<(Option<String>, Option<String>, i64)> {
-    let dual_dac_a_pcm = env_optional("JASPER_OUTPUTD_DUAL_DAC_A_PCM");
-    let dual_dac_b_pcm = env_optional("JASPER_OUTPUTD_DUAL_DAC_B_PCM");
-    if sink_mode == SinkMode::Composite && (dual_dac_a_pcm.is_none() || dual_dac_b_pcm.is_none()) {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_SINK=composite requires JASPER_OUTPUTD_DUAL_DAC_A_PCM and JASPER_OUTPUTD_DUAL_DAC_B_PCM"
-        );
-    }
-    if sink_mode == SinkMode::Composite && dual_dac_a_pcm == dual_dac_b_pcm {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_SINK=composite requires distinct JASPER_OUTPUTD_DUAL_DAC_A_PCM and JASPER_OUTPUTD_DUAL_DAC_B_PCM"
-        );
-    }
-    Ok((
-        dual_dac_a_pcm,
-        dual_dac_b_pcm,
-        DEFAULT_DUAL_MAX_DELAY_DELTA_FRAMES,
-    ))
-}
-
 fn parse_dac_content(
     dac_content_ring: &Option<String>,
     declared_content_bridge: &Option<String>,
-    sink_mode: SinkMode,
 ) -> Result<(f32, ChannelPick)> {
     let dac_content_trim_db = env_f32("JASPER_OUTPUTD_DAC_CONTENT_TRIM_DB", 0.0)?;
     if dac_content_trim_db > 0.0 {
@@ -506,18 +421,11 @@ fn parse_dac_content(
                 DEFAULT_DAC_CONTENT_RING_PATH
             );
         }
-        if sink_mode != SinkMode::SingleAlsa {
-            anyhow::bail!(
-                "JASPER_OUTPUTD_DAC_CONTENT_LANE requires \
-                 JASPER_OUTPUTD_SINK=single_alsa (the round-trip lane is a stereo \
-                 single-DAC grouping-member path)"
-            );
-        }
     }
     Ok((dac_content_trim_db, dac_content_channel))
 }
 
-fn parse_active_lane(sink_mode: SinkMode) -> Result<(bool, bool, bool)> {
+fn parse_active_lane() -> Result<(bool, bool, bool)> {
     let active_lane = env_switch("JASPER_OUTPUTD_ACTIVE_LANE", false)?;
 
     let ring_active_endpoint = env_switch("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", false)?;
@@ -530,24 +438,11 @@ fn parse_active_lane(sink_mode: SinkMode) -> Result<(bool, bool, bool)> {
              right"
         );
     }
-    let ring_active_ok = active_lane
-        && ring_active_endpoint
-        && matches!(sink_mode, SinkMode::SingleAlsa | SinkMode::Composite);
-
-    if sink_mode == SinkMode::Composite && !ring_active_endpoint {
-        anyhow::bail!(
-            "PARKED: a passive composite (dual-DAC) sink has no transport. \
-             The shm_ring transport carries a composite only for a ROLEFUL \
-             layout, whose post-crossover program rides the ACTIVE ring. \
-             Composite-on-ring for the passive shape is tracked as #2982; \
-             until it lands this box stays parked."
-        );
-    }
+    let ring_active_ok = active_lane && ring_active_endpoint;
     Ok((active_lane, ring_active_endpoint, ring_active_ok))
 }
 
 fn validate_stereo_lanes(
-    sink_mode: SinkMode,
     content_channels: u16,
     active_lane: bool,
     content_bridge_mode: ContentBridgeMode,
@@ -555,8 +450,7 @@ fn validate_stereo_lanes(
     tts_socket_path: &Option<String>,
     dac_content_ring: &Option<String>,
 ) -> Result<()> {
-    let is_full_range_stereo_lr_sink =
-        sink_mode == SinkMode::SingleAlsa && content_channels == 2 && !active_lane;
+    let is_full_range_stereo_lr_sink = content_channels == 2 && !active_lane;
 
     if content_bridge_mode == ContentBridgeMode::ShmRing
         && !is_full_range_stereo_lr_sink
@@ -568,8 +462,8 @@ fn validate_stereo_lanes(
              and JASPER_OUTPUTD_ACTIVE_LANE unset (a content-bridge lane is a stereo-only \
              path; on an active-crossover lane it would feed full-range audio that \
              is then split to the tweeter) — OR an armed ACTIVE-ring endpoint \
-             (JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT with JASPER_OUTPUTD_ACTIVE_LANE on a \
-             single_alsa or composite sink), whose ring carries the POST-crossover \
+             (JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT with JASPER_OUTPUTD_ACTIVE_LANE), \
+             whose ring carries the POST-crossover \
              per-driver program and therefore is not the stereo path this predicate \
              guards",
             content_bridge_mode.as_str()
@@ -601,7 +495,6 @@ fn parse_shm_ring(
     ring_active_ok: bool,
     ring_active_endpoint: bool,
     active_lane: bool,
-    sink_mode: SinkMode,
 ) -> Result<Option<String>> {
     let shm_ring = match content_bridge_mode {
         ContentBridgeMode::ShmRing => Some(env_str(
@@ -621,13 +514,12 @@ fn parse_shm_ring(
                  endpoint, and an armed active endpoint may read ONLY that path: \
                  JASPER_OUTPUTD_SHM_RING_PATH={:?} (active_path={}), \
                  JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={}, \
-                 JASPER_OUTPUTD_ACTIVE_LANE={}, JASPER_OUTPUTD_SINK={}",
+                 JASPER_OUTPUTD_ACTIVE_LANE={}",
                 DEFAULT_ACTIVE_SHM_RING_PATH,
                 shm_ring.as_deref().unwrap_or(""),
                 is_active_path,
                 ring_active_endpoint,
                 active_lane,
-                sink_mode.as_str(),
             );
         }
     }
@@ -734,11 +626,8 @@ mod tests {
         with_env(&[], || {
             let cfg = Config::from_env().unwrap();
             assert_eq!(cfg.backend, BackendMode::Fake);
-            assert_eq!(cfg.sink_mode, SinkMode::SingleAlsa);
             assert_eq!(cfg.content_channels, 2);
             assert_eq!(cfg.dac_pcm, "outputd_dac");
-            assert!(cfg.dual_dac_a_pcm.is_none());
-            assert!(cfg.dual_dac_b_pcm.is_none());
             assert_eq!(cfg.sample_rate, SAMPLE_RATE);
             assert_eq!(cfg.period_frames, FAKE_PERIOD_FRAMES);
             assert_eq!(cfg.dac_buffer_frames, DEFAULT_DAC_BUFFER_FRAMES);
@@ -794,11 +683,10 @@ mod tests {
     ///
     /// Each row is a config a bonded member could plausibly be given and must
     /// NOT start on: the pick would reach a crossover, a second content-source
-    /// vocabulary is declared beside the marker, or the sink is not one this
-    /// lane can drive.
+    /// vocabulary is declared beside the marker.
     #[test]
     fn the_ring_arm_refuses_every_shape_it_cannot_serve() {
-        let cases: [EnvCase; 3] = [
+        let cases: [EnvCase; 2] = [
             (
                 "active-crossover lane: the pick would reach the tweeter",
                 &[
@@ -811,17 +699,6 @@ mod tests {
                 &[
                     ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
                     ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
-                ],
-            ),
-            (
-                "composite sink: not a stereo single-DAC member path",
-                &[
-                    ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
-                    ("JASPER_OUTPUTD_SINK", Some("composite")),
-                    // Declared, or the composite's own child-PCM requirement
-                    // refuses this row before the sink fence it is about.
-                    ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-                    ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
                 ],
             ),
         ];
@@ -850,19 +727,14 @@ mod tests {
 
     #[test]
     fn active_sink_is_a_legit_bonded_member_without_dac_content() {
-        // An ACTIVE (composite/multi-driver) sink IS a legitimate bonded member,
-        // but via CamillaDSP re-entry, NOT outputd's dac_content lane: the
-        // active follower's reconciler clears the dac_content env (camilla owns
-        // the channel-pick and the 2->N split), so outputd runs its normal
-        // active sink and the dac_content+single_alsa fence above never fires.
+        // An ACTIVE (multi-driver) sink IS a legitimate bonded member, but via
+        // CamillaDSP re-entry, NOT outputd's dac_content lane: the active
+        // follower's reconciler clears the dac_content env (camilla owns the
+        // channel-pick and the 2->N split), so outputd runs its normal active
+        // sink.
         with_env(
             &[
-                ("JASPER_OUTPUTD_SINK", Some("composite")),
-                ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-                // The ACTIVE-ring endpoint marker pair: without it a composite
-                // is the passive shape's #2982 park, which is a different
-                // test's subject.
+                ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("4")),
                 ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
                 ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
                 (
@@ -872,7 +744,7 @@ mod tests {
             ],
             || {
                 let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.sink_mode, SinkMode::Composite);
+                assert_eq!(cfg.content_channels, 4);
                 assert!(cfg.dac_content_ring.is_none());
             },
         );
@@ -1047,72 +919,6 @@ mod tests {
         });
     }
 
-    /// The composite env set that differs ONLY in the axis each test varies.
-    fn composite_active_ring_env() -> Vec<(&'static str, Option<&'static str>)> {
-        vec![
-            ("JASPER_OUTPUTD_SINK", Some("composite")),
-            ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-            ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-            ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-            ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-            ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
-            (
-                "JASPER_OUTPUTD_SHM_RING_PATH",
-                Some(DEFAULT_ACTIVE_SHM_RING_PATH),
-            ),
-        ]
-    }
-
-    #[test]
-    fn an_armed_composite_reads_the_active_ring_at_four_channels() {
-        // `ring_active_ok` admits Composite: the ring is the CamillaDSP ->
-        // outputd hop and the composite split lives downstream of it, inside
-        // this daemon.
-        with_env(&composite_active_ring_env(), || {
-            let cfg = Config::from_env().expect("armed composite must accept the active ring");
-            assert_eq!(cfg.sink_mode, SinkMode::Composite);
-            assert_eq!(cfg.content_channels, 4, "the composite ring is 4-channel");
-            assert_eq!(
-                cfg.shm_ring.as_deref(),
-                Some(DEFAULT_ACTIVE_SHM_RING_PATH),
-                "it must read the ACTIVE ring, never the stereo one"
-            );
-        });
-    }
-
-    #[test]
-    fn an_unarmed_composite_still_never_reads_the_active_ring() {
-        // The marker is not decoration: a composite whose active lane was never
-        // armed must not reach the active ring.
-        //
-        // WHICH guard catches it is not the ring-path allowlist: a composite
-        // without the endpoint marker IS the passive shape, so the #2982 park
-        // refuses first and the allowlist never gets the chance.
-        let mut env = composite_active_ring_env();
-        env.retain(|(k, _)| {
-            *k != "JASPER_OUTPUTD_ACTIVE_LANE" && *k != "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"
-        });
-        with_env(&env, || {
-            let err = Config::from_env().unwrap_err().to_string();
-            assert!(err.contains("PARKED"), "{err}");
-            assert!(err.contains("#2982"), "{err}");
-        });
-    }
-
-    #[test]
-    fn an_armed_composite_still_refuses_the_stereo_only_features() {
-        // THE BOUNDARY. `ring_active_ok` admitting a composite must NOT widen
-        // `is_full_range_stereo_lr_sink`: the outputd TTS mixer sits
-        // post-crossover and would send full-range speech to a tweeter.
-        let mut env = composite_active_ring_env();
-        env.push(("JASPER_OUTPUTD_TTS_SOCKET", Some("/run/x.sock")));
-        with_env(&env, || {
-            let err = Config::from_env().unwrap_err().to_string();
-            assert!(err.contains("JASPER_OUTPUTD_TTS_SOCKET"), "{err}");
-            assert!(err.contains("full-range stereo L/R sink"), "{err}");
-        });
-    }
-
     #[test]
     fn a_stereo_ring_box_is_completely_unaffected() {
         // A box with no marker leaves both sides of the allowlist false, so it
@@ -1198,77 +1004,28 @@ mod tests {
         }
     }
 
+    /// `single_alsa` is the one sink, and an UNSET key resolves to it. Any other
+    /// value parks. The retired paired-sink keys are not read at all, so a
+    /// stale line on an existing box cannot stop the start.
     #[test]
-    fn a_passive_composite_parks_and_a_roleful_one_does_not() {
-        // ADR-0178: the passive dual-DAC shape has no transport under
-        // one-audio-transport, and it is a NAMED PARK carrying its tracked
-        // rebuild issue rather than a lane an operator can re-arm. Refusing at
-        // PARSE time makes it an immediate, correctly-labelled park (exit 78)
-        // instead of a later sink-open failure.
-        //
-        // The discriminator is the ACTIVE-ring endpoint marker: a ROLEFUL
-        // composite rides the ACTIVE ring, so the same sink mode must NOT park
-        // with the marker armed.
-        let composite = [
-            ("JASPER_OUTPUTD_SINK", Some("composite")),
-            ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-            ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-        ];
-        with_env(&composite, || {
-            let err =
-                Config::from_env().expect_err("a passive composite has no transport and must park");
-            let msg = format!("{err:#}");
-            assert!(msg.contains("#2982"), "{msg}");
-        });
-
-        let mut roleful = composite.to_vec();
-        roleful.extend_from_slice(&[
-            ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-            ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-            (
-                "JASPER_OUTPUTD_SHM_RING_PATH",
-                Some(DEFAULT_ACTIVE_SHM_RING_PATH),
-            ),
-        ]);
-        with_env(&roleful, || {
-            let cfg = Config::from_env()
-                .expect("a roleful composite rides the ACTIVE ring and must not park");
-            assert_eq!(cfg.sink_mode, SinkMode::Composite);
-            assert!(cfg.ring_active_endpoint);
-        });
-    }
-
-    #[test]
-    fn parses_dual_apple_sink_contract() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("composite")),
-                ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-                // The ACTIVE-ring endpoint marker: without it this shape is
-                // the passive composite's park (see the test above), and the
-                // rest of the contract never gets to be checked.
-                ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-                ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-                (
-                    "JASPER_OUTPUTD_SHM_RING_PATH",
-                    Some(DEFAULT_ACTIVE_SHM_RING_PATH),
-                ),
-            ],
-            || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.sink_mode, SinkMode::Composite);
-                assert_eq!(cfg.sink_mode.as_str(), "dual_apple");
-                assert_eq!(cfg.content_channels, 4);
-                assert_eq!(cfg.dac_pcm, "dual_apple_usb_c_dac_4ch");
-                assert_eq!(cfg.dual_dac_a_pcm.as_deref(), Some("hw:CARD=A,DEV=0"));
-                assert_eq!(cfg.dual_dac_b_pcm.as_deref(), Some("hw:CARD=B,DEV=0"));
-                assert_eq!(
-                    cfg.dual_max_delay_delta_frames,
-                    DEFAULT_DUAL_MAX_DELAY_DELTA_FRAMES
-                );
-            },
-        );
+    fn the_sink_key_accepts_only_single_alsa_and_ignores_retired_keys() {
+        for sink in [None, Some("single_alsa")] {
+            with_env(
+                &[
+                    ("JASPER_OUTPUTD_SINK", sink),
+                    ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("")),
+                    ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
+                ],
+                || {
+                    Config::from_env().expect("single_alsa must start");
+                },
+            );
+        }
+        for sink in ["composite", "single", "alsa", "dual_apple"] {
+            with_env(&[("JASPER_OUTPUTD_SINK", Some(sink))], || {
+                assert!(Config::from_env().is_err(), "{sink} must park");
+            });
+        }
     }
 
     #[test]
@@ -1418,7 +1175,6 @@ mod tests {
     fn single_sink_defaults_to_stereo_width_byte_identical() {
         with_env(&[], || {
             let cfg = Config::from_env().unwrap();
-            assert_eq!(cfg.sink_mode, SinkMode::SingleAlsa);
             assert_eq!(cfg.content_channels, 2);
         });
     }
@@ -1440,7 +1196,6 @@ mod tests {
             ],
             || {
                 let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.sink_mode, SinkMode::SingleAlsa);
                 assert_eq!(cfg.content_channels, 8);
             },
         );
@@ -1457,22 +1212,6 @@ mod tests {
     }
 
     #[test]
-    fn composite_rejects_active_channels_other_than_four() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("composite")),
-                ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("8")),
-                ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("fixed at 4"), "{err}");
-            },
-        );
-    }
-
-    #[test]
     fn wide_single_rejects_the_stereo_only_content_bridge() {
         // The wide passthrough cannot host the stereo-only central ring. The
         // stereo-only TTS mixer behind it is unreachable on a wide sink: this
@@ -1485,54 +1224,6 @@ mod tests {
             || {
                 let err = Config::from_env().unwrap_err().to_string();
                 assert!(err.contains("CONTENT_BRIDGE=shm_ring requires"), "{err}");
-            },
-        );
-    }
-
-    #[test]
-    fn a_composite_never_hosts_the_stereo_only_tts_mixer() {
-        // Width alone excludes it, and it must stay excluded on the ROLEFUL
-        // composite too. The passive shape never reaches this guard: it parks
-        // first.
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("composite")),
-                ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-                ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-                ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-                (
-                    "JASPER_OUTPUTD_SHM_RING_PATH",
-                    Some(DEFAULT_ACTIVE_SHM_RING_PATH),
-                ),
-                ("JASPER_OUTPUTD_TTS_SOCKET", Some("/run/x.sock")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("JASPER_OUTPUTD_TTS_SOCKET requires"), "{err}");
-            },
-        );
-    }
-
-    #[test]
-    fn dual_apple_sink_requires_both_child_pcms() {
-        with_env(&[("JASPER_OUTPUTD_SINK", Some("composite"))], || {
-            let err = Config::from_env().unwrap_err();
-            assert!(err.to_string().contains("JASPER_OUTPUTD_DUAL_DAC_A_PCM"));
-        });
-    }
-
-    #[test]
-    fn dual_apple_sink_rejects_identical_child_pcms() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("composite")),
-                ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=A,DEV=0")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err();
-                assert!(err.to_string().contains("requires distinct"));
             },
         );
     }

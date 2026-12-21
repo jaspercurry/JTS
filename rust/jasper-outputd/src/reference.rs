@@ -216,7 +216,7 @@ impl ReferenceSideOutputs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{BackendMode, ContentBridgeMode, SinkMode};
+    use crate::config::{BackendMode, ContentBridgeMode};
     use crate::types::SampleFormat;
     use jasper_pcm::widen_i16_to_i32 as w;
     use std::time::Duration;
@@ -340,14 +340,10 @@ mod tests {
     fn chip_ref_test_config() -> Config {
         Config {
             backend: BackendMode::Alsa,
-            sink_mode: SinkMode::SingleAlsa,
             content_channels: 2,
             content_format: SampleFormat::S16Le,
             dac_pcm: "outputd_dac".to_string(),
             declared_dac_format: SampleFormat::S16Le,
-            dual_dac_a_pcm: None,
-            dual_dac_b_pcm: None,
-            dual_max_delay_delta_frames: 2,
             sample_rate: 48_000,
             period_frames: 128,
             dac_buffer_frames: 256,

@@ -16,7 +16,6 @@ import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from ...output.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.platform.json_fields import finite_float
 from ...platform.status_socket import OUTPUTD_STATUS_SOCKET, outputd_backend, work_loop_progress
 from ._evidence import evidence
@@ -49,7 +48,6 @@ REASON_OUTPUTD_TRANSPORT_EVIDENCE_UNKNOWN = "outputd_transport_evidence_unknown"
 REASON_OUTPUTD_DAC_PCM_MISMATCH = "outputd_dac_pcm_mismatch"
 REASON_OUTPUTD_RING_FORMAT_SHEAR = "outputd_ring_format_shear"
 REASON_OUTPUTD_RING_CHANNELS_SHEAR = "outputd_ring_channels_shear"
-REASON_OUTPUTD_DUAL_APPLE_NOT_LINKED = "outputd_dual_apple_not_linked"
 REASON_OUTPUTD_DAC_RENDERED_NULL = "outputd_dac_rendered_null"
 REASON_OUTPUTD_DAC_RENDER_NOT_OPENED = "outputd_dac_render_not_opened"
 REASON_OUTPUTD_DAC_RENDER_UNRESOLVED = "outputd_dac_render_unresolved"
@@ -112,54 +110,6 @@ def _outputd_xrun_rate_warning(dac: OutputdDac) -> str | None:
     if rate >= _OUTPUTD_XRUN_RATE_WARN_PER_HOUR and age <= _OUTPUTD_XRUN_RECENT_AGE_MS:
         return f"dac xrun_rate_per_hour={rate:.1f} (last_xrun_age_ms={int(age)})"
     return None
-
-
-def _outputd_dual_apple_health(
-    data: OutputdStatus,
-    *,
-    sink_mode: object,
-    active_single_alsa: bool,
-    active_channels: int | None,
-) -> tuple[str, str, str | None]:
-    dual_detail = ""
-    dual_warning: str | None = None
-    active_detail = (
-        f", active_channels={active_channels}"
-        if active_single_alsa else ""
-    )
-    if sink_mode == "dual_apple":
-        # outputd refuses a composite with a missing or repeated child PCM at
-        # start and exits on delay divergence, so STATUS never shows either.
-        dual_raw = data.get("dual_apple")
-        dual = dual_raw if isinstance(dual_raw, dict) else {}
-        dual_a_pcm = dual.get("dac_a_pcm")
-        dual_b_pcm = dual.get("dac_b_pcm")
-        dual_linked = bool(dual.get("linked", False))
-        delay_delta = dual.get("delay_delta_frames")
-        delay_error = dual.get("delay_delta_error_frames")
-        max_delay = dual.get("max_delay_delta_frames")
-        if not dual_linked:
-            dual_warning = "dual Apple PCMs are not ALSA-linked"
-        # Cumulative group counters. A nonzero value is history outputd
-        # recovered from (a bail on the pair restarts the daemon and them).
-        counters = ", ".join(
-            f"dual_{name}={dual.get(name, 0)}"
-            for name in (
-                "dac_a_xruns",
-                "dac_b_xruns",
-                "group_recoveries",
-                "delay_baseline_relatches",
-                "reprime_alignment_failures",
-            )
-        )
-        dual_detail = (
-            f", dual_a_pcm={dual_a_pcm}, dual_b_pcm={dual_b_pcm}, "
-            f"dual_linked={dual_linked}, "
-            f"dual_delay_delta_frames={delay_delta}, "
-            f"dual_delay_delta_error_frames={delay_error}, "
-            f"dual_max_delay_delta_frames={max_delay}, {counters}"
-        )
-    return active_detail, dual_detail, dual_warning
 
 
 def _outputd_status_payload() -> OutputdStatus | CheckResult:
@@ -343,9 +293,7 @@ def _outputd_transport_health(
     dac: OutputdDac,
     *,
     outputd_env: dict[str, str],
-    sink_mode: object,
     active_channels: int | None,
-    expected_dac_pcm: str,
 ) -> tuple[str, str, str, str] | CheckResult:
     """Validate outputd's live topology, endpoint coherence and DAC PCM.
 
@@ -429,12 +377,12 @@ def _outputd_transport_health(
     local_pipe_detail = f"content_source={actual_content_source}" + (
         ", loaded graph=parked" if endpoint_evidence.parked else ""
     )
-    if dac.get("pcm") != expected_dac_pcm:
+    if dac.get("pcm") != _OUTPUTD_EXPECTED_DAC_PCM:
         return CheckResult(
             "jasper-outputd",
             "fail",
-            f"dac.pcm={dac.get('pcm')!r}; expected {expected_dac_pcm!r} "
-            f"for sink_mode={sink_mode!r}, active_channels={active_channels!r}",
+            f"dac.pcm={dac.get('pcm')!r}; expected {_OUTPUTD_EXPECTED_DAC_PCM!r} "
+            f"for active_channels={active_channels!r}",
             reason=REASON_OUTPUTD_DAC_PCM_MISMATCH,
         )
     reference_outputs_raw = data.get("reference_outputs")
@@ -494,23 +442,14 @@ def check_outputd_service() -> CheckResult:
             f"active but backend={data.get('backend')!r}; expected 'alsa'",
             reason=REASON_OUTPUTD_BACKEND_NOT_ALSA,
         )
-    sink_mode = data.get("sink_mode") or "single_alsa"
     outputd_env = outputd_reconciled_env()
     active_channels = _outputd_active_channels_from_env(outputd_env)
-    active_single_alsa = sink_mode == "single_alsa" and active_channels is not None
-    expected_dac_pcm = (
-        DUAL_APPLE_USB_C_DAC_4CH_ID
-        if sink_mode == "dual_apple"
-        else _OUTPUTD_EXPECTED_DAC_PCM
-    )
     transport_health = _outputd_transport_health(
         data,
         content,
         dac,
         outputd_env=outputd_env,
-        sink_mode=sink_mode,
         active_channels=active_channels,
-        expected_dac_pcm=expected_dac_pcm,
     )
     if isinstance(transport_health, CheckResult):
         return transport_health
@@ -520,11 +459,8 @@ def check_outputd_service() -> CheckResult:
         reference_detail,
         content_hop,
     ) = transport_health
-    active_detail, dual_detail, dual_warning = _outputd_dual_apple_health(
-        data,
-        sink_mode=sink_mode,
-        active_single_alsa=active_single_alsa,
-        active_channels=active_channels,
+    active_detail = (
+        f", active_channels={active_channels}" if active_channels is not None else ""
     )
     buffer_health = _outputd_buffer_health(data, content, content_hop=content_hop)
     if isinstance(buffer_health, CheckResult):
@@ -560,13 +496,6 @@ def check_outputd_service() -> CheckResult:
             f"active but last_progress_age_ms={progress.age_ms} "
             "(work loop may be wedged; watchdog should fire soon)",
             reason=REASON_OUTPUTD_PROGRESS_STALE,
-        )
-    if dual_warning is not None:
-        return CheckResult(
-            "jasper-outputd",
-            "warn",
-            f"active but {dual_warning}. {dual_detail.lstrip(', ')}",
-            reason=REASON_OUTPUTD_DUAL_APPLE_NOT_LINKED,
         )
     if tts_over_budget or tts_pending > 48000 * 2:
         return CheckResult(
@@ -625,7 +554,6 @@ def check_outputd_service() -> CheckResult:
         f"{reference_detail}, "
         f"progress_age_ms={progress.age_ms}"
         f"{active_detail}"
-        f"{dual_detail}"
         f"{ring_detail}"
         f"{transport_detail}",
         reason=evidence_reason,
@@ -645,8 +573,7 @@ def check_outputd_dac_render() -> CheckResult:
     env = outputd_reconciled_env()
     # Both keys default as the unit's own Environment= lines do
     # (deploy/systemd/jasper-outputd.service): a box with no outputd.env runs
-    # alsa on outputd_dac. The reconciler writes the DAC PCM on every branch
-    # (the composite sink opens the dual-Apple PCM, never outputd_dac).
+    # alsa on outputd_dac. The reconciler writes the DAC PCM on every branch.
     backend = str(env.get("JASPER_OUTPUTD_BACKEND") or "alsa").strip()
     dac_pcm = (
         str(env.get("JASPER_OUTPUTD_DAC_PCM") or "").strip()
