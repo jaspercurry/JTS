@@ -333,7 +333,7 @@ def test_floor_comparison_rule_is_greater_or_equal_and_absent_floor_passes() -> 
     assert protection_highpass_floor_satisfied(highpass_hz=None, floor_hz=5000) is False
 
 
-# --- real-box regression: jts.local first composite arm, 2026-08-14 ----------
+# --- real-box regression: jts.local first arm, 2026-08-14 ----------
 
 
 def test_real_box_below_floor_arm_is_now_clamped_and_disclosed(tmp_path: Path) -> None:

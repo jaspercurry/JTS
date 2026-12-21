@@ -1737,7 +1737,7 @@ def test_mic_profile_resolver_failure_clears_stale_chip_support(
 
 @pytest.mark.parametrize(
     "dac_id",
-    ["apple_usb_c_dongle", "innomaker_hifi_amp_pro", "dual_apple_usb_c_dac_4ch", "mystery_usb_audio"],
+    ["apple_usb_c_dongle", "innomaker_hifi_amp_pro", "mystery_usb_audio"],
 )
 def test_a_six_channel_xvf_arms_the_chip_on_any_output_dac(
     tmp_path: Path, dac_id: str

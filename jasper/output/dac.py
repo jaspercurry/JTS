@@ -23,9 +23,6 @@ APPLE_USB_C_DONGLE_ID = "apple_usb_c_dongle"
 HIFIBERRY_DAC8X_ID = "hifiberry_dac8x"
 HIFIBERRY_DAC8X_STUDIO_ID = "hifiberry_dac8x_studio"
 INNOMAKER_HIFI_AMP_PRO_ID = "innomaker_hifi_amp_pro"
-# Read only by jasper/cli/doctor/audio_runtime_outputd.py; delete with that
-# reader (the outputd two-dongle delete).
-DUAL_APPLE_USB_C_DAC_4CH_ID = "dual_apple_usb_c_dac_4ch"
 GENERIC_USB_STEREO_ID = "generic_usb_stereo"
 
 # Apple's assigned vendor:product id for the USB-C -> 3.5mm dongle. udev cannot import a
