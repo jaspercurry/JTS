@@ -297,6 +297,23 @@ def test_driver_sweep_keeps_its_analysis_floor(low_hz):
     assert adm.allowed
 
 
+@pytest.mark.parametrize("role, other, band_hz", [
+    ("tweeter", "woofer", (450.0, 10_000.0)), ("tweeter", "woofer", (1600.0, 20_500.0)),
+    ("woofer", "tweeter", (500.0, 20_500.0)),
+])
+def test_a_driver_sweep_past_an_edge_of_its_declared_band_is_refused(role, other, band_hz):
+    topology, profile, targets = _profile_and_targets()
+    prog = _measure_program(SESSION_VOLUME_DB, roles=_roles(**{f"{role}_band": band_hz}))
+    adm = _admit(
+        prog, topology=topology, safety_profile=profile,
+        role_targets=targets, session_volume_db=SESSION_VOLUME_DB,
+    )
+    assert not adm.allowed
+    assert adm.refusals == (ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS,)
+    assert {(segment.role, segment.refusals) for segment in adm.segments} == {
+        (role, (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_BAND.value,)), (other, ())}
+
+
 def test_peak_over_ceiling_refuses():
     topology, profile, targets = _profile_and_targets()
     # A too-loud session volume pushes the tweeter's effective peak above its

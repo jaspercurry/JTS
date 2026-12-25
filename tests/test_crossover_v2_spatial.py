@@ -290,6 +290,7 @@ def test_a_banked_curve_states_a_level_beside_its_complex_sample():
     for ungated, spectrum in ((False, tf), (True, 2.0 * tf)):
         record = pose_curve.pose_curve_record(
             pose_curve.lateral_pose_curve(response, band, ungated=ungated))
+        assert record["smoothing_fractional_octave"] == 12
         grid, level_db, _ = parse_curve_magnitude(record)
         inside = (grid >= band[0]) & (grid <= band[1])
         power = [np.mean(np.abs(spectrum[driven & (np.abs(np.log2(np.maximum(freqs, 1) / hz)) <= 1 / 24)]) ** 2)
