@@ -48,6 +48,9 @@ _RANGES = {
     "cabinet_height_m": (0.0, MAX_CABINET_M, "m"), "toe_in_degrees": (-90.0, 90.0, "degrees"),
 }
 
+#: The fields that place the speaker and the microphone: without all of them no first bounce is derived.
+PLACEMENT_FIELDS = ("speaker_height_m", "mic_height_m", "distance_m")
+
 #: The one code every reader reports an unreadable declaration under. See ADR-0388.
 DECLARED_GEOMETRY_UNREADABLE = "declared_geometry_unreadable"
 
