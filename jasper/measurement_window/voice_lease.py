@@ -529,17 +529,12 @@ class MeasurementHold:
                 deadline_monotonic=deadline_monotonic,
                 resume_meter=resume_meter,
             )
-        except BaseException as error:  # noqa: BLE001 - one cleanup boundary
-            # The setup exception stays authoritative. Local restore runs
-            # before either remote observer, so a broken best-effort cleanup
-            # cannot keep household output admission closed.
-            log_event(
-                logger,
-                "measurement.rollback_failed",
-                exc_type=type(error).__name__,
-                err=str(error),
-                level=logging.ERROR,
-            )
+        except BaseException:  # noqa: BLE001 - one cleanup boundary
+            # Logged by _restore_owned. The setup exception stays
+            # authoritative. Local restore runs before either remote observer,
+            # so a broken best-effort cleanup cannot keep household output
+            # admission closed.
+            pass
         return deferred_cancel
 
     async def _restore_owned(
@@ -551,14 +546,27 @@ class MeasurementHold:
     ) -> bool:
         """Finish restore despite repeated cancellation; report it afterward."""
 
-        try:
-            await await_cleanup_owned(
-                self._restore_state(
+        async def restore() -> None:
+            try:
+                await self._restore_state(
                     trigger=trigger,
                     deadline_monotonic=deadline_monotonic,
                     resume_meter=resume_meter,
-                ),
-                task_name=f"measurement-restore-{trigger}",
+                )
+            except BaseException as error:  # noqa: BLE001 - a cancelled caller never sees it
+                log_event(
+                    logger,
+                    "measurement.rollback_failed",
+                    trigger=trigger,
+                    exc_type=type(error).__name__,
+                    err=str(error),
+                    level=logging.ERROR,
+                )
+                raise
+
+        try:
+            await await_cleanup_owned(
+                restore(), task_name=f"measurement-restore-{trigger}",
             )
         except asyncio.CancelledError:
             return True
