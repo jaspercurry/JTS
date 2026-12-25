@@ -40,8 +40,7 @@ _ROLE_LINE_RE = re.compile(
 def global_or_all_lines(content: str) -> tuple[str, ...]:
     """Return directives that apply globally or under the final ``[all]``.
 
-    JTS owns its role and registered DAC overlays in that portable scope.  A
-    carrier-specific block such as ``[cm5]`` must not affect a Zero merely
+    A carrier-specific block such as ``[cm5]`` must not affect a Zero merely
     because it appears in the same config file.
     """
 
@@ -71,29 +70,27 @@ def overlay_values(lines: Iterable[str]) -> set[str]:
 
 def overlay_declared_anywhere(content: str, overlay: str) -> bool:
     """Whether ``dtoverlay=<overlay>`` appears under ANY section, unlike
-    :func:`configured_i2s_overlays`'s global/``[all]``-only view.
+    :func:`~jasper.output.i2s_hat.configured_i2s_overlays`'s global/``[all]``-only
+    view.
 
-    The boot-config doctor check's fallback: a model-scoped line (say
-    ``[pi5]``) must not false-FAIL a check whose only job is catching the
-    line vanishing from the file entirely (#2575).
+    For the boot-config doctor check: a model-scoped line (say ``[pi5]``) must not
+    false-FAIL a check whose only job is catching the line vanishing from the file
+    entirely (#2575).
     """
     return overlay.lower() in overlay_values(content.splitlines())
 
 
 def boot_config_path() -> Path:
-    """``config.txt``'s resolved path, honoring ``JTS_BOOT_CONFIG_FILE``."""
-
     return Path(os.environ.get("JTS_BOOT_CONFIG_FILE", DEFAULT_BOOT_CONFIG_PATH))
 
 
 def read_boot_config_or_none(path: str | Path | None = None) -> str | None:
     """``config.txt``'s content, or ``None`` if it could not be read.
 
-    Unlike :func:`~.text_property.read_text_property` (whose callers treat a
-    transient USB-port-role read as equivalent to "not configured"), a caller
-    confirming a saved line is genuinely GONE — not merely unreadable right
-    now — needs that distinction kept, so this neither collapses the error to
-    "" nor strips surrounding whitespace from the file it returns.
+    A caller confirming a saved line is genuinely GONE — not merely unreadable
+    right now — needs that distinction, so unlike
+    :func:`~.text_property.read_text_property` this does not collapse the error to
+    "".
     """
     target = Path(path) if path is not None else boot_config_path()
     try:
@@ -105,17 +102,13 @@ def read_boot_config_or_none(path: str | Path | None = None) -> str | None:
 def collapse_empty_all_sections(content: str) -> str:
     """Collapse adjacent bare ``[all]`` headers separated only by blank lines.
 
-    ``render_boot_config`` and ``render_i2s_hat_boot_config`` each append a
-    fresh ``[all]`` header when the file doesn't already end in one, then
-    strip only their own block's directives on the next pass -- leaving the
-    now-empty header behind. Two (or more) adjacent ``[all]`` headers with
-    nothing but blank lines between them are equivalent to one, so this
-    heals both new growth and an already-bloated file in one pass.
+    ``render_boot_config`` and ``render_i2s_hat_boot_config`` each append a fresh
+    ``[all]`` header when the file doesn't already end in one, then strip only
+    their own block's directives on the next pass, leaving the now-empty header
+    behind.
 
-    Only a header with no trailing comment is treated as droppable: a line
-    like ``[all]  # keep me`` is never our own emission (the writer always
-    emits a bare ``[all]``), so it and any comment it carries are left
-    untouched rather than silently merged away.
+    Only a header with no trailing comment is droppable: a line like
+    ``[all]  # keep me`` is never our own emission.
     """
     lines = content.splitlines(keepends=True)
     output: list[str] = []

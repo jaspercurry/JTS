@@ -57,12 +57,8 @@ _MIC_USB_VENDOR_IDS = frozenset(pair.split(":", 1)[0] for pair in _XVF3800_USB_V
 def normalize_output_device_id(raw: str | None) -> str:
     """Canonical device id for ``raw``. ``None`` / blank becomes ``unknown``.
 
-    The type guard enforces the annotation for the callers that hand this raw
-    artifact JSON — ``OutputHardware.from_mapping`` and
-    ``OutputChildDevice.from_mapping`` — where a truthy non-string reached
-    ``.strip()`` and raised ``AttributeError``, escaping the schema's typed
-    contract. ``ValueError`` so the topology loaders normalise it like any
-    other malformed field. This module's own callers pre-coerce with ``text``.
+    A non-string raises ``ValueError``, because the topology loaders hand this raw
+    artifact JSON and normalise ``ValueError`` like any other malformed field.
     """
 
     if raw is not None and not isinstance(raw, str):
@@ -78,10 +74,9 @@ def state_path(path: str | Path | None = None) -> Path:
 
 
 def degraded_marker_path(path: str | Path | None = None) -> Path:
-    """The reconciler's degraded-pass marker, beside the state file it
-    describes (mirrors ``RECONCILE_DEGRADED_MARKER`` in
-    ``deploy/bin/jasper-audio-hardware-reconcile``). The file is a sentinel
-    only — always empty; its presence, not its content, is the signal."""
+    """The reconciler's degraded-pass marker, beside the state file it describes
+    (``RECONCILE_DEGRADED_MARKER`` in ``deploy/bin/jasper-audio-hardware-reconcile``).
+    An empty sentinel: its presence is the signal."""
     return state_path(path).parent / "reconcile.degraded"
 
 
@@ -103,8 +98,6 @@ def _int(value: Any) -> int | None:
 
 @dataclass(frozen=True)
 class OutputCardFact:
-    """One observed ALSA playback card and its USB identity when known."""
-
     card_id: str
     card_index: int | None = None
     label: str = ""
@@ -182,9 +175,8 @@ def _apple_card_count(cards: Iterable[OutputCardFact]) -> int:
 def apple_output_card_ids(cards: Iterable[OutputCardFact]) -> tuple[str, ...]:
     """Card ids of the attached Apple USB-C DACs, in observation order.
 
-    Playback cards only: the shell owner this feeds picks the Apple mixer
-    helpers' card from the first id, and a capture-only card can never be
-    that. The registry match already happened in the probe (ADR-0235 R2).
+    Playback cards only: the Apple mixer helpers' card is picked from the first id,
+    and a capture-only card can never be that.
     """
     return tuple(
         card.card_id
@@ -195,8 +187,6 @@ def apple_output_card_ids(cards: Iterable[OutputCardFact]) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class OutputHardwareState:
-    """Normalized observed final-output hardware profile."""
-
     profile_id: str
     profile_label: str
     status: str
@@ -214,12 +204,9 @@ class OutputHardwareState:
     def observed_profile_id(self) -> str | None:
         """The profile this record NAMES, or None if it named none.
 
-        Answers "what hardware did the reconciler see", whatever ``status``
-        says about its usability — the right question for diagnostics
-        (jasper-doctor's hardware checks) and the topology wizard, both of
-        which must describe attached hardware even when it is only partly
-        usable. The box drives it only while this record is ``ready`` and
-        names a selected card.
+        Answers "what hardware did the reconciler see", whatever ``status`` says
+        about its usability. The box drives it only while this record is ``ready``
+        and names a selected card.
         """
         return None if self.profile_id in ("", "unknown") else self.profile_id
 
@@ -304,8 +291,8 @@ def detected_hardware_adoption_precondition(
     """Project the reconciler-owned state into the reset action precondition.
 
     ``allowed`` controls only the contextual "Use detected hardware" affordance.
-    The lower recovery reset may still clear a speaker to silent unconfigured
-    state when hardware is absent or not usable.
+    The lower recovery reset may still clear a speaker to silent unconfigured state
+    when hardware is absent or not usable.
     """
 
     blockers = (
@@ -375,8 +362,6 @@ def classify_output_cards(
     *,
     observed_at: str | None = None,
 ) -> OutputHardwareState:
-    """Classify output hardware from already-collected card facts."""
-
     facts = tuple(card for card in cards if card.has_playback)
     apple = tuple(
         card for card in facts if _is_apple_output_card(card)
@@ -393,8 +378,7 @@ def classify_output_cards(
             observed_at=observed_at,
         )
     if len(apple) > 1 and not registered_single_dacs:
-        # Two or more Apple dongles are two DACs like any other pair: JTS
-        # drives one final-output device.
+        # JTS drives one final-output device.
         registered_single_dacs = tuple(
             (card, APPLE_USB_C_DONGLE) for card in apple
         )
@@ -477,8 +461,7 @@ class ObservedOutput:
     apple_card_ids: tuple[str, ...] = ()
     blocker_codes: tuple[str, ...] = ()
     record_changed: bool = False
-    #: ``None`` when there is no port-role record at all. The rest of that
-    #: record is emitted by USB-role reconciliation (ADR-0235 R4).
+    #: ``None`` when there is no port-role record at all.
     management_transport_available: bool | None = None
 
     @property
@@ -518,10 +501,8 @@ def mixer_index_for_db(cget_output: str, target_db: float) -> int | None:
     """The control index ``target_db`` lands on, or None if the TLV cannot say.
 
     ``SNDRV_CTL_TLVT_DB_MINMAX`` maps a control's own value range linearly onto
-    ``[min_db, max_db]``. The one conversion in the tree: ``jasper-dac-init``
-    resolves the index it writes through it, and ``jasper-doctor`` resolves the
-    index it expects to read back. Any other TLV form is unreadable to both, and
-    an unreadable scale is never guessed at.
+    ``[min_db, max_db]``. Any other TLV form is unreadable, and an unreadable scale
+    is never guessed at.
     """
 
     span = _CGET_RANGE_RE.search(cget_output)
@@ -543,10 +524,8 @@ def mixer_pins_for_state(
 ) -> tuple[tuple[str, MixerControl], ...]:
     """``(card_id, control)`` for every mixer pin the OBSERVED profile declares.
 
-    The one place the registry's mixer policy is paired with the
-    card the reconciler actually saw, so ``jasper-dac-init`` applies and
-    ``jasper-doctor`` verifies the same list. Keyed on
-    :attr:`OutputHardwareState.observed_profile_id`, not the driven lane: a
+    ``jasper-dac-init`` applies and ``jasper-doctor`` verifies this same list. Keyed
+    on :attr:`OutputHardwareState.observed_profile_id`, not the driven lane: a
     hardware gain stage is worth pinning whenever the board is present, and a
     partial record still names the card it saw.
     """
@@ -567,10 +546,8 @@ def current_usb_data_role(
 ) -> UsbPortRoleState:
     """Return the reconciler snapshot, with a fail-closed live fallback.
 
-    The output-hardware reconciler is the normal writer.  The fallback keeps
-    early boot and recovery safe if the ephemeral ``/run`` artifact has not
-    been published yet; it calls the same pure resolver rather than copying
-    policy into a consumer.
+    The fallback keeps early boot and recovery safe if the ephemeral ``/run``
+    artifact has not been published yet.
     """
 
     state = load_state(path)

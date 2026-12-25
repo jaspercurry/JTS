@@ -48,11 +48,9 @@ class HatEeprom:
 def read_hat_eeprom(hat_dir: str | Path = DEFAULT_HAT_DIR) -> HatEeprom | None:
     """Return the fitted HAT's declared identity, or None when there is none.
 
-    A board with no HAT and a kernel that publishes no ``hat`` node both answer
-    None: the caller must treat "no EEPROM" as "no extra evidence", never as a
-    distinct hardware claim. A node that publishes only some of the three
-    fields is still an answer — the blanks simply match no profile's declared
-    products, so a partial EEPROM routes nothing.
+    The caller must treat "no EEPROM" as "no extra evidence", never as a distinct
+    hardware claim. A node that publishes only some of the three fields is still an
+    answer: the blanks match no profile's declared products.
     """
 
     root = Path(hat_dir)
