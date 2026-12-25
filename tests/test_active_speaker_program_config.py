@@ -112,7 +112,7 @@ def test_protected_neutral_program_config_contains_only_declared_safety_shaping(
         limiter = filters[f"as_{role}_startup_limiter"]
         assert limiter["type"] == "Limiter"
         assert limiter["parameters"] == {
-            "soft_clip": True, "clip_limit": -12.0,
+            "soft_clip": False, "clip_limit": -12.0,
         }
     assert parsed["pipeline"][2]["names"] == [
         "as_woofer_program_protection_0", "as_woofer_startup_limiter",
@@ -211,7 +211,7 @@ def test_declared_tweeter_protection_plays_as_declared_and_a_shallow_slope_discl
         "as_tweeter_program_protection_0", "as_tweeter_startup_limiter",
     ]
     assert parsed["filters"]["as_tweeter_startup_limiter"] == {
-        "type": "Limiter", "parameters": {"soft_clip": True, "clip_limit": -12.0},
+        "type": "Limiter", "parameters": {"soft_clip": False, "clip_limit": -12.0},
     }
     assert parsed["devices"]["volume_limit"] == 0.0
     notes = event_field_maps(
@@ -283,7 +283,7 @@ _FILTERS_BLOCK = f"""filters:
     parameters: {{ delay: 0.0, unit: ms }}
   {_TWEETER_LIMITER}:
     type: Limiter
-    parameters: {{ soft_clip: true, clip_limit: -12.0 }}
+    parameters: {{ soft_clip: false, clip_limit: -12.0 }}
 """
 
 _ROUTED_PIPELINE = f"""pipeline:

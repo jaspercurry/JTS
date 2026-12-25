@@ -82,11 +82,12 @@ class ProgramHeadroomExhausted(ActiveSpeakerConfigError):
 
 
 def _emit_limiter_filter(name: str, *, clip_limit_db: float) -> list[str]:
+    # ``soft_clip: true`` bends every sample, not only peaks. See ADR-0502.
     return [
         f"  {name}:",
         "    type: Limiter",
         "    parameters:",
-        "      soft_clip: true",
+        "      soft_clip: false",
         f"      clip_limit: {fmt(clip_limit_db)}",
     ]
 
@@ -469,7 +470,7 @@ def _emit_baseline_driver_definitions(
     """The baseline graph's driver-domain (Layer A) filter definitions.
 
     The per-region Linkwitz-Riley crossover pair, then each driver's [delay,
-    non-positive baseline gain, soft-clip limiter] chain. The *intra-speaker*
+    non-positive baseline gain, limiter] chain. The *intra-speaker*
     half only — no program-domain headroom, no preference EQ.
     """
     lines: list[str] = []
@@ -508,7 +509,7 @@ def _emit_baseline_driver_definitions(
             clip_limit_db=BASELINE_LIMITER_CLIP_LIMIT_DB,
         ))
     # The local-sub lane definitions: LR4 low-pass (band-limit) + non-positive
-    # baseline gain + soft-clip limiter (excursion), same protection a main gets.
+    # baseline gain + limiter (excursion), same protection a main gets.
     if sub is not None:
         lines.extend(_emit_sub_baseline_definitions(sub.crossover_fc_hz))
     return lines
@@ -533,7 +534,7 @@ def _emit_bass_management_hp_definition(preset: ActiveSpeakerPreset) -> list[str
 
 def _emit_sub_startup_definitions(crossover_fc_hz: float) -> list[str]:
     """The local-sub startup/commissioning lane definitions: LR4 low-pass +
-    soft-clip limiter + hard mute.
+    limiter + hard mute.
 
     The sub starts muted for commissioning safety; the band-limit and excursion
     limiter are still present so an un-muting path arms a protected output."""
@@ -553,8 +554,7 @@ def _emit_sub_startup_definitions(crossover_fc_hz: float) -> list[str]:
 
 
 def _emit_sub_commissioning_definitions(crossover_fc_hz: float) -> list[str]:
-    """The local-sub commissioning lane definitions: LR4 low-pass + soft-clip
-    limiter only.
+    """The local-sub commissioning lane definitions: LR4 low-pass + limiter only.
 
     The lane's own startup mute is dropped (the per-output commission mute does
     the muting), so no orphan mute filter is emitted; the band-limit and
@@ -576,8 +576,8 @@ def _emit_sub_commissioning_definitions(crossover_fc_hz: float) -> list[str]:
 def _emit_sub_baseline_definitions(crossover_fc_hz: float) -> list[str]:
     """The local-sub baseline filter definitions: LR4 low-pass + gain + limiter.
 
-    The durable graph's sub protection is this ``gain <= 0`` + soft-clip
-    limiter, band-limited by the LR4 low-pass at the bass-management corner. The
+    The durable graph's sub protection is this ``gain <= 0`` + limiter,
+    band-limited by the LR4 low-pass at the bass-management corner. The
     commissioning-tone bounds (50 Hz floor / 300 ms) live in
     ``driver_protection.driver_protection_profile('subwoofer')`` instead.
     """
@@ -711,7 +711,7 @@ def _emit_commissioning_filter_definitions(
             driver_limiter_name(role),
             clip_limit_db=STARTUP_LIMITER_CLIP_LIMIT_DB,
         ))
-    # The local-sub lane definitions (LR4 low-pass + soft-clip limiter): the sub
+    # The local-sub lane definitions (LR4 low-pass + limiter): the sub
     # output is band-limited AND excursion-limited even in the commissioning
     # graph. Its muting is the per-output commission mask below.
     if preset.local_subwoofer is not None:

@@ -2086,19 +2086,11 @@ def test_baseline_commissioning_refuses_nonadjacent_or_cross_group_pair(
         ),
         pytest.param(
             "as_woofer_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: true\n      clip_limit: -1.0000",
+            "    parameters:\n      soft_clip: false\n      clip_limit: -1.0000",
             "as_woofer_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: true\n      clip_limit: 1.0000",
+            "    parameters:\n      soft_clip: false\n      clip_limit: 1.0000",
             "active_baseline_limiter_invalid",
             id="positive_limiter_clip",
-        ),
-        pytest.param(
-            "as_woofer_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: true\n      clip_limit: -1.0000",
-            "as_woofer_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: false\n      clip_limit: -1.0000",
-            "active_baseline_limiter_invalid",
-            id="limiter_without_soft_clip",
         ),
         pytest.param(
             "as_woofer_baseline_limiter:\n    type: Limiter",

@@ -102,7 +102,7 @@ def protected_neutral_program_origin(
     }:
         return False
     gain = {"type": "Gain", "parameters": {"gain": 0.0, "inverted": False, "mute": False}}
-    limiter = {"type": "Limiter", "parameters": {"soft_clip": True, "clip_limit": STARTUP_LIMITER_CLIP_LIMIT_DB}}
+    limiter = {"type": "Limiter", "parameters": {"soft_clip": False, "clip_limit": STARTUP_LIMITER_CLIP_LIMIT_DB}}
     if (filters["active_startup_headroom"] != gain
             or any(filters[name] != gain for name in mutes)
             or any(filters[name] != limiter for name in limiters.values())):
@@ -280,7 +280,7 @@ def emit_active_speaker_program_config(
 {metadata_yaml}
 # DO NOT HAND-EDIT. Static channel-routed program graph: program capture channel
 # c is routed to every physical output of role role_channels^-1(c), each carrying
-# its declared protection filter + soft-clip limiter. Played once (no reload
+# its declared protection filter + limiter. Played once (no reload
 # mid-program) while a 2-channel program WAV sequences the driver stimuli by
 # channel. The software volume ceiling remains non-positive.
 
