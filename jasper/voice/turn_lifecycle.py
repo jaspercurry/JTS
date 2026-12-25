@@ -19,11 +19,10 @@ from enum import Enum
 from typing import NoReturn
 
 from jasper.platform.log_event import log_event
+from jasper.platform.owned_task import await_cleanup_owned
 
 from jasper.voice.usage import SpendCap, UsageStore
-from ._tasks import (
-    await_cleanup_owned, cancel_tracked_tasks, capture_cleanup_error, run_cleanup_phases,
-)
+from ._tasks import cancel_tracked_tasks, capture_cleanup_error, run_cleanup_phases
 from .assistant_output import (
     INTERNAL_ERROR_CUE_SLUG,
     AssistantOutput,

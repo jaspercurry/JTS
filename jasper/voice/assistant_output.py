@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
 from jasper.platform.log_event import log_event
+from jasper.platform.owned_task import await_cleanup_owned
 
 from jasper.voice.assistant_loudness import active_voice_identity
 from jasper.volume.assistant_volume import (
@@ -39,7 +40,7 @@ from .cues.manager import (
 )
 from jasper.fanin.tts_routing import resolve_tts_routing_snapshot
 from jasper.volume.volume_coordinator import VolumeCoordinator
-from ._tasks import await_cleanup_owned, capture_cleanup_error, run_cleanup_phases
+from ._tasks import capture_cleanup_error, run_cleanup_phases
 from .earcons import (
     generate_listening_chirp,
     generate_mute_click,
@@ -77,40 +78,19 @@ class FanInDucker:
     async def duck(self) -> None:
         if self._ducked:
             return
-        worker = asyncio.create_task(
-            self._playout.program_duck(True),
-            name="fanin-program-duck-on",
-        )
-        deferred_cancel = False
-        current = asyncio.current_task()
-        while not worker.done():
+
+        async def duck_on() -> None:
             try:
-                await asyncio.wait({worker})
-            except asyncio.CancelledError:
-                if current is None or current.cancelling() == 0:
-                    break
-                deferred_cancel = True
-                current.uncancel()
-        if worker.cancelled():
-            raise asyncio.CancelledError
-        error = worker.exception()
-        ok = worker.result() if error is None else False
-        # Once the bounded worker ran, False and unexpected failures are
-        # ambiguous: the ON may have been delivered before the reported
-        # error. Conservatively own one idempotent OFF so every caller's
-        # cleanup restores the remote state before releasing output.
-        self._ducked = True
-        if error is not None:
-            if deferred_cancel:
-                raise asyncio.CancelledError from None
-            raise error
-        if not ok:
-            if deferred_cancel:
-                raise asyncio.CancelledError
-            return
-        log_event(logger, "voice.duck", on="true")
-        if deferred_cancel:
-            raise asyncio.CancelledError
+                ok = await self._playout.program_duck(True)
+            finally:
+                # False and an error are ambiguous: the ON may have been
+                # delivered. Own one idempotent OFF, so every caller's cleanup
+                # restores the remote state before it releases output.
+                self._ducked = True
+            if ok:
+                log_event(logger, "voice.duck", on="true")
+
+        await await_cleanup_owned(duck_on(), task_name="fanin-program-duck-on")
 
     async def restore(self) -> None:
         if not self._ducked:
