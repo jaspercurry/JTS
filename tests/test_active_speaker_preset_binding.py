@@ -387,6 +387,29 @@ def test_compile_preset_from_crossover_preview_stereo_delay_mismatch_blocks() ->
     }
 
 
+@pytest.mark.parametrize("sides", [1, 2])
+def test_a_three_way_declaration_compiles_every_crossover_and_output(sides) -> None:
+    topology = (
+        mono_output_topology(mode="active_3_way")
+        if sides == 1
+        else _stereo_topology(way_count=3)
+    )
+    preview = _crossover_preview(topology, frequency_hz=2800, way_count=3)
+
+    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+        topology, preview
+    )
+
+    assert preset is not None, issues
+    assert [
+        (region.lower_driver, region.upper_driver, region.fc_hz)
+        for region in preset.crossover_regions
+    ] == [("woofer", "mid", 450), ("mid", "tweeter", 2800)]
+    assert [
+        (output.index, output.driver_role) for output in preset.channel_map.outputs
+    ] == list(enumerate(["woofer", "mid", "tweeter"] * sides))
+
+
 @pytest.mark.parametrize(
     ("overrides", "sub_output", "code"),
     [
