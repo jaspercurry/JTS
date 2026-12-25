@@ -115,7 +115,7 @@ class FaninStatus(TypedDict):
 
 
 class OutputdAecLatency(TypedDict):
-    # null when the sample rate is 0 (snapshot.rs `push_kv_f64_opt`).
+    # null when the sample rate is 0.
     chip_ref_queue_ms: float | None
     dac_presentation_ms: float | None
     playback_queue_ms: float | None

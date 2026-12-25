@@ -44,7 +44,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -55,7 +55,7 @@ use crate::mixer::gain_db_to_linear;
 use crate::types::SegmentKind;
 use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
-use jasper_tts_protocol::loudness::TtsLoudnessSnapshot;
+use jasper_tts_protocol::loudness::LoudnessCell;
 use jasper_tts_protocol::{
     serve_client, QueuedTtsCommand, TtsCommand, TtsCommandSink, TtsServerCounters,
     TTS_FRAME_DEADLINE,
@@ -73,39 +73,6 @@ pub struct TtsMetrics {
     pub flushed_frames: Arc<AtomicU64>,
     pub max_pending_frames: u64,
     pub loudness: Arc<LoudnessCell>,
-}
-
-/// The assistant-loudness snapshot STATUS reads. `OutputCore` publishes into it
-/// once per period on the real-time loop and the state server reads it; both
-/// sides `try_lock`, so neither ever waits on the other.
-#[derive(Default)]
-pub struct LoudnessCell {
-    snapshot: Mutex<TtsLoudnessSnapshot>,
-    publish_skips: AtomicU64,
-}
-
-impl LoudnessCell {
-    /// A skipped publish leaves STATUS one period stale; the next one refreshes it.
-    pub fn publish(&self, snapshot: TtsLoudnessSnapshot) {
-        match self.snapshot.try_lock() {
-            Ok(mut slot) => *slot = snapshot,
-            Err(_) => {
-                self.publish_skips.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-    }
-
-    /// On the rare contention, a default snapshot; the next read refreshes it.
-    pub fn read(&self) -> TtsLoudnessSnapshot {
-        self.snapshot
-            .try_lock()
-            .map(|snapshot| snapshot.clone())
-            .unwrap_or_default()
-    }
-
-    pub fn publish_skips(&self) -> u64 {
-        self.publish_skips.load(Ordering::Relaxed)
-    }
 }
 
 impl TtsMetrics {

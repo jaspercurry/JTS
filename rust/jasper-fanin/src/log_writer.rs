@@ -5,7 +5,7 @@
 //! The daemon's one off-thread log writer, `fanin-ring-log`. A SCHED_FIFO
 //! thread hands its log events here instead of formatting or writing them.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use jasper_tts_protocol::loudness::{AssistantGainDecision, SegmentKind};
 use log::{info, warn};
 
 use crate::lane_resampler::RefillEdge;
-use crate::mixer::ring_output::{format_ring_stall_event, RingStallEvent};
+use crate::mixer::ring_output::{format_ring_stall_event, RingObservability, RingStallEvent};
 use crate::tts::log_assistant_loudness_decision;
 
 /// Bounded capacity of the `fanin-ring-log` channel (`RingOutput::stall_log`
@@ -107,12 +107,6 @@ pub(crate) enum LaneEvent {
         opens: u64,
         retries: u64,
     },
-    DirectDrainStats {
-        drains: u64,
-        mean_avail: f64,
-        max_avail: u64,
-        hist: [u64; 6],
-    },
     DecayRefill(RefillEdge),
 }
 
@@ -121,14 +115,15 @@ pub(crate) enum LaneEvent {
 pub(crate) struct LaneLog {
     pub(crate) label: &'static str,
     pub(crate) tx: SyncSender<FaninLogEvent>,
-    pub(crate) dropped: Arc<AtomicU64>,
+    /// Counts the events the channel refused in `stall_log_dropped`.
+    pub(crate) ring: Arc<RingObservability>,
 }
 
 impl LaneLog {
     pub(crate) fn send(&self, event: LaneEvent) {
         let label = self.label;
         send_drop_counted(&self.tx, FaninLogEvent::Lane { label, event }, || {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.ring.stall_log_dropped.fetch_add(1, Ordering::Relaxed);
         });
     }
 }
@@ -230,16 +225,6 @@ fn log_lane_event(label: &str, device: &str, event: LaneEvent) {
             "event=fanin.usb_direct.present device={} buffer_frames={} opens={} retries={} (reopened)",
             device, buffer_frames, opens, retries,
         ),
-        LaneEvent::DirectDrainStats {
-            drains,
-            mean_avail,
-            max_avail,
-            hist,
-        } => info!(
-            "event=fanin.direct.drain_stats device={} drains={} mean_avail={:.1} max_avail={} \
-             hist=[{},{},{},{},{},{}] (frames; buckets [0,64,128,192,256,320,+))",
-            device, drains, mean_avail, max_avail, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5],
-        ),
         LaneEvent::DecayRefill(RefillEdge::Enter { deficit_frames }) => info!(
             "event=fanin.decay_refill state=enter reason=not_l0 deficit_frames={}",
             deficit_frames,
@@ -253,6 +238,7 @@ fn log_lane_event(label: &str, device: &str, event: LaneEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicU64;
 
     // ---- Bounded log channel (must never block the SCHED_FIFO work loop) ----
 
@@ -285,14 +271,14 @@ mod tests {
         let log = LaneLog {
             label: "usbsink",
             tx,
-            dropped: Arc::new(AtomicU64::new(0)),
+            ring: Arc::new(RingObservability::default()),
         };
         log.send(LaneEvent::Xrun {
             count: 3,
             suppressed: 0,
         });
         log.send(LaneEvent::WakeRamp);
-        assert_eq!(log.dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(log.ring.stall_log_dropped.load(Ordering::Relaxed), 1);
         assert_eq!(
             rx.try_recv().unwrap(),
             FaninLogEvent::Lane {

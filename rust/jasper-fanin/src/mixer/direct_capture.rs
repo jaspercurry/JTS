@@ -9,11 +9,10 @@
 
 use super::*;
 
-/// Shared USB DIRECT counters for the STATUS `direct{}` block. The mixer work
-/// thread writes them from the direct-capture state machine; the
-/// state-server thread reads them lock-free. Cloned into
-/// [`crate::state::InputSnapshotSource`] at construction.
-#[derive(Clone)]
+/// The USB DIRECT lane's gauges, for the STATUS `direct{}` block. The mixer
+/// thread and the source notifier write them; STATUS and the host-clock thread
+/// read the same atomics.
+#[derive(Default)]
 pub struct DirectObservability {
     /// The capture device the direct lane opens (`hw:UAC2Gadget` or override).
     pub device: String,
@@ -29,49 +28,49 @@ pub struct DirectObservability {
     /// the PCM is really running so the STATUS geometry can't overclaim. Atomic
     /// (not a plain `u32`) so a reopen after unplug can re-store the freshly
     /// negotiated size, mirroring the `opens`/`retries`/`present` idiom.
-    pub buffer_frames: Arc<AtomicU64>,
+    pub buffer_frames: AtomicU64,
     /// Whether the gadget capture is currently open (`Present`) — the live
     /// "is the USB host attached and captured" gauge.
-    pub present: Arc<AtomicBool>,
+    pub present: AtomicBool,
     /// Edge-detected host-frame flow used by mux's fast USB wake path. A helper
     /// thread samples the already-published input counter; the audio thread does
     /// no notification I/O and never reads this field.
-    pub streaming: Arc<AtomicBool>,
+    pub streaming: AtomicBool,
     /// Since-boot false→true / true→false streaming edges.
-    pub stream_starts: Arc<AtomicU64>,
-    pub stream_stops: Arc<AtomicU64>,
+    pub stream_starts: AtomicU64,
+    pub stream_stops: AtomicU64,
     /// Best-effort mux wake delivery counters. A failure is safe because mux's
     /// fixed patrol observes the published ``streaming`` state.
-    pub notify_attempts: Arc<AtomicU64>,
-    pub notify_failures: Arc<AtomicU64>,
+    pub notify_attempts: AtomicU64,
+    pub notify_failures: AtomicU64,
     /// Cumulative successful opens of the gadget capture (climbs on first open
     /// and on every reopen after an unplug/loss).
-    pub opens: Arc<AtomicU64>,
+    pub opens: AtomicU64,
     /// Cumulative reopen attempts QUEUED while Absent (a growing value with
     /// `present=false` means the gadget is not attachable — bridge holding it,
     /// or no host). An attempt is counted when handed to the
     /// `fanin-direct-opener` thread (#2533), including the handover that
     /// retires a dead handle; the ~2 s latch governs the next attempt.
-    pub retries: Arc<AtomicU64>,
+    pub retries: AtomicU64,
     /// Whether a device open is currently QUEUED on the `fanin-direct-opener`
     /// thread (#2533). A value stuck `true` alongside a climbing `retries`
     /// means the open itself is hanging, which costs silence on this lane
     /// rather than an audio glitch.
-    pub reopen_pending: Arc<AtomicBool>,
+    pub reopen_pending: AtomicBool,
     /// Cumulative zombie-handle forced reopens: a run of
     /// `DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS` consecutive zero-avail drains while
     /// Present tripped a close + bounded re-open of the gadget capture. A growing
     /// value means the gadget function is being rebuilt underneath fan-in (UDC
     /// rebind / usbsink stop-start) and this lane is self-healing the deaf handle
     /// instead of needing a manual fan-in restart. Surfaced via STATUS.
-    pub reopens: Arc<AtomicU64>,
+    pub reopens: AtomicU64,
     /// Consecutive zero-avail drain count. Incremented each drain entry where
     /// `avail_update()` reported exactly 0 while Present; reset to 0 the moment any
     /// avail > 0 is seen or the handle transitions to Absent/reopened. When it
     /// reaches `DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS` the zombie-reopen fires — but ONLY
     /// once `frames_flowed_since_open` latched (see below), so an attached-idle host
     /// that never streamed on this handle can accumulate the streak but never trip.
-    pub zero_avail_streak: Arc<AtomicU64>,
+    pub zero_avail_streak: AtomicU64,
     /// Flowing→dead edge latch guarding the zombie detector against an ordinary
     /// attached-but-silent host, which can hold `avail≈0` indefinitely with no
     /// gadget rebuild. Set `true` the first time a drain sees `avail > 0` on the
@@ -79,12 +78,12 @@ pub struct DirectObservability {
     /// The zombie-reopen only fires once this is `true` — the handle demonstrably
     /// fed this lane and then went deaf — bounding reopens to one per real
     /// rebuild. Lock-free atomic, same mixer-writes / state-reads idiom.
-    pub frames_flowed_since_open: Arc<AtomicBool>,
+    pub frames_flowed_since_open: AtomicBool,
     /// Render-period index of the LAST handle-liveness probe, so the probe fires
     /// on the `DIRECT_LIVENESS_PROBE_EVERY_PERIODS` (~1 s) cadence off the drain
     /// count rather than every period (a `snd_pcm_status` ioctl is a real
     /// syscall). Mixer-thread only.
-    pub liveness_last_checked_drain: Arc<AtomicU64>,
+    pub liveness_last_checked_drain: AtomicU64,
     /// Cumulative liveness-probe forced reopens: the count of times the ~1 s
     /// `snd_pcm_status` probe found the open handle dead (ioctl `-ENODEV` or
     /// `State::Disconnected`) and this lane self-healed with a bounded reopen.
@@ -95,7 +94,7 @@ pub struct DirectObservability {
     /// signal caught the rebuild. Which signal fires first is timing-dependent,
     /// so read these two as "which probe caught it," not as a clean
     /// live-vs-idle partition. Surfaced via STATUS alongside `reopens`.
-    pub card_gen_reopens: Arc<AtomicU64>,
+    pub card_gen_reopens: AtomicU64,
     /// Drain-entry avail dwell stats. SINCE-BOOT cumulative (matches the
     /// `opens`/`retries` idiom in this block — no reset-on-read state to carry,
     /// and a monotonic denominator makes the STATUS `mean` a lifetime average
@@ -105,34 +104,6 @@ pub struct DirectObservability {
     pub drain_stats: DrainStats,
 }
 
-impl DirectObservability {
-    /// A lane's counters at construction: every gauge zero/false and the
-    /// geometry it was built with. The caller stores the outcome of its first
-    /// open into `present` / `opens` / `buffer_frames`.
-    pub(super) fn new(device: String, period_frames: u32) -> Self {
-        DirectObservability {
-            device,
-            period_frames,
-            buffer_frames: Arc::new(AtomicU64::new(0)),
-            present: Arc::new(AtomicBool::new(false)),
-            streaming: Arc::new(AtomicBool::new(false)),
-            stream_starts: Arc::new(AtomicU64::new(0)),
-            stream_stops: Arc::new(AtomicU64::new(0)),
-            notify_attempts: Arc::new(AtomicU64::new(0)),
-            notify_failures: Arc::new(AtomicU64::new(0)),
-            opens: Arc::new(AtomicU64::new(0)),
-            retries: Arc::new(AtomicU64::new(0)),
-            reopen_pending: Arc::new(AtomicBool::new(false)),
-            reopens: Arc::new(AtomicU64::new(0)),
-            zero_avail_streak: Arc::new(AtomicU64::new(0)),
-            frames_flowed_since_open: Arc::new(AtomicBool::new(false)),
-            liveness_last_checked_drain: Arc::new(AtomicU64::new(0)),
-            card_gen_reopens: Arc::new(AtomicU64::new(0)),
-            drain_stats: DrainStats::new(),
-        }
-    }
-}
-
 /// Since-boot drain-entry avail dwell accumulators. One sample per
 /// `drain_direct_capture` call: the `avail_update()` reading at drain entry,
 /// which is the standing gadget-capture dwell the ~186-frame symptom measures.
@@ -140,49 +111,29 @@ impl DirectObservability {
 /// a mutex and the state-server thread can read a consistent-enough snapshot for
 /// STATUS (each field is independently monotonic; a torn read across fields at
 /// most skews one poll's mean by one sample — acceptable for observability).
-#[derive(Clone)]
+#[derive(Default)]
 pub struct DrainStats {
     /// Number of drain-entry samples recorded (the histogram/mean denominator).
-    pub count: Arc<AtomicU64>,
+    pub count: AtomicU64,
     /// Running sum of drain-entry avail (frames). `mean = sum / count`.
-    pub sum: Arc<AtomicU64>,
+    pub sum: AtomicU64,
     /// Maximum drain-entry avail observed (frames).
-    pub max: Arc<AtomicU64>,
+    pub max: AtomicU64,
     /// Fixed 64-frame-step histogram of drain-entry avail (see
     /// [`drain_avail_bucket`]). Index i counts samples in that bucket.
-    pub hist: [Arc<AtomicU64>; DRAIN_AVAIL_BUCKETS],
-}
-
-impl Default for DrainStats {
-    fn default() -> Self {
-        DrainStats::new()
-    }
+    pub hist: [AtomicU64; DRAIN_AVAIL_BUCKETS],
 }
 
 impl DrainStats {
-    /// Fresh zeroed accumulators. `pub` so the state-server fixtures can build a
-    /// direct-lane snapshot without reaching into the atomics field-by-field.
-    pub fn new() -> Self {
-        DrainStats {
-            count: Arc::new(AtomicU64::new(0)),
-            sum: Arc::new(AtomicU64::new(0)),
-            max: Arc::new(AtomicU64::new(0)),
-            hist: std::array::from_fn(|_| Arc::new(AtomicU64::new(0))),
-        }
-    }
-
     /// Record one drain-entry avail sample (frames). Lock-free, allocation-free,
     /// syscall-free — safe to call every render cycle on the hot path. Negative
-    /// avail (never seen at a real `Ok` reading) is clamped to 0. Returns the
-    /// post-increment count so the caller can rate-limit its INFO log off it
-    /// without a second load.
-    pub(super) fn record(&self, avail: i64) -> u64 {
+    /// avail (never seen at a real `Ok` reading) is clamped to 0.
+    pub(crate) fn record(&self, avail: i64) {
         let a = avail.max(0) as u64;
-        let count = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+        self.count.fetch_add(1, Ordering::Relaxed);
         self.sum.fetch_add(a, Ordering::Relaxed);
         self.max.fetch_max(a, Ordering::Relaxed);
         self.hist[drain_avail_bucket(avail)].fetch_add(1, Ordering::Relaxed);
-        count
     }
 }
 
@@ -247,10 +198,8 @@ pub(super) struct DirectOpener {
     /// A request is queued and its result has not been collected. At most one is
     /// ever outstanding, so a slow/hung open cannot build a backlog.
     in_flight: bool,
-    /// The STATUS mirror of `in_flight` (`direct.reopen_pending`), shared with the
-    /// state-server thread. A value stuck at `true` means the device open itself
-    /// is hanging — which no longer costs audio, which is the point of deferring it.
-    pending_gauge: Arc<AtomicBool>,
+    /// Carries the STATUS mirror of `in_flight` (`reopen_pending`).
+    obs: Arc<DirectObservability>,
     /// Retired handles this opener could not hand over yet. `Drop` on a `PCM` is
     /// `snd_pcm_close` — a blocking device call — so a handle that cannot be
     /// queued is PARKED here rather than dropped on the render thread; the next
@@ -271,7 +220,7 @@ pub(super) struct DirectOpener {
 impl DirectOpener {
     /// Spawn the opener thread. Called at lane construction (`Mixer::new`, which
     /// `main` runs before `mlockall`, like every other fan-in helper thread).
-    pub(super) fn spawn(pending_gauge: Arc<AtomicBool>) -> std::io::Result<Self> {
+    pub(super) fn spawn(obs: Arc<DirectObservability>) -> std::io::Result<Self> {
         let (req_tx, req_rx) = std::sync::mpsc::channel::<DirectOpenRequest>();
         let (res_tx, res_rx) = std::sync::mpsc::channel::<DirectOpenOutcome>();
         jasper_daemon::spawn_helper("fanin-direct-opener".into(), move || {
@@ -299,14 +248,16 @@ impl DirectOpener {
             req_tx,
             res_rx,
             in_flight: false,
-            pending_gauge,
+            obs,
             parked: Vec::new(),
         })
     }
 
     /// Mirror `in_flight` into the STATUS gauge. One relaxed store.
     fn publish_pending(&self) {
-        self.pending_gauge.store(self.in_flight, Ordering::Relaxed);
+        self.obs
+            .reopen_pending
+            .store(self.in_flight, Ordering::Relaxed);
     }
 
     /// Queue one retire+open. Returns whether it was queued: `false` when a
@@ -561,11 +512,11 @@ fn drain_direct_capture(
         };
         if !drain_entry_recorded {
             drain_entry_recorded = true;
-            record_drain_entry(input, avail);
             // Track the zero-avail streak on the drain-ENTRY sample only (once
             // per drain call, like the dwell stats); see
             // `frames_flowed_since_open` and `zero_avail_streak` for the gate.
             if let Some(obs) = &input.direct_obs {
+                obs.drain_stats.record(avail);
                 if avail == 0 {
                     let streak = obs.zero_avail_streak.fetch_add(1, Ordering::Relaxed) + 1;
                     let flowed = obs.frames_flowed_since_open.load(Ordering::Relaxed);
@@ -620,7 +571,7 @@ fn drain_direct_capture(
                 }
                 Ok(n) => {
                     let got = n * channels;
-                    input.frames_read.fetch_add(n as u64, Ordering::Relaxed);
+                    input.obs.frames_read.fetch_add(n as u64, Ordering::Relaxed);
                     if let Some(r) = input.resampler.as_mut() {
                         // No `>> 16` anywhere on this route (#2223), so a hi-res
                         // host's low bits reach the sum.
@@ -647,30 +598,6 @@ fn drain_direct_capture(
         }
     }
     DirectDrainOutcome::Ok
-}
-
-/// Record one drain-ENTRY avail sample into the lane's since-boot drain stats
-/// and, every [`DRAIN_STATS_LOG_EVERY`] drains, hand a summary to
-/// `fanin-ring-log`. A `None` `direct_obs` (never true on a direct lane) is a
-/// silent no-op.
-fn record_drain_entry(input: &Input, avail: i64) {
-    let Some(obs) = &input.direct_obs else {
-        return;
-    };
-    let stats = &obs.drain_stats;
-    let count = stats.record(avail);
-    // The counter itself is the rate limiter: log only on the exact multiple so
-    // there is no separate "last logged" state and the cadence is O(1).
-    if count % DRAIN_STATS_LOG_EVERY == 0 {
-        let sum = stats.sum.load(Ordering::Relaxed);
-        let max = stats.max.load(Ordering::Relaxed);
-        input.log(LaneEvent::DirectDrainStats {
-            drains: count,
-            mean_avail: (sum as f64) / (count as f64),
-            max_avail: max,
-            hist: std::array::from_fn(|i| stats.hist[i].load(Ordering::Relaxed)),
-        });
-    }
 }
 
 /// Recover a direct-capture xrun (EPIPE/ESTRPIPE): count it, `try_recover` the
@@ -876,8 +803,12 @@ mod tests {
     /// A lane with no capture handle, shaped like `open_direct_input`'s
     /// gadget-absent-at-startup result.
     fn absent_lane(periods_until_retry: u64) -> Input {
-        let obs = DirectObservability::new(TEST_DEVICE.to_string(), DIRECT_PERIOD_FRAMES);
-        let direct_opener = DirectOpener::spawn(Arc::clone(&obs.reopen_pending)).unwrap();
+        let obs = Arc::new(DirectObservability {
+            device: TEST_DEVICE.to_string(),
+            period_frames: DIRECT_PERIOD_FRAMES,
+            ..Default::default()
+        });
+        let direct_opener = DirectOpener::spawn(Arc::clone(&obs)).unwrap();
         Input {
             direct: Some(DirectCapture::Absent {
                 periods_until_retry,

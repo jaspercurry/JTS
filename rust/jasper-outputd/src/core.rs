@@ -15,12 +15,11 @@ use crate::assistant_source::{
 use crate::fake::FakeContentSource;
 use crate::ledger::{PlayoutEvent, PlayoutLedger, SegmentId, DEFAULT_TERMINAL_SEGMENT_RETENTION};
 use crate::mixer::{mix_saturating, sanitize_tts_gain_db};
-use crate::tts::LoudnessCell;
 use crate::types::{narrow_period, AssistantProfile, AudioFormat, SegmentKind};
 use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::loudness::{
     linear_to_db, AssistantGainDecision, AssistantLoudness, AssistantLoudnessConfig,
-    HeldLoudnessReference, MixStage,
+    HeldLoudnessReference, LoudnessCell, MixStage,
 };
 use jasper_tts_protocol::VolumeContext;
 

@@ -10,11 +10,11 @@
 //! loop beyond the bounded deques.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use jasper_daemon::json::{
-    push_key as push_json_key, push_kv_bool as push_json_bool, push_kv_f64 as push_json_f64,
-    push_kv_f64_opt as push_json_f64_opt, push_kv_u64 as push_json_u64,
-};
+use jasper_daemon::json::round_to;
+use serde_json::{json, Value};
 
 use crate::{assistant_profile_confidence_in_range, assistant_profile_db_in_range, VolumeContext};
 pub use crate::{AssistantProfile, SegmentKind};
@@ -498,15 +498,8 @@ impl AssistantLoudness {
         self.content.anchor_lufs()
     }
 
-    pub fn last_decision(&self) -> Option<&AssistantGainDecision> {
-        self.last_decision.as_ref()
-    }
-
-    /// Build the STATUS `assistant_loudness` snapshot directly from engine
-    /// state (outputd's path; fan-in derives an equivalent snapshot from its
-    /// seqlock'd atomics). `volume_context_rejected` is the daemon-owned reject
-    /// counter (the engine does not count rejections). Decision-derived fields
-    /// are `None` until the first decision, matching fan-in's gating.
+    /// `volume_context_rejected` is the daemon's count: the engine keeps none.
+    /// Decision-derived fields are `None` until the first decision.
     pub fn loudness_snapshot(&self, volume_context_rejected: u64) -> TtsLoudnessSnapshot {
         let decision = self.last_decision.as_ref();
         TtsLoudnessSnapshot {
@@ -672,12 +665,8 @@ pub fn apply_gain(sample: i32, gain_linear: f32) -> i32 {
     scaled.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }
 
-/// The one snapshot of assistant-loudness state both daemons surface under
-/// `tts.assistant_loudness` in STATUS. fan-in derives it from its seqlock'd
-/// atomics; outputd derives it directly from the engine. The struct and its
-/// renderer ([`render_assistant_loudness`]) live here so the two daemons'
-/// `/state` shapes cannot drift — the same "one wire vocabulary, per-daemon
-/// values" rule the FLUSH_SYNC ack follows.
+/// The assistant-loudness state both daemons surface under
+/// `tts.assistant_loudness` in STATUS, through [`render_assistant_loudness`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TtsLoudnessSnapshot {
     pub content_short_lufs: Option<f64>,
@@ -701,143 +690,79 @@ pub struct TtsLoudnessSnapshot {
     pub held_assistant: Option<HeldLoudnessReference>,
 }
 
-/// Canonical top-level JSON keys of the `tts.assistant_loudness` STATUS object.
-///
-/// Both fan-in and outputd render this object through
-/// [`render_assistant_loudness`], and each daemon's state test asserts the
-/// rendered object carries every key here — so the two `/state` surfaces cannot
-/// drift, the same contract [`crate::FLUSH_SYNC_ACK_KEYS`] enforces for the ack.
-pub const ASSISTANT_LOUDNESS_STATUS_KEYS: &[&str] = &[
-    "content_short_lufs",
-    "content_anchor_lufs",
-    "decision_seen",
-    "calibrated",
-    "profile_confidence",
-    "baseline_lufs",
-    "target_lufs",
-    "source_lufs",
-    "source_peak_dbfs",
-    "requested_gain_db",
-    "peak_cap_gain_db",
-    "final_gain_db",
-    "target_speaker_lufs",
-    "envelope_offset_lu",
-    "reference_kind",
-    "volume_context",
-    "volume_context_rejected",
-    "held_content",
-    "held_assistant",
-];
-
-/// Canonical JSON keys of the nested `volume_context` object (when present).
-pub const ASSISTANT_LOUDNESS_VOLUME_CONTEXT_KEYS: &[&str] = &[
-    "canonical_db",
-    "downstream_db",
-    "tts_envelope_lufs",
-    "muted",
-    "stamp_boot_ns",
-];
-
-/// Canonical JSON keys of a nested held-reference object (`held_content` /
-/// `held_assistant`, when present).
-pub const ASSISTANT_LOUDNESS_REFERENCE_KEYS: &[&str] =
-    &["speaker_lufs", "canonical_db", "calibration_offset_lu"];
-
-/// Render `snapshot` as the `tts.assistant_loudness` JSON object (including the
-/// enclosing braces) into `buf`. Both daemons call this so their STATUS shapes
-/// are byte-identical — the single writer of these keys.
-pub fn render_assistant_loudness(buf: &mut String, snapshot: &TtsLoudnessSnapshot) {
-    buf.push('{');
-    push_json_f64_opt(buf, "content_short_lufs", snapshot.content_short_lufs, 1);
-    buf.push(',');
-    push_json_f64_opt(buf, "content_anchor_lufs", snapshot.content_anchor_lufs, 1);
-    buf.push(',');
-    push_json_bool(buf, "decision_seen", snapshot.decision_seen);
-    buf.push(',');
-    push_json_bool(buf, "calibrated", snapshot.calibrated);
-    buf.push(',');
-    push_json_f64(buf, "profile_confidence", snapshot.profile_confidence, 2);
-    buf.push(',');
-    push_json_f64_opt(buf, "baseline_lufs", snapshot.baseline_lufs, 1);
-    buf.push(',');
-    push_json_f64_opt(buf, "target_lufs", snapshot.target_lufs, 1);
-    buf.push(',');
-    push_json_f64_opt(buf, "source_lufs", snapshot.source_lufs, 1);
-    buf.push(',');
-    push_json_f64_opt(buf, "source_peak_dbfs", snapshot.source_peak_dbfs, 1);
-    buf.push(',');
-    push_json_f64_opt(buf, "requested_gain_db", snapshot.requested_gain_db, 1);
-    buf.push(',');
-    push_json_f64_opt(buf, "peak_cap_gain_db", snapshot.peak_cap_gain_db, 1);
-    buf.push(',');
-    push_json_f64_opt(buf, "final_gain_db", snapshot.final_gain_db, 1);
-    buf.push(',');
-    push_json_f64_opt(buf, "target_speaker_lufs", snapshot.target_speaker_lufs, 1);
-    buf.push(',');
-    push_json_f64_opt(buf, "envelope_offset_lu", snapshot.envelope_offset_lu, 1);
-    buf.push(',');
-    match snapshot.reference_kind {
-        Some(kind) => {
-            buf.push_str(r#""reference_kind":""#);
-            buf.push_str(kind);
-            buf.push('"');
-        }
-        None => buf.push_str(r#""reference_kind":null"#),
-    }
-    buf.push(',');
-    buf.push_str(r#""volume_context":"#);
-    match snapshot.volume_context {
-        Some(context) => {
-            buf.push('{');
-            push_json_f64(buf, "canonical_db", context.canonical_db as f64, 1);
-            buf.push(',');
-            push_json_f64(buf, "downstream_db", context.downstream_db as f64, 1);
-            buf.push(',');
-            push_json_f64(
-                buf,
-                "tts_envelope_lufs",
-                context.tts_envelope_lufs as f64,
-                1,
-            );
-            buf.push(',');
-            push_json_bool(buf, "muted", context.muted);
-            buf.push(',');
-            push_json_u64(buf, "stamp_boot_ns", context.stamp_boot_ns);
-            buf.push('}');
-        }
-        None => buf.push_str("null"),
-    }
-    buf.push(',');
-    push_json_u64(
-        buf,
-        "volume_context_rejected",
-        snapshot.volume_context_rejected,
-    );
-    buf.push(',');
-    push_json_reference(buf, "held_content", snapshot.held_content);
-    buf.push(',');
-    push_json_reference(buf, "held_assistant", snapshot.held_assistant);
-    buf.push('}');
+/// The assistant-loudness snapshot STATUS reads. The audio thread publishes once
+/// per period and only `try_lock`s; the state thread holds the lock for one copy.
+#[derive(Debug, Default)]
+pub struct LoudnessCell {
+    snapshot: Mutex<TtsLoudnessSnapshot>,
+    publish_skips: AtomicU64,
 }
 
-fn push_json_reference(buf: &mut String, key: &str, reference: Option<HeldLoudnessReference>) {
-    push_json_key(buf, key);
-    let Some(reference) = reference else {
-        buf.push_str("null");
-        return;
+impl LoudnessCell {
+    /// A skipped publish leaves STATUS one period stale.
+    pub fn publish(&self, snapshot: TtsLoudnessSnapshot) {
+        match self.snapshot.try_lock() {
+            Ok(mut slot) => *slot = snapshot,
+            Err(_) => {
+                self.publish_skips.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn read(&self) -> TtsLoudnessSnapshot {
+        self.snapshot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn publish_skips(&self) -> u64 {
+        self.publish_skips.load(Ordering::Relaxed)
+    }
+}
+
+/// The `tts.assistant_loudness` STATUS object of both daemons.
+pub fn render_assistant_loudness(snapshot: &TtsLoudnessSnapshot) -> Value {
+    let db = |value: Option<f64>| value.map(|value| round_to(value, 1));
+    let held = |reference: Option<HeldLoudnessReference>| {
+        reference.map(|reference| {
+            json!({
+                "speaker_lufs": round_to(reference.speaker_lufs.into(), 1),
+                "canonical_db": round_to(reference.canonical_db.into(), 1),
+                "calibration_offset_lu": round_to(reference.calibration_offset_lu.into(), 1),
+            })
+        })
     };
-    buf.push('{');
-    push_json_f64(buf, "speaker_lufs", reference.speaker_lufs as f64, 1);
-    buf.push(',');
-    push_json_f64(buf, "canonical_db", reference.canonical_db as f64, 1);
-    buf.push(',');
-    push_json_f64(
-        buf,
-        "calibration_offset_lu",
-        reference.calibration_offset_lu as f64,
-        1,
-    );
-    buf.push('}');
+    let volume_context = snapshot.volume_context.map(|context| {
+        json!({
+            "canonical_db": round_to(context.canonical_db.into(), 1),
+            "downstream_db": round_to(context.downstream_db.into(), 1),
+            "tts_envelope_lufs": round_to(context.tts_envelope_lufs.into(), 1),
+            "muted": context.muted,
+            "stamp_boot_ns": context.stamp_boot_ns,
+        })
+    });
+    json!({
+        "content_short_lufs": db(snapshot.content_short_lufs),
+        "content_anchor_lufs": db(snapshot.content_anchor_lufs),
+        "decision_seen": snapshot.decision_seen,
+        "calibrated": snapshot.calibrated,
+        "profile_confidence": round_to(snapshot.profile_confidence, 2),
+        "baseline_lufs": db(snapshot.baseline_lufs),
+        "target_lufs": db(snapshot.target_lufs),
+        "source_lufs": db(snapshot.source_lufs),
+        "source_peak_dbfs": db(snapshot.source_peak_dbfs),
+        "requested_gain_db": db(snapshot.requested_gain_db),
+        "peak_cap_gain_db": db(snapshot.peak_cap_gain_db),
+        "final_gain_db": db(snapshot.final_gain_db),
+        "target_speaker_lufs": db(snapshot.target_speaker_lufs),
+        "envelope_offset_lu": db(snapshot.envelope_offset_lu),
+        "reference_kind": snapshot.reference_kind,
+        "volume_context": volume_context,
+        "volume_context_rejected": snapshot.volume_context_rejected,
+        "held_content": held(snapshot.held_content),
+        "held_assistant": held(snapshot.held_assistant),
+    })
 }
 
 /// Frames over which a live gain change ramps to its new target (100 ms).
@@ -1795,59 +1720,16 @@ mod tests {
         assert!((ramp.current_linear() - gain_db_to_linear(MIN_TTS_GAIN_DB)).abs() < 1e-9);
     }
 
+    /// The only pin on the keys inside `volume_context` and the held references:
+    /// both daemons' committed contracts see those as `null`.
     #[test]
-    fn assistant_loudness_status_keys_are_stable() {
-        // The shared STATUS wire shape. Both daemons render through
-        // `render_assistant_loudness` and each asserts its rendered block
-        // carries these keys — changing this list is a deliberate wire change.
-        assert_eq!(
-            ASSISTANT_LOUDNESS_STATUS_KEYS,
-            [
-                "content_short_lufs",
-                "content_anchor_lufs",
-                "decision_seen",
-                "calibrated",
-                "profile_confidence",
-                "baseline_lufs",
-                "target_lufs",
-                "source_lufs",
-                "source_peak_dbfs",
-                "requested_gain_db",
-                "peak_cap_gain_db",
-                "final_gain_db",
-                "target_speaker_lufs",
-                "envelope_offset_lu",
-                "reference_kind",
-                "volume_context",
-                "volume_context_rejected",
-                "held_content",
-                "held_assistant",
-            ]
-        );
-        assert_eq!(
-            ASSISTANT_LOUDNESS_VOLUME_CONTEXT_KEYS,
-            [
-                "canonical_db",
-                "downstream_db",
-                "tts_envelope_lufs",
-                "muted",
-                "stamp_boot_ns"
-            ]
-        );
-        assert_eq!(
-            ASSISTANT_LOUDNESS_REFERENCE_KEYS,
-            ["speaker_lufs", "canonical_db", "calibration_offset_lu"]
-        );
-    }
-
-    #[test]
-    fn render_assistant_loudness_emits_every_status_key() {
-        let populated = TtsLoudnessSnapshot {
-            content_short_lufs: Some(-18.0),
+    fn assistant_loudness_renders_every_key_at_its_decimals() {
+        let rendered = render_assistant_loudness(&TtsLoudnessSnapshot {
+            content_short_lufs: Some(-18.04),
             content_anchor_lufs: Some(-19.0),
             decision_seen: true,
             calibrated: true,
-            profile_confidence: 0.9,
+            profile_confidence: 0.904,
             baseline_lufs: Some(-41.0),
             target_lufs: Some(-40.0),
             source_lufs: Some(-25.0),
@@ -1859,8 +1741,8 @@ mod tests {
             envelope_offset_lu: Some(0.5),
             reference_kind: Some("held_assistant"),
             volume_context: Some(VolumeContext {
-                canonical_db: -30.0,
-                downstream_db: -30.0,
+                canonical_db: -30.3,
+                downstream_db: -31.0,
                 tts_envelope_lufs: -41.0,
                 muted: false,
                 stamp_boot_ns: 7,
@@ -1871,73 +1753,55 @@ mod tests {
                 canonical_db: -30.0,
                 calibration_offset_lu: 0.0,
             }),
-            held_assistant: Some(HeldLoudnessReference {
-                speaker_lufs: -40.0,
-                canonical_db: -30.0,
-                calibration_offset_lu: 0.5,
-            }),
-        };
-        let mut buf = String::new();
-        render_assistant_loudness(&mut buf, &populated);
-        for key in ASSISTANT_LOUDNESS_STATUS_KEYS {
-            assert!(
-                buf.contains(&format!("\"{key}\":")),
-                "missing key {key}: {buf}"
-            );
-        }
-        for key in ASSISTANT_LOUDNESS_VOLUME_CONTEXT_KEYS {
-            assert!(
-                buf.contains(&format!("\"{key}\":")),
-                "missing volume_context key {key}: {buf}"
-            );
-        }
-        for key in ASSISTANT_LOUDNESS_REFERENCE_KEYS {
-            assert!(
-                buf.contains(&format!("\"{key}\":")),
-                "missing reference key {key}: {buf}"
-            );
-        }
-        assert!(buf.starts_with('{') && buf.ends_with('}'));
-
-        // The empty snapshot still emits every top-level key (nulls/false).
-        let mut empty = String::new();
-        render_assistant_loudness(&mut empty, &TtsLoudnessSnapshot::default());
-        for key in ASSISTANT_LOUDNESS_STATUS_KEYS {
-            assert!(
-                empty.contains(&format!("\"{key}\":")),
-                "empty missing key {key}: {empty}"
-            );
-        }
-        assert!(empty.contains(r#""volume_context":null"#));
-        assert!(empty.contains(r#""held_assistant":null"#));
+            held_assistant: None,
+        });
+        assert_eq!(
+            rendered,
+            json!({
+                "content_short_lufs": -18.0,
+                "content_anchor_lufs": -19.0,
+                "decision_seen": true,
+                "calibrated": true,
+                "profile_confidence": 0.9,
+                "baseline_lufs": -41.0,
+                "target_lufs": -40.0,
+                "source_lufs": -25.0,
+                "source_peak_dbfs": -8.0,
+                "requested_gain_db": -15.0,
+                "peak_cap_gain_db": 5.0,
+                "final_gain_db": -15.0,
+                "target_speaker_lufs": -40.0,
+                "envelope_offset_lu": 0.5,
+                "reference_kind": "held_assistant",
+                "volume_context": {
+                    "canonical_db": -30.3,
+                    "downstream_db": -31.0,
+                    "tts_envelope_lufs": -41.0,
+                    "muted": false,
+                    "stamp_boot_ns": 7,
+                },
+                "volume_context_rejected": 2,
+                "held_content": {
+                    "speaker_lufs": -20.0,
+                    "canonical_db": -30.0,
+                    "calibration_offset_lu": 0.0,
+                },
+                "held_assistant": null,
+            })
+        );
     }
 
     #[test]
-    fn render_assistant_loudness_substitutes_null_for_every_non_finite_number() {
-        // The serialization-boundary guarantee (see `jasper_daemon::json`):
-        // no non-finite float can reach STATUS as a bare `NaN`/`inf` token,
-        // because neither is JSON. fan-in's producer already filters
-        // (`pack_optional_db` -> NONE sentinel); outputd's copies engine floats
-        // straight through, which is why the guarantee lives in the one shared
-        // writer both daemons render through. NaN, +inf and -inf are spread
-        // across the fields so all three shapes are exercised at both the
-        // `Option<f64>` and the bare-`f64` sites.
-        let hostile = TtsLoudnessSnapshot {
+    fn assistant_loudness_renders_every_non_finite_number_as_null() {
+        let held = HeldLoudnessReference {
+            speaker_lufs: f32::NAN,
+            canonical_db: f32::INFINITY,
+            calibration_offset_lu: f32::NEG_INFINITY,
+        };
+        let mut rendered = render_assistant_loudness(&TtsLoudnessSnapshot {
             content_short_lufs: Some(f64::NAN),
             content_anchor_lufs: Some(f64::INFINITY),
-            decision_seen: true,
-            calibrated: true,
-            profile_confidence: f64::NAN,
-            baseline_lufs: Some(f64::NEG_INFINITY),
-            target_lufs: Some(f64::NAN),
-            source_lufs: Some(f64::INFINITY),
-            source_peak_dbfs: Some(f64::NEG_INFINITY),
-            requested_gain_db: Some(f64::NAN),
-            peak_cap_gain_db: Some(f64::INFINITY),
-            final_gain_db: Some(f64::NEG_INFINITY),
-            target_speaker_lufs: Some(f64::NAN),
-            envelope_offset_lu: Some(f64::INFINITY),
-            reference_kind: Some("held_assistant"),
+            profile_confidence: f64::NEG_INFINITY,
             volume_context: Some(VolumeContext {
                 canonical_db: f32::NAN,
                 downstream_db: f32::INFINITY,
@@ -1945,70 +1809,25 @@ mod tests {
                 muted: false,
                 stamp_boot_ns: 7,
             }),
-            volume_context_rejected: 2,
-            held_content: Some(HeldLoudnessReference {
-                speaker_lufs: f32::NAN,
-                canonical_db: f32::INFINITY,
-                calibration_offset_lu: f32::NEG_INFINITY,
-            }),
-            held_assistant: Some(HeldLoudnessReference {
-                speaker_lufs: f32::NEG_INFINITY,
-                canonical_db: f32::NAN,
-                calibration_offset_lu: f32::INFINITY,
-            }),
-        };
-        let mut buf = String::new();
-        render_assistant_loudness(&mut buf, &hostile);
-
-        // Every float-valued key becomes null — the key stays present (the
-        // key set is a pinned wire contract), the value becomes readable-as-
-        // absent rather than unparseable.
-        for key in [
-            "content_short_lufs",
-            "content_anchor_lufs",
-            "profile_confidence",
-            "baseline_lufs",
-            "target_lufs",
-            "source_lufs",
-            "source_peak_dbfs",
-            "requested_gain_db",
-            "peak_cap_gain_db",
-            "final_gain_db",
-            "target_speaker_lufs",
-            "envelope_offset_lu",
-            "canonical_db",
-            "downstream_db",
-            "tts_envelope_lufs",
-            "speaker_lufs",
-            "calibration_offset_lu",
-        ] {
-            assert!(
-                buf.contains(&format!("\"{key}\":null")),
-                "non-finite {key} did not render as null: {buf}"
-            );
-        }
-
-        // Non-float neighbours are untouched: a poisoned float must not take
-        // the rest of the object with it.
-        assert!(buf.contains(r#""decision_seen":true"#), "{buf}");
-        assert!(buf.contains(r#""muted":false"#), "{buf}");
-        assert!(buf.contains(r#""stamp_boot_ns":7"#), "{buf}");
-        assert!(buf.contains(r#""volume_context_rejected":2"#), "{buf}");
-        assert!(
-            buf.contains(r#""reference_kind":"held_assistant""#),
-            "{buf}"
+            held_content: Some(held),
+            held_assistant: Some(held),
+            ..TtsLoudnessSnapshot::default()
+        });
+        let nulls = json!({
+            "speaker_lufs": null, "canonical_db": null, "calibration_offset_lu": null,
+        });
+        assert_eq!(rendered["held_content"].take(), nulls);
+        assert_eq!(rendered["held_assistant"].take(), nulls);
+        assert_eq!(
+            rendered["volume_context"].take(),
+            json!({
+                "canonical_db": null, "downstream_db": null, "tts_envelope_lufs": null,
+                "muted": false, "stamp_boot_ns": 7,
+            })
         );
-
-        // Blanket check: not one non-finite token anywhere in the document.
-        // (No key or reference_kind value contains these substrings today; a
-        // future key that does should re-scope this assertion, not drop it.)
-        for token in ["NaN", "nan", "inf", "Inf", "INF"] {
-            assert!(
-                !buf.contains(token),
-                "non-finite token {token:?} leaked into STATUS: {buf}"
-            );
-        }
-        assert!(buf.starts_with('{') && buf.ends_with('}'), "{buf}");
+        let mut absent = render_assistant_loudness(&TtsLoudnessSnapshot::default());
+        absent["profile_confidence"].take();
+        assert_eq!(rendered, absent);
     }
 
     #[test]

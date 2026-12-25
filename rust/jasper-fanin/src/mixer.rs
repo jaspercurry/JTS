@@ -61,7 +61,7 @@ use dsp::{
 use lane_fade::LaneFade;
 use pcm_open::{disabled_input, errno_of, open_direct_capture, open_direct_input, open_input};
 use ring_output::{
-    ring_open_error, write_ring_period, PeriodPacer, RingCounters, RingObservability, RingOutput,
+    ring_open_error, write_ring_period, PeriodPacer, RingObservability, RingOutput,
     RingStallTracker,
 };
 
@@ -182,15 +182,6 @@ fn drain_avail_bucket(avail: i64) -> usize {
     }
 }
 
-/// Emit the rate-limited drain-stats INFO line every this many drains. Gated by
-/// the drain counter itself (no wall clock) so the cadence costs nothing on the
-/// hot path. `2^15` ≈ one line per ~3 min at the default 256-frame render period
-/// (5.33 ms/cycle) — deliberately coarse: one drain is recorded every render
-/// cycle the gadget PCM is open, INCLUDING while the host is attached but idle,
-/// so a tighter cadence would spam the persistent journal 24/7 on a
-/// direct-enabled box.
-const DRAIN_STATS_LOG_EVERY: u64 = 1 << 15;
-
 /// Length of the direct drain's i32 chunk-read scratch.
 ///
 /// The drain reads the gadget in chunks of at most [`DIRECT_PERIOD_FRAMES`]
@@ -308,8 +299,8 @@ pub(crate) fn direct_health_str_from_obs(d: &DirectObservability) -> &'static st
 
 /// Cadence for the HANDLE-LIVENESS probe, in render PERIODS between one
 /// `snd_pcm_status(2)` ioctl on the open capture handle. The probe is a real
-/// syscall (unlike the mmap-served `avail_update`), so it rides the drain-stats
-/// housekeeping cadence rather than the per-period hot path.
+/// syscall (unlike the mmap-served `avail_update`), so it does not run on every
+/// period.
 const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 =
     periods_for_ms(DIRECT_LIVENESS_PROBE_MS, PERIOD_FRAMES, SAMPLE_RATE);
 
@@ -392,9 +383,6 @@ pub struct Mixer {
     program_duck_attack_step: f32,
     /// Per-frame linear-gain increment while releasing UP toward 1.0.
     program_duck_release_step: f32,
-    /// Ring A's shared counters and attached-header echo, cloned for the STATUS
-    /// endpoint.
-    pub ring_observability: RingObservability,
     /// The `fanin-ring-log` thread's handle, taken by `main` and joined at
     /// shutdown — after `drop(mixer)` drops `RingOutput::stall_log` and ends
     /// the writer's `for event in receiver` loop — so a stall line fired late
@@ -447,6 +435,58 @@ pub(crate) fn planned_lane_source(config: &Config, pcm_name: &str) -> LaneSource
     }
 }
 
+/// A lane's gauges and mute flag. The mixer thread writes the gauges and STATUS
+/// reads the same atomics; the control socket writes `muted`.
+pub struct LaneObservability {
+    pub xrun_count: AtomicU64,
+    /// `CLOCK_MONOTONIC` milliseconds of this lane's last xrun, or
+    /// [`jasper_daemon::json::NEVER_MS`] until the first one. Bumped with `xrun_count` by
+    /// [`Input::note_xrun`]; STATUS renders it as the lane's `last_xrun_age_ms`.
+    pub last_xrun_ms: AtomicU64,
+    pub frames_read: AtomicU64,
+    /// Per-lane content level: the most recent period's RMS in dBFS, ×100 and
+    /// rounded into an `i32`. Overwritten EVERY period from exactly the samples
+    /// this lane read; silence / gadget-absent renders the `RMS_DBFS_FLOOR`
+    /// (-120 dBFS). STATUS surfaces it as the lane's `rms_dbfs`; mux's
+    /// combo-liveness gate reads the USB DIRECT lane's value to reject a host
+    /// streaming digital silence.
+    pub rms_dbfs_x100: AtomicI32,
+    /// Cumulative frames DISCARDED by the bounded catch-up resync on this
+    /// lane (see `drain_input_excess`). Non-zero only on a free-running
+    /// lane; stays 0 forever on DAC-locked lanes.
+    /// A growing value is the operator's "this lane is drifting and we are
+    /// drop-resyncing it" signal — surfaced via STATUS, never escalated.
+    pub catchup_resync_frames: AtomicU64,
+    /// Cumulative catch-up resync EVENTS (each is one high-water crossing
+    /// that discarded ≥1 period). Paired with `catchup_resync_frames` so
+    /// STATUS shows both how often and how much.
+    pub catchup_events: AtomicU64,
+    /// Per-lane MIX MUTE, shared with the state-server thread. The control
+    /// endpoint (`MUTE`/`UNMUTE <label>`) flips it; the work loop reads it at
+    /// the SUM stage (`lane_mix_contributes`) and takes this lane's contribution
+    /// to zero across `lane_fade`'s 10 ms window — silent within a period or
+    /// two, not within a sample — WITHOUT touching this lane's capture,
+    /// `frames_read`, or `rms_dbfs_x100` telemetry, which are accounted BEFORE
+    /// the gate. This is mux's latest-source-wins arbitration primitive for the
+    /// USB lane — the sole USB-silencing mechanism in the one-pipeline design.
+    /// NOT persisted: a fan-in restart comes up unmuted and mux reasserts.
+    pub muted: AtomicBool,
+}
+
+impl Default for LaneObservability {
+    fn default() -> Self {
+        Self {
+            xrun_count: AtomicU64::new(0),
+            last_xrun_ms: AtomicU64::new(jasper_daemon::json::NEVER_MS),
+            frames_read: AtomicU64::new(0),
+            rms_dbfs_x100: AtomicI32::new((RMS_DBFS_FLOOR * 100.0) as i32),
+            catchup_resync_frames: AtomicU64::new(0),
+            catchup_events: AtomicU64::new(0),
+            muted: AtomicBool::new(false),
+        }
+    }
+}
+
 pub struct Input {
     /// The aloop capture PCM for this lane. `None` on the one lane that reads no
     /// aloop substream at all: the USB lane, whose audio comes from the
@@ -474,45 +514,13 @@ pub struct Input {
     /// neither allocates nor zero-fills it per period. Empty on every lane that
     /// has no `direct` capture.
     direct_scratch: Vec<i32>,
-    pub xrun_count: Arc<AtomicU64>,
-    /// `CLOCK_MONOTONIC` milliseconds of this lane's last xrun, or
-    /// [`jasper_daemon::json::NEVER_MS`] until the first one. Bumped with `xrun_count` by
-    /// [`Input::note_xrun`]; STATUS renders it as the lane's `last_xrun_age_ms`.
-    pub last_xrun_ms: Arc<AtomicU64>,
-    pub frames_read: Arc<AtomicU64>,
-    /// Per-lane content level: the most recent period's RMS in dBFS, ×100 and
-    /// rounded into an `i32`. Overwritten EVERY period from exactly the samples
-    /// this lane read; silence / gadget-absent renders the `RMS_DBFS_FLOOR`
-    /// (-120 dBFS). STATUS surfaces it as the lane's `rms_dbfs`; mux's
-    /// combo-liveness gate reads the USB DIRECT lane's value to reject a host
-    /// streaming digital silence.
-    pub rms_dbfs_x100: Arc<AtomicI32>,
-    /// Cumulative frames DISCARDED by the bounded catch-up resync on this
-    /// lane (see `drain_input_excess`). Non-zero only on a free-running
-    /// lane; stays 0 forever on DAC-locked lanes.
-    /// A growing value is the operator's "this lane is drifting and we are
-    /// drop-resyncing it" signal — surfaced via STATUS, never escalated.
-    pub catchup_resync_frames: Arc<AtomicU64>,
-    /// Cumulative catch-up resync EVENTS (each is one high-water crossing
-    /// that discarded ≥1 period). Paired with `catchup_resync_frames` so
-    /// STATUS shows both how often and how much.
-    pub catchup_events: Arc<AtomicU64>,
+    pub obs: Arc<LaneObservability>,
     /// USB capture crosses the host/DAC clock boundary; aloop lanes do not.
     resampler: Option<LaneResampler>,
-    /// Per-lane MIX MUTE, shared with the state-server thread. The control
-    /// endpoint (`MUTE`/`UNMUTE <label>`) flips it; the work loop reads it at
-    /// the SUM stage (`lane_mix_contributes`) and takes this lane's contribution
-    /// to zero across `lane_fade`'s 10 ms window — silent within a period or
-    /// two, not within a sample — WITHOUT touching this lane's capture,
-    /// `frames_read`, or `rms_dbfs_x100` telemetry, which are accounted BEFORE
-    /// the gate. This is mux's latest-source-wins arbitration primitive for the
-    /// USB lane — the sole USB-silencing mechanism in the one-pipeline design.
-    /// NOT persisted: a fan-in restart comes up unmuted and mux reasserts.
-    muted: Arc<AtomicBool>,
     /// OPTIONAL USB DIRECT observability, shared with the state-server thread.
     /// `Some` only on the USB DIRECT lane (`direct.is_some()`); STATUS renders a
     /// `direct{}` block from it.
-    direct_obs: Option<DirectObservability>,
+    direct_obs: Option<Arc<DirectObservability>>,
     /// Per-lane WAKE FADE-IN and SELECTION FADE state (issue #3443). Held by
     /// every lane and usable at both lane scales, because it runs over this
     /// lane's rendered period — the one thing every read arm produces.
@@ -540,7 +548,6 @@ impl Mixer {
         // journald's socket under CPUSchedulingPolicy=fifo. Hand the raw
         // event to a dedicated thread instead. Lane edges and the TTS mixer
         // thread share this SAME channel/thread (issue #4787).
-        let counters = RingCounters::new();
         let (stall_log_tx, stall_log_rx) =
             std::sync::mpsc::sync_channel::<FaninLogEvent>(FANIN_LOG_CHANNEL_CAPACITY);
         let direct_device = config.usb_direct_device.clone();
@@ -558,7 +565,7 @@ impl Mixer {
             } else {
                 None
             };
-            let mut input = match source {
+            let input = match source {
                 LaneSource::Direct => open_direct_input(label, config, resampler),
                 LaneSource::Disabled => disabled_input(label, config, resampler),
                 LaneSource::Lane => match open_input(pcm_name, label, config, resampler) {
@@ -581,11 +588,6 @@ impl Mixer {
                 config.input_buffer_frames,
                 input.lane_source().as_str(),
             );
-            input.log = Some(LaneLog {
-                label,
-                tx: stall_log_tx.clone(),
-                dropped: Arc::clone(&counters.stall_log_dropped),
-            });
             inputs.push(input);
         }
 
@@ -622,25 +624,23 @@ impl Mixer {
             config.period_frames / RING_SLOT_FRAMES,
             attached.channels,
         );
-        let ring_observability = RingObservability {
-            nominal_clock: Arc::clone(&counters.nominal_clock),
+        let obs = Arc::new(RingObservability {
             path: config.ring_path.clone(),
             slots: config.ring_slots,
             channels: attached.channels,
-            occupancy: Arc::clone(&counters.occupancy),
-            published: Arc::clone(&counters.published),
-            full_waits: Arc::clone(&counters.full_waits),
-            stuck_reader_drops: Arc::clone(&counters.stuck_reader_drops),
-            drop_no_reader: Arc::clone(&counters.drop_no_reader),
-            stall_active: Arc::clone(&counters.stall_active),
-            last_stall_ms: Arc::clone(&counters.last_stall_ms),
-            clockless_paces: Arc::clone(&counters.clockless_paces),
-            stall_log_dropped: Arc::clone(&counters.stall_log_dropped),
-        };
+            ..Default::default()
+        });
+        for ((label, _), input) in INPUT_LANES.into_iter().zip(&mut inputs) {
+            input.log = Some(LaneLog {
+                label,
+                tx: stall_log_tx.clone(),
+                ring: Arc::clone(&obs),
+            });
+        }
         let tts_log_tx = stall_log_tx.clone();
         let output = RingOutput {
             writer,
-            counters,
+            obs,
             pace: PeriodPacer::new(period_ns),
             stall: RingStallTracker::new(),
             stall_log: stall_log_tx,
@@ -671,7 +671,6 @@ impl Mixer {
             program_duck_current: 1.0,
             program_duck_attack_step: duck_step_per_frame(TTS_DUCK_ATTACK_MS, config.sample_rate),
             program_duck_release_step: duck_step_per_frame(TTS_DUCK_RELEASE_MS, config.sample_rate),
-            ring_observability,
             ring_stall_log_writer: Some(ring_stall_log_writer),
             // Init to the inert state (not-l0, 0 ppm) so decay never leaves the
             // ceiling until the servo thread actually reports `l0_locked`.
@@ -702,57 +701,29 @@ impl Mixer {
     /// adds no hot-path work.
     pub fn host_clock_signals(&self) -> Option<crate::usb_clock::HostClockSignals> {
         let direct = self.inputs.iter().find(|inp| inp.is_direct())?;
-        let resampler = direct.resampler_observability()?;
-        let direct_obs = direct.direct_observability()?;
         Some(crate::usb_clock::HostClockSignals {
-            fill_frames: Arc::clone(&resampler.fill_frames),
-            input_frames: Arc::clone(&resampler.input_frames),
-            output_frames: Arc::clone(&resampler.output_frames),
-            locked: Arc::clone(&resampler.locked),
-            present: Arc::clone(&direct_obs.present),
-            // The direct capture's monotonic successful-open counter is the sole
-            // capture-generation source of truth.
-            capture_generation: Arc::clone(&direct_obs.opens),
-            // The resampler's LIVE correction ppm gauge (milli-ppm,
-            // i64-bits-in-u64). Written by the resampler on the mixer thread; the
-            // servo thread only ever READS it.
-            correction_milli_ppm: Arc::clone(&resampler.ratio_milli_ppm),
-            // The decay's declared refill window — `build_obs` clears
-            // `Obs::steady` on it (ADR-0214).
-            decay_refilling: Arc::clone(&resampler.decay_refilling),
-            // The static acquisition ceiling — build_obs's anchor for
-            // descent-compensating the fill it feeds the ladder (#3466).
-            ceiling_fill_frames: resampler.target_fill_frames,
-            // The LIVE held-target gauge the servo thread re-pins its setpoint to
-            // each tick (tracks the cushion decay).
-            held_target_frames: Arc::clone(&resampler.held_target_frames),
-            // The REVERSE signals: owned here so both sides share the same
-            // atomics, and the servo thread only ever WRITES these two.
+            resampler: direct.resampler_observability()?,
+            direct: direct.direct_observability()?,
+            // The REVERSE signals: the servo thread only ever WRITES these.
             ladder_l0: Arc::clone(&self.host_clock_ladder_l0),
             connection_epoch: Arc::clone(&self.usb_connection_epoch),
             timing_failed: Arc::clone(&self.host_clock_timing_failed),
         })
     }
 
-    /// Clone the USB DIRECT lane's existing frame counter plus the atomics owned
-    /// by the lightweight source-notification helper. No host/policy object is
-    /// exposed: fan-in reports only whether frames are flowing; mux remains the
-    /// sole routing authority.
+    /// What the source-notification helper samples and publishes. No host/policy
+    /// object is exposed: fan-in reports only whether frames are flowing; mux
+    /// remains the sole routing authority.
     pub fn source_notify_signals(&self) -> Option<crate::source_notify::SourceNotifySignals> {
         let direct = self.inputs.iter().find(|inp| inp.is_direct())?;
-        let direct_obs = direct.direct_observability()?;
-        let input_frames = direct
-            .resampler_observability()
-            .map(|resampler| Arc::clone(&resampler.input_frames))
-            .unwrap_or_else(|| Arc::clone(&direct.frames_read));
         Some(crate::source_notify::SourceNotifySignals {
-            input_frames,
-            streaming: Arc::clone(&direct_obs.streaming),
-            stream_starts: Arc::clone(&direct_obs.stream_starts),
-            stream_stops: Arc::clone(&direct_obs.stream_stops),
-            notify_attempts: Arc::clone(&direct_obs.notify_attempts),
-            notify_failures: Arc::clone(&direct_obs.notify_failures),
+            lane: Arc::clone(&direct.obs),
+            direct: direct.direct_observability()?,
         })
+    }
+
+    pub fn ring_observability(&self) -> Arc<RingObservability> {
+        Arc::clone(&self.output.obs)
     }
 
     /// Take the `fanin-ring-log` thread's handle so `main` can join it at
@@ -846,6 +817,7 @@ impl Mixer {
             // widths.
             let lane_rms_dbfs = jasper_resampler::rms_dbfs_i32(&input.read_buf[..active]);
             input
+                .obs
                 .rms_dbfs_x100
                 .store((lane_rms_dbfs * 100.0).round() as i32, Ordering::Relaxed);
             // WAKE FADE-IN, tracking half (issue #3443). Read-only, and
@@ -881,7 +853,7 @@ impl Mixer {
                 selected_input,
                 idx,
                 &input.label,
-                input.muted.load(Ordering::Relaxed),
+                input.obs.muted.load(Ordering::Relaxed),
             );
             // PER-LANE FADES, application half (issue #3443). The gate's verdict
             // is an INPUT here rather than a `continue`: a lane mux has just
@@ -957,8 +929,8 @@ impl Input {
     /// `last_xrun_age_ms` can never age out of step with `xrun_count`.
     fn note_xrun(&self, op: Option<&'static str>) {
         let now = event_stamp_ms();
-        let prev = self.last_xrun_ms.swap(now, Ordering::Relaxed);
-        let count = self.xrun_count.fetch_add(1, Ordering::Relaxed) + 1;
+        let prev = self.obs.last_xrun_ms.swap(now, Ordering::Relaxed);
+        let count = self.obs.xrun_count.fetch_add(1, Ordering::Relaxed) + 1;
         if !xrun_log_due(prev, now, self.xrun_log_suppressed.load(Ordering::Relaxed)) {
             self.xrun_log_suppressed.fetch_add(1, Ordering::Relaxed);
             return;
@@ -982,13 +954,13 @@ impl Input {
 
     /// The lane's resampler observability handles for STATUS, or `None` when no
     /// resampler is armed on this lane.
-    pub fn resampler_observability(&self) -> Option<LaneResamplerObservability> {
+    pub fn resampler_observability(&self) -> Option<Arc<LaneResamplerObservability>> {
         self.resampler.as_ref().map(|r| r.observability())
     }
 
     /// The lane's USB DIRECT observability handles for the STATUS `direct{}`
     /// block, or `None` when this is not the direct lane.
-    pub fn direct_observability(&self) -> Option<DirectObservability> {
+    pub fn direct_observability(&self) -> Option<Arc<DirectObservability>> {
         self.direct_obs.clone()
     }
 
@@ -1009,12 +981,6 @@ impl Input {
             (None, Some(_)) => LaneSource::Lane,
             (None, None) => LaneSource::Disabled,
         }
-    }
-
-    /// The lane's shared MIX-MUTE flag, cloned for the state-server thread. The
-    /// work loop reads it at the SUM stage via `lane_mix_contributes`.
-    pub fn muted_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.muted)
     }
 }
 
@@ -1278,16 +1244,17 @@ fn drain_input_excess(input: &mut Input, period_frames: usize) {
     }
 
     input
+        .obs
         .catchup_resync_frames
         .fetch_add(discarded_frames, Ordering::Relaxed);
-    let events = input.catchup_events.fetch_add(1, Ordering::Relaxed) + 1;
+    let events = input.obs.catchup_events.fetch_add(1, Ordering::Relaxed) + 1;
     if events == 1 || events % CATCHUP_LOG_EVERY == 0 {
         input.log(LaneEvent::Catchup {
             discarded_frames,
             avail_frames: avail,
             target_frames: period_frames * (CATCHUP_TARGET_PERIODS as usize),
             events,
-            total_resync_frames: input.catchup_resync_frames.load(Ordering::Relaxed),
+            total_resync_frames: input.obs.catchup_resync_frames.load(Ordering::Relaxed),
         });
     }
 }
@@ -1328,6 +1295,7 @@ fn read_input(input: &mut Input, requested_frames: usize) -> Result<usize> {
     match read {
         Ok(frames) => {
             input
+                .obs
                 .frames_read
                 .fetch_add(frames as u64, Ordering::Relaxed);
             // Zero the tail on a short read: the sum loop bounds its region by
@@ -1467,11 +1435,11 @@ mod tests {
 
     #[test]
     fn drain_stats_record_accumulates() {
-        let stats = DrainStats::new();
+        let stats = DrainStats::default();
         // Record three samples across three buckets.
-        assert_eq!(stats.record(64), 1); // bucket 1
-        assert_eq!(stats.record(186), 2); // bucket 2
-        assert_eq!(stats.record(320), 3); // bucket 5
+        stats.record(64); // bucket 1
+        stats.record(186); // bucket 2
+        stats.record(320); // bucket 5
         assert_eq!(stats.count.load(Ordering::Relaxed), 3);
         assert_eq!(stats.sum.load(Ordering::Relaxed), 64 + 186 + 320);
         assert_eq!(stats.max.load(Ordering::Relaxed), 320);
@@ -1985,7 +1953,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("program.ring").to_string_lossy().into_owned();
         let writer = RingWriter::create_or_attach(&path, ring_geometry(n_slots)).unwrap();
-        let counters = RingCounters::new();
+        let obs = Arc::new(RingObservability::default());
         // No test spawns `run_ring_stall_log_writer`; a stall-event test that
         // needs to observe delivery swaps this sender for its own (see
         // `ring_stall_cleared_event_ships_over_the_off_thread_channel`).
@@ -1993,7 +1961,7 @@ mod tests {
             std::sync::mpsc::sync_channel::<FaninLogEvent>(FANIN_LOG_CHANNEL_CAPACITY);
         let ring = RingOutput {
             writer,
-            counters,
+            obs,
             // One 256-frame period at 48k, in ns.
             pace: PeriodPacer::new(256 * 1_000_000_000 / 48_000),
             stall: RingStallTracker::new(),
@@ -2086,22 +2054,6 @@ mod tests {
         let (tts, _tx, _flush_tx) = ducking_tts_mixer(&payload, PROGRAM_DUCK_DB);
         let duck_gain = gain_db_to_linear(PROGRAM_DUCK_DB);
 
-        let counters = RingCounters::new();
-        let ring_observability = RingObservability {
-            path: out_path.clone(),
-            nominal_clock: Arc::clone(&counters.nominal_clock),
-            slots: 8,
-            channels: u32::from(CHANNELS),
-            occupancy: Arc::clone(&counters.occupancy),
-            published: Arc::clone(&counters.published),
-            full_waits: Arc::clone(&counters.full_waits),
-            stuck_reader_drops: Arc::clone(&counters.stuck_reader_drops),
-            drop_no_reader: Arc::clone(&counters.drop_no_reader),
-            stall_active: Arc::clone(&counters.stall_active),
-            last_stall_ms: Arc::clone(&counters.last_stall_ms),
-            clockless_paces: Arc::clone(&counters.clockless_paces),
-            stall_log_dropped: Arc::clone(&counters.stall_log_dropped),
-        };
         let mut mixer = Mixer {
             inputs: Vec::new(),
             output,
@@ -2117,7 +2069,6 @@ mod tests {
             program_duck_current: duck_gain,
             program_duck_attack_step: duck_step_per_frame(20, 48_000),
             program_duck_release_step: duck_step_per_frame(200, 48_000),
-            ring_observability,
             // No `run_ring_stall_log_writer` thread in this hand-built test
             // fixture: `tmp_ring_output`'s `stall_log` sender has no reader.
             ring_stall_log_writer: None,

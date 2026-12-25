@@ -232,7 +232,8 @@ fn run() -> Result<()> {
     let host_clock_setpoint = host_clock_signals
         .as_ref()
         .map(|s| {
-            s.held_target_frames
+            s.resampler
+                .held_target_frames
                 .load(std::sync::atomic::Ordering::Relaxed)
         })
         .unwrap_or_else(|| {
@@ -328,11 +329,9 @@ fn run() -> Result<()> {
             sched_policy,
         },
     );
-    let output_clock_thread = output_clock::spawn(
-        Arc::clone(&mixer.ring_observability.nominal_clock),
-        Arc::clone(&shutdown),
-    )
-    .context("spawning output clock watcher")?;
+    let output_clock_thread =
+        output_clock::spawn(mixer.ring_observability(), Arc::clone(&shutdown))
+            .context("spawning output clock watcher")?;
     let state_server_shutdown = Arc::clone(&shutdown);
     let state_thread = jasper_daemon::spawn_helper("fanin-state-server".into(), move || {
         if let Err(e) = state_server.run(&state_server_shutdown) {

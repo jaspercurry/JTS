@@ -52,6 +52,9 @@
 //! (not trusted once at boot) since the host OS or app can change between
 //! sessions.
 
+use jasper_daemon::json::round_to;
+use serde_json::{json, Value};
+
 // ---- Pinned non-env constants (tests assert these) -------------------------
 
 /// The neutral pitch value: 1× nominal, no bias. Writing this un-slaves the
@@ -1696,88 +1699,48 @@ impl HostClock {
         self.transitions += 1;
     }
 
-    /// Render the `host_clock` block for `state.json`. Byte-exact shape pinned
-    /// by `tests::host_clock_fragment_shape_is_stable`.
-    pub fn status_fragment(&self) -> String {
-        let ratio = match self.response_ratio {
-            Some(r) => format!("{r:.4}"),
-            None => "null".to_string(),
-        };
-        let last_attempt_ratio = match self.last_attempt_ratio {
-            Some(r) => format!("{r:.4}"),
-            None => "null".to_string(),
-        };
-        let fallback_reason = match self.fallback_reason.as_str() {
-            Some(reason) => format!("\"{reason}\""),
-            None => "null".to_string(),
-        };
-        let phase = if self.session_active && self.ladder == Ladder::Probing {
-            format!("\"{}\"", self.probe_phase.as_str())
-        } else {
-            "null".to_string()
-        };
-        let control_generation = match self.control_status.control_generation {
-            Some(generation) => generation.to_string(),
-            None => "null".to_string(),
-        };
-        let readback_ctl_value = match self.control_status.readback_ctl_value {
-            Some(value) => value.to_string(),
-            None => "null".to_string(),
-        };
-        format!(
-            concat!(
-                "{{",
-                "\"enabled\":{},",
-                "\"ladder\":\"{}\",",
-                "\"fallback_reason\":{},",
-                "\"pitch_ppm_commanded\":{:.1},",
-                "\"fill_frames\":{:.0},",
-                "\"fill_slope_ppm\":{:.2},",
-                "\"fill_variance\":{:.2},",
-                "\"correction_ppm\":{:.2},",
-                "\"hold\":{{\"active\":{},\"ticks\":{},\"reason\":{}}},",
-                "\"actuator\":{{\"ready\":{},\"capture_generation\":{},\"control_generation\":{},\"refreshes\":{},\"open_failures\":{},\"write_failures\":{},\"readback_ctl_value\":{}}},",
-                "\"probe\":{{\"phase\":{},\"attempt\":{},\"max_attempts\":{},\"last_attempt_result\":\"{}\",\"last_attempt_response_ratio\":{},\"final_result\":\"{}\",\"final_response_ratio\":{},\"retries\":{},\"waiting_for_lock\":{}}},",
-                "\"demotions\":{},",
-                "\"transitions\":{},",
-                "\"last_transition_reason\":\"{}\"",
-                "}}"
-            ),
-            json_bool(self.cfg.enabled),
-            self.ladder.as_str(),
-            fallback_reason,
-            self.commanded_ppm,
-            self.published_fill_frames(),
-            self.published_slope_ppm(),
-            self.fill_variance(),
-            self.published_correction_ppm(),
-            json_bool(self.hold_ticks > 0),
-            self.hold_ticks,
-            if self.hold_ticks > 0 {
-                "\"not_steady\""
-            } else {
-                "null"
+    /// The `host_clock` STATUS block.
+    pub fn status_fragment(&self) -> Value {
+        let probing = self.session_active && self.ladder == Ladder::Probing;
+        let holding = self.hold_ticks > 0;
+        json!({
+            "enabled": self.cfg.enabled,
+            "ladder": self.ladder.as_str(),
+            "fallback_reason": self.fallback_reason.as_str(),
+            "pitch_ppm_commanded": round_to(self.commanded_ppm, 1),
+            "fill_frames": self.published_fill_frames().round_ties_even() as i64,
+            "fill_slope_ppm": round_to(self.published_slope_ppm(), 2),
+            "fill_variance": round_to(self.fill_variance(), 2),
+            "correction_ppm": round_to(self.published_correction_ppm(), 2),
+            "hold": {
+                "active": holding,
+                "ticks": self.hold_ticks,
+                "reason": holding.then_some("not_steady"),
             },
-            json_bool(self.control_status.ready()),
-            self.control_status.capture_generation,
-            control_generation,
-            self.control_status.refreshes,
-            self.control_status.open_failures,
-            self.control_status.write_failures,
-            readback_ctl_value,
-            phase,
-            self.probe_attempt,
-            MAX_PROBE_ATTEMPTS,
-            self.last_attempt_result.as_str(),
-            last_attempt_ratio,
-            self.probe_result.as_str(),
-            ratio,
-            self.probe_retries,
-            json_bool(self.probe_waiting_for_lock()),
-            self.demotions,
-            self.transitions,
-            self.last_transition_reason,
-        )
+            "actuator": {
+                "ready": self.control_status.ready(),
+                "capture_generation": self.control_status.capture_generation,
+                "control_generation": self.control_status.control_generation,
+                "refreshes": self.control_status.refreshes,
+                "open_failures": self.control_status.open_failures,
+                "write_failures": self.control_status.write_failures,
+                "readback_ctl_value": self.control_status.readback_ctl_value,
+            },
+            "probe": {
+                "phase": probing.then(|| self.probe_phase.as_str()),
+                "attempt": self.probe_attempt,
+                "max_attempts": MAX_PROBE_ATTEMPTS,
+                "last_attempt_result": self.last_attempt_result.as_str(),
+                "last_attempt_response_ratio": self.last_attempt_ratio.map(|r| round_to(r, 4)),
+                "final_result": self.probe_result.as_str(),
+                "final_response_ratio": self.response_ratio.map(|r| round_to(r, 4)),
+                "retries": self.probe_retries,
+                "waiting_for_lock": self.probe_waiting_for_lock(),
+            },
+            "demotions": self.demotions,
+            "transitions": self.transitions,
+            "last_transition_reason": self.last_transition_reason,
+        })
     }
 
     /// The published resampler correction ppm — the L0 end-state observable
@@ -1820,14 +1783,6 @@ fn clamp_bias(ppm: f64) -> f64 {
         return 0.0;
     }
     ppm.clamp(-MAX_BIAS_PPM, MAX_BIAS_PPM)
-}
-
-fn json_bool(v: bool) -> &'static str {
-    if v {
-        "true"
-    } else {
-        "false"
-    }
 }
 
 /// The actuator side: turn a commanded ppm bias into the pitch ctl integer and
@@ -2753,7 +2708,7 @@ mod tests {
                 let o = obs_steady(session, session, 384.0, cap, play, steady);
                 hc.tick(o, t * 1000);
             }
-            let parsed: serde_json::Value = serde_json::from_str(&hc.status_fragment()).unwrap();
+            let parsed = hc.status_fragment();
             assert_eq!(parsed["hold"]["active"].as_bool(), Some(active), "{label}");
             assert_eq!(parsed["hold"]["ticks"].as_u64(), Some(ticks), "{label}");
             assert_eq!(
@@ -3525,9 +3480,6 @@ mod tests {
         );
     }
 
-    /// The disabled-config fragment carries `probe.waiting_for_lock:false`. Pins
-    /// the shape at the accessor level in addition to the byte-exact
-    /// `host_clock_fragment_shape_is_stable`.
     #[test]
     fn waiting_for_lock_is_false_when_not_probing() {
         let hc = HostClock::new(enabled_cfg());
@@ -3535,7 +3487,7 @@ mod tests {
             !hc.probe_waiting_for_lock(),
             "Disabled ladder is not waiting for lock"
         );
-        assert!(hc.status_fragment().contains("\"waiting_for_lock\":false"));
+        assert_eq!(hc.status_fragment()["probe"]["waiting_for_lock"], false);
     }
 
     /// `waiting_for_lock` is gated on a LIVE session: `end_session`
@@ -3562,10 +3514,7 @@ mod tests {
             !hc.probe_waiting_for_lock(),
             "idle box is NOT waiting for lock (no live session)"
         );
-        assert!(
-            hc.status_fragment().contains("\"waiting_for_lock\":false"),
-            "idle fragment carries waiting_for_lock:false"
-        );
+        assert_eq!(hc.status_fragment()["probe"]["waiting_for_lock"], false);
         // A fresh session re-enters the wait ⇒ true again.
         hc.tick(obs(true, true, 400.0, 144000, 144000), 3000);
         assert!(
@@ -3638,26 +3587,17 @@ mod tests {
         );
     }
 
-    // ---- state.json fragment (byte-exact fixture) --------------------------
+    // ---- STATUS fragment ---------------------------------------------------
 
-    /// BYTE-EXACT contract pin, and the ONLY one on this wire shape: a
-    /// removed, renamed or reordered key is caught here and nowhere else.
     #[test]
     fn host_clock_fragment_shape_is_stable() {
         let mut cfg = enabled_cfg();
         cfg.enabled = false;
-        let hc = HostClock::new(cfg);
-        let fragment = hc.status_fragment();
-        assert_eq!(
-            fragment,
-            r#"{"enabled":false,"ladder":"disabled","fallback_reason":null,"pitch_ppm_commanded":0.0,"fill_frames":0,"fill_slope_ppm":0.00,"fill_variance":0.00,"correction_ppm":0.00,"hold":{"active":false,"ticks":0,"reason":null},"actuator":{"ready":false,"capture_generation":0,"control_generation":null,"refreshes":0,"open_failures":0,"write_failures":0,"readback_ctl_value":null},"probe":{"phase":null,"attempt":1,"max_attempts":2,"last_attempt_result":"none","last_attempt_response_ratio":null,"final_result":"none","final_response_ratio":null,"retries":0,"waiting_for_lock":false},"demotions":0,"transitions":0,"last_transition_reason":"startup"}"#
-        );
-        // And it parses as valid JSON.
-        let parsed: serde_json::Value = serde_json::from_str(&fragment).unwrap();
-        assert_eq!(parsed["enabled"].as_bool(), Some(false));
-        assert_eq!(parsed["ladder"].as_str(), Some("disabled"));
-        assert_eq!(parsed["correction_ppm"].as_f64(), Some(0.0));
-        assert!(parsed["probe"]["final_response_ratio"].is_null());
+        let expected: Value = serde_json::from_str(
+            r#"{"enabled":false,"ladder":"disabled","fallback_reason":null,"pitch_ppm_commanded":0.0,"fill_frames":0,"fill_slope_ppm":0.00,"fill_variance":0.00,"correction_ppm":0.00,"hold":{"active":false,"ticks":0,"reason":null},"actuator":{"ready":false,"capture_generation":0,"control_generation":null,"refreshes":0,"open_failures":0,"write_failures":0,"readback_ctl_value":null},"probe":{"phase":null,"attempt":1,"max_attempts":2,"last_attempt_result":"none","last_attempt_response_ratio":null,"final_result":"none","final_response_ratio":null,"retries":0,"waiting_for_lock":false},"demotions":0,"transitions":0,"last_transition_reason":"startup"}"#,
+        )
+        .unwrap();
+        assert_eq!(HostClock::new(cfg).status_fragment(), expected);
     }
 
     #[test]
