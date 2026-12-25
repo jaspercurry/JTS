@@ -159,8 +159,12 @@ require_python_requirements() {
 # See ADR-0252. This IS the dependency install — the editable install after
 # the publish takes --no-deps.
 install_staged_dependencies() {
-    "${INSTALL_DIR}/.venv/bin/pip" install --require-hashes --no-deps \
-        -r "$(python_requirements_file "$1")"
+    local requirements key venv="${INSTALL_DIR}/.venv"
+    requirements="$(python_requirements_file "$1")"
+    key="$(sha256sum <"${requirements}" | cut -d' ' -f1)"
+    artifact_is_current "${venv}/pyvenv.cfg" "${key}" || park_units_before_build
+    "${venv}/bin/pip" install --require-hashes --no-deps -r "${requirements}"
+    stamp_artifact "${venv}/pyvenv.cfg" "${key}"
 }
 
 install_jasper() {

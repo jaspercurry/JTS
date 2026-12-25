@@ -18,21 +18,29 @@ JTS_RING_IOPLUG_PROVENANCE="${JTS_RING_IOPLUG_PROVENANCE:-/var/lib/jasper/ring-i
 # stays, because no plugin is no sound. The revoked record makes the failure
 # visible: the coupling pass refuses a wire that needs it and the doctor says so.
 build_install_jts_ring_ioplug() {
-    local cache_dir="/var/cache/jts-ring-ioplug-build"
+    local cache_dir="${1:-/var/cache/jts-ring-ioplug-build}"
     local so_dest="${JTS_RING_ALSA_PLUGIN_DIR}/${JTS_RING_IOPLUG_SO}"
     local built_so="${cache_dir}/${JTS_RING_IOPLUG_SO}"
 
-    echo "  building jts_ring ALSA ioplug (C)..."
-    mkdir -p "${cache_dir}"
-    rsync -a --delete "${REPO_DIR}/c/jts-ring-ioplug/" "${cache_dir}/"
-    chown -R "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
-    rm -f "${built_so}"
-    if ! run_contained_build "jts-ring-ioplug" -- \
-            sudo -u "${BUILD_USER}" -H bash -c "cd '${cache_dir}' && make plugin" \
-            || [[ ! -f "${built_so}" ]]; then
-        revoke_ring_ioplug_provenance
-        echo "  WARN: jts_ring ioplug build failed; the installed plugin, if any, stays. See 'ring ioplug provenance' in jasper-doctor" >&2
-        return 0
+    local key
+    key="$(source_build_key "${REPO_DIR}/c/jts-ring-ioplug" "$(cc --version 2>/dev/null || true)")"
+    if artifact_is_current "${built_so}" "${key}"; then
+        echo "  jts_ring ioplug: sources and compiler are unchanged; no build"
+    else
+        park_units_before_build
+        echo "  building jts_ring ALSA ioplug (C)..."
+        mkdir -p "${cache_dir}"
+        rsync -a --delete "${REPO_DIR}/c/jts-ring-ioplug/" "${cache_dir}/"
+        chown -R "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
+        rm -f "${built_so}"
+        if ! run_contained_build "jts-ring-ioplug" -- \
+                sudo -u "${BUILD_USER}" -H bash -c "cd '${cache_dir}' && make plugin" \
+                || [[ ! -f "${built_so}" ]]; then
+            revoke_ring_ioplug_provenance
+            echo "  WARN: jts_ring ioplug build failed; the installed plugin, if any, stays. See 'ring ioplug provenance' in jasper-doctor" >&2
+            return 0
+        fi
+        stamp_artifact "${built_so}" "${key}"
     fi
 
     [[ -d "${JTS_RING_ALSA_PLUGIN_DIR}" ]] || install -d -m 0755 "${JTS_RING_ALSA_PLUGIN_DIR}"

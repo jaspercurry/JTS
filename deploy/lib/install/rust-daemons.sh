@@ -49,10 +49,12 @@ rust_build_cache_reset_if_stale_format() {
     fi
 }
 
+# build_install_rust_daemon <package> [cache dir]
 build_install_rust_daemon() {
     local name="$1"
     local cache_dir="${2:-/var/cache/jasper-rust-build}"
     local bin_dest="/opt/jasper/bin/${name}"
+    local built_bin="${cache_dir}/target/release/${name}"
 
     if [[ "${name}" == "jasper-fanin" ]]; then
         bin_dest="${FANIN_BIN}"
@@ -60,31 +62,35 @@ build_install_rust_daemon() {
         bin_dest="${OUTPUTD_BIN}"
     fi
 
-    echo "  building ${name} (Rust daemon)..."
-    mkdir -p "${cache_dir}"
-    chown "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
-    rust_build_cache_reset_if_stale_format "${cache_dir}" "${name}"
-
-    stage_rust_crate "${REPO_DIR}/rust" "${cache_dir}"
-    chown -R "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
-
     local -a cargo_env=()
-    local cargo_arg
+    local cargo_arg key
     while IFS= read -r cargo_arg; do
         cargo_env+=("${cargo_arg}")
     done < <(rust_cargo_build_env)
-    if [[ "${#cargo_env[@]}" -gt 0 ]]; then
-        echo "  ${name}: low-memory Rust build profile active ($(host_memtotal_kb) kB RAM; ${cargo_env[*]})"
-    fi
-
-    run_contained_build "${name}" -- \
-        sudo -u "${BUILD_USER}" -H env ${cargo_env[@]+"${cargo_env[@]}"} bash -c "cd '${cache_dir}' && cargo build --package '${name}' --release --locked --quiet" \
-        || { echo "  ${name} build failed; see cargo output above"; return 1; }
-
-    local built_bin="${cache_dir}/target/release/${name}"
-    if [[ ! -x "${built_bin}" ]]; then
-        echo "  ERROR: cargo build finished but ${built_bin} is missing" >&2
-        return 1
+    key="$(source_build_key "${REPO_DIR}/rust" "${RUST_BUILD_CACHE_FORMAT}" \
+        "$(rustc -vV 2>/dev/null || true)" ${cargo_env[@]+"${cargo_env[@]}"})"
+    if artifact_is_current "${built_bin}" "${key}"; then
+        echo "  ${name}: sources and compiler are unchanged; no build"
+    else
+        park_units_before_build
+        echo "  building ${name} (Rust daemon)..."
+        mkdir -p "${cache_dir}"
+        chown "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
+        rust_build_cache_reset_if_stale_format "${cache_dir}" "${name}"
+        rm -f "${built_bin}.jts-key"
+        stage_rust_crate "${REPO_DIR}/rust" "${cache_dir}"
+        chown -R "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
+        if [[ "${#cargo_env[@]}" -gt 0 ]]; then
+            echo "  ${name}: low-memory Rust build profile active ($(host_memtotal_kb) kB RAM; ${cargo_env[*]})"
+        fi
+        run_contained_build "${name}" -- \
+            sudo -u "${BUILD_USER}" -H env ${cargo_env[@]+"${cargo_env[@]}"} bash -c "cd '${cache_dir}' && cargo build --package '${name}' --release --locked --quiet" \
+            || { echo "  ${name} build failed; see cargo output above"; return 1; }
+        if [[ ! -x "${built_bin}" ]]; then
+            echo "  ERROR: cargo build finished but ${built_bin} is missing" >&2
+            return 1
+        fi
+        stamp_artifact "${built_bin}" "${key}"
     fi
 
     mkdir -p "$(dirname "${bin_dest}")"

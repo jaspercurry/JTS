@@ -639,12 +639,22 @@ _record_parked_unit() {
     return 0
 }
 
-park_low_memory_build_units() {
-    low_memory_host || return 0
+_JASPER_BUILD_PARKED=0
+
+# apt and pip beside the audio daemons do not fit in 415 MB (ADR-0226).
+park_smallest_host_units() {
+    (( $(host_memtotal_kb) < 600000 )) || return 0
+    park_units_before_build
+}
+
+# Called just before each step that really builds, so that an install with
+# nothing to build keeps the music on until the restart tail. Not from a
+# subshell: the EXIT trap reads the record.
+park_units_before_build() {
+    low_memory_host && (( ! _JASPER_BUILD_PARKED )) || return 0
+    _JASPER_BUILD_PARKED=1
     _build_sandbox_log "low_memory_build_park" \
-        "stopping runtime units before constrained install/build steps"
-    JASPER_UNIT_PARK_RECORD=()
-    JASPER_UNIT_PARK_OFF_AT_PARK=()
+        "stopping runtime units before a constrained build"
     local unit
     # Before the first stop, which takes other units down with it.
     for unit in "${JASPER_CORE_GRAPH_RESTART_TARGETS[@]}" \

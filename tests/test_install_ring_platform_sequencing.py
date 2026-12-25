@@ -84,7 +84,7 @@ systemctl() {{
 }}
 """
 
-    low_memory_park = "park_low_memory_build_units" if low_memory else ":"
+    low_memory_park = "park_units_before_build" if low_memory else ":"
     extra_shims = f"""
 {state_setup}
 remove_stale_jts_ring_data_files() {{
@@ -109,7 +109,7 @@ set -e
         profile,
         keep=(
             *_PARK_RECORD_CHAIN,
-            "park_low_memory_build_units",
+            "park_units_before_build",
             "restart_core_camilla_after_dsp_reconcile",
         ),
         extra_shims=extra_shims,

@@ -181,7 +181,7 @@ install_run_bounded() {
 INSTALL_STEPS=(
     "build_swap|both|setup_build_swap_if_needed|add temporary high-priority build swap on a low-RAM host"
     "service_users|both|create_jasper_service_users|create the jasper group and the non-root service users"
-    "park_build_units|both|park_low_memory_build_units|park audio/runtime daemons before the Rust builds"
+    "park_build_units|both|park_smallest_host_units|park the audio/runtime daemons now on a 415 MB host"
     "deps|full|install_deps|apt-get update and the full-tier runtime/build packages"
     "deps|streambox|install_streambox_deps|apt-get update and the streambox renderer/DSP packages"
     "alsa|both|install_alsa|render /etc/asound.conf and apply the snd-aloop options"

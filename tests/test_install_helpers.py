@@ -1121,6 +1121,7 @@ def test_mic_device_candidates_is_never_seeded_in_env_example():
 
 
 _SYSTEMD_UNITS_LIB = _INSTALL_LIB_DIR / "systemd-units.sh"
+_BUILD_SANDBOX_LIB = _INSTALL_LIB_DIR / "build-sandbox.sh"
 
 
 def test_an_installed_file_is_old_or_new_after_a_kill_before_the_rename(tmp_path):
@@ -1270,6 +1271,7 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
         f"export JTS_RING_IOPLUG_PROVENANCE=\"$ROOT/provenance\"\n"
         f"SYSTEMD_DIR=\"$ROOT/systemd\"\nBUILD_USER=nobody\n"
         f"source {shlex.quote(str(_SYSTEMD_UNITS_LIB))}\n"
+        f"source {shlex.quote(str(_BUILD_SANDBOX_LIB))}\n"
         f"source {shlex.quote(str(rooted_lib))}\n{site}"
     )
 
@@ -1306,11 +1308,12 @@ def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fe
     camilla.write_text(f"#!/bin/sh\necho CamillaDSP {reports}\n", encoding="utf-8")
     camilla.chmod(0o755)
     if stamp is not None:
-        Path(f"{camilla}.jts-pin").write_text(f"{stamp}\n", encoding="utf-8")
+        Path(f"{camilla}.jts-key").write_text(f"{stamp}\n", encoding="utf-8")
     fetched = tmp_path / "fetched"
     script = (
         f"set -euo pipefail\nROOT={shlex.quote(str(tmp_path))}\nREPO_DIR={shlex.quote(str(REPO_ROOT))}\n"
         f"SYSTEMD_DIR=\"$ROOT/systemd\"\nsource {shlex.quote(str(_SYSTEMD_UNITS_LIB))}\n"
+        f"source {shlex.quote(str(_BUILD_SANDBOX_LIB))}\n"
         f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'dsp-runtime.sh'))}\ninstall() {{ :; }}\n"
         + _CAMILLA_SITE.replace("curl() {", f"curl() {{ : > {shlex.quote(str(fetched))};")
     )
@@ -1320,7 +1323,7 @@ def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fe
     assert result.returncode == 0, result.stderr
     assert fetched.exists() is fetches
     assert (camilla.read_text(encoding="utf-8") == "new\n") is fetches
-    assert Path(f"{camilla}.jts-pin").read_text(encoding="utf-8").split() == ["0"]
+    assert Path(f"{camilla}.jts-key").read_text(encoding="utf-8").split() == ["0"]
 
 
 def test_outputd_readiness_restart_clears_prior_attempts_or_refuses(tmp_path):
@@ -2362,16 +2365,74 @@ def test_build_swap_setup_and_cleanup_use_high_priority_swap(tmp_path):
     assert f"swapoff {swap_path}" in calls
 
 
-def test_low_memory_build_parks_runtime_units_before_python_and_rust_builds():
-    """The park's own contents; its position in the run is pinned by
-    _REQUIRED_ORDER in test_install_profile_tiers."""
-    systemd_units = (_INSTALL_LIB_DIR / "systemd-units.sh").read_text(
-        encoding="utf-8"
+@pytest.mark.parametrize(
+    ("memtotal_kb", "calls"),
+    [
+        (425984, ["park", "first build"]),
+        (1014768, ["first build", "park"]),
+        (2031616, ["first build"]),
+    ],
+)
+def test_a_low_memory_host_parks_its_audio_once(tmp_path, memtotal_kb, calls):
+    """The 415 MB board parks before apt, a 1 GB board at its first real build."""
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
+
+    result = _run_contained_build(
+        "_build_sandbox_log() { :; }; systemctl() { return 3; }; "
+        "park_audio_clients_for_core_graph_restart() { echo park; }; "
+        "park_smallest_host_units; echo 'first build'; "
+        "park_units_before_build; park_units_before_build",
+        extra_env={"JASPER_MEMINFO_FILE": str(meminfo)},
     )
-    assert "park_low_memory_build_units" in systemd_units
-    assert "jasper-control.service" in systemd_units
-    assert "jasper-web.service" in systemd_units
-    assert "jasper-fanin.service" in systemd_units
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == calls
+
+
+@pytest.mark.parametrize(
+    ("source", "step", "work"),
+    [
+        ("rust/src", "build_install_rust_daemon jasper-fanin $ROOT/cache", "build"),
+        ("c/jts-ring-ioplug/src", "build_install_jts_ring_ioplug $ROOT/cache", "build"),
+        ("deploy/.requirements-full.txt", "install_staged_dependencies full", None),
+    ],
+)
+def test_an_unchanged_source_neither_builds_nor_parks(tmp_path, source, step, work):
+    inputs = tmp_path / "repo" / source
+    inputs.parent.mkdir(parents=True)
+    inputs.write_text("one\n", encoding="utf-8")
+    pip = tmp_path / "opt/.venv/bin/pip"
+    pip.parent.mkdir(parents=True)
+    pip.write_text("#!/bin/sh\n", encoding="utf-8")
+    pip.chmod(0o755)
+    (tmp_path / "opt/.venv/pyvenv.cfg").touch()
+    script = f"""
+ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo; INSTALL_DIR=$ROOT/opt
+JTS_RING_IOPLUG_PROVENANCE=$ROOT/record; JTS_RING_ALSA_PLUGIN_DIR=$ROOT; FANIN_BIN=$ROOT/bin/fanin
+artifact=$ROOT/cache/$JTS_RING_IOPLUG_SO
+[[ {source} != rust/* ]] || artifact=$ROOT/cache/target/release/jasper-fanin
+chown() {{ :; }}; install_file_atomic() {{ :; }}; record_ring_ioplug_provenance() {{ :; }}
+park_units_before_build() {{ echo "event park"; }}
+run_contained_build() {{
+    echo "event build"; mkdir -p "${{artifact%/*}}"; : >"$artifact"; chmod 0755 "$artifact"
+}}
+for pass in first unchanged changed; do
+    [[ $pass != changed ]] || echo two >"$REPO_DIR/{source}"
+    echo "event $pass"; {step}
+done
+"""
+
+    result = _run_contained_build(script)
+
+    assert result.returncode == 0, result.stderr
+    events = [
+        line.split()[1]
+        for line in result.stdout.splitlines()
+        if line.startswith("event ")
+    ]
+    did = ["park", work] if work else ["park"]
+    assert events == ["first", *did, "unchanged", "changed", *did]
 
 
 def _systemd_run_stub(tmp_path: Path, rc: int) -> tuple[dict[str, str], Path]:
@@ -2598,7 +2659,7 @@ FANIN_COUPLING_FENCE_DROPIN="${JTS_FAKE_SYSTEMCTL_STATE}/run/coupling-fence.conf
 low_memory_host() { return 0; }
 mark_trap() { printf 'SENTINEL\\n' >>"${JTS_FAKE_SYSTEMCTL_STATE}/calls"; }
 trap install_exit_cleanup EXIT
-park_low_memory_build_units
+park_units_before_build
 eval "${JTS_SCENARIO}"
 """
 
@@ -2703,7 +2764,7 @@ def _run_park_cycle(
 def test_aborted_install_restores_units_from_both_park_phases(tmp_path):
     """An install that aborts must put back everything it stopped.
 
-    `park_low_memory_build_units` stops units in two phases:
+    `park_units_before_build` stops units in two phases:
     `park_audio_clients_for_core_graph_restart` (the renderers, the output
     owner and mux) and then its own loop (the graph and the control plane).
     Restoring only the second phase is the failure this fix exists to prevent
@@ -2745,7 +2806,7 @@ def test_park_stops_fanin_before_outputd(tmp_path):
     With outputd gone and CamillaDSP free-running, fanin's mixer loop loses
     its downstream pacer and its RT thread trips RLIMIT_RTTIME (SIGKILL)
     within ~1s if it is still running when outputd stops. Regression pin for
-    park_low_memory_build_units's explicit early fanin stop.
+    park_units_before_build's explicit early fanin stop.
     """
     run = _run_park_cycle(
         tmp_path,

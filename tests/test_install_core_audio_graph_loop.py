@@ -328,7 +328,7 @@ def _run_tail(
         # low_memory_host lives in build-sandbox.sh, which the stub loop
         # must not have seen; force the constrained-build park on.
         shims += (
-            "low_memory_host() { return 0; }\npark_low_memory_build_units\n"
+            "low_memory_host() { return 0; }\npark_units_before_build\n"
         )
     result = subprocess.run(
         [
@@ -337,7 +337,7 @@ def _run_tail(
             _profile_runtime_harness(
                 tmp_path,
                 function,
-                keep=(*_PARK_RECORD_CHAIN, "park_low_memory_build_units"),
+                keep=(*_PARK_RECORD_CHAIN, "park_units_before_build"),
                 extra_shims=shims,
                 epilogue=(
                     f'echo TAIL_DONE >> "{tmp_path}/calls.log"\n'
@@ -390,10 +390,9 @@ def test_the_exit_trap_starts_nothing_after_a_green_restart_tail(
 
 
 def test_a_green_tail_keeps_the_low_memory_build_park_restorable(tmp_path):
-    """The other half of the same record. `park_low_memory_build_units` runs
-    before the Rust builds and stops a phase the restart tail does NOT put
-    back: bt-agent is reached only by a `try-restart`, a no-op while it is
-    stopped. Dropping the core-graph entries at the end of the tail must not
+    """The other half of the same record. `park_units_before_build` stops a
+    phase the restart tail does NOT put back: bt-agent is reached only by a
+    `try-restart`, a no-op while it is stopped. Dropping the core-graph entries at the end of the tail must not
     take that phase with them — the trap is still its only restore."""
     _, trap = _run_tail(tmp_path, "install_systemd_units", low_memory=True)
     started = {

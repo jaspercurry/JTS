@@ -10,7 +10,7 @@
 # A C -O2 autotools compile (shairport-sync, nqptp) peaks at a few hundred MB.
 BUILD_SANDBOX_KB_PER_JOB_C=400000
 # Below this MemTotal a host builds with extra swap and the light Cargo profile,
-# and its daemons are parked for a build.
+# and with its daemons parked.
 LOW_MEMORY_HOST_KB=1200000
 BUILD_SWAP_SIZE_MB=2048
 BUILD_SWAP_CREATED=0
@@ -38,6 +38,28 @@ build_sandbox_jobs() {
     (( jobs <= cpus )) || jobs="${cpus}"
     (( jobs >= 1 )) || jobs=1
     printf '%s\n' "${jobs}"
+}
+
+# `<artifact>.jts-key` names the inputs that an installed or cached artifact was
+# made from.
+artifact_is_current() {
+    [[ -e "$1" && "$(cat "$1.jts-key" 2>/dev/null)" == "$2" ]]
+}
+
+stamp_artifact() {
+    printf '%s\n' "$2" >"$1.jts-key"
+}
+
+# The key of a source build: each file under `$1`, and the other arguments (the
+# compiler and its settings).
+source_build_key() {
+    local dir="$1"
+    shift
+    {
+        printf '%s\n' "$@"
+        cd "${dir}" && find . -name target -prune -o -type f -print0 \
+            | LC_ALL=C sort -z | xargs -0 sha256sum
+    } | sha256sum | cut -d' ' -f1
 }
 
 _build_swap_cmd() {

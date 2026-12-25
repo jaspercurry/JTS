@@ -18,6 +18,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 RING_PLATFORM_SH = ROOT / "deploy" / "lib" / "install" / "ring-platform.sh"
+BUILD_SANDBOX_SH = RING_PLATFORM_SH.with_name("build-sandbox.sh")
 SO_NAME = "libasound_module_pcm_jts_ring.so"
 
 
@@ -164,8 +165,10 @@ rsync() {{ :; }}
 # load-bearing rather than belt: the revoke on this path runs a REAL rm, and without the override
 # its target is /var/lib/jasper/ring-ioplug.provenance on the host running the test.
 sudo() {{ :; }}
-run_contained_build() {{ return {build_rc}; }}
+source "{BUILD_SANDBOX_SH}"
 source "{RING_PLATFORM_SH}"
+run_contained_build() {{ return {build_rc}; }}
+park_units_before_build() {{ :; }}
 build_install_jts_ring_ioplug
 """
     proc = subprocess.run(

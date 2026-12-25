@@ -31,20 +31,15 @@ fetch_verified_source_archive() {
     rm -rf "${tmpdir}"
 }
 
-# Is binary `$1` the one from the pinned archive with sha256 `$2`? The stamp
-# beside it says so. A binary with no stamp is adopted when it reports version
-# `$3` to the flag `$4`.
+# Is binary `$1` the one from the pinned archive with sha256 `$2`? A binary with
+# no stamp is adopted when it reports version `$3` to the flag `$4`.
 pinned_binary_current() {
     [[ -x "$1" ]] || return 1
-    if [[ ! -e "$1.jts-pin" ]]; then
+    if [[ ! -e "$1.jts-key" ]]; then
         [[ "$("$1" "$4" 2>&1 || true)" == *"$3"* ]] || return 1
-        stamp_pinned_binary "$1" "$2"
+        stamp_artifact "$1" "$2"
     fi
-    [[ "$(<"$1.jts-pin")" == "$2" ]]
-}
-
-stamp_pinned_binary() {
-    printf '%s\n' "$2" >"$1.jts-pin"
+    artifact_is_current "$1" "$2"
 }
 
 _install_renderer_native_deps() {

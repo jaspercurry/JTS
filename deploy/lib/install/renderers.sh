@@ -23,7 +23,7 @@ install_renderers() {
         echo "${RASPOTIFY_SHA256}  ${tmpdir}/raspotify.deb" | sha256sum -c -
         # A rolled-back pin is a downgrade.
         DEBIAN_FRONTEND=noninteractive apt install -y --allow-downgrades "${tmpdir}/raspotify.deb"
-        stamp_pinned_binary /usr/bin/librespot "${RASPOTIFY_SHA256}"
+        stamp_artifact /usr/bin/librespot "${RASPOTIFY_SHA256}"
         rm -rf "${tmpdir}"
         systemctl disable --now raspotify.service 2>/dev/null || true
         echo "  Installed /usr/bin/librespot ($(librespot --version 2>&1 | head -1 || echo unknown))"
@@ -42,6 +42,7 @@ install_renderers() {
             "${NQPTP_SHA256}" \
             "${tmpdir}/nqptp" \
             "nqptp (${NQPTP_COMMIT})"
+        park_units_before_build
         (
             cd "${tmpdir}/nqptp" || exit 1
             autoreconf -fi
@@ -50,7 +51,7 @@ install_renderers() {
                 make -j"$(build_sandbox_jobs)"
             make install
         )
-        stamp_pinned_binary /usr/local/bin/nqptp "${NQPTP_SHA256}"
+        stamp_artifact /usr/local/bin/nqptp "${NQPTP_SHA256}"
         rm -rf "${tmpdir}"
         echo "  Installed /usr/local/bin/nqptp"
     fi
@@ -74,6 +75,7 @@ install_renderers() {
             "${SHAIRPORT_SYNC_SHA256}" \
             "${tmpdir}/sps" \
             "shairport-sync ${SHAIRPORT_SYNC_VERSION} (${SHAIRPORT_SYNC_COMMIT})"
+        park_units_before_build
         (
             cd "${tmpdir}/sps" || exit 1
             autoreconf -fi

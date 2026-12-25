@@ -18,6 +18,7 @@ from tests.systemd_unit_helpers import exec_argv_for
 
 ROOT = Path(__file__).resolve().parents[1]
 RUST_HELPERS = ROOT / "deploy/lib/install/rust-daemons.sh"
+BUILD_SANDBOX = ROOT / "deploy/lib/install/build-sandbox.sh"
 
 
 @pytest.mark.parametrize("failure", ["", "cargo", "missing-output"])
@@ -37,6 +38,7 @@ def test_workspace_build_stages_once_per_daemon_and_installs_selected_output(
         (target / "old").write_text("old\n")
     script = f"""
 set -euo pipefail
+source {shlex.quote(str(BUILD_SANDBOX))}
 source {shlex.quote(str(RUST_HELPERS))}
 REPO_DIR={shlex.quote(str(repo))}
 BUILD_USER=test-build-user
@@ -45,7 +47,7 @@ OUTPUTD_BIN={shlex.quote(str(tmp_path / 'installed/jasper-outputd'))}
 export CARGO_TEST_LOG={shlex.quote(str(tmp_path / 'cargo.log'))}
 export CARGO_TEST_FAILURE={shlex.quote(failure)}
 low_memory_host() {{ return 0; }}
-host_memtotal_kb() {{ echo 1; }}
+park_units_before_build() {{ :; }}
 chown() {{ :; }}
 sudo() {{ [[ "$1 $2 $3" == '-u test-build-user -H' ]]; shift 3; "$@"; }}
 install() {{ shift 6; command install -m 0755 "$@"; }}

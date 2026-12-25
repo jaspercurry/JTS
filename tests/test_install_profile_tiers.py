@@ -346,9 +346,8 @@ _REQUIRED_ORDER = (
     # before either statefile seed, and camilla#2's seed follows outputd's.
     ("camilladsp", "outputd_statefile"),
     ("outputd_statefile", "crossover_statefile"),
-    # The low-memory park must precede the builds it makes room for.
-    ("park_build_units", "jasper"),
-    ("park_build_units", "fanin"),
+    # apt beside the audio daemons does not fit in 415 MB (ADR-0226).
+    ("park_build_units", "deps"),
     # ADR-0100: the ring is this box's only transport, so its ioplug and
     # conf.d drop-ins are staged before the units that open it start.
     ("ring_platform", "systemd_units"),
