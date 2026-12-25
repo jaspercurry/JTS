@@ -167,9 +167,6 @@ install_jasper() {
     install -d -m 0755 "${INSTALL_DIR}"
     ensure_state_dir
     install -d -m 0755 "${ENV_DIR}"
-    # Non-secret, manually inspectable validation reports for mic/DAC/profile
-    # readiness. Writers use atomic timestamped JSON files.
-    install -d -m 0755 -o root -g root "${STATE_DIR}/audio-validation"
 
     # The build manifest is intentionally NOT written here. It is the verified-install success
     # marker and is stamped as the FINAL mutation in main() (write_build_manifest), so a
@@ -269,7 +266,6 @@ install_streambox_jasper() {
     install -d -m 0755 "${INSTALL_DIR}"
     ensure_state_dir
     install -d -m 0755 "${ENV_DIR}"
-    install -d -m 0755 -o root -g root "${STATE_DIR}/audio-validation"
 
     # Build manifest is written as the FINAL mutation in main(), not here —
     # see install_jasper's note and write_build_manifest for why (ADR-0172).
