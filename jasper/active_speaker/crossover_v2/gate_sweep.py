@@ -998,10 +998,9 @@ def sweep_round(
 ) -> dict[str, Any]:
     """Sweep one banked round's gate and report what moved with the window.
 
-    ``at_hz`` names bins the caller cares about (the spec verdict's worst bin,
-    typically); each is read as a band's worst bin is and reported under
-    ``features``. A selected capture that fails its binding is named under
-    ``omitted``.
+    ``at_hz`` names bins the caller cares about; each is read as a band's worst
+    bin is and reported under ``features``. A selected capture that fails its
+    binding is named under ``omitted``.
 
     Raises :class:`EvidenceUnavailable` naming the missing input.
     """
