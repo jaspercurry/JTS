@@ -226,9 +226,14 @@ def test_an_unusable_park_dir_does_not_stop_recovery(box: Box):
     assert result.stderr.count("event=recovery.record_write_failed") == 1
 
 
-def test_sweep_waits_out_an_install(box: Box):
+@pytest.mark.parametrize("sign", ["marker", "unit"])
+def test_sweep_waits_out_an_install(box: Box, sign: str):
     box.unit(MUX, "failed")
-    (box.root / "install_in_progress").write_text("")
+    _stopped_core(box)
+    if sign == "marker":
+        (box.root / "install_in_progress").write_text("")
+    else:
+        box.unit("jts-install.service", "active", sub="running")
 
     result = box.run("--sweep")
 
@@ -321,8 +326,7 @@ def test_a_cleanly_stopped_core_unit_is_started_through_camilla(
 
 
 @pytest.mark.parametrize("hold", [
-    "just_stopped", "disabled", "running", "installer", "topology_gate",
-    "outputd_park", "no_dac",
+    "just_stopped", "disabled", "running", "topology_gate", "outputd_park", "no_dac",
 ])
 def test_a_core_unit_that_is_down_on_purpose_stays_down(box: Box, hold: str):
     _stopped_core(
@@ -332,8 +336,6 @@ def test_a_core_unit_that_is_down_on_purpose_stays_down(box: Box, hold: str):
     )
     if hold == "running":
         _stopped_core(box, outputd="active")
-    elif hold == "installer":
-        box.unit("jts-install.service", "active", sub="running")
     elif hold in {"topology_gate", "outputd_park"}:
         (box.root / hold).write_text("reason=x\n")
     elif hold == "no_dac":

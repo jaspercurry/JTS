@@ -318,9 +318,6 @@ start_stopped_core() {
     # Deliberate parks: the topology gate, outputd's config, no recognized DAC.
     [[ -e "$TOPOLOGY_GATE_STATE" || -e "$OUTPUTD_PARK_RECORD" ]] && return 0
     grep -qsx 'JASPER_OUTPUTD_BACKEND=fake' "$OUTPUTD_ENV_FILE" && return 0
-    # The installer clears its marker before its last core restarts.
-    read_unit jts-install.service
-    [[ "$PROP_SubState" == running ]] && return 0
     for unit in jasper-outputd.service jasper-camilla.service; do
         read_unit "$unit"
         [[ "$PROP_ActiveState" == inactive && "$PROP_UnitFileState" == enabled ]] \
@@ -348,7 +345,9 @@ take_lock() {
 }
 
 sweep() {
-    if [[ -e "$INSTALL_MARKER" ]]; then
+    # The installer clears its marker before its last core restarts.
+    read_unit jts-install.service
+    if [[ -e "$INSTALL_MARKER" || "$PROP_SubState" == running ]]; then
         log "sweep_skipped reason=install_in_progress"
         return 0
     fi
