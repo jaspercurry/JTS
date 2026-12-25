@@ -608,7 +608,7 @@ def test_persist_install_profile_does_not_rechmod_an_existing_state_dir(tmp_path
     assert stat.S_IMODE(state_dir.stat().st_mode) == 0o770
 
 
-#: A checkout the streambox rsync ships, and its manifest.
+#: What the checkout holds, and its manifest. Only `_LIVE_ENTRIES` installs.
 _CHECKOUT_FILES = ("jasper/__init__.py", "README.md", "docs/guide.md")
 _MANIFEST = (
     "[project]\n"
@@ -620,7 +620,7 @@ _MANIFEST = (
     'streambox = ["jts-streambox-dep==1.0"]\n'
 )
 #: The top-level names the streambox install owns under INSTALL_DIR.
-_LIVE_ENTRIES = ("README.md", "docs", "jasper", "pyproject.toml")
+_LIVE_ENTRIES = ("jasper", "pyproject.toml")
 
 
 def _run_install_streambox_jasper(
@@ -700,7 +700,7 @@ def _run_install_streambox_jasper(
         )
         # The live tree this deploy is replacing, and a file the checkout no
         # longer ships (so the publish has a deletion to carry through).
-        for name in (*_CHECKOUT_FILES, "pyproject.toml", "jasper/sentinel.py"):
+        for name in ("jasper/__init__.py", "pyproject.toml", "jasper/sentinel.py"):
             live = paths["install"] / name
             live.parent.mkdir(parents=True, exist_ok=True)
             live.write_text("old\n", encoding="utf-8")
@@ -861,9 +861,9 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         tmp_path,
         pip_rc=1 if scenario == "dependency_install_fails" else 0,
         failed_staged_entries={
-            "publish_interrupted_early": ("README.md",),
-            "publish_interrupted_late": ("docs",),
-            "repair_fails": ("README.md", "README.md.prev"),
+            "publish_interrupted_early": ("jasper",),
+            "publish_interrupted_late": ("pyproject.toml",),
+            "repair_fails": ("jasper", "jasper.prev"),
         }.get(scenario, ()),
         orphaned_done_tree=scenario == "orphaned_done_tree",
     )
@@ -881,10 +881,10 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         assert result.returncode == 0, result.stdout + result.stderr
         assert f"install {staged_requirements}" in pip_calls
         assert f"install {editable}" in pip_calls
-        for name in _CHECKOUT_FILES:
-            assert install_dir.joinpath(name).read_text(encoding="utf-8") == (
-                "new source\n"
-            )
+        assert {p.name for p in install_dir.iterdir()} == {".venv", *_LIVE_ENTRIES}
+        assert install_dir.joinpath("jasper/__init__.py").read_text(
+            encoding="utf-8"
+        ) == "new source\n"
         # Renaming onto a live directory would nest inside it; the entry is
         # replaced whole, which is what carries the checkout's deletions
         # through. The truncated copy a cut-off delete leaves is dropped, not
@@ -906,7 +906,7 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         return
 
     assert not paths["staging"].exists()
-    for name in (*_CHECKOUT_FILES, "pyproject.toml", "jasper/sentinel.py"):
+    for name in ("jasper/__init__.py", "pyproject.toml", "jasper/sentinel.py"):
         assert install_dir.joinpath(name).read_text(encoding="utf-8") == "old\n"
 
 

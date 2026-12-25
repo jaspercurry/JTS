@@ -4,17 +4,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Python runtime install steps for deploy/install.sh.
-#
-# Extracted from install.sh; functions assume install.sh globals and
-# set -euo pipefail from the sourcing shell.
+# Python runtime install steps. They assume install.sh's globals and
+# `set -euo pipefail`.
 
 seed_speaker_name_env() {
-    # The /speaker wizard owns this file after first creation.  Seed it before
-    # install_renderers renders AirPlay + BlueZ so every first-boot consumer
-    # (including later-started Librespot, dashboard, USB, and Avahi) sees one
-    # canonical display name.  Any existing path is authoritative and remains
-    # byte-for-byte untouched, including operator comments/formatting.
+    # The /speaker wizard owns this file after the first install: an existing
+    # path stays byte for byte. It runs before install_renderers, which renders
+    # the name into AirPlay and BlueZ.
     local state_file="${STATE_DIR}/speaker_name.env"
     if [[ -e "${state_file}" || -L "${state_file}" ]]; then
         echo "  speaker name: preserving ${state_file}"
@@ -44,13 +40,8 @@ print(f"JASPER_SPEAKER_NAME={quote_env_value(name)}")
 PY
     )"
 
-    # Publish only after the complete line and final mode are ready.  A failed
-    # direct redirection would leave a partial canonical file that every later
-    # deploy correctly preserves.  `link` is link(2) with no options to get
-    # wrong: an atomic create-if-absent that refuses an existing name rather
-    # than descending into it, so a wizard save landing after our first check
-    # remains authoritative.  Not `ln -T` — `-T` is a GNU extension the
-    # laptop-side test lane's macOS `ln` rejects.
+    # link(2) creates the complete file or refuses an existing one, so a wizard
+    # save that lands meanwhile wins. Not `ln -T`: macOS has no -T.
     local tmp
     tmp="$(mktemp "${STATE_DIR}/.speaker_name.env.seed.XXXXXX")"
     if ! printf '%s\n' "${env_line}" > "${tmp}"; then
@@ -79,8 +70,6 @@ PY
 
 # Renames each staged top-level entry into place, one at a time. See ADR-0252.
 publish_staged_install_tree() {
-    # The glob never matches a dotfile, so any dot-name the checkout ships at
-    # its top level stays behind in the staging tree.
     local staging="${INSTALL_DIR}/.staging" staged name
     for staged in "${staging}"/*; do
         [[ -e "${staged}" ]] || continue
@@ -102,10 +91,8 @@ stage_install_tree() {
     install -d -m 0755 "${INSTALL_DIR}/.staging"
 }
 
-# Copies the checkout's runtime sources, plus any paths given, into the staging
-# tree. --prune-empty-dirs: a package the checkout deleted can leave a
-# directory there that holds only excluded __pycache__; it must not ship as an
-# empty (namespace-importable) package.
+# --prune-empty-dirs: a deleted package's directory can stay in the checkout
+# with only an excluded __pycache__, and an empty directory still imports.
 copy_install_sources() {
     rsync -a --prune-empty-dirs --link-dest="${INSTALL_DIR}" \
         --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
@@ -113,7 +100,6 @@ copy_install_sources() {
         --exclude='build' --exclude='*.egg-info' \
         "${REPO_DIR}/jasper" \
         "${REPO_DIR}/pyproject.toml" \
-        "$@" \
         "${INSTALL_DIR}/.staging/"
 }
 
@@ -172,26 +158,8 @@ install_jasper() {
     ensure_state_dir
     install -d -m 0755 "${ENV_DIR}"
 
-    # The build manifest is intentionally NOT written here. It is the verified-install success
-    # marker and is stamped as the FINAL mutation in main() (write_build_manifest), so a
-    # failure anywhere downstream — the Rust builds, unit install, nginx config —
-    # leaves the prior good manifest rather than a SHA the box isn't cleanly running. (See
-    # ADR-0172.)
-
-    # The per-account Google OAuth token tree + client secret
-    # live in the group-`jasper-secrets` compartment (jasper-voice + jasper-web
-    # only), NOT here under the /var/lib/jasper StateDirectory (whose recursive
-    # chown would force the group back to `jasper`, re-exposing the refresh
-    # tokens to every jasper daemon). ensure_secrets_dir creates the compartment
-    # parent + installs the boot self-heal tmpfiles; a later main() step,
-    # reassert_secrets_compartment_perms, re-narrows the tree's ownership/modes
-    # and splits an operator-seeded LLM API key into voice_keys.env.
+    # Main re-narrows both compartments after the last step that writes them.
     ensure_secrets_dir
-
-    # Home Assistant + Spotify integration secrets live in the
-    # sibling group-`jasper-intsecrets` compartment (voice/control/mux/web).
-    # ensure_intsecrets_dir creates the forward path; a later main() step,
-    # reassert_intsecrets_compartment_perms, re-narrows its ownership/modes.
     ensure_intsecrets_dir
 
     local extra=full
@@ -201,51 +169,29 @@ install_jasper() {
     if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
         python3 -m venv "${INSTALL_DIR}/.venv"
     fi
-    # Pin the installer toolchain exactly; bump deliberately, with a deploy
-    # to verify.
     "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
 
-    # openwakeword 0.6.0 hard-requires tflite-runtime on Linux, which has no
-    # Python 3.13 wheel; only its ONNX models are used. It stays out of
-    # uv.lock, so it installs here without deps; the lock's
-    # openwakeword-onnx group carries the deps it does use.
+    # Not in uv.lock: openwakeword requires tflite-runtime, which has no Python
+    # 3.13 wheel. The lock's openwakeword-onnx group has the deps it does use.
     "${INSTALL_DIR}/.venv/bin/pip" install --no-deps openwakeword==0.6.0
 
     install_staged_dependencies "${extra}"
     publish_staged_install_tree
     "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${extra}]"
 
-    # Stage runtime model assets through jasper.cli.model_downloads so the
-    # exists/hash/download/failure-count logic stays unit-testable.
     stage_openwakeword_assets
     stage_wake_models
     seed_default_wake_model_env
 
     if [[ ! -f "${ENV_DIR}/jasper.env" ]]; then
-        # Detect ReSpeaker XVF3800 card name. Default "Array" (PiOS literal
-        # name for the legacy square USB firmware). ReSpeaker Flex linear
-        # firmware enumerates as "L16K6Ch"; both are substrings of the
-        # PortAudio device names sounddevice opens.
-        # JASPER_MIC_DEVICE format is a PortAudio device name/substring,
-        # NOT an ALSA pcm string — see jasper/voice/config.py for the rationale.
+        # A PortAudio device-name substring, not an ALSA pcm. The square mic's
+        # card is "Array", the Flex linear one is "L16K6Ch".
         local mic_card
         mic_card=$(detect_card arecord 'xvf3800|respeaker.*(array|flex)|L16K6Ch' 'Array')
         echo "  ReSpeaker mic: ${mic_card}"
-        # Derive JASPER_HOSTNAME from the OS hostname so a fresh Pi
-        # named "jts2" in Raspberry Pi Imager ends up with
-        # JASPER_HOSTNAME=jts2.local — otherwise other devices on the
-        # LAN type jts2.local but Spotify/AirPlay setup URLs advertise
-        # the wrong name. Override path stays clean: deploy-to-pi.sh
-        # exports JASPER_HOSTNAME explicitly, which wins over the
-        # autodetected fallback. Direct Pi-local install.sh reruns
-        # that need a non-default identity must pass it in the sudo
-        # environment, e.g.:
-        #   sudo JASPER_HOSTNAME=jts2.local bash deploy/install.sh
+        # A wrong name here is what Spotify and AirPlay setup URLs advertise.
         local hostname_value="${JASPER_HOSTNAME:-$(hostname).local}"
         echo "  hostname: ${hostname_value}"
-        # .env.example is a frozen first-install seed. Keep any literals
-        # that shadow Config defaults guarded by
-        # tests/test_env_example_matches_config_defaults.py.
         sed \
             -e "s|JASPER_MIC_DEVICE=Array|JASPER_MIC_DEVICE=${mic_card}|" \
             -e "s|JASPER_AEC_MIC_DEVICE=Array|JASPER_AEC_MIC_DEVICE=${mic_card}|" \
@@ -271,12 +217,9 @@ install_streambox_jasper() {
     ensure_state_dir
     install -d -m 0755 "${ENV_DIR}"
 
-    # Build manifest is written as the FINAL mutation in main(), not here —
-    # see install_jasper's note and write_build_manifest for why (ADR-0172).
-
     local extra=streambox
     stage_install_tree
-    copy_install_sources "${REPO_DIR}/README.md" "${REPO_DIR}/docs"
+    copy_install_sources
 
     if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
         python3 -m venv "${INSTALL_DIR}/.venv"
