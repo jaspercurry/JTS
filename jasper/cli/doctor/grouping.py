@@ -44,9 +44,6 @@ REASON_RING_PCM_UNRESOLVED = "ring_pcm_unresolved"
 
 REASON_SNAPCAST_BINARY_MISSING = "snapcast_binary_missing"
 
-# check_grouping_rate_adjust and check_grouping_leader_pipe both read the
-# active CamillaDSP config; its three "nothing to read" codes are homed with
-# that reader in correction.py and imported below.
 REASON_RATE_ADJUST_ON = "rate_adjust_on"
 REASON_RATE_ADJUST_UNCONFIRMED = "rate_adjust_unconfirmed"
 

@@ -281,7 +281,7 @@ def check_camilla_playback_format() -> CheckResult:
     THIS CHECK FORMS NO VERDICT ON A CONFIG IT CANNOT READ: an
     unreadable/absent statefile, an unresolvable ``config_path``, or a missing
     ``devices.playback.format`` all return ``skipped``. The unreadable half is owned
-    by ``check_correction_current_config`` (``jasper/cli/doctor/correction.py``).
+    by :func:`check_camilla_volume_limit`.
     """
     label = "camilla playback format"
     config_path = evidence.camilla_config_path()
