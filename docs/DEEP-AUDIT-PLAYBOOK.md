@@ -1,31 +1,12 @@
-# Deep Audit Playbook — the pre-launch whole-codebase comb
+# Deep audit playbook
 
-The heavyweight, run-it-once-you're-done-shipping audit: spin up many
-sub-agents (the `Workflow` engine), read the tree **close to line by line**,
-and answer one question honestly — *does every file, function, flag, doc, and
-unit in this repo earn its keep, and what's hiding in the corners nobody's
-looking at?*
+The method for a whole-codebase audit by many sub-agents. It reads the tree
+close to line by line and asks if each file, flag, doc and unit earns its keep.
+It is not a per-change review. A clean result needs evidence: a coverage ledger
+and refuted suspicions, not silence.
 
-This is **not** `/code-review ultra` (that reviews one branch/diff). This combs
-the **entire codebase** for dead code, stale docs, drift, duplication,
-unjustified complexity, silent debt, and — most importantly — the **unknown
-unknowns**: files and behaviours we've forgotten exist. Run it deliberately,
-expect a real token spend, and steer it phase by phase.
-
-> **The contract: capital-T truth, not comfort.** A clean bill of health is a
-> *finding that must be earned with evidence*, never a default. If the audit
-> comes back all green, that is itself suspect — it more often means the comb
-> was too shallow than that the code is flawless. The mechanisms in this
-> playbook exist to make flattery structurally hard.
-
-Pairs with: the Defaults and non-negotiables in
-[AGENTS.md](../AGENTS.md); the tool index in
-[testing-tooling.md](testing-tooling.md); the boundary lens in
-[extensibility.md](extensibility.md).
-Acceptance and test requirements come from AGENTS.md; this file owns only
-the audit method, not a separate per-change gate.
-
----
+Acceptance and test rules come from [AGENTS.md](../AGENTS.md); this file owns
+only the method. Run one phase at a time and read its output before the next.
 
 ## Audit method rules
 
@@ -84,8 +65,6 @@ the audit method, not a separate per-change gate.
    evidence; the synthesis is for a human maintainer who wants the signal, the
    severity, and the file reference — not a transcript.
 
----
-
 ## Severity taxonomy
 
 Use these labels to sort findings. AGENTS.md governs acceptance:
@@ -98,8 +77,6 @@ Use these labels to sort findings. AGENTS.md governs acceptance:
 - **Earns-its-keep / No-issue** — a thing (or whole subsystem) that was
   scrutinised and **passed**. Record these with the evidence; they are how the
   coverage ledger proves the comb was real.
-
----
 
 ## Method — five phases, human-steered between each
 
@@ -244,8 +221,6 @@ A final pass produces:
    answer is either the next round's work-list or an explicitly documented gap.
 6. **What only hardware/runtime can tell us** — the audit's blind spots, named.
 
----
-
 ## The per-file rubric ("does this earn its keep?")
 
 For each file the Phase-1 agent opens, answer:
@@ -267,46 +242,6 @@ For each file the Phase-1 agent opens, answer:
 A "yes, earns its keep" with a one-line reason is a valid, valuable output —
 it's how the coverage ledger proves the file was actually read.
 
----
-
-## Discovery query catalog (concrete starting points)
-
-These are *seeds* for Phase 0 — adapt to the current tree; the point is breadth,
-not these exact commands.
-
-```sh
-# Inventory + staleness
-git ls-files | sed 's/.*\.//' | sort | uniq -c | sort -rn        # by extension
-git ls-files '*.py' | xargs wc -l | sort -rn | head -40          # biggest files
-git ls-files | while read f; do echo "$(git log -1 --format=%ci -- "$f") $f"; done | sort | head -40   # oldest-untouched
-
-# Debt markers
-git grep -nE 'TODO|FIXME|XXX|HACK|DEPRECATED|temporary|remove after|for now'
-
-# Dead env flags: defined in .env.example / config.py vs actually read
-git grep -ohE 'JASPER_[A-Z0-9_]+' | sort -u > /tmp/all_flags
-# cross-check each against `git grep` usage in jasper/ + deploy/
-
-# Orphan Python modules (no importer) — seed, then verify each by hand
-for m in $(git ls-files 'jasper/**/*.py'); do
-  mod=$(basename "$m" .py); git grep -q "import .*\b$mod\b" -- 'jasper/**/*.py' || echo "no-import?: $m"
-done
-
-# Scripts referenced by nothing (unit/script/doc/CI)
-for s in $(git ls-files 'scripts/*' 'deploy/bin/*'); do
-  git grep -q "$(basename "$s")" -- ':!'"$s" || echo "unreferenced?: $s"
-done
-
-# Edge-of-map: top-level entries not named in the canonical docs
-for d in $(git ls-files | cut -d/ -f1 | sort -u); do
-  git grep -q "$d" -- AGENTS.md README.md || echo "off-map?: $d"
-done
-```
-
-Every hit is a **suspect, not a verdict** — Phase 3 verification decides.
-
----
-
 ## Output format (what the human gets back)
 
 1. Findings, severity-ordered, each: `severity · category · file:function ·
@@ -325,89 +260,3 @@ Include stable finding ids, evidence, and the completeness-critic verdict.
 Keep evidence trails on the tracking issue or a SHA-pinned release asset,
 never in a new committed evidence directory or live status ledger in docs.
 Use repo-relative paths and no private session/artifact URLs in the report.
-
----
-
-## Kickoff prompt (paste this to start)
-
-> Run the **Deep Audit Playbook** (`docs/DEEP-AUDIT-PLAYBOOK.md`) against this
-> repo at its current `HEAD`. I want the capital-T truth, not reassurance — a
-> clean result is suspect, so make flattery structurally hard. Be exhaustive:
-> comb close to line by line, and put real weight on the **unknown unknowns**
-> (orphans, dead flags, abandoned corners, off-map files), not just the things
-> we already know about.
->
-> Obey the playbook's hard rules: evidence before judgment; don't trust "DONE";
-> pin every agent to this checkout's absolute path + SHA with read-only
-> (`Explore`) agents; keep a coverage ledger (no silent sampling);
-> adversarially verify every finding both directions (reject over-flagging
-> *and* astronaut-engineering; prove anything "dead" has no caller/indirection).
->
-> Drive it phase by phase with the `Workflow` engine and **stop after each
-> phase so I can read the output before you spend more**. Start with Phase 0
-> (cartography) and show me the map + suspect list before Phase 1. Scale agent
-> count to the tree and the token budget I give you. End with confidence
-> levels and an explicit "what only hardware/runtime can prove" section.
-
----
-
-## Workflow engine — skeleton
-
-Author the workflow fresh each run so it adapts to the then-current tree (a
-frozen script bit-rots). The shape that satisfies the hard rules:
-
-```js
-// Phase 1 + 3 as a pipeline: each tile's findings verify as soon as the tile
-// is read (no barrier wasting fast tiles). agentType:'Explore' = read-only.
-const CWD = '<this checkout absolute path>'   // rule 3: pin it
-const COVERAGE = { /* JSON schema: { files_read:[...], findings:[...] } */ }
-const VERDICT  = { /* { real:bool, severity, cleanest_fix, evidence } */ }
-
-const tiles = /* Phase 0 inventory split into balanced dir/subsystem chunks */
-const audited = await pipeline(
-  tiles,
-  tile => agent(
-    `Read EVERY file under ${CWD} in this tile: ${tile.paths.join(', ')}. ` +
-    `Apply the per-file rubric in docs/DEEP-AUDIT-PLAYBOOK.md. Return a ` +
-    `coverage list of files you actually opened + findings with file:function ` +
-    `evidence. Read only ${CWD}; trust no other checkout.`,
-    { label: `read:${tile.id}`, phase: 'Read', agentType: 'Explore', schema: COVERAGE }),
-  cov => parallel((cov?.findings || []).map(f => () =>
-    agent(`Adversarially verify this finding by re-reading the actual code at ` +
-          `${CWD}. Refute if evidence is thin; reject astronaut-engineering; ` +
-          `for any "dead code" claim, independently prove no caller/indirection. ` +
-          `Finding: ${JSON.stringify(f)}`,
-          { label: `verify:${tile.id}`, phase: 'Verify', agentType: 'Explore', schema: VERDICT })
-      .then(v => ({ finding: f, verdict: v }))))
-)
-// Phase 0 = parallel() multi-modal discovery sweeps (one per query angle).
-// Phase 4 = a synthesis agent + a separate completeness-critic agent.
-// Reconcile coverage vs the Phase-0 inventory; re-tile any gap. Loop Phase 0
-// discovery until two consecutive rounds surface nothing new (loop-until-dry).
-```
-
-Scale: line-by-line over a large tree is the most expensive thing here. Tile
-deterministically, prefer many small tiles, and let the token budget set the
-agent count. This is the run-it-when-you're-done audit, not a per-PR check.
-
----
-
-## How this audit fails (anti-patterns to refuse)
-
-- **Flattery by omission** — returning "looks clean" without a coverage ledger.
-  An all-green result with no evidence of breadth is a *red flag*, not a pass.
-- **Silent sampling** — reading 3 files in a directory and reporting on the
-  directory. Cover it or log the skip.
-- **Trusting the map** — auditing only what `AGENTS.md`/docs point at, and
-  missing the files they never mention. Phase 0 exists to break this.
-- **Over-flagging** — dumping every stylistic preference as a finding. Verify
-  and triage; respect the existing house style.
-- **Unsafe deletion** — calling code dead from a grep without proving no
-  caller/indirection/test/unit reference.
-- **Wrong-checkout reads** — agents (or your own `pytest`) reading a sibling
-  checkout or stale worktree. Pin the path; prove the tree.
-- **One pass and done** — discovery has a long tail; loop until dry.
-
----
-
-Last verified: 2026-07-11

@@ -1,8 +1,7 @@
 # Multi-user Spotify on the speaker
 
-How household members share one speaker with separate Spotify accounts —
-the architecture, the one-time setup, and the gotchas you'll forget in
-six months.
+How household members share one speaker with separate Spotify accounts:
+the routing rule, the one-time setup and re-linking.
 
 ## What this solves
 
@@ -220,42 +219,6 @@ re-link via the wizard.
    `default_name`. This covers cases where the restart fails or
    the cache file was updated via some other path.
 
-**Implementation pointers:**
-
-- `jasper.local_sources.spotify_router.build_clients` — returns a `BuildResult`
-  with `clients`, per-account `statuses` (`ACCOUNT_OK`,
-  `ACCOUNT_NEEDS_OAUTH`, `ACCOUNT_REVOKED`, `ACCOUNT_ERROR`), and
-  the registry's `default_name`. `_classify_oauth_error` inspects
-  the `SpotifyOauthError.error` attribute first (and falls back to
-  text substring search) so the classification survives spotipy
-  format changes.
-- `jasper.local_sources.spotify_router.Router.refresh_if_empty()` — lazy rebuild
-  on first voice command after the clients dict went empty.
-  Rate-limited to once per `_REFRESH_MIN_INTERVAL_SEC` (30s) to
-  avoid hammering Spotify's `/api/token` on a persistently-revoked
-  account. Transient rebuild failures (exception raised) do NOT
-  advance the cooldown — only completed builds do.
-- `jasper.local_sources.spotify_router.Router.empty_reason()` — classifies why
-  `clients` is empty (`"revoked"`, `"needs_oauth"`, `"no_accounts"`,
-  or `""` when non-empty). Tool layer reads this to pick the right
-  user-facing message.
-- `jasper.web.spotify_setup._probe_all_health` — wizard's per-page
-  health probe, calls `build_clients` and caches the result for 60s.
-  Cache is busted on every mutation (OAuth callback, account remove,
-  credentials reset, credentials change).
-- `jasper.control.volume_ops.spotify_router_or_none` — control-side
-  router for accessory/web volume and transport: one per daemon, built
-  through `build_router_or_none` like mux's and voice's. While no account
-  works it returns None, and `Router.refresh_if_empty` retries at most every
-  30s, so a revoked account does not hit Spotify's token endpoint on every
-  `/volume` call.
-- `jasper.local_sources.spotify_accounts.build_cache_handler` — spotipy cache adapter used by
-  every Spotify OAuth client. It publishes refreshed token JSON via a
-  tempfile + `os.replace` at mode `0640`, instead of spotipy's stock
-  in-place writer, so any `jasper-intsecrets` member can replace an
-  older cache file owned by another service while the final file stays
-  group-readable rather than group-writable.
-
 **Debugging "Spotify isn't working":**
 
 1. Open `/spotify` — if any card is red, that's your answer.
@@ -307,27 +270,6 @@ the title cross-reference doesn't apply (no track to match) — fall
 through to whichever account reports `is_playing=true`, then to the
 configured default.
 
-## Why the router cross-references titles instead of device names
-
-The first iteration of this used per-device-name patterns ("Jasper's
-iPhone" → account `jasper`). It broke in three ways:
-
-- Same person, different device. AirPlaying from your Mac when only
-  your iPhone was registered → no match → command refused.
-- Devices get renamed. iOS lets you rename your phone freely; macOS
-  device names drift over time. Patterns went stale silently.
-- Speaker owner is out of the house, guest is AirPlaying. Pattern
-  matched no account → command refused. Even though there's exactly
-  one Spotify account currently playing, we couldn't route.
-
-Title cross-reference fixes all three: who you are doesn't matter,
-what device you're on doesn't matter, only what you're playing right
-now. Self-correcting on every track change. The only real failure
-mode is two household members listening to the exact same song at
-the exact same instant on different devices, which is rare enough to
-ignore (and tiebroken by `is_playing` then default-account in any
-case).
-
 ## What gets routed where
 
 | Voice command | When AirPlay is active | When AirPlay isn't active |
@@ -344,8 +286,8 @@ Look for `router:` lines in the daemon log:
 journalctl -u jasper-voice -n 50 | grep -E "router:"
 ```
 You'll see one of:
-- `router: airplay sender 'Jasper's Mac Studio' playing 'Hey Jude' matched account jasper (1 title-matches, 1 playing)`
-- `router: airplay sender 'Jasper's iPhone' playing 'Hey Jude' matched no account (0 of 2 accounts have this title)`
+- `router: sender='Mac Studio' title='Hey Jude' → account=jasper (probed 2 accounts in 140ms, 1 title-match, 1 playing)`
+- `router: sender='iPhone' title='Hey Jude' → no match (probed 2 accounts in 140ms: 2 data, 0 none)`
 - `router: account jasper reports is_playing=true` (cold-start path)
 - `router: falling back to default account jasper`
 
@@ -384,37 +326,6 @@ DACP/MPRIS is still wired up as a fallback for non-Spotify AirPlay
 sources that DO expose it (older iOS, Apple Music app on macOS pre-
 14.4, some non-Apple AirPlay senders), so the speaker degrades
 gracefully when somebody's casting a podcast or YouTube tab.
-
-**Note on MPRIS metadata reliability:** shairport's MPRIS
-`xesam:title` is populated by both Mac Spotify and iOS Spotify
-(verified on iOS 18 / Spotify 9.x as of 2026-05). Earlier versions
-of these docs incorrectly conflated DACP-broken-on-iOS with
-MPRIS-metadata-broken-on-iOS; only DACP is broken. Metadata flows
-fine.
-
-## Migrating from the old Code+Secret flow
-
-Earlier installs used Authorization Code with a Client Secret pasted
-into the wizard, served over HTTPS with a self-signed cert at
-`/etc/nginx/ssl/jasper.{crt,key}`. The cert tripped scary "connection
-not private" warnings on every browser. The migration to PKCE +
-plain HTTP was a deliberate trade.
-
-What this means for upgrading installs:
-
-- The Spotify wizard and callback use plain HTTP; this flow needs no
-  local certificate.
-- The wizard's `spotify_credentials.env` schema changed from
-  `SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET` to
-  `SPOTIFY_CLIENT_ID + SPOTIFY_OAUTH_MODE`. The wizard re-prompts
-  for the Client ID on first visit after the upgrade; the old
-  Client Secret is no longer needed.
-- **Existing per-account refresh tokens become unusable.** They were
-  issued under Code+Secret, which Spotify validates against the
-  Authorization header on refresh. PKCE refresh sends `client_id`
-  in the body and no Authorization header — Spotify rejects this
-  for non-PKCE-issued tokens. Each household member needs to re-link
-  their account once via the wizard.
 
 ## Adding / removing accounts
 
@@ -455,6 +366,3 @@ jasper/tools/spotify.py               spotify_play / spotify_queue (router-aware
 deploy/nginx/jts-routes-common.conf   /spotify/ + /assistant/voice/ proxy
 deploy/systemd/jasper-web.service     systemd unit for jasper-web
 ```
-
-Last verified: 2026-07-12 (OAuth pending-flow ownership and successful-link
-consumer restarts checked against `jasper/web/spotify_setup.py`.)
