@@ -269,11 +269,8 @@ APPLE_USB_C_DONGLE = DacProfile(
     # width-aware single-ALSA active lane used by wider coherent DACs.
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=2,
-    # Measured stable floor on Apple-dongle lab boxes: CamillaDSP chunk 256 /
-    # target 1536, outputd period 128 / dac_buffer 256. The exact 4x Camilla
-    # target (1024) caused USB bridge playback xruns on jts.local under the
-    # usb_low_latency_48k path; outputd period 64 / dac_buffer 128 also produced
-    # bridge xruns.
+    # Measured on Apple-dongle lab boxes at outputd period 128. Period 64 with
+    # a DAC buffer of 128 frames gave USB playback xruns.
     latency_floor=LatencyFloor(
         outputd_dac_buffer_frames=256,
     ),
@@ -325,22 +322,10 @@ HIFIBERRY_DAC8X = DacProfile(
     # is also the Studio row's evidence: one silicon, one set of values
     # (ADR-0448).
     #
-    # Hardware evidence: the same four values the Apple dongle declares, here
-    # measured on I2S silicon rather than transferred. A three-window soak
-    # ran 30 minutes at the shipped global
-    # default (Camilla 1024/2048, outputd 1024/3072), 30 at Camilla 256/1536
-    # alone, then 30 at the full floor, on the live active 2-way with real
-    # program material. Every window: zero DAC xruns, zero CamillaDSP clipped
-    # samples, zero DAC-clock unlock and zero fan-in xrun delta. DAC
-    # presentation latency 63.833 ms -> 5.167 ms, a 58.67 ms reduction.
-    #
-    # The (256, 1536) pair keeps a 6x cushion instead of the validator's 4x
-    # minimum, and this profile DECLINES TO RE-TEST the exact-4x (256, 1024)
-    # pair rather than claiming it would fail here: the recorded 1024 failure
-    # is the Apple profile's USB bridge playback xruns, which is transport-
-    # specific evidence about a USB path and not an I2S result. It transfers as
-    # caution — a reason not to spend a soak window probing downward — not as
-    # evidence about this board.
+    # Hardware evidence: measured on this I2S silicon at outputd period 128,
+    # not transferred from the Apple dongle. A 30-minute soak on the live
+    # active 2-way with real program material gave zero DAC xruns and zero
+    # DAC-clock unlock, at 5.167 ms DAC presentation latency.
     latency_floor=LatencyFloor(
         outputd_dac_buffer_frames=256,
     ),
@@ -468,11 +453,8 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=2,
     final_edge_format="S32_LE",
-    # Hardware evidence, and the two halves have DIFFERENT standing — read the
-    # split before transferring any of it.
-    #
-    # MEASURED (Pi Zero 2 W + InnoMaker HiFi AMP Pro): the
-    # outputd pair. A 440 Hz -20 dBFS tone through the correction lane at period
+    # Hardware evidence, measured on a Pi Zero 2 W + InnoMaker HiFi AMP Pro.
+    # A 440 Hz -20 dBFS tone through the correction lane at period
     # 128 / dac_buffer 256 — the pair BOTH other declaring profiles use — took 1
     # DAC xrun in 5 minutes on this board, so 256 is not the floor here. At period
     # 128 / dac_buffer 512: zero DAC xruns in 5 minutes, and zero again in a
