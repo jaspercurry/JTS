@@ -57,40 +57,14 @@ function text(value) {
   return out === "—" ? "" : out;
 }
 
-function summary(value) {
-  if (typeof value === "string" || typeof value === "number") return text(value);
-  if (!value || typeof value !== "object") return "";
-  return text(value.summary || value.headline || value.value || value.label);
-}
-
-function detail(value) {
-  return value && typeof value === "object" ? text(value.detail) : "";
-}
-
 function detailRows(value) {
-  const raw = value && typeof value === "object" ? value.details : null;
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((row) => {
-    if (Array.isArray(row) && row.length >= 2 && text(row[0]) && text(row[1])) {
-      return [[text(row[0]), text(row[1])]];
-    }
-    if (row && typeof row === "object" && text(row.label) && text(row.value)) {
-      return [[text(row.label), text(row.value)]];
-    }
-    return [];
-  });
+  return ((value && value.details) || [])
+    .filter((row) => text(row.label) && text(row.value))
+    .map((row) => [text(row.label), text(row.value)]);
 }
 
-function epoch(value) {
-  if (value == null || value === "") return null;
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed / 1000 : null;
-}
-
-function relativeTime(value, prefix = "") {
-  const at = epoch(value);
-  if (at == null) return null;
+function relativeTime(at, prefix = "") {
+  if (!Number.isFinite(at)) return null;
   return h("time.relative-time", {
     dateTime: new Date(at * 1000).toISOString(),
     dataset: { relativeEpoch: String(at), relativePrefix: prefix },
@@ -126,26 +100,10 @@ function sourceName(health, sourceId) {
   return source && text(source.label) ? text(source.label) : text(sourceId);
 }
 
-// A narrow compatibility seam for a rolling deploy: the new backend supplies
-// current_stream. An older snapshot can still identify the active source, but
-// we intentionally do not reproduce the old latency/validation warnings here.
-export function currentStream(health) {
-  if (health.current_stream && typeof health.current_stream === "object") {
-    return health.current_stream;
-  }
-  const sourceId = health.overall && health.overall.active_source;
-  if (!sourceId) return null;
-  const source = sourceFor(health, sourceId) || {};
-  return {
-    source_id: sourceId,
-    label: source.label || sourceId,
-    signal: health.signal_path,
-  };
-}
-
 function factBlock(label, value) {
-  const headline = summary(value);
-  const note = detail(value);
+  if (!value) return null;
+  const headline = text(value.summary);
+  const note = text(value.detail);
   const rows = detailRows(value);
   if (!headline && !note && !rows.length) return null;
   return h("section.stream-fact", null,
@@ -157,9 +115,9 @@ function factBlock(label, value) {
 }
 
 function sessionRollup(session) {
-  if (!session || typeof session !== "object") return null;
-  const headline = summary(session);
-  const note = detail(session);
+  if (!session) return null;
+  const headline = text(session.summary);
+  const note = text(session.detail);
   const rows = detailRows(session);
   const since = relativeTime(session.started_at, "Started ");
   if (!headline && !note && !rows.length && !since) return null;
@@ -182,9 +140,9 @@ export function unavailableBody() {
 }
 
 export function currentStreamBody(health) {
-  const stream = currentStream(health);
+  const stream = health.current_stream;
   if (!stream) {
-    const overall = health && health.overall;
+    const overall = health.overall;
     if (overall && EMPTY_STREAM_OVERALL.includes(overall.status)) {
       return h("div.stream-empty", null,
         h("p.stream-empty__title", null,
@@ -200,11 +158,9 @@ export function currentStreamBody(health) {
     );
   }
 
-  const sourceId = stream.source_id || stream.id;
-  const sourceLabel = text(stream.label || stream.source_label) || sourceName(health, sourceId) || "Current source";
   const groups = [
     ["Latency", stream.latency],
-    ["Audio quality", stream.quality || stream.media],
+    ["Audio quality", stream.media],
     ["Processing", stream.processing],
     ["Output", stream.output],
     ["Signal", stream.signal],
@@ -215,10 +171,7 @@ export function currentStreamBody(health) {
     h("div.current-stream__head", null,
       h("div", null,
         h("p.eyebrow", null, "Current source"),
-        h("p.current-stream__source", null, sourceLabel),
-        summary(stream) && summary(stream) !== sourceLabel
-          ? h("p.current-stream__summary", null, summary(stream)) : null),
-    ),
+        h("p.current-stream__source", null, text(stream.label)))),
     groups.length
       ? h("div.stream-facts", null, groups)
       : h("p.audio-empty", null, "Stream diagnostics are still warming up."),
@@ -250,42 +203,16 @@ export function outputAlertBody(alert) {
   );
 }
 
-function currentIncident(health) {
-  if (health.current_incident && typeof health.current_incident === "object") {
-    return health.current_incident.status === "recovered" ? null : health.current_incident;
-  }
-  const recent = Array.isArray(health.recent_incidents)
-    ? health.recent_incidents : (Array.isArray(health.issues) ? health.issues : []);
-  return recent.find((issue) => issue && issue.status === "ongoing") || null;
-}
-
 function incidentRecurrence(issue) {
-  const recurrence = issue && issue.recurrence;
-  if (typeof recurrence === "string") return text(recurrence);
-  if (recurrence && typeof recurrence === "object") {
-    const explicit = text(recurrence.summary || recurrence.label);
-    if (explicit) return explicit;
-  }
-  const count = Number(issue && issue.count);
-  return count > 1 ? `${count} occurrences` : "";
-}
-
-function incidentDuration(issue) {
-  const explicit = text(issue && (issue.duration_label || issue.duration_summary));
-  if (explicit && !/^0(?:\.0+)?\s*(?:ms|s|sec(?:ond)?s?)\b/i.test(explicit)) return explicit;
-  const seconds = Number(issue && issue.duration_seconds);
-  if (!Number.isFinite(seconds) || seconds <= 0) return "";
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}s`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  if (seconds < 86400) return `${Math.round(seconds / 3600)}h`;
-  return `${Math.round(seconds / 86400)}d`;
+  if (issue.recurrence) return text(issue.recurrence.summary);
+  return issue.count > 1 ? `${issue.count} occurrences` : "";
 }
 
 function incidentEvidence(issue) {
   const rows = [];
-  const prose = text(issue && issue.detail);
+  const prose = text(issue.detail);
   const push = (label, value) => {
-    const out = summary(value);
+    const out = text(value);
     if (out && out !== prose) rows.push([label, out]);
   };
   push("Impact", issue.impact);
@@ -318,7 +245,7 @@ function incidentBody(issue, health) {
 function incidentRow(issue, health) {
   const when = incidentTime(issue) || h("span", null, "Recently");
   const recurrence = incidentRecurrence(issue);
-  const duration = incidentDuration(issue);
+  const duration = text(issue.duration_label);
   const ongoing = issue.status === "ongoing";
   const body = incidentBody(issue, health);
   const rowTone = tone(issue.severity || (ongoing ? "warn" : "idle"));
@@ -348,40 +275,24 @@ function incidentRow(issue, health) {
   );
 }
 
+// The backend keeps the current incident out of `recent_incidents`.
 export function recentIncidents(health) {
-  const issues = Array.isArray(health.recent_incidents)
-    ? health.recent_incidents : (Array.isArray(health.issues) ? health.issues : []);
-  const active = currentIncident(health);
-  const seenIds = new Set();
-  const seenObjects = new Set();
-  return [active, ...issues].filter((issue) => {
-    if (!issue) return false;
-    const id = text(issue.id);
-    if ((id && seenIds.has(id)) || seenObjects.has(issue)) return false;
-    if (id) seenIds.add(id);
-    seenObjects.add(issue);
-    return true;
-  }).slice(0, 5);
+  return [health.current_incident, ...(health.recent_incidents || [])]
+    .filter(Boolean).slice(0, 5);
 }
 
 export function issuesBody(health) {
   const issues = recentIncidents(health);
-  const stream = currentStream(health);
-  const session = sessionRollup(
-    (stream && stream.session) || health.session_summary,
-  );
+  const session = sessionRollup(health.current_stream && health.current_stream.session);
   const history = issues.length
     ? h("div.incident-list", null, issues.map((issue) => incidentRow(issue, health)))
-    : h("p.audio-empty", null,
-      `No audio-path incidents observed ${text(health.incident_window_label) || "recently"}.`);
+    : h("p.audio-empty", null, "No audio-path incidents observed recently.");
   return h("div.issue-history", null, session, history);
 }
 
 export function otherSources(health) {
-  const stream = currentStream(health);
-  const activeId = stream && (stream.source_id || stream.id);
-  const sources = Array.isArray(health.sources) ? health.sources : [];
-  return sources.filter((source) => source && source.id !== activeId);
+  const activeId = health.current_stream && health.current_stream.source_id;
+  return (health.sources || []).filter((source) => source.id !== activeId);
 }
 
 export function sourcesBody(health) {
@@ -393,7 +304,7 @@ export function sourcesBody(health) {
     return h("div.source-readiness__row", null,
       h("p.source-readiness__name", null, text(source.label) || text(source.id) || "Source"),
       h("p.source-readiness__state", null, state),
-      noteworthy ? badge(text(source.status_label) || "Attention", tone(source.status)) : null,
+      noteworthy ? badge("Attention", tone(source.status)) : null,
     );
   }));
 }

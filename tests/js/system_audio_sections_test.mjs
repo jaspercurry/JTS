@@ -60,15 +60,14 @@ const ongoing = {
 const recovered = Array.from({ length: 6 }, (_, index) => ({
   id: `recovered-${index}`, status: "recovered", severity: "warn",
   title: `Recovered issue ${index}`, recovered_at: 940 - index,
-  duration_seconds: index ? undefined : 2.4,
   detail: "A bounded freeze-frame was captured.",
 }));
 recovered[0].recurrence = { summary: "At least 3 occurrences" };
-recovered[1].duration_label = "0 ms";
+recovered[0].duration_label = "2 sec";
 const health = {
   current_stream: current,
   current_incident: ongoing,
-  recent_incidents: [ongoing, ...recovered],
+  recent_incidents: recovered,
   sources: [
     { id: "usbsink", label: "USB Audio", headline: "Playing", status: "ok" },
     { id: "airplay", label: "AirPlay", headline: "Ready", status: "ok" },
@@ -180,20 +179,17 @@ const recent = api.recentIncidents(health);
 assert.equal(recent.length, 5, "history is bounded to five rows");
 assert.equal(recent[0].id, ongoing.id,
   "the ongoing incident is the first trend row");
-assert.equal(recent.filter((issue) => issue.id === ongoing.id).length, 1,
-  "the ongoing incident appears once when current and recent data overlap");
 assert.equal(api.otherSources(health).length, 2, "active source is omitted from readiness");
 const sourceText = strings(api.sourcesBody(health)).join(" | ");
 assert.doesNotMatch(sourceText, /USB Audio/);
 assert.match(sourceText, /AirPlay | Ready/);
 assert.match(sourceText, /Spotify | Unavailable | Attention/);
 const historyText = strings(api.issuesBody(health)).join(" | ");
-assert.match(historyText, /Lasted 2s/,
-  "backend-supplied incident duration has a compact history seam");
+assert.match(historyText, /Lasted 2 sec/);
 assert.match(historyText, /Recurrence | At least 3 occurrences/,
   "recurrence remains available inside the row disclosure on narrow screens");
-assert.doesNotMatch(historyText, /Lasted 0 ms/,
-  "an unobserved point event does not claim a zero-length duration");
+assert.equal(historyText.match(/Lasted/g).length, 1,
+  "an unobserved point event does not claim a duration");
 
 const timeNodes = [
   { dataset: { relativeEpoch: "995", relativePrefix: "Started " }, textContent: "old" },

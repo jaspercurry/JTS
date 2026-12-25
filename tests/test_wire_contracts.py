@@ -720,15 +720,15 @@ def test_dashboard_metrics_current_keys_exist_in_sampler():
 
 
 # audio-view.js / audio-sections.js render only this normalized presentation
-# model; raw AirPlay counters stay a compatibility/technical surface.
+# model.
 DASHBOARD_AUDIO_HEALTH_KEYS = {
     "schema_version", "sampled_at", "overall", "signal_path", "latency",
-    "sources", "issues", "technical", "status", "headline", "detail",
+    "sources", "technical", "status", "headline", "detail",
     "active_source", "since", "applicable", "kind",
     "runtime", "state", "started_at", "last_seen_at", "recovered_at",
     "current_stream", "current_incident", "recent_incidents", "media",
     "processing", "output", "signal", "session", "summary", "details",
-    "id", "key", "severity", "title", "source_id", "duration_seconds",
+    "id", "key", "severity", "title", "source_id",
     "duration_label", "count", "recurrence", "impact", "observed",
     "likely_area", "evidence", "first_at", "last_at", "window_seconds",
     "interruptions", "latency_events", "sync_events", "degraded_seconds",

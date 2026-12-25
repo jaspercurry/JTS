@@ -193,7 +193,6 @@ def present_incident(
     if recurrence is not None and recurrence["count"] > 1:
         presented["recurrence"] = recurrence
     if issue.get("status") == "recovered" and duration > 0.0:
-        presented["duration_seconds"] = round(duration, 1)
         presented["duration_label"] = duration_label(duration)
     return presented
 

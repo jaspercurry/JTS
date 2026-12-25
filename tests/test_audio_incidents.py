@@ -373,7 +373,7 @@ def test_corrupt_typed_fields_are_omitted_and_cannot_crash_presentation(tmp_path
     assert "count" not in issue
     assert issue["observed_seconds"] == 0.0
     assert "context" not in issue
-    assert "duration_seconds" not in health["current_incident"]
+    assert "duration_label" not in health["current_incident"]
 
 
 def test_incident_store_failures_log_stable_events_only_once(tmp_path, caplog) -> None:
@@ -522,7 +522,7 @@ def test_restart_does_not_split_incident_or_count_monitor_downtime(tmp_path) -> 
         sampled_at=10_000.0,
         mux_status=_mux("usbsink"),
     )
-    assert "duration_seconds" not in health["current_incident"]
+    assert "duration_label" not in health["current_incident"]
 
 
 class _RecordingStore:
