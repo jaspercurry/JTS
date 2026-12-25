@@ -1984,7 +1984,7 @@ mod tests {
     // These tests close the CORRECTION-mode ladder against the REAL inner loop —
     // `jasper_resampler::RateController` constructed EXACTLY as
     // `jasper-fanin`'s `lane_resampler` builds it (±500 ppm authority, period
-    // 256 @ 48 kHz, `max_resync` disabled) — not a hand-written first-order
+    // 256 @ 48 kHz) — not a hand-written first-order
     // tracker. The fidelity matters: a one-pole model of the inner loop makes the
     // FILL-tuned outer DLL look convergent, while against the real spa_dll
     // (locked-floor τ ≈ 10 s + adaptive-bw + clamp nonlinearities) that same DLL
@@ -2017,12 +2017,8 @@ mod tests {
 
     impl RealLane {
         fn new() -> Self {
-            // try_lock() seats fill at the held target and resets the controller;
-            // `with_max_resync(_, _, _, Some(0.0))` is the exact lane_resampler
-            // construction (max_resync disabled so a large valid fill excursion
-            // slews through the ±500 clamp instead of hard-jumping).
-            let ctl =
-                jasper_resampler::RateController::with_max_resync(500.0, 256, 48_000, Some(0.0));
+            // try_lock() seats fill at the held target and resets the controller.
+            let ctl = jasper_resampler::RateController::new(500.0, 256, 48_000);
             Self {
                 ctl,
                 fill: CORR_SIM_TARGET_FILL,

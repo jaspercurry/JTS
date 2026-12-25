@@ -257,17 +257,6 @@ impl RingWriter {
         self.write_seq
     }
 
-    /// S16-typed view of [`RingWriter::publish_bytes`], kept so existing callers
-    /// compile unchanged; it publishes byte-for-byte what the byte path
-    /// publishes. `samples.len()` must equal `period_frames * channels`. Valid
-    /// ONLY on an S16LE geometry — on any other format an `i16` slice of
-    /// `samples_per_slot` is the wrong size for a slot. Callers move to the byte
-    /// path; this wrapper goes away with the last of them.
-    pub fn publish(&mut self, samples: &[i16]) -> PublishOutcome {
-        self.map.debug_assert_s16_typed_view();
-        self.publish_bytes(crate::i16_samples_as_bytes(samples))
-    }
-
     /// Publish exactly one slot from `payload` (`payload.len()` must equal
     /// [`Geometry::slot_bytes`]). The ring core never interprets samples — it
     /// memcpys — so this one entry point serves every geometry. Blocks (bounded)
@@ -564,6 +553,10 @@ mod tests {
         }
     }
 
+    fn publish(writer: &mut RingWriter, samples: &[i16]) -> PublishOutcome {
+        writer.publish_bytes(crate::i16_samples_as_bytes(samples))
+    }
+
     fn cleanup(path: &str) {
         let _ = std::fs::remove_file(path);
         if let Some(parent) = std::path::Path::new(path).parent() {
@@ -589,7 +582,7 @@ mod tests {
         let payload: Vec<i16> = (0..n)
             .map(|i| (i as i16).wrapping_mul(7).wrapping_sub(11))
             .collect();
-        assert_eq!(writer.publish(&payload), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &payload), PublishOutcome::Published);
         assert_eq!(writer.metrics().published_slots, 1);
 
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
@@ -606,7 +599,7 @@ mod tests {
         let g = proto_geometry();
         let mut writer = RingWriter::create_or_attach(&path, g).unwrap();
         let short = vec![0i16; g.samples_per_slot() - 1];
-        let _ = writer.publish(&short);
+        let _ = publish(&mut writer, &short);
     }
 
     /// Full ring with a LIVE reader: the writer blocks (bounded) and then
@@ -624,8 +617,8 @@ mod tests {
         let s = vec![3i16; n];
 
         // Fill both slots (no wait — space available).
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
         assert_eq!(writer.metrics().full_waits, 0);
 
         // Now the ring is full. A third publish with a live reader would block;
@@ -634,7 +627,7 @@ mod tests {
         // wait. This proves the space-check path; the bounded-wait tick path is
         // covered by the stuck-reader test.
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
         assert_eq!(writer.metrics().stuck_reader_drops, 0);
         assert_eq!(writer.metrics().drop_no_reader, 0);
         cleanup(&path);
@@ -655,8 +648,8 @@ mod tests {
         let n = g.samples_per_slot();
         let s = vec![5i16; n];
         // Fill both slots.
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
         // Stamp a fresh reader heartbeat (reader is "alive") but do NOT consume.
         reader
             .map
@@ -666,7 +659,7 @@ mod tests {
         // The third publish must wait the bounded ticks then drop. Bound the
         // wall time as a sanity check on the ~21 ms cap (128-frame slot tick).
         let start = std::time::Instant::now();
-        assert_eq!(writer.publish(&s), PublishOutcome::DroppedStuck);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::DroppedStuck);
         let elapsed = start.elapsed();
         assert!(
             elapsed < std::time::Duration::from_millis(500),
@@ -701,13 +694,13 @@ mod tests {
                 .store(monotonic_ns(), Ordering::Relaxed);
         };
         // Fill both slots, then wedge the reader: fresh heartbeat, never consume.
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
         stamp_reader_heartbeat();
 
         // PRE-GRACE: within the grace the writer still pays the bounded wait.
         let start = std::time::Instant::now();
-        assert_eq!(writer.publish(&s), PublishOutcome::DroppedStuck);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::DroppedStuck);
         let pre = start.elapsed();
         assert!(
             pre >= std::time::Duration::from_millis(3),
@@ -724,7 +717,10 @@ mod tests {
 
         // POST-GRACE: demotion — free-run drop-oldest, NO ~21 ms wait.
         let start = std::time::Instant::now();
-        assert_eq!(writer.publish(&s), PublishOutcome::DroppedStuckDemoted);
+        assert_eq!(
+            publish(&mut writer, &s),
+            PublishOutcome::DroppedStuckDemoted
+        );
         let post = start.elapsed();
         assert!(
             post < std::time::Duration::from_millis(3),
@@ -753,8 +749,8 @@ mod tests {
         reader.try_consume_slot(&mut out); // prime the reader heartbeat
         let s = vec![7i16; n];
         // Fill both slots (ring full).
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
 
         // Even with the advance stamp backdated to LOOK past-grace, a reader that
         // advances read_seq resets it before the full/demotion check fires:
@@ -764,7 +760,7 @@ mod tests {
         writer.last_read_seq_advance_ns =
             monotonic_ns().saturating_sub(STUCK_READER_GRACE_NS + 10_000_000);
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
 
         assert_eq!(
             writer.metrics().stuck_reader_drops,
@@ -794,16 +790,22 @@ mod tests {
         reader.try_consume_slot(&mut out); // prime the reader heartbeat
         let s = vec![3i16; n];
         // Fill, wedge (fresh heartbeat, no consume), and cross the grace.
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
         reader
             .map
             .header_atomic(layout::OFF_READER_HEARTBEAT_NS)
             .store(monotonic_ns(), Ordering::Relaxed);
         writer.last_read_seq_advance_ns =
             monotonic_ns().saturating_sub(STUCK_READER_GRACE_NS + 10_000_000);
-        assert_eq!(writer.publish(&s), PublishOutcome::DroppedStuckDemoted);
-        assert_eq!(writer.publish(&s), PublishOutcome::DroppedStuckDemoted);
+        assert_eq!(
+            publish(&mut writer, &s),
+            PublishOutcome::DroppedStuckDemoted
+        );
+        assert_eq!(
+            publish(&mut writer, &s),
+            PublishOutcome::DroppedStuckDemoted
+        );
         assert!(writer.metrics().stuck_reader_drops >= 2);
 
         // Reader resumes: one consume drift-resyncs read_seq to the write tip and
@@ -811,7 +813,7 @@ mod tests {
         // the clock, and returns to normal publishing.
         let _ = reader.try_consume_slot(&mut out);
         assert_eq!(
-            writer.publish(&s),
+            publish(&mut writer, &s),
             PublishOutcome::Published,
             "once read_seq advances again the writer resumes normal publishing",
         );
@@ -836,10 +838,10 @@ mod tests {
 
         // Fill both slots, then publish many more — each free-run-drops the
         // oldest and stays bounded. No blocking, no unbounded growth.
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
-        assert_eq!(writer.publish(&s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
         for _ in 0..10 {
-            assert_eq!(writer.publish(&s), PublishOutcome::DroppedNoReader);
+            assert_eq!(publish(&mut writer, &s), PublishOutcome::DroppedNoReader);
             // Occupancy stays pinned at n_slots (bounded).
             assert_eq!(writer.metrics().occupancy, g.n_slots as u64);
         }
@@ -859,9 +861,9 @@ mod tests {
         let n = g.samples_per_slot();
         let s = vec![2i16; n];
         // Free-run a while with no reader.
-        writer.publish(&s);
-        writer.publish(&s);
-        writer.publish(&s); // drop-oldest
+        publish(&mut writer, &s);
+        publish(&mut writer, &s);
+        publish(&mut writer, &s); // drop-oldest
         assert!(writer.metrics().drop_no_reader >= 1);
 
         // A reader attaches: it resyncs read_seq = write_seq (drops stale slots).
@@ -872,7 +874,7 @@ mod tests {
 
         // Writer publishes to the now-live reader (no more free-run).
         let payload: Vec<i16> = (0..n).map(|i| (i as i16).wrapping_add(1)).collect();
-        assert_eq!(writer.publish(&payload), PublishOutcome::Published);
+        assert_eq!(publish(&mut writer, &payload), PublishOutcome::Published);
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
         assert_eq!(out, payload);
         cleanup(&path);
@@ -889,13 +891,13 @@ mod tests {
         let mut out = vec![0i16; n];
         {
             let mut w1 = RingWriter::create_or_attach(&path, g).unwrap();
-            assert_eq!(w1.publish(&vec![1i16; n]), PublishOutcome::Published);
+            assert_eq!(publish(&mut w1, &vec![1i16; n]), PublishOutcome::Published);
         }
         reader.try_consume_slot(&mut out);
         let e1 = reader.metrics().epoch_resets;
         {
             let mut w2 = RingWriter::create_or_attach(&path, g).unwrap();
-            assert_eq!(w2.publish(&vec![2i16; n]), PublishOutcome::Published);
+            assert_eq!(publish(&mut w2, &vec![2i16; n]), PublishOutcome::Published);
         }
         reader.try_consume_slot(&mut out);
         assert!(
@@ -917,8 +919,8 @@ mod tests {
         let s = vec![4i16; n];
         {
             let mut w1 = RingWriter::create_or_attach(&path, g).unwrap();
-            w1.publish(&s);
-            w1.publish(&s);
+            publish(&mut w1, &s);
+            publish(&mut w1, &s);
             assert_eq!(w1.write_seq(), 2);
         }
         // A second writer attaches and continues from the stored write_seq.

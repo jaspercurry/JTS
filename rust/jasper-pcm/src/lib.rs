@@ -40,10 +40,6 @@ pub const CHANNELS: u16 = 2;
 /// below; an `S32Le` edge carries these samples through untouched.
 pub type ProgramSample = i32;
 
-/// The exact scale factor between the i16 sample scale and the i32 spine scale:
-/// `2^16`, the same factor [`widen_i16_to_i32`] applies as a shift.
-pub const SPINE_SCALE_F64: f64 = 65_536.0;
-
 /// Narrow one S32_LE sample to S16 by keeping the high word — an arithmetic
 /// right shift by 16, sign-preserving, no rounding, no dither.
 ///

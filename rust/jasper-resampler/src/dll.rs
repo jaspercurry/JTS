@@ -8,9 +8,9 @@
 //! (`spa/include/spa/utils/dll.h`, MIT, © 2019 Wim Taymans) — the ~20-line
 //! second-order DLL it uses to reconcile two free-running audio clocks into a
 //! rate ratio near 1.0. The math is lifted verbatim (see [`SpaDll`]); this
-//! module adds, on top of the bare loop, the operational hardening PipeWire's
-//! ALSA plugin wraps around it: the variance-driven adaptive bandwidth and the
-//! `max_resync` hard-jump.
+//! module adds, on top of the bare loop, the variance-driven adaptive bandwidth
+//! PipeWire's ALSA plugin wraps around it. Its `max_resync` hard-jump is absent:
+//! a large but valid buffer-fill excursion must slew back, not restart the loop.
 //!
 //! # Why a DLL and not a PI nudge
 //!
@@ -35,36 +35,22 @@
 //!
 //! The loop is dimensionless: feed it the same error units every cycle and it
 //! returns a unitless ratio centred on 1.0 (`> 1.0` = run faster, `< 1.0` =
-//! slower). The convenience accessor [`Dll::ratio_ppm`] reports the deviation
-//! from unity in parts-per-million for telemetry.
+//! slower).
 //!
 //! A DLL is meant to run *in a feedback loop*: the ratio it returns drives the
 //! clock whose error it is fed, so at lock the error is nulled. Drive it open
 //! loop with a fixed non-zero error and the integrators ramp without bound —
 //! that is unphysical, not a bug. The closed-loop convergence (a constant
 //! offset → steady ratio, zero residual) is exercised by the module's tests.
-//!
-//! ```
-//! use jasper_resampler::dll::{Dll, DllConfig};
-//!
-//! // Period and rate set the loop timescale; bandwidth auto-tunes from there.
-//! let mut dll = Dll::new(DllConfig::for_rate(1024, 48_000));
-//! // A perfectly-aligned clock (zero error) holds unity and locks.
-//! for _ in 0..1_000 {
-//!     dll.update(0.0);
-//! }
-//! assert!(dll.is_locked());
-//! assert_eq!(dll.ratio_ppm(), 0.0);
-//! ```
 
 /// PipeWire's bandwidth clamp (`SPA_DLL_BW_MAX` / `SPA_DLL_BW_MIN`). Wide to
 /// acquire lock fast, narrow once locked to reject jitter.
-pub const BW_MAX: f64 = 0.128;
-pub const BW_MIN: f64 = 0.016;
+const BW_MAX: f64 = 0.128;
+const BW_MIN: f64 = 0.016;
 
 /// The faithful `spa_dll` port: three cascaded integrators, lifted verbatim
 /// from `spa/include/spa/utils/dll.h`. Holds ONLY the loop state; the adaptive
-/// bandwidth and resync policy live in [`Dll`]. Keeping the bare loop separate
+/// bandwidth policy lives in [`Dll`]. Keeping the bare loop separate
 /// keeps the port auditable against upstream line-for-line.
 ///
 /// Upstream also caches the last-set `bw` in the struct for its own retune
@@ -115,11 +101,9 @@ impl SpaDll {
     }
 }
 
-/// Tuning for a [`Dll`]. The first three fields set the loop timescale and
-/// bandwidth band; the last two are the operational hardening this crate adds
-/// over the bare `spa_dll`.
+/// Tuning for a [`Dll`].
 #[derive(Debug, Clone, Copy)]
-pub struct DllConfig {
+pub(crate) struct DllConfig {
     /// Nominal cycle size in error-unit samples (PipeWire's quantum/period).
     /// Only sets the loop timescale with `rate`; it is not a buffer bound.
     pub period: f64,
@@ -138,23 +122,9 @@ pub struct DllConfig {
     /// correction rather than slamming the loop. This is PipeWire's `max_error`
     /// (`SPA_MAX(256, (threshold+headroom)/2)`), and it is what keeps the
     /// conditionally-stable loop stable under a big fill excursion. The raw
-    /// (unclamped) error still drives the error statistics and the resync test.
+    /// (unclamped) error still drives the error statistics.
     /// `0` (or non-finite) disables the clamp.
     pub max_error: f64,
-    /// Hard-jump threshold: if a single RAW error exceeds this magnitude the
-    /// loop has lost lock (an xrun, a device reset, a discontinuity) and is
-    /// re-initialised rather than slewed toward the new operating point.
-    ///
-    /// JTS DIVERGENCE from upstream (named after PipeWire's `max_resync`
-    /// concept but NOT its behavior): PipeWire, on `err > max_resync`, sets a
-    /// resync flag, clamps `err` to `max_error`, and *still* feeds it to
-    /// `spa_dll_update` (it keeps slewing). We instead re-initialise the loop
-    /// and skip the offending sample entirely — a frank discontinuity (xrun,
-    /// device reset) is better served by re-locking from scratch than by
-    /// slewing through a clamped spike. `max_resync >= max_error` so the slew
-    /// clamp engages first and the hard-jump is reserved for true
-    /// discontinuities. `0` (or non-finite) disables the jump.
-    pub max_resync: f64,
 }
 
 impl DllConfig {
@@ -175,27 +145,15 @@ impl DllConfig {
             initial_bw: BW_MAX,
             bw_retune_period,
             max_error,
-            // The hard-jump is reserved for an error past a FULL period — a
-            // frank discontinuity, well above the slew clamp.
-            max_resync: period.max(max_error),
         }
     }
 }
 
-/// Number of `update` calls a freshly-(re)initialised loop must run before its
-/// lock verdict is trusted. Below this the integrators are still filling and a
-/// transient low error would mislead a lock decision.
-const LOCK_WARMUP_UPDATES: u64 = 64;
-
-/// The shared clock-tracking loop: a [`SpaDll`] plus the adaptive bandwidth,
-/// the `max_resync` hard-jump, running error statistics, and lock tracking.
-///
-/// Fed one scalar error per cycle via [`Dll::update`]; returns the corrected
-/// ratio. Pure and allocation-free — every consumer in `jasper-outputd`
-/// composes this with its own error source and reads [`Dll::snapshot`] for
-/// `/state`.
+/// The shared clock-tracking loop: a [`SpaDll`] plus the adaptive bandwidth and
+/// the running error statistics that steer it. One scalar error per cycle in,
+/// the corrected ratio out. Allocation-free.
 #[derive(Debug, Clone)]
-pub struct Dll {
+pub(crate) struct Dll {
     config: DllConfig,
     dll: SpaDll,
     // Exponential running error statistics. The averaging constant is the
@@ -205,10 +163,7 @@ pub struct Dll {
     avg_coeff: f64,
     ratio: f64,
     bandwidth: f64,
-    locked: bool,
-    updates: u64,
     updates_since_retune: u64,
-    resync_count: u64,
 }
 
 impl Dll {
@@ -229,18 +184,14 @@ impl Dll {
             avg_coeff,
             ratio: 1.0,
             bandwidth: initial_bw,
-            locked: false,
-            updates: 0,
             updates_since_retune: 0,
-            resync_count: 0,
         }
     }
 
     /// Re-initialise the loop, discarding integrator and statistics state but
-    /// keeping the configuration and the lifetime counter (`resync_count`).
-    /// This is `spa_dll_init` + a bandwidth reset — call it on a hard
-    /// discontinuity (xrun recovery, device re-open) so the loop re-locks
-    /// from scratch instead of slewing from a stale operating point.
+    /// keeping the configuration. This is `spa_dll_init` + a bandwidth reset —
+    /// call it on a hard discontinuity (xrun recovery, device re-open) so the
+    /// loop re-locks from scratch instead of slewing from a stale operating point.
     pub fn reset(&mut self) {
         let initial_bw = clamp_bw(self.config.initial_bw);
         self.dll = SpaDll::new();
@@ -251,49 +202,27 @@ impl Dll {
         self.err_var = 0.0;
         self.ratio = 1.0;
         self.bandwidth = initial_bw;
-        self.locked = false;
-        self.updates = 0;
         self.updates_since_retune = 0;
     }
 
     /// Feed one error sample and return the corrected ratio.
     ///
     /// A non-finite error is ignored (the prior ratio is returned) so a single
-    /// bad reading can never poison the integrators. An error whose magnitude
-    /// exceeds `max_resync` triggers a hard re-lock instead of a slew; otherwise
-    /// the error is clamped to `max_error` before driving the integrators (the
-    /// slew clamp that keeps the conditionally-stable loop stable), while the
-    /// RAW error drives the error statistics and the lock verdict.
+    /// bad reading can never poison the integrators. The error is clamped to
+    /// `max_error` before driving the integrators (the slew clamp that keeps the
+    /// conditionally-stable loop stable), while the RAW error drives the error
+    /// statistics.
     pub fn update(&mut self, err: f64) -> f64 {
         if !err.is_finite() {
             return self.ratio;
         }
 
-        if self.is_resync(err) {
-            self.reset();
-            self.resync_count += 1;
-            // After a resync we do not slew toward the offending sample; the
-            // loop restarts and the next in-band error drives it. Return unity.
-            self.ratio = 1.0;
-            return self.ratio;
-        }
-
-        // Slew clamp: the integrators only ever see a bounded error. The raw
-        // error (below) still feeds the statistics and the lock verdict, so a
-        // clamped excursion is still visible as drift in telemetry.
         let clamped = self.clamp_error(err);
         self.ratio = self.dll.update(clamped);
         self.accumulate_error(err);
-        self.updates += 1;
         self.updates_since_retune += 1;
         self.maybe_retune_bandwidth();
-        self.update_lock();
         self.ratio
-    }
-
-    fn is_resync(&self, err: f64) -> bool {
-        let max_resync = self.config.max_resync;
-        max_resync.is_finite() && max_resync > 0.0 && err.abs() > max_resync
     }
 
     fn clamp_error(&self, err: f64) -> f64 {
@@ -331,55 +260,6 @@ impl Dll {
             self.dll
                 .set_bw(target_bw, self.config.period, self.config.rate);
         }
-    }
-
-    /// Lock verdict: acquired (past warmup) AND the recent error is small
-    /// relative to the period.
-    fn update_lock(&mut self) {
-        // "Small" = within ~0.1% of a period of residual error. The DLL drives
-        // the *steady-state* error to zero, so a locked loop sits well inside
-        // this; an acquiring or disturbed loop does not.
-        let lock_threshold = (self.config.period * 1e-3).max(1e-6);
-        let acquired = self.updates >= LOCK_WARMUP_UPDATES;
-        let low_error =
-            self.err_avg.abs() < lock_threshold && self.err_var.max(0.0).sqrt() < lock_threshold;
-        self.locked = acquired && low_error;
-    }
-
-    /// Current correction ratio (1.0 = no correction).
-    pub fn ratio(&self) -> f64 {
-        self.ratio
-    }
-
-    /// Rate difference in ppm (`(ratio - 1) * 1e6`) — PipeWire's
-    /// `clock.rate_diff`.
-    pub fn ratio_ppm(&self) -> f64 {
-        (self.ratio - 1.0) * 1.0e6
-    }
-
-    /// Running mean of recent errors.
-    pub fn error_mean(&self) -> f64 {
-        self.err_avg
-    }
-
-    /// Running variance of recent errors.
-    pub fn error_variance(&self) -> f64 {
-        self.err_var.max(0.0)
-    }
-
-    /// Current adaptive loop bandwidth.
-    pub fn bandwidth(&self) -> f64 {
-        self.bandwidth
-    }
-
-    /// Whether the loop is currently locked.
-    pub fn is_locked(&self) -> bool {
-        self.locked
-    }
-
-    /// Times a `max_resync` hard-jump re-initialised the loop.
-    pub fn resync_count(&self) -> u64 {
-        self.resync_count
     }
 }
 
@@ -442,13 +322,9 @@ mod tests {
         // constant +50 ppm forcing — only possible with the phase+frequency
         // integrators. A first-order nudge loop would sit at a standing offset.
         assert!(
-            dll.error_mean().abs() < 1e-2,
+            dll.err_avg.abs() < 1e-2,
             "residual error should vanish, got mean={}",
-            dll.error_mean()
-        );
-        assert!(
-            dll.is_locked(),
-            "loop should report locked after convergence"
+            dll.err_avg
         );
     }
 
@@ -463,16 +339,16 @@ mod tests {
             let mut dll = audio_dll();
             run_closed_loop(&mut dll, ppm, 80_000);
             assert!(
-                dll.error_mean().abs() < 1e-2,
+                dll.err_avg.abs() < 1e-2,
                 "standing error should be driven out at {ppm} ppm, got {}",
-                dll.error_mean()
+                dll.err_avg
             );
             // Output ratio runs the SAME direction as the source offset: a
             // faster producer needs a faster consumer to hold the fill steady.
             assert!(
-                (dll.ratio_ppm() - ppm).abs() < 3.0,
-                "ratio should match ~{ppm} ppm, got {} ppm",
-                dll.ratio_ppm()
+                ((dll.ratio - 1.0) * 1.0e6 - ppm).abs() < 3.0,
+                "ratio should match ~{ppm} ppm, got {}",
+                dll.ratio
             );
         }
     }
@@ -542,46 +418,35 @@ mod tests {
         let mut dll = audio_dll();
         // Starts at the acquire (max) bandwidth.
         assert!(
-            (dll.bandwidth() - BW_MAX).abs() < 1e-9,
+            (dll.bandwidth - BW_MAX).abs() < 1e-9,
             "should acquire at BW_MAX, got {}",
-            dll.bandwidth()
+            dll.bandwidth
         );
         // A locked closed loop drives the error → 0, so |avg| and variance
         // shrink → the retune narrows the bandwidth to the BW_MIN floor.
         run_closed_loop(&mut dll, 50.0, 80_000);
         assert!(
-            dll.is_locked(),
-            "loop should lock before checking bandwidth"
-        );
-        assert!(
-            dll.bandwidth() < BW_MAX,
+            dll.bandwidth < BW_MAX,
             "bandwidth should narrow after lock, still {}",
-            dll.bandwidth()
+            dll.bandwidth
         );
         assert!(
-            dll.bandwidth() >= BW_MIN,
+            dll.bandwidth >= BW_MIN,
             "bandwidth must respect BW_MIN, got {}",
-            dll.bandwidth()
+            dll.bandwidth
         );
     }
 
-    /// The slew clamp (`max_error`) bounds the per-cycle correction even when a
-    /// transient error spikes below the resync threshold — the loop must not
-    /// slam, it slews. We feed a large-but-sub-resync error and confirm the
-    /// integrator only moved by a bounded amount.
+    /// The slew clamp (`max_error`) bounds the per-cycle correction when a
+    /// transient error spikes: the loop slews, it does not slam and it does not
+    /// restart.
     #[test]
-    fn slew_clamp_bounds_a_sub_resync_spike() {
+    fn slew_clamp_bounds_a_spike() {
         let cfg = DllConfig::for_rate(1024, 48_000);
-        // A spike between max_error and max_resync: clamped (not a resync).
-        let spike = (cfg.max_error + cfg.max_resync) / 2.0;
-        assert!(spike > cfg.max_error && spike <= cfg.max_resync);
+        let spike = cfg.max_error * 4.0;
         let mut clamped_dll = Dll::new(cfg);
         let r_clamped = clamped_dll.update(spike);
-        assert_eq!(
-            clamped_dll.resync_count(),
-            0,
-            "sub-resync spike must not resync"
-        );
+        assert_ne!(r_clamped, 1.0, "a spike must still move the ratio");
 
         // The same spike with the clamp disabled moves the ratio much further.
         let mut unclamped_cfg = cfg;
@@ -594,64 +459,7 @@ mod tests {
         );
         // But the RAW spike is still visible in the error statistics (it is not
         // hidden by the clamp), so telemetry still sees the excursion.
-        assert!(clamped_dll.error_mean().abs() > 0.0);
-    }
-
-    /// The default config keeps `max_resync >= max_error` (slew clamp engages
-    /// before the hard-jump) — the ordering PipeWire relies on.
-    #[test]
-    fn default_config_orders_clamp_below_resync() {
-        let cfg = DllConfig::for_rate(1024, 48_000);
-        assert!(cfg.max_error > 0.0);
-        assert!(
-            cfg.max_resync >= cfg.max_error,
-            "max_resync ({}) must be >= max_error ({})",
-            cfg.max_resync,
-            cfg.max_error
-        );
-        assert!(cfg.bw_retune_period >= 1);
-        assert!((cfg.initial_bw - BW_MAX).abs() < 1e-12);
-    }
-
-    /// A huge transient error past `max_resync` must hard-jump (reset) the loop
-    /// rather than slew toward it, and bump the resync counter.
-    #[test]
-    fn resync_jump_fires_past_max_resync() {
-        let mut dll = audio_dll();
-        // Establish a lock first (closed loop on a small offset).
-        run_closed_loop(&mut dll, 30.0, 60_000);
-        assert!(dll.is_locked(), "loop should lock before the discontinuity");
-        let resyncs_before = dll.resync_count();
-
-        // A discontinuity: error far exceeds max_resync (== period == 1024).
-        let ratio = dll.update(50_000.0);
-        assert_eq!(
-            dll.resync_count(),
-            resyncs_before + 1,
-            "a past-max_resync error must trigger one resync"
-        );
-        // The loop re-initialised: ratio back to unity, no longer locked.
-        assert!((ratio - 1.0).abs() < 1e-12, "resync returns unity ratio");
-        assert!(!dll.is_locked(), "resync drops lock");
-        // The integrators were cleared, so the loop re-acquires from scratch
-        // rather than continuing from stale state.
-        run_closed_loop(&mut dll, 30.0, 60_000);
-        assert!(dll.is_locked(), "loop re-locks after a resync");
-    }
-
-    /// max_resync == 0 disables the hard-jump: a large error slews instead.
-    #[test]
-    fn resync_disabled_when_threshold_zero() {
-        let mut cfg = DllConfig::for_rate(1024, 48_000);
-        cfg.max_resync = 0.0;
-        let mut dll = Dll::new(cfg);
-        let before = dll.resync_count();
-        dll.update(1.0e9);
-        assert_eq!(
-            dll.resync_count(),
-            before,
-            "resync must stay off at zero threshold"
-        );
+        assert!(clamped_dll.err_avg.abs() > 0.0);
     }
 
     /// A non-finite error is ignored, never poisoning the integrators.
@@ -661,14 +469,11 @@ mod tests {
         for _ in 0..1000 {
             dll.update(1.0);
         }
-        let ratio_before = dll.ratio();
-        let updates_before = dll.updates;
+        let ratio_before = dll.ratio;
+        let mean_before = dll.err_avg;
         let r = dll.update(f64::NAN);
         assert_eq!(r, ratio_before, "NaN returns the prior ratio unchanged");
-        assert_eq!(
-            dll.updates, updates_before,
-            "NaN does not count as an update"
-        );
+        assert_eq!(dll.err_avg, mean_before, "NaN does not count as an update");
         let r = dll.update(f64::INFINITY);
         assert_eq!(r, ratio_before, "inf returns the prior ratio unchanged");
     }
@@ -684,38 +489,22 @@ mod tests {
                 "zero error must hold unity, got {r}"
             );
         }
-        assert_eq!(dll.ratio_ppm(), 0.0);
-        assert!(dll.is_locked(), "a perfectly-aligned clock locks");
     }
 
-    /// reset() clears loop + stats but preserves the lifetime resync counter.
     #[test]
-    fn reset_clears_state_keeps_lifetime_counters() {
+    fn reset_clears_the_loop_and_the_statistics() {
         let mut dll = audio_dll();
         for _ in 0..40_000 {
             dll.update(2.0);
         }
-        // Force a resync to bump the lifetime counter.
-        dll.update(50_000.0);
-        let resyncs = dll.resync_count();
-        assert!(resyncs >= 1);
-        // Re-lock then explicit reset.
-        for _ in 0..40_000 {
-            dll.update(2.0);
-        }
         dll.reset();
-        assert_eq!(dll.ratio(), 1.0);
-        assert_eq!(dll.error_mean(), 0.0);
-        assert!(!dll.is_locked());
-        assert_eq!(
-            dll.resync_count(),
-            resyncs,
-            "reset preserves the lifetime resync counter"
-        );
+        assert_eq!(dll.ratio, 1.0);
+        assert_eq!(dll.err_avg, 0.0);
         assert!(
-            (dll.bandwidth() - BW_MAX).abs() < 1e-9,
+            (dll.bandwidth - BW_MAX).abs() < 1e-9,
             "reset returns to acquire bandwidth"
         );
+        assert_eq!(dll.update(0.0), 1.0, "no integrator survives a reset");
     }
 
     /// The bare spa_dll port reproduces the upstream coefficients exactly.
@@ -744,9 +533,9 @@ mod tests {
             let x = ((i as f64) * 0.7).sin() * 4.0;
             dll.update(x);
         }
-        assert!(dll.error_mean().is_finite());
-        assert!(dll.error_variance().is_finite());
-        assert!(dll.error_variance() >= 0.0);
-        assert!(dll.bandwidth() >= BW_MIN && dll.bandwidth() <= BW_MAX);
+        assert!(dll.err_avg.is_finite());
+        assert!(dll.err_var.is_finite());
+        assert!(dll.err_var >= 0.0);
+        assert!(dll.bandwidth >= BW_MIN && dll.bandwidth <= BW_MAX);
     }
 }

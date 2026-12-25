@@ -263,18 +263,7 @@ impl LaneResampler {
             period_frames,
             ring,
             sinc_table: SincTable::new(),
-            // max_resync disabled (`Some(0.0)`): the fill legitimately moves by
-            // more than one render period during USB burst acquisition, and
-            // that is an excursion to slew through, not a discontinuity — hard
-            // discontinuities arrive here as PCM xruns / explicit resets. With
-            // the shared default enabled, a deeper held cushion repeatedly
-            // resets the DLL at unity and the ring drifts away from target.
-            controller: RateController::with_max_resync(
-                max_adjust_ppm,
-                period_frames as u32,
-                sample_rate,
-                Some(0.0),
-            ),
+            controller: RateController::new(max_adjust_ppm, period_frames as u32, sample_rate),
             reopen_checkpoint: None,
             reopening: false,
             target_fill_frames,
@@ -830,7 +819,7 @@ mod tests {
     }
 
     /// One i16 LSB at spine scale, for thresholds stated in i16 steps.
-    const I16_STEP: i32 = jasper_pcm::SPINE_SCALE_F64 as i32;
+    const I16_STEP: i32 = 1 << 16;
 
     #[test]
     fn rejects_undersized_ring_and_zero_dims() {

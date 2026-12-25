@@ -557,15 +557,6 @@ impl AssistantLoudness {
 
     /// Capture only completed assistant speech as the no-music reference.
     /// Cues and chirps never call this method.
-    pub fn complete_assistant_segment(
-        &mut self,
-        decision: &AssistantGainDecision,
-        effective_gain_db: f32,
-    ) -> Option<HeldLoudnessReference> {
-        let current = self.current_volume_context?;
-        self.complete_assistant_segment_at(decision, effective_gain_db, current)
-    }
-
     pub fn complete_assistant_segment_at(
         &mut self,
         decision: &AssistantGainDecision,
@@ -1015,6 +1006,15 @@ mod tests {
         samples
     }
 
+    fn complete_now(
+        loudness: &mut AssistantLoudness,
+        decision: &AssistantGainDecision,
+        effective_gain_db: f32,
+    ) -> Option<HeldLoudnessReference> {
+        let context = loudness.current_volume_context().expect("volume context");
+        loudness.complete_assistant_segment_at(decision, effective_gain_db, context)
+    }
+
     #[test]
     fn silence_has_no_loudness() {
         let mut meter = KWeightedWindow::new(SHORT_TERM_FRAMES);
@@ -1449,8 +1449,7 @@ mod tests {
         assert_eq!(first.envelope_offset_lu, Some(0.0));
         assert_eq!(first.target_speaker_lufs, Some(-41.0));
 
-        let clamped = loudness
-            .complete_assistant_segment(&first, first.final_gain_db - 20.0)
+        let clamped = complete_now(&mut loudness, &first, first.final_gain_db - 20.0)
             .expect("completed turn");
         assert_eq!(clamped.calibration_offset_lu, -8.0);
 
@@ -1465,8 +1464,7 @@ mod tests {
         assert_eq!(second.target_speaker_lufs, Some(-49.0));
 
         for _ in 0..3 {
-            let reference = loudness
-                .complete_assistant_segment(&second, second.final_gain_db)
+            let reference = complete_now(&mut loudness, &second, second.final_gain_db)
                 .expect("completed replay");
             assert_eq!(reference.calibration_offset_lu, -8.0);
         }
@@ -1496,7 +1494,7 @@ mod tests {
         );
         let decision = loudness.decide_gain(Some(profile(-25.0, -30.0)));
         assert_eq!(
-            loudness.complete_assistant_segment(&decision, decision.final_gain_db),
+            complete_now(&mut loudness, &decision, decision.final_gain_db),
             None
         );
     }
@@ -1520,7 +1518,7 @@ mod tests {
         let decision = loudness.decide_gain(Some(profile(-25.0, -30.0)));
         assert_eq!(decision.reference_kind, ReferenceKind::LiveContent);
         assert_eq!(
-            loudness.complete_assistant_segment(&decision, decision.final_gain_db),
+            complete_now(&mut loudness, &decision, decision.final_gain_db),
             None
         );
         assert_eq!(
@@ -1618,7 +1616,7 @@ mod tests {
         muted_ctx.muted = true;
         loudness.update_volume_context(muted_ctx);
         assert_eq!(
-            loudness.complete_assistant_segment(&decision, decision.final_gain_db),
+            complete_now(&mut loudness, &decision, decision.final_gain_db),
             None
         );
     }
@@ -1670,9 +1668,7 @@ mod tests {
         // = -45 LUFS vs envelope -41 → offset -4, comfortably inside the ±8
         // clamp. A PRE-DSP engine would fold the -30 downstream in and saturate
         // the clamp at -8 instead — so this value proves downstream is ignored.
-        let learned = loudness
-            .complete_assistant_segment(&first, -20.0)
-            .expect("completed turn");
+        let learned = complete_now(&mut loudness, &first, -20.0).expect("completed turn");
         assert!((learned.calibration_offset_lu - -4.0).abs() < 1e-4);
 
         // Reuse: the next turn targets envelope+offset, no re-application.
@@ -1692,8 +1688,7 @@ mod tests {
         // Replaying the achieved gain does not drift the offset (no
         // progressive quieting).
         for _ in 0..3 {
-            let replay = loudness
-                .complete_assistant_segment(&second, second.final_gain_db)
+            let replay = complete_now(&mut loudness, &second, second.final_gain_db)
                 .expect("completed replay");
             assert!((replay.calibration_offset_lu - -4.0).abs() < 1e-4);
         }

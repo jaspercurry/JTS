@@ -1030,7 +1030,7 @@ mod tests {
     use jasper_tts_protocol::read_command;
 
     /// One i16 LSB at spine scale, for tolerances stated in i16 steps.
-    const I16_STEP: i64 = jasper_pcm::SPINE_SCALE_F64 as i64;
+    const I16_STEP: i64 = 1 << 16;
 
     static TEST_LOGGER: TestLogger = TestLogger;
     static LOG_INIT: Once = Once::new();

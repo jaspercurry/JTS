@@ -8,7 +8,7 @@
 //! This crate is the ONE shared resampling algorithm in the JTS audio
 //! daemons. Three composable pieces — [`SincTable`] (the precomputed
 //! Blackman-Harris windowed-sinc interpolation kernel), [`RateController`]
-//! (the [`dll::Dll`] wired to a buffer-fill error and bounded
+//! (a delay-locked loop wired to a buffer-fill error and bounded
 //! by an output ppm clamp), and [`AudioRing`] (the phase-continuous input
 //! buffer the kernel interpolates against) — each with its constraints on its
 //! own item.
@@ -22,8 +22,7 @@
 //! `Vec` the caller asked for. It is fed interleaved samples and a ratio and
 //! returns interleaved samples; *where* they come from and *how* the ratio is
 //! decided (a queue depth, an `snd_pcm_delay` reading) are the caller's
-//! concern. Same doctrine as its [`dll`] module, so it compiles and unit-tests
-//! on any host.
+//! concern, so it compiles and unit-tests on any host.
 //!
 //! # Sample width
 //!
@@ -55,7 +54,7 @@
 
 #![forbid(unsafe_code)]
 
-pub mod dll;
+mod dll;
 
 use dll::{Dll, DllConfig};
 
@@ -354,9 +353,9 @@ impl std::error::Error for RingError {}
 
 /// Drives a resampler ratio that holds a buffer at its target fill.
 ///
-/// The loop math is the shared [`dll::Dll`] (the spa_dll second-order
-/// DLL). Its third integrator gives zero steady-state fill error; its
-/// `max_error` slew clamp and `max_resync` hard-jump come for free.
+/// The loop math is `dll::Dll` (the spa_dll second-order DLL). Its third
+/// integrator gives zero steady-state fill error, and its `max_error` slew clamp
+/// brings a large but valid buffer-fill excursion back without a restart.
 ///
 /// Site-specific I/O stays at the call site: the *source* of `error_frames`
 /// (a queue depth, a ring fill delta) and what the ratio *drives* are the
@@ -380,25 +379,8 @@ impl RateController {
     /// `rate` is explicit (not hardcoded) so each consumer passes its own
     /// nominal rate rather than inheriting a 48 kHz assumption.
     pub fn new(max_adjust_ppm: f64, period_frames: u32, rate: u32) -> Self {
-        Self::with_max_resync(max_adjust_ppm, period_frames, rate, None)
-    }
-
-    /// Construct a controller, optionally overriding the DLL hard-resync
-    /// threshold. `None` keeps [`DllConfig::for_rate`]'s default; `Some(0.0)`
-    /// disables hard resync so large but valid buffer-fill excursions slew back
-    /// through the normal clamp instead of repeatedly resetting the loop.
-    pub fn with_max_resync(
-        max_adjust_ppm: f64,
-        period_frames: u32,
-        rate: u32,
-        max_resync_frames: Option<f64>,
-    ) -> Self {
-        let mut config = DllConfig::for_rate(period_frames, rate);
-        if let Some(max_resync) = max_resync_frames {
-            config.max_resync = max_resync;
-        }
         Self {
-            dll: Dll::new(config),
+            dll: Dll::new(DllConfig::for_rate(period_frames, rate)),
             max_adjust_ppm,
             anti_windup_threshold_frames: (period_frames.max(1) as f64 / 2.0).max(1.0),
             ratio_ppm: 0.0,
@@ -471,17 +453,6 @@ impl RateController {
     /// safety clamp hard enough to require anti-windup.
     pub fn anti_windup_count(&self) -> u64 {
         self.anti_windup_count
-    }
-
-    /// Whether the underlying loop is currently locked.
-    pub fn is_locked(&self) -> bool {
-        self.dll.is_locked()
-    }
-
-    /// Times a `max_resync` hard-jump re-initialised the loop (a discontinuity,
-    /// e.g. a host pause/seek that steps the fill).
-    pub fn resync_count(&self) -> u64 {
-        self.dll.resync_count()
     }
 }
 
@@ -560,7 +531,6 @@ mod tests {
                 "ratio should track ~{ppm} ppm, got {} ppm",
                 ctl.ratio_ppm()
             );
-            assert!(ctl.is_locked(), "loop should lock at {ppm} ppm");
         }
     }
 
@@ -607,7 +577,7 @@ mod tests {
         // positive clamp. Without anti-windup the hidden DLL integrators can
         // keep demanding "drain faster" after the buffer has crossed below
         // target, walking the lane into underfill.
-        let mut ctl = RateController::with_max_resync(10.0, PERIOD, RATE, Some(0.0));
+        let mut ctl = RateController::new(10.0, PERIOD, RATE);
         for _ in 0..5_000 {
             ctl.next_ratio(PERIOD as f64 * 4.0);
         }
@@ -628,40 +598,10 @@ mod tests {
         );
     }
 
-    /// A `max_resync`-sized step (a host pause/seek empties then refills the
-    /// queue) hard-jumps the loop: resync_count climbs and the ratio returns to
-    /// unity rather than slewing through the spike.
     #[test]
-    fn rate_controller_hard_resyncs_on_a_step() {
-        let mut ctl = RateController::new(500.0, PERIOD, RATE);
-        run_rate_loop(&mut ctl, 30.0, 60_000);
-        assert!(ctl.is_locked(), "precondition: locked before the step");
-        let resyncs_before = ctl.resync_count();
-
-        // A discontinuity: an error far past max_resync (== one PERIOD here).
-        // next_ratio negates the error internally; magnitude is what trips the
-        // resync, so the sign does not matter.
-        let ratio = ctl.next_ratio(50_000.0);
-        assert_eq!(
-            ctl.resync_count(),
-            resyncs_before + 1,
-            "a past-max_resync error must trigger one resync"
-        );
-        assert!((ratio - 1.0).abs() < 1e-12, "resync returns unity ratio");
-        assert!(!ctl.is_locked(), "resync drops lock");
-        run_rate_loop(&mut ctl, 30.0, 60_000);
-        assert!(ctl.is_locked(), "loop re-locks after a resync");
-    }
-
-    #[test]
-    fn rate_controller_can_slew_large_fill_error_without_resync() {
-        let mut ctl = RateController::with_max_resync(10.0, PERIOD, RATE, Some(0.0));
+    fn rate_controller_slews_a_large_fill_error() {
+        let mut ctl = RateController::new(10.0, PERIOD, RATE);
         let ratio = ctl.next_ratio(PERIOD as f64 * 4.0);
-        assert_eq!(
-            ctl.resync_count(),
-            0,
-            "large but valid buffer-fill errors should slew, not hard-resync"
-        );
         assert!(
             ratio > 1.0,
             "positive fill error must consume input faster even past one period"
