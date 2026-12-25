@@ -797,13 +797,13 @@ mod tests {
             // past those it contributes nothing at all.
             for f in 0..(n_out / (CHANNELS as usize)) {
                 let a = if out_mixes {
-                    i32::from(out[f * (CHANNELS as usize)])
+                    out[f * (CHANNELS as usize)]
                 } else {
                     0
                 };
-                let b = i32::from(inc[f * (CHANNELS as usize)]);
+                let b = inc[f * (CHANNELS as usize)];
                 assert!(
-                    a + b <= i32::from(LEVEL) + 1,
+                    a + b <= LEVEL + 1,
                     "period {period} frame {f}: {a} + {b} exceeds one lane at full gain"
                 );
             }
