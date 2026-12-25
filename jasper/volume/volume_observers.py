@@ -10,7 +10,8 @@ the observer feeds that into the coordinator's canonical `listening_level`.
 Spotify is polled: a 1 Hz tick reads librespot's state file while Spotify is
 the active source. A Bluetooth phone's volume is pushed: bluealsa signals it,
 `jasper.local_sources.source_events` hands it to `note_bluetooth_volume`, and
-that wakes the tick. AirPlay and USB sink never come through here: both post
+that wakes the tick. Until the first signal of a connection, one read of BlueZ
+gives the level. AirPlay and USB sink never come through here: both post
 to jasper-control (shairport's volume hook, ADR-0206; the usbsink daemon's
 `source="usbsink"`).
 
@@ -31,11 +32,13 @@ import contextlib
 import logging
 from typing import Optional
 
+from jasper.bluetooth.avrcp import a2dp_sink_volume
 from jasper.local_sources import librespot_state
 from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_reconcile import read_fader_hold
+from jasper.volume.volume_scales import bt_volume_to_listening_level
 
 logger = logging.getLogger("jasper.volume_observers")
 
@@ -81,7 +84,8 @@ class VolumeObserver:
             Source.BLUETOOTH: None,
         }
         # The phone's last signalled volume (0-127), the bluealsa PCM that
-        # signalled it, and a count that names that PCM's connection.
+        # signalled it, and a count that changes with each new connection and
+        # with its first signal.
         self._bluetooth_volume: int | None = None
         self._bluetooth_pcm: str | None = None
         self._bluetooth_connection = 0
@@ -112,8 +116,9 @@ class VolumeObserver:
         """Take a phone's volume (0-127) and wake the tick. ``None`` forgets
         ``pcm``: it was just created, or it is gone."""
         if volume is None:
-            if pcm == self._bluetooth_pcm:
+            if self._bluetooth_pcm in (None, pcm):
                 self._bluetooth_pcm = self._bluetooth_volume = None
+                self._bluetooth_connection += 1
             return
         if pcm != self._bluetooth_pcm:
             self._bluetooth_pcm = pcm
@@ -169,13 +174,12 @@ class VolumeObserver:
             spotify_pct = await self._read_spotify_percent()
             if spotify_pct is not None:
                 await self._maybe_observe(Source.SPOTIFY, float(spotify_pct))
-        elif (
-            current_active == Source.BLUETOOTH
-            and self._bluetooth_volume is not None
-        ):
-            await self._maybe_observe(
-                Source.BLUETOOTH, float(self._bluetooth_volume),
-            )
+        elif current_active == Source.BLUETOOTH:
+            bluetooth_volume = await self._read_bluetooth_volume()
+            if bluetooth_volume is not None:
+                await self._maybe_observe(
+                    Source.BLUETOOTH, float(bluetooth_volume),
+                )
 
         # Self-healing convergence backstop; internally gated and idempotent.
         # See `VolumeCoordinator.maybe_reconcile_camilla` for the gates.
@@ -191,14 +195,17 @@ class VolumeObserver:
         last = self._last_seen[source]
         last_revision = self._last_seen_revision[source]
         revision: str | int | None
-        may_raise = True
+        max_rise: int | None = None
         if source == Source.BLUETOOTH:
             revision = self._bluetooth_connection
             # A phone's first reading after it connects, and a slider moved
-            # down, never make the speaker louder. See ADR-0503.
-            may_raise = (
-                last is not None and revision == last_revision and value > last
-            )
+            # down, never make the speaker louder. A slider moved up makes it
+            # louder by that move at most. See ADR-0503.
+            before = value if last is None or revision != last_revision else last
+            max_rise = max(0, (
+                bt_volume_to_listening_level(int(value))
+                - bt_volume_to_listening_level(int(before))
+            ))
         else:
             revision = self._coord.source_observation_revision(source)
         # First observation per source DOES propagate: Spotify's cloud
@@ -216,7 +223,7 @@ class VolumeObserver:
             accepted = await self._coord.observe_source_volume(
                 source,
                 value,
-                may_raise=may_raise,
+                max_rise=max_rise,
             )
             # A declined observation has not crossed the coordinator's
             # source/mute/echo policy. Do not cache it as truth: retry on the
@@ -237,3 +244,17 @@ class VolumeObserver:
         active session (no recent volume event) or when the file
         doesn't exist yet."""
         return librespot_state.volume_percent(self._librespot_state_path)
+
+    async def _read_bluetooth_volume(self) -> int | None:
+        """The phone's last signalled volume (0-127). Before the first signal,
+        BlueZ's own copy, once for each connection: a phone that comes back at
+        the level it had causes no signal. See ADR-0503."""
+        connection = self._bluetooth_connection
+        if (
+            self._bluetooth_volume is not None
+            or self._last_seen_revision[Source.BLUETOOTH] == connection
+        ):
+            return self._bluetooth_volume
+        volume = await a2dp_sink_volume()
+        # A signal that lands during the read wins.
+        return volume if connection == self._bluetooth_connection else self._bluetooth_volume

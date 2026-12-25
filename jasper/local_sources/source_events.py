@@ -128,9 +128,9 @@ def bluetooth_volume_from_signal(
 ) -> tuple[str, int | None] | None:
     """The phone PCM a bluealsa signal names, with its volume (0-127).
 
-    The volume is None when the PCM was just created or is gone. A new PCM
-    reads 127 until the phone sends its own level, so that value is not passed
-    on. The whole answer is None for every other signal.
+    The volume is None when the PCM was just created or is gone: bluealsa
+    announces a new PCM before it sets the phone's level on it, and sends no
+    signal for that. The whole answer is None for every other signal.
     """
     if len(body) < 2:
         return None

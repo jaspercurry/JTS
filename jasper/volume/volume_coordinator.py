@@ -524,14 +524,14 @@ class VolumeCoordinator:
         native_value: float | int,
         *,
         initial: bool = False,
-        may_raise: bool = True,
+        max_rise: int | None = None,
     ) -> bool:
         """Inbound observer entrypoint. `native_value` is in the
         source's own units (percent for AirPlay, Spotify and USB sink,
         0-127 for BT). The coordinator converts and updates the
-        canonical level if this isn't an echo. With ``may_raise=False`` an
-        observation that would make the speaker louder, an unmute included,
-        is accepted but changes nothing. Returns True when the
+        canonical level if this isn't an echo. ``max_rise`` is the most
+        points it may add to the level, or to the level a mute restores; at
+        0 it does not end a mute. Returns True when the
         observation was accepted for the active source and False when
         it was intentionally declined.
         """
@@ -572,8 +572,10 @@ class VolumeCoordinator:
                 return False
             else:
                 self._refresh_from_disk()
-                if not may_raise and level >= self._effective_level():
-                    return True
+                if max_rise is not None:
+                    if max_rise == 0 and level >= self._effective_level():
+                        return True
+                    level = min(level, self._level + max_rise)
                 if level == self._level and self._pre_mute_level is None:
                     publish_needed = await self._sync_observed_carrier(source, level)
                 else:

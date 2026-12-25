@@ -18,7 +18,7 @@ from jasper.volume.volume_observers import VolumeObserver
 from tests._async_wait import wait_signalled
 from tests._librespot_state import write_librespot_state
 from tests._log_events import event_field_maps
-from tests.volume_coordinator_fixtures import _coord
+from tests.volume_coordinator_fixtures import _FakeBackend, _coord
 
 
 @pytest.fixture(autouse=True)
@@ -29,6 +29,21 @@ def fader_hold(monkeypatch):
         return state["hold"]
 
     monkeypatch.setattr(observer_mod, "read_fader_hold", read)
+    return state
+
+
+@pytest.fixture(autouse=True)
+def bluez(monkeypatch):
+    """BlueZ's own copy of the phone's volume, and how often it was read."""
+    state = SimpleNamespace(volume=None, reads=0, during_read=None)
+
+    async def read():
+        state.reads += 1
+        if state.during_read is not None:
+            state.during_read()
+        return state.volume
+
+    monkeypatch.setattr(observer_mod, "a2dp_sink_volume", read)
     return state
 
 
@@ -48,7 +63,7 @@ class _FakeCoordinator:
     def source_observation_revision(self, source):
         return self.observation_revision
 
-    async def observe_source_volume(self, source, value, *, may_raise=True):
+    async def observe_source_volume(self, source, value, *, max_rise=None):
         self.observed.append((source, float(value)))
         self.observed_once.set()
         return self.accept_observations
@@ -134,26 +149,70 @@ async def _phone_signals(obs, pcm, volume):
 
 
 async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
-    """A hearing pin: bluealsa starts a phone at 100 %, and the phone's own
-    level follows. Only a slider moved up raises the level. See ADR-0503."""
-    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=30)
+    """A hearing pin: a phone sends its own level with no touch. Only a slider
+    moved up raises the speaker, and only by that move. See ADR-0503."""
+    backend = _FakeBackend(active={"btactive": True})
+    coord, cam, _ = _coord(tmp_path, backend=backend, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
 
     for pcm, volume, level in [
         (_PHONE_PCM, None, 30),
-        (_PHONE_PCM, 127, 30),
-        (_PHONE_PCM, 64, 30),  # the phone's own 50 %
-        (_PHONE_PCM, 76, 60),  # moved up
-        (_PHONE_PCM, 70, 55),  # moved down
-        (_PHONE_PCM, None, 55),  # the same phone connects again
-        (_PHONE_PCM, 127, 55),
-        (_OTHER_PCM, 100, 55),  # and a second phone, with no signal between
-        (_OTHER_PCM, 90, 55),
-        (_OTHER_PCM, 25, 20),
+        (_PHONE_PCM, 127, 30),  # the phone's own 100 %
+        (_PHONE_PCM, 119, 30),  # one press down
+        (_PHONE_PCM, 127, 36),  # one press up
+        (_PHONE_PCM, 25, 20),  # down past the speaker's level
+        (_PHONE_PCM, 51, 40),  # up again, now both show one number
+        (_PHONE_PCM, None, 40),  # the same phone connects again
+        (_PHONE_PCM, 127, 40),
+        (_OTHER_PCM, 100, 40),  # and a second phone, with no signal between
+        (_OTHER_PCM, 90, 40),
+        (_OTHER_PCM, 64, 40),
     ]:
         await _phone_signals(obs, pcm, volume)
         assert (volume, coord.get_listening_level()) == (volume, level)
         assert cam._db == pytest.approx(percent_to_db(level))
+
+    # A slider moved while Bluetooth was not playing is not a move up.
+    backend._active = {}
+    await obs._tick()
+    await coord.set_listening_level(20)
+    await _phone_signals(obs, _OTHER_PCM, 100)
+    backend._active = {"btactive": True}
+    await obs._tick()
+    assert coord.get_listening_level() == 20
+
+
+async def test_a_phone_that_comes_back_at_its_old_level_is_read_once(
+    tmp_path, bluez,
+):
+    """bluealsa sends no volume signal then. See ADR-0503."""
+    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=90)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    bluez.volume = 25
+
+    await _phone_signals(obs, _PHONE_PCM, None)
+    await obs._tick()
+    assert (coord.get_listening_level(), bluez.reads) == (20, 1)
+
+    # The phone's own level may still follow, with no touch.
+    await _phone_signals(obs, _PHONE_PCM, 127)
+    assert (coord.get_listening_level(), bluez.reads) == (20, 1)
+
+    await _phone_signals(obs, _PHONE_PCM, None)
+    assert bluez.reads == 2
+
+
+async def test_a_signal_that_lands_during_the_read_is_a_first_reading(
+    tmp_path, bluez,
+):
+    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=30)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    bluez.volume = 25
+    bluez.during_read = lambda: obs.note_bluetooth_volume(_PHONE_PCM, 127)
+
+    await obs._tick()
+    await obs._tick()
+    assert coord.get_listening_level() == 30
 
 
 async def test_a_phone_that_connects_does_not_end_a_mute(tmp_path):
