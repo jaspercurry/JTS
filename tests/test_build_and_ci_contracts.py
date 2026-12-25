@@ -181,12 +181,6 @@ def test_hang_backstop_is_configured_and_uses_the_signal_method() -> None:
     assert ini["timeout"] >= 60
 
 
-def test_fast_landing_workflow_syncs_locked_group() -> None:
-    workflow = TESTS_WORKFLOW.read_text(encoding="utf-8")
-
-    assert "uv sync --locked --group fast-landing" in workflow
-
-
 def _workflow_action_refs(
     node: object, path: tuple[str, ...] = ()
 ) -> list[str]:

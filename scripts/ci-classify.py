@@ -6,10 +6,9 @@
 
 """Choose the fail-closed GitHub Actions lane for a JTS change.
 
-Two narrow lanes exist; every other diff runs the complete CI farm.  Each
-narrow lane needs a *subject* file present, so a companion-test-only diff
-cannot select one on its own, and the lanes' allowlists are disjoint, so a
-diff carrying both lanes' subjects is mixed and takes ``full``.
+The one narrow lane is ``docs``; every other diff runs the complete CI farm.
+The narrow lane needs a *subject* file present, so a companion-test-only diff
+cannot select it on its own.
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-LANDING_PAGE = "deploy/index.html"
+# The tests of deploy/index.html, for scripts/test-fast.
 LANDING_TEST_FILES = (
     "tests/test_landing_page_html.py",
     "tests/test_web_design_system.py",
@@ -37,14 +36,12 @@ LANDING_PYTEST_TARGETS = (
     "tests/test_install_helpers.py"
     "::test_landing_page_app_css_version_uses_resolved_build_sha",
 )
-FAST_LANDING_PATHS = frozenset((LANDING_PAGE, *LANDING_TEST_FILES))
 RUST_PATHS = frozenset((
     "deploy/install.sh",
     "deploy/systemd/jasper-fanin.service",
     "deploy/systemd/jasper-outputd.service",
     ".github/workflows/tests.yml",
     "scripts/check-rust.sh",
-    "scripts/rust-ci-needed",
 ))
 
 ROUTING_POLICY_PYTEST_TARGETS = ("tests/test_ci_classifier.py",)
@@ -100,22 +97,10 @@ def is_docs_lane_path(path: str) -> bool:
     return is_docs_subject(path) or path in DOCS_COMPANION_TEST_FILES
 
 
-# Disjoint by construction: no path is both a landing-lane path and a docs
-# subject, so a diff carrying subjects from both lanes hits the other lane's
-# path in `disallowed` and takes `full` whichever entry is tried first.
-NARROW_LANES: tuple[tuple[str, Callable[[str], bool], Callable[[str], bool]], ...] = (
-    (
-        "fast-landing",
-        lambda path: path == LANDING_PAGE,
-        lambda path: path in FAST_LANDING_PATHS,
-    ),
-    ("docs", is_docs_subject, is_docs_lane_path),
-)
-
 TARGET_REGISTRIES = {
     "landing-pytest-targets": (
         LANDING_PYTEST_TARGETS,
-        "registered fast-landing pytest targets",
+        "landing-page pytest targets",
     ),
     "docs-pytest-targets": (
         DOCS_TEST_FILES,
@@ -262,27 +247,24 @@ def classify(event_name: str, changes: Sequence[Change]) -> Decision:
             rust,
         )
 
-    for lane, is_subject, is_lane_path in NARROW_LANES:
-        subjects = sorted(path for path in paths if is_subject(path))
-        if not subjects:
-            continue
-        disallowed = sorted(path for path in paths if not is_lane_path(path))
-        if disallowed:
-            return Decision(
-                "full",
-                f"path outside the {lane} allowlist: " + ", ".join(disallowed),
-                frozen,
-                rust,
-            )
+    subjects = [path for path in paths if is_docs_subject(path)]
+    if not subjects:
+        return Decision("full", "no docs subject in the pull-request diff", frozen, rust)
+    disallowed = sorted(path for path in paths if not is_docs_lane_path(path))
+    if disallowed:
         return Decision(
-            lane,
-            f"{len(subjects)} {lane} subject(s) plus "
-            f"{len(paths) - len(subjects)} registered companion path(s)",
+            "full",
+            "path outside the docs allowlist: " + ", ".join(disallowed),
             frozen,
             rust,
         )
-
-    return Decision("full", "no narrow lane subject in the pull-request diff", frozen, rust)
+    return Decision(
+        "docs",
+        f"{len(subjects)} docs subject(s) plus "
+        f"{len(paths) - len(subjects)} registered companion path(s)",
+        frozen,
+        rust,
+    )
 
 
 def decision_from_git(
