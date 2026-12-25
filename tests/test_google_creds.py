@@ -228,6 +228,7 @@ async def test_load_credentials_trades_the_refresh_token_for_an_access_token(tmp
 @pytest.mark.parametrize("status, error, logged", [
     (400, "invalid_grant", "invalid_grant"),
     (401, "REFRESH-TOKEN", "other"),
+    (403, {"code": 403, "message": "REFRESH-TOKEN"}, "other"),
 ])
 async def test_a_refused_refresh_logs_the_code_and_no_secret(
     tmp_path, caplog, status, error, logged,
@@ -250,9 +251,13 @@ def _unreachable(request):
     raise httpx.ConnectTimeout("slow")
 
 
-@pytest.mark.parametrize("reply", [
-    _unreachable, lambda request: httpx.Response(503, text="REFRESH-TOKEN"),
-])
+def _broken(request):
+    return httpx.Response(503, json={
+        "error": "internal_failure", "error_description": "REFRESH-TOKEN",
+    })
+
+
+@pytest.mark.parametrize("reply", [_unreachable, _broken])
 async def test_an_unreachable_google_is_not_a_reason_to_link_again(
     tmp_path, caplog, reply,
 ):

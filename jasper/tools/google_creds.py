@@ -239,7 +239,7 @@ async def load_credentials(
     log_event(
         logger, "google_creds.refresh_failed",
         account=account.name, status=response.status_code,
-        error=code if code in _OAUTH_ERROR_CODES else "other",
+        error=code if isinstance(code, str) and code in _OAUTH_ERROR_CODES else "other",
         level=logging.WARNING,
     )
     return None
