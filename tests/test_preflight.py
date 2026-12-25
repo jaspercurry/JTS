@@ -19,7 +19,7 @@ from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
 from jasper.active_speaker.capture_schedule import prepare_plan_captures, run_probe_index
 from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED,
+    REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED,
     REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, TEMPLATE_HARD_STOP, CrossoverV2Refused,
 )
 from jasper.active_speaker.measurement import active_driver_targets
@@ -227,7 +227,7 @@ def test_a_pair_take_opens_with_an_undeclared_cabinet_on_a_side_the_speaker_has(
     monkeypatch.setattr("jasper.active_speaker.preflight.preview_schedule", lambda *_: {"estimated_seconds": 0.0})
     report = tune_run.preflight_run(RunRequest(program="rear/pair", side=side))
     assert [(issue.code, issue.evidence.get("unknown_sides")) for issue in report.issues if issue.blocking] == (
-        [(REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, (side,))] if refused else [])
+        [(REASON_MEASUREMENT_SIDE_UNKNOWN, (side,))] if refused else [])
 
 
 @pytest.mark.parametrize("offered,unoffered", [(("tweeter", "woofer"), ("woofer:rear",)),

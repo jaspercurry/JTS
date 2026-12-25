@@ -119,6 +119,7 @@ REASON_SAVED_TUNE_UNAVAILABLE = "composition_saved_tune_unavailable"
 REASON_MEASUREMENT_CANDIDATE_SPEAKER_MISMATCH = "measurement_candidate_speaker_mismatch"
 REASON_MEASUREMENT_CANDIDATE_REQUIRED = "measurement_candidate_required"
 REASON_MEASUREMENT_PROGRAM_NOT_OFFERED = "measurement_program_not_offered"
+REASON_MEASUREMENT_SIDE_UNKNOWN = "measurement_side_unknown"
 REASON_MEASUREMENT_CANDIDATE_INVALID = "measurement_candidate_invalid"
 REASON_MEASUREMENT_SCOPE_INVALID = "measurement_scope_invalid"
 REASON_MEASUREMENT_FILTERS_INVALID = "measurement_filters_invalid"
@@ -1021,6 +1022,11 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     REASON_MEASUREMENT_PROGRAM_NOT_OFFERED: ReasonSpec(
         REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, TEMPLATE_HARD_STOP, 0,
         "This speaker does not offer that measurement. Choose one from the list.",
+    ),
+    REASON_MEASUREMENT_SIDE_UNKNOWN: ReasonSpec(
+        REASON_MEASUREMENT_SIDE_UNKNOWN, TEMPLATE_HARD_STOP, 0,
+        "This speaker does not have that side. Choose left or right on a speaker with two sides; "
+        "choose no side on any other speaker.",
     ),
     REASON_MEASUREMENT_CANDIDATE_INVALID: ReasonSpec(
         REASON_MEASUREMENT_CANDIDATE_INVALID, TEMPLATE_HARD_STOP, 0,
