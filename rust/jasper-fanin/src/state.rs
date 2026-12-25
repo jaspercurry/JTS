@@ -31,10 +31,6 @@
 //!   single-command read and the reply write are `jasper_daemon::uds`; this
 //!   module owns only the command vocabulary and the STATUS shape.
 //!
-//! - **Hand-built fixed STATUS shape.** `snapshot_json` keeps the stable object
-//!   shape allocation-light while all variable string values go through the
-//!   crate's one `serde_json`-backed string serializer.
-//!
 //! - **Shared atomic counters.** The mixer's `frames_written`,
 //!   per-input `frames_read`, `xrun_count` are already
 //!   `Arc<AtomicU64>` (see `mixer.rs`). The state server clones the
@@ -52,16 +48,17 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use log::{info, warn};
 
-use jasper_daemon::json::{
-    event_age_ms, json_string, push_kv_bool, push_kv_f64, push_kv_str, push_kv_u64, push_kv_u64_opt,
-};
+use jasper_daemon::json::{event_age_ms, round_to};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
+use jasper_tts_protocol::loudness::render_assistant_loudness;
+use serde_json::{json, Value};
 
-use crate::lane_resampler::LaneResamplerObservability;
-use crate::lane_resampler::LatencyMode;
+use crate::lane_resampler::{DecayFrozenReason, LaneResamplerObservability, LatencyMode};
 use crate::mixer::ring_output::RingObservability;
-use crate::mixer::{event_stamp_ms, DirectObservability, LaneSource, Mixer};
+use crate::mixer::{
+    direct_health_str_from_obs, event_stamp_ms, DirectObservability, LaneSource, Mixer,
+};
 use crate::tts::TtsMetrics;
 
 /// What one control exchange may cost fan-in's single server thread. The cap
@@ -96,13 +93,10 @@ pub struct StateServer {
     period_frames: u32,
     input_buffer_frames: u32,
     tts_metrics: Option<TtsMetrics>,
-    /// The combo-mode host-clock STATUS fragment (C7). Rendered once per tick by
-    /// the `fanin-host-clock` thread into this shared string, embedded verbatim
-    /// in `snapshot_json`. Always present (initialized to the disabled block by
-    /// `main`), so the top-level `host_clock` key is stable whether the feature
-    /// is armed or off. The state-server thread only READS it (single writer is
-    /// the host-clock thread).
-    host_clock_fragment: Arc<Mutex<String>>,
+    /// The `host_clock` STATUS block. `main` seeds the disabled one; the
+    /// `fanin-host-clock` thread, the only writer after that, publishes a new
+    /// one per tick.
+    host_clock_fragment: Arc<Mutex<Value>>,
 }
 
 pub struct InputSnapshotSource {
@@ -147,11 +141,8 @@ pub struct StateServerConfig {
     pub period_frames: u32,
     pub input_buffer_frames: u32,
     pub tts_metrics: Option<TtsMetrics>,
-    /// The combo-mode host-clock STATUS fragment (C7), created and initialized
-    /// (to the disabled block) by `main` and updated by the `fanin-host-clock`
-    /// thread. Always present so STATUS carries a definite top-level
-    /// `host_clock` key.
-    pub host_clock_fragment: Arc<Mutex<String>>,
+    /// See [`StateServer::host_clock_fragment`].
+    pub host_clock_fragment: Arc<Mutex<Value>>,
     /// [`jasper_daemon::sched_policy_name`], sampled by `main` at startup.
     pub sched_policy: String,
 }
@@ -250,17 +241,11 @@ impl StateServer {
                 let label = cmd.trim_start_matches("UNMUTE ").trim();
                 self.mute_input_json(label, false)
             }
-            other => format!(
-                r#"{{"error":"unknown command","received":{}}}"#,
-                json_string(other),
-            ),
+            other => json!({ "error": "unknown command", "received": other }).to_string(),
         }
     }
 
     fn select_input_json(&self, label: &str) -> String {
-        if label.is_empty() {
-            return r#"{"error":"missing input label"}"#.to_string();
-        }
         if let Some((idx, input)) = self
             .inputs
             .iter()
@@ -275,10 +260,7 @@ impl StateServer {
             }
             self.snapshot_json()
         } else {
-            format!(
-                r#"{{"error":"unknown input label","label":{}}}"#,
-                json_string(label),
-            )
+            json!({ "error": "unknown input label", "label": label }).to_string()
         }
     }
 
@@ -297,9 +279,6 @@ impl StateServer {
     /// owns the audio effect). Unknown label → an error object; the mute state is
     /// unchanged. Returns the STATUS snapshot on success.
     fn mute_input_json(&self, label: &str, muted: bool) -> String {
-        if label.is_empty() {
-            return r#"{"error":"missing input label"}"#.to_string();
-        }
         if let Some(input) = self.inputs.iter().find(|input| input.label == label) {
             let previous = input.muted.swap(muted, Ordering::Relaxed);
             if previous != muted {
@@ -310,594 +289,208 @@ impl StateServer {
             }
             self.snapshot_json()
         } else {
-            format!(
-                r#"{{"error":"unknown input label","label":{}}}"#,
-                json_string(label),
-            )
+            json!({ "error": "unknown input label", "label": label }).to_string()
         }
     }
 
-    /// Build the JSON snapshot. Reads each atomic with Relaxed
-    /// ordering — same as the writes in the work loop. Across
-    /// threads we accept a few-millisecond skew; an operator viewing
-    /// `/state` doesn't care about sample-accurate counters.
     pub fn snapshot_json(&self) -> String {
-        let mut buf = String::with_capacity(512);
-        buf.push('{');
-
-        // uptime_seconds (float, two decimals)
-        let uptime = self.started_at.elapsed();
-        push_kv_f64(
-            &mut buf,
-            "uptime_seconds",
-            (uptime.as_millis() as f64) / 1000.0,
-            2,
-        );
-        buf.push(',');
-
-        // input_buffer_frames (all configured inputs use the same ALSA
-        // buffer size)
-        push_kv_u64(
-            &mut buf,
-            "input_buffer_frames",
-            self.input_buffer_frames as u64,
-        );
-        buf.push(',');
-
-        // selected_input: null under NONE, otherwise the selected label.
-        // Invalid values should not happen (only SELECT can set
-        // non-negative indices), but render null if a future version
-        // changes the input list under us.
-        buf.push_str(r#""selection_mode":"#);
-        let selected = self.selected_input_index.load(Ordering::Relaxed);
-        if selected >= 0 {
-            buf.push_str(r#""select""#);
-        } else {
-            buf.push_str(r#""none""#);
-        }
-        buf.push(',');
-
-        buf.push_str(r#""selected_input":"#);
-        if selected >= 0 {
-            if let Some(input) = self.inputs.get(selected as usize) {
-                buf.push_str(&json_string(&input.label));
-            } else {
-                buf.push_str("null");
-            }
-        } else {
-            buf.push_str("null");
-        }
-        buf.push(',');
-
-        self.push_inputs_json(&mut buf);
-        buf.push(',');
-
-        // What the work loop is actually scheduled as, sampled by the loop
-        // itself — the unit asks for SCHED_FIFO, and losing it is silent
-        // otherwise.
-        push_kv_str(&mut buf, "sched_policy", &self.sched_policy);
-        buf.push(',');
-
-        self.push_output_json(&mut buf);
-        buf.push(',');
-
-        self.push_tts_json(&mut buf);
-        buf.push(',');
-
-        // host_clock object (C7) — always present, additive. In combo mode
-        // (JASPER_FANIN_USB_DIRECT + JASPER_FANIN_HOST_CLOCK) fan-in owns the
-        // gadget capture and drives the host-slaved USB clock, so this is the
-        // combo-box analogue of usbsink's state.json host_clock block (solo
-        // mode). Rendered verbatim from the fragment the `fanin-host-clock`
-        // thread publishes each tick; the disabled block (enabled:false) when
-        // the feature is off, so the top-level key is byte-stable either way.
-        buf.push_str(r#""host_clock":"#);
-        {
-            let guard = self
-                .host_clock_fragment
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            buf.push_str(&guard);
-        }
-        buf.push(',');
-
-        // watchdog object
-        buf.push_str(r#""watchdog":{"#);
-        push_kv_u64(&mut buf, "pings_sent", self.heartbeat.pings_sent());
-        buf.push(',');
-        push_kv_u64(&mut buf, "pings_skipped", self.heartbeat.pings_skipped());
-        buf.push(',');
-        push_kv_u64(
-            &mut buf,
-            "last_progress_age_ms",
-            self.heartbeat.last_progress_age_ms(),
-        );
-        buf.push('}');
-
-        buf.push('}');
-        buf
+        self.snapshot().to_string()
     }
 
-    /// Render the complete per-lane STATUS array. Keeping lane-specific optional
-    /// blocks here leaves snapshot_json responsible only for top-level ordering.
-    fn push_inputs_json(&self, buf: &mut String) {
+    fn snapshot(&self) -> Value {
+        let selected = self.selected_input_index.load(Ordering::Relaxed);
         // One clock read for the whole array, so two lanes stamped in the same
         // period cannot age apart by the render cost.
         let now_ms = event_stamp_ms();
-        buf.push_str(r#""inputs":["#);
-        for (i, input) in self.inputs.iter().enumerate() {
-            if i > 0 {
-                buf.push(',');
-            }
-            buf.push('{');
-            push_kv_str(buf, "label", &input.label);
-            buf.push(',');
-            push_kv_str(buf, "pcm", &input.pcm_name);
-            buf.push(',');
-            // source: this lane's TRANSPORT — "direct" on the USB DIRECT lane
-            // (reads hw:UAC2Gadget directly), "lane" on every aloop-reading
-            // lane, "disabled" on a lane with no device at all. Always
-            // present, additive — C7. The token set
-            // is owned by `crate::mixer::LaneSource`, so this serializer cannot
-            // invent a spelling the mixer does not use.
-            push_kv_str(buf, "source", input.source.as_str());
-            buf.push(',');
-            // muted: the lane's MIX-MUTE state (mux latest-source-wins arbitration
-            // on a combo/direct box). SEPARATE from the telemetry fields below —
-            // a `muted:true` lane still reports its true pre-mute `frames_read` /
-            // `rms_dbfs` (silenced at the sum, not the capture), which is what mux
-            // reads to keep a muted-but-streaming host "playing". Always present,
-            // flat + greppable (like `source` / the catch-up counters).
-            push_kv_bool(buf, "muted", input.muted.load(Ordering::Relaxed));
-            buf.push(',');
-            push_kv_u64(
-                buf,
-                "frames_read",
-                input.frames_read.load(Ordering::Relaxed),
-            );
-            buf.push(',');
-            // Per-lane content level (dBFS). Always present, flat + greppable
-            // (like frames_read / the catch-up counters). The mixer overwrites
-            // this every period from the samples the lane contributed; a
-            // digitally-silent / muxed-out / gadget-absent lane reports the -120
-            // floor. mux's combo-liveness gate reads the USB DIRECT lane's value.
-            push_kv_f64(
-                buf,
-                "rms_dbfs",
-                (input.rms_dbfs_x100.load(Ordering::Relaxed) as f64) / 100.0,
-                2,
-            );
-            buf.push(',');
-            push_kv_u64(buf, "xrun_count", input.xrun_count.load(Ordering::Relaxed));
-            buf.push(',');
-            // Recency beside the cumulative count: null until this lane's first
-            // xrun, so a long-lived count and a live one read differently.
-            push_kv_u64_opt(
-                buf,
-                "last_xrun_age_ms",
-                event_age_ms(now_ms, input.last_xrun_ms.load(Ordering::Relaxed)),
-            );
-            buf.push(',');
-            // Catch-up resync counters (mixer's drain_input_excess). Both
-            // stay 0 on a DAC-locked lane; a growing pair is the operator's
-            // "this lane is free-running and we're drop-resyncing it" signal
-            // (today only the USB host-clock lane). Never escalated.
-            push_kv_u64(
-                buf,
-                "catchup_resync_frames",
-                input.catchup_resync_frames.load(Ordering::Relaxed),
-            );
-            buf.push(',');
-            push_kv_u64(
-                buf,
-                "catchup_events",
-                input.catchup_events.load(Ordering::Relaxed),
-            );
-            if let Some(r) = &input.resampler {
-                let locked = r.locked.load(Ordering::Relaxed);
-                let held = r.held_target_frames.load(Ordering::Relaxed);
-                let (mode, effective_mode) =
-                    LatencyMode::observed(r.decay_enabled, r.decay_floor_frames, held, locked);
-                buf.push(',');
-                buf.push_str(r#""resampler":{"#);
-                // Presence of `input.resampler` is the arm state; the wire key
-                // remains explicit for compatibility with existing consumers.
-                push_kv_bool(buf, "armed", true);
-                buf.push(',');
-                push_kv_bool(buf, "locked", locked);
-                buf.push(',');
-                push_kv_u64(buf, "input_frames", r.input_frames.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "output_frames",
-                    r.output_frames.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "silence_frames",
-                    r.silence_frames.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "overrun_frames",
-                    r.overrun_frames.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                // Stored as i64 milli-ppm in a u64 atomic; reinterpret + scale
-                // back to ppm for display.
-                let ratio_ppm = (r.ratio_milli_ppm.load(Ordering::Relaxed) as i64) as f64 / 1000.0;
-                push_kv_f64(buf, "ratio_ppm", ratio_ppm, 2);
-                buf.push(',');
-                push_kv_u64(buf, "clamp_count", r.clamp_count.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "anti_windup_count",
-                    r.anti_windup_count.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                // Live ring fill (current) vs. the configured hold target — the
-                // operator's "the resampler engaged and is tracking" proof: a
-                // fill_frames steady near target_fill_frames = locked & holding.
-                push_kv_u64(buf, "fill_frames", r.fill_frames.load(Ordering::Relaxed));
-                buf.push(',');
-                // The static acquisition ceiling (target + full cushion) — the
-                // snap-back target, unchanged shape for backward compat.
-                push_kv_u64(buf, "target_fill_frames", r.target_fill_frames);
-                buf.push(',');
-                push_kv_u64(buf, "held_target_frames", held);
-                buf.push(',');
-                buf.push_str(r#""decay":{"#);
-                for (key, value) in [("mode", mode), ("effective_mode", effective_mode)] {
-                    buf.push_str(&json_string(key));
-                    buf.push(':');
-                    match value {
-                        Some(mode) => buf.push_str(&json_string(mode.as_str())),
-                        None => buf.push_str("null"),
-                    }
-                    buf.push(',');
-                }
-                push_kv_bool(buf, "enabled", r.decay_enabled);
-                buf.push(',');
-                push_kv_bool(buf, "active", r.decay_active.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_bool(buf, "refilling", r.decay_refilling.load(Ordering::Relaxed));
-                buf.push(',');
-                let demand_ppm = r.decay_demand_milli_ppm.load(Ordering::Relaxed) as f64 / 1000.0;
-                push_kv_f64(buf, "demand_ppm", demand_ppm, 2);
-                buf.push(',');
-                push_kv_u64(buf, "floor_frames", r.decay_floor_frames);
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "learned_floor_frames",
-                    r.learned_floor_frames.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                push_kv_u64(buf, "warm_resumes", r.warm_resumes.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_u64(buf, "backoffs", r.latency_backoffs.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_str(
-                    buf,
-                    "frozen_reason",
-                    crate::lane_resampler::DecayFrozenReason::code_str(
-                        r.decay_frozen_reason.load(Ordering::Relaxed),
-                    ),
-                );
-                buf.push('}');
-                buf.push(',');
-                push_kv_u64(buf, "lock_count", r.lock_count.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_u64(buf, "unlock_count", r.unlock_count.load(Ordering::Relaxed));
-                buf.push('}');
-            }
-            // OPTIONAL USB DIRECT block (C7). Rendered only on the direct lane
-            // (mirrors the optional `resampler` block): device, live presence,
-            // cumulative opens/retries. Absent for every aloop lane, so the
-            // default STATUS shape is unchanged.
-            if let Some(d) = &input.direct {
-                buf.push(',');
-                buf.push_str(r#""direct":{"#);
-                push_kv_str(buf, "device", &d.device);
-                buf.push(',');
-                push_kv_bool(buf, "present", d.present.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_bool(buf, "streaming", d.streaming.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "stream_starts",
-                    d.stream_starts.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                push_kv_u64(buf, "stream_stops", d.stream_stops.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "notify_attempts",
-                    d.notify_attempts.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "notify_failures",
-                    d.notify_failures.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                // Coarse capture-health observability: "capturing" (present +
-                // flowing), "idle" (no host / attached-but-silent / (re)opening),
-                // or "broken" (the flowing→dead zombie signature). This and the
-                // reopen counters below expose fan-in's local recovery; they do not
-                // authorize a USB lifecycle or composition change. See
-                // crate::mixer::direct_health.
-                push_kv_str(buf, "health", crate::mixer::direct_health_str_from_obs(d));
-                buf.push(',');
-                push_kv_u64(buf, "opens", d.opens.load(Ordering::Relaxed));
-                buf.push(',');
-                push_kv_u64(buf, "retries", d.retries.load(Ordering::Relaxed));
-                buf.push(',');
-                // reopen_pending = a device open is QUEUED on the
-                // `fanin-direct-opener` thread (#2533). The open does not run in
-                // the render loop, so this is how one in progress is visible;
-                // stuck-true alongside a climbing `retries` means the open itself
-                // is hanging (this lane goes silent, the speaker does not glitch).
-                push_kv_bool(
-                    buf,
-                    "reopen_pending",
-                    d.reopen_pending.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                // Zombie-handle forced reopens (C): a growing value means the
-                // flowing→dead zero-avail latch caught a gadget rebuild — the handle
-                // had been feeding the lane, then `avail_update` returned exactly 0
-                // for ~2 s (UDC rebind / usbsink stop-start underneath a live stream)
-                // — and this lane self-healed the deaf handle rather than needing a
-                // manual fan-in restart.
-                push_kv_u64(buf, "reopens", d.reopens.load(Ordering::Relaxed));
-                buf.push(',');
-                // Liveness-probe forced reopens: the twin
-                // counter for a rebuild caught by the ~1 s `snd_pcm_status` ioctl
-                // finding the open handle dead (ENODEV / Disconnected) while
-                // `avail_update`'s frozen mmap still returned Ok(0) — the signal that
-                // fast path structurally cannot raise. Kept separate from `reopens`
-                // so an operator can tell WHICH signal caught the rebuild; which
-                // fires first for a given rebuild is timing-dependent, so read the
-                // pair as "which probe caught it," not a clean live-vs-idle split.
-                push_kv_u64(
-                    buf,
-                    "card_gen_reopens",
-                    d.card_gen_reopens.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                // Negotiated gadget geometry (lever 2). 256/768 by default;
-                // JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES overrides the period and
-                // resolve_direct_buffer_frames derives the requested deep buffer.
-                // buffer_frames is the ACTUALLY-negotiated hwp.get_buffer_size()
-                // (the kernel may round the near-request up), read live so STATUS
-                // matches the running PCM rather than the request.
-                push_kv_u64(buf, "period_frames", d.period_frames as u64);
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "buffer_frames",
-                    d.buffer_frames.load(Ordering::Relaxed),
-                );
-                buf.push(',');
-                // drain_avail{} — since-boot drain-ENTRY avail dwell stats
-                // (lever 2). `mean`/`max` in frames; `hist` is a fixed 6-bucket
-                // 64-frame-step histogram (boundaries [0,64,128,192,256,320,+]).
-                // Additive sub-block; absent for every non-direct lane.
-                let s = &d.drain_stats;
-                let count = s.count.load(Ordering::Relaxed);
-                let sum = s.sum.load(Ordering::Relaxed);
-                let mean = if count == 0 {
-                    0.0
-                } else {
-                    (sum as f64) / (count as f64)
-                };
-                buf.push_str(r#""drain_avail":{"#);
-                push_kv_u64(buf, "count", count);
-                buf.push(',');
-                push_kv_f64(buf, "mean", mean, 1);
-                buf.push(',');
-                push_kv_u64(buf, "max", s.max.load(Ordering::Relaxed));
-                buf.push(',');
-                buf.push_str(r#""hist":["#);
-                for (i, bucket) in s.hist.iter().enumerate() {
-                    if i > 0 {
-                        buf.push(',');
-                    }
-                    buf.push_str(&bucket.load(Ordering::Relaxed).to_string());
-                }
-                buf.push(']');
-                buf.push('}');
-                buf.push('}');
-            }
-            buf.push('}');
-        }
-        buf.push(']');
+        let inputs: Vec<Value> = self
+            .inputs
+            .iter()
+            .map(|input| input_json(input, now_ms))
+            .collect();
+        let host_clock = self
+            .host_clock_fragment
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        json!({
+            "uptime_seconds": round_to(self.started_at.elapsed().as_millis() as f64 / 1000.0, 2),
+            "input_buffer_frames": self.input_buffer_frames,
+            "selection_mode": if selected >= 0 { "select" } else { "none" },
+            // Null under NONE.
+            "selected_input": usize::try_from(selected)
+                .ok()
+                .and_then(|index| self.inputs.get(index))
+                .map(|input| &input.label),
+            "inputs": inputs,
+            "sched_policy": self.sched_policy,
+            "output": self.output_json(),
+            "tts": self.tts_json(),
+            "host_clock": host_clock,
+            "watchdog": {
+                "pings_sent": self.heartbeat.pings_sent(),
+                "pings_skipped": self.heartbeat.pings_skipped(),
+                "last_progress_age_ms": self.heartbeat.last_progress_age_ms(),
+            },
+        })
     }
-    /// Render output transport and optional SHM-ring observability.
-    fn push_output_json(&self, buf: &mut String) {
-        buf.push_str(r#""output":{"#);
-        push_kv_u64(buf, "sample_rate", self.sample_rate as u64);
-        buf.push(',');
-        push_kv_u64(buf, "period_frames", self.period_frames as u64);
-        buf.push(',');
-        push_kv_u64(
-            buf,
-            "frames_written",
-            self.output_frames_written.load(Ordering::Relaxed),
-        );
-        buf.push(',');
 
-        // The transport echo. `shm_ring` is the only fan-in → CamillaDSP
-        // transport (ADR-0100); the key stays because the doctor's fan-in check
-        // reads it to prove the daemon is on the topology the box persisted.
-        push_kv_str(buf, "transport", "shm_ring");
-        // Ring A: the SPSC SHM ring counter block. `occupancy` is the
-        // live write_seq-read_seq depth; `published` slots reached a live reader;
-        // `full_waits` is the bounded live-reader back-pressure count. The stuck
-        // vs no-reader drop counts are UN-FOLDED (issue #1524): `stuck_reader_drops`
-        // is a heartbeat-live-but-frozen reader (bounded-wait give-ups + sticky
-        // demotions), `drop_no_reader` a dead/absent reader (normal reload
-        // transient). `stall_active` / `last_stall_ms` surface a live/recent stall
-        // episode. `clockless_paces` is the mixer's own — see
-        // `mixer::ring_output::RingCounters`. `stall_log_dropped` counts a stall or lane event that
-        // never reached `fanin-ring-log` (issue #4787/#4809 R-023): the mixer
-        // thread never blocks or formats to log one, so a lost line shows up
-        // only here.
-        //
-        // There are no `mirror_frames` / `mirror_drops` here: U4/P7-4 removed the
-        // lossy aloop side-tap they counted, and a pair of counters pinned at 0
-        // forever reads as "the mirror is writing nothing" rather than "there is
-        // no mirror". The absent key is the honest signal.
-        //
-        // `channels` is OBSERVED — read back from the geometry the writer
-        // attached against, not echoed from config — so a reader of /state sees
-        // what the ring actually carries rather than what was requested.
+    fn output_json(&self) -> Value {
         let ring = &self.ring;
-        buf.push(',');
-        buf.push_str(r#""ring":{"#);
-        push_kv_bool(
-            buf,
-            "nominal_clock",
-            ring.nominal_clock.load(Ordering::Relaxed),
-        );
-        buf.push(',');
-        push_kv_str(buf, "path", &ring.path);
-        buf.push(',');
-        push_kv_u64(buf, "slots", ring.slots as u64);
-        buf.push(',');
-        push_kv_u64(buf, "channels", ring.channels as u64);
-        buf.push(',');
-        push_kv_u64(buf, "occupancy", ring.occupancy.load(Ordering::Relaxed));
-        buf.push(',');
-        push_kv_u64(buf, "published", ring.published.load(Ordering::Relaxed));
-        buf.push(',');
-        push_kv_u64(buf, "full_waits", ring.full_waits.load(Ordering::Relaxed));
-        buf.push(',');
-        push_kv_u64(
-            buf,
-            "stuck_reader_drops",
-            ring.stuck_reader_drops.load(Ordering::Relaxed),
-        );
-        buf.push(',');
-        push_kv_u64(
-            buf,
-            "drop_no_reader",
-            ring.drop_no_reader.load(Ordering::Relaxed),
-        );
-        buf.push(',');
-        push_kv_bool(
-            buf,
-            "stall_active",
-            ring.stall_active.load(Ordering::Relaxed),
-        );
-        buf.push(',');
-        push_kv_u64(
-            buf,
-            "last_stall_ms",
-            ring.last_stall_ms.load(Ordering::Relaxed),
-        );
-        buf.push(',');
-        push_kv_u64(
-            buf,
-            "clockless_paces",
-            ring.clockless_paces.load(Ordering::Relaxed),
-        );
-        buf.push(',');
-        push_kv_u64(
-            buf,
-            "stall_log_dropped",
-            ring.stall_log_dropped.load(Ordering::Relaxed),
-        );
-        buf.push('}');
-        buf.push('}');
+        json!({
+            "sample_rate": self.sample_rate,
+            "period_frames": self.period_frames,
+            "frames_written": *self.output_frames_written,
+            // The only fan-in → CamillaDSP transport (ADR-0100); the doctor
+            // reads the key.
+            "transport": "shm_ring",
+            "ring": {
+                "nominal_clock": *ring.nominal_clock,
+                "path": ring.path,
+                "slots": ring.slots,
+                "channels": ring.channels,
+                "occupancy": *ring.occupancy,
+                "published": *ring.published,
+                "full_waits": *ring.full_waits,
+                "stuck_reader_drops": *ring.stuck_reader_drops,
+                "drop_no_reader": *ring.drop_no_reader,
+                "stall_active": *ring.stall_active,
+                "last_stall_ms": *ring.last_stall_ms,
+                "clockless_paces": *ring.clockless_paces,
+                "stall_log_dropped": *ring.stall_log_dropped,
+            },
+        })
     }
 
-    fn push_tts_json(&self, buf: &mut String) {
-        buf.push_str(r#""tts":{"#);
-        match &self.tts_metrics {
-            Some(metrics) => {
-                let counters = &metrics.counters;
-                push_kv_bool(buf, "enabled", true);
-                buf.push(',');
-                push_kv_u64(buf, "pending_frames", metrics.pending_frames());
-                buf.push(',');
-                push_kv_u64(buf, "max_pending_frames", metrics.max_pending_frames());
-                buf.push(',');
-                push_kv_u64(buf, "budget_frames", metrics.budget_frames());
-                buf.push(',');
-                push_kv_u64(buf, "protocol_errors", metrics.protocol_errors());
-                buf.push(',');
-                push_kv_u64(buf, "dropped_commands", counters.dropped_commands());
-                buf.push(',');
-                push_kv_u64(buf, "connections_rejected", counters.connections_rejected());
-                buf.push(',');
-                push_kv_u64(buf, "tts_clients", counters.tts_clients());
-                buf.push(',');
-                push_kv_u64(buf, "frame_timeouts", counters.frame_timeouts());
-                buf.push(',');
-                push_kv_u64(buf, "dropped_audio_frames", counters.dropped_audio_frames());
-                buf.push(',');
-                // Recency beside the cumulative drop counters: null until the
-                // first drop.
-                push_kv_u64_opt(buf, "last_drop_age_ms", counters.last_drop_age_ms());
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "stale_commands_dropped",
-                    metrics.stale_commands_dropped(),
-                );
-                buf.push(',');
-                push_kv_u64(buf, "flush_requests", metrics.flush_requests());
-                buf.push(',');
-                push_kv_u64(buf, "flushed_frames", metrics.flushed_frames());
-                buf.push(',');
-                push_kv_u64(buf, "starved_runs", metrics.starved_runs());
-                buf.push(',');
-                push_kv_u64(buf, "starved_frames", metrics.starved_frames());
-                buf.push(',');
-                push_kv_u64(
-                    buf,
-                    "starved_max_run_frames",
-                    metrics.starved_max_run_frames(),
-                );
-                buf.push(',');
-                push_kv_u64(buf, "starved_long_runs", metrics.starved_long_runs());
-                buf.push(',');
-                push_kv_u64(buf, "starved_long_frames", metrics.starved_long_frames());
-                buf.push(',');
-                push_kv_u64(buf, "boundary_gap_runs", metrics.boundary_gap_runs());
-                buf.push(',');
-                push_kv_u64(buf, "boundary_gap_frames", metrics.boundary_gap_frames());
-                buf.push(',');
-                // Mirrors the ring's `stall_log_dropped` for the TTS mixer
-                // thread's own `fanin-ring-log` events (issue #4787).
-                push_kv_u64(buf, "log_dropped", metrics.log_dropped());
-                buf.push(',');
-                push_kv_bool(buf, "program_duck_active", metrics.program_duck_active());
-                buf.push(',');
-                // Render through the shared writer so fan-in and outputd cannot
-                // drift on the assistant_loudness key set (pinned by a contract
-                // test on both daemons against ASSISTANT_LOUDNESS_STATUS_KEYS).
-                buf.push_str(r#""assistant_loudness":"#);
-                jasper_tts_protocol::loudness::render_assistant_loudness(
-                    buf,
-                    &metrics.loudness.read(),
-                );
-            }
-            None => {
-                push_kv_bool(buf, "enabled", false);
-            }
-        }
-        buf.push('}');
+    fn tts_json(&self) -> Value {
+        let Some(metrics) = &self.tts_metrics else {
+            return json!({ "enabled": false });
+        };
+        let counters = &metrics.counters;
+        json!({
+            "enabled": true,
+            "pending_frames": metrics.pending_frames(),
+            "max_pending_frames": metrics.max_pending_frames(),
+            "budget_frames": metrics.budget_frames(),
+            "protocol_errors": metrics.protocol_errors(),
+            "dropped_commands": counters.dropped_commands(),
+            "connections_rejected": counters.connections_rejected(),
+            "tts_clients": counters.tts_clients(),
+            "frame_timeouts": counters.frame_timeouts(),
+            "dropped_audio_frames": counters.dropped_audio_frames(),
+            "last_drop_age_ms": counters.last_drop_age_ms(),
+            "stale_commands_dropped": metrics.stale_commands_dropped(),
+            "flush_requests": metrics.flush_requests(),
+            "flushed_frames": metrics.flushed_frames(),
+            "starved_runs": metrics.starved_runs(),
+            "starved_frames": metrics.starved_frames(),
+            "starved_max_run_frames": metrics.starved_max_run_frames(),
+            "starved_long_runs": metrics.starved_long_runs(),
+            "starved_long_frames": metrics.starved_long_frames(),
+            "boundary_gap_runs": metrics.boundary_gap_runs(),
+            "boundary_gap_frames": metrics.boundary_gap_frames(),
+            "log_dropped": metrics.log_dropped(),
+            "program_duck_active": metrics.program_duck_active(),
+            "assistant_loudness": render_assistant_loudness(&metrics.loudness.read()),
+        })
     }
+}
+
+/// One lane. `resampler` and `direct` are absent, not null, on a lane without one.
+fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
+    let mut lane = json!({
+        "label": input.label,
+        "pcm": input.pcm_name,
+        "source": input.source.as_str(),
+        "muted": *input.muted,
+        "frames_read": *input.frames_read,
+        "rms_dbfs":
+            round_to(f64::from(input.rms_dbfs_x100.load(Ordering::Relaxed)) / 100.0, 2),
+        "xrun_count": *input.xrun_count,
+        "last_xrun_age_ms": event_age_ms(now_ms, input.last_xrun_ms.load(Ordering::Relaxed)),
+        "catchup_resync_frames": *input.catchup_resync_frames,
+        "catchup_events": *input.catchup_events,
+    });
+    if let Some(resampler) = &input.resampler {
+        lane["resampler"] = resampler_json(resampler);
+    }
+    if let Some(direct) = &input.direct {
+        lane["direct"] = direct_json(direct);
+    }
+    lane
+}
+
+fn resampler_json(r: &LaneResamplerObservability) -> Value {
+    let locked = r.locked.load(Ordering::Relaxed);
+    let held = r.held_target_frames.load(Ordering::Relaxed);
+    let (mode, effective_mode) =
+        LatencyMode::observed(r.decay_enabled, r.decay_floor_frames, held, locked);
+    let ratio_milli_ppm = r.ratio_milli_ppm.load(Ordering::Relaxed) as i64;
+    let demand_milli_ppm = r.decay_demand_milli_ppm.load(Ordering::Relaxed);
+    json!({
+        // Always true: a lane without a resampler has no block. Readers key on it.
+        "armed": true,
+        "locked": locked,
+        "input_frames": *r.input_frames,
+        "output_frames": *r.output_frames,
+        "silence_frames": *r.silence_frames,
+        "overrun_frames": *r.overrun_frames,
+        "ratio_ppm": round_to(ratio_milli_ppm as f64 / 1000.0, 2),
+        "clamp_count": *r.clamp_count,
+        "anti_windup_count": *r.anti_windup_count,
+        "fill_frames": *r.fill_frames,
+        "target_fill_frames": r.target_fill_frames,
+        "held_target_frames": held,
+        "decay": {
+            "mode": mode.map(LatencyMode::as_str),
+            "effective_mode": effective_mode.map(LatencyMode::as_str),
+            "enabled": r.decay_enabled,
+            "active": *r.decay_active,
+            "refilling": *r.decay_refilling,
+            "demand_ppm": round_to(demand_milli_ppm as f64 / 1000.0, 2),
+            "floor_frames": r.decay_floor_frames,
+            "learned_floor_frames": *r.learned_floor_frames,
+            "warm_resumes": *r.warm_resumes,
+            "backoffs": *r.latency_backoffs,
+            "frozen_reason":
+                DecayFrozenReason::code_str(r.decay_frozen_reason.load(Ordering::Relaxed)),
+        },
+        "lock_count": *r.lock_count,
+        "unlock_count": *r.unlock_count,
+    })
+}
+
+fn direct_json(d: &DirectObservability) -> Value {
+    let drains = &d.drain_stats;
+    let count = drains.count.load(Ordering::Relaxed);
+    let sum = drains.sum.load(Ordering::Relaxed);
+    let hist: Vec<u64> = drains
+        .hist
+        .iter()
+        .map(|bucket| bucket.load(Ordering::Relaxed))
+        .collect();
+    json!({
+        "device": d.device,
+        "present": *d.present,
+        "streaming": *d.streaming,
+        "stream_starts": *d.stream_starts,
+        "stream_stops": *d.stream_stops,
+        "notify_attempts": *d.notify_attempts,
+        "notify_failures": *d.notify_failures,
+        "health": direct_health_str_from_obs(d),
+        "opens": *d.opens,
+        "retries": *d.retries,
+        "reopen_pending": *d.reopen_pending,
+        "reopens": *d.reopens,
+        "card_gen_reopens": *d.card_gen_reopens,
+        "period_frames": d.period_frames,
+        "buffer_frames": *d.buffer_frames,
+        "drain_avail": {
+            "count": count,
+            "mean": round_to(sum as f64 / count.max(1) as f64, 1),
+            "max": *drains.max,
+            "hist": hist,
+        },
+    })
 }
 
 #[cfg(test)]
@@ -912,7 +505,7 @@ mod tests {
 
     /// Drive one command through the SAME transport production uses, so these
     /// pin the reply a client actually reads off the socket.
-    fn exchange(server: &StateServer, command: &[u8]) -> String {
+    fn exchange(server: &StateServer, command: &[u8]) -> Value {
         use std::io::{Read, Write};
         use std::net::Shutdown;
         use std::os::unix::net::UnixStream;
@@ -926,7 +519,7 @@ mod tests {
 
         let mut response = String::new();
         client.read_to_string(&mut response).unwrap();
-        response
+        serde_json::from_str(&response).unwrap()
     }
 
     fn make_test_server() -> StateServer {
@@ -1130,612 +723,209 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_json_always_carries_host_clock_block() {
+    fn status_carries_the_published_host_clock_fragment() {
         let server = make_test_server();
-        let j = server.snapshot_json();
-        assert!(
-            j.contains(r#""host_clock":{"#),
-            "STATUS must always carry a top-level host_clock block: {j}"
-        );
-        let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
-        let hc = &parsed["host_clock"];
+        let armed = crate::usb_clock::initial_fragment(crate::usb_clock::build_config(true));
+        assert_ne!(server.snapshot()["host_clock"], armed);
+        *server.host_clock_fragment.lock().unwrap() = armed.clone();
+        assert_eq!(server.snapshot()["host_clock"], armed);
+    }
+
+    #[test]
+    fn status_renders_every_lane_value() {
+        let mut inputs = make_test_server().snapshot()["inputs"].take();
+        let age = inputs[1]["last_xrun_age_ms"].take().as_u64();
+        assert!(age >= Some(FIXTURE_XRUN_AGE_MS), "{age:?}");
         assert_eq!(
-            hc["enabled"].as_bool(),
-            Some(false),
-            "disabled fixture ⇒ enabled:false"
-        );
-        assert_eq!(hc["ladder"].as_str(), Some("disabled"));
-        assert!(hc["probe"]["final_response_ratio"].is_null());
-    }
-
-    #[test]
-    fn snapshot_json_embeds_an_enabled_host_clock_fragment_verbatim() {
-        // When the host-clock thread publishes an armed fragment, STATUS embeds
-        // it verbatim (the state-server only READS the shared string). Simulate
-        // by swapping the fragment for an armed-config render.
-        let mut server = make_test_server();
-        server.host_clock_fragment = Arc::new(Mutex::new(crate::usb_clock::initial_fragment(
-            crate::usb_clock::build_config(true),
-        )));
-        let j = server.snapshot_json();
-        let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
-        assert_eq!(
-            parsed["host_clock"]["enabled"].as_bool(),
-            Some(true),
-            "an armed fragment shows through verbatim: {j}"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_per_input_fields() {
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        assert!(j.contains(r#""label":"spotify""#), "missing spotify label");
-        assert!(j.contains(r#""label":"airplay""#), "missing airplay label");
-        assert!(j.contains(r#""frames_read":12345"#));
-        assert!(j.contains(r#""xrun_count":2"#)); // airplay
-        assert!(j.contains(r#""pcm":"hw:Loopback,1,0""#));
-        // Catch-up resync counters surfaced per input. spotify (DAC-locked)
-        // is 0; airplay's fixture stands in for a free-running lane.
-        assert!(
-            j.contains(r#""catchup_resync_frames":0"#),
-            "missing catchup_resync_frames=0 (spotify): {j}"
-        );
-        assert!(
-            j.contains(r#""catchup_resync_frames":1536"#),
-            "missing catchup_resync_frames=1536 (airplay fixture): {j}"
-        );
-        assert!(
-            j.contains(r#""catchup_events":2"#),
-            "missing catchup_events=2 (airplay fixture): {j}"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_per_input_rms_dbfs() {
-        // Every lane carries a flat `rms_dbfs` (the combo silence-gate signal),
-        // rendered from the mixer's rms_dbfs_x100 with two decimals. The silent
-        // aloop fixture reports the -120 floor; the audible fixtures their levels.
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
-        let inputs = parsed["inputs"].as_array().expect("inputs array");
-        assert_eq!(inputs.len(), 3);
-        assert_eq!(
-            inputs[0]["rms_dbfs"].as_f64(),
-            Some(-120.0),
-            "silent lane ⇒ floor"
-        );
-        assert_eq!(inputs[1]["rms_dbfs"].as_f64(), Some(-12.34));
-        // The USB DIRECT lane's audible level is what mux's combo gate reads.
-        assert_eq!(inputs[2]["source"].as_str(), Some("direct"));
-        assert_eq!(inputs[2]["rms_dbfs"].as_f64(), Some(-6.5));
-    }
-
-    #[test]
-    fn snapshot_json_resampler_block_present_only_when_armed() {
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        // The armed lane (airplay fixture) renders a nested resampler object
-        // with its counters; ratio reinterprets the milli-ppm atomic to ppm.
-        assert!(
-            j.contains(r#""resampler":{"#),
-            "armed lane must render a resampler block: {j}"
-        );
-        assert!(j.contains(r#""armed":true"#), "missing armed flag: {j}");
-        assert!(j.contains(r#""locked":true"#), "missing locked flag: {j}");
-        assert!(
-            j.contains(r#""input_frames":48000"#),
-            "missing resampler input_frames: {j}"
-        );
-        assert!(
-            j.contains(r#""ratio_ppm":120.00"#),
-            "milli-ppm atomic must reinterpret to ppm: {j}"
-        );
-        // Live ring fill (current) + the configured hold target — the
-        // engagement-proof gauge an operator reads off /state.fanin.
-        assert!(
-            j.contains(r#""fill_frames":520"#),
-            "missing live resampler fill_frames: {j}"
-        );
-        assert!(
-            j.contains(r#""target_fill_frames":512"#),
-            "missing resampler target_fill_frames: {j}"
-        );
-        // The airplay fixture has decay INACTIVE (held == ceiling 512).
-        assert!(
-            j.contains(r#""held_target_frames":512"#),
-            "missing live held_target_frames on the inactive-decay fixture: {j}"
-        );
-        // The controller rail counters (#3464) ride next to the ratio they
-        // qualify — the airplay fixture pins the nonzero rendering.
-        assert!(
-            j.contains(r#""clamp_count":7"#),
-            "missing resampler clamp_count: {j}"
-        );
-        assert!(
-            j.contains(r#""anti_windup_count":2"#),
-            "missing resampler anti_windup_count: {j}"
-        );
-        // Every armed lane carries a decay block (inert when off). The airplay
-        // fixture is not decaying: active:false, zero demand, empty
-        // frozen_reason.
-        assert!(
-            j.contains(
-                r#""decay":{"mode":"high","effective_mode":"high","enabled":false,"active":false,"refilling":false,"demand_ppm":0.00,"floor_frames":0,"learned_floor_frames":0,"warm_resumes":0,"backoffs":0,"frozen_reason":""}"#
-            ),
-            "missing inactive decay block on the airplay fixture: {j}"
-        );
-        // The direct fixture is ACTIVELY DECAYING: the held target (1024) sits
-        // below its ceiling (2560) heading for the floor (544).
-        assert!(
-            j.contains(r#""target_fill_frames":2560"#),
-            "missing the direct fixture's acquisition ceiling: {j}"
-        );
-        assert!(
-            j.contains(r#""held_target_frames":1024"#),
-            "missing the direct fixture's live (decayed) held target: {j}"
-        );
-        // The ACTIVE decay block carries its live drain demand — the exact
-        // term build_obs subtracts from the host-clock observable (#3466), so
-        // an operator can see the decontamination magnitude on /state.
-        assert!(
-            j.contains(
-                r#""decay":{"mode":null,"effective_mode":"medium","enabled":true,"active":true,"refilling":false,"demand_ppm":125.33,"floor_frames":544,"learned_floor_frames":544,"warm_resumes":0,"backoffs":0,"frozen_reason":""}"#
-            ),
-            "missing active decay block (with live demand) on the direct fixture: {j}"
-        );
-        assert!(
-            j.contains(r#""lock_count":1"#),
-            "missing resampler lock_count: {j}"
-        );
-        // TWO resampler blocks — the airplay fixture and the direct usbsink
-        // lane both carry one; the spotify lane (None) must NOT, keeping the
-        // default STATUS shape unchanged for unarmed lanes.
-        assert_eq!(
-            j.matches(r#""resampler":{"#).count(),
-            2,
-            "only the armed lanes may render a resampler block: {j}"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_output_fields() {
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        assert!(j.contains(r#""sample_rate":48000"#));
-        assert!(j.contains(r#""frames_written":98765"#));
-
-        // The output block names no ALSA playback device and no ALSA output
-        // buffer: the ring is the only transport (ADR-0100), so both keys were
-        // config echoes of env vars nothing applied. A resurrected echo here is
-        // a lane declaration the daemon cannot honour.
-        let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
-        let output = parsed["output"].as_object().expect("output object");
-        assert!(
-            !output.contains_key("pcm"),
-            "output block re-echoes a PCM: {j}"
-        );
-        assert!(
-            !output.contains_key("buffer_frames"),
-            "output block re-echoes an ALSA buffer: {j}"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_pins_every_recency_and_scheduling_field() {
-        let parsed: serde_json::Value =
-            serde_json::from_str(&make_test_server().snapshot_json()).expect("STATUS parses");
-        let lane = |label: &str| {
-            parsed["inputs"]
-                .as_array()
-                .expect("inputs array")
-                .iter()
-                .find(|input| input["label"] == label)
-                .expect("fixture lane")
-                .clone()
-        };
-
-        let never = &serde_json::Value::Null;
-        assert_eq!(
-            lane("spotify").get("last_xrun_age_ms"),
-            Some(never),
-            "a lane that has never xrun'd must render null, not 0: {parsed}"
+            inputs[0],
+            json!({
+                "label": "spotify",
+                "pcm": "hw:Loopback,1,0",
+                "source": "lane",
+                "muted": false,
+                "frames_read": 12345,
+                "rms_dbfs": -120.0,
+                "xrun_count": 0,
+                "last_xrun_age_ms": null,
+                "catchup_resync_frames": 0,
+                "catchup_events": 0,
+            })
         );
         assert_eq!(
-            parsed["tts"].get("last_drop_age_ms"),
-            Some(never),
-            "no TTS drop has happened in this fixture: {parsed}"
+            inputs[1],
+            json!({
+                "label": "airplay",
+                "pcm": "hw:Loopback,1,1",
+                "source": "lane",
+                "muted": false,
+                "frames_read": 0,
+                "rms_dbfs": -12.34,
+                "xrun_count": 2,
+                "last_xrun_age_ms": null,
+                "catchup_resync_frames": 1536,
+                "catchup_events": 2,
+                "resampler": {
+                    "armed": true,
+                    "locked": true,
+                    "input_frames": 48000,
+                    "output_frames": 47988,
+                    "silence_frames": 256,
+                    "overrun_frames": 0,
+                    "ratio_ppm": 120.0,
+                    "clamp_count": 7,
+                    "anti_windup_count": 2,
+                    "fill_frames": 520,
+                    "target_fill_frames": 512,
+                    "held_target_frames": 512,
+                    "decay": {
+                        "mode": "high",
+                        "effective_mode": "high",
+                        "enabled": false,
+                        "active": false,
+                        "refilling": false,
+                        "demand_ppm": 0.0,
+                        "floor_frames": 0,
+                        "learned_floor_frames": 0,
+                        "warm_resumes": 0,
+                        "backoffs": 0,
+                        "frozen_reason": "",
+                    },
+                    "lock_count": 1,
+                    "unlock_count": 0,
+                },
+            })
         );
-        let age = lane("airplay")["last_xrun_age_ms"]
-            .as_u64()
-            .expect("a stamped lane renders its age");
-        assert!(age >= FIXTURE_XRUN_AGE_MS, "{age} < {FIXTURE_XRUN_AGE_MS}");
-        assert_eq!(parsed["sched_policy"], "SCHED_FIFO");
+        let usb = &inputs[2];
+        assert_eq!(usb["source"], "direct");
+        assert_eq!(usb["rms_dbfs"], -6.5);
+        assert_eq!(usb["resampler"]["target_fill_frames"], 2560);
+        assert_eq!(usb["resampler"]["held_target_frames"], 1024);
+        assert_eq!(
+            usb["resampler"]["decay"],
+            json!({
+                "mode": null,
+                "effective_mode": "medium",
+                "enabled": true,
+                "active": true,
+                "refilling": false,
+                "demand_ppm": 125.33,
+                "floor_frames": 544,
+                "learned_floor_frames": 544,
+                "warm_resumes": 0,
+                "backoffs": 0,
+                "frozen_reason": "",
+            })
+        );
+        assert_eq!(
+            usb["direct"],
+            json!({
+                "device": "hw:UAC2Gadget",
+                "present": true,
+                "streaming": true,
+                "stream_starts": 2,
+                "stream_stops": 1,
+                "notify_attempts": 3,
+                "notify_failures": 0,
+                "health": "capturing",
+                "opens": 1,
+                "retries": 0,
+                "reopen_pending": false,
+                "reopens": 0,
+                "card_gen_reopens": 0,
+                "period_frames": 256,
+                "buffer_frames": 768,
+                "drain_avail": {
+                    "count": 2,
+                    "mean": 160.0,
+                    "max": 192,
+                    "hist": [0, 0, 1, 1, 0, 0],
+                },
+            })
+        );
     }
 
     #[test]
-    fn snapshot_json_reports_ring_observability() {
-        // The single transport + the shared ring counter block.
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        assert!(
-            j.contains(r#""transport":"shm_ring""#),
-            "missing transport: {j}"
+    fn status_renders_every_output_value() {
+        let status = make_test_server().snapshot();
+        assert_eq!(status["sched_policy"], "SCHED_FIFO");
+        assert_eq!(
+            status["output"],
+            json!({
+                "sample_rate": 48000,
+                "period_frames": 256,
+                "frames_written": 98765,
+                "transport": "shm_ring",
+                "ring": {
+                    "nominal_clock": false,
+                    "path": "/dev/shm/jts-ring/program.ring",
+                    "slots": 8,
+                    "channels": 2,
+                    "occupancy": 6,
+                    "published": 12345,
+                    "full_waits": 9,
+                    "stuck_reader_drops": 4,
+                    "drop_no_reader": 3,
+                    "stall_active": true,
+                    "last_stall_ms": 1500,
+                    "clockless_paces": 7,
+                    "stall_log_dropped": 2,
+                },
+            })
         );
-        assert!(j.contains(r#""ring":{"#), "missing ring block: {j}");
-        assert!(
-            j.contains(r#""path":"/dev/shm/jts-ring/program.ring""#),
-            "missing ring path: {j}"
-        );
-        assert!(j.contains(r#""slots":8"#), "missing slots: {j}");
-        assert!(j.contains(r#""occupancy":6"#), "missing occupancy: {j}");
-        assert!(j.contains(r#""published":12345"#), "missing published: {j}");
-        assert!(j.contains(r#""full_waits":9"#), "missing full_waits: {j}");
-        // Un-folded drop counters (issue #1524): parse the ring object and assert
-        // the folded `drops` key is GONE while the split stuck-vs-no-reader keys
-        // and the stall fields are present. Parsed rather than substring-checked
-        // so the assertion is SCOPED to `output.ring`: a whole-document check
-        // cannot say which object a `drops` key belongs to, and this test is a
-        // claim about the ring's shape, not the document's.
-        let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
-        let ring = &parsed["output"]["ring"];
-        assert!(
-            ring.is_object(),
-            "shm_ring output.ring must be an object: {j}"
-        );
-        assert!(
-            ring.get("drops").is_none(),
-            "the folded `drops` key must be un-folded away: {ring}"
-        );
-        // U4/P7-4 removed the lossy aloop mirror. Its counters must not come
-        // back as fields pinned at 0 — an absent key says "no mirror", a zero
-        // says "a mirror that wrote nothing", and only one of those is true.
-        for gone in ["mirror_frames", "mirror_drops"] {
-            assert!(
-                ring.get(gone).is_none(),
-                "the ring block must not carry `{gone}` — the aloop mirror is gone: {ring}"
-            );
-        }
-        assert_eq!(ring["stuck_reader_drops"], 4, "stuck_reader_drops: {ring}");
-        assert_eq!(ring["drop_no_reader"], 3, "drop_no_reader: {ring}");
-        assert_eq!(ring["stall_active"], true, "stall_active: {ring}");
-        assert_eq!(ring["last_stall_ms"], 1500, "last_stall_ms: {ring}");
-        assert_eq!(ring["clockless_paces"], 7, "clockless_paces: {ring}");
-        assert_eq!(ring["stall_log_dropped"], 2, "stall_log_dropped: {ring}");
-        // OBSERVED, so /state answers what the ring carries without inferring
-        // it from config.
-        assert_eq!(ring["channels"], 2, "channels: {ring}");
     }
 
+    /// Every command answers over the socket, with STATUS or an error object.
     #[test]
-    fn snapshot_json_tts_fields() {
+    fn select_and_none_answer_with_the_new_selection() {
         let server = make_test_server();
-        let j = server.snapshot_json();
-        assert!(j.contains(r#""tts":{"enabled":true"#));
-        assert!(j.contains(r#""budget_frames":96000"#));
-        assert!(j.contains(r#""protocol_errors":0"#));
-        assert!(j.contains(r#""connections_rejected":0"#));
-        assert!(j.contains(r#""tts_clients":0"#));
-        assert!(j.contains(r#""frame_timeouts":0"#));
-        assert!(j.contains(r#""stale_commands_dropped":0"#));
-        let state: serde_json::Value = serde_json::from_str(&j).unwrap();
-        assert_eq!(state["tts"]["boundary_gap_runs"], 0);
-        assert_eq!(state["tts"]["boundary_gap_frames"], 0);
-        assert!(j.contains(r#""log_dropped":0"#));
-        assert!(j.contains(r#""program_duck_active":false"#));
-        assert!(j.contains(r#""assistant_loudness":{"content_short_lufs":null"#));
-        assert!(j.contains(r#""decision_seen":false"#));
-        assert!(j.contains(r#""final_gain_db":null"#));
-        assert!(j.contains(r#""reference_kind":null"#));
-        assert!(j.contains(r#""volume_context":null"#));
-        assert!(j.contains(r#""volume_context_rejected":0"#));
-        assert!(j.contains(r#""held_content":null"#));
-        assert!(j.contains(r#""held_assistant":null"#));
-    }
-
-    #[test]
-    fn snapshot_json_assistant_loudness_satisfies_shared_key_contract() {
-        // The mirror of outputd's guard: fan-in's assistant_loudness STATUS
-        // object must carry every shared key, so the two daemons' /state shapes
-        // cannot drift under one dashboard consumer.
-        use jasper_tts_protocol::loudness::ASSISTANT_LOUDNESS_STATUS_KEYS;
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        for key in ASSISTANT_LOUDNESS_STATUS_KEYS {
-            assert!(
-                j.contains(&format!("\"{key}\":")),
-                "fan-in assistant_loudness missing key {key}: {j}"
-            );
-        }
-    }
-
-    #[test]
-    fn snapshot_json_reports_selected_input() {
-        let server = make_test_server();
-        assert!(server.snapshot_json().contains(r#""selected_input":null"#));
-        assert!(server
-            .snapshot_json()
-            .contains(r#""selection_mode":"none""#));
-        server.selected_input_index.store(1, Ordering::Relaxed);
-        assert!(server
-            .snapshot_json()
-            .contains(r#""selected_input":"airplay""#));
-        assert!(server
-            .snapshot_json()
-            .contains(r#""selection_mode":"select""#));
-    }
-
-    #[test]
-    fn select_input_json_updates_selection() {
-        let server = make_test_server();
-        let j = server.select_input_json("spotify");
+        let selected = exchange(&server, b"SELECT spotify\n");
+        assert_eq!(selected["selection_mode"], "select");
+        assert_eq!(selected["selected_input"], "spotify");
         assert_eq!(server.selected_input_index.load(Ordering::Relaxed), 0);
-        assert!(j.contains(r#""selected_input":"spotify""#));
-    }
 
-    #[test]
-    fn none_command_updates_selection() {
-        let server = make_test_server();
-        server.selected_input_index.store(1, Ordering::Relaxed);
-
-        let response = exchange(&server, b"NONE\n");
-
-        assert_eq!(server.selected_input_index.load(Ordering::Relaxed), -2,);
-        assert!(response.contains(r#""selection_mode":"none""#));
-        assert!(response.contains(r#""selected_input":null"#));
-    }
-
-    #[test]
-    fn select_input_json_rejects_unknown_label() {
-        let server = make_test_server();
-        let j = server.select_input_json("bluetooth");
+        let none = exchange(&server, b"NONE\n");
+        assert_eq!(none["selection_mode"], "none");
+        assert_eq!(none["selected_input"], Value::Null);
         assert_eq!(server.selected_input_index.load(Ordering::Relaxed), -2);
-        assert!(j.contains(r#""error":"unknown input label""#));
     }
 
-    // ---- MUTE / UNMUTE state machine + STATUS ----------------------------
-
+    /// A muted lane keeps its captured `frames_read` and `rms_dbfs`: mux reads
+    /// them, and a mute that zeroed them would look like the host had stopped.
     #[test]
-    fn mute_input_json_sets_and_clears_lane_flag() {
+    fn mute_flips_only_its_lane_and_leaves_the_telemetry_alone() {
         let server = make_test_server();
-        // The usbsink DIRECT lane is index 2 in the fixture. It starts unmuted.
-        assert!(!server.inputs[2].muted.load(Ordering::Relaxed));
-
-        let j = server.mute_input_json("usbsink", true);
-        assert!(
-            server.inputs[2].muted.load(Ordering::Relaxed),
-            "MUTE must set the target lane's flag",
-        );
-        // The reply is the STATUS snapshot with the lane's muted:true.
-        let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
-        assert_eq!(parsed["inputs"][2]["muted"].as_bool(), Some(true));
-
-        // Only the targeted lane is affected.
-        assert!(!server.inputs[0].muted.load(Ordering::Relaxed));
-        assert!(!server.inputs[1].muted.load(Ordering::Relaxed));
-
-        server.mute_input_json("usbsink", false);
-        assert!(
-            !server.inputs[2].muted.load(Ordering::Relaxed),
-            "UNMUTE must clear the flag",
-        );
+        let before = exchange(&server, b"STATUS\n");
+        // Twice: mux reasserts the mute on every tick.
+        for _ in 0..2 {
+            let muted = exchange(&server, b"MUTE usbsink\n");
+            let lane = &muted["inputs"][2];
+            assert_eq!(lane["muted"], true);
+            assert_eq!(lane["frames_read"], before["inputs"][2]["frames_read"]);
+            assert_eq!(lane["rms_dbfs"], before["inputs"][2]["rms_dbfs"]);
+            for other in [0, 1] {
+                assert_eq!(muted["inputs"][other]["muted"], false);
+            }
+        }
+        let unmuted = exchange(&server, b"UNMUTE usbsink\n");
+        assert_eq!(unmuted["inputs"][2]["muted"], false);
     }
 
     #[test]
-    fn mute_input_json_is_idempotent() {
-        // Re-issuing the same state is a harmless no-op store (mux reasserts the
-        // mute every tick; the transition log fires only on a real flip, so a
-        // steady muted lane never spams the journal). Both calls succeed and the
-        // flag lands where asked.
+    fn a_refused_command_names_what_it_refused_and_changes_nothing() {
         let server = make_test_server();
-        server.mute_input_json("usbsink", true);
-        let j = server.mute_input_json("usbsink", true);
-        assert!(server.inputs[2].muted.load(Ordering::Relaxed));
-        assert!(j.contains(r#""muted":true"#));
-    }
-
-    #[test]
-    fn mute_input_json_rejects_unknown_and_empty_label() {
-        let server = make_test_server();
-        let j = server.mute_input_json("bluetooth", true);
-        assert!(j.contains(r#""error":"unknown input label""#));
-        // No lane's flag changed on an unknown label.
+        for command in ["SELECT", "MUTE", "UNMUTE"] {
+            let reply = exchange(&server, format!("{command} bluetooth\n").as_bytes());
+            assert_eq!(reply["error"], "unknown input label");
+            assert_eq!(reply["label"], "bluetooth");
+        }
+        assert_eq!(server.selected_input_index.load(Ordering::Relaxed), -2);
         assert!(server
             .inputs
             .iter()
-            .all(|i| !i.muted.load(Ordering::Relaxed)));
-        let empty = server.mute_input_json("", true);
-        assert!(empty.contains(r#""error":"missing input label""#));
-    }
+            .all(|input| !input.muted.load(Ordering::Relaxed)));
 
-    #[test]
-    fn mute_command_over_socket_flips_lane() {
-        let server = make_test_server();
-
-        let response = exchange(&server, b"MUTE usbsink\n");
-
-        assert!(server.inputs[2].muted.load(Ordering::Relaxed));
-        assert!(response.contains(r#""label":"usbsink""#));
-        assert!(response.contains(r#""muted":true"#));
-    }
-
-    #[test]
-    fn muted_lane_still_reports_pre_mute_telemetry_in_status() {
-        // The telemetry-stays-pre-mute invariant, asserted at the STATUS boundary
-        // mux actually reads: a muted lane still carries its true captured
-        // frames_read + rms_dbfs (it is silenced at the SUM, never at the
-        // capture/telemetry). If mute zeroed these, mux would mute USB → see it
-        // "stop" → release → flap.
-        let server = make_test_server();
-        server.mute_input_json("usbsink", true);
-        let j = server.snapshot_json();
-        let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
-        let usb = &parsed["inputs"][2];
-        assert_eq!(usb["label"].as_str(), Some("usbsink"));
-        assert_eq!(usb["muted"].as_bool(), Some(true), "muted flag surfaced");
-        // The fixture's captured level (-6.5 dBFS) and liveness counter (96000)
-        // are UNCHANGED by the mute — mux's combo gate still sees an active host.
-        assert_eq!(
-            usb["rms_dbfs"].as_f64(),
-            Some(-6.5),
-            "muted lane must still report its pre-mute level",
-        );
-        assert_eq!(
-            usb["frames_read"].as_u64(),
-            Some(96000),
-            "muted lane must still report its pre-mute frames_read",
-        );
-    }
-
-    #[test]
-    fn snapshot_json_per_input_muted_flag_present_and_defaults_false() {
-        // Every lane carries a flat, greppable `muted` key (like `source`), so the
-        // shape is stable and mux/state_aggregate can read it unconditionally.
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        assert_eq!(
-            j.matches(r#""muted":"#).count(),
-            3,
-            "each of the 3 lanes must render exactly one muted key: {j}",
-        );
-        let parsed: serde_json::Value = serde_json::from_str(&j).expect("STATUS parses");
-        for lane in parsed["inputs"].as_array().unwrap() {
-            assert_eq!(
-                lane["muted"].as_bool(),
-                Some(false),
-                "unmuted fixture ⇒ muted:false on {lane}",
-            );
-        }
-    }
-
-    #[test]
-    fn snapshot_json_is_valid_jsonlike() {
-        // Quick well-formedness check: balanced braces and brackets.
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        let open_braces = j.matches('{').count();
-        let close_braces = j.matches('}').count();
-        assert_eq!(open_braces, close_braces, "unbalanced braces in: {}", j);
-        let open_brackets = j.matches('[').count();
-        let close_brackets = j.matches(']').count();
-        assert_eq!(
-            open_brackets, close_brackets,
-            "unbalanced brackets in: {}",
-            j
-        );
-        assert!(j.starts_with('{'));
-        assert!(j.ends_with('}'));
-    }
-
-    #[test]
-    fn snapshot_json_round_trips_hostile_selected_input_and_lane_strings() {
-        let mut server = make_test_server();
-        let label = "quote\"backslash\\line\nunit\u{0001}delete\u{007f}next-line\u{0085}";
-        server.inputs[1].label = label.to_string();
-        server.inputs[1].pcm_name = "pcm\"\\\u{0008}\u{0085}".to_string();
-        server.selected_input_index.store(1, Ordering::Relaxed);
-
-        let parsed: serde_json::Value = serde_json::from_str(&server.snapshot_json()).unwrap();
-        assert_eq!(parsed["selected_input"].as_str(), Some(label));
-        assert_eq!(parsed["inputs"][1]["label"].as_str(), Some(label));
-        assert_eq!(
-            parsed["inputs"][1]["pcm"].as_str(),
-            Some("pcm\"\\\u{0008}\u{0085}"),
-        );
-    }
-
-    // ---- C7: source + direct{} STATUS shape --------------------------------
-
-    #[test]
-    fn snapshot_json_source_field_on_every_input() {
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        // Every lane carries a source; exactly one is "direct" (the usbsink
-        // fixture), the other two are "lane".
-        assert_eq!(
-            j.matches(r#""source":"lane""#).count(),
-            2,
-            "spotify + airplay must be source:lane: {j}"
-        );
-        assert_eq!(
-            j.matches(r#""source":"direct""#).count(),
-            1,
-            "only the usbsink lane is source:direct: {j}"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_direct_block_present_only_on_the_direct_lane() {
-        let server = make_test_server();
-        let j = server.snapshot_json();
-        assert_eq!(
-            j.matches(r#""direct":{"#).count(),
-            1,
-            "only the direct lane renders a direct block: {j}"
-        );
-        assert!(
-            j.contains(r#""device":"hw:UAC2Gadget""#),
-            "direct block must name the gadget device: {j}"
-        );
-        assert!(j.contains(r#""present":true"#), "direct present flag: {j}");
-        assert!(j.contains(r#""opens":1"#), "direct opens counter: {j}");
-        assert!(j.contains(r#""retries":0"#), "direct retries counter: {j}");
-        // Zombie-handle forced-reopen counter (C) — additive to the direct block.
-        assert!(j.contains(r#""reopens":0"#), "direct reopens counter: {j}");
-        // Card-generation forced-reopen counter — the twin
-        // counter, additive alongside `reopens`.
-        assert!(
-            j.contains(r#""card_gen_reopens":0"#),
-            "direct card_gen_reopens counter: {j}"
-        );
-        // The whole document still parses.
-        let parsed: serde_json::Value = serde_json::from_str(&j).unwrap();
-        let inputs = parsed["inputs"].as_array().unwrap();
-        let direct = inputs.iter().find(|i| i["label"] == "usbsink").unwrap();
-        assert_eq!(direct["source"].as_str(), Some("direct"));
-        assert_eq!(direct["direct"]["present"].as_bool(), Some(true));
-        assert_eq!(direct["direct"]["streaming"].as_bool(), Some(true));
-        assert_eq!(direct["direct"]["stream_starts"].as_u64(), Some(2));
-        assert_eq!(direct["direct"]["stream_stops"].as_u64(), Some(1));
-        assert_eq!(direct["direct"]["notify_attempts"].as_u64(), Some(3));
-        assert_eq!(direct["direct"]["notify_failures"].as_u64(), Some(0));
-        // health: present + frames_flowed + zero streak = actively capturing (the
-        // combo runtime-fallback watcher's healthy reading). See mixer::direct_health.
-        assert_eq!(direct["direct"]["health"].as_str(), Some("capturing"));
-        assert_eq!(direct["direct"]["reopens"].as_u64(), Some(0));
-        assert_eq!(direct["direct"]["card_gen_reopens"].as_u64(), Some(0));
-        // ADDITIVE (lever 2): negotiated geometry + drain-entry dwell stats.
-        assert_eq!(direct["direct"]["period_frames"].as_u64(), Some(256));
-        assert_eq!(direct["direct"]["buffer_frames"].as_u64(), Some(768));
-        let da = &direct["direct"]["drain_avail"];
-        assert_eq!(da["count"].as_u64(), Some(2));
-        assert_eq!(da["max"].as_u64(), Some(192));
-        // mean = 320/2 = 160.0 (serialized with one decimal).
-        assert_eq!(da["mean"].as_f64(), Some(160.0));
-        let hist = da["hist"].as_array().unwrap();
-        assert_eq!(hist.len(), 6, "fixed 6-bucket histogram: {j}");
-        assert_eq!(hist[2].as_u64(), Some(1)); // [128,192) — the 128 sample
-        assert_eq!(hist[3].as_u64(), Some(1)); // [192,256) — the 192 sample
-        assert_eq!(hist[0].as_u64(), Some(0));
-        // A non-direct lane has no direct block.
-        let spotify = inputs.iter().find(|i| i["label"] == "spotify").unwrap();
-        assert!(spotify.get("direct").is_none());
-        assert_eq!(spotify["source"].as_str(), Some("lane"));
-    }
-
-    #[test]
-    fn retired_tap_verbs_are_refused_as_unknown_and_status_has_no_tap() {
-        // An older client may still send the deleted tap verbs during an
-        // install window; they must get the ordinary unknown-command error.
-        let server = make_test_server();
-        for verb in [&b"TAP_DISARM\n"[..], &b"TAP_ARM {}\n"[..]] {
-            let reply: serde_json::Value =
-                serde_json::from_str(&exchange(&server, verb)).expect("JSON reply");
-            assert_eq!(reply["error"].as_str(), Some("unknown command"));
-        }
-        let status: serde_json::Value =
-            serde_json::from_str(&server.snapshot_json()).expect("STATUS parses");
-        assert!(status.get("tap").is_none());
+        let reply = exchange(&server, b"TAP_DISARM\n");
+        assert_eq!(reply["error"], "unknown command");
+        assert_eq!(reply["received"], "TAP_DISARM");
     }
 }

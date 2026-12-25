@@ -7,8 +7,10 @@ mod usb_connection;
 use usb_connection::UsbConnection;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use serde_json::Value;
 
 use servo::{
     ppm_to_ctl_value, Action, AlsaPitchCtl, ControlStatus, HostClock, HostClockConfig, Ladder, Obs,
@@ -366,8 +368,8 @@ where
 /// The dedicated `fanin-host-clock` thread body (C5). Owns the [`HostClock`]
 /// ladder and the pitch-ctl actuator — single-writer by construction, neither
 /// ever leaves this thread. Loops on a 100 ms sleep gated to `TICK_INTERVAL_MS`
-/// (1 Hz servo cadence), renders the status fragment once per tick into the
-/// shared string for STATUS, and neutralizes the pitch on exit.
+/// (1 Hz servo cadence), publishes the status fragment once per tick for
+/// STATUS, and neutralizes the pitch on exit.
 ///
 /// Neutrality invariants (C6):
 /// - **startup**: one unconditional `startup_neutralize()` — but ONLY when the
@@ -387,7 +389,7 @@ pub fn run_host_clock_thread(
     config: HostClockConfig,
     signals: HostClockSignals,
     ctl_card: String,
-    fragment: Arc<std::sync::Mutex<String>>,
+    fragment: Arc<Mutex<Value>>,
     shutdown: Arc<AtomicBool>,
 ) {
     // Construct the ctl actuator INSIDE the thread: `AlsaPitchCtl` holds a
@@ -483,11 +485,11 @@ pub fn run_host_clock_thread(
 
 /// Render the disabled-config fragment for the initial STATUS (before the thread
 /// first ticks), so `/state` carries a definite `host_clock` block from boot.
-pub fn initial_fragment(config: HostClockConfig) -> String {
+pub fn initial_fragment(config: HostClockConfig) -> Value {
     HostClock::new(config).status_fragment()
 }
 
-fn publish_fragment(fragment: &std::sync::Mutex<String>, rendered: String) {
+fn publish_fragment(fragment: &Mutex<Value>, rendered: Value) {
     let mut guard = fragment
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

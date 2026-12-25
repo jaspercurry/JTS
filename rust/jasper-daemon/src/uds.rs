@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::json::{push_kv_str, push_kv_u64};
+use serde_json::json;
 
 /// Maximum `poll(2)` wait for the accept loop. Socket readiness wakes it
 /// immediately; the timeout only bounds how long shutdown waits. Do not
@@ -41,28 +41,22 @@ enum CommandReadError {
 
 impl CommandReadError {
     fn response_json(self, max_command_bytes: usize) -> String {
-        let mut buf = String::from("{");
         match self {
-            Self::TooLong => {
-                push_kv_str(&mut buf, "error", "command too long");
-                buf.push(',');
-                push_kv_str(&mut buf, "code", "command_too_long");
-                buf.push(',');
-                push_kv_u64(&mut buf, "max_bytes", max_command_bytes as u64);
-            }
-            Self::DeadlineExceeded => {
-                push_kv_str(&mut buf, "error", "command read deadline exceeded");
-                buf.push(',');
-                push_kv_str(&mut buf, "code", "command_read_deadline_exceeded");
-            }
-            Self::InvalidUtf8 => {
-                push_kv_str(&mut buf, "error", "command must be UTF-8");
-                buf.push(',');
-                push_kv_str(&mut buf, "code", "command_not_utf8");
-            }
+            Self::TooLong => json!({
+                "error": "command too long",
+                "code": "command_too_long",
+                "max_bytes": max_command_bytes,
+            }),
+            Self::DeadlineExceeded => json!({
+                "error": "command read deadline exceeded",
+                "code": "command_read_deadline_exceeded",
+            }),
+            Self::InvalidUtf8 => json!({
+                "error": "command must be UTF-8",
+                "code": "command_not_utf8",
+            }),
         }
-        buf.push('}');
-        buf
+        .to_string()
     }
 }
 

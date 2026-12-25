@@ -2,15 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! JSON primitives for the daemons' hand-built observability objects: the
-//! fixed outer shapes stay allocation-conscious, while string quoting — the
-//! one correctness-sensitive boundary — goes through `serde_json`.
+//! What the daemons' STATUS renderers share.
 
-/// Serialize one string as a complete quoted JSON value.
-///
-/// The surrounding quotes are part of the return value. Keeping that contract
-/// here prevents hand-built callers from escaping contents correctly but then
-/// forgetting the quotes that make those contents a JSON string.
+/// `value` as a complete JSON string, its surrounding quotes included.
 pub fn json_string(value: &str) -> String {
     // PANIC-AUDITED: serializing a &str into an in-memory Vec has no failing branch
     serde_json::to_string(value).expect("serializing a string to JSON cannot fail")
@@ -30,97 +24,11 @@ pub fn event_age_ms(now_ms: u64, event_ms: u64) -> Option<u64> {
     }
 }
 
-pub fn push_key(buf: &mut String, key: &str) {
-    buf.push('"');
-    buf.push_str(key);
-    buf.push_str(r#"":"#);
-}
-
-pub fn push_kv_str(buf: &mut String, key: &str, value: &str) {
-    push_key(buf, key);
-    buf.push_str(&json_string(value));
-}
-
-pub fn push_kv_str_opt(buf: &mut String, key: &str, value: Option<&str>) {
-    push_key(buf, key);
-    match value {
-        Some(value) => buf.push_str(&json_string(value)),
-        None => buf.push_str("null"),
-    }
-}
-
-pub fn push_kv_u64(buf: &mut String, key: &str, value: u64) {
-    push_key(buf, key);
-    buf.push_str(&value.to_string());
-}
-
-pub fn push_kv_u64_opt(buf: &mut String, key: &str, value: Option<u64>) {
-    push_key(buf, key);
-    match value {
-        Some(value) => buf.push_str(&value.to_string()),
-        None => buf.push_str("null"),
-    }
-}
-
-pub fn push_kv_i64(buf: &mut String, key: &str, value: i64) {
-    push_key(buf, key);
-    buf.push_str(&value.to_string());
-}
-
-pub fn push_kv_i64_opt(buf: &mut String, key: &str, value: Option<i64>) {
-    push_key(buf, key);
-    match value {
-        Some(value) => buf.push_str(&value.to_string()),
-        None => buf.push_str("null"),
-    }
-}
-
-pub fn push_kv_bool(buf: &mut String, key: &str, value: bool) {
-    push_key(buf, key);
-    buf.push_str(if value { "true" } else { "false" });
-}
-
-/// Render one float, substituting `null` for a non-finite value.
-///
-/// Serialization-boundary guarantee for every number these writers emit:
-/// **a finite JSON number, or `null` — never a non-finite token.**
-///
-/// Rust formats `NaN`/`inf`/`-inf` verbatim and none of those is JSON: `inf`
-/// makes a strict reader reject the whole STATUS document, and `NaN` is worse
-/// — Python's `json` accepts it as a non-standard extension, so it arrives as
-/// a float that passes `isinstance(v, float)` while every `abs(a - b) > tol`
-/// comparison against it is False, i.e. a silently-passing contract check.
-///
-/// `null` rather than omission because the key sets here are pinned wire
-/// contracts asserted present by the daemons' state tests. The substitution is
-/// silent by design: these are polled renders, so a value nobody checks costs a
-/// null in one reply, not a journal line per poll. The one doctor-guarded field
-/// (`final_gain_db`) is WARNed on downstream by
-/// `jasper/cli/doctor/audio_runtime_fanin.py`.
-///
-/// Filtering happens at this shared writer rather than at each producer because
-/// outputd copies engine floats straight into its snapshot structs, while
-/// fan-in's producers already clamp or pack to a sentinel; one writer makes the
-/// guarantee hold for both from a single place.
-fn push_f64_finite_or_null(buf: &mut String, value: f64, decimals: usize) {
-    if value.is_finite() {
-        buf.push_str(&format!("{:.*}", decimals, value));
-    } else {
-        buf.push_str("null");
-    }
-}
-
-pub fn push_kv_f64(buf: &mut String, key: &str, value: f64, decimals: usize) {
-    push_key(buf, key);
-    push_f64_finite_or_null(buf, value, decimals);
-}
-
-pub fn push_kv_f64_opt(buf: &mut String, key: &str, value: Option<f64>, decimals: usize) {
-    push_key(buf, key);
-    match value {
-        Some(value) => push_f64_finite_or_null(buf, value, decimals),
-        None => buf.push_str("null"),
-    }
+/// `value` rounded to `decimals` places. A non-finite value stays non-finite,
+/// which `json!` writes as `null`: a bare `NaN` or `inf` token makes a strict
+/// reader refuse the whole STATUS document.
+pub fn round_to(value: f64, decimals: usize) -> f64 {
+    format!("{value:.decimals$}").parse().unwrap_or(f64::NAN)
 }
 
 #[derive(Default)]
@@ -235,53 +143,13 @@ mod tests {
     }
 
     #[test]
-    fn scalar_members_render_with_their_key_and_null_for_absent_values() {
-        let mut buf = String::new();
-        push_kv_str(&mut buf, "label", "a\"b");
-        buf.push(',');
-        push_kv_str_opt(&mut buf, "pcm", None);
-        buf.push(',');
-        push_kv_u64(&mut buf, "frames", 7);
-        buf.push(',');
-        push_kv_u64_opt(&mut buf, "delay", None);
-        buf.push(',');
-        push_kv_i64(&mut buf, "offset", -3);
-        buf.push(',');
-        push_kv_i64_opt(&mut buf, "skew", Some(-3));
-        buf.push(',');
-        push_kv_bool(&mut buf, "locked", true);
-        buf.push(',');
-        push_kv_f64(&mut buf, "gain_db", -1.5, 2);
-        buf.push(',');
-        push_kv_f64_opt(&mut buf, "trim_db", None, 2);
-
-        assert_eq!(
-            buf,
-            concat!(
-                r#""label":"a\"b","pcm":null,"frames":7,"delay":null,"#,
-                r#""offset":-3,"skew":-3,"locked":true,"gain_db":-1.50,"#,
-                r#""trim_db":null"#,
-            )
-        );
-    }
-
-    #[test]
-    fn non_finite_floats_render_as_null_and_finite_ones_keep_their_decimals() {
+    fn rounded_floats_keep_their_decimals_and_non_finite_ones_become_null() {
+        assert_eq!(round_to(-1.2345, 2), -1.23);
+        assert_eq!(round_to(1e300, 1), 1e300);
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let mut buf = String::new();
-            push_kv_f64(&mut buf, "gain_db", value, 2);
-            assert_eq!(buf, r#""gain_db":null"#, "value={value}");
-
-            let mut buf = String::new();
-            push_kv_f64_opt(&mut buf, "gain_db", Some(value), 2);
-            assert_eq!(buf, r#""gain_db":null"#, "value={value}");
+            let rendered = serde_json::json!([round_to(value, 2), Some(round_to(value, 2))]);
+            assert_eq!(rendered, serde_json::json!([null, null]), "value={value}");
         }
-
-        let mut buf = String::new();
-        push_kv_f64(&mut buf, "gain_db", -1.5, 2);
-        buf.push(',');
-        push_kv_f64_opt(&mut buf, "trim_db", Some(0.0), 3);
-        assert_eq!(buf, r#""gain_db":-1.50,"trim_db":0.000"#);
     }
 
     #[test]
