@@ -340,7 +340,7 @@ def test_a_core_unit_that_is_down_on_purpose_stays_down(box: Box, hold: str):
         (box.root / hold).write_text("reason=x\n")
     elif hold == "no_dac":
         (box.root / "outputd.env").write_text(
-            "JASPER_OUTPUTD_BACKEND=fake\nJASPER_OUTPUTD_SINK=single_alsa\n")
+            "JASPER_OUTPUTD_BACKEND=fake\n")
 
     box.run("--sweep")
 
