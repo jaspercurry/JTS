@@ -18,16 +18,15 @@
 //!
 //! # What this crate is NOT
 //!
-//! No I/O, no ALSA, no threads, no allocation on the hot path beyond the output
-//! `Vec` the caller asked for. It is fed interleaved samples and a ratio and
+//! No I/O, no ALSA, no threads, no allocation on the hot path. It is fed interleaved samples and a ratio and
 //! returns interleaved samples; *where* they come from and *how* the ratio is
 //! decided (a queue depth, an `snd_pcm_delay` reading) are the caller's
 //! concern, so it compiles and unit-tests on any host.
 //!
 //! # Sample width
 //!
-//! [`AudioRing`] stores i32 spine-scale samples. [`SincTable::interpolate`]
-//! returns the raw `f64` accumulator; callers round once with [`clamp_i32`].
+//! [`AudioRing`] stores i32 spine-scale samples. [`SincTable::interpolate_frame`]
+//! accumulates in `f64` and rounds once with [`clamp_i32`].
 //!
 //! # The capture-follower ratio convention
 //!
@@ -40,7 +39,7 @@
 //! the single inversion at the DLL's error input.
 //!
 //! ```
-//! use jasper_resampler::{AudioRing, SincTable, clamp_i32};
+//! use jasper_resampler::{AudioRing, SincTable};
 //!
 //! // A stereo ramp interpolated at unity, well past the kernel's warm-up
 //! // radius, is a faithful copy to within 1 LSB.
@@ -48,8 +47,8 @@
 //! let mut ring = AudioRing::new(4096, 2).unwrap();
 //! let input: Vec<i32> = (0..2048).flat_map(|n| [n, -n]).collect();
 //! ring.push_interleaved(&input);
-//! let sample = clamp_i32(table.interpolate(&ring, 100.0, 0));
-//! assert!((sample - 100).abs() <= 1);
+//! let [left, right] = table.interpolate_frame(&ring, 100.0);
+//! assert!((left - 100).abs() <= 1 && (right + 100).abs() <= 1);
 //! ```
 
 #![forbid(unsafe_code)]
@@ -61,10 +60,11 @@ use dll::{Dll, DllConfig};
 /// Half-width of the interpolation kernel, in input frames. The kernel spans
 /// `[-RADIUS_FRAMES, +RADIUS_FRAMES]` around the fractional read position.
 pub const RADIUS_FRAMES: i64 = 16;
-/// Number of FIR taps per phase (`2 * RADIUS_FRAMES + 1`).
-pub const TAPS: usize = (RADIUS_FRAMES as usize) * 2 + 1;
-/// Number of precomputed sub-sample phases (interpolation resolution).
-pub const PHASES: usize = 2048;
+/// Number of FIR taps per row (`2 * RADIUS_FRAMES + 1`).
+const TAPS: usize = (RADIUS_FRAMES as usize) * 2 + 1;
+/// Steps the table divides one input frame into. The kernel between two steps is
+/// a linear blend of their rows.
+const PHASES: usize = 256;
 
 /// Minimum buffered frames to safely render one period at the worst-case
 /// (max-ppm) ratio with kernel headroom, given a lane's period size and
@@ -82,12 +82,6 @@ pub fn minimum_safe_fill_frames(period_frames: u32, max_adjust_ppm: f64) -> usiz
 /// Sinc cutoff as a fraction of Nyquist — slightly below 1.0 to tame the
 /// passband edge of the windowed kernel.
 const CUTOFF: f64 = 0.97;
-
-// ---------------------------------------------------------------------------
-// Kernel math. Do not "clean up" the f64 ops, the Blackman-Harris
-// coefficients, the normalization, or the rounding: any change is a silent
-// output-drift risk with no regression test to catch it.
-// ---------------------------------------------------------------------------
 
 fn sinc(x: f64) -> f64 {
     if x.abs() < 1.0e-8 {
@@ -107,17 +101,21 @@ fn blackman_harris(x: f64) -> f64 {
     A0 - A1 * phase.cos() + A2 * (2.0 * phase).cos() - A3 * (3.0 * phase).cos()
 }
 
+/// `PHASES + 1` rows: the last is the whole-frame offset, so every position has a
+/// row on each side of it. The window follows the tap's distance from the read
+/// position, not the tap index, so it moves with the kernel it shapes.
 fn build_sinc_table() -> Vec<[f64; TAPS]> {
-    let mut table = Vec::with_capacity(PHASES);
-    for phase in 0..PHASES {
+    let mut table = Vec::with_capacity(PHASES + 1);
+    for phase in 0..=PHASES {
         let frac = phase as f64 / PHASES as f64;
         let mut coeffs = [0.0f64; TAPS];
         let mut norm = 0.0f64;
         for (tap, coeff) in coeffs.iter_mut().enumerate() {
-            let offset = tap as i64 - RADIUS_FRAMES;
-            let distance = frac - offset as f64;
-            *coeff =
-                sinc(distance * CUTOFF) * CUTOFF * blackman_harris(tap as f64 / (TAPS - 1) as f64);
+            let distance = frac - (tap as i64 - RADIUS_FRAMES) as f64;
+            if distance <= RADIUS_FRAMES as f64 {
+                let window = blackman_harris(0.5 + distance / (2 * RADIUS_FRAMES) as f64);
+                *coeff = sinc(distance * CUTOFF) * CUTOFF * window;
+            }
             norm += *coeff;
         }
         if norm.abs() > 1.0e-9 {
@@ -173,9 +171,8 @@ pub fn rms_dbfs_i32(samples: &[i32]) -> f64 {
 
 /// A precomputed windowed-sinc interpolation table.
 ///
-/// Built ONCE (it is `PHASES * TAPS` `f64` ≈ 540 KB) and shared across every
-/// resample call — `jasper-fanin`'s lane resampler holds one and passes it to
-/// [`SincTable::interpolate`]. Never rebuild it per block.
+/// Built ONCE (66 KB) and held by `jasper-fanin`'s lane resampler. Never rebuild
+/// it per block.
 #[derive(Debug, Clone)]
 pub struct SincTable {
     phases: Vec<[f64; TAPS]>,
@@ -189,27 +186,41 @@ impl SincTable {
         }
     }
 
-    /// Interpolate one channel of `ring` at fractional frame position `pos`,
-    /// returning the RAW `f64` accumulator at the ring's own (i32 spine) scale.
+    /// Interpolate one frame of `ring` at fractional frame position `pos`: one
+    /// sample per channel, rounded with [`clamp_i32`]. `CHANNELS` must be the
+    /// ring's channel count; it is a constant so that all channels share one pass
+    /// over the taps.
     ///
     /// `pos` is an absolute frame index in the ring's monotonic frame space
     /// (the same space [`AudioRing::write_frame`] / [`AudioRing::read_frame`]
-    /// report). Out-of-window taps read as zero (the ring returns 0 outside
-    /// `[read_frame, write_frame)`), so the edges of a fresh stream ramp in.
-    ///
-    /// The caller rounds once with [`clamp_i32`].
-    pub fn interpolate(&self, ring: &AudioRing, pos: f64, channel: usize) -> f64 {
-        let center = pos.floor() as i64;
-        let frac = pos - center as f64;
-        let phase = ((frac * PHASES as f64).floor() as usize).min(PHASES - 1);
-        let coeffs = &self.phases[phase];
-        let mut acc = 0.0f64;
-        for (tap, coeff) in coeffs.iter().enumerate().take(TAPS) {
-            let offset = tap as i64 - RADIUS_FRAMES;
-            let frame = center + offset;
-            acc += ring.sample(frame, channel) as f64 * coeff;
+    /// report). Taps outside `[read_frame, write_frame)` read as zero, so the
+    /// edges of a fresh stream ramp in.
+    pub fn interpolate_frame<const CHANNELS: usize>(
+        &self,
+        ring: &AudioRing,
+        pos: f64,
+    ) -> [i32; CHANNELS] {
+        // PANIC-AUDITED: the one caller refuses any other channel count at construction
+        debug_assert_eq!(ring.channels, CHANNELS);
+        let center = pos.floor();
+        let row = (pos - center) * PHASES as f64;
+        let near = (row as usize).min(PHASES - 1);
+        let blend = row - near as f64;
+        let (skipped, head, tail) = ring.span(center as i64 - RADIUS_FRAMES, TAPS);
+        let mut taps = self.phases[near]
+            .iter()
+            .zip(&self.phases[near + 1])
+            .skip(skipped);
+        let mut acc = [0.0f64; CHANNELS];
+        for samples in [head, tail] {
+            for (frame, (near, far)) in samples.chunks_exact(CHANNELS).zip(&mut taps) {
+                let coeff = near + blend * (far - near);
+                for (acc, sample) in acc.iter_mut().zip(frame) {
+                    *acc += f64::from(*sample) * coeff;
+                }
+            }
         }
-        acc
+        acc.map(clamp_i32)
     }
 }
 
@@ -223,11 +234,10 @@ impl Default for SincTable {
 /// monotonic frame counter.
 ///
 /// Writes advance `write_frame`, drop oldest-first on overflow (advancing
-/// `read_frame`), and
-/// [`AudioRing::sample`] reads any frame in `[read_frame, write_frame)` (0
-/// outside that window). The monotonic counters let a fractional read cursor
-/// live in the *same* coordinate space as the writes, which is what makes the
-/// streaming resampler phase-continuous across blocks.
+/// `read_frame`); the frames in `[read_frame, write_frame)` are live. The
+/// monotonic counters let a fractional read cursor live in the *same* coordinate
+/// space as the writes, which is what makes the streaming resampler
+/// phase-continuous across blocks.
 #[derive(Debug, Clone)]
 pub struct AudioRing {
     data: Vec<i32>,
@@ -311,20 +321,23 @@ impl AudioRing {
         }
     }
 
-    /// Read one channel of one frame, at spine scale. Returns 0 for any frame
-    /// outside the live window `[read_frame, write_frame)` (including negative
-    /// indices), so a kernel reaching past the buffered edges reads silence
-    /// there.
-    pub fn sample(&self, frame: i64, channel: usize) -> i32 {
-        if frame < 0 {
-            return 0;
-        }
-        let frame = frame as u64;
-        if frame < self.read_frame || frame >= self.write_frame {
-            return 0;
-        }
-        let idx = (frame as usize % self.capacity_frames) * self.channels + channel;
-        self.data[idx]
+    /// The live part of the `frames` frames from `first` on: the number of frames
+    /// before it that are outside the live window `[read_frame, write_frame)`, then
+    /// its interleaved samples as one slice, or two when it crosses the end of the
+    /// buffer.
+    fn span(&self, first: i64, frames: usize) -> (usize, &[i32], &[i32]) {
+        let end = first.saturating_add(frames as i64).max(0) as u64;
+        let end = end.clamp(self.read_frame, self.write_frame);
+        let start = (first.max(0) as u64).clamp(self.read_frame, end);
+        let skipped = (start as i64).saturating_sub(first).max(0) as usize;
+        let at = start as usize % self.capacity_frames;
+        let live = (end - start) as usize;
+        let head = live.min(self.capacity_frames - at);
+        (
+            skipped,
+            &self.data[at * self.channels..(at + head) * self.channels],
+            &self.data[..(live - head) * self.channels],
+        )
     }
 }
 
@@ -467,9 +480,7 @@ mod tests {
     #[test]
     fn sinc_table_has_expected_shape() {
         let table = SincTable::new();
-        assert_eq!(table.phases.len(), PHASES);
-        assert_eq!(TAPS, 33);
-        assert_eq!(RADIUS_FRAMES, 16);
+        assert_eq!(RADIUS_FRAMES, 16, "the lane's latency floor counts on it");
         // Phase 0 (zero fractional offset) is a unit impulse at the center tap
         // after normalization: the center coefficient dominates and the row
         // sums to ~1.
@@ -493,6 +504,109 @@ mod tests {
             center > neighbour * 10.0,
             "phase 0 center tap must dwarf its neighbour: {center} vs {neighbour}"
         );
+    }
+
+    /// One channel of one frame, 0 outside the live window.
+    fn sample(ring: &AudioRing, frame: i64, channel: usize) -> i32 {
+        let (_, live, _) = ring.span(frame, 1);
+        live.get(channel).copied().unwrap_or(0)
+    }
+
+    fn tone(frequency: f64, frames: usize) -> Vec<i32> {
+        (0..frames)
+            .flat_map(|n| {
+                let phase = 2.0 * std::f64::consts::PI * frequency * n as f64 / f64::from(RATE);
+                let sample = clamp_i32(0.5 * i32::MAX as f64 * phase.sin());
+                [sample, -sample]
+            })
+            .collect()
+    }
+
+    /// The error of `signal` against its best-fit sine at `omega` rad/sample, in
+    /// dB relative to that sine.
+    fn thd_n_db(signal: &[f64], omega: f64) -> f64 {
+        let basis = |n: usize| (omega * n as f64).sin_cos();
+        let (mut ss, mut sc, mut cc, mut ys, mut yc) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for (n, y) in signal.iter().enumerate() {
+            let (s, c) = basis(n);
+            ss += s * s;
+            sc += s * c;
+            cc += c * c;
+            ys += y * s;
+            yc += y * c;
+        }
+        let det = ss * cc - sc * sc;
+        let (a, b) = ((ys * cc - yc * sc) / det, (yc * ss - ys * sc) / det);
+        let error: f64 = signal
+            .iter()
+            .enumerate()
+            .map(|(n, y)| {
+                let (s, c) = basis(n);
+                (y - a * s - b * c).powi(2)
+            })
+            .sum();
+        let mean_square = error / signal.len() as f64;
+        10.0 * (mean_square / ((a * a + b * b) / 2.0)).log10()
+    }
+
+    #[test]
+    fn a_resampled_10_khz_tone_keeps_its_error_below_minus_110_db() {
+        const FRAMES: usize = 48_000;
+        let table = SincTable::new();
+        let mut ring = AudioRing::new(FRAMES + 200, 2).unwrap();
+        ring.push_interleaved(&tone(10_000.0, FRAMES + 200));
+        let ratio = 1.0 + 37.0e-6;
+        let left: Vec<f64> = (0..FRAMES)
+            .map(|n| {
+                let [left, _] = table.interpolate_frame(&ring, 100.0 + n as f64 * ratio);
+                f64::from(left)
+            })
+            .collect();
+        let omega = 2.0 * std::f64::consts::PI * 10_000.0 * ratio / f64::from(RATE);
+        let error = thd_n_db(&left, omega);
+        assert!(error < -110.0, "THD+N {error:.1} dB");
+    }
+
+    /// At unity and whole-frame positions both channels come through in place.
+    #[test]
+    fn a_unity_ratio_hands_the_frames_through() {
+        let table = SincTable::new();
+        let mut ring = AudioRing::new(256, 2).unwrap();
+        let ramp: Vec<i32> = (0..256).flat_map(|n| [n * 70_001, 9 - n]).collect();
+        ring.push_interleaved(&ramp);
+        for n in RADIUS_FRAMES as i32..256 - RADIUS_FRAMES as i32 {
+            assert_eq!(
+                table.interpolate_frame(&ring, f64::from(n)),
+                [n * 70_001, 9 - n]
+            );
+        }
+    }
+
+    /// A ring that has wrapped, and whose live window is shorter than the kernel
+    /// at both ends, reads as the same signal with zeros around it.
+    #[test]
+    fn the_ring_seam_and_the_window_edges_read_as_the_padded_signal() {
+        const CAPACITY: usize = 50;
+        let input = tone(997.0, 3 * CAPACITY + 7);
+        let mut ring = AudioRing::new(CAPACITY, 2).unwrap();
+        ring.push_interleaved(&input);
+        let (read, write) = (ring.read_frame() as usize, ring.write_frame() as usize);
+
+        let mut padded = vec![0; input.len() + 200];
+        padded[2 * read..2 * write].copy_from_slice(&input[2 * read..2 * write]);
+        let mut flat = AudioRing::new(padded.len() / 2, 2).unwrap();
+        flat.push_interleaved(&padded);
+
+        let table = SincTable::new();
+        for step in 0..=(4 * (CAPACITY + 60)) {
+            let pos = read as f64 - 30.0 + step as f64 / 4.0;
+            assert_eq!(
+                table.interpolate_frame::<2>(&ring, pos),
+                table.interpolate_frame(&flat, pos),
+                "at {pos}"
+            );
+        }
+        assert_eq!(table.interpolate_frame(&ring, -100.0), [0, 0]);
     }
 
     /// `RateController` sign + convergence, exercised in the SAME closed-loop
@@ -696,7 +810,7 @@ mod tests {
             let before = ring.write_frame() as i64;
             ring.push_interleaved(&[raw]);
             assert_eq!(
-                ring.sample(before, 0),
+                sample(&ring, before, 0),
                 raw,
                 "wide route must carry {raw:#x} into the ring bit-exact"
             );
@@ -775,12 +889,12 @@ mod tests {
         assert_eq!(ring.fill_frames(), 3);
         assert_eq!(ring.read_frame(), 2);
         assert_eq!(ring.write_frame(), 5);
-        assert_eq!(ring.sample(1, 0), 0, "dropped history is unreadable");
-        assert_eq!(ring.sample(2, 0), 30);
-        assert_eq!(ring.sample(2, 1), -30);
-        assert_eq!(ring.sample(3, 0), 40);
-        assert_eq!(ring.sample(3, 1), -40);
-        assert_eq!(ring.sample(4, 0), 50);
-        assert_eq!(ring.sample(4, 1), -50);
+        assert_eq!(sample(&ring, 1, 0), 0, "dropped history is unreadable");
+        assert_eq!(sample(&ring, 2, 0), 30);
+        assert_eq!(sample(&ring, 2, 1), -30);
+        assert_eq!(sample(&ring, 3, 0), 40);
+        assert_eq!(sample(&ring, 3, 1), -40);
+        assert_eq!(sample(&ring, 4, 0), 50);
+        assert_eq!(sample(&ring, 4, 1), -50);
     }
 }

@@ -63,6 +63,8 @@ pub use decay::{
     CushionDecay, DecayFrozenReason, DecayParams, DecaySignals, LatencyMode, BUFFER_ADJUST_PPM,
 };
 
+const CHANNELS: usize = jasper_pcm::CHANNELS as usize;
+
 /// The lane's gauges. The mixer thread writes them; STATUS and the host-clock
 /// thread read the same atomics.
 #[derive(Default)]
@@ -232,8 +234,8 @@ impl LaneResampler {
         ring_frames: usize,
         decay_params: DecayParams,
     ) -> Result<Self, String> {
-        if channels == 0 {
-            return Err("lane resampler channels must be > 0".to_string());
+        if channels != CHANNELS {
+            return Err(format!("lane resampler channels must be {CHANNELS}"));
         }
         let period_frames = period_frames as usize;
         if period_frames == 0 {
@@ -322,8 +324,7 @@ impl LaneResampler {
     /// decision — `period_frames` when locked and rendering, `0` when silent.
     ///
     /// The state machine lives in [`Self::plan_period`]; this is its emit tail.
-    /// The interpolator's accumulator is rounded at the i32 rails
-    /// ([`clamp_i32`]): there is no `>> 16` anywhere on this route, so a hi-res
+    /// The interpolator rounds its accumulator at the i32 rails: there is no `>> 16` anywhere on this route, so a hi-res
     /// source's low bits reach the mixer's sum intact.
     pub fn render_period(&mut self, out: &mut [i32]) -> usize {
         // PANIC-AUDITED: out is the caller's own period buffer, sized period_frames x channels
@@ -334,16 +335,14 @@ impl LaneResampler {
             }
             RenderPlan::Emit { ratio } => ratio,
         };
-        for frame in 0..self.period_frames {
+        for frame in out.chunks_exact_mut(self.channels) {
             let ramp_gain = self.frame_ramp_gain();
-            for channel in 0..self.channels {
-                let sample = clamp_i32(self.sinc_table.interpolate(
-                    &self.ring,
-                    self.next_input_frame,
-                    channel,
-                ));
-                out[frame * self.channels + channel] = if ramp_gain < 1.0 {
-                    clamp_i32(sample as f64 * ramp_gain)
+            let rendered: [i32; CHANNELS] = self
+                .sinc_table
+                .interpolate_frame(&self.ring, self.next_input_frame);
+            for (out, sample) in frame.iter_mut().zip(rendered) {
+                *out = if ramp_gain < 1.0 {
+                    clamp_i32(f64::from(sample) * ramp_gain)
                 } else {
                     sample
                 };
