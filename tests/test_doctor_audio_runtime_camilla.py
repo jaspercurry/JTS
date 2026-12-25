@@ -558,6 +558,26 @@ def test_audio_runtime_plan_doctor_passes_a_ring_armed_bonded_box(monkeypatch):
     assert plan.errors == ()
 
 
+def test_audio_runtime_plan_doctor_leaves_the_transport_to_its_own_row(
+    monkeypatch, tmp_path
+):
+    config = tmp_path / "sound_current.yml"
+    config.write_text(_ALSA_DEVICES)
+    plan = route_plan.build_audio_runtime_plan(
+        route_mode="solo", correction_config_path=str(config)
+    )
+    monkeypatch.setattr(
+        route_plan,
+        "build_audio_runtime_plan_from_system",
+        lambda: plan,
+    )
+
+    assert set(plan.route_policy_reason_codes) == {
+        route_plan.ROUTE_POLICY_TRANSPORT_INCOHERENT
+    }
+    assert audio_runtime_camilla.check_audio_runtime_plan().status == "ok"
+
+
 def test_audio_runtime_plan_doctor_fails_the_usb_route_on_a_bonded_member(monkeypatch):
     plan = route_plan.build_audio_runtime_plan(
         base_env={

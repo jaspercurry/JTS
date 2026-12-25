@@ -23,6 +23,7 @@ from ._evidence import evidence
 from ._registry import GateVerdict, doctor_check, doctor_module_gate
 from ._shared import (
     CheckResult,
+    camilla_config_not_read,
     parse_systemd_environment,
     run,
 )
@@ -43,14 +44,6 @@ REASON_RING_PCM_UNRESOLVED = "ring_pcm_unresolved"
 
 REASON_SNAPCAST_BINARY_MISSING = "snapcast_binary_missing"
 
-REASON_SNAPCAST_NOT_INSTALLED = "snapcast_not_installed"
-REASON_SNAPCAST_VERSION_UNKNOWN = "snapcast_version_unknown"
-REASON_SNAPCAST_VERSION_MATCH = "snapcast_version_match"
-REASON_SNAPCAST_VERSION_MISMATCH = "snapcast_version_mismatch"
-
-# check_grouping_rate_adjust and check_grouping_leader_pipe both read the
-# active CamillaDSP config; its three "nothing to read" codes are homed with
-# that reader in correction.py and imported below.
 REASON_RATE_ADJUST_ON = "rate_adjust_on"
 REASON_RATE_ADJUST_UNCONFIRMED = "rate_adjust_unconfirmed"
 
@@ -387,81 +380,7 @@ def check_grouping_snapcast_installed() -> CheckResult:
     return CheckResult(label, "ok", "snapserver + snapclient present")
 
 
-@doctor_check(probe=True)
-def check_grouping_snapcast_version() -> CheckResult:
-    """Warn when the installed snapclient differs from the version this
-    design validated against
-    (:data:`jasper.multiroom.provision.VALIDATED_SNAPCAST_VERSION` — Trixie's
-    apt repo at authoring time). The apt package is deliberately UNPINNED in
-    ``jasper.multiroom.provision.ensure_snapcast_installed`` (a pin would turn
-    a routine Trixie point release into a failed install — the household
-    loses grouping, and it blocks security updates — for a mismatch that is
-    not a safety hazard). This check is the resulting visibility: it probes
-    the binary directly (bounded, mirroring this file's
-    ``_resolved_jasper_voice_env`` idiom), never pins anything, and is
-    warn-only — there is nothing here to enforce.
-
-    Skips when: snapclient is not installed; the
-    probe cannot even run (a timeout, a vanished binary); the probe exits
-    non-zero (e.g. a partial-upgrade linker error — the exit detail itself is
-    surfaced, since that IS the useful fact here); or its output has no
-    version-shaped token. The exit code is checked BEFORE the regex ever
-    runs — a non-zero exit's own error text can coincidentally contain a
-    version-shaped substring (a linked library's version, not snapclient's
-    own), and parsing it anyway would fabricate a comparison from a process
-    that determined nothing."""
-    from ...multiroom.provision import VALIDATED_SNAPCAST_VERSION
-
-    label = "grouping: snapcast version"
-    if shutil.which("snapclient") is None:
-        return CheckResult(
-            label, "skipped", "snapclient not installed",
-            reason=REASON_SNAPCAST_NOT_INSTALLED,
-        )
-
-    try:
-        proc = run(["snapclient", "--version"])
-    except (FileNotFoundError, subprocess.SubprocessError) as e:
-        return CheckResult(
-            label, "skipped",
-            f"could not determine the installed snapclient version: {e}",
-            reason=REASON_SNAPCAST_VERSION_UNKNOWN,
-        )
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()[-300:]
-        return CheckResult(
-            label, "skipped",
-            "could not determine the installed snapclient version: "
-            f"snapclient exited {proc.returncode}"
-            + (f": {detail}" if detail else ""),
-            reason=REASON_SNAPCAST_VERSION_UNKNOWN,
-        )
-    match = re.search(r"\d+\.\d+\.\d+", (proc.stdout or "") + (proc.stderr or ""))
-    if match is None:
-        return CheckResult(
-            label, "skipped",
-            "could not determine the installed snapclient version from "
-            "`snapclient --version` output",
-            reason=REASON_SNAPCAST_VERSION_UNKNOWN,
-        )
-    installed = match.group(0)
-    if installed != VALIDATED_SNAPCAST_VERSION:
-        return CheckResult(
-            label, "warn",
-            f"installed snapclient {installed} differs from the "
-            f"{VALIDATED_SNAPCAST_VERSION} this design validated against — "
-            "not pinned by design (a pin would block security updates and "
-            "fail installs on routine Trixie point releases); this is "
-            "visibility only, not a fault",
-            reason=REASON_SNAPCAST_VERSION_MISMATCH,
-        )
-    return CheckResult(
-        label, "ok", f"installed snapclient matches validated {installed}",
-        reason=REASON_SNAPCAST_VERSION_MATCH,
-    )
-
-
-@doctor_check()
+@doctor_check(needs=("check_camilla_volume_limit",))
 def check_grouping_rate_adjust() -> CheckResult:
     """inv-5: no CamillaDSP **in a bonded chain**
     runs ``enable_rate_adjust: true`` — on either role.
@@ -495,14 +414,8 @@ def check_grouping_rate_adjust() -> CheckResult:
     catches every generator and a config generated BEFORE the bond formed
     (stale → still rate_adjust on; the reconciler regenerates on bond
     form, so a warn here means that apply failed — check its journal)."""
-    from jasper.platform.paths import camilla_statefile
     from ...grouping.config import is_active_member
     from ...multiroom.grouping_env import is_active_speaker_box
-    from .correction import (
-        REASON_CAMILLA_CONFIG_MISSING,
-        REASON_CAMILLA_CONFIG_UNREADABLE,
-        REASON_CAMILLA_STATEFILE_UNREADABLE,
-    )
 
     label = "grouping: rate_adjust"
     cfg = evidence.grouping_config()
@@ -524,23 +437,9 @@ def check_grouping_rate_adjust() -> CheckResult:
         )
 
     config_path = evidence.camilla_config_path()
-    if config_path is None:
-        return CheckResult(
-            label, "warn",
-            f"could not read config_path from {camilla_statefile()}",
-            reason=REASON_CAMILLA_STATEFILE_UNREADABLE,
-        )
-    if not Path(config_path).exists():
-        return CheckResult(
-            label, "warn", f"active config missing: {config_path}",
-            reason=REASON_CAMILLA_CONFIG_MISSING,
-        )
     text = evidence.camilla_config_text()
     if text is None:
-        return CheckResult(
-            label, "skipped", f"could not read {config_path}",
-            reason=REASON_CAMILLA_CONFIG_UNREADABLE,
-        )
+        return camilla_config_not_read(label)
     rate_adjust = _devices_rate_adjust_from_text(text)
 
     if rate_adjust is True:
@@ -610,7 +509,7 @@ def _airplay_latency_fit_finding(cfg) -> tuple[str, str]:
     return f"{budget_desc} fits", ""
 
 
-@doctor_check()
+@doctor_check(needs=("check_camilla_volume_limit",))
 def check_grouping_leader_pipe() -> CheckResult:
     """A bonded LEADER's ACTIVE CamillaDSP config must write snapserver's
     pipe (``devices.playback`` = File → SNAPFIFO) — else snapserver streams
@@ -622,15 +521,9 @@ def check_grouping_leader_pipe() -> CheckResult:
     budget fit (:func:`_airplay_latency_fit_finding`) — a silent pipe makes
     that timing fact moot, so it only rides an ``ok`` verdict.
     """
-    from jasper.platform.paths import camilla_statefile
     from ...grouping.config import is_active_leader
     from jasper.camilla.config_contract import playback_is_pipe
     from ...grouping.snapfifo import SNAPFIFO
-    from .correction import (
-        REASON_CAMILLA_CONFIG_MISSING,
-        REASON_CAMILLA_CONFIG_UNREADABLE,
-        REASON_CAMILLA_STATEFILE_UNREADABLE,
-    )
 
     label = "grouping: leader pipe"
     cfg = evidence.grouping_config()
@@ -641,23 +534,9 @@ def check_grouping_leader_pipe() -> CheckResult:
         )
 
     config_path = evidence.camilla_config_path()
-    if config_path is None:
-        return CheckResult(
-            label, "warn",
-            f"could not read config_path from {camilla_statefile()}",
-            reason=REASON_CAMILLA_STATEFILE_UNREADABLE,
-        )
-    if not Path(config_path).exists():
-        return CheckResult(
-            label, "warn", f"active config missing: {config_path}",
-            reason=REASON_CAMILLA_CONFIG_MISSING,
-        )
     text = evidence.camilla_config_text()
     if text is None:
-        return CheckResult(
-            label, "skipped", f"could not read {config_path}",
-            reason=REASON_CAMILLA_CONFIG_UNREADABLE,
-        )
+        return camilla_config_not_read(label)
     if not playback_is_pipe(text, SNAPFIFO):
         return CheckResult(
             label, "warn",

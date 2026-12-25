@@ -829,29 +829,20 @@ static int acquire_writer_lock(const char *path) {
     // proceed with no log line between them. Measured. It stays reachable by
     // any `rm -rf` over the tmpfs ring directory, which takes the lock file
     // with it while a writer still holds the unlinked inode.
-    // This is the pre-existing shape of ANY path-named lock (the open lock has
-    // it too) rather than something this guard introduced, and it is why
-    // delete_stale_ring deliberately unlinks the ring file ALONE. The detector
-    // is jasper-doctor's check_ring_writer_lock_exclusivity
-    // (jasper/cli/doctor/audio_runtime_ring.py): it enumerates /proc/<pid>/fd for
-    // holders of a <ring>.writer.lock, groups them by PATHNAME so the orphaned
-    // inode and its replacement land in one bucket, and FAILS on two live pids.
-    // It cannot be a header read — writer_pid is a single slot a second attach
-    // overwrites.
+    // The open lock has this shape too, and it is why delete_stale_ring unlinks
+    // the ring file ALONE. NOTHING reports the state: a header read cannot show
+    // it (writer_pid is one slot, and a second attach overwrites it). Find it by
+    // hand with `ls -l /proc/*/fd`: two live pids whose fd names one
+    // <ring>.writer.lock, one of them "(deleted)".
     //
-    // THIS LOCK NOW HAS PYTHON CONSUMERS. Two of them read it, so its semantics
-    // are a cross-language contract, not private to this file:
-    //   - the grouping reconciler's active-content release barrier
-    //     (jasper/multiroom/reconcile.py) takes LOCK_EX|LOCK_NB here and treats
-    //     success as "camilla#1 has released the ACTIVE ring, camilla#2 may
-    //     arm". It deliberately never passes O_CREAT — see the fchmod heal
-    //     above for why a wrong-mode first creator is unrecoverable;
-    //   - the doctor check named above.
-    // The suffix is pinned against its Rust and Python spellings through the
-    // generated ring ABI (rust/jasper-ring/layout.json), so a change to either
-    // fails CI rather than drifting. Changing WHEN this lock is taken
-    // or released still changes what that barrier means: keep the "held for the
-    // life of the mapping" property, or fix both readers in the same commit.
+    // The grouping reconciler's active-content release barrier
+    // (jasper/multiroom/reconcile.py) reads this lock from Python: it takes
+    // LOCK_EX|LOCK_NB and treats success as "camilla#1 has released the ACTIVE
+    // ring, camilla#2 may arm". That is sound only while the lock is held for
+    // the life of the mapping AND no path unlinks a held lock file; change
+    // either and the barrier must change in the same commit. It never passes
+    // O_CREAT — see the fchmod heal above for why a wrong-mode first creator is
+    // unrecoverable.
     uint64_t deadline = jts_ring_monotonic_ns() +
                         JTS_RING_OPEN_LOCK_WAIT_TIMEOUT_MS * 1000000ull;
     for (;;) {

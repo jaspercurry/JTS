@@ -204,10 +204,6 @@ def _read_text(path: Path) -> str:
         return ""
 
 
-def _read_relay_status(path: Path) -> dict[str, Any]:
-    return read_json_mapping(path) or {}
-
-
 def _systemd_active(unit: str) -> bool:
     return unit_active(
         unit, timeout=_UNIT_PROBE_TIMEOUT_SEC, activating_is_live=False,
@@ -335,6 +331,15 @@ def _relay_report(relay: Mapping[str, Any], fresh: bool) -> dict[str, Any]:
     }
 
 
+def read_relay_report(
+    path: str | os.PathLike[str] = RELAY_STATUS_PATH, now: float | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """Whether the relay's status file is fresh, and what the relay reports."""
+    relay = read_json_mapping(Path(path)) or {}
+    fresh = _relay_is_fresh(relay, time.time() if now is None else now)
+    return fresh, _relay_report(relay, fresh)
+
+
 def _switch_state(
     enabled: bool,
     blockers: list[str],
@@ -400,11 +405,9 @@ def build_usb_mic_status(
     blockers = _blockers(
         aec_status, intent, source_enabled, source_detail, uac2_present,
     )
-    relay = _read_relay_status(Path(relay_status_path))
-    relay_fresh = _relay_is_fresh(relay, time.time() if now is None else now)
+    relay_fresh, report = read_relay_report(relay_status_path, now)
     relay_active = systemd_active(USBMIC_UNIT)
     microphone_name = f"{_speaker_name()} Mic"
-    report = _relay_report(relay, relay_fresh)
     state, detail = _switch_state(
         intent.enabled,
         blockers,

@@ -478,7 +478,7 @@ def test_an_unproven_endpoint_reaches_no_household_surface():
     ]
 
 
-# --- the fifth shape: ring-eligible, converge refused ------------------------
+# --- ring-eligible, converge refused -----------------------------------------
 
 
 def _loaded_graph(monkeypatch, *, note="", converged=True, detail="elsewhere"):
@@ -870,7 +870,7 @@ def test_each_park_class_gets_its_own_household_sentence():
 
 
 def test_an_unnamed_park_class_keeps_the_canned_sentence():
-    """A fifth class the classifier grows before the message table does."""
+    """A class the classifier grows before the message table does."""
     state = {
         "status": "parked",
         "parked": True,

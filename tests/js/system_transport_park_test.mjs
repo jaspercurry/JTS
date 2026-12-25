@@ -89,7 +89,7 @@ assert.doesNotMatch(parkedRows["mono full range"], /Clear it with/);
 assert.match(
   parkedRows["roleful active endpoint unconverged"], /baseline-reemit --endpoint ring/);
 
-// --- the fifth shape: ring-eligible, converge refused -----------------------
+// --- ring-eligible, converge refused ----------------------------------------
 // `status` reads clean here; without its own row this box is invisible.
 const refused = transportParkCard({
   status: "ok",

@@ -193,16 +193,16 @@ def promote_applied_baseline_candidate(applied: Mapping[str, Any]) -> None:
     proven ``applied`` is the new applied truth -- the copy is durability
     convenience for readers of the canonical name (CamillaDSP's own
     statefile already self-persists the running path independently; the
-    multiroom follower fallback in ``jasper.multiroom.follower_config``,
-    jasper-doctor, and a human inspecting the box are what this serves), not
-    part of the apply decision.
+    multiroom follower fallback in ``jasper.multiroom.follower_config`` and a
+    human inspecting the box are what this serves), not part of the apply
+    decision.
 
     Fail-soft by design: the running CamillaDSP graph and the JSON SSOT
     (``config.path``, which keeps the truthful applied sibling path -- this
     promotes a COPY, it never rewrites the SSOT) are already correct by the
     time this runs, so a copy failure must never fail an otherwise-successful
-    apply. jasper-doctor's baseline-canonical check discloses a stale or
-    missing canonical file as an `ok` row, never a service disruption.
+    apply. A failed copy is the ``event=dsp.baseline_promote result=failed``
+    line, and the next apply or restore copies again.
     """
 
     applied_path_raw = (applied.get("config") or {}).get("path")

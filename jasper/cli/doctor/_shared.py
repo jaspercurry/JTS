@@ -94,16 +94,18 @@ REASON_TOPOLOGY_UNREADABLE = "output_topology_unreadable"
 # ADR-0217 streambox-awaiting-accessory state, shared by units.py and voice.py.
 REASON_VOICE_UNIT_NOT_FULL_PROFILE = "voice_unit_not_full_profile"
 
-# The three ways a caller reading the active CamillaDSP statefile/config ends
-# up with no config to judge — shared by audio_runtime_camilla (core),
-# correction, grouping, and active_speaker, each hitting the same evidence
-# failure on a different check.
-# STATEFILE_UNREADABLE stays `warn`: the statefile reader returns the same
-# None for an unreadable statefile and for a readable one missing its
-# `config_path:` line.
 REASON_CAMILLA_STATEFILE_UNREADABLE = "camilla_statefile_unreadable"
-REASON_CAMILLA_CONFIG_MISSING = "camilla_config_missing"
-REASON_CAMILLA_CONFIG_UNREADABLE = "camilla_config_unreadable"
+REASON_CAMILLA_CONFIG_NOT_READ = "camilla_config_not_read"
+
+
+def camilla_config_not_read(label: str) -> CheckResult:
+    """The skip of a row that judges the loaded CamillaDSP config when there
+    is none to judge; ``check_camilla_volume_limit`` reports why."""
+    return CheckResult(
+        label, "skipped",
+        "no CamillaDSP config could be read — see `CamillaDSP volume_limit`",
+        reason=REASON_CAMILLA_CONFIG_NOT_READ,
+    )
 
 
 # Wall-clock before this reads as "the clock was not set yet", not as an age:
@@ -201,6 +203,9 @@ REASON_SOURCE_INTENT_INVALID = "source_intent_invalid"
 REASON_SOURCE_OFF = "source_off"
 
 REASON_PARKED_BONDED_FOLLOWER = "parked_bonded_follower"
+
+# No usable microphone at all; the `microphone` row owns that verdict.
+REASON_MIC_ABSENT_DEFERRED = "mic_absent_deferred"
 
 
 def service_state_failure(

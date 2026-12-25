@@ -27,6 +27,7 @@ import pytest
 
 from jasper.audio_hardware import reconcile as reconcile_module
 from jasper.audio_hardware import reconcile_env_files, reconcile_units
+from jasper.output.classify import load_state
 from jasper.output.dac import final_edge_format_for, physical_output_count_for
 from jasper.platform.env_file import read_env_file
 from jasper.audio_hardware.output_probe import observe as _REAL_OBSERVE
@@ -2059,10 +2060,9 @@ def _assert_publications_agree(tmp_path: Path) -> None:
     """After one reconcile pass, JASPER_AUDIO_DAC_ID names what the record's
     ``active_profile_id`` names — the one contract between the two."""
     from jasper.platform.env_load import parse_env_file
-    from jasper.output.classify import active_dac_profile_id
 
     env = parse_env_file(str(tmp_path / "jasper.env"))
-    recorded = active_dac_profile_id(tmp_path / "output_hardware.json")
+    recorded = load_state(tmp_path / "output_hardware.json").active_profile_id
     assert env["JASPER_AUDIO_DAC_ID"] == (recorded or "unknown")
 
 

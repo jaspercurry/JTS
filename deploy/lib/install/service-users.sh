@@ -101,10 +101,9 @@ create_jasper_service_users() {
     # /var/lib/jasper + /etc/avahi/services — no /dev/snd or /dev/input. Its
     # privileged restarts/reboots are granted by polkit
     # (deploy/polkit/49-jasper-control.rules), not a group. Its
-    # supplementary groups are `systemd-journal` (the airplay_health and
-    # wifi_guardian last-action /state cards read the journal),
-    # `jasper-intsecrets` (fresh HA reads + Spotify token-cache writes),
-    # `jts-ring` (#2786: /state's grouping `ring` block reads the grouping
+    # supplementary groups are `systemd-journal` (the AirPlay health sampler
+    # reads the journal), `jasper-intsecrets` (Home Assistant reads + Spotify
+    # token-cache writes), `jts-ring` (`GET /grouping` reads the grouping
     # ring's shared header — read-only, see the unit file), and `video`
     # (`vcgencmd` opens /dev/vcio). `jts-ring` is safe
     # to hard-list here because THIS function creates that group above, and
@@ -114,9 +113,8 @@ create_jasper_service_users() {
         useradd -r -M -s /usr/sbin/nologin -g jasper -G systemd-journal,jasper-intsecrets,jts-ring,video jasper-control
     fi
     # Ensure the systemd-journal membership on UPGRADE too — the useradd above is
-    # skipped when the user already exists (e.g. a Pi from before the
-    # journal-reading /state cards needed it). Idempotent; takes
-    # effect on jasper-control's next restart (the deploy restarts it).
+    # skipped when the user already exists. Idempotent; takes effect on
+    # jasper-control's next restart (the deploy restarts it).
     if getent group systemd-journal >/dev/null 2>&1; then
         usermod -aG systemd-journal jasper-control 2>/dev/null || true
     fi
@@ -201,13 +199,7 @@ create_jasper_service_users() {
         # idempotent add — same shape as the
         # jasper-secrets/jasper-intsecrets upgrade blocks.
         usermod -aG jts-ring jasper-web 2>/dev/null || true
-        # #2786 — jasper-control READS one ring header too: /state's grouping
-        # `ring` block opens the same file O_RDONLY for its first 128 bytes.
-        # Same shape as the jasper-web line above: the RUNTIME grant is the
-        # unit's SupplementaryGroups=, and this passwd record serves the
-        # non-systemd consumers plus this file's convention that the -G lists
-        # match each unit. Takes effect on the daemon's next start, which the
-        # deploy performs.
+        # jasper-control READS the same header for `GET /grouping`.
         usermod -aG jts-ring jasper-control 2>/dev/null || true
     fi
     echo "  Service users ready: jasper-voice, jasper-mux, jasper-input, jasper-usbmic, jasper-control, jasper-web, jasper-recon (group: jasper), librespot, jasper-build (no JTS group); secrets: jasper-secrets = voice+web; intsecrets: jasper-intsecrets = voice+control+mux+web; jts-ring = jasper-web + jasper-control, both header READERS"

@@ -435,8 +435,7 @@ DFU_ALT_SETTING = 1
 #      those, it should drop into JTS by bumping the three
 #      constants below (filename + repo hash + date).
 #   3. After flashing, verify with `jasper-doctor` that the
-#      "XVF firmware 6-ch" and "AEC bridge service" checks both
-#      come back green.
+#      "AEC bridge service" check comes back green.
 #
 # Doctor reads the running chip's capture-channel count from the
 # kernel, not from these constants, so it'll continue to flag

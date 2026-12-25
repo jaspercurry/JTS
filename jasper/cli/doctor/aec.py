@@ -39,6 +39,7 @@ from ...aec.bridge_telemetry import (
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
+    REASON_MIC_ABSENT_DEFERRED,
     CheckResult,
     parked_follower_result,
     run,
@@ -56,7 +57,6 @@ REASON_ALIGNMENT_NOT_READY = "alignment_not_ready"
 
 REASON_BRIDGE_RUNNING = "bridge_running"
 REASON_BRIDGE_COMMISSIONING = "bridge_commissioning_in_progress"
-REASON_BRIDGE_CHIP_ABSENT = "bridge_off_chip_absent"
 REASON_BRIDGE_WRONG_FIRMWARE = "bridge_off_wrong_firmware"
 REASON_BRIDGE_DOWN_READY_PRESENT = "bridge_down_ready_marker_present"
 REASON_BRIDGE_DOWN_READY_ABSENT = "bridge_down_ready_marker_absent"
@@ -102,9 +102,9 @@ REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY = "bridge_output_ref_proven_healthy"
 REASON_BRIDGE_OUTPUT_CHIP_ONLY = "bridge_output_chip_only"
 
 
-REASON_XVF_FIRMWARE_CARD_ABSENT = "xvf_firmware_card_absent"
-REASON_XVF_FIRMWARE_WRONG_CHANNELS = "xvf_firmware_wrong_channels"
-REASON_XVF_MIXER_CARD_ABSENT = "xvf_mixer_card_absent"
+# No XVF3800 on this box; `REASON_MIC_ABSENT_DEFERRED` when no other mic either.
+REASON_DIRECT_MIC_BY_DESIGN = "direct_mic_by_design"
+
 REASON_XVF_MIXER_CGET_FAILED = "xvf_mixer_cget_failed"
 REASON_XVF_MIXER_DRIFT = "xvf_mixer_drift"
 
@@ -117,6 +117,31 @@ def _doctor_env_file() -> dict[str, str]:
     """
 
     return _shared_parse_env_file(env_file_path())
+
+
+def _no_chip_result(label: str) -> CheckResult | None:
+    """The row of a chip check on a box with no XVF3800, or None with one.
+
+    A chip that the reconciler managed before and that is gone now still warns
+    on the Chip-AEC alignment row. See ADR-0450.
+    """
+    from ...mics import xvf3800
+
+    if xvf3800.is_present():
+        return None
+    if evidence.mic_presence().absent_confirmed:
+        return CheckResult(
+            label, "skipped",
+            "no usable microphone input — see the `microphone` check, which "
+            "owns the verdict",
+            reason=REASON_MIC_ABSENT_DEFERRED,
+        )
+    return CheckResult(
+        label, "skipped",
+        f"no {xvf3800.DISPLAY_NAME} on this box; every other microphone runs "
+        "with no echo cancel by design",
+        reason=REASON_DIRECT_MIC_BY_DESIGN,
+    )
 
 
 def _audio_profile_status_for_doctor(
@@ -175,6 +200,10 @@ def check_audio_profile_runtime() -> CheckResult:
     parked = parked_follower_result("Audio profile")
     if parked is not None:
         return parked
+    # A direct microphone has a profile of its own.
+    no_chip = _no_chip_result("Audio profile")
+    if no_chip is not None and no_chip.reason == REASON_MIC_ABSENT_DEFERRED:
+        return no_chip
 
     return _assess_audio_profile(_audio_profile_status_for_doctor())
 
@@ -266,23 +295,16 @@ def check_aec_bridge_running() -> CheckResult:
             reason=REASON_BRIDGE_COMMISSIONING,
         )
 
+    no_chip = _no_chip_result("AEC bridge service")
+    if no_chip is not None:
+        return no_chip
+
     capture_ch = xvf3800.capture_channels()
-    chip_present = capture_ch is not None
-    is_6ch = capture_ch == xvf3800.RECOMMENDED_CAPTURE_CHANNELS
-
-    if not chip_present:
+    if capture_ch != xvf3800.RECOMMENDED_CAPTURE_CHANNELS:
         return CheckResult(
             "AEC bridge service", "warn",
-            f"off — {xvf3800.DISPLAY_NAME} not present. Echo cancel needs it; "
-            "plug it in and the reconciler will enable AEC on next event.",
-            reason=REASON_BRIDGE_CHIP_ABSENT,
-        )
-
-    if not is_6ch:
-        return CheckResult(
-            "AEC bridge service", "warn",
-            f"off — XVF chip is on {capture_ch}-channel firmware, not "
-            f"{xvf3800.RECOMMENDED_CAPTURE_CHANNELS}-ch. After flashing: "
+            f"off — XVF chip offers {capture_ch or 'no'} capture channels, not "
+            f"{xvf3800.RECOMMENDED_CAPTURE_CHANNELS}. After flashing: "
             f"sudo systemctl start jasper-aec-reconcile. {_dfu_flash_remedy()}",
             reason=REASON_BRIDGE_WRONG_FIRMWARE,
         )
@@ -991,28 +1013,6 @@ def _aec_reference_failure_remediation(
     ), REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
 
 
-@doctor_check()
-def check_xvf_firmware_6ch() -> CheckResult:
-    """6-ch firmware exposes raw mics on channels 2-5 of the XVF
-    capture endpoint. The bridge depends on the 6-channel endpoint
-    shape: channel 0 is the voice beam, channel 2 the USB mic's raw
-    choice."""
-    from ...mics import xvf3800
-    capture_ch = xvf3800.capture_channels()
-    card = xvf3800.alsa_card_name()
-    if capture_ch is None:
-        return CheckResult("XVF firmware 6-ch", "warn",
-                           f"{card} card not present",
-                           reason=REASON_XVF_FIRMWARE_CARD_ABSENT)
-    target = xvf3800.RECOMMENDED_CAPTURE_CHANNELS
-    if capture_ch == target:
-        return CheckResult("XVF firmware 6-ch", "ok",
-                           f"capture is {target}-channel")
-    return CheckResult("XVF firmware 6-ch", "warn",
-                       f"capture is {capture_ch}-channel — re-flash for "
-                       f"chip AEC. {_dfu_flash_remedy()}",
-                       reason=REASON_XVF_FIRMWARE_WRONG_CHANNELS)
-
 @doctor_check(exclusive_group="audio-probe", probe=True)
 def check_xvf_mixer_state() -> CheckResult:
     """The XVF chip exposes each capture channel as a kernel ALSA
@@ -1023,10 +1023,9 @@ def check_xvf_mixer_state() -> CheckResult:
     reconciler's `repair_mixer` heals it; this check flags drift if
     anything sets them back."""
     from ...mics import xvf3800
-    if not xvf3800.is_present():
-        return CheckResult("XVF mixer state", "warn",
-                           f"{xvf3800.alsa_card_name()} card not present",
-                           reason=REASON_XVF_MIXER_CARD_ABSENT)
+    no_chip = _no_chip_result("XVF mixer state")
+    if no_chip is not None:
+        return no_chip
     card = xvf3800.alsa_card_name()
     # Use cget (not get) — these controls aren't part of any aggregated
     # "simple control" group, so `amixer get` misses them.

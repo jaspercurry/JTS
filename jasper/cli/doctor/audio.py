@@ -22,6 +22,7 @@ from jasper.aec.wake_ports import parse_udp_device
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
+    REASON_MIC_ABSENT_DEFERRED,
     REASON_TOPOLOGY_UNREADABLE,
     CheckResult,
     parked_follower_result,
@@ -33,7 +34,6 @@ REASON_ALSA_TOOL_MISSING = "alsa_tool_missing"
 REASON_ALSA_CARD_ABSENT = "alsa_card_absent"
 
 REASON_MIC_ABSENT = "mic_absent"
-REASON_MIC_ABSENT_DEFERRED = "mic_absent_deferred"
 REASON_MIC_UDP_TRANSPORT = "mic_udp_transport"
 REASON_MIC_DEVICE_UNNAMED = "mic_device_unnamed"
 REASON_MIC_DEVICE_MALFORMED = "mic_device_malformed"

@@ -199,7 +199,7 @@ def parse_camilla_devices_config(text: str) -> dict[str, Any]:
     ``*_channels`` because the callers that judge a lane judge several of its
     fields at once — the ring's width gate
     (``jasper.route.ring_readiness.ring_edge_width_ready``) and the doctor's
-    coupling and playback-format checks — and one file read per field lets
+    transport-coherence and playback-format checks — and one file read per field lets
     those answers come from different revisions of it. A key is omitted when
     the block declares no such field, exactly like the others, so every
     existing caller is unaffected.

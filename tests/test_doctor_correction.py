@@ -458,20 +458,6 @@ def _corr_case_current_config(relative_path, text):
     return _case
 
 
-def _corr_case_current_config_unreadable_config(monkeypatch, tmp_path):
-    config = tmp_path / "configs" / "sound_current.yml"
-    config.mkdir(parents=True)
-    statefile = tmp_path / "statefile.yml"
-    statefile.write_text(f"config_path: {config}\n")
-    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(statefile))
-    return correction.check_correction_current_config()
-
-
-def _corr_case_current_config_unreadable_statefile(monkeypatch, tmp_path):
-    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "absent.yml"))
-    return correction.check_correction_current_config()
-
-
 _C = correction
 
 
@@ -489,15 +475,13 @@ _C = correction
         pytest.param(_corr_case_idle_exit_holds_skips_no_systemctl, "skipped", _shared.REASON_SYSTEMCTL_UNAVAILABLE, id="test_check_correction_idle_exit_holds_skips_without_systemctl"),
         pytest.param(_corr_case_state_dirs_warns_missing, "warn", _C.REASON_STATE_DIRS_MISSING, id="test_check_correction_state_dirs_warns_on_missing"),
         pytest.param(_corr_case_state_dirs_warns_locked_out, "warn", _C.REASON_STATE_DIRS_NOT_WRITABLE, id="test_check_correction_state_dirs_warns_when_locked_out_by_mode"),
-        pytest.param(_corr_case_current_config("does-not-exist.yml", None), "fail", _C.REASON_CAMILLA_CONFIG_MISSING, id="test_check_correction_current_config_verdicts[missing-config]"),
+        pytest.param(_corr_case_current_config("does-not-exist.yml", None), "skipped", _shared.REASON_CAMILLA_CONFIG_NOT_READ, id="test_check_correction_current_config_verdicts[missing-config]"),
         pytest.param(_corr_case_current_config("v1.yml", "# base\n"), "warn", _C.REASON_CURRENT_CONFIG_UNCLASSIFIED, id="test_check_correction_current_config_verdicts[unclassified]"),
         pytest.param(_corr_case_current_config("configs/sound_current.yml", _sound_config_text()), "ok", _C.REASON_CURRENT_CONFIG_MANAGED, id="test_check_correction_current_config_verdicts[jts-sound]"),
         pytest.param(_corr_case_current_config("configs/active_speaker_baseline.yml", _ACTIVE_CONFIG), "ok", _C.REASON_CURRENT_CONFIG_MANAGED, id="test_check_correction_current_config_verdicts[active-speaker]"),
         pytest.param(_corr_case_current_config("configs/correction_abc_1700000000.yml", _sound_config_text([_room_peq()])), "ok", _C.REASON_CURRENT_CONFIG_ROOM_CORRECTION, id="test_check_correction_current_config_verdicts[generated-correction]"),
         pytest.param(_corr_case_current_config("configs/active_speaker_startup.yml", _round_tripped_active_config()), "ok", _C.REASON_CURRENT_CONFIG_MANAGED, id="test_check_correction_current_config_verdicts[round-tripped-active-graph]"),
         pytest.param(_corr_case_current_config("configs/operator.yml", _hand_written_config_on_the_jts_ring()), "warn", _C.REASON_CURRENT_CONFIG_UNCLASSIFIED, id="test_check_correction_current_config_verdicts[hand-written-on-the-jts-ring]"),
-        pytest.param(_corr_case_current_config_unreadable_config, "warn", _C.REASON_CAMILLA_CONFIG_UNREADABLE, id="test_check_correction_current_config_warns_when_the_config_cannot_be_read"),
-        pytest.param(_corr_case_current_config_unreadable_statefile, "warn", _C.REASON_CAMILLA_STATEFILE_UNREADABLE, id="test_check_correction_current_config_warns_on_an_unreadable_statefile"),
     ],
 )
 def test_check_correction_status(monkeypatch, tmp_path, setup, expected_status, expected_reason):

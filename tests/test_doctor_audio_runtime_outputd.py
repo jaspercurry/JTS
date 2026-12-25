@@ -5,18 +5,12 @@
 """Unit tests for the jasper-doctor jasper-outputd checks."""
 
 import json
-from pathlib import Path
 
 import pytest
 
-from jasper.route import observe as route_observe
-from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
-from jasper.cli.doctor._evidence import evidence
-from jasper.control.transport_eligibility import SAVED_DAC_NOT_ATTACHED_REMEDY
+from jasper.cli.doctor import audio_runtime_outputd
 from jasper.fanin.coupling import (
     DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
-    RING_ACTIVE_PLAYBACK_DEVICE,
-    RING_CAPTURE_DEVICE,
 )
 
 from ._doctor_audio_runtime_fixtures import (
@@ -24,17 +18,7 @@ from ._doctor_audio_runtime_fixtures import (
     _patch_status_reader,
     _seed_units,
 )
-from .active_speaker_fixtures import (
-    PASSIVE_ONLY_DAC_ID,
-    PASSIVE_ONLY_DAC_LABEL,
-    _active_topology,
-    passive_stereo_output_topology,
-    register_passive_only_dac,
-)
-from .doctor_test_support import record_active_dac
 from .test_doctor_audio_runtime_fanin import _patch_unreachable_status
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
-from jasper.output.topology_store import save_output_topology
 
 def _patch_ring_coupled_box(
     monkeypatch,
@@ -43,24 +27,17 @@ def _patch_ring_coupled_box(
     active_endpoint: bool = False,
     active_channels: int | None = None,
 ):
-    """Put the box on the shm_ring coupling, the way a converged box actually is.
+    """Write the outputd.env of a converged box.
 
-    #2285 P2: the ACTIVE snd-aloop endpoint is retired, so the roleful shapes
-    below (active single-ALSA) no longer have a direct-bridge form to model. The
-    reconciler no longer states ``JASPER_OUTPUTD_CONTENT_PCM`` at all — it
-    REMOVES the key, so ABSENT is the converged steady state for every box
-    shape. ``active_endpoint=True`` adds the reconciler's endpoint marker,
-    which is what selects the ACTIVE-ring transport shape rather than the
-    full-range stereo Ring B — the marker, never the observed device.
-
-    Call this LAST, after ``_patch_status_reader``: that one points the
-    endpoint evidence at the stereo ring, so an earlier call is silently undone.
+    ``active_endpoint=True`` adds the reconciler's endpoint marker, which is
+    what selects the ACTIVE-ring transport shape rather than the full-range
+    stereo Ring B — the marker, never the observed device.
     """
     env_lines = []
     if active_channels is not None:
         env_lines.append(f"JASPER_OUTPUTD_ACTIVE_CHANNELS={active_channels}")
     if active_endpoint:
-        # An armed box's three facts travel together: the marker, and the ring
+        # An armed box's two facts travel together: the marker, and the ring
         # PATH it must read. outputd bails at startup on the crossed pair, so a
         # fixture that armed the marker over Ring B's path would model a box
         # that cannot boot.
@@ -71,18 +48,6 @@ def _patch_ring_coupled_box(
     env_path = tmp_path / "outputd.env"
     env_path.write_text("\n".join(env_lines) + "\n", encoding="utf-8")
     monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(env_path))
-    if active_endpoint:
-        # ...and the third: CamillaDSP plays the ACTIVE ring, not Ring B.
-        monkeypatch.setattr(
-            route_observe,
-            "output_endpoint_evidence_from_statefiles",
-            lambda *paths: route_observe.OutputEndpointEvidence(
-                devices={
-                    "playback_device": RING_ACTIVE_PLAYBACK_DEVICE,
-                    "capture_device": RING_CAPTURE_DEVICE,
-                }
-            ),
-        )
 
 
 def test_the_doctor_reads_outputd_env_through_the_units_own_layering(
@@ -131,142 +96,6 @@ def test_outputd_content_bridge_detail_reports_every_mode():
     for malformed in ({}, {"content_bridge": None}, {"content_bridge": {}},
                       {"content_bridge": {"mode": ""}}):
         assert _outputd_content_bridge_detail(malformed) == "content_bridge=missing", malformed
-
-
-def _patch_disconnected_post_dsp_route(monkeypatch) -> None:
-    """Camilla on the retired ACTIVE snd-aloop lane, outputd on the ring."""
-    _seed_units()
-    _patch_status_reader(monkeypatch, _outputd_status_payload())
-    monkeypatch.setattr(
-        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
-        lambda *paths: route_observe.OutputEndpointEvidence(
-            devices={
-                "playback_device": "outputd_active_content_playback",
-                "capture_device": "plug:jasper_capture",
-            }
-        ),
-    )
-
-
-def _write_no_lane_active_topology(path: Path) -> None:
-    """Save a roleful layout on a DAC that declares no active outputd lane.
-
-    Uses the synthetic passive-only profile: every DAC in the shipped registry
-    now declares an active lane, so this remedy is pinned against the stand-in
-    for the next lane-less board. Callers must register it first with
-    ``register_passive_only_dac(monkeypatch)``.
-    """
-
-    save_output_topology(
-        OutputTopology.from_mapping({
-            "artifact_schema_version": 1,
-            "kind": OUTPUT_TOPOLOGY_KIND,
-            "topology_id": "default",
-            "name": "Mono active 2-way",
-            "status": "verified",
-            "hardware": {
-                "device_id": PASSIVE_ONLY_DAC_ID,
-                "device_label": PASSIVE_ONLY_DAC_LABEL,
-                "physical_output_count": 2,
-            },
-            "speaker_groups": [
-                {
-                    "id": "main",
-                    "label": "Main active speaker",
-                    "kind": "mono",
-                    "mode": "active_2_way",
-                    "channels": [
-                        {
-                            "role": "woofer",
-                            "physical_output_index": 0,
-                            "identity_verified": True,
-                        },
-                        {
-                            "role": "tweeter",
-                            "physical_output_index": 1,
-                            "identity_verified": True,
-                            "startup_muted": True,
-                            "protection_required": True,
-                        },
-                    ],
-                }
-            ],
-            "routing": {"mono_group_id": "main"},
-        }),
-        path,
-    )
-
-
-def test_route_disconnect_remedy_does_not_recommend_an_impossible_reconcile(
-    monkeypatch,
-    tmp_path,
-):
-    """When the saved layout needs a lane the DAC does not have, running the
-    reconciler cannot help — it is already resolving passive correctly. The
-    remedy must say what actually clears it instead of sending the operator
-    into a loop.
-
-    Asserted on the remedy STRING because that string is this helper's whole
-    output; the check itself is pinned on status + reason above.
-    """
-    register_passive_only_dac(monkeypatch)
-    topo_path = tmp_path / "output_topology.json"
-    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topo_path))
-    _write_no_lane_active_topology(topo_path)
-
-    remedy = audio_runtime_outputd._transport_route_remedy()
-
-    assert PASSIVE_ONLY_DAC_LABEL in remedy
-    assert "/sound/speaker/" in remedy
-    assert "audio-hardware-reconcile" not in remedy
-    # Passive is not a free remedy: it sends full-range into every assigned
-    # output, which on an actively-wired cabinet reaches a bare tweeter. An
-    # operator following doctor's advice must be told that.
-    assert "full-range audio to every output" in remedy
-    assert "its own crossover" in remedy
-    assert "attach an active-capable DAC" in remedy
-
-
-@pytest.mark.parametrize(
-    ("layout", "attached", "saved_dac_missing"),
-    [
-        pytest.param(
-            _active_topology("mono", "active_2_way"), "apple_usb_c_dongle", True,
-            id="another-dac",
-        ),
-        pytest.param(
-            _active_topology("mono", "active_2_way"), "hifiberry_dac8x_studio", False,
-            id="same-dac-family",
-        ),
-        # No driver split to hold back: a reconcile clears this one.
-        pytest.param(
-            passive_stereo_output_topology(), "apple_usb_c_dongle", False,
-            id="normal-speaker-on-another-dac",
-        ),
-    ],
-)
-def test_the_route_rows_ask_for_the_saved_dac_when_a_reconcile_cannot_help(
-    monkeypatch, tmp_path, layout, attached, saved_dac_missing
-):
-    """The reconciler clears the active lane on another DAC. See ADR-0508."""
-    topology_path = tmp_path / "output_topology.json"
-    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
-    save_output_topology(layout, topology_path)
-    record_active_dac(attached)
-    evidence.seed("camilla_config", ("/tmp/statefile.yml", "/tmp/loaded.yml"))
-    evidence.seed("camilla_devices:/tmp/loaded.yml", {
-        "capture_type": "Alsa",
-        "capture_device": RING_CAPTURE_DEVICE,
-        "playback_device": RING_ACTIVE_PLAYBACK_DEVICE,
-    })
-
-    coupling = audio_runtime_fanin.check_fanin_coupling()
-
-    assert coupling.status == "warn"
-    assert [
-        SAVED_DAC_NOT_ATTACHED_REMEDY in text
-        for text in (audio_runtime_outputd._transport_route_remedy(), coupling.detail)
-    ] == [saved_dac_missing, saved_dac_missing]
 
 
 def _outputd_aec_clock_payload(
@@ -734,36 +563,6 @@ def _case_single_alsa_active_lane(monkeypatch, tmp_path):
     _patch_ring_coupled_box(monkeypatch, tmp_path, active_endpoint=True, active_channels=2)
 
 
-def _case_active_graph_feeds_passive_reader(monkeypatch, tmp_path):
-    monkeypatch.setenv(
-        "JASPER_OUTPUT_TOPOLOGY_PATH", str(tmp_path / "output_topology.json")
-    )
-    _patch_disconnected_post_dsp_route(monkeypatch)
-
-
-def _case_transport_evidence_unavailable(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(monkeypatch, _outputd_status_payload())
-    monkeypatch.setattr(
-        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
-        lambda *paths: route_observe.OutputEndpointEvidence(
-            devices=None,
-            errors=("statefile unavailable",),
-        ),
-    )
-
-
-def _case_transport_evidence_parked(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(monkeypatch, _outputd_status_payload())
-    monkeypatch.setattr(
-        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
-        lambda *paths: route_observe.OutputEndpointEvidence(
-            devices=None, endpoint_recognized=False, parked=True
-        ),
-    )
-
-
 def _case_tts_ceiling(overrides):
     def _case(monkeypatch, tmp_path):
         _seed_units()
@@ -792,18 +591,6 @@ def _case_marker_armed_member_ok(monkeypatch, tmp_path):
             period_frames=1024,
         ),
     )
-    from jasper.fanin.coupling import RING_PLAYBACK_DEVICE
-
-    monkeypatch.setattr(
-        route_observe,
-        "output_endpoint_evidence_from_statefiles",
-        lambda *paths: route_observe.OutputEndpointEvidence(
-            devices={
-                "playback_device": RING_PLAYBACK_DEVICE,
-                "capture_device": RING_CAPTURE_DEVICE,
-            }
-        ),
-    )
 
 
 _R = audio_runtime_outputd
@@ -819,9 +606,6 @@ _SILENT = {"speaker_silent": True}
         pytest.param(_case_shm_ring_content_source, "ok", "", None, id="test_outputd_service_ok_with_shm_ring_content_source"),
         pytest.param(_case_daemon_lags_its_own_env, "fail", _R.REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH, None, id="test_outputd_service_fails_when_the_daemon_lags_its_own_env"),
         pytest.param(_case_single_alsa_active_lane, "ok", "", None, id="test_outputd_service_ok_with_single_alsa_active_lane"),
-        pytest.param(_case_active_graph_feeds_passive_reader, "fail", _R.REASON_OUTPUTD_TRANSPORT_ROUTE_UNPAIRED, None, id="test_outputd_service_fails_when_active_graph_feeds_passive_reader"),
-        pytest.param(_case_transport_evidence_unavailable, "warn", _R.REASON_OUTPUTD_TRANSPORT_EVIDENCE_UNKNOWN, None, id="test_outputd_service_warns_when_transport_evidence_is_unavailable"),
-        pytest.param(_case_transport_evidence_parked, "ok", "", None, id="test_outputd_service_ok_while_the_box_is_parked"),
         pytest.param(_case_tts_ceiling({"connections_rejected": 3}), "ok", _R.REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED, None, id="test_outputd_service_reports_tts_ceiling_counters_without_escalating[connections-rejected]"),
         pytest.param(_case_tts_ceiling({"frame_timeouts": 2}), "ok", _R.REASON_OUTPUTD_TTS_FRAME_TIMEOUTS, None, id="test_outputd_service_reports_tts_ceiling_counters_without_escalating[frame-timeouts]"),
         pytest.param(_case_fake_backend, "fail", _R.REASON_OUTPUTD_BACKEND_NOT_ALSA, None, id="test_outputd_service_fails_on_fake_backend"),

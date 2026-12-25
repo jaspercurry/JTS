@@ -25,7 +25,7 @@ from ._shared import (
     service_state_failure,
     systemctl_unavailable_result,
 )
-from .audio_runtime_fanin import ASOUND_CONF_PATH, asound_pcm_block, requires_roleful_graph
+from .audio_runtime_fanin import ASOUND_CONF_PATH, asound_pcm_block
 from jasper.platform.service_units import OUTPUTD_SERVICE
 
 if TYPE_CHECKING:
@@ -43,8 +43,6 @@ REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED = "outputd_tts_connections_rejected"
 REASON_OUTPUTD_TTS_FRAME_TIMEOUTS = "outputd_tts_frame_timeouts"
 REASON_OUTPUTD_XRUN_RATE_SUSTAINED = "outputd_xrun_rate_sustained"
 REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH = "outputd_content_source_mismatch"
-REASON_OUTPUTD_TRANSPORT_ROUTE_UNPAIRED = "outputd_transport_route_unpaired"
-REASON_OUTPUTD_TRANSPORT_EVIDENCE_UNKNOWN = "outputd_transport_evidence_unknown"
 REASON_OUTPUTD_DAC_PCM_MISMATCH = "outputd_dac_pcm_mismatch"
 REASON_OUTPUTD_RING_FORMAT_SHEAR = "outputd_ring_format_shear"
 REASON_OUTPUTD_RING_CHANNELS_SHEAR = "outputd_ring_channels_shear"
@@ -135,7 +133,7 @@ def _outputd_status_payload() -> OutputdStatus | CheckResult:
 
 
 def _outputd_content_bridge_detail(data: OutputdStatus) -> str:
-    """Report outputd's resolved content source (``direct`` or ``shm_ring``)."""
+    """Report outputd's content source (``shm_ring`` or ``dac_content_ring``)."""
     bridge = data.get("content_bridge")
     if not isinstance(bridge, dict):
         return "content_bridge=missing"
@@ -250,54 +248,6 @@ def _outputd_buffer_health(
 
 
 
-def _transport_route_remedy() -> str:
-    """Return the remedy that actually clears a post-DSP route disconnect.
-
-    Four branches, because naming the reconciler is only right for one of them:
-    a roleful layout on a DAC with no active outputd lane, or on a DAC it was
-    not saved for (ADR-0508), can never be reconciled, and a DAC with no
-    registered profile is neither proven futile nor proven reconcilable.
-    """
-    from jasper.active_speaker.playback_route import (
-        ActiveLaneCapabilityGap,
-        UnrecognizedDacProfile,
-        active_lane_capability_gap,
-    )
-    from jasper.control.transport_eligibility import (
-        SAVED_DAC_NOT_ATTACHED_REMEDY,
-        active_endpoint_remedy,
-    )
-    topology = evidence.output_topology()
-    gap = active_lane_capability_gap(topology)
-    if isinstance(gap, ActiveLaneCapabilityGap):
-        return (
-            f". {gap.device_label} does not support the active speaker lane, so "
-            "this cannot be reconciled: choose \"Normal speaker\" on this "
-            "speaker's /sound/speaker/ page (a normal speaker gets full-range audio to "
-            "every output — only safe when the speaker has its own "
-            "crossover), or attach an active-capable DAC."
-        )
-    if isinstance(gap, UnrecognizedDacProfile):
-        return (
-            f". DAC profile {gap.device_id!r} is not recognized, so whether it "
-            "supports the active speaker lane is unknown: "
-            "jasper-audio-hardware-reconcile may not help here until a profile "
-            "for this DAC exists."
-        )
-    # A normal layout on another DAC has no lane held off: a reconcile clears it.
-    if (
-        requires_roleful_graph()
-        and active_endpoint_remedy(topology) == SAVED_DAC_NOT_ATTACHED_REMEDY
-    ):
-        return f". Remedy: {SAVED_DAC_NOT_ATTACHED_REMEDY}"
-    return (
-        ". Run jasper-audio-hardware-reconcile to restore the paired "
-        "CamillaDSP playback/outputd capture lane, then re-run "
-        "jasper-fanin-coupling-reconcile --auto only if the coupling check also "
-        "reports Ring A/Ring B drift."
-    )
-
-
 def _outputd_transport_health(
     data: OutputdStatus,
     content: dict[str, object],
@@ -305,8 +255,8 @@ def _outputd_transport_health(
     *,
     outputd_env: dict[str, str],
     active_channels: int | None,
-) -> tuple[str, str, str, str] | CheckResult:
-    """Validate outputd's live topology, endpoint coherence and DAC PCM.
+) -> tuple[str, str] | CheckResult:
+    """Validate outputd's live content source and DAC PCM.
 
     ``outputd_env`` follows the unit's ``EnvironmentFile=`` layering
     (:func:`outputd_reconciled_env`), so
@@ -315,14 +265,7 @@ def _outputd_transport_health(
     :func:`check_content_transport_coherence`'s.
     """
     from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
-    from jasper.route.observe import output_endpoint_evidence_from_statefiles
-    from jasper.platform.paths import crossover_statefile
-
-    from .audio_runtime_camilla import evidence_statefile
-    from jasper.route.transport_coherence import (
-        transport_coherence_errors,
-        transport_topology_for_coupling,
-    )
+    from jasper.route.transport_coherence import transport_topology_for_coupling
 
     # NO COUPLING HANDED IN: the planner reads outputd's own env, which is the
     # half this check is about. Its resolved SHAPE is the content hop's class —
@@ -345,42 +288,6 @@ def _outputd_transport_health(
             "restart outputd onto it.",
             reason=REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH,
         )
-    live_outputd_env = dict(outputd_env)
-    endpoint_evidence = output_endpoint_evidence_from_statefiles(
-        evidence_statefile(), crossover_statefile()
-    )
-    transport_evidence_warning = ""
-    if endpoint_evidence.parked:
-        # Nothing to compare: the parked graph feeds no post-DSP endpoint by
-        # decision, and the active-speaker runtime graph check warns about it.
-        pass
-    elif (
-        endpoint_evidence.devices is None
-        or not endpoint_evidence.endpoint_recognized
-    ):
-        evidence_detail = "; ".join(endpoint_evidence.errors) or (
-            "loaded graph does not target a registered output endpoint"
-        )
-        transport_evidence_warning = (
-            "post-DSP transport coherence unknown: " + evidence_detail
-        )
-    else:
-        transport_errors = transport_coherence_errors(
-            outputd_env=live_outputd_env,
-            camilla_devices=endpoint_evidence.devices,
-            read_saved_topology=evidence.saved_topology_for_wire,
-            allow_grouping_capture=True,
-        )
-        if transport_errors:
-            return CheckResult(
-                "jasper-outputd",
-                "fail",
-                "; ".join(transport_errors) + _transport_route_remedy(),
-                reason=REASON_OUTPUTD_TRANSPORT_ROUTE_UNPAIRED,
-            )
-    local_pipe_detail = f"content_source={actual_content_source}" + (
-        ", loaded graph=parked" if endpoint_evidence.parked else ""
-    )
     if dac.get("pcm") != _OUTPUTD_EXPECTED_DAC_PCM:
         return CheckResult(
             "jasper-outputd",
@@ -401,13 +308,7 @@ def _outputd_transport_health(
         f"speaker_reference_udp={reference_outputs.get('udp_target')!r}, "
         f"chip_ref_pcm={reference_outputs.get('chip_ref_pcm')!r}"
     )
-    return (
-        transport_evidence_warning,
-        local_pipe_detail,
-        reference_detail,
-        topology.name,
-    )
-
+    return reference_detail, topology.name
 
 
 @doctor_check(core=True)
@@ -457,12 +358,7 @@ def check_outputd_service() -> CheckResult:
     )
     if isinstance(transport_health, CheckResult):
         return transport_health
-    (
-        transport_evidence_warning,
-        local_pipe_detail,
-        reference_detail,
-        content_hop,
-    ) = transport_health
+    reference_detail, content_hop = transport_health
     active_detail = (
         f", active_channels={active_channels}" if active_channels is not None else ""
     )
@@ -521,24 +417,18 @@ def check_outputd_service() -> CheckResult:
             "`journalctl -u jasper-outputd | grep xrun`.",
             reason=REASON_OUTPUTD_XRUN_RATE_SUSTAINED,
         )
-    status = "warn" if transport_evidence_warning else "ok"
     # Cumulative-since-start ceiling counters, same idiom as dropped_commands
     # below: never their own escalation (one boot-time refusal would latch
     # warn until restart), but worth a pinnable reason when nothing else did.
-    if transport_evidence_warning:
-        evidence_reason = REASON_OUTPUTD_TRANSPORT_EVIDENCE_UNKNOWN
-    elif tts_connections_rejected:
+    if tts_connections_rejected:
         evidence_reason = REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED
     elif tts_frame_timeouts:
         evidence_reason = REASON_OUTPUTD_TTS_FRAME_TIMEOUTS
     else:
         evidence_reason = ""
-    transport_detail = (
-        f", {transport_evidence_warning}" if transport_evidence_warning else ""
-    )
     return CheckResult(
         "jasper-outputd",
-        status,
+        "ok",
         f"active, backend=alsa, frames_written={frames}, "
         f"content_buffer_frames={content.get('buffer_frames')}, "
         f"dac_buffer_frames={dac.get('buffer_frames')}, "
@@ -546,7 +436,7 @@ def check_outputd_service() -> CheckResult:
         f"content_empty_periods={content_empty}, "
         f"content_partial_periods={content_partial}, "
         f"content_eagain_count={content_eagain}, "
-        f"{local_pipe_detail}, "
+        f"content_source={content.get('source')}, "
         f"tts_pending_frames={tts_pending}, "
         f"tts_max_pending_frames={tts_max_pending}, "
         f"tts_over_budget_ms={tts_over_budget_ms}, "
@@ -558,8 +448,7 @@ def check_outputd_service() -> CheckResult:
         f"{reference_detail}, "
         f"progress_age_ms={progress.age_ms}"
         f"{active_detail}"
-        f"{ring_detail}"
-        f"{transport_detail}",
+        f"{ring_detail}",
         reason=evidence_reason,
     )
 
