@@ -21,12 +21,11 @@
   3. No park record is written, because the unit did not fail. The line is
      `event=recovery.retry unit=<unit> from=stopped`, or `recovery.retry_refused`.
 - **Consequences:** The music comes back 3 to 7 minutes after such a stop. A killed install is not
-  healed: only fan-in, CamillaDSP and outputd come back. mux, the renderers and voice, which the install
-  also stops, stay off until something else starts them: the next deploy or a reboot. A person who stops
-  one of these units to look at the box must stop `jasper-recover.timer` first. ADR-0349 rejected a
-  watcher for CamillaDSP "stopped", and that stands: its case was the gate's refusal, which only the
-  doctor reports, and its cost was a second watcher. This rule adds a case to the sweep that exists.
-  fan-in is not in the list: nothing stops it alone, and CamillaDSP's `Wants=` starts it. The renderers,
-  mux and voice are not in the list either: they have owners that turn them off for good. Rejected:
-  `Upholds=` (it restarts a deliberate park, ADR-0487), and a start in each owner's exception path (a
-  killed process runs none).
+  healed: the sweep brings back only fan-in, CamillaDSP and outputd. mux, the renderers and voice, which
+  the install also stops, stay off until something else starts them. A person who stops one of these
+  units to look at the box must stop `jasper-recover.timer` first. ADR-0349 rejected a watcher for
+  CamillaDSP "stopped", and that stands: its case was the gate's refusal, which only the doctor reports,
+  and its cost was a second watcher. This rule adds a case to the sweep that exists. fan-in is not in the
+  list: nothing stops it alone, and CamillaDSP's `Wants=` starts it. The renderers, mux and voice are not
+  in the list either: they have owners that turn them off for good. Rejected: `Upholds=` (it restarts a
+  deliberate park, ADR-0487), and a start in each owner's exception path (a killed process runs none).
