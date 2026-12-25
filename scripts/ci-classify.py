@@ -18,6 +18,7 @@ import argparse
 import html
 import os
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -125,6 +126,23 @@ TARGET_REGISTRIES = {
         "CI-routing policy pytest targets",
     ),
 }
+
+
+def pytest_shard(index: int, count: int) -> tuple[str, ...]:
+    """Every ``count``-th file of the hardware-free suite, from ``index``."""
+
+    names = sorted(path.name for path in (ROOT / "tests").glob("test_*.py"))
+    return tuple(f"tests/{name}" for name in names[index::count])
+
+
+def _print_pytest_targets(targets: Sequence[str]) -> int:
+    # Pytest collects a file named on its command line even inside
+    # `norecursedirs`, the setting that keeps the paid suite out.
+    if not targets or any("voice_eval" in Path(item).parts for item in targets):
+        print("pytest targets are empty or name a paid test", file=sys.stderr)
+        return 1
+    print("\n".join(targets))
+    return 0
 
 
 class ChangedFileError(RuntimeError):
@@ -328,6 +346,13 @@ def _parser() -> argparse.ArgumentParser:
         parser.add_argument(
             f"--{flag}", action="store_true", help=f"print the {label} and exit"
         )
+    parser.add_argument(
+        "--pytest-shard",
+        nargs=2,
+        type=int,
+        metavar=("INDEX", "COUNT"),
+        help="print one zero-based shard of the hardware-free test files and exit",
+    )
     return parser
 
 
@@ -335,8 +360,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     for flag, (targets, _) in TARGET_REGISTRIES.items():
         if getattr(args, flag.replace("-", "_")):
-            print("\n".join(targets))
-            return 0
+            return _print_pytest_targets(targets)
+    if args.pytest_shard:
+        return _print_pytest_targets(pytest_shard(*args.pytest_shard))
 
     decision = decision_from_git(args.event, args.base, args.head)
     print(f"lane={decision.lane}")

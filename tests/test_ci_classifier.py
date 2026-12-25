@@ -454,6 +454,19 @@ def test_cli_target_flags_print_their_registry(
         assert capsys.readouterr().out.splitlines() == list(targets)
 
 
+def test_a_paid_test_never_reaches_a_pytest_command_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        ci_classifier,
+        "pytest_shard",
+        lambda index, count: ("tests/test_a.py", "tests/voice_eval/regression/test_b.py"),
+    )
+
+    assert ci_classifier.main(["--pytest-shard", "0", "1"]) != 0
+    assert capsys.readouterr().out == ""
+
+
 # ------------------------------------------------------------------- workflow
 
 

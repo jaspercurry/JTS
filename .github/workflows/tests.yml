@@ -234,12 +234,17 @@ jobs:
           .venv/bin/pytest -q --tb=short "${routing_policy_tests[@]}"
 
   pytest:
-    name: pytest
+    name: pytest (${{ matrix.shard }})
     needs: [classify, python-policy]
     if: ${{ needs.classify.outputs.lane == 'full' }}
     runs-on: ubuntu-latest
-    # About twice the 13-15 minute full run (#5288).
-    timeout-minutes: 30
+    # About twice a slow shard.
+    timeout-minutes: 15
+    strategy:
+      # One run reports the failures of every shard.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     # Default provider for tests that load jasper.voice.config (the config
     # loader hard-fails without this set). Individual tests can override.
     env:
@@ -254,10 +259,17 @@ jobs:
       - name: Lint (ruff)
         # Runs before the suite for fast feedback on undefined names /
         # dead imports.
+        if: strategy.job-index == 0
         run: .venv/bin/ruff check .
 
       - name: Test (hardware-free)
-        run: scripts/test-merge
+        env:
+          SHARD: ${{ strategy.job-index }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          targets="$(python3 scripts/ci-classify.py --pytest-shard "$SHARD" "$SHARDS")"
+          xargs scripts/test-merge <<< "$targets"
 
   js:
     needs: classify

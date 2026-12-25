@@ -150,13 +150,13 @@ Two operational notes:
   to it and must be added by hand with a note saying why.
 - **Emergency override.** If CI is wedged or GitHub Actions is down and a
   fix genuinely cannot wait, do not leave `main` unprotected. If the
-  aggregate itself is broken, first restore the `pytest`, `python policy`
+  aggregate itself is broken, first restore the `pytest (N)`, `python policy`
   and `rust` contexts, then diagnose. The rollback API shape is:
 
   ```sh
   gh api -X PUT repos/<owner>/<repo>/branches/main/protection \
     -H "Accept: application/vnd.github+json" --input - <<'JSON'
-  {"required_status_checks":{"strict":false,"contexts":["pytest","python policy","rust"]},
+  {"required_status_checks":{"strict":false,"contexts":["pytest (0)","pytest (1)","pytest (2)","python policy","rust"]},
    "enforce_admins":true,"required_pull_request_reviews":null,
    "restrictions":null,"allow_force_pushes":false,"allow_deletions":false,
    "required_conversation_resolution":true}
@@ -174,12 +174,13 @@ Two operational notes:
   gate (pyproject.toml config) as steps before pytest, then the
   hardware-free suite in parallel (paid `tests/voice_eval` is never collected
   by default).
-  Full CI's `pytest` job runs this lane on Python 3.13 only — the
-  deployed interpreter (PiOS Trixie ships python3.13).
+  Full CI's `pytest` job runs this lane in three shards, each with a third
+  of the test files, on Python 3.13 only — the deployed interpreter
+  (PiOS Trixie ships python3.13).
 - **Python static checks** (`ruff check .` and `mypy`) — `ruff check .`
-  runs once in the `pytest` job before the test suite (also
+  runs once, in the first `pytest` shard before its tests (also
   covered locally by `scripts/test-fast` and `pre-commit`). `mypy` runs
-  once, inside `scripts/test-merge`, so the same lenient, baselined gate
+  inside `scripts/test-merge`, so the same lenient, baselined gate
   applies identically in CI and locally — no separate CI-only mypy step.
   mypy starts permissive and baselined so existing type debt does not
   block day-one adoption, but new unbaselined errors fail the job.
