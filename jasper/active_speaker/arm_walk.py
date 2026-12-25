@@ -2,44 +2,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Drive the crossover-v2 position gate with the lab turntable arm.
+"""Drive the crossover position gate with the lab turntable arm.
 
-The session publishes ``capture.position_pending`` on ``GET
-/sound/speaker/crossover/status`` and holds every begin until something POSTs
-``/sound/speaker/crossover/v2/position-ready``; the turntable adapter moves the
-microphone. This module is the loop that joins them, kept as a contract
-rather than a throwaway per-campaign script.
+One turn per held capture: poll status -> power preflight -> move -> settle -> position-ready. The walk ends when its
+session publishes a terminal ``capture.status`` (:data:`SESSION_ENDED_STATUSES`).
 
-The browser/human flow is untouched and stays first-class; this is the
-opt-in lab-arm path only (nothing starts it, no unit, no timer). The loop,
-one turn per held capture::
+Safety:
 
-    poll status -> power preflight -> move -> settle -> position-ready
+* Power is read before every WALK move, and any sign voids the attestation, because the saved zero may no longer be the
+  acoustic axis. The park is not re-checked here: the adapter's own preflight still blocks a brownout move.
+* A pose outside :data:`~jasper.active_speaker.angle_capture.ARM_ENVELOPE_DEG` is refused before any move.
+* The arm parks at 0 deg and is verified on EVERY exit path, including :data:`PARK_ON_SIGNALS`.
+* The settle never goes under :data:`SETTLE_FLOOR_S`: checked at configure time and MEASURED per release.
 
-A walk ends when its session does: the same poll carries ``capture.status``,
-and the three terminal values (:data:`SESSION_ENDED_STATUSES`) are the cue
-to stop (``complete`` a clean finish, ``stopped`` -> :data:`EXIT_SESSION_STOPPED`,
-``failed`` -> :data:`EXIT_SESSION_FAILED`). A terminal status only counts
-once this walk has seen its session LIVE, since the wizard keeps one capture
-slot and a walk launches before its session opens.
-
-Safety invariants, each a test in ``tests/test_arm_walk.py``: power is
-re-read before every WALK move (any sign VOIDS attestation ->
-:data:`EXIT_POWER_VOID`, park not re-checked -- the adapter's own preflight
-still blocks a brownout move); the envelope is clamped to
-:data:`~jasper.active_speaker.angle_capture.ARM_ENVELOPE_DEG` before any
-move; the arm parks at 0 deg and is verified (``abs(offset) <
-PARK_TOLERANCE_DEG``) on EVERY exit path, including :data:`PARK_ON_SIGNALS`;
-park may re-issue ``move_to(0)`` once after a ``port_busy`` refusal;
-``set-zero`` is never invoked (:data:`_TOOL_SUBCOMMANDS` is the complete
-adapter-verb set); the settle never goes under :data:`SETTLE_FLOOR_S`,
-validated at configure time and MEASURED per release.
-
-Attestation, not a nanny: the adapter requires two ``--confirm-*`` flags per
-move; the operator answers ONCE with ``--attest-rig-clear``, which the CLI
-checks before a walk starts, and every move carries both flags. A power sign
-is the one thing that voids it, since that is when the saved zero may no
-longer be the acoustic axis.
+The operator answers ONCE with ``--attest-rig-clear``, and every move carries the adapter's two ``--confirm-*`` flags.
 """
 
 from __future__ import annotations
@@ -69,17 +45,11 @@ from .wizard_client import CAPTURE_CANCEL_PATH as CAPTURE_CANCEL_PATH, STATUS_PA
 logger = logging.getLogger(__name__)
 
 
-# --------------------------------------------------------------------------- #
-# the numbers
-# --------------------------------------------------------------------------- #
-
-#: The owner's stated minimum settle. A configured settle under this is
-#: refused; a MEASURED settle under it ends the walk (the capture is not the
-#: pose it says).
+#: The owner's stated minimum settle. A configured settle under this is refused; a MEASURED one ends the walk, because
+#: the capture is not the pose it says.
 SETTLE_FLOOR_S = 10.0
 
-#: The settle proven on hardware: the value the graded night
-#: ran, spending 5% of the gate's 600 s hold.
+#: The settle proven on hardware; it spends 5% of the gate's 600 s hold.
 DEFAULT_SETTLE_S = 30.0
 
 #: Settle after the park move, before reading the offset back.
@@ -92,62 +62,48 @@ DEFAULT_IDLE_CEILING_S = 1200.0
 
 DEFAULT_STUCK_ALARM_S = 300.0
 
-#: Status endpoint unreadable for this long with no good read. A blip is
-#: absorbed; a wrong ``--hostname``, a 403, or a stopped wizard never clears.
+#: How long the status may stay unreadable. A blip is absorbed; a wrong ``--hostname``, a 403 or a stopped wizard never
+#: clears.
 DEFAULT_UNREADABLE_CEILING_S = 60.0
 
 DEFAULT_TOOL_PATH = Path(__file__).resolve().parents[1] / "turntable" / "jts_turntable.py"
 
-# Issue #2516: the vendor retries offset/probe/position itself; stop is safe to
-# repeat here because it is idempotent before the absolute position re-homes.
+# #2516: the vendor adapter retries offset, probe and position itself. A second stop is safe because it is idempotent
+# before the absolute position re-homes.
 _VENDOR_HEARTBEAT_FRAME_ERROR = "heartbeat byte appeared inside a protocol frame"
 _VENDOR_RETRY_S = 1.0
 
-#: Every adapter verb this module may emit. ``set-zero`` is deliberately
-#: absent: no automated walk may redefine the saved acoustic-axis zero.
+#: Every adapter verb this module may emit. ``set-zero`` is absent: no automated walk may redefine the saved
+#: acoustic-axis zero.
 _TOOL_SUBCOMMANDS = frozenset({"detect", "power", "stop", "position", "offset"})
 
-
-# --------------------------------------------------------------------------- #
-# exit codes -- part of the contract, because the caller is a script
-# --------------------------------------------------------------------------- #
 
 EXIT_OK = 0
 #: A power sign voided the attestation. The arm is parked; fix the supply.
 EXIT_POWER_VOID = 3
-#: A move was refused or did not complete. The arm is parked.
 EXIT_MOVE_FAILED = 4
 EXIT_STUCK = 6
-#: The session itself reported ``status="failed"``; its error is on the line.
 EXIT_SESSION_FAILED = 7
-#: Nothing ever asked the arm to move before the idle ceiling.
 EXIT_IDLE_CEILING = 8
-#: The settle actually taken was under :data:`SETTLE_FLOOR_S`.
 EXIT_SETTLE_FLOOR = 11
-#: The run was configured in a way this module refuses before it moves anything.
+#: Refused as configured, before anything moved.
 EXIT_REFUSED = 12
-#: The session did not accept a position-ready: the microphone is at the
-#: angle named, but nothing was released, so the walk stops rather than
-#: count a capture that never began.
+#: The session did not accept a position-ready: nothing was released, so the walk stops rather than count a capture that
+#: never began.
 EXIT_RELEASE_REJECTED = 13
-#: The status endpoint could not be read for a whole
-#: :data:`DEFAULT_UNREADABLE_CEILING_S`. Usually the wrong ``--hostname``.
+#: Unreadable for a whole :data:`DEFAULT_UNREADABLE_CEILING_S`, usually a wrong ``--hostname``.
 EXIT_STATUS_UNREACHABLE = 14
-#: The session this walk was serving was STOPPED. Not :data:`EXIT_OK` (a
-#: stopped session measured fewer positions than planned); not
-#: :data:`EXIT_SESSION_FAILED` (nothing failed, no error to report).
+#: The session was STOPPED: not :data:`EXIT_OK` (fewer positions than planned), not :data:`EXIT_SESSION_FAILED` (no
+#: error to report).
 EXIT_SESSION_STOPPED = 15
 
-#: Signals that stop a walk THROUGH its park rather than around it. SIGHUP is
-#: the remote spelling (an ssh transport going away hangs up the process
-#: group). :func:`install_park_on_signals` installs them and exits
-#: ``SIGNAL_EXIT_BASE + signum``.
+#: Signals that stop a walk THROUGH its park. SIGHUP is how a REMOTE walk is stopped: sshd hangs up the process group
+#: when the transport goes away.
 PARK_ON_SIGNALS: tuple[signal.Signals, ...] = (
     signal.SIGHUP, signal.SIGINT, signal.SIGTERM,
 )
 SIGNAL_EXIT_BASE = 128
-#: Ended by a signal, park RUN on the way out. Derived, not spelled
-#: 129/130/143, so these and the handler's ``sys.exit`` can never disagree.
+#: Ended by a signal, with the park RUN on the way out.
 EXIT_HANGUP_PARKED = SIGNAL_EXIT_BASE + int(signal.SIGHUP)
 EXIT_INTERRUPTED_PARKED = SIGNAL_EXIT_BASE + int(signal.SIGINT)
 EXIT_TERMINATED_PARKED = SIGNAL_EXIT_BASE + int(signal.SIGTERM)
@@ -173,24 +129,14 @@ EXIT_NAMES: Mapping[int, str] = {
 def install_park_on_signals() -> None:
     """The FIRST SIGHUP/SIGTERM/SIGINT becomes ``SystemExit``; the rest are ignored.
 
-    :meth:`ArmWalk.run` parks in a ``finally`` that a bare default SIGTERM
-    would skip, abandoning the arm wherever the walk stopped. SIGHUP is in the
-    set because it is how a REMOTE walk is stopped: sshd hangs up the process
-    group when the transport goes away, and Python's default for SIGHUP is
-    death without unwinding.
-
-    Disarming on the first fire is the other half: the unwind IS the park, and
-    the park drives the adapter as a subprocess, so a handler still armed
-    during it would raise a second ``SystemExit`` mid-travel and abandon the
-    arm at an unknown angle. The park is bounded by the adapter's own
-    subprocess timeout; ``SIGKILL`` remains the escape hatch.
+    :meth:`ArmWalk.run` parks in a ``finally``, which Python's default for SIGHUP and SIGTERM skips. The unwind IS the
+    park, and the park drives the adapter as a subprocess: a second ``SystemExit`` during it would abandon the arm at an
+    unknown angle. The adapter's own subprocess timeout bounds the park; ``SIGKILL`` is the escape hatch.
     """
     def _stop_once(signum: int, _frame: object) -> None:
         for sig in PARK_ON_SIGNALS:
             signal.signal(sig, signal.SIG_IGN)
-        # 128 + signum, the shell's own spelling for "ended by this signal", so
-        # the three endings stay distinguishable in a trail. EXIT_NAMES names
-        # them; SIGNAL_EXIT_BASE is where the rule lives.
+        # The shell's own spelling for "ended by this signal".
         sys.exit(SIGNAL_EXIT_BASE + signum)
 
     for sig in PARK_ON_SIGNALS:
@@ -201,14 +147,9 @@ class ArmWalkRefused(Exception):
     """The run may not start as configured. Nothing has moved."""
 
 
-# --------------------------------------------------------------------------- #
-# the seams
-# --------------------------------------------------------------------------- #
-
-
 @dataclass(frozen=True)
 class PowerVerdict:
-    """One power reading. ``clean`` is the only thing that admits a motion."""
+    """One power reading; only a ``clean`` one admits a motion."""
 
     clean: bool
     detail: str
@@ -216,7 +157,7 @@ class PowerVerdict:
 
 @dataclass(frozen=True)
 class Pending:
-    """What the session is waiting for -- ``capture.position_pending``, typed."""
+    """``capture.position_pending``, typed."""
 
     index: int
     attempt: int
@@ -225,7 +166,6 @@ class Pending:
 
     @property
     def key(self) -> tuple[int, int]:
-        """The gate's own identity for a hold: ``(index, attempt)``."""
         return (self.index, self.attempt)
 
 
@@ -233,20 +173,10 @@ class Pending:
 class Poll:
     """One read of the envelope.
 
-    ``failed_error`` is the session's OWN error string on ``capture.status == "failed"``,
-    turning a dead session into an immediate exit instead of a
-    :data:`DEFAULT_STUCK_ALARM_S` wait; which SESSION it is attributed to is the walk's
-    own decision (:meth:`ArmWalk._session_ended`).
-
-    ``readable`` is whether the envelope was READ at all, separate from ``in_flight``
-    since conflating them would blame issue #2506 for a URL typo. An unreadable poll
-    still reports ``in_flight=True``; :data:`WalkConfig.unreadable_ceiling_s` ends an
-    unbroken run of them.
-
-    ``ended`` is the TERMINAL ``capture.status`` a finished session published
-    (:data:`SESSION_ENDED_STATUSES`), or empty -- a third state, not the negation of
-    ``in_flight``: no capture block at all means no session has opened yet.
-
+    ``readable`` is apart from ``in_flight``: an unreadable poll still reports ``in_flight=True``, so a URL typo is
+    not diagnosed as a stuck capture; :data:`WalkConfig.unreadable_ceiling_s` ends an unbroken run of them. ``ended``
+    is the TERMINAL ``capture.status`` of a finished session, or empty: with no capture block at all, no session has
+    opened yet. ``failed_error`` is the session's OWN error string.
     """
 
     pending: Pending | None
@@ -269,14 +199,12 @@ class Mover(Protocol):
         """Move to a signed absolute angle. ``True`` only on a confirmed ok."""
 
     def offset_deg(self) -> float | None:
-        """The signed readback from the saved zero, or ``None`` if unreadable. Callers consume the
-        MAGNITUDE only (see the module docstring).
+        """The signed readback from the saved zero, ``None`` if unreadable. Its sign is negated upstream, so callers
+        read the MAGNITUDE only.
         """
 
 
 class Session(Protocol):
-    """The measurement session, over HTTP."""
-
     def poll(self) -> Poll: ...
 
     def release(self, index: int, attempt: int) -> tuple[int, str]:
@@ -286,16 +214,10 @@ class Session(Protocol):
         """POST capture-cancel. Returns ``(http_status, body)``; never raises."""
 
 
-# --------------------------------------------------------------------------- #
-# the turntable adapter, as a Mover
-# --------------------------------------------------------------------------- #
-
-
 def parse_power(payload: Mapping[str, Any]) -> PowerVerdict:
-    """The adapter's ``power`` JSON -> a verdict, failing closed. Stricter than the adapter's
-    own motion gate (CURRENT flags only, right for an attended human): this walk is
-    unattended, so a since-boot flag also voids it, since the saved zero may not have
-    survived the sag.
+    """The adapter's ``power`` JSON as a verdict, failing closed. Stricter than the adapter's own motion gate, which
+    reads CURRENT flags for an attended human: nobody watches this walk, and after a sag since boot the saved zero may
+    not have survived.
     """
     status = payload.get("power", {}).get("status", {})
     if not isinstance(status, Mapping) or not status.get("available"):
@@ -332,8 +254,8 @@ def _port_holder(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 @dataclass
 class TurntableMover:
-    """The ``jts_turntable.py`` adapter, driven as a subprocess and never imported, so
-    each command gets a clean serial session and its documented one-retry recovery.
+    """The ``jts_turntable.py`` adapter as a subprocess, never imported, so each command gets a clean serial session and
+    the adapter's one-retry recovery.
     """
 
     tool_path: Path = DEFAULT_TOOL_PATH
@@ -368,8 +290,8 @@ class TurntableMover:
             self._stderr_tail = stderr.splitlines()[-1][-200:] if stderr else ""
             code = int(getattr(proc, "returncode", 1))
             error = f"{stderr}\n{payload.get('error', '')}"
-            # jasper/turntable/jts_turntable.py:main emits port_busy before
-            # controller access: refused stop/position sent zero bytes, safe to retry once.
+            # The adapter refuses port_busy before it opens the port, so a refused stop or position sent zero bytes and
+            # is safe to retry once.
             if (
                 attempt == 1
                 and code
@@ -455,8 +377,8 @@ _arm_discovered: list[tuple[float, bool]] = []
 
 
 def mover_present(mover: str | None, *, reuse_s: float = 0.0) -> bool:
-    """Whether a plan's mover is here: for the arm, the adapter's own discovery,
-    run only then and reused for ``reuse_s``; a person always is."""
+    """Whether a plan's mover is here: the arm by the adapter's own discovery, reused for ``reuse_s``; a person always
+    is."""
     if mover != MOVER_ARM:
         return True
     now = time.monotonic()
@@ -467,18 +389,12 @@ def mover_present(mover: str | None, *, reuse_s: float = 0.0) -> bool:
     return present
 
 
-# --------------------------------------------------------------------------- #
-# the correction wizard, as a Session
-# --------------------------------------------------------------------------- #
-
-#: The refusal ``correction_handlers._handle_crossover_capture_cancel`` maps a
-#: stale cancel to (HTTP 400, ``{"ok": false, "error": "...already stopped..."}``)
-#: -- a park that raced the session's own natural end, or a second tab's Stop.
+#: The wizard's refusal of a stale cancel (HTTP 400): a park that raced the session's natural end, or a second tab's
+#: Stop.
 _CAPTURE_ALREADY_GONE_MARKER = "already stopped"
 
 
 def _capture_already_gone(status: int, body: str) -> bool:
-    """True if a non-200 cancel found no matching capture, not a real failure."""
     if status == 200:
         return False
     try:
@@ -489,8 +405,6 @@ def _capture_already_gone(status: int, body: str) -> bool:
 
 
 class LoopbackSession(WizardClient):
-    """The arm's gate client over the wizard transport."""
-
     def poll(self) -> Poll:
         status, body = self.open(STATUS_PATH)
         if status != 200:
@@ -510,11 +424,6 @@ class LoopbackSession(WizardClient):
         return self.post(CAPTURE_CANCEL_PATH, {"reason": reason})
 
 
-# --------------------------------------------------------------------------- #
-# the trail
-# --------------------------------------------------------------------------- #
-
-
 class Trail:
     """The walk's ``event=arm_walk.*`` lines, each carrying the joined session id."""
 
@@ -528,11 +437,6 @@ class Trail:
 
     def emit(self, action: str, *, level: int = logging.INFO, **fields: Any) -> None:
         log_event(logger, f"arm_walk.{action}", level=level, **fields, session_id=self.session_id)
-
-
-# --------------------------------------------------------------------------- #
-# the walk
-# --------------------------------------------------------------------------- #
 
 
 @dataclass(frozen=True)
@@ -561,7 +465,8 @@ class RunOwnedArm:
         self._walk = ArmWalk(mover, session, config, should_stop=self._stop.is_set)
         self._code, self._error = EXIT_REFUSED, ""
         self._answer: dict[str, Any] | None = None
-        # Covers polls/serve, stop/position retries in all three moves, park retry, HTTP/CSRF, settles.
+        # Covers a poll and a serve in flight, the retries of all three moves, the park's own retry, HTTP and CSRF, and
+        # both settles.
         self.timeout_s = (8 * mover.timeout_s + 7 * _VENDOR_RETRY_S + 6 * session._timeout
                           + config.settle_s + PARK_SETTLE_S
                           + next_poll_s(float("inf"), changed=False, initial_s=config.poll_s))
@@ -604,10 +509,7 @@ class RunOwnedArm:
 
 
 class ArmWalk:
-    """One walk. Foreground, one run, parks whatever happens. Constructed with its three seams
-    (``mover``, ``session``, clock/sleep) so the whole loop is exercised without a Pi, a
-    turntable, or a socket.
-    """
+    """One foreground walk that parks whatever happens."""
 
     def __init__(
         self,
@@ -633,13 +535,10 @@ class ArmWalk:
         self._served: set[tuple[int, int]] = set()
         self._releases: list[tuple[int, int, float]] = []
 
-    # -- the public entry point -------------------------------------------- #
 
     def run(self) -> int:
-        """Walk, then park. The park runs on every path out of this method (a ``finally``, so it
-        covers a clean return, any exception, or the CLI's SIGTERM ``SystemExit``). The
-        aborted line reads the exception off ``sys.exc_info`` rather than binding it,
-        keeping it on its way out.
+        """Walk, then park. The park sits in a ``finally``, so it covers a clean return, any exception and a park
+        signal's ``SystemExit``.
         """
         reason = REASON_INTERNAL_ERROR
         verdict_reached = False
@@ -665,12 +564,10 @@ class ArmWalk:
             self._park(reason)
         return code
 
-    # -- the loop ----------------------------------------------------------- #
 
     def _poll(self) -> Poll:
-        """One read of the envelope, and the ``_saw_session`` latch. EVERY read goes through here;
-        an UNREADABLE poll proves nothing about a session and never opens it (keeps a
-        403 from being diagnosed as a stuck capture).
+        """One read of the envelope, and the ``_saw_session`` latch. An UNREADABLE poll never sets it, so a 403 is not
+        diagnosed as a stuck capture.
         """
         poll = self._session.poll()
         if poll.in_flight and poll.readable:
@@ -774,7 +671,7 @@ class ArmWalk:
             self._sleep(interval_s)
 
     def _serve(self, pending: Pending) -> int | None:
-        """Move, settle, release. ``None`` means the walk continues."""
+        """Move, settle, release; ``None`` when the walk continues."""
         self._trail.emit(
             "pending",
             index=pending.index,
@@ -810,7 +707,6 @@ class ArmWalk:
             return EXIT_SETTLE_FLOOR
         status, body = self._session.release(pending.index, pending.attempt)
         if status != 200:
-            # A release is a REQUEST the session may refuse (409/403/400/0);
             self._trail.emit(
                 "release_rejected",
                 level=logging.ERROR,
@@ -835,15 +731,10 @@ class ArmWalk:
         return None
 
     def _session_ended(self, poll: Poll) -> int:
-        """The session published a terminal status. Its verdict becomes ours.
+        """The session's terminal status as this walk's exit code.
 
-        Reached only once ``_saw_session`` (a LIVE, readable poll was seen),
-        load-bearing rather than defensive: the wizard keeps ONE capture slot with the
-        FINISHED session's block in it, and a walk launches BEFORE its session opens, so
-        round N+1's first polls read round N's terminal block without the latch.
-
-        ``failed`` carries the session's OWN error; ``stopped`` is not :data:`EXIT_OK`
-        (fewer positions measured than planned); ``complete`` returns cleanly.
+        The caller waits for ``_saw_session``: the wizard keeps ONE capture slot with the FINISHED session's block in
+        it, and a walk launches BEFORE its session opens, so its first polls read the previous round's terminal block.
         """
         self._capture_ended = True
         if poll.failed_error is not None:
@@ -859,17 +750,12 @@ class ArmWalk:
         )
         return EXIT_SESSION_STOPPED if stopped else EXIT_OK
 
-    # -- the exits ---------------------------------------------------------- #
 
     def _cancel_capture(self, reason: str) -> None:
-        """Best-effort: stop the box's own capture session. Never raises.
+        """Best-effort: stop the box's own capture session; never raises.
 
-        Skipped once this walk read a terminal session status --
-        the box has no matching capture left, and cancelling it would only
-        log a spurious warning. A cancel that still races a session's own
-        end (another tab's Stop, or the session finishing between the last
-        poll and this park) gets the same box-side "no matching capture"
-        refusal; that outcome is reported ok, not a warning.
+        Skipped after a terminal status, because no matching capture is left. A cancel that races the session's own end
+        gets that same refusal and is reported ok.
         """
         if self._capture_ended:
             return
@@ -890,11 +776,8 @@ class ArmWalk:
     def _park(self, reason: str = REASON_INTERNAL_ERROR) -> None:
         """Home the arm and verify the MAGNITUDE. Idempotent; never raises.
 
-        Cancels the box's own v2 capture session first, best-effort: a park
-        signal (SIGHUP/SIGINT/SIGTERM) would otherwise leave the box playing
-        its program until the session's own gate/TTL expires (#2912 gap 4).
-        A failed cancel is reported, not raised -- the arm still needs to
-        come home.
+        Cancels the box's capture first: a park signal would otherwise leave the box playing its program until the
+        session's own gate expires (#2912).
         """
         if self._parked:
             return
@@ -908,8 +791,7 @@ class ArmWalk:
             self._sleep(PARK_SETTLE_S)
             offset = self._mover.offset_deg()
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-            # Reported, not raised: this runs in the walk's own `finally`, and
-            # raising would replace the walk's verdict with the park's.
+            # Raising here, in the walk's own `finally`, would replace the walk's verdict with the park's.
             self._trail.emit("parked", level=logging.ERROR, ok=False,
                              error=f"{type(exc).__name__}: {exc}")
             return
@@ -919,8 +801,6 @@ class ArmWalk:
                              detail="park could not be verified -- check the rig",
                              **({} if moved else getattr(self._mover, "move_failure", {})))
             return
-        # MAGNITUDE only: the command sign is the truth and the readback's is
-        # negated upstream, so consuming the sign here would invent a disagreement.
         at_zero = abs(offset) < PARK_TOLERANCE_DEG
         self._trail.emit(
             "parked",
@@ -933,7 +813,6 @@ class ArmWalk:
             **({} if moved else getattr(self._mover, "move_failure", {})),
         )
 
-    # -- what the operator reads at the end --------------------------------- #
 
     def summary(self) -> str:
         if not self._releases:
@@ -945,11 +824,8 @@ class ArmWalk:
 
 
 def pending_from_capture(capture: Mapping[str, Any]) -> Pending | None:
-    """``capture.position_pending`` -> :class:`Pending`, or ``None``.
-
-    Absent, malformed, missing its index, or held for a PERSON all read the
-    same way: nothing to serve. A hold this loop cannot parse -- or was not
-    asked for -- is one it must not move for.
+    """``capture.position_pending`` as a :class:`Pending`. ``None`` when it is absent, malformed or held for a PERSON: a
+    hold this loop cannot parse, or was not asked for, is one it must not move for.
     """
     raw = capture.get("join") or capture.get("position_pending")
     if not isinstance(raw, Mapping) or "index" not in raw or "degrees" not in raw:
@@ -968,15 +844,9 @@ def pending_from_capture(capture: Mapping[str, Any]) -> Pending | None:
 
 
 def poll_from_status(status: Mapping[str, Any] | None) -> Poll:
-    """``GET /sound/speaker/crossover/status`` -> one :class:`Poll`.
+    """``GET /sound/speaker/crossover/status`` as one :class:`Poll`; ``None`` is an UNREADABLE envelope.
 
-    ``None`` is an UNREADABLE envelope: ``in_flight=True`` so a transient
-    read failure is not mistaken for "session ended", ``readable=False`` so
-    an unbroken run of them is named for what it is. A capture block is not by
-    itself a live session -- the wizard keeps the FINISHED session's block
-    in its one capture slot, so a terminal ``status`` must be read, not merely
-    the block's presence (measured: a closed jts3 round was reported stuck
-    300 s later because the walk had no way to see the close).
+    A capture block is not by itself a live session: the wizard keeps the FINISHED session's block in its one slot.
     """
     if status is None:
         return Poll(None, True, None, readable=False)
@@ -998,9 +868,6 @@ def poll_from_status(status: Mapping[str, Any] | None) -> Poll:
         session_id=str(capture.get("session_id") or ""),
         capture=capture,
     )
-
-
-
 
 
 __all__: Sequence[str] = (

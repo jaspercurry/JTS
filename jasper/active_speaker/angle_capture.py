@@ -2,19 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Capture a stated set of ANGLES, in a stated stimulus regime, by a stated mover.
-
-Composes ``{per-driver | summed} x {angles} x {arm | human-guided}`` over shipped parts.
-The one new primitive is :func:`pose_at_angle`: it words a pose's bearing as the
-centimetre move the evidence sidecar, the ``wide`` rule and the attribution stage already
-read, and that move reads back as the same whole degree.
-
-These poses are FORWARD-MODEL INPUT, never a pose-ratio statistic: the lateral-walk
-statistic was retired as invalidated, and the P2 complex-summation
-model consumes each angle's transfer function directly.
-
-This module never constructs :data:`~.crossover_v2.journey.PHASE_LATERAL` -- it returns
-poses and refusals, the session host tags indexes with a phase.
+"""Capture a stated set of ANGLES, in a stated stimulus regime, by a stated mover: ``{per-driver | summed | branches}
+x {angles} x {arm | human-guided}``. It returns poses and refusals; the session host gives each take its phase.
 """
 
 from __future__ import annotations
@@ -121,34 +110,28 @@ __all__ = [
 LEVEL_SOURCES = ("program_default", "operator")
 
 
-#: How far off the design axis a stop may be asked for. :func:`pose_at_angle` is a
-#: tangent, so 80 deg already puts the microphone 5.7 m off a 1 m mark -- past any room
-#: this measures in. GEOMETRY's ceiling; a given mover's narrower bound is
-#: :data:`MOVER_MAX_ANGLE_DEG`.
+#: How far off the design axis a stop may be asked for, degrees. A bearing's offset is a tangent: 80 deg puts the
+#: microphone 5.7 m off a 1 m mark, past any room this measures in. :data:`MOVER_MAX_ANGLE_DEG` holds a mover's
+#: narrower bound.
 MAX_ANGLE_DEG = 80
 
-#: How far the lab positioner can actually travel; the turntable adapter
-#: (``jasper/turntable/jts_turntable.py``) refuses a ``position`` outside +/-45
-#: deg. The adapter runs under system Python; ``tests/test_arm_walk.py`` pins
-#: this bound to its subprocess contract.
+#: How far the lab positioner travels, degrees: the adapter (``jasper/turntable/jts_turntable.py``) refuses a
+#: ``position`` outside it. The adapter runs under system Python; ``tests/test_arm_walk.py`` pins this bound to it.
 ARM_ENVELOPE_DEG = 45
 
-#: How far ABOVE or BELOW mark height a person may be asked to hold the microphone.
-#: Covers the plan's baseline vertical walk (+/-20 deg) with margin, no more.
+#: How far ABOVE or BELOW mark height a person may be asked to hold the microphone, degrees: a +/-20 deg vertical walk
+#: with margin.
 MAX_ELEVATION_DEG = 30
 
-#: The per-mover, per-axis bound :class:`AngleCaptureRequest` enforces. Checked when the
-#: walk is STATED, not when a session takes it -- a target this mover cannot reach would
-#: else stall a session for the whole ``REMOTE_POSITION_HOLD_BUDGET_S`` (600 s) per
-#: stop.
+#: The per-mover bound, checked when the walk is STATED: a target the mover cannot reach would stall a session for the
+#: whole ``REMOTE_POSITION_HOLD_BUDGET_S`` (600 s) per stop.
 MOVER_MAX_ANGLE_DEG: Mapping[str, int] = MappingProxyType({
     MOVER_ARM: ARM_ENVELOPE_DEG,
     MOVER_HUMAN: MAX_ANGLE_DEG,
     MOVER_CONFIRMED: MAX_ANGLE_DEG,
 })
 
-#: Elevation half of the pair above. The arm's 0 is a rig fact: it rotates about the
-#: vertical axis and cannot tilt.
+#: The same for elevation. The arm rotates about the vertical axis and cannot tilt.
 MOVER_MAX_ELEVATION_DEG: Mapping[str, int] = MappingProxyType({
     MOVER_ARM: 0,
     MOVER_HUMAN: MAX_ELEVATION_DEG,
@@ -156,13 +139,7 @@ MOVER_MAX_ELEVATION_DEG: Mapping[str, int] = MappingProxyType({
 })
 
 
-# --------------------------------------------------------------------------- #
-# the request
-# --------------------------------------------------------------------------- #
-
-
 def _validated_angle(angle_deg: object) -> int:
-    """Normalize a whole-degree bearing and enforce the geometry limit."""
     try:
         degrees = validated_angle(angle_deg)
     except ValueError as exc:
@@ -179,27 +156,18 @@ def _validated_angle(angle_deg: object) -> int:
 class AngleStop:
     """One stop: a pose, and what is played there.
 
-    The pose's angles are signed WHOLE degrees (negative LEFT, positive RIGHT
-    of the design axis; negative BELOW mark height), because a tenth of a
-    degree claims precision the ~1 m mark placement never had; which mover may
-    ask for a non-zero elevation is :data:`MOVER_MAX_ELEVATION_DEG`.
-    ``candidate_id`` is the banked candidate fingerprint this stop measures
-    (``""`` for the program's baseline layer). ``branch_pair`` is which two
-    targets a ``branches`` stop excites
-    (:data:`~.measurement_programs.BRANCH_PAIRS`). A pose that names its
-    driver plays that one target alone (ADR-0366). A stop is one take of its
-    pose, so its pose states no take count; a pose's repeats are duplicate
-    stops. ``sweeps_per_take`` is how many sweeps each driver plays in
-    that take: its pose's, else its preset's (:func:`request_for_preset`,
-    ADR-0434).
+    The pose's angles are signed WHOLE degrees (negative LEFT of the design axis and BELOW mark height): a tenth of a
+    degree claims precision the ~1 m mark placement does not have. ``candidate_id`` is the banked candidate's
+    fingerprint, ``""`` for the program's baseline layer. ``branch_pair`` is which two targets a ``branches`` stop
+    excites. A pose that names its driver plays that one target alone (ADR-0366). A stop is one take: a pose's repeats
+    are duplicate stops.
     """
 
     pose: Pose
     regime: str
     candidate_id: str = BASE_CANDIDATE
     purpose: str | None = None
-    #: Every purpose its takes serve, :attr:`purpose` first; a stop that names
-    #: only its purpose serves that one (ADR-0383).
+    #: Every purpose its takes serve, :attr:`purpose` first (ADR-0383).
     purposes: tuple[str, ...] = ()
     stimulus: Mapping[str, Any] | None = None
     branch_pair: str = BRANCH_PAIR_DRIVERS
@@ -232,18 +200,15 @@ class AngleStop:
 
     @property
     def plays_summed(self) -> bool:
-        """Whether this stop plays a summed graph (the scope a summed sweep
-        rides); a stop naming its driver plays that driver alone instead."""
+        """Whether this stop plays a summed graph; a stop that names its driver plays that driver alone."""
         return self.regime in (REGIME_SUMMED, REGIME_BRANCHES) and not self.pose.driver
 
     @property
     def level(self) -> PoseLevel | None:
-        """The level rule of this stop's takes, where its pose's rule
-        (:func:`~.measurement_programs.pose_level`) meets what plays there: a
-        driver's pose always levels itself (ADR-0365), and so does a branch
-        take at any spot, whose branches each play alone; any other driverless
-        stop only when it plays the summed sweep, whose probe summed admission
-        reads (ADR-0403)."""
+        """The level rule of this stop's takes, ``None`` for a take that levels nothing. A driver's pose always levels
+        itself (ADR-0365), and so does a branch take, whose branches each play alone. Another driverless stop does
+        only with the summed sweep, whose probe summed admission reads (ADR-0403).
+        """
         if self.regime == REGIME_BRANCHES and not self.pose.driver:
             return SPOT_LEVEL
         if self.pose.driver or self.regime == REGIME_SUMMED:
@@ -252,33 +217,29 @@ class AngleStop:
 
 
 def played_layers(stop: AngleStop) -> tuple[str, ...]:
-    """The candidate layers a stop's summed take plays cleared: what its purpose
-    clears on the base or on a candidate it names (ADR-0370)."""
+    """The candidate layers a stop's summed take plays cleared (ADR-0370)."""
     return cleared_layers(stop.purpose, base=not stop.candidate_id, regime=stop.regime)
 
 
 def take_level(stop: AngleStop, *, scope: str) -> PoseLevel | None:
-    """The level rule of a take of ``stop`` on graph ``scope``: its stop's own
-    (:attr:`AngleStop.level`), else, for a summed take on a candidate graph, its
-    pose's run level, since a probe reads only the graph it plays (ADR-0408,
-    ADR-0423)."""
+    """The level rule of a take of ``stop`` on graph ``scope``: its stop's own, else, for a summed take on a candidate
+    graph, its pose's run level, since a probe reads only the graph it plays (ADR-0408, ADR-0423).
+    """
     if stop.level is None and scope == TEMPLATE_SWEEP_SCOPE:
         return run_level(stop.pose.kind)
     return stop.level
 
 
 def level_sets(stops: Sequence[AngleStop], scopes: Sequence[str]) -> tuple[int | None, ...]:
-    """For each take in run order, given its graph scope, the index of the take
-    whose level it shares, or ``None`` when it plays at its run's fader (ADR-0366
-    §2). A driver's takes share a level within their placement (ADR-0361). A
-    driverless summed spot closer than the mark shares one with the next spots at
-    its kind and distance -- its repeats and lateral poses -- found by the set's
-    first take (ADR-0403), and so does each candidate graph's summed take at
-    any other spot (ADR-0408, ADR-0423); a branch take of one
-    pair shares one only within its placement, since each placement probes what
-    it plays (ADR-0407). A summed set is one candidate graph there (its candidate
-    and ``played_layers``), levelled by that graph's own first take; a branch
-    set's probes play the drivers graph, so its candidates share them (ADR-0406)."""
+    """For each take in run order, the index of the take whose level it shares, or ``None`` when it plays at its run's
+    fader (ADR-0366 §2).
+
+    A driver's takes share a level within their placement (ADR-0361), and so does a branch take of one pair, since
+    each placement probes what it plays (ADR-0407). A summed take shares one with the next takes at its pose's kind
+    and distance, set by set (ADR-0403, ADR-0408, ADR-0423). A summed set is one candidate graph (its candidate and
+    ``played_layers``), levelled by that graph's own first take; a branch set's probes play the drivers graph, so its
+    candidates share them (ADR-0406).
+    """
 
     def key(stop: AngleStop) -> tuple[object, ...]:
         if stop.pose.driver:
@@ -302,21 +263,20 @@ def level_sets(stops: Sequence[AngleStop], scopes: Sequence[str]) -> tuple[int |
 
 
 def _stated(record: Any, always: tuple[str, ...]) -> dict[str, Any]:
-    """A record's fields that ``always`` names or that differ from their
-    defaults, tuples as lists: a stop's shape in :meth:`AngleCaptureRequest.to_dict`."""
+    """A record's fields that ``always`` names or that differ from their defaults, tuples as lists."""
     return {f.name: list(value) if isinstance(value, tuple) else value
             for f in fields(record) for value in (getattr(record, f.name),)
             if f.name in always or value != f.default}
 
 
-#: The graph scope a summed sweep plays on: the candidate graph.
 TEMPLATE_SWEEP_SCOPE = "candidate"
 
 
 @dataclass(frozen=True)
 class LevelPolicy:
-    """The fader every take of a run holds: the one its probe finds, capped at a
-    stated ``level_db``; a run with no probe holds the stated level (ADR-0403 §4)."""
+    """The fader every take of a run holds: the one its probe finds, capped at a stated ``level_db``, dB; a run with
+    no probe holds the stated level (ADR-0403 §4).
+    """
 
     level_db: float | None = None
 
@@ -333,9 +293,8 @@ class LevelPolicy:
 class AngleCaptureRequest:
     """One ordered walk, with adjacent candidates at each pose.
 
-    ``program`` (the preset id) and ``layout`` (its named layout, or ``custom``)
-    are provenance, and the preset's ``timing_take`` decides the timing take;
-    geometry and purpose come from the stops.
+    ``program`` (the preset id) and ``layout`` (its named layout, or ``custom``) are provenance, except that the
+    preset's ``timing_take`` decides the timing take; geometry and purpose come from the stops.
     """
 
     stops: tuple[AngleStop, ...]
@@ -375,9 +334,9 @@ class AngleCaptureRequest:
 
     @property
     def takes_timing(self) -> bool:
-        """Whether the run takes its preset's timing take: the base's front drivers
-        summed at the mark (ADR-0319), so only with a base stop that plays every
-        driver (ADR-0366). A plan naming no preset takes none."""
+        """Whether the run takes its preset's timing take: the base's front drivers summed at the mark (ADR-0319), so
+        only with a base stop that plays every driver (ADR-0366).
+        """
         try:
             timing = preset(self.program).timing_take
         except UnknownPresetError:
@@ -409,8 +368,6 @@ class AngleCaptureRequest:
     def _refuse_beyond_reach(
         self, axis: str, bound: int, asked: tuple[int, ...]
     ) -> None:
-        # LateralWalkRefused, not a bare CrossoverV2FlowError: decidable from
-        # the request alone, with no session needed to judge it.
         outside = tuple(deg for deg in asked if abs(deg) > bound)
         if outside:
             raise LateralWalkRefused(
@@ -423,37 +380,19 @@ class AngleCaptureRequest:
 
     @property
     def externally_positioned(self) -> bool:
-        """Whether an external driver moves the microphone between stops. The ADVANCE axis only;
-        whether a session HOLDS each begin is a separate fact
-        (whether a person releases each begin by hand).
+        """Whether an external driver moves the microphone between stops. Whether a session HOLDS each begin is a
+        separate fact.
         """
         return self.mover == MOVER_ARM
 
 
-# --------------------------------------------------------------------------- #
-# angle -> pose: the one new primitive
-# --------------------------------------------------------------------------- #
-
-
 def pose_at_angle(pose: Pose) -> CloudPositionPrompt:
-    """The prompt for a pose at its stated bearing -- the exact inverse of :func:`position_angle_deg`.
+    """The prompt for a pose at its stated bearing, the exact inverse of :func:`position_angle_deg` for every whole
+    degree this accepts.
 
-    The prompt carries the pose, and words its bearing as the cm move ``offset_cm``,
-    the load-bearing datum of every shipped consumer
-    (:attr:`CloudPositionPrompt.wide`, the evidence sidecar, the attribution stage).
-    That move reads back as the pose's own bearing for every whole degree this
-    accepts -- that round trip is a test, not a claim. The elevation rides the same
-    construction on the orthogonal axis (``vertical_offset_cm``,
-    :func:`position_elevation_deg`).
-
-    ``role`` is DERIVED from :data:`WIDE_OFFSET_MIN_CM` and the SIDEWAYS offset alone,
-    not chosen.
-
-    The copy is stated as the ANGLE for BOTH movers: this seam asks the angle question
-    of the REQUEST and the advance question of the MOVER, reusing
-    :func:`remote_position_prompt` (mover-neutral: "keep it 1 m from the speaker and
-    pointed at it" is what a taut string does by construction and what an arm does by
-    radius), unless the pose states its own words.
+    The bearing is carried as the cm move ``offset_cm``, and the elevation as ``vertical_offset_cm``. ``role`` follows
+    from the SIDEWAYS offset alone. The words state the ANGLE for every mover: "keep it 1 m from the speaker and
+    pointed at it" is what a taut string does by construction and what an arm does by its radius.
     """
     degrees = _validated_angle(pose.azimuth_deg)
     elevation = _validated_angle(pose.elevation_deg)
@@ -461,7 +400,7 @@ def pose_at_angle(pose: Pose) -> CloudPositionPrompt:
     offset_cm = _offset_cm_at(degrees, distance)
     role = POSITION_ROLE_OFFAX if offset_cm >= WIDE_OFFSET_MIN_CM else POSITION_ROLE_ONAX
     worded = remote_position_prompt(CloudPositionPrompt(
-        # Placeholder, immediately replaced: copy is derived from the geometry.
+        # Placeholder: the copy is derived from the geometry.
         headline="",
         detail="",
         offset_cm=offset_cm,
@@ -479,13 +418,8 @@ def _sign_of(degrees: int) -> int:
 
 
 def _offset_cm_at(degrees: int, distance_m: float = MARK_DISTANCE_M) -> float:
-    """The cm displacement one bearing names, in the mark's own plane."""
+    """The displacement one bearing names in the mark's own plane, cm."""
     return 100.0 * distance_m * math.tan(math.radians(abs(degrees)))
-
-
-# --------------------------------------------------------------------------- #
-# the specs that play
-# --------------------------------------------------------------------------- #
 
 
 def stop_specs(
@@ -495,7 +429,7 @@ def stop_specs(
     baseline_id: str,
     roles_bands: Sequence[RoleBand] = (),
 ) -> tuple[MeasureSpec | None, ...]:
-    """Place the banked base and named candidates; ``None`` for per-driver takes."""
+    """The spec of each summed stop, on the banked base or its named candidate; ``None`` for a per-driver take."""
     placed: list[MeasureSpec | None] = []
     for stop, prompt in zip(request.stops, prompts):
         if not stop.plays_summed:
@@ -517,11 +451,6 @@ def stop_specs(
     return tuple(placed)
 
 
-# --------------------------------------------------------------------------- #
-# the constructor -- a preset's poses
-# --------------------------------------------------------------------------- #
-
-
 def request_for_preset(
     preset: Preset,
     *,
@@ -533,15 +462,14 @@ def request_for_preset(
     driver: str = "",
     side: str = "",
 ) -> AngleCaptureRequest:
-    """Expand poses with adjacent driver repeats and candidate trials.
+    """One request from a preset: each pose's repeats, and at each repeat its candidates, as adjacent stops.
 
-    ``targets`` are the outputs this speaker declares for a pose to play alone; a
-    preset's driver role expands to them, ``driver`` narrows the run to one, and
-    ``side`` to one side (:func:`~.measurement_programs.plan_poses`)."""
+    ``targets`` are the outputs this speaker declares for a pose to play alone; ``driver`` narrows the run to one of
+    them and ``side`` to one side.
+    """
     if preset.mover is not None and preset.mover != mover:
         raise LateralWalkRefused(REASON_WALK_MOVER_MISMATCH, f"{preset.preset} requires mover={preset.mover}")
-    # A pair whose takes clear a layer reads the drivers raw, so the applied base
-    # may be its one candidate (ADR-0386).
+    # A pair whose takes clear a layer reads the drivers raw, so the applied base may be its one candidate (ADR-0386).
     saved = bool(candidates) and candidate_identity(candidates[0]) != BASE_CANDIDATE
     if preset.regime == REGIME_BRANCHES and (len(candidates) > 1 or not saved and not cleared_layers(
             preset.purpose, base=True, regime=REGIME_BRANCHES)):
@@ -568,18 +496,9 @@ def request_for_preset(
     )
 
 
-# --------------------------------------------------------------------------- #
-# resolution -- request -> the shipped primitives
-# --------------------------------------------------------------------------- #
-
-
 @dataclass(frozen=True)
 class ResolvedStop:
-    """One stop, resolved into what the shipped runner already consumes. ``index`` is the
-    1-based capture index the capture drives (``index == accepted_count + 1``).
-    ``candidate_id`` is the request stop's, carried so a resolved walk names the
-    variant each stop measures; its pose is its prompt's.
-    """
+    """One stop, resolved into what the runner consumes. ``index`` is the 1-based capture index."""
 
     index: int
     regime: str
@@ -588,14 +507,13 @@ class ResolvedStop:
     candidate_id: str = ""
 
     def __post_init__(self) -> None:
-        # Frozen means frozen: read-only view, still compares equal to a plain dict.
+        # Read-only, and still equal to a plain dict.
         object.__setattr__(self, "screen", MappingProxyType(dict(self.screen)))
 
 
 def _screen_policy(request: AngleCaptureRequest, prompt: CloudPositionPrompt) -> dict[str, str]:
-    """One stop's advance policy and, for an arm, its target position. A hand-guided stop
-    declares no target: whether begins are HELD is the SESSION's fact. The angle is the
-    prompt's pose's, read through :func:`position_angle_deg`, which refuses a vertical row.
+    """One stop's advance policy and, for an arm, its target position; :func:`position_angle_deg` refuses a vertical
+    row. A hand-guided stop declares no target.
     """
     if not request.externally_positioned:
         return {"auto_advance": AUTO_ADVANCE_TAP}
@@ -608,10 +526,6 @@ def _screen_policy(request: AngleCaptureRequest, prompt: CloudPositionPrompt) ->
 
 
 def resolve_request(request: AngleCaptureRequest) -> tuple[ResolvedStop, ...]:
-    """The whole request, resolved into indexed stops in running order: the prompt from
-    the pose, the advance policy from the mover -- two independent axes composed once,
-    here.
-    """
     resolved: list[ResolvedStop] = []
     for offset, stop in enumerate(request.stops):
         prompt = pose_at_angle(stop.pose)
@@ -627,28 +541,19 @@ def resolve_request(request: AngleCaptureRequest) -> tuple[ResolvedStop, ...]:
     return tuple(resolved)
 
 
-#: A stop is outside the stated mover's own reach on one AXIS
-#: (:data:`MOVER_MAX_ANGLE_DEG`, :data:`MOVER_MAX_ELEVATION_DEG`). Decided by
-#: :class:`AngleCaptureRequest` at STATEMENT time, not at a 600 s live hold.
+#: A stop is outside the stated mover's own reach on one AXIS.
 WALK_OVER_MOVER_ENVELOPE = "walk_over_mover_envelope"
 
 WALK_LEVEL_POLICY_INVALID = "walk_level_policy_invalid"
 
-#: The walk states an SPL ceiling and no microphone sensitivity resolves, so
-#: nothing could turn a recording into dB SPL to watch it. Decided beside the
-#: ceiling, where the watch is built (:func:`~.plan_run.spl_watch`). The value
-#: is the reason ``jasper-measure`` publishes for the same refusal.
+#: The walk states an SPL ceiling and no microphone sensitivity resolves, so nothing could turn a recording into dB
+#: SPL to watch it.
 WALK_SPL_CALIBRATION_REQUIRED = "measure_spl_calibration_required"
 
-#: The walk states an SPL ceiling and the box's own commissioning preset
-#: declares no finite stop to bound it against
-#: (:func:`~.commission_wiring.commissioning_spl_ceiling_db` raises
-#: ``ValueError``). ``jasper-measure`` meets the same ``ValueError`` with its
-#: own ``jasper.cli.measure.REFUSE_BOX_NOT_READY``.
+#: The walk states an SPL ceiling and the box's own commissioning preset declares no finite stop to bound it.
 WALK_COMMISSIONING_STOP_UNSET = "walk_commissioning_stop_unset"
 
-#: A stop's declared stimulus is one its pose and regime cannot play
-#: (:class:`AngleStop`); detail is the spec's own sentence.
+#: A stop's stimulus is one its pose and regime cannot play.
 WALK_STIMULUS_NOT_ACCEPTED = "walk_stimulus_not_accepted"
 
 #: The composed session would need more capture blob indexes than exist.
@@ -667,8 +572,8 @@ WALK_REFUSAL_REASONS = frozenset({
 
 
 class LateralWalkRefused(CrossoverV2FlowError):
-    """A walk may not run -- either as STATED, or in THIS session. ``reason`` is from
-    :data:`WALK_REFUSAL_REASONS`; ``detail`` is the sentence a person reads.
+    """A walk may not run, as STATED or in THIS session. ``reason`` is from :data:`WALK_REFUSAL_REASONS`; ``detail``
+    is the sentence a person reads.
     """
 
     def __init__(self, reason: str, detail: str) -> None:

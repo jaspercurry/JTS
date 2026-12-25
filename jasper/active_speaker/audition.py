@@ -2,13 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Compare the applied speaker with its rear output muted, and always get it back.
-
-The crash-safety argument is ADR-0193's; the rear comparison is ADR-0329's. The one fact worth repeating at
-the call sites below, because every function here depends on it: the swap is
-``set_active_config_raw``, which leaves CamillaDSP's persisted
-``config_file_path`` alone, so a restart, a reboot or a ``kill -9`` of the owner
-puts the applied graph back by doing nothing.
+"""Compare the applied speaker with its rear output muted, and always get it back (ADR-0193, ADR-0329). The swap is
+``set_active_config_raw``, which leaves CamillaDSP's persisted ``config_file_path`` alone, so a restart, a reboot
+or a ``kill -9`` of the owner puts the applied graph back by doing nothing.
 """
 
 from __future__ import annotations
@@ -41,8 +37,7 @@ AUDITION_LAYER_REAR_COMPARE = "rear_compare"
 # Bound the runtime-only loudness-match attenuation; see ADR-0329.
 MAX_COMPARE_TRIM_DB = 6.0
 
-# The walked-away bound, matching session_volume_plan's own wall-clock ceiling.
-# Applies to both foreground and web owners (ADR-0329).
+# The walked-away bound, for foreground and web owners (ADR-0329).
 AUDITION_DEADLINE_S = 1800.0
 # How often the owner re-reads the state file to notice a stop or a takeover.
 AUDITION_TICK_S = 5.0
@@ -79,8 +74,6 @@ __all__ = [
 
 
 class AuditionRefused(RuntimeError):
-    """The audition did not start or could not be put back. Carries a code."""
-
     def __init__(self, reason: str, detail: str) -> None:
         self.reason = reason
         self.detail = detail
@@ -88,11 +81,8 @@ class AuditionRefused(RuntimeError):
 
 
 def read_audition_state(path: str | Path | None = None) -> dict[str, Any] | None:
-    """The live audition, or ``None`` when the speaker is on its full graph.
-
-    Fail-soft: an unreadable or malformed record answers ``None``. The graph is
-    whatever CamillaDSP is running either way, and reporting "no audition" is
-    the answer that sends a reader to ``stop`` rather than to a parser.
+    """The live audition. An unreadable or malformed record answers ``None``, which sends a reader to ``stop`` rather
+    than to a parser.
     """
 
     try:
@@ -123,10 +113,10 @@ def audition_summary() -> dict[str, Any] | None:
 
 
 def rear_compare_yaml(applied_yaml: str, *, rear_muted: bool, trim_db: float) -> str:
-    """The applied graph with every rear output muted as ``rear_calibration.rear_off`` mutes it, edited
-    in the durable graph's own bytes: On is exactly what is applied and the front drivers do not move."""
-    # float(), not just a bound check: a numpy scalar passes every comparison and
-    # then the YAML dumper cannot represent it.
+    """The applied graph with every rear output muted, edited in the durable graph's own bytes: On is exactly what is
+    applied and the front drivers do not move.
+    """
+    # float(), because a numpy scalar passes every comparison and then the YAML dumper cannot represent it.
     trim_db = float(trim_db)
     if not 0.0 <= trim_db <= MAX_COMPARE_TRIM_DB:
         raise ValueError("compare trim is outside its attenuation range")
@@ -148,14 +138,9 @@ def rear_compare_yaml(applied_yaml: str, *, rear_muted: bool, trim_db: float) ->
 
 
 def _refuse_if_graph_is_claimed() -> None:
-    """Refuse while somebody else owns the running graph.
-
-    ``live_measurement_session`` is the repo's ONE answer to "may an operator
-    door act right now", and this consumes it rather than reading the volume
-    statefile itself. That matters concretely, not just tidily: a room sweep
-    takes jasper-control's measurement hold and
-    never constructs a ``SessionVolumePlan``, so a statefile-only reading finds
-    nothing and swaps the graph out from under a running capture.
+    """Refuse while somebody else owns the running graph. Never the volume statefile alone: a room sweep takes
+    jasper-control's measurement hold and writes no volume record, so a statefile-only reading would swap the graph
+    out from under a running capture.
     """
 
     from jasper.active_speaker.session_volume_plan import live_measurement_session  # lazy: import cost — jasper-control and jasper-web load this module
@@ -166,7 +151,7 @@ def _refuse_if_graph_is_claimed() -> None:
 
 
 async def _swap_running_graph(cam: Any, yaml_text: str, *, refusal: str) -> None:
-    """Write through the controller's admission door, with ADR-0211 routing."""
+    """Write through the controller's admission door (ADR-0211)."""
     from jasper.active_speaker.crossover_v2.composition import confirm_graph_is_live  # lazy: keeps NumPy out of jasper-control and jasper-web
 
     plan = await plan_live_edit_for(cam, yaml_text)
@@ -182,8 +167,6 @@ async def _swap_running_graph(cam: Any, yaml_text: str, *, refusal: str) -> None
 
 
 async def _put_back(cam: Any, anchor: str) -> None:
-    """Make the durable graph the running one again, from its own bytes."""
-
     await _swap_running_graph(
         cam,
         Path(anchor).read_text(encoding="utf-8"),
@@ -196,16 +179,8 @@ async def _put_back(cam: Any, anchor: str) -> None:
 
 
 async def _restore_verdict(cam: Any, anchor: str) -> tuple[bool, str | None]:
-    """``(took_effect, message)`` for one put-back, through the shared verdict.
-
-    :func:`~jasper.active_speaker.restore_wait.attempt_graph_restore` is
-    the repo's one verdict a swap transaction reaches, and it decides success
-    on ``is True`` — so the bridge from :func:`_put_back`, which returns
-    ``None`` and raises instead, lives HERE rather than at each site. Two sites
-    writing their own bridge is how one of them comes to read a restore that
-    worked as one that failed.
-
-    The put-back uses the same structural routing and live read-back.
+    """``(took_effect, message)`` for one put-back, through the repo's one restore verdict, which counts only ``is
+    True`` as success; :func:`_put_back` returns ``None`` and raises instead.
     """
 
     async def _restore() -> bool:
@@ -218,13 +193,9 @@ async def _restore_verdict(cam: Any, anchor: str) -> tuple[bool, str | None]:
 async def _undo_failed_arm(cam: Any, anchor: str, state_path: str | Path | None = None) -> None:
     """Put the durable graph back after an arm that could not be completed.
 
-    Swallows its own failure so the caller's original exception is the one that
-    escapes — but never SILENTLY: a swap that took, was never recorded, and
-    could not be undone is the single state nothing else repairs, so it leaves
-    a CRITICAL line naming the anchor an operator has to reload by hand. The
-    anchor read and the load are both inside the verdict, because either
-    raising here would replace the error the caller needs and abandon the rest
-    of the undo.
+    Swallows its own failure so the caller's original exception escapes, but never SILENTLY: a swap that took, was
+    never recorded and could not be undone is the one state nothing else repairs, so the CRITICAL line names the
+    anchor to reload by hand.
     """
 
     took_effect, message = await _restore_verdict(cam, anchor)
@@ -243,7 +214,7 @@ async def _undo_failed_arm(cam: Any, anchor: str, state_path: str | Path | None 
 
 
 async def _durable_anchor(cam: Any) -> str:
-    """The config path CamillaDSP boots from — read, never written."""
+    """The config path CamillaDSP boots from: read, never written."""
 
     anchor = await cam.get_config_file_path(best_effort=False)
     if not anchor:
@@ -290,8 +261,7 @@ async def start_audition(
             f"({displaced}); reapply the speaker profile before auditioning",
         )
 
-    # The same writer boundary and the same way of naming it as the ordinary
-    # apply, so an audition and a /sound save serialize against each other.
+    # The ordinary apply's own writer boundary, so an audition and a /sound save serialize against each other.
     async with dsp_writer_lock(
         baseline_config_path().parent, source="active_speaker_audition_start"
     ):
@@ -303,11 +273,8 @@ async def start_audition(
                 raise AuditionRefused(REFUSE_RUNNING_GRAPH_DIFFERS,
                     "An unsaved EQ draft or another live edit is playing. Save or leave it, then compare.")
         yaml_text = rear_compare_yaml(anchor_text, rear_muted=compare_state == "off", trim_db=trim_db)
-        # A swap that TOOK but was never recorded is the one state nothing
-        # would put back: no record means no owner, no deadline, and
-        # `/state` has nothing to disclose. Undoing it here
-        # costs a redundant reload on the paths where nothing was loaded at
-        # all, which is the cheaper mistake.
+        # A swap that TOOK but was never recorded has no owner and no deadline, and `/state` has nothing to disclose.
+        # Undoing it costs only a redundant reload where nothing was loaded.
         armed = False
         try:
             await _swap_running_graph(
@@ -354,23 +321,14 @@ async def stop_audition(
 ) -> dict[str, Any]:
     """Put the durable graph back now. Idempotent.
 
-    The anchor is re-read from CamillaDSP rather than taken from the audition
-    record: the record's copy would be stale if the durable graph legitimately
-    moved under us (a ``/sound`` save re-emits and re-applies), and the thing
-    the owner is owed back is the CURRENT durable graph, not the one that was
-    durable when the audition started.
+    The anchor is read again from CamillaDSP, not from the audition record: a ``/sound`` save may have moved the
+    durable graph meanwhile, and the owner is owed the CURRENT one.
 
-    ``expect_token`` closes the check-then-act window a departing owner opens:
-    it verified the record was its own, and a replacement ``start`` can land
-    before this call re-reads. Passing the token makes the two reads one
-    decision, so the leaving owner cannot un-swap and un-record an audition
-    that began a millisecond ago. ``None`` means "stop whatever is running" —
-    the operator's own ``stop``, which is entitled to end any of them.
+    ``expect_token`` keeps a departing owner from ending a replacement ``start`` that landed after it verified its
+    record. ``None`` stops whatever is running, which is the operator's own ``stop``.
 
-    The presence of the FILE decides whether there is anything to stop, not
-    whether it parses: a record this build cannot read still means the speaker
-    is not on its applied graph, and refusing to restore it would be the
-    worst possible reading of a corrupt byte.
+    The FILE's presence decides whether there is anything to stop, not whether it parses: a record this build cannot
+    read still means the speaker is not on its applied graph.
     """
 
     from jasper.camilla.apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
@@ -387,9 +345,8 @@ async def stop_audition(
         anchor = await _durable_anchor(cam)
         took_effect, message = await _restore_verdict(cam, anchor)
         if not took_effect:
-            # The record stays on disk on purpose: `/state`
-            # keeps disclosing that the speaker is not on its applied graph,
-            # and the next `stop` has something to retry against.
+            # The record stays on disk on purpose: `/state` keeps disclosing it, and the next `stop` has something to
+            # retry against.
             log_event(
                 logger,
                 "active_speaker.audition",
@@ -399,9 +356,7 @@ async def stop_audition(
                 entry_config_path=anchor,
                 error=message or "",
             )
-            # Composed, never chosen: the operator needs the anchor to reload
-            # by hand, and the upstream sentence names what went wrong. Picking
-            # one drops whichever half the reader was missing.
+            # Both halves: the anchor to reload by hand, and what went wrong.
             detail = (
                 "the compare graph is still playing and the applied graph "
                 f"could not be reloaded from {anchor}"
@@ -434,18 +389,13 @@ async def hold_audition(
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], Any] = asyncio.sleep,
 ) -> str:
-    """Own the swap until the deadline, and restore on every way out.
-
-    Returns why the hold ended. The one exit that does NOT restore is
-    :data:`END_SUPERSEDED` — the state file stopped naming this owner's token,
-    so either an explicit stop already put the graph back or a newer audition
-    owns it now, and restoring would un-swap somebody else's work.
+    """Own the swap until the deadline, and restore on every way out but :data:`END_SUPERSEDED`: the state file no
+    longer names this owner's token, so a stop already put the graph back or a newer audition owns it.
     """
 
     token = state.get("token")
     deadline = float(state.get("deadline_at", 0.0))
-    # Replaced on every ORDINARY exit, so an interrupt, a cancellation or a
-    # raising tick all land on the honest reason without a broad except.
+    # Replaced on every ORDINARY exit, so an interrupt, a cancellation or a raising tick lands on the honest reason.
     reason = END_INTERRUPTED
     try:
         while True:
@@ -467,9 +417,8 @@ async def hold_audition(
                 reason=reason,
                 layer=state.get("layer"),
             )
-            # Finishes BEFORE a caller's cancellation propagates: a Ctrl-C
-            # landing between the two strands the speaker on a graph nobody
-            # chose. See jasper.active_speaker.restore_wait.
+            # Finishes BEFORE a caller's cancellation propagates: a Ctrl-C between the two strands the speaker on a
+            # graph nobody chose.
             await resilient_restore(
                 stop_audition(
                     cam=cam,
