@@ -25,10 +25,6 @@ EnvironmentFile=-/var/lib/jasper/speaker_name.env
 # Lives in the group-`jasper-intsecrets` dir alongside the Spotify OAuth
 # token cache.
 EnvironmentFile=-/var/lib/jasper-intsecrets/spotify_credentials.env
-# Optional fan-in overrides. Loading the same file here keeps
-# JASPER_FANIN_CONTROL_SOCKET aligned if an operator moves fan-in's
-# UDS out of /run/jasper-fanin/control.sock.
-EnvironmentFile=-/var/lib/jasper/fanin.env
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES
 ExecStart=/opt/jasper/.venv/bin/jasper-mux
 Restart=always

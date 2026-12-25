@@ -982,7 +982,7 @@ async def run() -> None:
 
         # Constructed here because `_build_registry` below needs it for the
         # timer tools; started once the wake loop it announces through exists.
-        timer_scheduler = TimerScheduler(db_path=cfg.timer_db_path)
+        timer_scheduler = TimerScheduler()
         # Built before the playout so timer tools can pre-render at set_timer
         # time; `attach_tts` wires playback once the playout is up.
         cues_manager = _build_cues_manager(cfg, tts=None)

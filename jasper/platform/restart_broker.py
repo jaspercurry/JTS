@@ -49,11 +49,8 @@ logger = logging.getLogger(__name__)
 SELF_UNIT = "jasper-control.service"
 
 # The broker socket. jasper-control declares RuntimeDirectory=jasper-control,
-# so /run/jasper-control exists owned by the unit's user. Overridable for
-# tests / headless runs.
-DEFAULT_SOCKET_PATH = os.environ.get(
-    "JASPER_RESTART_BROKER_SOCKET", "/run/jasper-control/restart.sock",
-)
+# so /run/jasper-control exists owned by the unit's user.
+DEFAULT_SOCKET_PATH = "/run/jasper-control/restart.sock"
 
 # SINGLE SOURCE OF TRUTH for the units the BROKER will act on — not a census of
 # every unit the daemons touch (see the not-brokered list in the module

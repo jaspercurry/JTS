@@ -551,9 +551,7 @@ def _read_library(
 
 
 def load_profile_library(path: str | Path | None = None) -> tuple[ProfileLibraryEntry, ...]:
-    library_path = Path(
-        path or os.environ.get("JASPER_SOUND_PROFILE_LIBRARY_PATH", PROFILE_LIBRARY_PATH)
-    )
+    library_path = Path(path or PROFILE_LIBRARY_PATH)
     entries, refused = _read_library(library_path)
     for item, e in refused:
         logger.warning("sound profile library %s: skipped %s (%s): %s",
@@ -566,9 +564,7 @@ def save_profile_library(
     path: str | Path | None = None,
 ) -> None:
     """Write ``entries``; an item the read refuses stays in the file exactly as stored."""
-    library_path = Path(
-        path or os.environ.get("JASPER_SOUND_PROFILE_LIBRARY_PATH", PROFILE_LIBRARY_PATH)
-    )
+    library_path = Path(path or PROFILE_LIBRARY_PATH)
     custom_entries = [entry for entry in entries if not entry.builtin][
         :MAX_CUSTOM_PROFILES
     ]
