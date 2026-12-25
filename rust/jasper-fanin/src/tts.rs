@@ -172,26 +172,26 @@ impl TtsMetrics {
         self.log_dropped.load(Ordering::Relaxed)
     }
 
-    fn mark_pending(&self, frames: u64) {
+    pub(crate) fn mark_pending(&self, frames: u64) {
         self.pending_frames.store(frames, Ordering::Relaxed);
         fetch_max(&self.max_pending_frames, frames);
     }
 
-    fn mark_stale_command_dropped(&self) {
+    pub(crate) fn mark_stale_command_dropped(&self) {
         self.stale_commands_dropped.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn mark_program_duck_active(&self, active: bool) {
+    pub(crate) fn mark_program_duck_active(&self, active: bool) {
         self.program_duck_active.store(active, Ordering::Relaxed);
     }
 
-    fn mark_flush(&self, requests: usize, frames: u64) {
+    pub(crate) fn mark_flush(&self, requests: usize, frames: u64) {
         self.flush_requests
             .fetch_add(requests as u64, Ordering::Relaxed);
         self.flushed_frames.fetch_add(frames, Ordering::Relaxed);
     }
 
-    fn mark_log_dropped(&self) {
+    pub(crate) fn mark_log_dropped(&self) {
         self.log_dropped.fetch_add(1, Ordering::Relaxed);
     }
 }
