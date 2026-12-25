@@ -87,7 +87,8 @@ def emit_active_speaker_baseline_config(
 ) -> str:
     """Build an accepted active-speaker baseline candidate.
 
-    This YAML plays: no output is muted. It preserves the JTS 0 dB volume ceiling, keeps per-driver limiters, and refuses positive
+    This YAML plays: only an unfitted rear output is muted (ADR-0316). It keeps
+    the JTS 0 dB volume ceiling and the per-driver limiters, and refuses positive
     per-driver correction gain; callers own the acceptance evidence and the
     explicit CamillaDSP apply step.
 
@@ -173,10 +174,7 @@ def emit_active_speaker_baseline_config(
             linearization=safe_linearization,
             blend_correction=safe_blend_correction,
         )
-        # apply_region_polarity=False: this graph carries polarity through
-        # ``safe_corrections`` (a per-driver Gain filter below), so the mixer must
-        # stay a no-op inverter — see the docstring on _emit_split_mixer.
-        mixer_yaml = _emit_split_mixer(preset, apply_region_polarity=False)
+        mixer_yaml = _emit_split_mixer(preset)
         pipeline_yaml = _emit_baseline_pipeline(
             preset,
             room_peq_names=[room_peq_name(i) for i in range(1, len(room_peqs) + 1)],

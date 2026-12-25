@@ -194,8 +194,7 @@ def _build_crossover(
     # refusal for this condition lives on the apply path — but a blocker_count
     # of 0 on a design the next gate must refuse is a dishonest green, so the
     # conflict is named here at confirm time. Scoped to the tweeter: that is the
-    # role whose derived protective high-pass is clamped to this same floor and
-    # the role the apply gate refuses on.
+    # role the apply gate refuses on.
     protection_floor = (
         declared_protection_highpass_floor_hz(upper_driver)
         if upper_role == "tweeter"

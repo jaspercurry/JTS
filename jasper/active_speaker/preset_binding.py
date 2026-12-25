@@ -77,8 +77,7 @@ def _driver_spec_from_preview(role: str, raw: Any) -> DriverSpec:
         sensitivity_db=sensitivity_db,
         # #2491: the preview driver payload already carries the confirmed
         # ``required_protection_filters``. This is the ONE point that reads it
-        # into the preset, so the emitted graph and every verifier of that
-        # graph clamp the derived tweeter protection to the same declared floor.
+        # into the preset, so every floor gate compares with the same number.
         protection_highpass_floor_hz=declared_protection_highpass_floor_hz(driver),
     )
 

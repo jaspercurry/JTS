@@ -1087,7 +1087,6 @@ def test_the_emitters_default_to_todays_literals_byte_for_byte():
     """Q6's inertness claim, proven by EMISSION IDENTITY rather than argued."""
     preset = _mono_two_way_preset()
     emitters = (
-        active_camilla_yaml.emit_active_speaker_commissioning_config,
         active_camilla_yaml.emit_active_speaker_program_config,
         active_camilla_yaml.emit_active_speaker_baseline_config,
     )
@@ -1210,8 +1209,8 @@ def test_the_width_refusal_actually_fires_through_an_emitter(monkeypatch):
         for path in sorted(Path(active_camilla_yaml.__file__).parent.rglob("*.py"))
     )
     call_sites = _re.findall(r"^\s+_assert_ring_playback_width\(", source, _re.M)
-    assert len(call_sites) == 3, (
-        f"expected 3 emitter call sites of _assert_ring_playback_width, found "
+    assert len(call_sites) == 2, (
+        f"expected 2 emitter call sites of _assert_ring_playback_width, found "
         f"{len(call_sites)} — a new active emitter must ask, or an existing one "
         "stopped asking"
     )

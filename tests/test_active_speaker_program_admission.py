@@ -1665,8 +1665,8 @@ def test_an_excited_rear_outside_its_role_chain_is_still_refused(tmp_path):
 
 
 def test_a_measurement_program_graph_is_refused_by_its_own_name(tmp_path):
-    """The protected-neutral emit is neither baseline-shaped nor a commissioning
-    bring-up graph, so this door refuses it under one true code."""
+    """The protected-neutral emit is not baseline-shaped, so this door refuses
+    it under one true code."""
     from jasper.active_speaker.measurement_emit import emit_measurement_graph
 
     topology, safety, targets = _profile_and_targets(

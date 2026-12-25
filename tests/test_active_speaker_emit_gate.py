@@ -12,9 +12,6 @@ import pytest
 import yaml
 
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.camilla_yaml.emit_commissioning import (
-    emit_active_speaker_commissioning_config,
-)
 from jasper.active_speaker.camilla_yaml.emit_program import emit_active_speaker_program_config
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
@@ -296,39 +293,7 @@ def test_absent_bass_extension_preserves_ordinary_baseline_bytes(descriptor):
 
 
 
-_REFUSAL_CASES = [
-    pytest.param(
-        "_driver_filter_chain",
-        lambda p: emit_active_speaker_commissioning_config(
-            p, playback_device=ACTIVE_PCM
-        ),
-        id="commissioning",
-    ),
-    pytest.param(
-        "_driver_baseline_filter_chain",
-        lambda p: emit_active_speaker_baseline_config(
-            p, playback_device=ACTIVE_PCM
-        ),
-        id="baseline",
-    ),
-]
-
-
-@pytest.mark.parametrize("chain_attr, emit", _REFUSAL_CASES)
-def test_emit_gate_refuses_flat_graph_with_tweeter_role(
-    monkeypatch, chain_attr: str, emit: Callable[[ActiveSpeakerPreset], str]
-) -> None:
-    # "flat + tweeter role" at the emitter: strip the tweeter's crossover /
-    # protective high-pass from the chain builder THIS emitter uses, so the
-    # emitted graph routes full-range program to the compression driver. The
-    # fail-closed gate on each emitter must refuse it (raise) rather than ship it.
-    original = getattr(pipeline, chain_attr)
-    monkeypatch.setattr(pipeline, chain_attr, _hp_stripping(original))
-    with pytest.raises(ActiveSpeakerConfigError, match="protective high-pass"):
-        emit(_preset("mono", 2))
-
-
-def test_emit_gate_names_the_unprotected_output(monkeypatch) -> None:
+def test_emit_gate_refuses_a_tweeter_without_its_highpass(monkeypatch) -> None:
     # The refusal names the offending DAC output (1-based) so an operator/log has
     # an honest hint. The mono 2-way preset puts the tweeter on DAC output 2.
     original = pipeline._driver_baseline_filter_chain
@@ -368,15 +333,6 @@ def test_emit_gate_allows_protected_active_baseline(layout: str, way: int) -> No
     assert "pipeline:" in yaml
 
 
-def test_emit_gate_allows_protected_commissioning() -> None:
-    # The per-output-masked commissioning graph still wires the tweeter
-    # high-pass, so the gate passes it too.
-    commissioning = emit_active_speaker_commissioning_config(
-        _preset("mono", 2), playback_device=ACTIVE_PCM
-    )
-    assert "pipeline:" in commissioning
-
-
 @pytest.mark.parametrize(
     "corrections",
     [
@@ -399,7 +355,7 @@ def test_baseline_correction_safety_gate(
 # --- pipeline reference closure (#4) ------------------------------------------
 #
 # W6 hardware run 4 finding I: emit_active_speaker_program_config's pipeline
-# (reused verbatim from _emit_commissioning_pipeline) hardcoded a Mixer step
+# hardcoded a Mixer step
 # named split_active_{way}way, but its OWN mixer helper
 # (_emit_role_routed_mixer) named the mixer it emitted program_route_{way}way
 # -- CamillaDSP's SetConfig rejected every program-graph load with
@@ -522,9 +478,8 @@ def test_build_and_prove_refuses_baseline_graph_with_dropped_mixer(monkeypatch) 
 
 def test_program_config_mixer_is_named_split_active_not_program_route() -> None:
     """Direct regression pin for the rename itself (W6 finding I): the
-    role-routed program mixer must share its NAME with the commissioning/
-    baseline split mixer -- both because _emit_commissioning_pipeline
-    (reused verbatim by the program graph) hardcodes that name, and because
+    role-routed program mixer must share its NAME with the baseline split
+    mixer -- both because _emit_program_pipeline hardcodes that name, and because
     jasper.active_speaker.environment's _ACTIVE_SPLIT_RE ecosystem contract
     keys on it (see test_active_speaker_environment.py for that half)."""
     yaml_text = emit_active_speaker_program_config(
@@ -560,12 +515,6 @@ _VOLUME_LIMIT_EMITTERS = [
     pytest.param(
         lambda **kw: emit_active_speaker_parked_config(output_count=2, **kw),
         id="parked",
-    ),
-    pytest.param(
-        lambda **kw: emit_active_speaker_commissioning_config(
-            _preset(), playback_device=ACTIVE_PCM, **kw
-        ),
-        id="commissioning",
     ),
     pytest.param(
         lambda **kw: emit_active_speaker_program_config(

@@ -165,10 +165,8 @@ class DriverSpec:
     model: str
     sensitivity_db: float | None = None
     # The driver's own confirmed protective high-pass floor, carried on the
-    # preset so the graph EMITTER (camilla_yaml) and the graph VERIFIER
-    # (graph_evidence) read one object and cannot derive different protection
-    # for the same speaker. ``None`` means no floor was declared: the derived
-    # protection is then unclamped, exactly as before this field existed.
+    # preset so the emit gate and the apply gate read one object. ``None``
+    # means no floor was declared, and no gate invents one.
     # Owner of the value: driver_protection.declared_protection_highpass_floor_hz.
     protection_highpass_floor_hz: float | None = None
 

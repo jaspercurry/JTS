@@ -146,7 +146,6 @@ def test_target_evidence_does_not_transfer_between_variants():
 
 @pytest.mark.parametrize("layout", ["mono", "stereo"])
 @pytest.mark.parametrize("emitter,kwargs", [
-    (emit.emit_active_speaker_commissioning_config, {"audible_outputs": None}),
     (emit.emit_active_speaker_baseline_config, {}),
     (emit.emit_active_speaker_baseline_config, {"bass_extension": _dynamic_bass_descriptor()}),
     (emit.emit_active_speaker_program_config, _PROGRAM_KWARGS),
@@ -154,8 +153,6 @@ def test_target_evidence_does_not_transfer_between_variants():
 def test_every_emit_keeps_rear_muted_and_primary_filters_unchanged(layout, emitter, kwargs):
     preset, _ = _rear_pair(layout)
     kwargs = dict(kwargs, playback_device="jts_ring_active_playback")
-    if "audible_outputs" in kwargs:
-        kwargs["audible_outputs"] = frozenset(o.index for o in preset.channel_map.outputs)
     text = emitter(preset, **kwargs)
     payload = yaml.safe_load(text)
     view = gs.view_from_yaml_dict(payload)
@@ -168,8 +165,6 @@ def test_every_emit_keeps_rear_muted_and_primary_filters_unchanged(layout, emitt
             assert gs.output_terminally_muted(payload, view, output.index,
                 mute_name=f"as_out{output.index}_rear_pending_mute", mute_gain_db=-120.0)
     legacy = ActiveSpeakerPreset.from_mapping(_two_way_preset(layout))
-    if "audible_outputs" in kwargs:
-        kwargs["audible_outputs"] = frozenset(o.index for o in legacy.channel_map.outputs)
     old = yaml.safe_load(emitter(legacy, **kwargs))
     assert {k: payload["filters"][k] for k in old["filters"]} == old["filters"]
     assert "output_variant" not in legacy.to_dict()["channel_map"]["outputs"][0]
@@ -495,16 +490,12 @@ def test_a_rear_named_filter_smuggled_into_a_graph_without_a_rear_output_refuses
     assert "active_output_driver_chain_unrecognized" in {i["code"] for i in result.issues}
 
 
-@pytest.mark.parametrize("emitter,kwargs", [
-    (emit.emit_active_speaker_commissioning_config, {"audible_outputs": None}),
-    (emit.emit_active_speaker_program_config, _PROGRAM_KWARGS),
-])
-def test_undecorated_emitters_keep_the_emitter_drift_guard(emitter, kwargs):
+def test_the_undecorated_program_graph_keeps_the_emitter_drift_guard():
     """The tweeter gate's text view REFUSES CamillaDSP's re-serialised dialect
     — that refusal is the drift check, so only a decorated graph is read back
     parsed."""
     preset, _ = _rear_pair("mono")
-    text = emitter(preset, playback_device=ACTIVE_PCM, **kwargs)
+    text = emit.emit_active_speaker_program_config(preset, playback_device=ACTIVE_PCM, **_PROGRAM_KWARGS)
     with pytest.raises(ActiveSpeakerConfigError):
         _assert_tweeter_outputs_protected(
             yaml.safe_dump(yaml.safe_load(text)), preset,

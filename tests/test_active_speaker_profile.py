@@ -426,3 +426,26 @@ def test_three_way_active_baseline_bandpasses_midrange():
             "as_mid_woofer_mid_hp", "as_mid_mid_tweeter_lp", "as_mid_delay",
             "as_mid_baseline_gain", "as_mid_baseline_limiter",
         ]
+
+
+@pytest.mark.parametrize("side", ["lower_polarity", "upper_polarity"])
+def test_mono_split_mixer_sums_l_plus_r_to_exactly_unity_and_never_inverts(side):
+    """A rounded -6.0 dB gains toward the 0 dB ceiling; an inverted source
+    cancels the driver correction that carries the polarity."""
+    raw = _two_way_preset("mono")
+    raw["crossover_regions"][0][side] = "inverted"
+    split = _baseline_graph(raw)["mixers"]["split_active_2way"]
+
+    assert [entry["dest"] for entry in split["mapping"]] == [0, 1]
+    for entry in split["mapping"]:
+        assert [source["inverted"] for source in entry["sources"]] == [False, False]
+        assert sum(10 ** (source["gain"] / 20.0) for source in entry["sources"]) == pytest.approx(1.0, abs=1e-4)
+
+
+def test_the_emitted_graph_file_is_group_readable(tmp_path):
+    """The non-root web service reads it back."""
+    path = tmp_path / "active_speaker_baseline.yml"
+    emit_active_speaker_baseline_config(
+        ActiveSpeakerPreset.from_mapping(_two_way_preset()), playback_device="hw:ActiveDAC", out_path=path,
+    )
+    assert path.stat().st_mode & 0o777 == 0o640

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """CamillaDSP filter names for active-speaker graphs, and the gain every
-commission/startup mute filter carries."""
+output mute filter carries."""
 
 import re
 
@@ -38,10 +38,6 @@ def driver_baseline_limiter_name(role: str) -> str:
     return f"as_{name_token(role)}_baseline_limiter"
 
 
-def protective_tweeter_hp_name(role: str) -> str:
-    return f"as_{name_token(role)}_protective_hp"
-
-
 def baseline_protection_name(role: str, index: int, highpass: bool) -> str:
     return f"as_{name_token(role)}_declared_protection_{index}_{'hp' if highpass else 'lp'}"
 
@@ -56,10 +52,6 @@ def sub_baseline_gain_name() -> str:
 
 def sub_baseline_limiter_name() -> str:
     return "as_sub_baseline_limiter"
-
-
-def sub_startup_limiter_name() -> str:
-    return "as_sub_startup_limiter"
 
 
 def room_peq_name(index: int) -> str:

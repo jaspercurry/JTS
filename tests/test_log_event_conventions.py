@@ -57,7 +57,6 @@ _READER_PATHS = (
 # line (so a finished migration must drop its entry).
 DEFERRED_ACTIVE_ZONE: dict[str, set[str]] = {
     "jasper/active_speaker/camilla_yaml/emit_baseline.py": {"*"},
-    "jasper/active_speaker/camilla_yaml/emit_commissioning.py": {"*"},
     "jasper/active_speaker/camilla_yaml/emit_program.py": {"*"},
     "jasper/active_speaker/camilla_yaml/emit_program_bake.py": {"*"},
     "jasper/sound/camilla_yaml.py": {"*"},
