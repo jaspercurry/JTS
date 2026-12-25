@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from jasper.camilla.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
 from jasper.local_sources.markers import marker_path
 from jasper.local_sources.music_sources import Source
 
@@ -367,6 +368,30 @@ def test_up_uac2_attribute_block_byte_identical(tmp_path):
     # tree they are ABSENT, so write_if_present is a no-op — assert the script
     # did not error and the always-written names are correct.
     assert (fn / "function_name").read_text().strip() == "JTS Capture Endpoint"
+
+
+def test_up_advertises_the_volume_curves_own_range(tmp_path):
+    """The host tapers its slider over the range we advertise, and the volume
+    curve maps the same slider over its own floor: the two must be one span."""
+    # The kernel makes these attributes when the function directory appears.
+    kernel = tmp_path / "kernel.sh"
+    kernel.write_text(
+        'mkdir() { command mkdir "$@" && if [[ "$*" == *functions/uac2.usb0 ]]; '
+        "then touch functions/uac2.usb0/c_volume_{min,max,res}; fi; }\n",
+        encoding="utf-8",
+    )
+    proc, cfg = _run(
+        UP, tmp_path, audio_intent=TRUE, env_extra={"BASH_ENV": str(kernel)}
+    )
+    assert proc.returncode == 0, proc.stderr
+    fn = _gadget_dir(cfg) / "functions" / "uac2.usb0"
+    # UAC2 volume unit: 1/256 dB.
+    low, high, step = (
+        int((fn / f"c_volume_{end}").read_text()) / 256 for end in ("min", "max", "res")
+    )
+    assert (low, high, step) == (DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB, 1.0)
+    # The kernel refuses to bind a range that is not a whole number of steps.
+    assert (high - low) % step == 0
 
 
 def test_up_usb_microphone_adds_only_the_reverse_uac2_direction(tmp_path):

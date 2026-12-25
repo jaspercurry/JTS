@@ -7,12 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
-import subprocess
 import time
-from pathlib import Path
 from types import ModuleType
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -23,35 +20,22 @@ from jasper.volume.volume_bridge import (
     POST_RETRY_CEILING_SEC,
     POST_RETRY_INTERVAL_SEC,
     POST_RETRY_MAX_SEC,
-    USBSINK_VOLUME_DB_MAX,
-    USBSINK_VOLUME_DB_MIN,
-    USBSINK_VOLUME_STEP_DB,
     VolumeBridge,
     VolumeBridgeUnavailable,
 )
 from tests._async_wait import settle
 from tests.fake_clock_fixtures import FakeClock
 
-ROOT = Path(__file__).resolve().parents[1]
-
-# Hardware-real advertised range: the kernel reports the UAC2 volume control
-# as a 0-based STEP INDEX (u_audio_volume_info: min=0, max=step-count) plus a
-# DB_MINMAX TLV giving the physical dB endpoints. For our -50..0 dB / 1 dB-step
-# advertised range that is 0..50 with a -50.00..0.00 dB TLV.
+# The kernel reports the UAC2 volume control as a 0-based STEP INDEX: 0..50 for
+# our advertised -50..0 dB / 1 dB-step range.
 IDX_MIN = 0
 IDX_MAX = 50
-TLV_DB_MIN = -50.0
-TLV_DB_MAX = 0.0
 
 
 def _set_range(bridge: VolumeBridge) -> None:
-    """Put a bridge into the hardware-real post-discovery state: a 0..50 step
-    index range with a -50..0 dB physical scale (as if read from the TLV)."""
+    """Put a bridge into the hardware-real state after the mixer opened."""
     bridge._vol_min = IDX_MIN
     bridge._vol_max = IDX_MAX
-    bridge._db_min = TLV_DB_MIN
-    bridge._db_max = TLV_DB_MAX
-    bridge._db_source = "tlv"
 
 
 # ----------------------------------------------------------------------
@@ -59,6 +43,9 @@ def _set_range(bridge: VolumeBridge) -> None:
 # UAC2 gadget card; the shapes below are the ones jts3 reports (see
 # test_raw_step_index_matches_pyalsaaudio_normalized_percent).
 # ----------------------------------------------------------------------
+
+
+_UNITS_DB = 2
 
 
 class _FakeMixer:
@@ -70,6 +57,8 @@ class _FakeMixer:
         self._fds: tuple[int, int] | None = None
         self.raw = raw
         self.playback = playback
+        self.volumes = ["Playback Volume", "Capture Volume", "Joined Capture Volume"]
+        self.switches = ["Playback Mute", "Capture Mute", "Joined Capture Mute"]
         self.rec = [1]
         self.fail: BaseException | None = None
         self.handled = 0
@@ -89,6 +78,19 @@ class _FakeMixer:
         if self.fail is not None:
             raise self.fail
         return 1
+
+    def volumecap(self):
+        return list(self.volumes)
+
+    def switchcap(self):
+        return list(self.switches)
+
+    def getrange(self, pcmtype=None, units=None):
+        # pyalsaaudio 0.11: an unqualified call reads the PLAYBACK half, and dB
+        # comes in hundredths.
+        if pcmtype is None:
+            return [0, 100]
+        return [-5000, 0] if units == _UNITS_DB else [IDX_MIN, IDX_MAX]
 
     def getvolume(self, pcmtype=None, units=None):
         if self.fail is not None:
@@ -115,9 +117,12 @@ class _FakeMixer:
         os.write(self._pipe()[1], b"x")
 
 
-def _fake_alsaaudio(*mixers: _FakeMixer) -> ModuleType:
+def _fake_alsaaudio(*mixers: _FakeMixer | Exception) -> ModuleType:
+    """The binding, handing out one of ``mixers`` for each open; an exception
+    in the list is raised instead."""
     module = ModuleType("alsaaudio")
     module.VOLUME_UNITS_RAW = 1  # type: ignore[attr-defined]
+    module.VOLUME_UNITS_DB = _UNITS_DB  # type: ignore[attr-defined]
     # Matches real pyalsaaudio 0.11 (SND_PCM_STREAM_{PLAYBACK,CAPTURE}).
     module.PCM_CAPTURE = 1  # type: ignore[attr-defined]
     module.cards = lambda: ["UMIK2", "UAC2Gadget"]  # type: ignore[attr-defined]
@@ -127,181 +132,84 @@ def _fake_alsaaudio(*mixers: _FakeMixer) -> ModuleType:
     def _mixer(control, cardindex):
         assert control == MIXER_ELEMENT_NAME
         assert cardindex == 4
-        return pending.pop(0)
+        mixer = pending.pop(0)
+        if isinstance(mixer, Exception):
+            raise mixer
+        return mixer
 
     module.Mixer = _mixer  # type: ignore[attr-defined]
     return module
 
 
-def _ready_bridge(*mixers: _FakeMixer, **kwargs) -> VolumeBridge:
-    """A bridge past discovery, wired to fake mixers."""
-    bridge = VolumeBridge(
-        card_name="UAC2Gadget",
-        alsaaudio_module=_fake_alsaaudio(*mixers),
-        **kwargs,
+def _bridge_on(*mixers: _FakeMixer | Exception, **kwargs) -> VolumeBridge:
+    """A bridge that opens one of ``mixers`` for each `_open_mixer()`."""
+    return VolumeBridge(
+        card_name="UAC2Gadget", alsaaudio_module=_fake_alsaaudio(*mixers), **kwargs
     )
-    bridge._vol_numid = 3
-    bridge._switch_numid = 2
+
+
+def _ready_bridge(*mixers: _FakeMixer, **kwargs) -> VolumeBridge:
+    """The same, already in the state that opening a mixer leaves."""
+    bridge = _bridge_on(*mixers, **kwargs)
+    bridge._has_switch = True
     _set_range(bridge)
     return bridge
 
 
 # ----------------------------------------------------------------------
-# amixer output fixtures — match the real `amixer` format closely so
-# the regex parsers in volume_bridge are exercised against realistic
-# strings.
+# _open_mixer(): range, switch, and what makes the card unusable
 # ----------------------------------------------------------------------
 
 
-CONTROLS_OUTPUT = """\
-numid=1,iface=MIXER,name='PCM Capture Volume'
-numid=2,iface=MIXER,name='PCM Capture Switch'
-"""
-
-CONTROLS_OUTPUT_NO_VOLUME = """\
-numid=1,iface=MIXER,name='Some Other Control'
-"""
-
-
-def _cget_volume(
-    raw: int = 25,
-    idx_min: int = IDX_MIN,
-    idx_max: int = IDX_MAX,
-    *,
-    tlv: bool = True,
-    tlv_min_db: float = TLV_DB_MIN,
-    tlv_max_db: float = TLV_DB_MAX,
-) -> str:
-    """Format an `amixer cget` for the PCM Capture Volume."""
-    out = (
-        f"numid=1,iface=MIXER,name='PCM Capture Volume'\n"
-        f"  ; type=INTEGER,access=rw---R--,values=1,"
-        f"min={idx_min},max={idx_max},step=1\n"
-        f"  : values={raw}\n"
-    )
-    if tlv:
-        out += f"  | dBminmax-min={tlv_min_db:.2f}dB,max={tlv_max_db:.2f}dB\n"
-    return out
-
-
-def _make_completed_process(stdout: str, returncode: int = 0):
-    """Build a CompletedProcess-shaped result for subprocess.run mock."""
-    cp = MagicMock(spec=subprocess.CompletedProcess)
-    cp.stdout = stdout
-    cp.stderr = ""
-    cp.returncode = returncode
-    return cp
-
-
-# ----------------------------------------------------------------------
-# _discover() — happy paths, missing controls, amixer failure
-# ----------------------------------------------------------------------
-
-
-def test_discover_finds_vol_and_switch_numids():
-    """When amixer lists both controls, _discover() populates numids,
-    parses the STEP-INDEX range (min=0), and recovers the physical dB
-    endpoints from the DB_MINMAX TLV."""
-    bridge = VolumeBridge(card_name="UAC2Gadget")
-    with patch("subprocess.run") as run_mock:
-        run_mock.side_effect = [
-            _make_completed_process(CONTROLS_OUTPUT),
-            _make_completed_process(_cget_volume(idx_min=0, idx_max=50)),
-        ]
-        bridge._discover()
-    assert bridge._vol_numid == 1
-    assert bridge._switch_numid == 2
-    # ALSA reports a 0-based step index, NOT dB (kernel u_audio_volume_info).
-    assert bridge._vol_min == 0
-    assert bridge._vol_max == 50
-    # Physical dB recovered from the DB_MINMAX TLV line.
-    assert bridge._db_min == -50.0
-    assert bridge._db_max == 0.0
-    assert bridge._db_source == "tlv"
-
-
-def test_discover_reconstructs_db_when_tlv_absent():
-    """No decoded TLV line (older amixer / stripped kernel) → fall back to
-    the advertised-range constants rather than guessing from the step index."""
-    bridge = VolumeBridge(card_name="UAC2Gadget")
-    with patch("subprocess.run") as run_mock:
-        run_mock.side_effect = [
-            _make_completed_process(CONTROLS_OUTPUT),
-            _make_completed_process(
-                _cget_volume(idx_min=0, idx_max=50, tlv=False),
-            ),
-        ]
-        bridge._discover()
-    assert bridge._vol_min == 0
-    assert bridge._vol_max == 50
-    assert bridge._db_min == USBSINK_VOLUME_DB_MIN
-    assert bridge._db_max == USBSINK_VOLUME_DB_MAX
-    assert bridge._db_source == "reconstructed"
-
-
-def test_discover_raises_when_volume_control_missing():
-    """Gadget descriptor must expose `PCM Capture Volume` for the
-    bridge to function. If it isn't present, _discover() raises so the
-    daemon can idle (rather than spinning on read errors)."""
-    bridge = VolumeBridge(card_name="UAC2Gadget")
-    with patch("subprocess.run") as run_mock:
-        run_mock.return_value = _make_completed_process(
-            CONTROLS_OUTPUT_NO_VOLUME,
-        )
-        with pytest.raises(VolumeBridgeUnavailable, match="PCM Capture Volume"):
-            bridge._discover()
-
-
-def test_discover_raises_on_amixer_nonzero_returncode():
-    """Card not present, or amixer exits non-zero for any reason →
-    raise so the daemon's run() catches and idles."""
-    bridge = VolumeBridge(card_name="MissingCard")
-    with patch("subprocess.run") as run_mock:
-        cp = _make_completed_process("", returncode=1)
-        cp.stderr = "amixer: Mixer attach MissingCard error: No such file or directory"
-        run_mock.return_value = cp
-        with pytest.raises(VolumeBridgeUnavailable, match="rc=1"):
-            bridge._discover()
-
-
-def test_discover_raises_on_amixer_missing_or_timeout():
-    """OSError (amixer not in PATH) or TimeoutExpired both surface
-    as VolumeBridgeUnavailable — same idle behavior in the daemon."""
-    bridge = VolumeBridge(card_name="UAC2Gadget")
-    with patch("subprocess.run") as run_mock:
-        run_mock.side_effect = FileNotFoundError("amixer")
-        with pytest.raises(VolumeBridgeUnavailable, match="amixer controls failed"):
-            bridge._discover()
-
-
-async def test_run_retries_discovery_after_transient_mixer_miss(monkeypatch):
+@pytest.mark.parametrize("switches", [["Playback Mute", "Capture Mute"], ["Playback Mute"]])
+def test_open_reads_the_capture_half_of_the_merged_element(switches):
     mixer = _FakeMixer()
-    bridge = _ready_bridge(mixer, discovery_retry_interval_sec=0.01)
-    calls = 0
+    mixer.switches = switches
+    bridge = _bridge_on(mixer)
 
-    def discover() -> None:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise VolumeBridgeUnavailable("not enumerated yet")
+    bridge._open_mixer()
+
+    assert (bridge._vol_min, bridge._vol_max) == (IDX_MIN, IDX_MAX)
+    assert bridge._has_switch is ("Capture Mute" in switches)
+
+
+def test_open_refuses_an_element_with_only_a_playback_volume():
+    """With the USB mic export on, the element exists even when the gadget
+    advertises no capture volume."""
+    mixer = _FakeMixer()
+    mixer.volumes = ["Playback Volume"]
+    with pytest.raises(VolumeBridgeUnavailable):
+        _bridge_on(mixer)._open_mixer()
+
+
+def test_open_refuses_a_card_that_is_not_there():
+    bridge = VolumeBridge(card_name="MissingCard", alsaaudio_module=_fake_alsaaudio())
+    with pytest.raises(VolumeBridgeUnavailable):
+        bridge._open_mixer()
+
+
+async def test_run_retries_after_a_transient_mixer_miss(monkeypatch):
+    mixer = _FakeMixer()
+    bridge = _bridge_on(
+        OSError("not enumerated yet"), mixer, discovery_retry_interval_sec=0.01
+    )
 
     async def _accept(pct: int, *, initial: bool = False) -> bool:
         return True
 
     monkeypatch.setattr(bridge, "_post", _accept)
-    with patch.object(bridge, "_discover", side_effect=discover):
-        task = asyncio.create_task(bridge.run())
-        try:
-            for _ in range(20):
-                if calls >= 2:
-                    break
-                await asyncio.sleep(0.01)
-            assert calls >= 2
-            assert not task.done()
-        finally:
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+    task = asyncio.create_task(bridge.run())
+    try:
+        for _ in range(50):
+            if bridge._mixer is mixer:
+                break
+            await asyncio.sleep(0.01)
+        assert bridge._mixer is mixer
+        assert not task.done()
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 def test_missing_alsa_binding_degrades_to_discovery_retry():
@@ -322,8 +230,7 @@ async def test_mixer_reset_backs_off_before_rediscovery(monkeypatch):
     failure."""
     broken, healthy = _FakeMixer(), _FakeMixer()
     broken.fail = OSError(5, "EIO")
-    bridge = _ready_bridge(broken, healthy, discovery_retry_interval_sec=7.0)
-    monkeypatch.setattr(bridge, "_discover", lambda: None)
+    bridge = _bridge_on(broken, healthy, discovery_retry_interval_sec=7.0)
 
     async def _accept(pct: int, *, initial: bool = False) -> bool:
         return True
@@ -356,51 +263,34 @@ async def test_mixer_reset_backs_off_before_rediscovery(monkeypatch):
 
 async def test_run_reopens_mixer_after_it_breaks(monkeypatch):
     """The gadget function re-enumerating under the process invalidates the
-    control FDs. The bridge closes them and falls back into discovery instead
-    of exiting the unit."""
+    control FDs. The bridge closes them and opens the mixer again instead of
+    exiting the unit."""
     broken = _FakeMixer()
     healthy = _FakeMixer()
-    bridge = _ready_bridge(broken, healthy, discovery_retry_interval_sec=0.01)
-    discovers = 0
-
-    def discover() -> None:
-        nonlocal discovers
-        discovers += 1
+    bridge = _bridge_on(broken, healthy, discovery_retry_interval_sec=0.01)
 
     async def _accept(pct: int, *, initial: bool = False) -> bool:
         return True
 
     monkeypatch.setattr(bridge, "_post", _accept)
-    with patch.object(bridge, "_discover", side_effect=discover):
-        task = asyncio.create_task(bridge.run())
-        try:
-            for _ in range(20):
-                if bridge._mixer is broken:
-                    break
-                await asyncio.sleep(0.01)
-            broken.fail = OSError(9, "Bad file descriptor")
-            broken.emit()
-            for _ in range(50):
-                if discovers >= 2:
-                    break
-                await asyncio.sleep(0.01)
-            assert discovers >= 2
-            assert broken.closed
-            assert bridge._mixer is healthy
-        finally:
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-
-
-def test_discover_raises_on_amixer_timeout():
-    bridge = VolumeBridge(card_name="UAC2Gadget")
-    with patch("subprocess.run") as run_mock:
-        run_mock.side_effect = subprocess.TimeoutExpired(
-            cmd="amixer", timeout=3.0,
-        )
-        with pytest.raises(VolumeBridgeUnavailable, match="amixer controls failed"):
-            bridge._discover()
+    task = asyncio.create_task(bridge.run())
+    try:
+        for _ in range(20):
+            if bridge._mixer is broken:
+                break
+            await asyncio.sleep(0.01)
+        broken.fail = OSError(9, "Bad file descriptor")
+        broken.emit()
+        for _ in range(50):
+            if bridge._mixer is healthy:
+                break
+            await asyncio.sleep(0.01)
+        assert broken.closed
+        assert bridge._mixer is healthy
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 # ----------------------------------------------------------------------
@@ -444,7 +334,7 @@ def test_raw_to_pct_inverts_observed_macos_step_transfer(
 
 
 def test_raw_to_pct_does_not_treat_physical_db_as_slider_percent():
-    """The DB_MINMAX TLV proves the advertised physical scale, but physical
+    """The logged dB range proves the advertised physical scale, but physical
     amplitude is not the visible Mac slider. Step 40 is -10 dB: amplitude
     normalization produced the broken 31%, while the step inverse is 64%."""
     bridge = VolumeBridge()
@@ -453,7 +343,7 @@ def test_raw_to_pct_does_not_treat_physical_db_as_slider_percent():
 
 
 def test_raw_to_pct_clamps_out_of_range_values():
-    """Defensive: if amixer reports a step outside the declared range
+    """Defensive: if the mixer reports a step outside the declared range
     (unusual but possible during a transient), clamp to [0, 100]."""
     bridge = VolumeBridge()
     _set_range(bridge)
@@ -471,64 +361,6 @@ def test_raw_to_pct_degenerate_range_returns_50():
 
 
 # ----------------------------------------------------------------------
-# Advertised UAC2 capture-volume range — static-writer contract (a).
-#
-# The two ends of the volume-curve contract live in different languages:
-#   - deploy/usbsink/jasper-usbgadget-up advertises the -50..0 dB range
-#     to the host (so macOS tapers its slider over it), in configfs 1/256-dB
-#     units;
-#   - volume_bridge inverts macOS's observed square-root step transfer.
-# They can't share code, so this pins the advertised 1/256-dB literals the
-# way tests/test_wifi_profile_hardening_contract.py pins the NM hardening set.
-# The SINGLE source of truth is the USBSINK_VOLUME_DB_* Python constants; the
-# bash literals are DERIVED here as round(const * 256) so the two ends cannot
-# drift.
-# ----------------------------------------------------------------------
-
-USBGADGET_UP = ROOT / "deploy" / "usbsink" / "jasper-usbgadget-up"
-
-_UAC2_DB_UNITS_PER_DB = 256  # UAC2 volume unit is 1/256 dB (kernel u_audio)
-
-# Derived from the Python single-source-of-truth constants, in 1/256 dB.
-REQUIRED_VOLUME_ATTRS = [
-    ("c_volume_min", str(round(USBSINK_VOLUME_DB_MIN * _UAC2_DB_UNITS_PER_DB))),
-    ("c_volume_max", str(round(USBSINK_VOLUME_DB_MAX * _UAC2_DB_UNITS_PER_DB))),
-    ("c_volume_res", str(round(USBSINK_VOLUME_STEP_DB * _UAC2_DB_UNITS_PER_DB))),
-]
-
-
-def test_advertised_range_constants_are_1_over_256_db():
-    """Pin B1: configfs c_volume_* is 1/256 dB, so a -50..0 dB / 1 dB-step
-    range is -12800/0/256. Also pin the kernel's bind-time validity rule
-    (max-min) % res == 0 (12800 % 256 == 0 -> 50 steps)."""
-    vmin = round(USBSINK_VOLUME_DB_MIN * _UAC2_DB_UNITS_PER_DB)
-    vmax = round(USBSINK_VOLUME_DB_MAX * _UAC2_DB_UNITS_PER_DB)
-    vres = round(USBSINK_VOLUME_STEP_DB * _UAC2_DB_UNITS_PER_DB)
-    assert (vmin, vmax, vres) == (-12800, 0, 256)
-    assert (vmax - vmin) % vres == 0
-
-
-def _script_body_no_comments(path) -> str:
-    """Script text with comment lines stripped + whitespace collapsed, so
-    prose that names the attrs can't false-pass the value assertions."""
-    lines = [
-        line for line in path.read_text(encoding="utf-8").splitlines()
-        if not line.lstrip().startswith("#")
-    ]
-    return re.sub(r"\s+", " ", "\n".join(lines))
-
-
-def test_usbgadget_advertises_narrow_capture_volume_range():
-    body = _script_body_no_comments(USBGADGET_UP)
-    for attr, value in REQUIRED_VOLUME_ATTRS:
-        needle = f"functions/uac2.usb0/{attr} {value}"
-        assert needle in body, (
-            f"jasper-usbgadget-up must advertise `{needle}` "
-            f"(the -50..0 dB range, in 1/256 dB, that pairs with _raw_to_pct)"
-        )
-
-
-# ----------------------------------------------------------------------
 # Mixer events -> POST. The bridge reads only when the control FDs say the
 # host moved something; nothing runs in between.
 # ----------------------------------------------------------------------
@@ -542,12 +374,10 @@ async def _until(predicate, *, turns: int = 200) -> None:
     raise AssertionError("condition never became true")
 
 
-async def test_mixer_event_posts_once_and_never_subprocesses(monkeypatch):
-    """One host slider move produces exactly one POST, and an idle bridge
-    spawns no processes at all — the 4 Hz `amixer cget` pair (two forks per
-    250 ms, ~700k forks/day on jts3) is gone."""
+async def test_mixer_event_posts_once(monkeypatch):
+    """One host slider move produces exactly one POST."""
     mixer = _FakeMixer(raw=25)  # step 25/50 -> 25%
-    bridge = _ready_bridge(mixer)
+    bridge = _bridge_on(mixer)
     posted: list[int] = []
 
     async def _accept(pct: int, *, initial: bool = False) -> bool:
@@ -555,22 +385,19 @@ async def test_mixer_event_posts_once_and_never_subprocesses(monkeypatch):
         return True
 
     monkeypatch.setattr(bridge, "_post", _accept)
-    monkeypatch.setattr(bridge, "_discover", lambda: None)
 
-    with patch("subprocess.run") as run_mock:
-        task = asyncio.create_task(bridge.run())
-        try:
-            await _until(lambda: posted == [25])
-            mixer.emit(40)  # step 40/50 -> 64%
-            await _until(lambda: posted == [25, 64])
-            await settle(200)
-            assert posted == [25, 64]
-            assert mixer.handled == 1
-            assert run_mock.call_count == 0
-        finally:
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+    task = asyncio.create_task(bridge.run())
+    try:
+        await _until(lambda: posted == [25])
+        mixer.emit(40)  # step 40/50 -> 64%
+        await _until(lambda: posted == [25, 64])
+        await settle(200)
+        assert posted == [25, 64]
+        assert mixer.handled == 1
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 async def test_repeated_identical_observation_is_deduplicated(monkeypatch):
@@ -678,7 +505,6 @@ async def test_declined_startup_snapshot_is_not_retried(monkeypatch):
         return False
 
     monkeypatch.setattr(bridge, "_post", _decline)
-    monkeypatch.setattr(bridge, "_discover", lambda: None)
 
     task = asyncio.create_task(bridge.run())
     try:
@@ -850,7 +676,7 @@ async def test_unchanged_mixer_event_does_not_disturb_a_pending_retry(
 
 
 async def test_observe_skips_capture_switch_when_the_card_has_none(monkeypatch):
-    """`_discover` only requires the volume control. On a gadget descriptor
+    """`_open_mixer` only requires the volume control. On a gadget descriptor
     without `c_mute_present` the simple-mixer element has no capture switch
     and `getrec()` raises, so it must not be called."""
     mixer = _FakeMixer(raw=40)
@@ -860,7 +686,7 @@ async def test_observe_skips_capture_switch_when_the_card_has_none(monkeypatch):
 
     mixer.getrec = _no_switch  # type: ignore[method-assign]
     bridge = _ready_bridge(mixer)
-    bridge._switch_numid = None
+    bridge._has_switch = False
     bridge._mixer = mixer
     posted: list[int] = []
 
@@ -879,7 +705,6 @@ async def test_observe_skips_capture_switch_when_the_card_has_none(monkeypatch):
     [
         ({"percent": 31, "observation_applied": False}, False),
         ({"percent": 64, "observation_applied": True}, True),
-        ({"percent": 64}, True),  # rolling upgrade: old control response
         ("not-a-mapping", None),  # 2xx that proves nothing
     ],
 )
@@ -938,9 +763,7 @@ async def test_unanswered_startup_snapshot_is_retried(monkeypatch, accepted):
 
 
 def test_raw_step_index_matches_pyalsaaudio_normalized_percent():
-    """The bridge reads `getvolume(units=VOLUME_UNITS_RAW)` — the same 0-based
-    step index `amixer cget` printed — so the volume curve is unchanged by the
-    move off subprocesses. jts3 hardware, step 41 of 0..50: pyalsaaudio's
+    """jts3 hardware, step 41 of 0..50: pyalsaaudio's
     DEFAULT (linear, normalized) percent view reports 82, which is NOT a
     listening level; the bridge's own curve maps that slider position to 67."""
     bridge = VolumeBridge()
