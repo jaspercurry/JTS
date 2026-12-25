@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Reads N capture lanes (snd-aloop substream, renderer SHM ring, or the USB
-//! gadget), sums them sample-wise, and publishes the sum to the program SHM
-//! ring, this daemon's only final-output transport (ADR-0100).
+//! Reads N capture lanes (snd-aloop substreams and the USB gadget), sums them
+//! sample-wise, and publishes the sum to the program SHM ring, this daemon's only
+//! final-output transport (ADR-0100).
 //!
 //! PACING: the blocking ring publish is the metronome, with [`PeriodPacer`] as
 //! the floor under it when nothing downstream blocks — see

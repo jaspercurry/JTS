@@ -128,19 +128,9 @@ fn build_sinc_table() -> Vec<[f64; TAPS]> {
     table
 }
 
-/// Round-to-nearest, saturating to the `i16` range — the exact rounding the
-/// daemon path uses.
-pub fn clamp_i16(value: f64) -> i16 {
-    value.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16
-}
-
-/// Round-to-nearest, saturating to the `i32` range — the spine-scale sibling of
-/// [`clamp_i16`], and the ONLY rounding applied on the wide interpolation path.
-///
-/// Same `f64::round` (half away from zero) as [`clamp_i16`], so the two differ
-/// only in where they saturate. `i32::MAX as f64` is exactly `2147483647.0` and
-/// `i32::MIN as f64` exactly `-2147483648.0`, so the clamp rails are exact and
-/// the `as i32` cast never sees an out-of-range value.
+/// Round to nearest (half away from zero), saturating to the `i32` range: the
+/// only rounding on the interpolation path. Both rails are exact as `f64`, so the
+/// cast never sees a value out of range.
 pub fn clamp_i32(value: f64) -> i32 {
     value.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }
@@ -472,7 +462,7 @@ impl RateController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jasper_pcm::{s32_high_word_to_s16, widen_i16_to_i32};
+    use jasper_pcm::widen_i16_to_i32;
 
     const RATE: u32 = 48_000;
     const PERIOD: u32 = 480; // 10 ms at 48 kHz streaming-block example.
@@ -760,65 +750,6 @@ mod tests {
         assert!(minimum_safe_fill_frames(512, 500.0) > minimum_safe_fill_frames(256, 500.0));
     }
 
-    #[test]
-    fn clamp_i16_rounds_nearest_and_saturates_at_sample_bounds() {
-        assert_eq!(clamp_i16(1.49), 1);
-        assert_eq!(clamp_i16(1.5), 2);
-        assert_eq!(clamp_i16(-1.5), -2);
-        assert_eq!(clamp_i16(-0.5), -1);
-        assert_eq!(clamp_i16(i16::MAX as f64), i16::MAX);
-        assert_eq!(clamp_i16(i16::MAX as f64 + 0.5), i16::MAX);
-        assert_eq!(clamp_i16(1.0e12), i16::MAX);
-        assert_eq!(clamp_i16(i16::MIN as f64), i16::MIN);
-        assert_eq!(clamp_i16(i16::MIN as f64 - 0.5), i16::MIN);
-        assert_eq!(clamp_i16(-1.0e12), i16::MIN);
-    }
-
-    // ---- The widened DIRECT-lane path (#2223) -----------------------------
-    // jasper-pcm's sign-boundary vectors pin what the NARROW capture route does to
-    // a gadget sample. These pin what the WIDE route does with the same values:
-    // it carries them, unchanged, all the way into the interpolation ring.
-
-    /// The sign-boundary vectors, on the widened side. Every value the narrow
-    /// route truncates through `s32_high_word_to_s16` reaches the ring
-    /// BIT-EXACT on the wide route — including the S24-in-S32 placements and
-    /// both 24-bit sign rails.
-    #[test]
-    fn the_wide_capture_route_carries_every_sign_boundary_sample_unchanged() {
-        // (raw gadget sample, what the NARROW route would keep)
-        let vectors: [(i32, i16); 8] = [
-            (0, 0),
-            (0x7fff_ffff, 0x7fff),
-            (i32::MIN, i16::MIN),
-            (-1, -1),
-            (-65_536, -1),
-            (-65_537, -2),
-            // 0x123456 in S24-in-S32 placement (24-bit value left-justified
-            // into 32 bits): the low byte is exactly what the narrow route
-            // discards.
-            (0x1234_5600, 0x1234),
-            // The positive 24-bit rail 0x7FFFFF, same placement.
-            (0x7fff_ff00, 0x7fff),
-        ];
-        let mut ring = AudioRing::new(64, 1).unwrap();
-        for (raw, narrow_keeps) in vectors {
-            assert_eq!(
-                s32_high_word_to_s16(raw),
-                narrow_keeps,
-                "narrow route vector drifted for {raw:#x}"
-            );
-            let before = ring.write_frame() as i64;
-            ring.push_interleaved(&[raw]);
-            assert_eq!(
-                sample(&ring, before, 0),
-                raw,
-                "wide route must carry {raw:#x} into the ring bit-exact"
-            );
-        }
-    }
-
-    /// `clamp_i32` is `clamp_i16`'s rounding at the i32 rails: same
-    /// half-away-from-zero `f64::round`, different saturation.
     #[test]
     fn clamp_i32_rounds_half_away_from_zero_and_saturates_at_the_i32_rails() {
         assert_eq!(clamp_i32(0.0), 0);

@@ -2,27 +2,19 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Per-input adaptive resampler for the clock-crossing (USB) fan-in lane.
+//! Adaptive resampler for the fan-in lane that reads the USB gadget.
 //!
 //! ## What problem this solves
 //!
-//! The fan-in work loop is paced by the blocking OUTPUT write — the local DAC
-//! clock. Every renderer lane whose producer is clocked off the *same* DAC
-//! (AirPlay / Spotify / Bluetooth / TTS) keeps its capture ring at ~one period
-//! forever and needs no rate work. The **USB lane is the exception**: its
-//! producer is the host (Mac) clock, free-running relative to our DAC-paced
-//! drain, so a small residual rate gap accumulates in its snd-aloop ring.
-//! [`crate::mixer`]'s bounded catch-up drain absorbs that gap by discarding
-//! audio whenever the lane backs up past a high-water
-//! (`CATCHUP_HIGH_WATER_PERIODS`) sized never to false-fire on a healthy
-//! AirPlay burst — which lets the USB ring sit anywhere from 1 to ~14 periods,
-//! a **5–75 ms latency sawtooth**.
+//! The fan-in work loop runs at the local DAC's clock. A renderer writes its
+//! snd-aloop lane at the speed fan-in drains it, so that lane needs no rate work.
+//! The USB gadget is filled at the host's clock instead, so a small rate gap
+//! accumulates in its buffer.
 //!
-//! This module is the drop-FREE alternative: a per-lane windowed-sinc
-//! resampler, DLL-steered to the DAC clock, that reconciles the host rate to
-//! the DAC rate at the lane's input edge, so the lane sits at a small fixed
-//! fill and the catch-up never fires. Reconciling here is also what lets
-//! CamillaDSP stay DAC-paced without `rate_adjust` on the clockless USB input.
+//! This module is a windowed-sinc resampler, DLL-steered to the DAC clock, that
+//! reconciles the host rate to the DAC rate at the lane's input edge without
+//! dropping a frame, so the lane sits at a small fixed fill. Reconciling here is
+//! also what lets CamillaDSP stay DAC-paced without `rate_adjust`.
 //!
 //! The buffer it disciplines is per-INPUT, upstream of the sum — one resampler
 //! per host-clocked lane, not one for the whole mix. The DLL control law lives
@@ -763,7 +755,6 @@ mod decay;
 mod tests {
     use super::*;
     use crate::usb_clock::servo::{Action, HostClock, HostClockConfig, Ladder, Obs, ProbeResult};
-    use jasper_resampler::clamp_i16;
 
     const RATE: u32 = 48_000;
     const PERIOD: u32 = 256;
@@ -807,12 +798,9 @@ mod tests {
         let mut out = Vec::with_capacity(frames * 2);
         for n in 0..frames {
             let t = (phase + n) as f64;
-            out.push(jasper_pcm::widen_i16_to_i32(clamp_i16(
-                8000.0 * (t * 0.013).sin(),
-            )));
-            out.push(jasper_pcm::widen_i16_to_i32(clamp_i16(
-                7000.0 * (t * 0.019).cos(),
-            )));
+            for sample in [8000.0 * (t * 0.013).sin(), 7000.0 * (t * 0.019).cos()] {
+                out.push(jasper_pcm::widen_i16_to_i32(sample.round() as i16));
+            }
         }
         out
     }

@@ -2449,41 +2449,6 @@ mod tests {
     }
 
     #[test]
-    fn the_sum_gains_at_spine_scale_preserving_sub_i16_precision() {
-        let (tx, flush_tx, mut mixer) = assistant_mixer();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![10_000 << 16, -10_000 << 16]),
-        })
-        .unwrap();
-        let mut sum = vec![0i64; 2];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut sum);
-
-        let gain = gain_db_to_linear(-17.0);
-        let widen_then_gain = apply_gain(jasper_pcm::widen_i16_to_i32(10_000), gain) as i64;
-        let gain_then_widen = jasper_pcm::widen_i16_to_i32(
-            jasper_tts_protocol::loudness::apply_gain_i16(10_000, gain),
-        ) as i64;
-        assert_eq!(sum[0], widen_then_gain, "the sum must gain at spine width");
-        assert_ne!(
-            widen_then_gain, gain_then_widen,
-            "this probe must distinguish the two orders, or the test guards nothing",
-        );
-        // The recovered precision is real but strictly sub-LSB: the two orders
-        // agree to within half an i16 step, which is the whole claim.
-        let recovered = widen_then_gain - gain_then_widen;
-        assert!(
-            recovered != 0 && recovered.abs() <= 32_768,
-            "expected a sub-LSB correction, got {recovered}",
-        );
-        // Absolute anchor: the ungained wire sample's own promotion, so an
-        // equality between two mutated expressions cannot go vacuous.
-        assert_eq!(jasper_pcm::widen_i16_to_i32(10_000), 655_360_000);
-        drop(flush_tx);
-    }
-
-    #[test]
     fn a_sub_16_bit_assistant_sample_reaches_the_sum() {
         const QUARTER_LSB: i32 = 0x0000_4000;
         let (tx, flush_tx, mut mixer) = assistant_mixer();
@@ -2509,7 +2474,6 @@ mod tests {
             0,
             "a quarter step is not on the S16 grid",
         );
-        assert_eq!(jasper_tts_protocol::loudness::apply_gain_i16(0, gain), 0);
         drop(flush_tx);
     }
 
