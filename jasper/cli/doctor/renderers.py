@@ -63,6 +63,8 @@ REASON_SPOTIFY_NOT_CONFIGURED = "spotify_not_configured"
 REASON_SPOTIFY_DEVICE_NAME_EMPTY = "spotify_device_name_empty"
 REASON_SPOTIFY_CLIENT_BUILD_FAILED = "spotify_client_build_failed"
 REASON_SPOTIFY_NO_TOKENS = "spotify_no_tokens"
+REASON_SPOTIFY_RELINK_NEEDED = "spotify_relink_needed"
+REASON_SPOTIFY_LOGIN_UNCHECKED = "spotify_login_unchecked"
 REASON_SPOTIFY_DEVICE_VISIBLE_TO_SOME = "spotify_device_visible_to_some"
 REASON_SPOTIFY_DEVICE_NOT_VISIBLE = "spotify_device_not_visible"
 
@@ -562,7 +564,11 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
 
     # Build clients and probe each account's sp.devices() for a match.
     try:
-        from jasper.local_sources.spotify_router import ACCOUNT_OK, build_clients
+        from jasper.local_sources.spotify_router import (
+            ACCOUNT_ERROR,
+            ACCOUNT_OK,
+            build_clients,
+        )
         accounts = Registry.load(cfg.spotify_accounts_path)
         result = build_clients(
             accounts,
@@ -579,25 +585,37 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
             reason=REASON_SPOTIFY_CLIENT_BUILD_FAILED,
         )
     unlinked = _unlinked_spotify_accounts(accounts)
-    missed_accounts = [
+    unchecked = [
         f"{s.name} ({redacted_detail(s.detail)})"
-        for s in result.statuses
-        if s.state != ACCOUNT_OK and s.name not in unlinked
+        for s in result.statuses if s.state == ACCOUNT_ERROR
     ]
-    if not clients and missed_accounts:
-        return CheckResult(
+    relink = [
+        s.name for s in result.statuses
+        if s.state not in (ACCOUNT_OK, ACCOUNT_ERROR) and s.name not in unlinked
+    ]
+    login_problem: CheckResult | None = None
+    if relink:
+        login_problem = CheckResult(
             label, "warn",
-            f"Spotify refused every saved token: {', '.join(missed_accounts)}. "
+            f"the saved Spotify login of {', '.join(relink)} no longer works. "
             f"Visit {cfg.spotify_setup_url} and link again.",
-            reason=REASON_SPOTIFY_CLIENT_BUILD_FAILED,
+            reason=REASON_SPOTIFY_RELINK_NEEDED,
+        )
+    elif unchecked:
+        login_problem = CheckResult(
+            label, "warn",
+            f"could not check the Spotify login of {', '.join(unchecked)}. "
+            "Check the network, then run the doctor again.",
+            reason=REASON_SPOTIFY_LOGIN_UNCHECKED,
         )
     if not clients:
-        return CheckResult(
+        return login_problem or CheckResult(
             label, "skipped", "no linked account; see Spotify auth",
             reason=REASON_SPOTIFY_NOT_CONFIGURED,
         )
 
     matched_accounts: list[str] = []
+    missed_accounts: list[str] = []
     seen_names_overall: set[str] = set()
     for account_name, ac in clients.items():
         try:
@@ -615,7 +633,7 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
             missed_accounts.append(account_name)
 
     if matched_accounts and not missed_accounts:
-        return CheckResult(
+        return login_problem or CheckResult(
             label, "ok",
             f"{cfg.spotify_device_name!r} visible to all "
             f"{len(matched_accounts)} account(s): {', '.join(matched_accounts)}",

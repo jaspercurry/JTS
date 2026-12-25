@@ -276,29 +276,42 @@ def test_an_account_with_no_token_is_one_warning(
 
 
 @pytest.mark.parametrize(
-    ("has_token", "status", "reason"),
+    ("states", "status", "reason"),
     [
         # "Spotify auth" already warns on this account.
-        pytest.param(False, "skipped", renderers.REASON_SPOTIFY_NOT_CONFIGURED, id="no-token"),
-        pytest.param(True, "warn", renderers.REASON_SPOTIFY_CLIENT_BUILD_FAILED, id="refused"),
+        pytest.param(
+            {"a": "needs_oauth"}, "skipped", renderers.REASON_SPOTIFY_NOT_CONFIGURED,
+            id="no-token",
+        ),
+        pytest.param(
+            {"a": "revoked"}, "warn", renderers.REASON_SPOTIFY_RELINK_NEEDED, id="revoked",
+        ),
+        pytest.param(
+            {"a": "ok", "b": "revoked"}, "warn", renderers.REASON_SPOTIFY_RELINK_NEEDED,
+            id="one-of-two-revoked",
+        ),
+        pytest.param(
+            {"a": "error"}, "warn", renderers.REASON_SPOTIFY_LOGIN_UNCHECKED, id="no-network",
+        ),
     ],
 )
-def test_the_connect_row_warns_only_on_a_token_spotify_refused(
-    monkeypatch, tmp_path, has_token, status, reason,
+def test_the_connect_row_asks_for_a_new_link_only_when_a_login_is_dead(
+    monkeypatch, tmp_path, states, status, reason,
 ):
     from jasper.local_sources import spotify_router
 
-    state = spotify_router.ACCOUNT_REVOKED if has_token else spotify_router.ACCOUNT_NEEDS_OAUTH
-    monkeypatch.setattr(
-        spotify_router, "build_clients",
-        lambda *_a, **_k: spotify_router.BuildResult(
-            clients={}, statuses=[spotify_router.AccountStatus("a", state)],
-        ),
+    cfg = _spotify_cfg(monkeypatch, tmp_path, {n: s != "needs_oauth" for n, s in states.items()})
+    devices = {"devices": [{"name": cfg.spotify_device_name}]}
+    built = spotify_router.BuildResult(
+        clients={
+            n: SimpleNamespace(sp=SimpleNamespace(devices=lambda: devices))
+            for n, s in states.items() if s == "ok"
+        },
+        statuses=[spotify_router.AccountStatus(n, s) for n, s in states.items()],
     )
+    monkeypatch.setattr(spotify_router, "build_clients", lambda *_a, **_k: built)
 
-    result = renderers.check_spotify_connect_device(
-        _spotify_cfg(monkeypatch, tmp_path, {"a": has_token})
-    )
+    result = renderers.check_spotify_connect_device(cfg)
 
     assert (result.status, result.reason) == (status, reason)
 
