@@ -151,9 +151,8 @@ class PeeringDaemon:
         )
 
     async def stop(self) -> None:
-        # A start that failed partway still owns an advert and possibly a bound
-        # socket, so the gate is start_attempted rather than _running; every step
-        # below is null-guarded.
+        # Gated on _start_attempted, not _running: a start that failed partway still owns an
+        # advert and possibly a bound socket. Every step below is null-guarded.
         if not self._start_attempted:
             return
         self._start_attempted = False
