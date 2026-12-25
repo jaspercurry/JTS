@@ -69,7 +69,7 @@ RestartSec=5
 #       uid, which polkit now mediates instead of a uid-0 bypass; and
 #   (b) group-readable config/secret env (the jasper-doctor it spawns at
 #       /system/diagnostics fresh-reads every env_load.ENV_FILES file, and
-#       /state fresh-reads home_assistant.env). The broad file it still reads
+#       /system/snapshot reads home_assistant.env). The broad file it still reads
 #       (voice_provider.env) is 0640 group jasper; HA + Spotify now come from
 #       the narrower group-`jasper-intsecrets` compartment.
 #
@@ -80,39 +80,22 @@ RestartSec=5
 # policy). ProtectKernelLogs stays OMITTED and ProtectHome stays read-only
 # (below) for those same diagnostic subprocesses.
 #
-# SupplementaryGroups=systemd-journal: the airplay_health and wifi_guardian
-# last-action /state cards read the journal — a non-root reader needs the
-# systemd-journal group. `jasper-intsecrets` grants fresh HA reads + Spotify
-# token-cache writes. (The full jasper-doctor runs as ROOT via the
-# jasper-doctor-json.service oneshot, so it does NOT depend on systemd-journal.)
+# SupplementaryGroups=systemd-journal: the AirPlay health sampler reads the
+# journal — a non-root reader needs the systemd-journal group.
+# `jasper-intsecrets` grants Home Assistant reads + Spotify token-cache writes.
+# (The full jasper-doctor runs as ROOT via the jasper-doctor-json.service
+# oneshot, so it does NOT depend on systemd-journal.)
 # `video` owns /dev/vcio (0660 root:video), which `vcgencmd get_throttled` opens
 # for the supply-voltage bits. The device takes every firmware mailbox call, so
 # the grant is wider than that one read.
 #
-# `jts-ring` (issue #2786): /state's grouping `ring` block reads the first 128
-# bytes of /dev/shm/jts-ring/grouping.ring — the shared header that says whether
-# the bonded endpoint's CamillaDSP is still draining what snapclient writes.
-# Those files are group `jts-ring` (the setgid directory) with a mode that
-# follows the creating unit's umask — 0660 from snapclient's UMask=0007, 0640
-# from a unit without one; both grant the group READ, which is all this needs.
-# Without the group the block reports "not readable by this process" on every
-# poll and the surface is inert. An external reader is unavoidable here: the two
-# ends of that ring are snapclient and CamillaDSP, and unlike Ring A/B — whose
-# fan-in and outputd owners publish what they read on their own STATUS surfaces
-# — neither publishes anything to aggregate.
-#
-# THE GRANT IS WIDER THAN THE NEED, and that is a cost/complexity choice, not an
-# impossibility. The group exists to grant ring WRITE, and a file's group is its
-# only handle, so joining it for a read takes the write bit along. A read-only
-# default POSIX ACL on /dev/shm/jts-ring (a tmpfiles `A+` line in
-# deploy/tmpfiles/jts-ring.conf, which already owns that directory) WOULD be
-# narrower in capability; it was not taken because there is no ACL prior art in
-# this repo, tmpfs ACL behaviour is unverified on the Pi, and it would make a
-# second writer of permission state for one observability read. What keeps the
-# grant read-only in practice is the code: jasper-control opens the ring
-# O_RDONLY only (jasper.fanin.ring_header.read_ring_header), pinned by
-# tests/test_grouping_ring_observability.py. See deploy/tmpfiles/jts-ring.conf
-# for why the group exists and exactly what it grants.
+# `jts-ring`: `GET /grouping` reads the shared header of
+# /dev/shm/jts-ring/grouping.ring — whether the bonded endpoint's CamillaDSP
+# still drains what snapclient writes. Neither end of that ring publishes a
+# STATUS, so an outside reader is the only way to know. The group also grants
+# ring WRITE; jasper-control opens the ring O_RDONLY only
+# (jasper.fanin.ring_header.read_ring_header, pinned by
+# tests/test_grouping_ring_observability.py). See deploy/tmpfiles/jts-ring.conf.
 User=jasper-control
 Group=jasper
 SupplementaryGroups=systemd-journal jasper-intsecrets jts-ring video
@@ -154,7 +137,7 @@ NoNewPrivileges=true
 #     control runs the coupling reconcile in-process, which takes the shared
 #     DSP-writer lock there (jasper/camilla/apply.py).
 #   - /var/lib/jasper-intsecrets: Spotify token refreshes from the transport /
-#     volume path and fresh HA status reads from /state.
+#     volume path and Home Assistant status reads for /system.
 #   - /etc/avahi/services/jasper-peer.service when wake-response peering
 #     is enabled so siblings can discover this speaker.
 # ProtectSystem=strict: everything outside these paths is read-only.

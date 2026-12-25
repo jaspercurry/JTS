@@ -173,18 +173,24 @@ class VolumeRoutes(ControlHandlerMixin):
         )
         return True
 
+    def _refuse_unready_speaker(self) -> bool:
+        """Answer 409 and return True while the speaker setup blocks volume."""
+        blocked = _active_speaker_volume_block()
+        if blocked is None:
+            return False
+        self._send_json(
+            {
+                "error": blocked.get("detail") or "speaker output is not ready",
+                "active_speaker_setup": blocked,
+            },
+            status=409,
+        )
+        return True
+
     def _post_volume_adjust(self) -> None:
         if self._maybe_forward_pair_action_to_leader():
             return
-        blocked = _active_speaker_volume_block()
-        if blocked is not None:
-            self._send_json(
-                {
-                    "error": blocked.get("detail") or "speaker output is not ready",
-                    "active_speaker_setup": blocked,
-                },
-                status=409,
-            )
+        if self._refuse_unready_speaker():
             return
         body = self._read_json()
         if "delta_percent" not in body:
@@ -225,15 +231,7 @@ class VolumeRoutes(ControlHandlerMixin):
     def _post_volume_set(self) -> None:
         if self._maybe_forward_pair_action_to_leader():
             return
-        blocked = _active_speaker_volume_block()
-        if blocked is not None:
-            self._send_json(
-                {
-                    "error": blocked.get("detail") or "speaker output is not ready",
-                    "active_speaker_setup": blocked,
-                },
-                status=409,
-            )
+        if self._refuse_unready_speaker():
             return
         body = self._read_json()
         # Percent is the canonical listening-level unit. Keep absolute
@@ -345,15 +343,7 @@ class VolumeRoutes(ControlHandlerMixin):
     def _post_volume_mute(self) -> None:
         if self._maybe_forward_pair_action_to_leader():
             return
-        blocked = _active_speaker_volume_block()
-        if blocked is not None:
-            self._send_json(
-                {
-                    "error": blocked.get("detail") or "speaker output is not ready",
-                    "active_speaker_setup": blocked,
-                },
-                status=409,
-            )
+        if self._refuse_unready_speaker():
             return
         # Default is TOGGLE: muted → unmute (restore pre-mute
         # level), unmuted → mute. Used by HID accessory clicks

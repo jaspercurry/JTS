@@ -299,52 +299,24 @@ def test_doctor_check_will_not_claim_rate_adjust_off_it_cannot_read(
 @pytest.mark.parametrize(
     "check_name", ["check_grouping_rate_adjust", "check_grouping_leader_pipe"],
 )
-@pytest.mark.parametrize(
-    "unreadable, status, reason_name",
-    [
-        # `read_camilla_statefile_config_path` returns None both for an
-        # unreadable statefile (unobserved) and a readable one with no
-        # `config_path:` line (observed-malformed) — the reader conflates
-        # the two, so this arm stays `warn` (same rule as
-        # REASON_RATE_ADJUST_UNCONFIRMED below).
-        ("statefile", "warn", "REASON_CAMILLA_STATEFILE_UNREADABLE"),
-        # The config path resolved; `open()` on it raised — unambiguously
-        # the doctor's own read failing, nothing about the config observed.
-        ("config", "skipped", "REASON_CAMILLA_CONFIG_UNREADABLE"),
-    ],
-    ids=["statefile-unreadable", "config-unreadable"],
-)
-def test_doctor_backstops_on_an_unreadable_active_config(
-    monkeypatch, tmp_path, check_name, unreadable, status, reason_name,
-):
-    """Both backstops read the active CamillaDSP config through the same
-    reader (correction.active_camilla_config_path)."""
-    import jasper.cli.doctor.correction as corrmod
+def test_leader_config_rows_skip_when_no_config_can_be_read(monkeypatch, check_name):
+    """Neither may claim a fact about a config that nobody could read."""
     import jasper.cli.doctor.grouping as groupmod
     import jasper.grouping.config as cfgmod
+    from jasper.cli.doctor._shared import REASON_CAMILLA_CONFIG_NOT_READ
 
     monkeypatch.setattr(
         cfgmod, "load_config",
         lambda *a, **k: _cfg(enabled=True, role="leader", channel="left",
                              bond_id="b"),
     )
-    if unreadable == "statefile":
-        monkeypatch.setattr(
-            corrmod, "active_camilla_config_path",
-            lambda: ("/var/lib/jasper/camilla-active.yml", None),
-        )
-    else:
-        unreadable_path = tmp_path / "active.yml"
-        unreadable_path.mkdir()
-        monkeypatch.setattr(
-            corrmod, "active_camilla_config_path",
-            lambda: ("statefile", str(unreadable_path)),
-        )
+    evidence.seed("camilla_config", ("statefile", "/nonexistent/active.yml"))
 
     result = getattr(groupmod, check_name)()
 
-    assert result.status == status
-    assert result.reason == getattr(corrmod, reason_name)
+    assert (result.status, result.reason) == (
+        "skipped", REASON_CAMILLA_CONFIG_NOT_READ,
+    )
 
 
 def test_doctor_check_warns_active_leader_with_rate_adjust_on(monkeypatch, tmp_path):
@@ -590,10 +562,9 @@ def test_channel_pick_check_active_endpoint_warns_on_stale_dumb_lane(
     assert r.reason == doctor_grouping.REASON_CHANNEL_PICK_ACTIVE_ENDPOINT_LANE_ARMED
 
 
-def test_outputd_grouping_env_writes_no_blank_and_no_content_bridge():
+def test_outputd_grouping_env_writes_no_blank():
     """Solo / invalid -> no keys, so a solo box gets no file; outputd reads
-    every one of these keys' blank as unset. No shape names a content bridge:
-    the round-trip lane has no transport of its own to declare (ADR-0100)."""
+    every one of these keys' blank as unset."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
 
     for cfg in (

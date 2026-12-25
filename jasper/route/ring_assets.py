@@ -49,7 +49,7 @@ RING_ACTIVE_CONTENT_FILE = os.path.join(RING_SHM_DIR, "active-content.ring")
 # ``c/jts-ring-ioplug/jts_ring_shm.h``, pinned against the generated ring ABI
 # (``rust/jasper-ring/layout.json``) at both ends so they cannot drift.
 # Python is a reader of this lock (the grouping reconciler's active-content
-# release barrier, and the doctor's writer-exclusivity guard).
+# release barrier).
 #
 # DISTINCT from ``.open.lock`` (``JTS_RING_OPEN_LOCK_SUFFIX``), which is a
 # TRANSACTION lock released as soon as create-or-attach completes. Only the

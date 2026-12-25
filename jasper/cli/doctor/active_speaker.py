@@ -15,12 +15,12 @@ from jasper.active_speaker.applied_identity import applied_identity
 
 from ._evidence import evidence
 from ._registry import doctor_check
-from ._shared import REASON_TOPOLOGY_UNREADABLE, CheckResult
-from .correction import (
-    REASON_CAMILLA_CONFIG_MISSING,
+from ._shared import (
     REASON_CAMILLA_STATEFILE_UNREADABLE,
-    active_camilla_config_path,
+    REASON_TOPOLOGY_UNREADABLE,
+    CheckResult,
 )
+from .correction import active_camilla_config_path
 
 REASON_GRAPH_PASSIVE_LAYOUT = "runtime_graph_passive_layout"
 REASON_GRAPH_PASSIVE_LAYOUT_PARKED = "runtime_graph_passive_layout_parked"
@@ -39,11 +39,6 @@ REASON_DSP_APPLY_NONE = "dsp_apply_none"
 REASON_DSP_APPLY_ROLLBACK_FAILED = "dsp_apply_rollback_failed"
 REASON_DSP_APPLY_UNSUCCESSFUL = "dsp_apply_unsuccessful"
 
-REASON_BASELINE_CANONICAL_NOT_APPLICABLE = "baseline_canonical_not_applicable"
-REASON_BASELINE_CANONICAL_MISSING = "baseline_canonical_missing"
-REASON_BASELINE_CANONICAL_LIVE_MISSING = "baseline_canonical_live_missing"
-REASON_BASELINE_CANONICAL_UNCOMPARABLE = "baseline_canonical_uncomparable"
-REASON_BASELINE_CANONICAL_STALE = "baseline_canonical_stale"
 
 REASON_SPEAKER_SETUP_UNREADABLE = "speaker_setup_unreadable"
 REASON_APPLIED_GRAPH_NO_PROFILE = "applied_graph_no_profile"
@@ -91,7 +86,7 @@ def _incomplete_layout_detail(contract) -> str:
     return f"{blocker}. Fix the layout at {_SPEAKER_SETUP_URL}"
 
 
-@doctor_check()
+@doctor_check(needs=("check_camilla_volume_limit",))
 def check_active_speaker_runtime_graph() -> CheckResult:
     """Report the graph selected for saved speaker intent, fail closed if unsafe.
 
@@ -160,12 +155,6 @@ def check_active_speaker_runtime_graph() -> CheckResult:
                 "does not permit an unchecked flat fallback"
             ),
             reason=REASON_CAMILLA_STATEFILE_UNREADABLE,
-        )
-    if not Path(config_path).exists():
-        return CheckResult(
-            name, "fail",
-            f"statefile points at missing config {config_path}",
-            reason=REASON_CAMILLA_CONFIG_MISSING,
         )
     from ...active_speaker.state_paths import baseline_profile_state_path
 
@@ -346,107 +335,6 @@ def check_dsp_apply_state() -> CheckResult:
             reason=REASON_DSP_APPLY_UNSUCCESSFUL,
         )
     return CheckResult("DSP apply state", "ok", detail)
-
-def _is_baseline_candidate_sibling(live_path: Path, canonical: Path) -> bool:
-    """True if ``live_path`` is a source-fingerprinted sibling of ``canonical``.
-
-    ``baseline_candidate_config_path`` names each candidate
-    ``<canonical stem>_candidate_<fingerprint12><canonical suffix>`` beside
-    the canonical file (issue #1666). Used to gate the comparison below to
-    speakers that actually have an active-speaker baseline applied live —
-    a plain stereo/flat topology's live config (e.g. ``outputd-cutover.yml``)
-    never matches this shape, so it stays "not applicable" rather than a
-    false warning.
-    """
-    return (
-        live_path.parent == canonical.parent
-        and live_path.suffix == canonical.suffix
-        and live_path.name.startswith(f"{canonical.stem}_candidate_")
-    )
-
-@doctor_check()
-def check_active_speaker_baseline_canonical() -> CheckResult:
-    """Canonical ``active_speaker_baseline.yml`` durability (issue #1666).
-
-    Each apply/restore promotes the candidate onto ``baseline_config_path()``. The
-    applied candidate's bytes onto it fail-soft, after CamillaDSP confirmed the
-    candidate live. A failed promote leaves that copy stale without affecting
-    the audible graph, which the other readers of the canonical name (the
-    multiroom follower fallback, operators, this doctor) trust. Disclosed as
-    `ok`: the live graph is the audible truth until the next follower teardown
-    restores the canonical over it.
-    """
-    from jasper.active_speaker.graph_evidence import active_layer_a_fingerprint
-    from jasper.active_speaker.state_paths import baseline_config_path
-    from jasper.active_speaker.profile import ActiveSpeakerConfigError
-
-    label = "active speaker baseline canonical"
-    statefile, live_path_raw = evidence.get("camilla_config", active_camilla_config_path)
-    if live_path_raw is None:
-        # A missing/unreadable outputd statefile is already a real failure at
-        # the checks that own it (check_active_speaker_runtime_graph fails when
-        # a roleful topology needs it). This check's scope is only "does
-        # canonical mirror the live baseline", which cannot be evaluated here —
-        # not applicable, not a warning.
-        return CheckResult(
-            label, "skipped",
-            f"could not read config_path from {statefile}",
-            reason=REASON_BASELINE_CANONICAL_NOT_APPLICABLE,
-        )
-    live_path = Path(live_path_raw)
-    canonical = baseline_config_path()
-    if live_path == canonical:
-        return CheckResult(
-            label, "ok", f"live config is the canonical file ({canonical})",
-        )
-    if not _is_baseline_candidate_sibling(live_path, canonical):
-        return CheckResult(
-            label, "skipped",
-            f"live config ({live_path}) is not an active-speaker baseline "
-            "candidate",
-            reason=REASON_BASELINE_CANONICAL_NOT_APPLICABLE,
-        )
-    if not canonical.exists():
-        return CheckResult(
-            label, "ok",
-            f"canonical baseline file is missing ({canonical}) while the live "
-            f"config is an applied baseline candidate ({live_path}); the next "
-            "apply or restore re-promotes it",
-            reason=REASON_BASELINE_CANONICAL_MISSING,
-        )
-    if not live_path.exists():
-        return CheckResult(
-            label, "ok",
-            f"live baseline candidate file is missing on disk ({live_path}); "
-            f"cannot compare it against canonical ({canonical})",
-            reason=REASON_BASELINE_CANONICAL_LIVE_MISSING,
-        )
-    try:
-        live_fingerprint = active_layer_a_fingerprint(
-            live_path.read_text(encoding="utf-8")
-        )
-        canonical_fingerprint = active_layer_a_fingerprint(
-            canonical.read_text(encoding="utf-8")
-        )
-    except (OSError, ActiveSpeakerConfigError) as exc:
-        return CheckResult(
-            label, "warn", f"could not compare {live_path} to {canonical}: {exc}",
-            reason=REASON_BASELINE_CANONICAL_UNCOMPARABLE,
-        )
-    if live_fingerprint == canonical_fingerprint:
-        return CheckResult(
-            label, "ok",
-            f"canonical file ({canonical}) matches the live applied baseline "
-            f"({live_path})",
-        )
-    return CheckResult(
-        label, "ok",
-        f"canonical baseline file ({canonical}) does not match the live "
-        f"applied config ({live_path}); the running graph is correct, but the "
-        "canonical file is stale for other readers (multiroom follower "
-        "fallback, operators)",
-        reason=REASON_BASELINE_CANONICAL_STALE,
-    )
 
 
 @doctor_check(label="active speaker applied graph")

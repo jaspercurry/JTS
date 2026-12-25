@@ -18,18 +18,35 @@ from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.cli.doctor import _evidence, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence
 from jasper.route import coupling as coupling_reconcile
+from jasper.control.transport_eligibility import (
+    ACTIVE_ENDPOINT_REMEDY,
+    SAVED_DAC_NOT_ATTACHED_REMEDY,
+)
+from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
 from jasper.fanin.coupling import (
+    DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_PLAYBACK_DEVICE,
 )
+from jasper.grouping.snapfifo import SNAPFIFO
+from jasper.output import topology_store as output_topology
+from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology, OutputTopologyError
+from jasper.output.topology_store import save_output_topology
+from jasper.route.grouping_ring import GROUPING_RING_PCM
 
 from ._doctor_audio_runtime_fixtures import (
     _fanin_status_payload,
     _patch_status_reader,
     _seed_units,
 )
+from .active_speaker_fixtures import (
+    PASSIVE_ONLY_DAC_ID,
+    PASSIVE_ONLY_DAC_LABEL,
+    _active_topology,
+    passive_stereo_output_topology,
+    register_passive_only_dac,
+)
 from .doctor_test_support import record_active_dac
-from .ring_abi import ring_abi
 from .test_ring_header import _ring
 
 
@@ -38,162 +55,6 @@ def _point_entry_lock_at(monkeypatch, tmp_path: Path) -> Path:
     lock = tmp_path / "entry.lock"
     monkeypatch.setattr(coupling_reconcile, "ENTRY_LOCK_PATH", str(lock))
     return lock
-
-
-# ===========================================================================
-# check_ring_conf_floor_render
-#
-# A box whose DAC declares a LatencyFloor gets its ring conf.d rendered by
-# jasper-audio-hardware-reconcile, and the rendered period is the ring slot.
-# ===========================================================================
-
-SHIPPED_RING_CONF = (
-    Path(__file__).resolve().parents[1]
-    / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
-)
-
-
-def _stage_floor_conf(monkeypatch, tmp_path, *, dac_id, conf_text=None, status="ready"):
-    conf = tmp_path / "60-jts-ring.conf"
-    if conf_text is None:
-        conf.write_bytes(SHIPPED_RING_CONF.read_bytes())
-    else:
-        conf.write_text(conf_text, encoding="utf-8")
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
-    record_active_dac(dac_id, status=status)
-    return conf
-
-
-def _conf_text(period_frames):
-    return (
-        f"pcm.jts_ring_capture {{\n    period_frames {period_frames}\n"
-        "    n_slots 2\n}\n"
-        f"pcm.jts_ring_playback {{\n    period_frames {period_frames}\n"
-        "    n_slots 2\n}\n"
-    )
-
-
-def _stage_no_active_dac(monkeypatch, tmp_path):
-    """No reconciler record at all. The env's JASPER_AUDIO_DAC_ID is NOT
-    consulted, so there is no declared floor to read (the missing record is
-    another check's warn)."""
-    monkeypatch.setenv("JASPER_AUDIO_DAC_ID", "apple_usb_c_dongle")
-    monkeypatch.setattr(
-        audio_runtime_ring, "_JTS_RING_CONF_D", str(tmp_path / "60-jts-ring.conf")
-    )
-
-
-def _stage_partial_record(monkeypatch, tmp_path):
-    """A partial single-DAC record is not ACTIVE (the reconciler does not drive
-    it), so it reaches the same branch as no record at all — even though the
-    conf.d file itself exists on disk."""
-    _stage_floor_conf(
-        monkeypatch, tmp_path, dac_id="apple_usb_c_dongle", status="partial"
-    )
-
-
-def _stage_conf_absent(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        audio_runtime_ring, "_JTS_RING_CONF_D", str(tmp_path / "missing.conf")
-    )
-    record_active_dac("apple_usb_c_dongle")
-
-
-@pytest.mark.parametrize(
-    "stage, status, reason",
-    [
-        (
-            _stage_no_active_dac,
-            "skipped",
-            audio_runtime_ring.REASON_RING_FLOOR_NO_ACTIVE_DAC,
-        ),
-        (
-            _stage_partial_record,
-            "skipped",
-            audio_runtime_ring.REASON_RING_FLOOR_NO_ACTIVE_DAC,
-        ),
-        # An id the registry does not know declares no floor to read.
-        (
-            lambda mp, tp: _stage_floor_conf(mp, tp, dac_id="not_a_registered_dac"),
-            "skipped",
-            audio_runtime_ring.REASON_RING_FLOOR_NO_ACTIVE_DAC,
-        ),
-        # The golden Apple case: the shipped conf.d declares the slot.
-        (
-            lambda mp, tp: _stage_floor_conf(mp, tp, dac_id="apple_usb_c_dongle"),
-            "ok",
-            audio_runtime_ring.REASON_RING_FLOOR_RENDERED,
-        ),
-        # Real drift: a conf.d off the ring slot. Warn, not fail — an unrendered conf.d is inert until something
-        # arms shm_ring against it.
-        (
-            lambda mp, tp: _stage_floor_conf(
-                mp, tp, dac_id="apple_usb_c_dongle", conf_text=_conf_text(1024)
-            ),
-            "warn",
-            audio_runtime_ring.REASON_RING_FLOOR_UNRENDERED,
-        ),
-        # Torn: the two PCMs disagree, so there is no single geometry.
-        (
-            lambda mp, tp: _stage_floor_conf(
-                mp,
-                tp,
-                dac_id="apple_usb_c_dongle",
-                conf_text=(
-                    "pcm.jts_ring_capture {\n    period_frames 128\n}\n"
-                    "pcm.jts_ring_playback {\n    period_frames 1024\n}\n"
-                ),
-            ),
-            "warn",
-            audio_runtime_ring.REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE,
-        ),
-        # No period_frames line at all.
-        (
-            lambda mp, tp: _stage_floor_conf(
-                mp,
-                tp,
-                dac_id="apple_usb_c_dongle",
-                conf_text="pcm.jts_ring_capture { type jts_ring }\n",
-            ),
-            "warn",
-            audio_runtime_ring.REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE,
-        ),
-        (
-            _stage_conf_absent,
-            "warn",
-            audio_runtime_ring.REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE,
-        ),
-    ],
-    ids=[
-        "no_active_dac",
-        "partial_record",
-        "unregistered_dac",
-        "conf_matches_floor",
-        "conf_off_the_slot",
-        "conf_torn",
-        "conf_has_no_period",
-        "conf_absent",
-    ],
-)
-def test_ring_conf_floor_render_verdicts(
-    monkeypatch, tmp_path, stage, status, reason
-):
-    stage(monkeypatch, tmp_path)
-
-    result = audio_runtime_ring.check_ring_conf_floor_render()
-
-    assert result.status == status
-    assert result.reason == reason
-
-
-def test_check_is_registered_in_the_ring_runtime_module():
-    from jasper.cli.doctor._registry import registered_checks
-
-    entry = next(
-        e for e in registered_checks()
-        if e.func is audio_runtime_ring.check_ring_conf_floor_render
-    )
-    assert entry.module == "audio_runtime_ring"
 
 
 # ===========================================================================
@@ -207,11 +68,11 @@ def test_check_is_registered_in_the_ring_runtime_module():
 # 2026-07-05 crash-loop class (hw_params EINVAL + ioplug attach_fatal).
 # ===========================================================================
 
-def _write_conf(tmp_path, *, capture_n_slots=4):
+def _write_conf(tmp_path, *, period_frames=128):
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(
-        f"pcm.jts_ring_capture {{\n    period_frames 128\n    n_slots {capture_n_slots}\n}}\n"
-        "pcm.jts_ring_playback {\n    period_frames 128\n    n_slots 2\n}\n",
+        f"pcm.jts_ring_capture {{\n    period_frames {period_frames}\n    n_slots 4\n}}\n"
+        f"pcm.jts_ring_playback {{\n    period_frames {period_frames}\n    n_slots 2\n}}\n",
         encoding="utf-8",
     )
     return conf
@@ -244,9 +105,9 @@ def _stage_ring_geometry(
     *,
     fanin_env_text="",
     jasper_env_text="",
-    capture_n_slots=4,
+    **conf_kwargs,
 ):
-    conf = _write_conf(tmp_path, capture_n_slots=capture_n_slots)
+    conf = _write_conf(tmp_path, **conf_kwargs)
     fanin_env = tmp_path / "fanin.env"
     jasper_env = tmp_path / "jasper.env"
     fanin_env.write_text(fanin_env_text, encoding="utf-8")
@@ -279,6 +140,15 @@ def _stage_ring_geometry(
             audio_runtime_ring.REASON_RING_SLOTS_ENV_CONF_MISMATCH,
         ),
         ({}, {}, "ok", ""),
+        # A conf.d off the ring slot is named before the ring file that disagrees
+        # with it: the file is right, and deleting it cannot help.
+        (
+            {"period_frames": 1024},
+            {},
+            "fail",
+            audio_runtime_ring.REASON_RING_CONF_PERIOD_OFF_SLOT,
+        ),
+        ({"period_frames": "x"}, {}, "warn", audio_runtime_ring.REASON_RING_CONF_INDETERMINATE),
         # The wire axes are COMPARED, not merely reported: a ring file whose
         # slots and period match while its format or channel count does not
         # would otherwise pass every Python guard and surface as CamillaDSP
@@ -330,6 +200,8 @@ def _stage_ring_geometry(
     ids=[
         "assessed_without_a_persisted_coupling",
         "all_three_axes_agree",
+        "conf_period_off_the_ring_slot",
+        "conf_has_no_period",
         "on_disk_format_shears",
         "on_disk_channels_shear",
         "fanin_env_disagrees_with_conf",
@@ -805,199 +677,6 @@ def test_probe_asks_for_the_shipped_wire_today(monkeypatch, tmp_path):
     )
 
 
-# --- the ring writer-lock exclusivity guard (audio-graph consolidation #2285,
-# --- P9-C). The C ioplug records the residual this closes verbatim: an flock's
-# --- identity is the PATHNAME, not the inode, so unlinking `<ring>.writer.lock`
-# --- while a writer holds it voids exclusivity SILENTLY and two live writers
-# --- proceed with no log line between them. The guard reads the KERNEL's view
-# --- (who holds an fd on the lock) because the shared header structurally
-# --- cannot answer: `writer_pid` is a single slot a second attach overwrites.
-#
-# --- These build a synthetic /proc so the shapes are deterministic and the
-# --- tests run on any host (macOS has no /proc at all). The same shapes were
-# --- observed end-to-end against real processes on a real Linux box; the PR
-# --- body carries that transcript.
-
-_SHM = "/dev/shm/jts-ring"
-_LOCK = f"{_SHM}/active-content.ring.writer.lock"
-
-
-def _fake_proc(tmp_path, holders, *, unreadable_pids=()):
-    """Build a /proc-shaped tree."""
-    root = tmp_path / "proc"
-    root.mkdir(parents=True)
-    (root / "self").mkdir()  # a non-numeric entry, must be skipped
-    for pid, targets in holders.items():
-        fd_dir = root / str(pid) / "fd"
-        fd_dir.mkdir(parents=True)
-        for i, target in enumerate(targets):
-            os.symlink(target, fd_dir / str(i))
-    for pid in unreadable_pids:
-        fd_dir = root / str(pid) / "fd"
-        fd_dir.mkdir(parents=True)
-        fd_dir.chmod(0o000)
-    return root
-
-
-def _run_guard(monkeypatch, root):
-    monkeypatch.setattr(
-        audio_runtime_ring, "_PROC_ROOT", str(root))
-    monkeypatch.setattr(
-        audio_runtime_ring, "_WRITER_LOCK_CONFIRM_DELAY_SEC", 0.0)
-    return audio_runtime_ring.check_ring_writer_lock_exclusivity()
-
-
-def test_writer_lock_guard_ok_with_one_writer(monkeypatch, tmp_path):
-    """NEGATIVE CONTROL: the normal armed box — one C writer holding one ring's
-    writer lock, plus the Rust reader's mapping of the ring FILE itself — is
-    `ok`."""
-    root = _fake_proc(
-        tmp_path,
-        {
-            41: [_LOCK, "/dev/null", f"{_SHM}/active-content.ring"],
-            42: [f"{_SHM}/active-content.ring", "/dev/snd/pcmC0D0p"],
-        },
-    )
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "ok"
-    assert result.reason == ""
-
-
-def test_writer_lock_guard_ok_when_nothing_holds_a_lock(monkeypatch, tmp_path):
-    """An unarmed box holds no writer lock at all — `ok`, not a false alarm."""
-    root = _fake_proc(tmp_path, {41: ["/dev/null"], 42: [f"{_SHM}/program.ring"]})
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "ok"
-
-
-def test_writer_lock_guard_fails_on_two_live_writers(monkeypatch, tmp_path):
-    """POSITIVE CONTROL: the recorded residual. One incumbent holding the
-    UNLINKED inode plus a fresh writer on a re-created file at the same
-    pathname — two live writers, no log line between them — is `fail`."""
-    root = _fake_proc(
-        tmp_path,
-        {
-            41: [f"{_LOCK} (deleted)"],
-            42: [_LOCK],
-        },
-    )
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "fail"
-    assert result.reason == audio_runtime_ring.REASON_WRITER_LOCK_TWO_WRITERS
-
-
-def test_writer_lock_guard_fails_on_two_writers_without_an_unlink(
-    monkeypatch, tmp_path
-):
-    """Two live holders of the SAME inode is equally a broken SPSC contract,
-    so the guard keys on holder COUNT, not on the deleted marker alone."""
-    root = _fake_proc(tmp_path, {41: [_LOCK], 42: [_LOCK]})
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "fail"
-    assert result.reason == audio_runtime_ring.REASON_WRITER_LOCK_TWO_WRITERS
-
-
-def test_writer_lock_guard_ignores_a_contender_that_gave_up(monkeypatch, tmp_path):
-    """`acquire_writer_lock` OPENS the lock file and only THEN spins on flock
-    for up to JTS_RING_OPEN_LOCK_WAIT_TIMEOUT_MS, so a healthy box legitimately
-    shows two fd holders for up to that long."""
-    first = _fake_proc(tmp_path, {41: [_LOCK], 42: [_LOCK]})
-    second = _fake_proc(tmp_path / "after", {41: [_LOCK]})
-    seen = []
-
-    real = audio_runtime_ring._ring_writer_lock_holders
-
-    def sampling(**kwargs):
-        seen.append(len(seen))
-        root = first if len(seen) == 1 else second
-        return real(proc_root=str(root), shm_dir=_SHM)
-
-    monkeypatch.setattr(
-        audio_runtime_ring, "_ring_writer_lock_holders", sampling)
-    monkeypatch.setattr(
-        audio_runtime_ring, "_PROC_ROOT", str(first))
-    monkeypatch.setattr(
-        audio_runtime_ring, "_WRITER_LOCK_CONFIRM_DELAY_SEC", 0.0)
-
-    result = audio_runtime_ring.check_ring_writer_lock_exclusivity()
-
-    assert len(seen) == 2, "a suspected two-writer read must be CONFIRMED"
-    assert result.status == "ok"
-
-
-def test_writer_lock_confirm_delay_outlasts_the_ring_open_budget():
-    """The confirm sample must land AFTER a legitimate contender has given up."""
-    budget_sec = ring_abi()["open_lock_wait_timeout_ms"] / 1000.0
-
-    assert audio_runtime_ring._WRITER_LOCK_CONFIRM_DELAY_SEC > budget_sec
-
-
-def test_writer_lock_guard_warns_on_a_lone_orphaned_holder(monkeypatch, tmp_path):
-    """One writer whose lock file was unlinked out from under it: exclusivity
-    is ALREADY void (the next opener creates a fresh inode and is not
-    excluded), so warn before the second writer arrives."""
-    root = _fake_proc(tmp_path, {41: [f"{_LOCK} (deleted)"]})
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "warn"
-    assert result.reason == audio_runtime_ring.REASON_WRITER_LOCK_ORPHANED
-
-
-def test_writer_lock_guard_skips_when_proc_is_partially_unreadable(
-    monkeypatch, tmp_path
-):
-    """A non-root sweep cannot read other users' /proc/<pid>/fd. That is a
-    BLIND SPOT, so the guard says so rather than reporting a clean bill."""
-    if os.geteuid() == 0:
-        pytest.skip("root can read every /proc/<pid>/fd")
-    root = _fake_proc(tmp_path, {41: ["/dev/null"]}, unreadable_pids=(77,))
-    try:
-        result = _run_guard(monkeypatch, root)
-    finally:
-        (root / "77" / "fd").chmod(0o755)
-
-    assert result.status == "skipped"
-    assert result.reason == audio_runtime_ring.REASON_WRITER_LOCK_PROC_UNREADABLE
-
-
-def test_writer_lock_guard_ignores_locks_outside_the_ring_dir(monkeypatch, tmp_path):
-    """Scoped to the ring tmpfs, and to the WRITER lock: some other subsystem's
-    `.writer.lock`, and the ring's own `.open.lock` (a transaction lock BOTH
-    C and Rust take), are none of this guard's business."""
-    root = _fake_proc(
-        tmp_path,
-        {
-            41: ["/var/lib/other/thing.writer.lock"],
-            42: ["/var/lib/other/thing.writer.lock"],
-            43: [f"{_SHM}/active-content.ring.open.lock"],
-            44: [f"{_SHM}/active-content.ring.open.lock"],
-        },
-    )
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "ok"
-
-
-def test_writer_lock_guard_counts_one_pid_once(monkeypatch, tmp_path):
-    """A single writer with several fds on one lock is still ONE writer."""
-    root = _fake_proc(tmp_path, {41: [_LOCK, _LOCK, f"{_LOCK} (deleted)"]})
-
-    result = _run_guard(monkeypatch, root)
-
-    # Not a fail (one pid), but the unlinked fd still earns the warn.
-    assert result.status == "warn"
-
-
 # ===========================================================================
 # check_ring_reader_stall — Ring A's fan-in STATUS witness (issue #1524).
 #
@@ -1127,10 +806,16 @@ def test_ring_reader_stall_without_a_ring_a_header(
 # ===========================================================================
 # check_content_transport_coherence (#2285 P2, design §10.3)
 #
-# The state under test: the loaded CamillaDSP graph writes no post-DSP ring.
-# Nothing carries the program across the post-DSP hop, so the speaker is silent
-# while every daemon is healthy.
+# The state under test: one end of fan-in -> CamillaDSP -> outputd is crossed,
+# so the speaker is silent while every daemon is healthy.
 # ===========================================================================
+
+#: The two keys the hardware reconciler writes together on an armed active box.
+ARMED_ENDPOINT = (
+    "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n"
+    f"JASPER_OUTPUTD_SHM_RING_PATH={DEFAULT_OUTPUTD_ACTIVE_RING_PATH}\n"
+)
+
 
 def _write_pair(tmp_path, name: str, playback_device: str | None):
     """Write a real statefile + the CamillaDSP config it points at."""
@@ -1193,7 +878,10 @@ def _arrange(
             f"config_path: {tmp_path / 'deleted-config.yml'}\n", encoding="utf-8"
         )
     crossover = _write_pair(tmp_path, "crossover", crossover_playback_device)
-    evidence.seed("camilla_config", (str(primary), None))
+    config = "deleted" if primary_config_missing else "primary"
+    evidence.seed(
+        "camilla_config", (str(primary), str(tmp_path / f"{config}-config.yml"))
+    )
     monkeypatch.setattr("jasper.platform.paths.DEFAULT_CAMILLA2_STATEFILE", crossover)
 
 
@@ -1231,22 +919,6 @@ def test_a_parked_box_is_not_a_split_but_its_ring_path_is_still_judged(
     assert result.reason == reason
 
 
-def test_outputd_waiting_on_a_ring_nobody_writes_fails(
-    monkeypatch, tmp_path
-) -> None:
-    """Silence, with every daemon healthy."""
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        playback_device="outputd_content_playback",
-    )
-
-    result = audio_runtime_ring.check_content_transport_coherence()
-
-    assert result.status == "fail", result
-    assert result.reason == audio_runtime_ring.REASON_SPLIT_RING_UNFED
-
-
 def test_a_marker_armed_member_on_the_stereo_ring_is_not_a_split(
     monkeypatch, tmp_path
 ) -> None:
@@ -1280,6 +952,7 @@ def test_the_ring_in_camilla2_answers_for_a_primary_that_names_none(
         playback_device=None,
         crossover_playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
         primary_config_missing=primary_config_missing,
+        env_lines=ARMED_ENDPOINT,
     )
 
     assert audio_runtime_ring.check_content_transport_coherence().status == "ok"
@@ -1290,8 +963,19 @@ def test_the_ring_in_camilla2_answers_for_a_primary_that_names_none(
 # ---------------------------------------------------------------------------
 
 
-def _arrange_projection(monkeypatch, tmp_path, *, marker: str, carried: str, **kw):
-    """The endpoint rung: a box whose graph fills a ring."""
+@pytest.mark.parametrize(
+    "marker,carried",
+    [
+        # Marker armed, path still Ring B.
+        ("1", "/dev/shm/jts-ring/content.ring"),
+        # Marker cleared, path still the active ring.
+        ("", "/dev/shm/jts-ring/active-content.ring"),
+    ],
+)
+def test_a_ring_path_lagging_its_marker_fails_with_the_runnable_remedy(
+    monkeypatch, tmp_path, marker, carried
+) -> None:
+    """A crossed pair must produce a doctor line, and it must be actionable."""
     _arrange(
         monkeypatch,
         tmp_path,
@@ -1300,24 +984,7 @@ def _arrange_projection(monkeypatch, tmp_path, *, marker: str, carried: str, **k
             f"JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={marker}\n"
             f"JASPER_OUTPUTD_SHM_RING_PATH={carried}\n"
         ),
-        **kw,
     )
-
-
-@pytest.mark.parametrize(
-    "marker,carried,derived",
-    [
-        # Marker armed, path still Ring B.
-        ("1", "/dev/shm/jts-ring/content.ring", "/dev/shm/jts-ring/active-content.ring"),
-        # Marker cleared, path still the active ring.
-        ("", "/dev/shm/jts-ring/active-content.ring", "/dev/shm/jts-ring/content.ring"),
-    ],
-)
-def test_a_ring_path_lagging_its_marker_fails_with_the_runnable_remedy(
-    monkeypatch, tmp_path, marker, carried, derived
-) -> None:
-    """A crossed pair must produce a doctor line, and it must be actionable."""
-    _arrange_projection(monkeypatch, tmp_path, marker=marker, carried=carried)
 
     result = audio_runtime_ring.check_content_transport_coherence()
 
@@ -1325,16 +992,83 @@ def test_a_ring_path_lagging_its_marker_fails_with_the_runnable_remedy(
     assert result.reason == audio_runtime_ring.REASON_RING_PATH_LAGS_MARKER
 
 
-def test_a_converged_ring_pair_is_ok(monkeypatch, tmp_path) -> None:
-    """The negative control: an armed box on the active ring must not red."""
-    _arrange_projection(
-        monkeypatch,
-        tmp_path,
-        marker="1",
-        carried="/dev/shm/jts-ring/active-content.ring",
+def _graph(capture: str, playback: str) -> str:
+    return (
+        "devices:\n  samplerate: 48000\n"
+        f"  capture:\n{capture}  playback:\n{playback}filters:\n"
     )
 
-    assert audio_runtime_ring.check_content_transport_coherence().status == "ok"
+
+_RING_A = "    type: Alsa\n    channels: 2\n    device: jts_ring_capture\n"
+_ALOOP_TAP = "    type: Alsa\n    channels: 2\n    device: plug:jasper_capture\n"
+_FANIN_PIPE = "    type: RawFile\n    channels: 2\n    filename: /run/jasper-fanin/camilla.pipe\n"
+_GROUPING_RING = f"    type: Alsa\n    channels: 2\n    device: {GROUPING_RING_PCM}\n"
+_RING_B = f"    type: Alsa\n    channels: 2\n    device: {RING_PLAYBACK_DEVICE}\n"
+_ACTIVE_RING = f"    type: Alsa\n    channels: 2\n    device: {RING_ACTIVE_PLAYBACK_DEVICE}\n"
+_ALOOP_LANE = f"    type: Alsa\n    channels: 2\n    device: {ACTIVE_OUTPUTD_PLAYBACK_DEVICE}\n"
+_SNAPFIFO = f"    type: File\n    channels: 2\n    filename: {SNAPFIFO}\n"
+_LOCAL_PIPE = "    type: File\n    channels: 2\n    filename: /run/jasper-outputd/content.pipe\n"
+_PARKED = emit_active_speaker_parked_config(output_count=3)
+_DISAGREE = audio_runtime_ring.REASON_SPLIT_ENDS_DISAGREE
+_UNFED = audio_runtime_ring.REASON_SPLIT_RING_UNFED
+_RETURN_RING = audio_runtime_ring.REASON_SPLIT_BONDED_RETURN_RING
+
+
+@pytest.mark.parametrize(
+    "config_text, arranged, bonded, expected",
+    [
+        pytest.param(_graph(_RING_A, _RING_B), {}, False, ("ok", ""), id="converged"),
+        pytest.param(_graph(_RING_A, _ACTIVE_RING), {"env_lines": ARMED_ENDPOINT}, False, ("ok", ""), id="converged-active"),
+        # THE CAPTURE AXIS, on every shape of box.
+        pytest.param(_graph(_ALOOP_TAP, _RING_B), {}, False, ("fail", _DISAGREE), id="capture-off-the-ring"),
+        pytest.param(_graph(_FANIN_PIPE, _RING_B), {}, False, ("fail", _DISAGREE), id="capture-is-a-pipe"),
+        pytest.param(_graph(_GROUPING_RING, _RING_B), {}, False, ("fail", _DISAGREE), id="solo-box-captures-the-bond"),
+        pytest.param(_graph(_GROUPING_RING, _ACTIVE_RING), {"env_lines": ARMED_ENDPOINT}, True, ("ok", ""), id="active-follower"),
+        pytest.param(_PARKED.replace("jts_ring_capture", "plug:jasper_capture"), {}, False, ("warn", _DISAGREE), id="parked-capture-off-the-ring"),
+        pytest.param(_graph(_RING_A, _SNAPFIFO), {"marker_armed": True}, True, ("skipped", _RETURN_RING), id="bonded-leader"),
+        pytest.param(_graph(_ALOOP_TAP, _SNAPFIFO), {"marker_armed": True}, True, ("fail", _DISAGREE), id="bonded-leader-capture-off-the-ring"),
+        # THE PLAYBACK AXIS.
+        pytest.param(_graph(_RING_A, _LOCAL_PIPE), {}, False, ("fail", _UNFED), id="stale-local-pipe"),
+        pytest.param(_graph(_RING_A, _RING_B), {"env_lines": ARMED_ENDPOINT}, False, ("fail", _DISAGREE), id="stereo-ring-under-an-armed-marker"),
+        pytest.param(_graph(_RING_A, _ALOOP_LANE), {}, False, ("fail", _UNFED), id="retired-lane"),
+        # THE WIRE.
+        pytest.param(_graph(_RING_A, _RING_B.replace("channels: 2", "channels: 4")), {}, False, ("fail", _DISAGREE), id="width-shear"),
+        # Two `devices:` keys: the subset parser refuses to guess which is live.
+        pytest.param(_graph(_RING_A, _RING_B) * 2, {}, False, ("skipped", audio_runtime_ring.REASON_SPLIT_GRAPH_UNREADABLE), id="devices-block-unparsed"),
+    ],
+)
+def test_one_row_judges_every_end_of_the_transport(
+    monkeypatch, tmp_path, config_text, arranged, bonded, expected
+) -> None:
+    _arrange(monkeypatch, tmp_path, playback_device=None, **arranged)
+    (tmp_path / "primary-config.yml").write_text(config_text, encoding="utf-8")
+    evidence.seed("grouping_config", SimpleNamespace(enabled=bonded))
+
+    result = audio_runtime_ring.check_content_transport_coherence()
+
+    assert (result.status, result.reason) == expected, result.detail
+
+
+@pytest.mark.parametrize(
+    "env_lines, playback_device",
+    [("", RING_ACTIVE_PLAYBACK_DEVICE), (ARMED_ENDPOINT, ACTIVE_OUTPUTD_PLAYBACK_DEVICE)],
+    ids=["marker-clear", "marker-armed-retired-lane"],
+)
+def test_a_roleful_box_is_sent_up_the_ladder_and_never_at_the_stereo_ring(
+    monkeypatch, tmp_path, env_lines, playback_device
+) -> None:
+    """The stereo ring carries a full-range program, so no active driver may
+    ever be pointed at it."""
+    monkeypatch.setattr(audio_runtime_ring, "requires_roleful_graph", lambda: True)
+    _arrange(
+        monkeypatch, tmp_path, playback_device=playback_device, env_lines=env_lines
+    )
+
+    result = audio_runtime_ring.check_content_transport_coherence()
+
+    assert result.status == "fail"
+    assert ACTIVE_ENDPOINT_REMEDY in result.detail
+    assert RING_PLAYBACK_DEVICE not in result.detail
 
 
 def _hold_entry_lock(tmp_path: Path):
@@ -1380,3 +1114,153 @@ def test_a_crossed_pair_with_nobody_reconciling_is_the_silence_fail(
     result = audio_runtime_ring.check_content_transport_coherence()
 
     assert result.status == "fail", result
+
+
+def _write_no_lane_active_topology(path: Path) -> None:
+    """Save a roleful layout on a DAC that declares no active outputd lane.
+
+    Uses the synthetic passive-only profile: every DAC in the shipped registry
+    now declares an active lane, so this remedy is pinned against the stand-in
+    for the next lane-less board. Callers must register it first with
+    ``register_passive_only_dac(monkeypatch)``.
+    """
+
+    save_output_topology(
+        OutputTopology.from_mapping({
+            "artifact_schema_version": 1,
+            "kind": OUTPUT_TOPOLOGY_KIND,
+            "topology_id": "default",
+            "name": "Mono active 2-way",
+            "status": "verified",
+            "hardware": {
+                "device_id": PASSIVE_ONLY_DAC_ID,
+                "device_label": PASSIVE_ONLY_DAC_LABEL,
+                "physical_output_count": 2,
+            },
+            "speaker_groups": [
+                {
+                    "id": "main",
+                    "label": "Main active speaker",
+                    "kind": "mono",
+                    "mode": "active_2_way",
+                    "channels": [
+                        {
+                            "role": "woofer",
+                            "physical_output_index": 0,
+                            "identity_verified": True,
+                        },
+                        {
+                            "role": "tweeter",
+                            "physical_output_index": 1,
+                            "identity_verified": True,
+                            "startup_muted": True,
+                            "protection_required": True,
+                        },
+                    ],
+                }
+            ],
+            "routing": {"mono_group_id": "main"},
+        }),
+        path,
+    )
+
+
+def test_route_disconnect_remedy_does_not_recommend_an_impossible_reconcile(
+    monkeypatch,
+    tmp_path,
+):
+    """When the saved layout needs a lane the DAC does not have, running the
+    reconciler cannot help — it is already resolving passive correctly. The
+    remedy must say what actually clears it instead of sending the operator
+    into a loop.
+
+    Asserted on the remedy STRING because that string is this helper's whole
+    output; the check itself is pinned on status + reason above.
+    """
+    register_passive_only_dac(monkeypatch)
+    topo_path = tmp_path / "output_topology.json"
+    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topo_path))
+    _write_no_lane_active_topology(topo_path)
+
+    remedy = audio_runtime_ring._transport_remedy()
+
+    assert PASSIVE_ONLY_DAC_LABEL in remedy
+    assert "/sound/speaker/" in remedy
+    assert "audio-hardware-reconcile" not in remedy
+    # Passive is not a free remedy: it sends full-range into every assigned
+    # output, which on an actively-wired cabinet reaches a bare tweeter. An
+    # operator following doctor's advice must be told that.
+    assert "full-range audio to every output" in remedy
+    assert "its own crossover" in remedy
+    assert "attach an active-capable DAC" in remedy
+
+
+@pytest.mark.parametrize(
+    ("layout", "attached", "saved_dac_missing"),
+    [
+        pytest.param(
+            _active_topology("mono", "active_2_way"), "apple_usb_c_dongle", True,
+            id="another-dac",
+        ),
+        pytest.param(
+            _active_topology("mono", "active_2_way"), "hifiberry_dac8x_studio", False,
+            id="same-dac-family",
+        ),
+        # No driver split to hold back: a reconcile clears this one.
+        pytest.param(
+            passive_stereo_output_topology(), "apple_usb_c_dongle", False,
+            id="normal-speaker-on-another-dac",
+        ),
+    ],
+)
+def test_the_row_asks_for_the_saved_dac_when_a_reconcile_cannot_help(
+    monkeypatch, tmp_path, layout, attached, saved_dac_missing
+):
+    """The reconciler clears the active lane on another DAC. See ADR-0508."""
+    topology_path = tmp_path / "output_topology.json"
+    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
+    save_output_topology(layout, topology_path)
+    record_active_dac(attached)
+    _arrange(monkeypatch, tmp_path, playback_device=RING_ACTIVE_PLAYBACK_DEVICE)
+
+    result = audio_runtime_ring.check_content_transport_coherence()
+
+    assert result.status == "fail"
+    assert (SAVED_DAC_NOT_ATTACHED_REMEDY in result.detail) is saved_dac_missing
+
+
+# --- `requires_roleful_graph` fail-soft DIRECTION ----------------------------
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        # The real-world case first. It subclasses ValueError, so the bare
+        # ValueError below is the same except-arm — named separately because a
+        # reader should not have to know the hierarchy to see it is covered.
+        OutputTopologyError("topology has an unsupported shape"),
+        OSError("topology unreadable"),
+        ValueError("topology malformed"),
+    ],
+)
+def test_an_unreadable_topology_fails_soft_to_not_roleful(monkeypatch, tmp_path, exc):
+    """The documented direction, pinned — an unreadable topology asserts NOTHING."""
+
+    def _raise(*_a, **_kw):
+        raise exc
+
+    monkeypatch.setattr(output_topology, "load_output_topology_strict", _raise)
+
+    assert audio_runtime_ring.requires_roleful_graph() is False
+
+
+def test_a_roleful_topology_is_reported_roleful(monkeypatch, tmp_path):
+    """The other direction, so the fail-soft pin cannot be satisfied by a stub."""
+    from tests.active_speaker_fixtures import _active_topology
+
+    topology = _active_topology("mono", "active_2_way")
+    monkeypatch.setattr(
+        output_topology, "load_output_topology_strict", lambda *a, **kw: topology
+    )
+
+    assert audio_runtime_ring.requires_roleful_graph() is True

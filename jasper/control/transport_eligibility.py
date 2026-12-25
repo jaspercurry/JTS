@@ -43,8 +43,9 @@ ISSUE_MONO_ON_RING = "#3117"
 #: operator to re-run the doctor and find the identical park still there —
 #: the dead-remedy defect this campaign is removing, one level in.
 #:
-#: The doctor's fan-in coupling check reads :func:`active_endpoint_remedy` and
-#: adds its own third step to this ladder, so the two surfaces cannot drift.
+#: The doctor's content transport coherence check reads
+#: :func:`active_endpoint_remedy` and adds its own third step to this ladder, so
+#: the two surfaces cannot drift.
 ACTIVE_ENDPOINT_REMEDY = (
     "sudo /opt/jasper/.venv/bin/jasper-active-speaker baseline-reemit "
     "--endpoint ring && sudo systemctl start jasper-audio-hardware-reconcile"
@@ -150,7 +151,7 @@ class _Assessment:
 def _endpoint_graph_refusal() -> str | None:
     """Why the loaded graph is not at the endpoint its marker claims, or ``None``.
 
-    The shape ADR-0178's four classes and ADR-0184's seam all miss: a box the
+    The shape the named classes and ADR-0184's seam all miss: a box the
     ring CAN serve, whose endpoint marker IS armed, whose program was never
     moved onto that endpoint. :mod:`jasper.control.fanin_converge` refuses such a box
     on every unattended pass and — by its own contract — leaves it exactly as
@@ -325,7 +326,7 @@ def snapshot(
     ``{"status": "unclassified", "parked": False, "parks": []}``
         Configured, no ring geometry of either kind, and none of the named
         classes names it — a mid-commissioning layout with an unassigned lane,
-        say. NOT a fifth class and not a household incident; it is the refusal
+        say. NOT a park class and not a household incident; it is the refusal
         to claim "the ring can serve this box" about a box the ring demonstrably
         cannot serve, which is the false quiet ADR-0100 exists to prevent.
 

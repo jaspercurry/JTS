@@ -6,7 +6,6 @@
 
 import json
 
-from jasper.route import observe as route_observe
 from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_outputd
 from jasper.cli.doctor._evidence import evidence
 
@@ -217,28 +216,3 @@ def _patch_status_reader(monkeypatch, payload: bytes):
         return parsed
 
     monkeypatch.setattr(_evidence, "read_status_socket", fake_read)
-    try:
-        decoded = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return
-    if not isinstance(decoded, dict):
-        return
-    content = decoded.get("content")
-    if not isinstance(content, dict):
-        return
-    if content.get("source") == "shm_ring":
-        playback_device = "jts_ring_playback"
-        capture_device = "jts_ring_capture"
-    else:
-        playback_device = "outputd_content_playback"
-        capture_device = "plug:jasper_capture"
-    monkeypatch.setattr(
-        route_observe,
-        "output_endpoint_evidence_from_statefiles",
-        lambda *paths: route_observe.OutputEndpointEvidence(
-            devices={
-                "playback_device": playback_device,
-                "capture_device": capture_device,
-            }
-        ),
-    )

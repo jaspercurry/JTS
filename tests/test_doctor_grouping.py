@@ -5,7 +5,6 @@
 """Unit tests for the jasper-doctor grouping domain."""
 from __future__ import annotations
 
-import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -76,112 +75,6 @@ def test_check_grouping_snapcast_installed_verdicts(
 
     assert r.status == status
     assert r.reason == reason
-
-
-# ------------------------------------------------------------ snapcast version
-#
-# A live probe (bounded), never a record. Drift warns for visibility rather
-# than failing: no apt pin exists to enforce VALIDATED_SNAPCAST_VERSION.
-
-
-def _probe(returncode=0, stdout="", stderr="", raises=None):
-    def run(argv, **kw):
-        if raises is not None:
-            raise raises
-        return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
-
-    return run
-
-
-_LINKER_ERROR = (
-    "snapclient: error while loading shared libraries: "
-    "libboost_program_options.so.1.83.0: cannot open shared object file: "
-    "No such file or directory"
-)
-
-
-@pytest.mark.parametrize(
-    "cfg_kwargs, installed, run, status, reason",
-    [
-        (
-            _LEADER, False, None, "skipped",
-            grouping.REASON_SNAPCAST_NOT_INSTALLED,
-        ),
-        # A probe that cannot even run (timeout, vanished binary) skips rather
-        # than manufacturing a verdict.
-        (
-            _LEADER,
-            True,
-            _probe(raises=subprocess.TimeoutExpired(cmd="snapclient", timeout=5)),
-            "skipped",
-            grouping.REASON_SNAPCAST_VERSION_UNKNOWN,
-        ),
-        # DSF-1: a non-zero exit must never reach the regex parse even though
-        # the linker error itself carries a version-shaped token (a linked
-        # library's version, not snapclient's own) — pinned here as
-        # "version_unknown", never "version_mismatch".
-        (
-            _LEADER,
-            True,
-            _probe(returncode=127, stderr=_LINKER_ERROR),
-            "skipped",
-            grouping.REASON_SNAPCAST_VERSION_UNKNOWN,
-        ),
-        (
-            _LEADER, True, _probe(stdout="not a version\n"), "skipped",
-            grouping.REASON_SNAPCAST_VERSION_UNKNOWN,
-        ),
-        (
-            _LEADER, True, _probe(stdout="snapclient v0.31.0\n"), "ok",
-            grouping.REASON_SNAPCAST_VERSION_MATCH,
-        ),
-        (_LEADER, True, _probe(stdout="snapclient v0.32.1\n"), "warn",
-         grouping.REASON_SNAPCAST_VERSION_MISMATCH),
-    ],
-    ids=[
-        "not-installed",
-        "probe-raises",
-        "nonzero-exit",
-        "unparseable",
-        "match",
-        "drift",
-    ],
-)
-def test_check_grouping_snapcast_version_verdicts(
-    monkeypatch, cfg_kwargs, installed, run, status, reason
-):
-    _patch_grouping(monkeypatch, _grouping_cfg(**cfg_kwargs))
-    monkeypatch.setattr(
-        "shutil.which", lambda name: f"/usr/bin/{name}" if installed else None
-    )
-    if run is not None:
-        monkeypatch.setattr(grouping, "run", run)
-
-    r = grouping.check_grouping_snapcast_version()
-
-    assert r.status == status
-    assert r.reason == reason
-
-
-def test_check_grouping_snapcast_version_stdout_wins_over_stderr(monkeypatch):
-    """The concatenation order is load-bearing: snapclient's real version rides
-    stdout, but ALSA-lib can print its OWN version-shaped token to stderr, so
-    stdout must win the parse."""
-    _patch_grouping(monkeypatch, _grouping_cfg(**_LEADER))
-    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(
-        grouping,
-        "run",
-        _probe(
-            stdout="snapclient v0.31.0\n",
-            stderr="ALSA lib pcm.c:1234:(some_fn) something 9.9.9\n",
-        ),
-    )
-
-    r = grouping.check_grouping_snapcast_version()
-
-    assert r.status == "ok"
-    assert r.reason == grouping.REASON_SNAPCAST_VERSION_MATCH
 
 
 # --------------------------------------------------------- household credential
@@ -592,7 +485,6 @@ def test_check_grouping_tts_lane_warns_when_the_authority_is_unreadable(
 @pytest.mark.parametrize(
     "check_name",
     [
-        "check_grouping_snapcast_version",
         "check_crossover_unit_installed",
         "check_grouping",
     ],

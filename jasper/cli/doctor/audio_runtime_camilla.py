@@ -30,9 +30,8 @@ from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
     CheckResult,
-    REASON_CAMILLA_CONFIG_MISSING,
-    REASON_CAMILLA_CONFIG_UNREADABLE,
     REASON_CAMILLA_STATEFILE_UNREADABLE,
+    camilla_config_not_read,
     group_writable_dir,
     service_state_failure,
 )
@@ -44,6 +43,8 @@ REASON_CAMILLA_INACTIVE = "camilla_inactive"
 REASON_CAMILLA_UNREACHABLE = "camilla_unreachable"
 REASON_CAMILLA_VOLUME_ABOVE_CEILING = "camilla_volume_above_ceiling"
 
+REASON_CAMILLA_CONFIG_MISSING = "camilla_config_missing"
+REASON_CAMILLA_CONFIG_UNREADABLE = "camilla_config_unreadable"
 REASON_CAMILLA_CONFIG_DIR_MISSING = "camilla_config_dir_missing"
 REASON_CAMILLA_CONFIG_DIR_UNREADABLE = "camilla_config_dir_unreadable"
 REASON_CAMILLA_CONFIG_DIR_NOT_WRITABLE = "camilla_config_dir_not_writable"
@@ -216,14 +217,10 @@ def loaded_device_fields(config_path: Path | str | None) -> dict[str, Any]:
 
     The loaded graph's fields must all come from the SAME revision of the file:
     reading them one at a time re-opened it per field and could answer from two
-    revisions. ``config_path`` is a parameter rather than always
-    :meth:`Evidence.camilla_config_path` because ``check_fanin_coupling`` falls
-    back to the shipped config path when the statefile names nothing.
+    revisions.
     """
     if not config_path:
         return {}
-    # Normalized, so the two callers' spellings of one path share one memo
-    # entry and one read.
     path = str(Path(config_path))
 
     def read() -> dict[str, Any]:
@@ -284,7 +281,7 @@ def check_camilla_playback_format() -> CheckResult:
     THIS CHECK FORMS NO VERDICT ON A CONFIG IT CANNOT READ: an
     unreadable/absent statefile, an unresolvable ``config_path``, or a missing
     ``devices.playback.format`` all return ``skipped``. The unreadable half is owned
-    by ``check_correction_current_config`` (``jasper/cli/doctor/correction.py``).
+    by :func:`check_camilla_volume_limit`.
     """
     label = "camilla playback format"
     config_path = evidence.camilla_config_path()
@@ -375,6 +372,8 @@ def check_camilla_volume_limit() -> CheckResult:
     """Verify the active Camilla config has JTS's non-positive fader cap."""
     config_path = evidence.camilla_config_path()
     if config_path is None:
+        # `warn`: the reader returns the same None for an unreadable statefile
+        # and for a readable one without a `config_path:` line.
         return CheckResult(
             "CamillaDSP volume_limit", "warn",
             f"could not read config_path from {evidence_statefile()}",
@@ -410,7 +409,8 @@ def check_camilla_volume_limit() -> CheckResult:
         f"{config_path} devices.volume_limit={limit:.1f} dB",
     )
 
-@doctor_check()
+
+@doctor_check(needs=("check_camilla_volume_limit",))
 def check_camilla_ring_chunk_fits() -> CheckResult:
     """Verify a ring-crossing Camilla config asks for a chunk the ring can hold.
 
@@ -423,24 +423,9 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
     capacity.
     """
     label = "camilla ring chunk"
-    config_path = evidence.camilla_config_path()
-    if config_path is None:
-        return CheckResult(
-            label, "warn",
-            f"could not read config_path from {evidence_statefile()}",
-            reason=REASON_CAMILLA_STATEFILE_UNREADABLE,
-        )
-    path = Path(config_path)
-    if not path.exists():
-        return CheckResult(
-            label, "fail", f"statefile points at missing config {config_path}",
-            reason=REASON_CAMILLA_CONFIG_MISSING,
-        )
     if evidence.camilla_config_text() is None:
-        return CheckResult(
-            label, "fail", f"could not read {config_path}",
-            reason=REASON_CAMILLA_CONFIG_UNREADABLE,
-        )
+        return camilla_config_not_read(label)
+    config_path = evidence.camilla_config_path()
     devices = loaded_device_fields(config_path)
 
     ring_ends = [
@@ -514,11 +499,18 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
 
 @doctor_check()
 def check_audio_runtime_plan() -> CheckResult:
-    """Explainable SSOT check for audio latency/coupling knobs."""
+    """Explainable SSOT check for audio latency/coupling knobs.
 
-    from jasper.route.plan import build_audio_runtime_plan_from_system
+    The plan's transport contradictions are left out:
+    ``check_content_transport_coherence`` reports them.
+    """
 
-    plan = build_audio_runtime_plan_from_system()
+    from jasper.route.plan import (
+        ROUTE_POLICY_TRANSPORT_INCOHERENT,
+        build_audio_runtime_plan_from_system,
+    )
+
+    plan = evidence.get("audio_runtime_plan", build_audio_runtime_plan_from_system)
     # Policy vs observation: see AudioRuntimePlan.camilla_emitted. Reported, not
     # judged — the `camilla ring chunk` check owns the over-capacity failure.
     emitted = plan.camilla_emitted
@@ -536,11 +528,18 @@ def check_audio_runtime_plan() -> CheckResult:
         + f"outputd_dac_buffer={plan.setting('JASPER_OUTPUTD_DAC_BUFFER_FRAMES').value}, "
         f"fanin={plan.setting('JASPER_FANIN_INPUT_BUFFER_FRAMES').value}"
     )
-    if plan.errors:
+    errors = [
+        message
+        for code, message in zip(
+            plan.route_policy_reason_codes, plan.route_policy_errors, strict=True
+        )
+        if code != ROUTE_POLICY_TRANSPORT_INCOHERENT
+    ]
+    if errors:
         return CheckResult(
             "audio runtime plan",
             "fail",
-            summary + "; " + "; ".join(plan.errors),
+            summary + "; " + "; ".join(errors),
             reason=REASON_AUDIO_PLAN_ERRORS,
         )
     if plan.warnings:
