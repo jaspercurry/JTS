@@ -45,7 +45,7 @@ CHANNELS = 1
 SAMPLE_BYTES = 2
 PERIOD_FRAMES = 320
 PERIOD_BYTES = PERIOD_FRAMES * SAMPLE_BYTES
-# The bridge's dedicated USB-mic leg emits one native AEC frame (20 ms).
+# The bridge's USB-mic leg emits one native AEC frame (20 ms) per packet.
 PACKET_BYTES = USB_MIC_HEADER_BYTES + PERIOD_BYTES
 QUEUE_PERIODS = 2
 SOURCE_AGE_WINDOW_PERIODS = 512
@@ -53,14 +53,12 @@ SOURCE_AGE_BASIS = USB_MIC_SOURCE_AGE_BASIS
 SOURCE_AGE_SCOPE = USB_MIC_SOURCE_AGE_SCOPE
 RELAY_SCHEMA_VERSION = USB_MIC_RELAY_SCHEMA_VERSION
 DROP_REGIME_BASIS = "status_interval_host_hw_ptr_advance"
-# Local UDP can only queue hundreds of these 656-byte packets. Treat a jump
-# larger than this generous bound as a sender discontinuity rather than
-# publishing a catastrophic false loss count after a restart/reset.
+# Local UDP can only queue hundreds of these 656-byte packets, so a larger jump is a sender
+# discontinuity, not a loss.
 MAX_PLAUSIBLE_SEQUENCE_GAP = 4096
 UAC2_DEVICE = "plughw:CARD=UAC2Gadget,DEV=0"
-# The bridge emits 20 ms frames, while the verified gadget PCM requires exact
-# 10 ms writes. Keep these domains distinct: every QueuedFrame becomes two
-# writer periods and pyalsaaudio realizes four periods / 40 ms of capacity.
+# The verified gadget PCM requires exact 10 ms writes, so every 20 ms QueuedFrame becomes two
+# writer periods.
 ALSA_PERIOD_FRAMES = 160
 ALSA_PERIOD_BYTES = ALSA_PERIOD_FRAMES * CHANNELS * SAMPLE_BYTES
 ALSA_PERIODS = 4
@@ -68,9 +66,8 @@ ALSA_BUFFER_FRAMES = ALSA_PERIOD_FRAMES * ALSA_PERIODS
 ALSA_PERIOD_MS = 10.0
 GADGET_RATE = 48_000
 GADGET_BUFFER_MS = 40.0
-# A 20-40 ms band is the lowest hardware-reliable posture observed on the Pi.
-# The original 10-30 ms band produced an ordinary-load xrun after 15 minutes;
-# retaining one extra 10 ms period still keeps measured p95 well below 80 ms.
+# 20-40 ms is the lowest hardware-reliable band observed on the Pi: 10-30 ms produced an
+# ordinary-load xrun after 15 minutes. Measured p95 stays well below 80 ms.
 WRITER_TARGET_MS = 30.0
 WRITER_LOW_MS = 20.0
 WRITER_HIGH_MS = 40.0
@@ -146,18 +143,16 @@ class SequenceTracker:
             return 0
         if seq == self.last_seq:
             return 0
-        # TimestampedLegEmitter always restarts at zero. Handle that explicit
-        # reset before modular half-range math can mistake a high-half reset
-        # for billions of forward losses.
+        # TimestampedLegEmitter always restarts at zero. Handle that before the modular
+        # half-range math can mistake a high-half reset for billions of forward losses.
         if seq == 0:
             self.last_seq = 0
             self.resets += 1
             return 0
         delta = (seq - self.last_seq) & 0xFFFFFFFF
         if delta >= 0x80000000:
-            # A small/old packet arrived behind the high-water mark. Do not
-            # move the baseline backward or the next in-order packet will look
-            # lost even though it was already observed.
+            # A late packet: moving the baseline backward would make the next in-order one
+            # look lost.
             self.reorders += 1
             return 0
         gap = delta - 1
@@ -206,8 +201,6 @@ class LatestAudioQueue:
             return latest
 
     def discard_all(self) -> int:
-        """Discard queued history and return the number of source frames."""
-
         with self._condition:
             discarded = len(self._items)
             self._items.clear()
@@ -227,8 +220,7 @@ class LatestAudioQueue:
 
 
 def _load_alsaaudio() -> ModuleType:
-    """Import the Linux-only PCM binding without breaking non-Linux tooling."""
-
+    """Lazy, because alsaaudio is Linux-only."""
     import alsaaudio  # type: ignore[import-not-found]
 
     return alsaaudio
@@ -252,11 +244,10 @@ def _split_writer_periods(frame: QueuedFrame) -> tuple[WriterPeriod, WriterPerio
 class AlsaGadgetSink:
     """Keep the gadget ring fresh and near a measured occupancy target.
 
-    The host can leave the UAC2 playback PCM ``RUNNING`` without advancing its
-    clock. Frozen room audio must therefore be replaced with silence while
-    idle, before a later host capture can consume it. A resume resets the PCM
-    again, primes one full start-threshold buffer, then lets fill settle to the
-    30 ms operating target. The optional export never blocks the AEC bridge.
+    The host can leave the UAC2 playback PCM ``RUNNING`` without advancing its clock, so
+    frozen room audio must be replaced with silence while idle, before a later host capture
+    can consume it. A resume resets the PCM again, primes one full start-threshold buffer,
+    then lets fill settle to the 30 ms target.
     """
 
     def __init__(
@@ -633,9 +624,9 @@ class AlsaGadgetSink:
             return
 
         self._load_pending_frame()
-        # Poll twice per ALSA period and allow two writes at the low watermark.
-        # That spare authority catches up after ordinary scheduler jitter;
-        # a one-write-per-10-ms relative timer can only fall behind.
+        # Polled twice per ALSA period, with two writes allowed at the low watermark, so it
+        # catches up after ordinary scheduler jitter; a one-write-per-10-ms timer can only
+        # fall behind.
         writes_allowed = 2 if fill_ms <= WRITER_LOW_MS else 1
         current_fill_ms = fill_ms
         insert_splice_recorded = False
@@ -671,8 +662,7 @@ class AlsaGadgetSink:
             if self._pending:
                 self._pending.popleft()
             if inserting_silence:
-                # Two exact 10 ms sink periods restore one 20 ms source-frame
-                # deficit. Count that correction as one drift splice.
+                # Two 10 ms sink periods restore one 20 ms source frame: one drift splice.
                 if not insert_splice_recorded:
                     self._record_splice(
                         direction="insert",
@@ -708,14 +698,10 @@ class AlsaGadgetSink:
             raise RelayError("ALSA writer thread exited unexpectedly")
 
     def progress_monotonic(self) -> float:
-        """Return the monotonic time of the last whole period written."""
-
         with self._progress_lock:
             return self.last_progress_monotonic
 
     def source_ages_ms(self) -> tuple[float, ...]:
-        """Return a stable snapshot of recent bridge-emit-to-write ages."""
-
         return self.source_age_snapshot().samples_ms
 
     def source_age_snapshot(self) -> SourceAgeSnapshot:
@@ -738,9 +724,8 @@ class AlsaGadgetSink:
             self._source_age_started_epoch_sec = time.time()
 
     def writer_snapshot(self) -> WriterSnapshot:
-        # One writer thread owns these scalar fields. Status accepts a
-        # tick-level mixed snapshot rather than taking the source-age lock and
-        # implying cross-field atomicity that the metrics do not require.
+        # Unlocked on purpose: one writer thread owns these scalars, and a tick-level mixed
+        # snapshot is good enough for status.
         return WriterSnapshot(
             fill_ms=self._fill_ms,
             splices=self._writer_splices,
@@ -923,9 +908,8 @@ def _audio_health_snapshot(
         and host_was_streaming
         and sink_progress_age > AUDIO_PROGRESS_FRESH_SECONDS
     )
-    # A non-advancing gadget hw_ptr is also what an idle Mac looks like, so it
-    # clears Streaming but is not by itself a product fault. Drops become a
-    # fault only while the independently observed host clock is advancing.
+    # An idle Mac's gadget hw_ptr does not advance either, so that alone is not a fault. Drops
+    # become one only while the host clock is advancing.
     audio_stalled = source_stalled or (host_progressing and sustained_drops)
     return {
         "audio_healthy": not audio_stalled,
@@ -1038,10 +1022,8 @@ def run_relay(
                 host_clock_advanced = host_progress.observe(
                     host_snapshot, now_monotonic=now,
                 )
-                # While the host clock is idle, repeatedly discard any samples
-                # produced while the gadget ring is frozen. The first samples
-                # written when a real host session resumes then remain in a
-                # fresh generation instead of mixing with a prior recording.
+                # Discard the ages of frames written while the host clock is idle, so a real
+                # host session starts in a fresh generation.
                 if not host_clock_advanced:
                     sink.reset_source_age_window()
                 periods_dropped = sink.queue.dropped
