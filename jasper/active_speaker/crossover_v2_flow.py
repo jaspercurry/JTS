@@ -16,21 +16,14 @@ from typing import (
 
 from jasper.active_speaker import baseline_profile
 from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.crossover_v2 import admission as _admission
 from jasper.active_speaker.crossover_v2 import capture_dispatch as _dispatch
 from jasper.active_speaker.crossover_v2 import planning as _planning
 from jasper.active_speaker.crossover_v2 import priors as _priors
 from jasper.active_speaker.crossover_v2 import programs as _programs
-from jasper.active_speaker.crossover_v2.admission import (
-    SlotAttempts,
-)
 from jasper.active_speaker.crossover_v2.capture_plan import (
     CloudPositionPrompt,
     position_angle_deg,
     position_elevation_deg,
-)
-from jasper.active_speaker.crossover_v2.capture_source import (
-    CaptureBeginRefused,
 )
 from jasper.active_speaker.crossover_v2.contracts import (
     CrossoverV2FlowError,
@@ -45,12 +38,8 @@ from jasper.active_speaker.crossover_v2.measure_spec import (
     MeasureSpec,
 )
 from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_LOCATE_FAILED,
-    REASON_REGISTRY,
-    REASON_RETRIES_SPENT,
     PhaseVerdict,
     TakeVerdict,
-    reason_message,
 )
 from jasper.active_speaker.crossover_v2.summed_alignment import _unreadable
 from jasper.audio_measurement.program import (
@@ -179,9 +168,6 @@ class CrossoverV2Session:
             target_bands=target_bands or {},
         )
         self._check_program: ExcitationProgram | None = None
-        # Per-SLOT attempt bookkeeping: the phase, or ``phase:index`` for a
-        # lateral pose. ONE meter per slot.
-        self._slot_attempts: dict[str, SlotAttempts] = {}
         self._timing_prior = timing_prior
 
     @property
@@ -290,78 +276,6 @@ class CrossoverV2Session:
         """A decision reads this MEASURE take's timing: it plays at the mark (ADR-0345, ADR-0433)."""
         pose = self.capture_geometry(PHASE_MEASURE, index)
         return on_design_axis(pose.position_deg, pose.vertical_deg)
-
-    def _slot_of_index(self, index: int) -> str:
-        """The retry-budget key for one capture index."""
-        phase = self.phase_of_index(index)
-        return f"{phase}:{index}" if phase == PHASE_LATERAL else phase
-
-    def authorize_begin(
-        self,
-        index: int,
-        attempt: int,
-        entry: Any = None,
-        *,
-        executor_ledger: SlotAttempts | None = None,
-    ) -> None:
-        """Admit (or defer / refuse) one phone ``begin_capture`` (§5.7)."""
-        phase = self.phase_of_index(index)
-        slot = self._slot_of_index(index)
-        ledger = (
-            executor_ledger
-            if executor_ledger is not None
-            else self._slot_attempts.get(slot)
-        )
-
-        decision = _admission.assess_begin(
-            ledger=ledger,
-            default_code=REASON_RETRIES_SPENT,
-            retry_charge=executor_ledger.charge
-            if executor_ledger is not None
-            else "operator",
-        )
-        if decision.kind == _admission.REFUSE_EXTRAS_SPENT:
-            raise CaptureBeginRefused(
-                decision.code,
-                reason_message(decision.code, REASON_REGISTRY[decision.code]),
-            )
-        if decision.kind != _admission.ADMIT:
-            log_event(
-                logger,
-                "correction.crossover_v2_begin_decision_kind_unmapped",
-                level=logging.ERROR,
-                session_id=self.session_id,
-                phase=phase,
-                index=index,
-                kind=str(decision.kind),
-            )
-            raise CaptureBeginRefused(
-                REASON_LOCATE_FAILED,
-                reason_message(
-                    REASON_LOCATE_FAILED,
-                    REASON_REGISTRY[REASON_LOCATE_FAILED],
-                ),
-            )
-        ledger = (
-            executor_ledger
-            if executor_ledger is not None
-            else self._slot_attempts.setdefault(slot, SlotAttempts())
-        )
-        try:
-            ledger.admit()
-        except _admission.AttemptOverspendError as exc:
-            raise CrossoverV2FlowError(str(exc)) from exc
-        log_event(
-            logger,
-            "correction.crossover_v2_authorized",
-            session_id=self.session_id,
-            phase=phase,
-            index=index,
-            attempt=attempt,
-            charge=ledger.charge,
-            extra_used=ledger.extras_used,
-            extra_by_speaker=ledger.by_speaker,
-        )
 
     def capture_geometry(self, phase: str, index: int) -> MeasurementGeometry:
         """The session's geometry at this capture's angles; the host adds the

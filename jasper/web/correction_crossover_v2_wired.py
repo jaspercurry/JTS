@@ -137,8 +137,12 @@ def build_v2_wired_run_and_consume(
                 raise CaptureStopped("capture stopped")
             if monotonic() > deadline:
                 raise CaptureBeginRefused("session_ceiling_expired", "The run exceeded its time limit")
-            conductor.authorize_begin(manifest.planned[index - 1].get("capture_index", index),
-                                      attempt, entry, executor_ledger=ledger)
+            index = manifest.planned[index - 1].get("capture_index", index)
+            phase = conductor.phase_of_index(index)
+            ledger.admit()
+            log_event(logger, "correction.crossover_v2_authorized", session_id=conductor.session_id,
+                      phase=phase, index=index, attempt=attempt, charge=ledger.charge,
+                      extra_used=ledger.by_household, extra_by_speaker=ledger.by_speaker)
 
         def publish_failure(exc: BaseException) -> str:
             envelope = refusal_envelope(exc)

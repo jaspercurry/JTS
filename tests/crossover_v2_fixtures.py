@@ -440,7 +440,6 @@ def _run_phase(conductor, index, attempt, result=None):
     from jasper.active_speaker.run_manifest import RunManifest
     from jasper.web.correction_run_host import bind_plan_analysis
 
-    conductor.authorize_begin(index, attempt)
     phase = conductor.phase_of_index(index)
     program = _phase_program(conductor, phase, conductor._measure_specs_by_index.get(index))
     manifest = RunManifest(conductor.session_id, SimpleNamespace())

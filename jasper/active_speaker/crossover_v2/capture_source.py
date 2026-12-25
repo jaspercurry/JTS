@@ -25,9 +25,9 @@ from jasper.audio_measurement.frame_ledger import (
 
 
 class CaptureBeginRefused(RuntimeError):
-    """The conductor refused a provider's ``begin_capture`` request.
+    """The run refused to begin a capture.
 
-    Admission stays conductor-owned (ADR-0231 §1). ``code`` is the stable
+    Admission is never the provider's (ADR-0231 §1). ``code`` is the stable
     machine reason; ``user_message`` is the operator-facing copy."""
 
     def __init__(self, code: str, user_message: str = "") -> None:

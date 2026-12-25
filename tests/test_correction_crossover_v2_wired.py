@@ -21,6 +21,7 @@ from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 
 import asyncio
+import contextlib
 import io
 import json
 import logging
@@ -856,10 +857,13 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
         take_answer=lambda: WiredCaptureAnswer(wav=b"", program=programs[-1].to_dict())))
     analyze, assessor = correction_run_host.bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
     door = _run_door(tmp_path, box, fakes, manifest, records)
-    with caplog.at_level(logging.INFO):
-        await plan_run.run_plan(request, door=door, manifest=manifest, captures=captures,
-            analyze=analyze, assessor=assessor, gate=AnsweredGate(), aborts={},
-            admit=lambda i, a, e, ledger: conductor.authorize_begin(i, a, e, executor_ledger=ledger))
+    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
+    run = v2wired.build_v2_wired_run_and_consume(
+        conductor, door=door, signals=RunSignals(), ceiling_s=30, manifest=manifest, request=request,
+        captures=captures, analyze=analyze, assessor=assessor, position_gate=AnsweredGate())
+    with caplog.at_level(logging.INFO), (
+            contextlib.nullcontext() if check_passes else pytest.raises(refusal_copy.CrossoverV2Refused)):
+        await run(SimpleNamespace(session_id=conductor.session_id))
     assert manifest.reason == ("" if check_passes else "snr_floor")
     assert bool(conductor._gain_plan_db) is check_passes
     events = event_field_maps(caplog, "correction.crossover_v2_authorized")
@@ -908,8 +912,7 @@ async def _run_short_tweeter(tmp_path, box, request):
         wav=b"", program=programs[-1].to_dict(), capture_integrity={"spl": {"max_window_db_spl": 78.7, "ceiling_db_spl": 85.0}})))
     analyze, assessor = correction_run_host.bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
     await plan_run.run_plan(request, door=_run_door(tmp_path, box, fakes, manifest, records), manifest=manifest,
-                            captures=captures, analyze=analyze, assessor=assessor, gate=AnsweredGate(), aborts={},
-                            admit=lambda i, a, e, ledger: conductor.authorize_begin(i, a, e, executor_ledger=ledger))
+                            captures=captures, analyze=analyze, assessor=assessor, gate=AnsweredGate(), aborts={})
     assert manifest.status == "complete"
     plays = [(call["position_deg"], program.phase, {segment.role: segment.gain_db for segment in program.stimulus_segments()})
              for call, program in zip(fakes.play.calls, programs, strict=True)]
