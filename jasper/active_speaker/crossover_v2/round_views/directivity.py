@@ -44,7 +44,7 @@ REFERENCE_LABEL = _label(REFERENCE_POSE)
 
 def set_directivity(selected: SetTakes) -> dict[str, Any]:
     """Every selected bearing take of ``selected`` against the power mean of its
-    0°/0° takes, graded over the spec bands on the band every take measured.
+    0°/0° takes, read over the spec bands on the band every take measured.
 
     Curves are compared as banked, interpolated onto the fit's grid.
     """
@@ -69,7 +69,7 @@ def set_directivity(selected: SetTakes) -> dict[str, Any]:
     positions = tuple(
         PositionCurve(
             position_id=take["take_id"], role=_label(pose), freqs_hz=grid,
-            magnitude_db=np.interp(grid, freqs, magnitude), smoothing_fraction=LATERAL_EVIDENCE_POINTS_PER_OCTAVE,
+            magnitude_db=np.interp(grid, freqs, magnitude),
             degrees=pose["horizontal_deg"], take_id=take["take_id"],
         )
         for take, pose, (freqs, magnitude, _) in measured

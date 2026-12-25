@@ -20,21 +20,16 @@ from jasper.audio_measurement.series_stats import power_mean_across_db, power_me
 
 @dataclass(frozen=True)
 class PositionCurve:
-    """One cloud position's own analysed magnitude curve, ready to re-read.
+    """One position's own magnitude curve.
 
-    ``role`` is the cloud's own vocabulary (``onax``/``offax``/``xovr``),
-    read off the record, never re-derived. ``smoothing_fraction`` is
-    LOAD-BEARING for interpretation: the cloud smooths per-position curves
-    finer than the pooled spec curve (1/6 vs 1/3 octave), so a per-position
-    residual reads HIGHER for that reason
-    alone. ``degrees=None`` means NOT RECORDED, never zero.
+    ``role`` is the pose label that ``reference_role`` is matched against.
+    ``degrees=None`` means NOT RECORDED, never zero.
     """
 
     position_id: str
     role: str
     freqs_hz: np.ndarray
     magnitude_db: np.ndarray
-    smoothing_fraction: int
     degrees: float | None = None
     take_id: str = ""
 

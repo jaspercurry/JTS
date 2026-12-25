@@ -55,7 +55,6 @@ def _position(
         role=role,
         freqs_hz=grid,
         magnitude_db=curve,
-        smoothing_fraction=6,
         degrees=degrees,
         take_id=f"{position_id}_a01",
     )

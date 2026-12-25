@@ -798,12 +798,8 @@ def _analyze_verify(
         summed, late_energy=impulse_late_energy(full_ir, sample_rate_hz=sample_rate),
         impulse=recorded_impulse(full_ir, pre, seg, sample_rate),
     )
-    # The tracking comparator below is deliberately NOT re-based onto the
-    # spatial cloud's shared spec curve: "did apply do what the model
-    # predicted" is a single-position claim (both sides share that
-    # geometry), while "is the speaker flat" is graded on the cloud.
-    # Feeding the cloud's spatial average in here would read spatial
-    # variation as a false tracking failure.
+    # Tracking is a single-position claim: both sides share that geometry. A
+    # spatial average here would read spatial variation as a tracking failure.
     ripple = None
     reverse_null_depth = None
     tracking = None
