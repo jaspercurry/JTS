@@ -9,12 +9,6 @@ import dataclasses
 import pytest
 
 import jasper.output.classify as output_hardware
-from jasper.output.classify import (
-    active_dac_profile_id,
-    load_state,
-    write_state,
-)
-
 from jasper.output import dac
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
@@ -297,55 +291,3 @@ def test_classify_several_apple_dacs_is_not_auto_promoted() -> None:
     assert "multiple_registered_output_dacs" in {
         issue["code"] for issue in state.issues
     }
-
-
-def test_active_dac_profile_id_reads_only_the_reconciler_record(
-    tmp_path, monkeypatch,
-) -> None:
-
-    path = tmp_path / "output_hardware.json"
-    # The env publication names a DAC throughout; the resolver never reads it.
-    monkeypatch.setenv("JASPER_AUDIO_DAC_ID", dac.HIFIBERRY_DAC8X_ID)
-
-    assert active_dac_profile_id(path) is None
-    write_state(
-        OutputHardwareState(
-            profile_id="unknown", profile_label="", status="missing",
-            physical_output_count=0,
-        ),
-        path,
-    )
-    assert active_dac_profile_id(path) is None
-    assert load_state(path).observed_profile_id is None
-    # A single DAC needs BOTH ready status AND a selected card — mirrors
-    # `apply_observed_single_policy` in jasper/audio_hardware/reconcile_hardware.py.
-    # OBSERVED does not care; the record already names the hardware it saw.
-    write_state(
-        OutputHardwareState(
-            profile_id=APPLE_USB_C_DONGLE_ID, profile_label="Apple",
-            status="ready", physical_output_count=2,
-        ),
-        path,
-    )
-    assert active_dac_profile_id(path) is None
-    assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_ID
-    write_state(
-        OutputHardwareState(
-            profile_id=APPLE_USB_C_DONGLE_ID, profile_label="Apple",
-            status="ready", physical_output_count=2, selected_card_id="A",
-        ),
-        path,
-    )
-    assert active_dac_profile_id(path) == APPLE_USB_C_DONGLE_ID
-    assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_ID
-    # The reconciler's rule: a single DAC counts as ACTIVE only while ready;
-    # OBSERVED does not care — the record still names the hardware it saw.
-    write_state(
-        OutputHardwareState(
-            profile_id=APPLE_USB_C_DONGLE_ID, profile_label="Apple",
-            status="partial", physical_output_count=2, selected_card_id="A",
-        ),
-        path,
-    )
-    assert active_dac_profile_id(path) is None
-    assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_ID

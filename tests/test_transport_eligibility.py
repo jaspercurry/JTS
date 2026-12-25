@@ -477,7 +477,7 @@ def test_an_unproven_endpoint_reaches_no_household_surface():
     ]
 
 
-# --- the fifth shape: ring-eligible, converge refused ------------------------
+# --- ring-eligible, converge refused -----------------------------------------
 
 
 def _loaded_graph(monkeypatch, *, note="", converged=True, detail="elsewhere"):

@@ -1026,6 +1026,7 @@ _RETURN_RING = audio_runtime_ring.REASON_SPLIT_BONDED_RETURN_RING
         pytest.param(_graph(_GROUPING_RING, _ACTIVE_RING), {"env_lines": ARMED_ENDPOINT}, True, ("ok", ""), id="active-follower"),
         pytest.param(_PARKED.replace("jts_ring_capture", "plug:jasper_capture"), {}, False, ("warn", _DISAGREE), id="parked-capture-off-the-ring"),
         pytest.param(_graph(_RING_A, _SNAPFIFO), {"marker_armed": True}, True, ("skipped", _RETURN_RING), id="bonded-leader"),
+        pytest.param(_graph(_RING_A, _SNAPFIFO), {"marker_armed": True, "env_lines": f"JASPER_OUTPUTD_SHM_RING_PATH={DEFAULT_OUTPUTD_ACTIVE_RING_PATH}\n"}, True, ("skipped", _RETURN_RING), id="bonded-leader-stale-central-path"),
         pytest.param(_graph(_ALOOP_TAP, _SNAPFIFO), {"marker_armed": True}, True, ("fail", _DISAGREE), id="bonded-leader-capture-off-the-ring"),
         # THE PLAYBACK AXIS.
         pytest.param(_graph(_RING_A, _LOCAL_PIPE), {}, False, ("fail", _UNFED), id="stale-local-pipe"),
