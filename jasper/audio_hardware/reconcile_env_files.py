@@ -221,9 +221,9 @@ def apply_latency_floor_env(run: Pass, dac_id: str) -> None:
     performs the requested mutations and reports whether the file moved.
 
     A probe that cannot answer leaves the floor keys ALONE, the same way
-    the DAC-format and content-format probes do: clearing them would
-    silently drop a tuned box to packaged defaults with no error anywhere,
-    while a stale floor is the loud option.
+    the DAC-format probe does: clearing them would silently drop a tuned box
+    to packaged defaults with no error anywhere, while a stale floor is the
+    loud option.
     """
     # lazy: import cost — --print-env never reaches the floor policy (ADR-0226).
     from jasper.route.plan import outputd_floor_plan

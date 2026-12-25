@@ -138,23 +138,10 @@ def set_outputd_active_lane_pair(run: Pass, lane: str, endpoint_device: str) -> 
     )
 
 
-#: Keys outputd no longer reads; the values are constants in the daemon. Delete
-#: this list and its write when every speaker has run one pass with it. See
-#: ADR-0518.
-_RETIRED_KEYS = (
-    "JASPER_OUTPUTD_SINK",
-    "JASPER_OUTPUTD_CONTENT_BRIDGE",
-    "JASPER_OUTPUTD_CONTENT_FORMAT",
-)
-
-
 def apply_audio_runtime_env(run: Pass) -> bool:
-    changed = run.set_env_file_var(
-        run.outputd_env_target, [(key, None) for key in _RETIRED_KEYS]
-    )
     if run.output_dac_recognized:
-        return _apply_single_runtime_env(run) or changed
-    return _apply_parked_runtime_env(run) or changed
+        return _apply_single_runtime_env(run)
+    return _apply_parked_runtime_env(run)
 
 
 def _apply_single_runtime_env(run: Pass) -> bool:

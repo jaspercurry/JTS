@@ -3162,28 +3162,22 @@ def test_reconcile_renders_the_golden_when_no_topology_is_saved(tmp_path: Path):
 
 
 @pytest.mark.parametrize("listing", [APPLE_LISTING, ""], ids=["armed", "parked"])
-def test_reconcile_drops_the_keys_outputd_no_longer_reads(
+def test_reconcile_keeps_the_content_format_an_older_outputd_reads(
     tmp_path: Path, listing: str
 ):
-    """See ADR-0518."""
+    """An install that stops halfway leaves this code beside the older daemon,
+    which cannot attach without the line. See ADR-0518."""
     result = _run_reconcile(
         tmp_path,
         listing,
         "--reason",
         "test",
-        initial_outputd_env=(
-            "JASPER_OUTPUTD_SINK=single_alsa\n"
-            "JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n"
-            "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n"
-        ),
+        initial_outputd_env="JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n",
     )
 
     assert result.returncode == 0, result.stderr
-    assert not {
-        "JASPER_OUTPUTD_SINK",
-        "JASPER_OUTPUTD_CONTENT_BRIDGE",
-        "JASPER_OUTPUTD_CONTENT_FORMAT",
-    } & set(read_env_file(str(tmp_path / "outputd.env")))
+    env = read_env_file(str(tmp_path / "outputd.env"))
+    assert env["JASPER_OUTPUTD_CONTENT_FORMAT"] == "S32_LE"
 
 
 # The registry probe that must degrade rather than write a guess.
