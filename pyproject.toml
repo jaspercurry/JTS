@@ -349,7 +349,7 @@ layers = [
   "ring_readiness",
   "dac_content_ring | grouping_ring",
   "aux_ring",
-  "correction_latency : fanin_env_actions : outputd_lane : ring_assets",
+  "fanin_env_actions : outputd_lane : ring_assets",
   "latency_mode : ring_wire : settings",
   "audio_quality : runtime_overrides",
 ]

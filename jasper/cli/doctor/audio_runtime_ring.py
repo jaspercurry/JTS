@@ -753,37 +753,41 @@ def check_ring_writer_lock_exclusivity() -> CheckResult:
     )
 
 
+def _ring_reader_stall(path: str) -> str | None:
+    """What is stalled on one ring: ``""`` for nothing, None for not judged.
+
+    ``ring_flow_state`` calls a reader gone the instant it closes, which every
+    CamillaDSP restart does. This row waits one liveness window before it warns.
+    """
+    flow = ring_header.ring_flow_state(path)
+    if flow.state in (
+        ring_header.RING_FLOW_ABSENT,
+        ring_header.RING_FLOW_UNREADABLE,
+        ring_header.RING_FLOW_IDLE,
+    ):
+        return None
+    if flow.state == ring_header.RING_FLOW_READER_STALLED and (
+        flow.reader_age_ns is None
+        or flow.reader_age_ns >= ring_header.RING_LIVENESS_TIMEOUT_NS
+    ):
+        return flow.detail
+    return ""
+
+
 @doctor_check()
 def check_ring_reader_stall() -> CheckResult:
     """A ring being WRITTEN but not READ, judged from the SHARED HEADER.
 
-    THE SHARED HEADER IS THE PRIMARY OBSERVER: every ring's writer is the C
-    ioplug (counters are process-local fields printed at close) and its
-    reader is blocked in ``writei`` during exactly this fault, so only the
-    header is free to read. Ring A alone falls back to fan-in's own STATUS
-    witness (below) when the header itself cannot be judged.
-
-    THE CONJUNCTION: ``writer_heartbeat_ns`` FRESH while ``reader_heartbeat_ns``
-    is STALE. Not ``read_seq``-flat — the writer advances ``read_seq`` on the
-    absent reader's behalf at demotion, so a ``read_seq`` clause goes false
-    exactly when the drops begin. See
-    :class:`jasper.fanin.ring_header.RingStallVerdict`.
-
-    Judges every ring below and reports per-ring so an operator knows which
-    daemon to look at. ``present=False`` keeps absent/idle rings silent, which
-    covers the unarmed fleet.
+    THE SHARED HEADER IS THE PRIMARY OBSERVER: the C ioplug's counters are
+    process-local fields printed at close, and a ring's reader is blocked in
+    ``writei`` during exactly this fault, so only the header is free to read.
 
     RING A ALSO CARRIES FAN-IN'S OWN WITNESS (issue #1524), read through the
-    evidence memo's fan-in STATUS (``evidence.fanin_status()``) so this costs
-    no second socket read of a daemon another check already asked this run:
-    fan-in's ``output.ring.stall_active`` is the fallback for when the shared
-    header cannot be judged at all (no coherent SHM header — fan-in
-    restarting, ring cleared), the one thing the header-based judge above
-    cannot see for itself; and fan-in's cumulative ``stuck_reader_drops`` /
-    ``drop_no_reader`` counters ride along as Ring A detail. Those counters
-    are cumulative SINCE FAN-IN START, so they are detail, not a verdict on
-    their own — an episode the reader already recovered from must not stay
-    red until the next fan-in restart.
+    evidence memo (``evidence.fanin_status()``): ``output.ring.stall_active``
+    stands in when the header cannot be judged (fan-in restarting, ring
+    cleared). Fan-in's ``stuck_reader_drops`` / ``drop_no_reader`` counters are
+    cumulative SINCE FAN-IN START, so they ride along as detail: an episode the
+    reader already recovered from must not stay red until the next restart.
 
     Returns:
       - ok when no ring is stalled, carrying `ring_reader_stall_drops` when
@@ -791,10 +795,9 @@ def check_ring_reader_stall() -> CheckResult:
         recovered
       - skipped on a box where no ring is being written and fan-in's STATUS
         carries no ring block either, so there is nothing to judge
-      - warn naming each stalled ring, its two heartbeat ages (or, for Ring A
-        with no coherent header, fan-in's STATUS witness), and the reader
-        daemon to check. WARN not FAIL: the ring self-recovers the instant the
-        reader resumes, and the household's remedy is the same either way.
+      - warn naming each stalled ring and its evidence. WARN not FAIL: the ring
+        self-recovers the instant the reader resumes, and the household's
+        remedy is the same either way.
     """
     from jasper.route.grouping_ring import GROUPING_RING_FILE
     from jasper.route.ring_assets import (
@@ -804,40 +807,29 @@ def check_ring_reader_stall() -> CheckResult:
     )
 
     name = "ring reader stall"
-    ring_a_label = "Ring A (fan-in -> CamillaDSP)"
-    other_rings = (
-        ("Ring B (CamillaDSP -> outputd)", RING_B_CONTENT_FILE),
-        ("ACTIVE ring (CamillaDSP -> outputd)", RING_ACTIVE_CONTENT_FILE),
-        ("GROUPING ring (snapclient -> CamillaDSP)", GROUPING_RING_FILE),
-    )
-    stalled: list[str] = []
-    judged: list[str] = []
-
-    # Ring A: judged by its own header when coherent, else by fan-in's own
-    # witness (issue #1524) — the same evidence memo key every other fan-in
-    # check reads, so asking for it this pass costs nothing extra.
-    ring_a_verdict = ring_header.ring_stall_verdict(RING_A_PROGRAM_FILE)
-    ring_a_stalled = False
+    ring_a = "Ring A (fan-in -> CamillaDSP)"
+    stalls = {
+        ring_a: _ring_reader_stall(RING_A_PROGRAM_FILE),
+        "Ring B (CamillaDSP -> outputd)": _ring_reader_stall(RING_B_CONTENT_FILE),
+        "ACTIVE ring (CamillaDSP -> outputd)": _ring_reader_stall(
+            RING_ACTIVE_CONTENT_FILE
+        ),
+        "GROUPING ring (snapclient -> CamillaDSP)": _ring_reader_stall(
+            GROUPING_RING_FILE
+        ),
+    }
     status = evidence.fanin_status()
     output = status.payload.get("output") if status.payload else None
     fanin_ring = output.get("ring") if isinstance(output, dict) else None
-    if ring_a_verdict.present:
-        judged.append(ring_a_label)
-        if ring_a_verdict.stalled:
-            ring_a_stalled = True
-            stalled.append(f"{ring_a_label}: {ring_a_verdict.detail}")
-    elif isinstance(fanin_ring, dict):
-        judged.append(ring_a_label)
-        if bool(fanin_ring.get("stall_active")):
-            ring_a_stalled = True
-            stalled.append(
-                f"{ring_a_label}: fan-in STATUS reports stall_active "
-                "(no coherent ring header to judge)"
-            )
-
     drops_detail = ""
     drops_reason = ""
-    if isinstance(fanin_ring, dict) and not ring_a_stalled:
+    if isinstance(fanin_ring, dict):
+        if stalls[ring_a] is None:
+            stalls[ring_a] = (
+                "fan-in STATUS reports stall_active (no coherent ring header to judge)"
+                if fanin_ring.get("stall_active")
+                else ""
+            )
         stuck = int(fanin_ring.get("stuck_reader_drops") or 0)
         no_reader = int(fanin_ring.get("drop_no_reader") or 0)
         if stuck or no_reader:
@@ -847,16 +839,16 @@ def check_ring_reader_stall() -> CheckResult:
             )
             drops_reason = REASON_RING_READER_STALL_DROPS
 
-    for label, path in other_rings:
-        verdict = ring_header.ring_stall_verdict(path)
-        if not verdict.present:
-            continue
-        judged.append(label)
-        if verdict.stalled:
-            stalled.append(f"{label}: {verdict.detail}")
-
+    judged = [label for label, stall in stalls.items() if stall is not None]
+    stalled = [f"{label}: {stall}" for label, stall in stalls.items() if stall]
     if stalled:
-        return CheckResult(name, "warn", "; ".join(stalled), reason=REASON_RING_READER_STALLED)
+        return CheckResult(
+            name,
+            "warn",
+            "; ".join(stalled)
+            + ". Audio is being lost: check the reader daemon and its journal",
+            reason=REASON_RING_READER_STALLED,
+        )
     if not judged:
         return CheckResult(
             name,
